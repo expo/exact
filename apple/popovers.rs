@@ -479,8 +479,7 @@ fn is_button(plan: &Plan, node: &NodesRow) -> bool {
             .is_some_and(|b| all_closed_words(plan, &b, |s| s == "button"))
 }
 
-/// Buttons and links present flat actions, and several can share a menu. Bars and links can also
-/// open submenus.
+/// Buttons and links open menus of actions and submenus, and several can share a menu.
 /// A repeated route can have several live instances, each with the same local menu id.
 fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) -> BTreeSet<NodesId> {
     use exact_plan::{EventKind, Opcode};
@@ -627,12 +626,13 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         })
     };
     // A menu's children, with the contents of each section after it.
-    let rows = |menu| {
+    let contents = |menu| {
         children(menu).flat_map(|id| {
             let inside = if section(id) { child_ids(id) } else { &[] };
             core::iter::once(id).chain(inside.iter().copied())
         })
     };
+    let rows = |root| contents(root).filter(|&id| !menu(id));
     let heads = |id| section(id) || section_title(id);
     // UIKit closes the menu itself before the dialog opens.
     let opens_dialog = |id| {
@@ -651,18 +651,19 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
     };
     // Check the definition. A conditional list can have no mounted actions later.
     let has_items = |menu| rows(menu).any(|id| !separator(id) && !heads(id));
+    // The texts of a row, after one symbol.
+    let labels_of = |id| match child_ids(id) {
+        [image, rest @ ..] if plan.node(*image).node_type == NodeType::Image as u8 => {
+            let symbol = |s: &str| exact_core_plan::button_symbol(s).is_some();
+            (plan.node(*image).parent == Some(id)
+                && prop(*image, ImageSource).is_some_and(|b| all_closed_words(plan, &b, symbol)))
+            .then_some(rest)
+        }
+        labels => Some(labels),
+    };
     let choice = |id: NodesId, root| {
         return_if!(separator(id) => true);
-        let labels = match child_ids(id) {
-            [image, rest @ ..] if plan.node(*image).node_type == NodeType::Image as u8 => {
-                return_if!(plan.node(*image).parent != Some(id)
-                    || !prop(*image, ImageSource).is_some_and(|b| {
-                        all_closed_words(plan, &b, |s| exact_core_plan::button_symbol(s).is_some())
-                    }) => false);
-                rest
-            }
-            labels => labels,
-        };
+        let_or_return!(Some(labels) = labels_of(id) => false);
         return_if!(!(1..=2).contains(&labels.len()) => false);
         let n = plan.node(id);
         let hides = || {
@@ -720,17 +721,19 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
                 && !patterns_apart(name, &open_id_pattern(plan, &b))
         })
     };
-    let page_opener = |root| {
+    let parent_of = |id| {
+        let node = plan.node(id);
+        node.parent
+            .or_else(|| mounts.ancestors(&node).first().copied())
+    };
+    // Each mount of the menu has an id that nothing else under its parent has.
+    let own_id = |root| -> Option<bool> {
         let node = plan.node(root);
-        let parent = node
-            .parent
-            .or_else(|| mounts.ancestors(&node).first().copied())?;
+        let parent = parent_of(root)?;
         let id = prop(root, Id)?;
         let name = open_id_pattern(plan, &id);
         // An empty id names nothing, so a computed one needs fixed text.
         return_if!(!name.iter().any(|piece| matches!(piece, IdPiece::Lit(_))) => None);
-        let mut openers = children(parent).filter(|&id| opener(id, root));
-        let opener = openers.next()?;
         // A repeat may mount several actions, but only one menu per visit or row.
         let visit = route_of(root).and_then(|id| plan.node(id).arm);
         let arms = node_scope(plan, root)?.1;
@@ -745,22 +748,80 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             || arms[..row.unwrap_or(arms.len())]
                 .iter()
                 .any(|a| region(a).parent.is_some());
-        (openers.next().is_none()
-            && (boxed || matches!(name[..], [IdPiece::Lit(_)]))
-            && rows_around(plan, node.arm).iter().all(|&(row, _)| {
-                outside.iter().any(|r| r.0 == row) || reads_row(plan, id.expr, node.arm, row)
+        Some(
+            (boxed || matches!(name[..], [IdPiece::Lit(_)]))
+                && rows_around(plan, node.arm).iter().all(|&(row, _)| {
+                    outside.iter().any(|r| r.0 == row) || reads_row(plan, id.expr, node.arm, row)
+                })
+                && children(parent).all(|id| id == root || !may_have_id(id, &name)),
+        )
+    };
+    let submenu_opener = |id| {
+        let n = plan.node(id);
+        (is_button(plan, &n) || n.node_type == NodeType::Pressable as u8)
+            && standalone(plan, &n)
+            && visible(id, false)
+            && matches!(
+                word(id, AccessibilityRole).as_deref(),
+                Some("button" | "menuitem")
+            )
+            && n.handlers.len == 0
+            && !has(id, Popovertargetaction)
+            && labels_of(id).is_some_and(|labels| {
+                let hidden = [Opcode::Bool as u8, 1, Opcode::Return as u8];
+                let extra = |&label: &NodesId| {
+                    plan.node(label).node_type == NodeType::Text as u8
+                        && expr(label, AccessibilityElementsHidden).as_deref()
+                            == Some(hidden.as_slice())
+                };
+                labels
+                    .split_first()
+                    .is_some_and(|(&label, rest)| text_label(id, label) && rest.iter().all(extra))
             })
-            && children(parent).all(|id| id == root || !may_have_id(id, &name))
-            && has_items(root)
-            && rows(root).all(|id| heads(id) || choice(id, root)))
-        .then_some(opener)
+    };
+    // The rows of a menu and of the submenus that they open. A submenu is inside the menu or
+    // beside it, and opens no other.
+    let items = |root| -> Option<Vec<NodesId>> {
+        return_if!(!has_items(root) => None);
+        let mut items = vec![root];
+        for id in rows(root) {
+            items.push(id);
+            if heads(id) || choice(id, root) {
+                continue;
+            }
+            return_if!(!submenu_opener(id) => None);
+            // The opener is mounted only while the submenu is.
+            let opened = |at| names(id, at) || points_to(id, Popovertarget, at) == Some(true);
+            let inner = exactly_one(
+                contents(root)
+                    .chain(children(parent_of(root)?))
+                    .filter(|&at| at != root && menu(at) && opened(at)),
+            )?;
+            let name = open_id_pattern(plan, &prop(inner, Id)?);
+            // The engine looks for the name in both places.
+            let mut places = contents(root).chain(children(parent_of(root)?));
+            return_if!(places.any(|at| at != inner && may_have_id(at, &name)) => None);
+            return_if!(!own_id(inner)? || !has_items(inner) => None);
+            items.push(inner);
+            for id in rows(inner) {
+                return_if!(!heads(id) && !choice(id, inner) && !choice(id, root) => None);
+                items.push(id);
+            }
+        }
+        Some(items)
+    };
+    let page_opener = |root| {
+        let parent = parent_of(root)?;
+        return_if!(menu(parent) => None);
+        let opener = exactly_one(children(parent).filter(|&id| opener(id, root)))?;
+        own_id(root)?.then_some(opener)
     };
     let comp_regions = plan.component_regions();
     // Links and buttons outside the bars can share one menu of their entry or around the entries.
     // The engine looks for the name in the entry first, so it has to be certain there.
     let shared_openers = |root| -> Option<Vec<NodesId>> {
         let above = mounts.ancestors(&plan.node(root));
-        return_if!(children(root).chain(above).any(menu) || has(root, NavigationKey) => None);
+        return_if!(above.into_iter().any(menu) || has(root, NavigationKey) => None);
         // The engine looks up entries by their key, also in an app without routes.
         let entry = entry_of(root);
         single_mount_scope(plan, &comp_regions, root, entry)?;
@@ -785,7 +846,6 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
                 && !node_scope(plan, other)
                     .is_some_and(|other| scopes_mutually_exclusive(plan, &scope, &other))
         }) => None);
-        return_if!(!has_items(root) || !rows(root).all(|id| heads(id) || choice(id, root)) => None);
         let names = |id, key| {
             word(id, key).is_some_and(|s| word(root, Id) == Some(s))
                 || points_to(id, key, root) == Some(true)
@@ -810,89 +870,6 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             })
             .collect::<Vec<_>>();
         (!openers.is_empty()).then_some(openers)
-    };
-    let group_opener = |id| {
-        let n = plan.node(id);
-        let mut labels = children(id);
-        // A pressable has no native button appearance. UIKit supplies its menu row.
-        (button(id) || (n.node_type == NodeType::Pressable as u8 && standalone(plan, &n)))
-            && visible(id, false)
-            && word(id, AccessibilityRole).as_deref() == Some("menuitem")
-            && n.handlers.len == 0
-            && !has(id, Popovertargetaction)
-            && labels.next().is_some_and(|label| text_label(id, label))
-            && labels.all(|label| {
-                let hidden = [Opcode::Bool as u8, 1, Opcode::Return as u8];
-                plan.node(label).node_type == NodeType::Text as u8
-                    && expr(label, AccessibilityElementsHidden).as_deref()
-                        == Some(hidden.as_slice())
-            })
-    };
-    let mut context_routes = BTreeMap::new();
-    for node in ids() {
-        if menu(node) && children(node).any(menu) {
-            *context_routes.entry(route_of(node)).or_insert(0usize) += 1;
-        }
-    }
-    let context_items = |root: NodesId, inner: NodesId| -> Option<Vec<NodesId>> {
-        let mut items = vec![root, inner];
-        let mut opened = false;
-        for parent in [root, inner] {
-            let mut count = 0;
-            for id in rows(parent) {
-                if id == inner {
-                    continue;
-                }
-                if heads(id) || separator(id) {
-                    items.push(id);
-                    continue;
-                }
-                let dialog = is_button(plan, &plan.node(id)) && opens_dialog(id);
-                if !(button(id) || dialog)
-                    || !visible(id, true)
-                    || !matches!(
-                        word(id, AccessibilityRole).as_deref(),
-                        Some("button" | "menuitem" | "menuitemcheckbox")
-                    )
-                {
-                    return None;
-                }
-                let mut labels = children(id);
-                let mut label = labels.next()?;
-                if plan.node(label).node_type == NodeType::Image as u8 {
-                    return_if!(plan.node(label).parent != Some(id) => None);
-                    label = labels.next()?;
-                }
-                return_if!(!text_label(id, label) || labels.next().is_some() => None);
-                let n = plan.node(id);
-                if dialog {
-                    items.push(id);
-                    count += 1;
-                    continue;
-                }
-                if n.handlers.len == 0 {
-                    if opened
-                        || parent != root
-                        || n.parent != Some(root)
-                        || has(id, Popovertargetaction)
-                        || word(id, AccessibilityRole).as_deref() != Some("button")
-                        || !points_to(id, Popovertarget, inner)?
-                    {
-                        return None;
-                    }
-                    opened = true;
-                } else if !handles(&n, EventKind::Press)
-                    || !word(id, Popovertargetaction).is_some_and(|s| is_popover_hide_action(&s))
-                    || !points_to(id, Popovertarget, parent)?
-                {
-                    return None;
-                }
-                items.push(id);
-                count += 1;
-            }
-            return_if!(count == 0 => None);
-        }
-        opened.then_some(items)
     };
     // Run the same placement rule as the mounted navigation bar. A button
     // inside a header that cannot be projected has no native anchor.
@@ -943,37 +920,19 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         if !menu(root) || inactive_site(plan, root) {
             continue;
         }
+        let Some(items) = items(root) else {
+            continue;
+        };
         let mut openers = shared_openers(root).unwrap_or_default();
         openers.extend(page_opener(root));
         if !openers.is_empty() {
             accepted.extend(openers);
-            accepted.extend(rows(root));
-            accepted.insert(root);
+            accepted.extend(items);
             continue;
         }
         let (Some(route), Some(id_code)) = (route_of(root), expr(root, Id)) else {
             continue;
         };
-        let mut nested = children(root).filter(|&id| menu(id));
-        if let Some(inner) = nested.next() {
-            let local = contexts
-                .iter()
-                .filter_map(|&(id, r)| (r == Some(route)).then_some(id));
-            let linked = |id| contextual(id) && points_to(id, ContextPopover, root) == Some(true);
-            if nested.next().is_none()
-                && plan.node(inner).parent == Some(root)
-                && local.clone().next().is_some()
-                && local.clone().all(linked)
-                && context_routes.get(&Some(route)) == Some(&1)
-                && Some(id_code) != expr(inner, Id)
-            {
-                if let Some(items) = context_items(root, inner) {
-                    accepted.extend(local);
-                    accepted.extend(items);
-                }
-            }
-            continue;
-        }
         if !child_ids(route).contains(&root)
             || last_prop(plan, &node, Id).is_some_and(|b| all_closed_words(plan, &b, str::is_empty))
             || prop(route, NavigationBar)
@@ -1094,29 +1053,6 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         }) {
             continue;
         }
-        if !has_items(root) {
-            continue;
-        }
-        let mut actions = Vec::new();
-        let mut groups = BTreeSet::new();
-        if !rows(root).all(|id| {
-            actions.push(id);
-            return_if!(heads(id) || choice(id, root) => true);
-            return_if!(!group_opener(id) || plan.node(id).arm != node.arm => false);
-            let mut targets = children(route).filter(|&n| menu(n) && names(id, n));
-            let_or_return!(Some(group) = targets.next() => false);
-            return_if!(group == root
-                || targets.next().is_some()
-                || !groups.insert(group)
-                || !has_items(group) => false);
-            actions.push(group);
-            rows(group).all(|child| {
-                actions.push(child);
-                heads(child) || choice(child, root)
-            })
-        }) {
-            continue;
-        }
         let is_back = |id| {
             has(id, Id)
                 && plan.bindings.iter().any(|b| {
@@ -1144,8 +1080,7 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             .collect::<Vec<_>>();
         if !openers.is_empty() {
             accepted.extend(openers);
-            accepted.extend(actions);
-            accepted.insert(root);
+            accepted.extend(items);
         }
     }
     accepted

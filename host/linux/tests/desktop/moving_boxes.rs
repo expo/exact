@@ -8,6 +8,9 @@ keyframes breathe:
   0%, 100% opacity=1 background-color="#ff0000"
   50% opacity=0.4 background-color="#0000ff"
 
+keyframes tint:
+  to color="#112233"
+
 component App:
   state open = false
   state seen = "a"
@@ -42,6 +45,29 @@ fn seeded_window_plays_five_properties_and_two_keyframe_lists() {
         + "component App:\n  view:\n    text \"Still\"\n";
     let plan = contract::compile(&still).unwrap();
     assert_eq!(admit(&still).unwrap().provider(&plan), Provider::Plain);
+}
+
+#[test]
+fn seeded_exit_alone_asks_for_a_window_with_the_player() {
+    let source = r#"keyframes leave:
+  to opacity=0
+
+component App:
+  state shown = true
+  action close:
+    shown = false
+  view:
+    column:
+      button "Close" press=close
+      if shown:
+        text "Bye" -exact-exit-animation=(shown ? "leave 1s both" : "leave 2s both")
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(admit(source).unwrap().provider(&plan), Provider::Motion);
+    let gesture = "gesture=\"swipe(left, knee=56, commit=110)\" swipeleft=close";
+    let held = source.replace("text \"Bye\"", &format!("box {gesture}"));
+    let why = admit(&held).unwrap_err();
+    assert!(why.contains("A Linux box with a gesture plays no"), "{why}");
 }
 
 #[test]
@@ -81,8 +107,13 @@ fn seeded_unplayed_motion_is_refused_by_its_own_name() {
         ),
         (
             "box width=80",
-            "box -exact-exit-animation=\"breathe 1s\" width=80",
-            "-exact-exit-animation",
+            "box -exact-exit-animation=\"tint 1s\" width=80",
+            "keyframes of color",
+        ),
+        (
+            "box width=80",
+            "box position=\"sticky\" top=0 -exact-exit-animation=\"breathe 1s\" width=80",
+            "sticky",
         ),
         (
             "box width=80",

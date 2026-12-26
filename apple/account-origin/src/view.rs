@@ -8,11 +8,13 @@
 //! asks the host to pump, which carries what it released, and forgets the turns it recorded.
 use crate::host::AccountOrigin;
 use exact_apple_session::identifiers::{self, Cursor, Receive};
+#[cfg(any(exact_range_frames, not(exact_core_product)))]
+use exact_apple_session::{range_reader, ReadRange};
 use exact_auth_door::AccountEngine as ViewEngine;
 #[cfg(exact_native)]
 use exact_engine_api::ShownInputs;
 use exact_engine_api::{Engine, Event, Verdict, Viewport};
-use exact_scene::{Acknowledgement, Target};
+use exact_scene::{Acknowledgement, Revision, Target};
 use exact_secrets::LeasedBackend;
 use exact_store_api::StoreDirectory;
 use std::{
@@ -91,6 +93,16 @@ impl View {
             self.origin().woke();
         }
         ran
+    }
+
+    /// The next revision. The scene of an account is the app's only one, so a location that the app
+    /// asked another window for opens here first.
+    fn take_revision(&mut self) -> Option<Revision> {
+        if self.call(|engine| Ok(engine.open_windows_here())) == Some(true) {
+            self.prune();
+            self.origin().woke();
+        }
+        self.call(Engine::take_revision).flatten()
     }
 
     /// Forget every turn the engine recorded: the host reads none back.
@@ -371,6 +383,15 @@ entry!(exact_account_view_scroll_quiet(v, node: u32, min: *mut f64, max: *mut f6
     };
     (*min, *max) = (lo, hi);
     true
+});
+
+#[cfg(any(exact_range_frames, not(exact_core_product)))]
+entry!(exact_account_view_read_ranges(v, host: *mut c_void, read: ReadRange, release: unsafe extern "C" fn(*mut c_void)) -> () {
+    let reader = range_reader(host, read, release);
+    let _ = v.call(|engine| {
+        engine.read_ranges(reader);
+        Ok(())
+    });
 });
 
 /// # Safety

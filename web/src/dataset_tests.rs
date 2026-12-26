@@ -6,6 +6,8 @@ impl Helper {
             Helper::Equal => ("equal", r#"( [count] == [1] ? "one" : "many" )"#),
             Helper::CountScalars => ("$scalars", "Array.from(slug).length"),
             Helper::Slice => ("$slice", "slug.slice(0, 1)"),
+            Helper::Graphemes => ("$segments", "graphemes(slug).length"),
+            Helper::FoldAccents => ("$foldAccents", "foldAccents(slug)"),
             Helper::FirstGraphemes => ("$graphemes", "firstGraphemes(slug, 1)"),
             Helper::Locale => ("$locale", "canonicalLocale(slug)"),
             Helper::Number => ("$num", "parseNumber(slug)"),
@@ -24,6 +26,8 @@ impl Helper {
             Helper::Styled => ("$styled", r#"formatNumber(count, "percent")"#),
             // A development page alone reaches it.
             Helper::ListSteps => return None,
+            // `$graphemes` and `$segments` call its method.
+            Helper::Clusters => return None,
             Helper::Range => ("$range", "range(count).length"),
             Helper::CalendarAdd => ("$calendarAdd", r#"calendarAdd(slug, count, "days")"#),
             Helper::CalendarDiff => (

@@ -39,6 +39,8 @@ pub mod dialogs;
 ))]
 pub mod dynamic_colours;
 pub mod entries_delta;
+#[cfg(all(exact_native, exact_field_decorations))]
+mod field_decorations;
 pub mod fields;
 pub mod flight;
 #[cfg(all(exact_native, exact_android_frames))]
@@ -65,6 +67,10 @@ mod placement;
 pub mod player;
 #[cfg(all(exact_native, exact_dialogs))]
 mod route_sheets;
+#[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+mod schemed_rows;
+#[cfg(exact_media_seek)]
+mod seeks;
 #[cfg(all(exact_native, exact_geometry_observers))]
 mod sizes;
 #[cfg(any(exact_sounds, not(target_os = "android")))]
@@ -150,6 +156,16 @@ pub const FLAG_KEYBOARD_ON_DRAG: u32 = exact_scene::flag::FIELDLITERAL;
 
 /// On a scroller, its drag takes the software keyboard along. Only a field sets this bit elsewhere.
 pub const FLAG_KEYBOARD_FOLLOWS: u32 = exact_scene::flag::FIELDCOMPUTED;
+
+/// On a scroller, it hears a finger begin and end a drag. Only a field sets this bit elsewhere.
+pub const FLAG_SCROLL_DRAGS: u32 = exact_scene::flag::FIELDFOCUS;
+const _: () = assert!(FLAG_SCROLL_DRAGS == 1 << 12);
+
+/// On a scroller, a pull at its top sends `refresh`. Only a field sets this bit elsewhere.
+pub const FLAG_REFRESH: u32 = exact_scene::flag::FIELDINPUT;
+
+/// On a scroller, its refresh indicator stays. Only a field sets this bit elsewhere.
+pub const FLAG_REFRESHING: u32 = exact_scene::flag::FIELDCHANGE;
 
 /// Wire flag bit (`1 << 17`, repurposing `AUTHOREDINERT`, which travels in `inert: u8`)
 /// forwarding `exact_scene::flag::FIELDBARE` onto Android `SceneNode.flags`.
@@ -284,14 +300,21 @@ pub struct Session {
     #[cfg(all(exact_native, exact_gradients))]
     pub(crate) gradient_schemes: BTreeMap<u32, bool>,
     #[cfg(all(exact_native, exact_inline_atoms))]
-    pub(crate) atom_schemes: BTreeMap<u32, bool>,
+    pub(crate) atom_schemes: schemed_rows::Schemes,
+    #[cfg(all(exact_native, exact_field_decorations))]
+    pub(crate) decoration_schemes: schemed_rows::Schemes,
     #[cfg(all(exact_native, exact_backdrop_blur))]
     pub(crate) sent_backdrops: Vec<(u32, f32)>,
     #[cfg(all(exact_native, exact_hrefs))]
     pub(crate) snapshot_auth_epoch: u64,
     #[cfg(all(exact_native, exact_dialogs))]
     pub(crate) dialogs: dialogs::DialogHostState,
-    #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
+    #[cfg(any(
+        exact_list_reveals,
+        exact_field_commands,
+        exact_android_frames,
+        exact_media_seek
+    ))]
     host_commands: Vec<exact_core_engine::HostCommand>,
     #[cfg(all(exact_native, exact_native_views))]
     pub(crate) live_native_views: BTreeSet<u32>,
@@ -613,11 +636,18 @@ impl Session {
             gradient_schemes: BTreeMap::new(),
             #[cfg(all(exact_native, exact_inline_atoms))]
             atom_schemes: BTreeMap::new(),
+            #[cfg(all(exact_native, exact_field_decorations))]
+            decoration_schemes: BTreeMap::new(),
             #[cfg(all(exact_native, exact_backdrop_blur))]
             sent_backdrops: Vec::new(),
             #[cfg(all(exact_native, exact_hrefs))]
             snapshot_auth_epoch,
-            #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
+            #[cfg(any(
+                exact_list_reveals,
+                exact_field_commands,
+                exact_android_frames,
+                exact_media_seek
+            ))]
             host_commands: Vec::new(),
             #[cfg(all(exact_native, exact_dialogs))]
             dialogs: dialogs::DialogHostState {
@@ -935,7 +965,10 @@ impl Session {
         {
             #[cfg(exact_select_control)]
             if let Some(choices) = exact_core_engine::forms::Choices::read(&self.snapshot, node) {
-                return self.choose(node, choices, &value, now_ms);
+                let Some(choice) = crate::fields::shown_option(&choices, &value) else {
+                    return false;
+                };
+                return self.edit_control(now_ms, |engine| engine.choose(node, choice));
             }
             let input = exact_engine_api::ShownInput::text(node, value, secure_at_capture);
             let accepted = self.run_displayed(revision, generation, input, now_ms, false);
@@ -953,24 +986,6 @@ impl Session {
             self.pump_loader(now_ms);
             matches!(v, Verdict::Accepted | Verdict::Idle | Verdict::Dropped)
         }
-    }
-
-    /// Choose the option that the menu showed as `title NUL value`, if it is still offered.
-    #[cfg(all(exact_native, exact_select_control))]
-    fn choose(
-        &mut self,
-        node: u32,
-        choices: exact_core_engine::forms::Choices,
-        shown: &str,
-        now_ms: u64,
-    ) -> bool {
-        let same = |c: &&exact_core_engine::forms::Choice| {
-            c.enabled && shown.split_once('\0') == Some((c.title.as_str(), c.value.as_str()))
-        };
-        let Some(choice) = choices.options.iter().find(same) else {
-            return false;
-        };
-        self.edit_control(now_ms, |engine| engine.choose(node, choice))
     }
 
     /// Run a control's `input` and then its `change`. False if nothing listens.

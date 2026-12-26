@@ -42,6 +42,20 @@ fn node_span(map: &contract::SourceMap, node: usize) -> Result<(&Path, [u32; 4])
     Ok((file, coordinates(spans)))
 }
 
+/// The file and line of an element, and the word that opens it there.
+pub(crate) fn element<'a>(
+    map: &'a contract::SourceMap,
+    node: usize,
+    app: &Path,
+) -> Option<(String, &'a str)> {
+    let (file, [line, col, ..]) = node_span(map, node).ok()?;
+    let text = source(map, file).ok()?.lines().nth(line as usize - 1)?;
+    let text = text.get(col as usize - 1..)?;
+    let end = text.find(|c: char| !c.is_alphanumeric() && c != '-');
+    let place = format!("{}:{line}", display(file, app).ok()?);
+    Some((place, &text[..end.unwrap_or(text.len())]))
+}
+
 fn coordinates((first, last): (Span, Span)) -> [u32; 4] {
     [first.line, first.col, last.line, last.end_col]
 }

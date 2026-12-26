@@ -643,6 +643,9 @@ pub(super) enum Module {
     Fixed(Arc<crate::cli::RustAnswers>),
 }
 
+/// The code of a refusal by a computer without the TypeScript tools.
+const TOOLS_MISSING: &str = "[contract-ts-tools-missing]";
+
 fn compile_module(
     app: &Path,
     plan: &exact_plan::Plan,
@@ -662,20 +665,31 @@ fn compile_module(
     }
     let settings = map.app_settings()?;
     let actor = actor(map);
+    let mut alone = None;
     let reason = if !actor.is_empty() {
-        "with dataActor".into()
+        " with dataActor".into()
     } else if settings.is_empty() {
         let source =
             std::fs::read_to_string(app.join("app.ts")).map_err(|e| format!("read app.ts: {e}"))?;
-        match compile_app_entry(&source).map_err(|e| format!("compile app.ts: {e}"))? {
-            AppEntry::Standalone(bytes) => return Ok(Module::TypeScript(bytes)),
-            AppEntry::NeedsBundle(import) => format!("importing {import:?}"),
+        match compile_app_entry(&source) {
+            Ok(AppEntry::Standalone(bytes)) => return Ok(Module::TypeScript(bytes)),
+            Ok(AppEntry::NeedsBundle(import)) => format!(" importing {import:?}"),
+            Err(error) => {
+                alone = Some(format!("compile app.ts: {error}"));
+                String::new()
+            }
         }
     } else {
-        "with public settings".into()
+        " with public settings".into()
     };
+    // This entry is refused already, for its first reason. The tools can find the others.
+    if build.is_none() {
+        if let Some(why) = alone {
+            return Err(why);
+        }
+    }
     let build = build.ok_or_else(|| {
-        format!("compile app.ts {reason}: run exact test with the TypeScript build tools")
+        format!("compile app.ts{reason}: run exact test with the TypeScript build tools")
     })?;
     let declarations = map
         .publication_declarations(plan, true, false)?
@@ -699,8 +713,12 @@ fn compile_module(
         secrets,
         actor: &actor,
     })
-    .map_err(|e| format!("compile app.ts {reason}: {e}"))?;
-    Ok(Module::TypeScript(bytes))
+    .map_err(|e| format!("compile app.ts{reason}: {e}"));
+    match (bytes, alone) {
+        (Err(why), Some(first)) if why.contains(TOOLS_MISSING) => Err(first),
+        (Ok(_), Some(first)) => Err(first),
+        (bytes, _) => bytes.map(Module::TypeScript),
+    }
 }
 
 /// The sources that `dataActor` names.
@@ -727,7 +745,30 @@ fn header_secrets(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String>
 /// Answers a call, or gives nothing where the reply to its HTTP request is withheld.
 pub type ModuleWorker = Box<dyn Fn(Issued, String, Vec<u8>) -> Option<Reply> + Send>;
 
+const BROWSER_RUN: &str =
+    "The tests of this app need the browser run, `exact test web`, which takes the same files.";
+
 impl crate::startup::SuiteBuild {
+    /// Why an app that no engine could start cannot run in a test: `engine`, and what
+    /// `app.ts` would be refused for next.
+    pub(super) fn refusals(
+        &self,
+        engine: String,
+        app: &Path,
+        plan: &exact_plan::Plan,
+        map: &contract::SourceMap,
+        mode: CompileMode,
+    ) -> String {
+        if !mode.is_authored() || exact_core_plan::app_sources(plan).is_empty() {
+            return engine;
+        }
+        match self.module(app, plan, map, true, mode) {
+            Ok(_) => engine,
+            // The engine's refusal already ends with the browser run.
+            Err(why) => format!("{}\n{engine}", why.trim_end_matches(BROWSER_RUN).trim_end()),
+        }
+    }
+
     /// Share the build or its diagnostic across cases, with fresh script globals per engine.
     fn module(
         &self,
@@ -735,8 +776,20 @@ impl crate::startup::SuiteBuild {
         plan: &exact_plan::Plan,
         map: &contract::SourceMap,
         keeps_secrets: bool,
+        mode: CompileMode,
     ) -> Result<Module, String> {
-        let compile = || compile_module(app, plan, map, self.bundle, keeps_secrets);
+        let compile = || {
+            compile_module(app, plan, map, self.bundle, keeps_secrets).map_err(|why| {
+                let on_web = matches!(
+                    mode,
+                    CompileMode::Authored | CompileMode::AuthoredFor("web")
+                );
+                match self.bundle {
+                    Some(build) if on_web && (build.web)(app) => format!("{why}\n{BROWSER_RUN}"),
+                    _ => why,
+                }
+            })
+        };
         match &self.cache {
             Some(cell) => cell.get_or_init(compile).clone(),
             None => compile(),
@@ -751,7 +804,7 @@ impl crate::startup::SuiteBuild {
         faults: Option<&Faults>,
         mode: CompileMode,
     ) -> Result<Option<ModuleWorker>, String> {
-        let module = self.module(app, plan, map, keeps_secrets(faults, mode))?;
+        let module = self.module(app, plan, map, keeps_secrets(faults, mode), mode)?;
         answers(module, plan, faults, mode)
     }
 
@@ -765,7 +818,7 @@ impl crate::startup::SuiteBuild {
         mode: CompileMode,
         tell: Tell,
     ) -> Result<Option<Hostless>, String> {
-        let module = self.module(app, plan, map, keeps_secrets(faults, mode))?;
+        let module = self.module(app, plan, map, keeps_secrets(faults, mode), mode)?;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if !matches!(mode, CompileMode::Verification) {
             if let Module::TypeScript(bytes) = module {

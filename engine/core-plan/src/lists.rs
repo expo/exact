@@ -157,6 +157,17 @@ pub fn has_scroll_from_end(p: &Plan) -> bool {
     })
 }
 
+/// Whether the content of a horizontal scroll can continue to the left of its start: a table or a
+/// style sets the direction, or a column wraps back.
+pub fn scrolls_left(p: &Plan) -> bool {
+    use exact_schema::StyleId::{Direction, FlexWrap};
+    let turns = |b: BindingsRow| {
+        (b.is_style(Direction) && !every_value(p, &b, |v| v.as_str() == Some("ltr")))
+            || (b.is_style(FlexWrap) && !every_value(p, &b, |v| v.as_str() != Some("wrap-reverse")))
+    };
+    p.locales.iter().any(|table| table.rtl) || p.bindings.iter().any(turns)
+}
+
 /// Whether an ordinary horizontal scroll opens at its trailing edge.
 pub fn scroll_opens_at_end(props: &exact_core::scene_delta::Properties) -> bool {
     use exact_core::scene_delta::columns::Value;

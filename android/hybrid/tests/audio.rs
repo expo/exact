@@ -465,3 +465,71 @@ fn a_sound_in_a_dialog_plays_while_the_dialog_is_open() {
         );
     }
 }
+
+#[cfg(all(exact_native, exact_audio, exact_media_seek))]
+#[test]
+fn each_run_of_fast_seek_sends_its_move() {
+    let mut session = boot(
+        r#"component App
+  state step = 0
+  state track = "song"
+  action again
+    fastSeek("song", 2.01)
+  action both
+    step = step + 1
+    fastSeek(track, 5)
+    fastSeek("ping", 0 - 3)
+    fastSeek("song", 1.5)
+    fastSeek("gone", 4)
+  view
+    column width="100%" height="100%"
+      audio "assets/song.mp3" id="song" volume=0.5
+      audio "assets/ping.mp3" id="ping"
+      view position="absolute" left=(step * 10) top=200 width=20 height=20
+      button press=again testId="again"
+        text "Again"
+      button press=both testId="both"
+        text "Both"
+"#,
+    )
+    .unwrap();
+    let mut mirror = wire::Mirror::default();
+    let first = mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let [song, ping] = first.audio.as_deref().unwrap() else {
+        panic!("{first:?}")
+    };
+    let mut press = |id: &str, now| {
+        let button = mirror.by_test_id(id).unwrap();
+        let generation = mirror.nodes[&button].generation;
+        assert!(session.press(mirror.revision, button, generation, now));
+        let applied = mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert!(session.take_and_acknowledge_delta().is_none(), "one frame");
+        assert!(!applied.whole && applied.audio.is_none(), "{applied:?}");
+        applied.seeks
+    };
+    for now in [10, 20] {
+        assert_eq!(press("again", now), [(song.node, 2010)]);
+    }
+    // The node that moves with it would otherwise take the short form of a frame.
+    let all = [(song.node, 5000), (ping.node, 0), (song.node, 1500)];
+    assert_eq!(press("both", 30), all);
+}
+
+/// A build tool that leaves the reader out of an app gets an error, not a button that does nothing.
+#[cfg(all(exact_native, exact_audio, not(exact_media_seek)))]
+#[test]
+fn a_library_without_the_moves_refuses_fast_seek() {
+    let error = boot(
+        r#"component App
+  action again
+    fastSeek("song", 2)
+  view
+    column
+      audio "assets/song.mp3" id="song"
+      button "Again" press=again
+"#,
+    )
+    .err()
+    .expect("the app needs --cfg exact_media_seek");
+    assert!(error.contains("exact_media_seek"), "{error}");
+}

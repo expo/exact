@@ -24,6 +24,7 @@ pub mod presentation;
 pub mod remote;
 #[cfg(not(exact_core_no_std))]
 pub mod stream;
+pub mod swipes;
 pub use catalog::AdmissionHost;
 /// Whether the selected scene catalogue publishes image nodes.
 pub use catalog::IMAGE_NODES;
@@ -111,12 +112,25 @@ const VIDEO_PICTURE: bool = cfg!(any(
     exact_video_picture,
     not(any(exact_core_product, target_os = "android"))
 ));
+/// Whether this product can draw the system's colour well, as UIKit and AppKit do.
+pub const COLOR_WELLS: bool = cfg!(all(
+    exact_native,
+    not(target_os = "linux"),
+    any(
+        exact_color_input,
+        not(any(exact_core_product, exact_android_canvas))
+    )
+));
 /// Whether a reveal can run an action with its result (LLP 1070.000 §1).
 const REVEAL_RESULTS: bool = cfg!(any(not(exact_core_product), exact_reveal_results));
 /// Whether a row can say that its swipe actions opened or closed (LLP 1263.004 D14).
 pub const SWIPE_TOGGLES: bool = cfg!(any(not(exact_core_product), exact_swipe_toggles));
 /// Whether a field gives an action its range and takes it back (LLP 1258.001 D3.2).
 const TEXT_RANGES: bool = cfg!(any(not(exact_core_product), exact_text_ranges));
+/// Whether an action can ask where a scroller is.
+pub const SCROLL_METRICS: bool = cfg!(any(not(exact_core_product), exact_scroll_metrics));
+/// Whether an action can ask the host where a field draws a range of its text.
+pub const RANGE_FRAMES: bool = cfg!(any(not(exact_core_product), exact_range_frames));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
 
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
@@ -140,10 +154,11 @@ pub use queries::{
     hears_paste, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
     open_url_required, paste_html_required, root_font_command_required, route_sheets, routes_keys,
     share_html_required, share_required, shares_stream, shares_streams, sounds_required,
-    surface_resource_reads, uses_range_frame, FRAME_EVENTS,
+    surface_resource_reads, uses_media_seek, uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
+mod kinds;
 mod mounts;
 mod regions;
 mod runs;
@@ -152,37 +167,41 @@ mod state;
 pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
+pub use kinds::kinds;
 pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
-pub use runs::{any_run, pads_runs, run_binds, symbol_runs};
+pub use runs::{any_run, inline_pills, pads_runs, run_binds, symbol_runs};
 pub use sites::literal_text;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, canvas_keyboard, clock_minutes,
     cuts_middle, disclosures, enclosing_row, file_inputs, follows_box_around, gaps_lines, handles,
     hosts_spinbutton, is_own_spinbutton, key_surfaces, keyboard_dismissal, mount_parents,
-    needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_toggle, node_bindings,
-    own_spinbutton, permanent_title, plain_line, pressed_look, pressed_row, pressed_rows,
-    range_input, range_inputs, shrinks_one_line, sizing_titles, BindingKey, Site,
+    needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_time_picker,
+    needs_toggle, node_bindings, own_spinbutton, permanent_title, plain_line, pressed_look,
+    pressed_row, pressed_rows, range_input, range_inputs, scroll_drags, shrinks_one_line,
+    sizing_titles, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
     button_symbol, implicit_control_size, measured_button_style, needs_button_face,
     needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
-pub use sites::{needs_slider, needs_stepper};
+pub use sites::{needs_color_well, needs_slider, needs_stepper};
 pub mod visibility;
 pub use exact_scroll_placement::{
     Ack as PlacementAck, Payload as PlacementPayload, Request as PlacementRequest,
 };
 #[cfg(not(exact_core_no_std))]
-pub use state::hooks::{geometry_record, ActionHook, CanonicalPlanOptions, RootSettings};
+pub use state::hooks::{
+    geometry_record, ActionHook, CanonicalPlanOptions, Geometry, RangeReader, RootSettings,
+};
 #[cfg(not(exact_core_product))]
 pub use state::DevelopmentLaunch;
-#[cfg(any(not(exact_core_product), exact_swipe_toggles))]
-pub use state::HeldCall;
 #[cfg(exact_host_appkit)]
 pub use state::HistoryStep;
 #[cfg(not(exact_core_no_std))]
 pub use state::LayoutReads;
+#[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+pub use state::OpenSwipe;
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, geometry_auxiliary, geometry_bar,
     geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
@@ -278,7 +297,9 @@ pub use links::{
     TEXT_ROOT, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
 };
 pub(crate) use links::{forest, held};
-pub use regions::{paragraph_regions, select_mounts, DescriptionMargins, RegionLinks, RegionTree};
+pub use regions::{
+    option_groups, paragraph_regions, select_mounts, DescriptionMargins, RegionLinks, RegionTree,
+};
 pub use theme::{
     colour_with as theme_colour_with, css_colours as theme_css_colours,
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
@@ -304,6 +325,8 @@ pub struct Decoder {
     validate: exact_plan::input::Validator,
     tables: exact_plan::input::Tables,
     paged: bool,
+    #[cfg(exact_update_kinds)]
+    kinds: Option<&'static str>,
 }
 
 impl Decoder {
@@ -343,7 +366,16 @@ impl Decoder {
             validate: tables.validator(),
             tables,
             paged,
+            #[cfg(exact_update_kinds)]
+            kinds: None,
         }
+    }
+
+    /// Refuse a plan with a kind that is not in `own`, the [`kinds()`] of the release's plan.
+    #[cfg(exact_update_kinds)]
+    pub const fn with_kinds(mut self, own: &'static str) -> Self {
+        self.kinds = Some(own);
+        self
     }
 
     #[inline]
@@ -461,7 +493,10 @@ fn word_binding(b: &exact_plan::BindingsRow, native: bool) -> bool {
         || b.is_prop(Type)
         || b.is_prop(SemanticTag)
         || b.is_prop(AccessibilityRole)
-        || (native && (b.is_prop(NavigationBar) || b.is_prop(AccessibilityActions)))
+        || (native
+            && [NavigationBar, AccessibilityActions, AccessibilityDetails]
+                .into_iter()
+                .any(|prop| b.is_prop(prop)))
         || (!native && (b.is_prop(NavigationDetent) || b.is_prop(NavigationGrabber)))
 }
 
@@ -479,6 +514,12 @@ pub fn button_role(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ButtonRole)
 }
 
+/// Whether a native button shows the system's spinner.
+pub fn button_spinner(plan: &Plan) -> bool {
+    let spinner = |s: &str| s.starts_with(exact_schema::BUTTON_SPINNER);
+    plan.strings.iter().any(spinner)
+}
+
 /// Whether an element asks to be a window's first accessibility target.
 pub fn default_focus(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
@@ -492,6 +533,26 @@ pub fn slider_neutral(plan: &Plan) -> bool {
 /// Whether an element offers the presses of other buttons to assistive technology.
 pub fn access_actions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActions)
+}
+
+/// Whether an element offers a description list to assistive technology.
+pub fn access_details(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityDetails)
+}
+
+/// Whether a text says how a screen reader reads it.
+pub fn speak_as(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilitySpeakAs)
+}
+
+/// Whether an element can fly in from another place (LLP 1013.000).
+pub fn shared_elements(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::SharedElement)
+}
+
+/// Whether an element declares the language of the texts in it.
+pub fn text_language(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::Lang)
 }
 
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
@@ -821,10 +882,14 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")))
                 .or_else(|| metadata(host == AdmissionHost::Gtk && key.strip_prefix("command.").and_then(text_method).is_some()))
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
-                .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
+                .or_else(|| metadata(uikit && key == "handlers.event.selectionchange"))
+                .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.scrolldragstart"))
+                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && key == "handlers.event.scrolldragend"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.compositionend"))
                 .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && key == "handlers.event.compositionstart"))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
+                .or_else(|| metadata(SCROLL_METRICS && apple && key == "stdlib.scrollMetrics"))
+                .or_else(|| metadata(RANGE_FRAMES && apple && key == "stdlib.rangeFrame"))
                 .or_else(|| metadata(support::ATOM_PRESS && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.atompress"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
@@ -841,10 +906,10 @@ impl Links {
                     || (support::WHEEL_ROWS && support::APPKIT_WHEEL_EVENTS.contains(&key)))))
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
-                    "command.fastSeek" => apple && AUDIO_REPORTS,
+                    "command.fastSeek" => (apple && AUDIO_REPORTS) || (support::SEEK_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => apple && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
-                    "command.scrollIntoView.then" => apple && REVEAL_RESULTS,
+                    "command.scrollIntoView.then" | "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,

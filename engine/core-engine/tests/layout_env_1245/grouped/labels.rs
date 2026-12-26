@@ -104,6 +104,11 @@ component App:
             text "Authored value"
           footer font-size=20 font-style="italic":
             text "Authored footer"
+        section:
+          header:
+            strong "Prominent header"
+          row:
+            text "Alone"
         section font-size=19:
           row:
             text "Title under an author's size"
@@ -176,7 +181,7 @@ fn texts_are_drawn_with_the_styles_they_are_measured_with() {
                     texts += 1;
                 }
             }
-            assert_eq!(texts, 30, "{column:?} {step}");
+            assert_eq!(texts, 32, "{column:?} {step}");
         };
         compare(&scene, body, "at first");
         assert_eq!(size("Footer"), footer, "{column:?}");

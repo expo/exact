@@ -3,7 +3,7 @@
 use super::*;
 use exact_grants::{HttpMethod, Origin};
 use exact_js_ibex::capsec_carriers::{CarrierError, ExactHttpCarrier};
-use std::ffi::{c_char, CString};
+use std::ffi::{c_char, CStr, CString};
 use std::net::Ipv6Addr;
 use std::path::Path;
 use std::{sync::Arc, time::Duration};
@@ -15,9 +15,10 @@ extern "C" {
 
 const HEADER: &str = "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\
 bool exact_http_sender_install(void *, void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)), void (*)(void *, bool));\n\
-void exact_http_upload_install(void *, int32_t (*)(const uint8_t *, size_t), void *(*)(const uint8_t *, size_t, int32_t, uint64_t, uint64_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)));\n";
+void exact_http_upload_install(void *, int32_t (*)(const uint8_t *, size_t), void *(*)(const uint8_t *, size_t, int32_t, uint64_t, uint64_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)));\n\
+void exact_http_download_install(void *, const uint8_t *, size_t, void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)));\n";
 
-// Stores the callbacks the sender installs in the four words `worker` points to.
+// Stores what the sender installs in the six words `worker` points to.
 const HARNESS: &str = r#"import Foundation
 @_cdecl("exact_http_sender_install")
 public func capture(
@@ -41,6 +42,16 @@ public func captureUpload(
   words[2] = unsafeBitCast(open, to: UnsafeRawPointer?.self)
   words[3] = unsafeBitCast(start, to: UnsafeRawPointer?.self)
 }
+@_cdecl("exact_http_download_install")
+public func captureDownload(
+  _ worker: UnsafeMutableRawPointer?, _ folder: UnsafePointer<UInt8>?, _ count: Int,
+  _ start: (@convention(c) (UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int, UnsafeRawPointer?, (@convention(c) (UnsafeRawPointer?, UInt8, UInt16, UnsafePointer<UInt8>?, Int) -> Bool)?) -> UnsafeMutableRawPointer?)?
+) {
+  let words = worker!.assumingMemoryBound(to: UnsafeRawPointer?.self)
+  let path = String(decoding: UnsafeBufferPointer(start: folder, count: count), as: UTF8.self)
+  words[4] = UnsafeRawPointer(strdup(path))
+  words[5] = unsafeBitCast(start, to: UnsafeRawPointer?.self)
+}
 func exact_mac_calls_close(_ worker: UnsafeMutableRawPointer) {
   let words = worker.assumingMemoryBound(to: UnsafeRawPointer?.self)
   precondition(words[0] != nil)
@@ -61,7 +72,7 @@ fn load_sender(owner: &Arc<HttpCalls<()>>) -> (Sender<()>, std::path::PathBuf) {
     let (header, harness) = (dir.join("Links.h"), dir.join("Harness.swift"));
     std::fs::write(&header, HEADER).unwrap();
     let files = format!(
-        "func uploadFiles() -> ExactAppFiles {{ ExactAppFiles(home: {dir:?}, mac: nil) }}\n"
+        "func requestFiles() -> ExactAppFiles {{ ExactAppFiles(home: {dir:?}, mac: nil) }}\n"
     );
     std::fs::write(&harness, HARNESS.to_owned() + &files).unwrap();
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -83,6 +94,7 @@ fn load_sender(owner: &Arc<HttpCalls<()>>) -> (Sender<()>, std::path::PathBuf) {
             &library,
             &manifest.join("native-views/HttpSender.swift"),
             &manifest.join("native-views/HttpUpload.swift"),
+            &manifest.join("native-views/HttpDownload.swift"),
             &manifest.join("image-pipeline/ExactAppFiles.swift"),
             &harness,
         ])
@@ -93,7 +105,7 @@ fn load_sender(owner: &Arc<HttpCalls<()>>) -> (Sender<()>, std::path::PathBuf) {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let mut words = [std::ptr::null_mut::<c_void>(); 4];
+    let mut words = [std::ptr::null_mut::<c_void>(); 6];
     unsafe {
         let path = CString::new(library.to_str().unwrap()).unwrap();
         let handle = dlopen(path.as_ptr(), 2);
@@ -117,6 +129,10 @@ fn load_sender(owner: &Arc<HttpCalls<()>>) -> (Sender<()>, std::path::PathBuf) {
                 open: std::mem::transmute::<*mut c_void, upload::Open>(words[2]),
                 start: std::mem::transmute::<*mut c_void, upload::Start>(words[3]),
             }),
+            download: Some(download::Download {
+                folder: Path::new(CStr::from_ptr(words[4].cast()).to_str().unwrap()).into(),
+                start: std::mem::transmute::<*mut c_void, Start>(words[5]),
+            }),
         };
         // The double refuses a second installation and records one close.
         assert!(!install(words.as_mut_ptr().cast()));
@@ -136,6 +152,7 @@ pub(super) fn request(url: &str, host: &str, port: u16) -> HttpRequest {
         headers: vec![],
         body: vec![],
         file: None,
+        saves: false,
     }
 }
 
@@ -157,7 +174,7 @@ pub(super) fn accept(listener: &TcpListener) -> TcpStream {
     }
 }
 
-fn read_head(socket: &mut TcpStream) -> String {
+pub(super) fn read_head(socket: &mut TcpStream) -> String {
     use std::io::{BufRead, BufReader};
     socket
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -211,6 +228,7 @@ fn swift_sender_honors_the_selected_address_and_heap_limit() {
     each_hop_reaches_the_address_the_carrier_selected(&sender);
     response_headers_share_the_body_limit(&sender);
     upload::tests::an_app_file_goes_out_in_parts(&sender, &owner, &home);
+    download::tests::a_reply_replaces_the_file_once_it_is_whole(&sender, &owner, &home);
     let _ = std::fs::remove_dir_all(home);
     the_carrier_stops_a_response_past_its_headroom_while_the_server_sends(sender);
 }
@@ -326,6 +344,7 @@ fn https_names_use_the_relay_unless_the_system_bypasses_it() {
         start: capture,
         control,
         upload: None,
+        download: None,
     };
     let Err(CarrierError::Transport(head)) =
         sender.send_hop(&hop, Ipv4Addr::LOCALHOST.into(), &mut |_| Ok(()))
@@ -344,6 +363,54 @@ fn https_names_use_the_relay_unless_the_system_bypasses_it() {
         .strip_prefix("https://api.example.test/\nGET\n")
         .unwrap();
     assert_ne!(port.parse::<u16>().unwrap(), 0);
+}
+
+#[test]
+fn only_a_reply_that_goes_to_a_file_may_take_as_long_as_it_needs() {
+    unsafe extern "C" fn ordinary(
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        out: *const c_void,
+        event: Event,
+    ) -> *mut c_void {
+        event(out, 3, 0, b"ordinary".as_ptr(), 8);
+        std::ptr::null_mut()
+    }
+    unsafe extern "C" fn long(
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        out: *const c_void,
+        event: Event,
+    ) -> *mut c_void {
+        event(out, 3, 0, b"long".as_ptr(), 4);
+        std::ptr::null_mut()
+    }
+    unsafe extern "C" fn control(_: *mut c_void, _: bool) {}
+    let owner = Arc::new(HttpCalls::default());
+    owner.issue(0, ());
+    let sender = Sender {
+        owner: Arc::downgrade(&owner),
+        start: ordinary,
+        control,
+        upload: None,
+        download: Some(download::Download {
+            folder: Path::new("/").into(),
+            start: long,
+        }),
+    };
+    let mut hop = request("http://127.0.0.1/", "127.0.0.1", 80);
+    for (saves, expected) in [(false, "ordinary"), (true, "long")] {
+        hop.saves = saves;
+        let sent = sender.send_hop(&hop, Ipv4Addr::LOCALHOST.into(), &mut |_| Ok(()));
+        let Err(CarrierError::Transport(started)) = sent else {
+            panic!("each start answers with its name")
+        };
+        assert_eq!(started, expected);
+    }
 }
 
 #[test]

@@ -114,8 +114,8 @@ fn seeded_sources(
     seed(
         "stale-range",
         "FieldRangeUIKit.swift",
-        "guard snapshot?.header.revision == (",
-        "guard $active || snapshot?.header.revision == (",
+        "snapshot?.header.revision == (",
+        "$active || snapshot?.header.revision == (",
         "selection followed focus into a newer scene",
     );
     seed(
@@ -169,6 +169,13 @@ fn seeded_sources(
         "|| input.smartDashesType != dashes",
         "|| !$active && input.smartDashesType != dashes",
         "only a changed smart typing setting must refresh editor 1",
+    );
+    seed(
+        "secure-quotes",
+        "Links.swift",
+        "r.secure != 0 ? 3 : r.substitutions_off",
+        "r.secure != 0 && !$active ? 3 : r.substitutions_off",
+        "reapplying identical secure input traits must not reload the keyboard",
     );
     seed(
         "half-markup",

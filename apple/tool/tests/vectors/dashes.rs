@@ -2,11 +2,14 @@ use exact_apple_tool::root;
 #[path = "../../../../vector/tests/dashes/drawing.rs"]
 mod drawing;
 
-/// The fixture's ink comes from the browser: `vector/tests/dashes/pixels.txt`.
+/// The ink comes from the browser: `pixels.txt` and `ring.txt` in `vector/tests/dashes`.
 #[test]
-fn a_stroke_draws_itself_along_a_bound_outline_as_in_the_browser() {
-    let plan = contract::compile(drawing::DRAWING).unwrap();
-    exact_apple_tool::admit_ios_plan(&plan, &root().join("vector/tests/dashes"), false).unwrap();
+fn bound_dashes_and_outlines_draw_as_in_the_browser() {
+    for source in [drawing::DRAWING, drawing::RING] {
+        let plan = contract::compile(source).unwrap();
+        exact_apple_tool::admit_ios_plan(&plan, &root().join("vector/tests/dashes"), false)
+            .unwrap();
+    }
     #[cfg(target_os = "macos")]
     compare_with_the_browser();
 }
@@ -23,6 +26,10 @@ fn compare_with_the_browser() {
     // A new offset draws new geometry, too close to the old one to see.
     let again =
         format!("{shift}; layer.path = layer.path!.copy(using: [CGAffineTransform(translationX: value / 1e6, y: 0)])");
+    let list = "layer.setDashes(shape)";
+    let again_for_a_list = format!(
+        "{list}; layer.path = layer.path!.copy(using: [CGAffineTransform(translationX: CGFloat(text.count) / 1e6, y: 0)])"
+    );
     let faults = [
         ("", ""),
         // A new outline keeps the length of the one before it.
@@ -36,6 +43,9 @@ fn compare_with_the_browser() {
         ("width * dashScale : width", "width : width"),
         (shift, ""),
         (shift, &again),
+        (list, ""),
+        (list, &again_for_a_list),
+        ("s.dashes.isEmpty || ", ""),
     ];
     let builds: Vec<_> = (0..faults.len())
         .map(|i| {
@@ -59,9 +69,9 @@ fn compare_with_the_browser() {
         .collect();
     for (i, mut build) in builds.into_iter().enumerate() {
         assert!(build.wait().unwrap().success());
-        let seeds = if i == 0 { seeds } else { 0 };
+        let seeds = if i == 0 { seeds } else { [0; 2] };
         let drawn = Command::new(path.join(format!("fault{i}/draw")))
-            .arg(seeds.to_string())
+            .args(seeds.map(|n| n.to_string()))
             .current_dir(path)
             .status()
             .unwrap();

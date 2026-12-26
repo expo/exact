@@ -152,7 +152,7 @@ pub fn rows<'s>(
     style: &dyn Fn(&str) -> Option<&'s [Attr]>,
     unwritten: &[(StyleId, Expr)],
 ) -> Result<Option<(String, Vec<Attr>)>, LowerError> {
-    rows_mapped(attrs, style, unwritten, &[], None, None)
+    rows_mapped(attrs, &[], style, unwritten, &[], None, None)
 }
 
 // Keep automatic side clearance when no overflow policy is authored, when only y
@@ -185,6 +185,7 @@ pub(crate) fn scroll_sheet(attrs: &[Attr], class: &[Attr], span: Span) -> Vec<At
 
 pub(crate) fn rows_mapped<'s>(
     attrs: &[Attr],
+    children: &[Node],
     style: &dyn Fn(&str) -> Option<&'s [Attr]>,
     unwritten: &[(StyleId, Expr)],
     optional: &[String],
@@ -251,11 +252,14 @@ pub(crate) fn rows_mapped<'s>(
     let defaults;
     let projection = if own("listStyle") { attrs } else { styles[0] };
     let unwritten = if projection.iter().any(|a| a.name == "listStyle") {
-        let style = crate::grouped::style("list", projection)?;
+        let look = crate::grouped::looks("list", projection)?;
         defaults = unwritten
             .iter()
             .cloned()
-            .chain(crate::grouped::list_bottom(style, span))
+            .chain(
+                look.into_iter()
+                    .flat_map(|look| crate::grouped::list_space(look, children, span)),
+            )
             .collect::<Vec<_>>();
         defaults.as_slice()
     } else {

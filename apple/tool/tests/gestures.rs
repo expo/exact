@@ -138,6 +138,16 @@ fn a_pager_beside_a_safe_area_rests_on_its_pages() -> Result<()> {
     )
 }
 
+#[test]
+#[ignore = "scrolls right-to-left rails to their ends with real touches on an owned simulator"]
+fn a_right_to_left_rail_reaches_its_last_card() -> Result<()> {
+    drag_test(
+        "gestures/right-to-left",
+        "right-to-left",
+        "testRightToLeftReachesItsEnd",
+    )
+}
+
 /// Runs the first test on the product and the second one, with its seed, on a development build.
 /// The second must fail with each of `refusals`.
 fn seeded_drag_test(app: &str, tests: [&str; 2], refusals: &[String]) -> Result<()> {

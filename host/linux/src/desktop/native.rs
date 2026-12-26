@@ -343,7 +343,11 @@ fn selection_keys(button: &Button) {
             if widget == current {
                 break;
             }
-            if widget.accessible_role() == current.accessible_role() && widget.is_sensitive() {
+            // A button on its way out takes no focus.
+            if widget.accessible_role() == current.accessible_role()
+                && widget.is_sensitive()
+                && widget.can_focus()
+            {
                 if let Some(button) = widget.downcast_ref::<Button>() {
                     button.grab_focus();
                     button.emit_clicked();
@@ -440,7 +444,7 @@ pub(super) fn restack<'a>(
         }
     }
     for gone in retired {
-        editors.fields.borrow_mut().remove(gone);
+        editors.forget(gone);
         let parent = gone.parent();
         if parent.as_ref() == Some(root.upcast_ref()) {
             root.remove_overlay(gone);

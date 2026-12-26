@@ -724,6 +724,29 @@ fn a_button_keeps_the_width_of_the_longest_title_it_names() {
 }
 
 #[test]
+#[ignore = "shows and removes spinners in an AppKit window"]
+fn a_native_button_shows_a_spinner_and_takes_clicks_in_its_slop() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"ButtonStates","id":"org.example.button-states"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("../../../../apple/tool/tests/accessibility/button-states.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-button-states"),
+        "ButtonStates",
+        include_str!("ButtonStates.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "reads list rows whose source label is drawn above the title in an AppKit window"]
 fn a_row_reads_its_title_before_the_label_drawn_above_it() {
     let app = tempfile::tempdir().unwrap();

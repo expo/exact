@@ -6,7 +6,7 @@ use contract_syntax::{
 };
 use std::collections::BTreeMap;
 
-mod commands;
+pub(crate) mod commands;
 use commands::{into_view_args, picker_args, root_font_size_args, save_file_args, share_args};
 mod midi;
 mod observe;
@@ -637,6 +637,18 @@ pub(super) fn check_command(
     }
     if name == "openWindow" {
         return super::routes::check_open_window(args, scope, shapes, span);
+    }
+    if matches!(name, "showPane" | "hidePane") {
+        let [route] = args else {
+            return err(
+                "type-argument",
+                format!(
+                    "{name} takes the literal name of a declared split, as in {name}(\"home\")"
+                ),
+                span,
+            );
+        };
+        return super::calls::split_name(route, name, shapes);
     }
     if name == "hideWindow" && !args.is_empty() {
         return err(

@@ -573,7 +573,7 @@ fn drawing_a_shape_for_each_row_names_the_unsupported_loop() {
 }
 
 #[test]
-fn apple_catalogues_offer_an_overlay_for_an_independent_path() {
+fn a_host_that_binds_a_path_offers_an_overlay_for_an_independent_one() {
     let chart = r#"component App:
   view:
     svg width=24 height=24:
@@ -584,7 +584,8 @@ fn apple_catalogues_offer_an_overlay_for_an_independent_path() {
     let hint = "stable series ID";
     assert!(exact_vector::bake_uikit(&plan).unwrap_err().contains(hint));
     assert!(exact_vector::bake_appkit(&plan).unwrap_err().contains(hint));
-    assert!(!exact_vector::bake(&plan).unwrap_err().contains(hint));
+    assert!(exact_vector::bake(&plan).unwrap_err().contains(hint));
+    assert!(!exact_vector::bake_android(&plan).unwrap_err().contains(hint));
     for (before, after) in [
         ("svg ", "svg opacity=0.5 "),
         ("svg ", r#"svg clip-path="inset(2px)" "#),

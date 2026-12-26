@@ -3,6 +3,7 @@ routes nav:
     editor "/items/:id"
   tab settings "/settings":
     details "/details"
+    meaning "/meaning"
 
 type Item = {
   id: number,
@@ -33,6 +34,8 @@ component Inventory:
   state preference = false
   state reminders = false
   state frequency = "daily"
+  state meaning = "Not set"
+  state meaningDraft = ""
   derive visit = top(nav).id
   derive itemId = top(nav).name == "editor" ? top(nav).params.id : ""
   derive loaded = itemId != "" && !pending(item) && !failed(item) && (match item { case some(reply) => `${reply.id}` == itemId, case none => false })
@@ -93,6 +96,9 @@ component Inventory:
     drafts = drafts.filter(d => d.visit != visit)
     if saveOf == visit:
       saveOf = 0
+    nav = back(nav)
+  action saveMeaning:
+    meaning = meaningDraft
     nav = back(nav)
   action toggle:
     preference = !preference
@@ -159,7 +165,7 @@ component Inventory:
                   h1 "Settings"
                   button press=toggle aria-pressed=preference testId="preference":
                     text "Show item counts"
-                  list listStyle="inset-grouped" height=240:
+                  list listStyle="inset-grouped" height=360:
                     section:
                       label:
                         text "Reminders" testId="reminders-title"
@@ -170,8 +176,26 @@ component Inventory:
                           option "Daily" value="daily"
                           option "Weekly" value="weekly"
                           option "Monthly" value="monthly"
+                      dl testId="summary":
+                        dt:
+                          text "Current meaning" testId="summary-title"
+                        dd:
+                          text meaning line-clamp=1 testId="summary-value"
+                      link href="/meaning" testId="meaning":
+                        dl:
+                          dt:
+                            text "Meaning" testId="meaning-title"
+                          dd:
+                            text meaning line-clamp=1 testId="meaning-value"
                       link href="/details" testId="details":
                         text "Details"
+                if entry.name == "meaning":
+                  header:
+                    if entry.id == visit:
+                      button "Back" id="back" press=leave testId="meaning-back"
+                    text "Meaning" role="heading" aria-level=2
+                  input bind=meaningDraft aria-label="Meaning" testId="meaning-field"
+                  button "Save" press=saveMeaning testId="save-meaning"
                 if entry.name == "details":
                   header:
                     if entry.id == visit:

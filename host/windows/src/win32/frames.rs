@@ -1144,7 +1144,7 @@ impl Open {
                 let measured = Measured {
                     document,
                     width: now.width,
-                    inside: (width as f32, height),
+                    height,
                 };
                 engine.tell(Heard::Measured(measured));
             }

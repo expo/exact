@@ -32,6 +32,26 @@ internal fun ExactCanvasView.notifyPredictiveBackTransform() {
     listener(frame, outId, ExactPredictiveBack.unpackOriginX(origin), ExactPredictiveBack.unpackOriginY(origin))
 }
 
+/** Where the page shows that a Back gesture let go: its scale, and the offset that places it, in dp. */
+internal fun ExactCanvasView.heldPage(): FloatArray? {
+    val pb = predictiveBack
+    if (pb == null || pb.phase != ExactPredictiveBack.Phase.COMMITTING) return null
+    val frame = currentPredictiveBackFrame() ?: return null
+    val origin = ExactPredictiveBack.absOriginPx(scene, pb.outgoingNodeId, density)
+    val rest = 1f - frame.outgoingScale
+    return floatArrayOf(
+        frame.outgoingScale,
+        ((ExactPredictiveBack.unpackOriginX(origin) + frame.pivotXPx) * rest + frame.outgoingTxPx) / density,
+        ((ExactPredictiveBack.unpackOriginY(origin) + frame.pivotYPx) * rest + frame.outgoingTyPx) / density,
+    )
+}
+
+/** End the preview, because a shared element carries the gesture on. */
+internal fun ExactCanvasView.letGoOfPage() {
+    predictiveBack?.suppressVisualPreviewKeepSwipe()
+    pbRender?.discardExitSnapshot()
+}
+
 internal fun ExactCanvasView.outgoingHasRenderConflict(pb: PredictiveBackController): Boolean {
     val outId = pb.outgoingNodeId
     if (outId == 0 || scene.nodes[outId] == null) return false
@@ -76,6 +96,7 @@ internal fun ExactCanvasView.onPredictiveBackStarted(swipeEdge: Int, touchYPx: F
     val started = pb.onStarted(scene, swipeEdge, touchYPx, ExactPredictiveBack.isReducedMotion(), hasOpenDialog)
     if (wheeling && pb.inProgress) stopScroll()
     if (started) {
+        if (SHARED_ELEMENTS) scene.shared.land(scene)
         if (outgoingHasRenderConflict(pb)) {
             if (LAYOUT_PANS) gestures.cancelLayoutPan(downHit)
             pb.suppressVisualPreviewKeepSwipe()
@@ -174,7 +195,7 @@ internal fun ExactCanvasView.onPredictiveBackSceneUpdated(hasOpenDialog: Boolean
             SystemClock.uptimeMillis(),
         )
     ) {
-        if (outgoingHasRenderConflict(pb)) {
+        if (outgoingHasRenderConflict(pb) || SHARED_ELEMENTS && scene.shared.flying) {
             pb.suppressVisualPreviewKeepSwipe()
         } else {
             postOnAnimation(ensurePbRender().stepRunnable)

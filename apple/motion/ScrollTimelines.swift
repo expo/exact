@@ -122,7 +122,7 @@ import UIKit
     if source.horizontal {
       extent = scroll.contentSize.width + inset.left + inset.right - scroll.bounds.width
       let x = scroll.contentOffset.x + inset.left
-      offset = scroll.effectiveUserInterfaceLayoutDirection == .rightToLeft ? extent - x : x
+      offset = scrollsLeft(session, id) ? extent - x : x
     } else {
       extent = scroll.contentSize.height + inset.top + inset.bottom - scroll.bounds.height
       offset = scroll.contentOffset.y + inset.top

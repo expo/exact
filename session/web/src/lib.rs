@@ -142,6 +142,7 @@ impl Web {
         helper: &Path,
         test: Option<Arc<AtomicBool>>,
     ) -> Result<Self, String> {
+        check_bun()?;
         let sources = Sources::read(app, Some("web"))?;
         let source = sources
             .text("app.contract")
@@ -1372,6 +1373,24 @@ mod authored_tests;
 #[cfg(test)]
 #[path = "../tests/support/carrier.rs"]
 mod tests;
+
+/// On macOS, Bun 1.1 does not open the two pipes through which the helper speaks to the browser.
+const BUN: (u32, u32) = (1, 2);
+
+fn check_bun() -> Result<(), String> {
+    let output = Command::new("bun").arg("--version").output();
+    let output = output.map_err(|error| format!("Start Bun: {error}; install Bun"))?;
+    let version = String::from_utf8_lossy(&output.stdout);
+    let version = version.trim();
+    let mut parts = version.split('.').map_while(|part| part.parse().ok());
+    if (parts.next().zip(parts.next())).is_some_and(|found| found < BUN) {
+        let (major, minor) = BUN;
+        return Err(format!(
+            "The `bun` on your PATH is version {version}, and a web session needs {major}.{minor} or later. Update it, or put a newer one first on your PATH"
+        ));
+    }
+    Ok(())
+}
 
 fn installed_helper() -> Result<PathBuf, String> {
     helper_at(

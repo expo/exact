@@ -235,7 +235,7 @@ fn android_locates_radio_inputs_and_accepts_the_choices_it_can_show() {
 
 #[test]
 fn android_locates_each_input_type_it_cannot_draw() {
-    let types = ["time", "datetime-local", "color", "month", "week"];
+    let types = ["color", "month", "week"];
     let app = |types: &[&str]| {
         let mut app = String::from(
             "component App:\n  state v = \"\"\n  action edit(text: string):\n    v = text\n  view:\n    column:\n",
@@ -255,55 +255,34 @@ fn android_locates_each_input_type_it_cannot_draw() {
             let key = format!("host.android.unpresented-control.{ty}");
             assert_eq!(finding_sites(&out, &key), [("app.contract", 7 + i)]);
         }
-        let drawn = run_app(command, &app(&["date", "text", "password", "number"]));
+        let drawn = run_app(
+            command,
+            &app(&["date", "time", "datetime-local", "text", "number"]),
+        );
         assert_eq!(drawn.exit_code, 0, "{command}: {:?}", drawn.findings);
     }
 }
 
 #[test]
-fn android_locates_both_refresh_attributes_and_accepts_the_button_alone() {
-    let source = r#"keyframes breathe:
-  0%, 100% opacity=1
-  50% opacity=0.4
-
-component App:
-  state count = 0
+fn android_takes_both_refresh_attributes() {
+    let source = r#"component App:
+  state loading = false
   action reload:
-    count = count + 1
+    loading = true
   view:
     column:
-      button "Refresh" press=reload -exact-press-opacity=0.5
-      scroll height=120 refresh=reload refreshing=false:
-        text `Refreshed ${count}` animation="breathe 1s infinite"
-      list height=120 refreshing=false:
-        text "Items"
+      list refresh=reload refreshing=loading height=200:
+        text "Deck 1"
+      scroll refreshing=true height=200:
+        text "Deck 2"
 "#;
-    let fixed = source
-        .replace(" refresh=reload", "")
-        .replace(" refreshing=false", "");
     for command in [
         "exact check android --strict",
         "exact build android --profile app-drop --plan",
     ] {
         let out = run_app(command, source);
-        assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
-        let issue = finding(&out, "host.android.pull-to-refresh").unwrap();
-        let sites = issue
-            .range
-            .iter()
-            .chain(issue.related.iter().map(|r| &r.range))
-            .map(|r| (r.line, &source[r.start..r.end]))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            sites,
-            [(12, "refresh"), (12, "refreshing"), (14, "refreshing")]
-        );
-        assert!(issue.expected.as_deref().unwrap().contains("button"));
-        let ok = run_app(command, &fixed);
-        assert_eq!(ok.exit_code, 0, "{command}: {:?}", ok.findings);
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
     }
-    let ios = run_app("exact check ios --strict", source);
-    assert_eq!(ios.exit_code, 0, "{:?}", ios.findings);
 }
 
 #[test]
@@ -1098,4 +1077,62 @@ fn linux_locates_independent_refusals_beside_a_video() {
     ] {
         assert_eq!(finding_sites(&out, key), [("app.contract", line)]);
     }
+}
+
+#[test]
+fn android_hears_a_drag_end_and_the_other_hosts_name_it() {
+    let app = |container: &str| {
+        format!(
+            "component App:\n  state held = false\n  action drag:\n    held = true\n  view:\n    {container} height=300 scrolldragstart=drag scrolldragend=drag:\n      text \"Harbor\"\n"
+        )
+    };
+    let list = app("list");
+    let check = |host: &str, source: &str| {
+        run(
+            &format!("exact check {host}"),
+            &[
+                (
+                    "app.json",
+                    br#"{"app":{"id":"example.drags","name":"Drags"}}"#,
+                ),
+                ("app.contract", source.as_bytes()),
+            ],
+        )
+        .0
+    };
+    let android = check("android", &list);
+    assert!(android.findings.is_empty(), "{:?}", android.findings);
+    let column = check("android", &app("column"));
+    for event in ["scrolldragstart", "scrolldragend"] {
+        assert!(
+            finding(&column, &format!("handlers.{event}-target")).is_some(),
+            "{:?}",
+            column.findings
+        );
+    }
+    let (start, end) = (
+        "handlers.event.scrolldragstart",
+        "handlers.event.scrolldragend",
+    );
+    assert!(finding(&check("ios", &list), start).is_none());
+    for (host, keys) in [
+        ("ios", &[end][..]),
+        ("macos", &[start, end]),
+        ("linux", &[start, end]),
+    ] {
+        let out = check(host, &list);
+        for key in keys {
+            let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
+            assert!(
+                hint.contains("`scrollend`") && hint.contains("Android"),
+                "{hint}"
+            );
+        }
+    }
+    let web = check("web", &list);
+    let text = format!("{:?}", web.findings);
+    assert!(
+        text.contains("`scrolldragstart`") && text.contains("Only Android"),
+        "{text}"
+    );
 }

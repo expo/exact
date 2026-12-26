@@ -2365,6 +2365,31 @@
       "page": true,
       "returns": "string",
       "_comment": "The `lang` of the element with this `id`, or of the nearest element around it that has one, read in an action from the last layout, as `frame` is. `page` marks the page's language, which the compiler supplies last and no call writes. It is the answer when no `lang` is around the element, or no shown element has the `id`."
+    },
+    {
+      "name": "normalize",
+      "params": ["string", "\"NFC\" | \"NFD\" | \"NFKC\" | \"NFKD\""],
+      "optional": ["\"NFC\""],
+      "returns": "string",
+      "_comment": "@ref LLP 1088 D2: JavaScript's `String.prototype.normalize(form?)`, the forms of Unicode's UAX #15, bounded by `MAX_STRING`. Linked by use: it reads the normalization data."
+    },
+    {
+      "name": "foldAccents",
+      "params": ["string"],
+      "returns": "string",
+      "_comment": "@ref LLP 1088 D2: Exact's own accent fold for matching: canonical decomposition (NFD) with every nonspacing mark (General_Category Mn) removed and Hangul syllables (U+AC00 to U+D7A3) left as written, bounded by `MAX_STRING`. No locale and no change of case. Linked by use: it reads the decomposition and general category data."
+    },
+    {
+      "name": "graphemes",
+      "params": ["string"],
+      "returns": "list<Grapheme>",
+      "_comment": "@ref LLP 1088 D2: the extended grapheme clusters of UAX #29 in order, each a record with the `segment` and `index` of JavaScript's `Intl.Segmenter`. One list step for each cluster."
+    },
+    {
+      "name": "isIdeographic",
+      "params": ["string"],
+      "returns": "bool",
+      "_comment": "@ref LLP 1088 D2: whether a scalar of the text has Unicode's `Ideographic` property, as `/\\p{Ideographic}/u.test(text)`. Linked by use: it reads the property's data."
     }
   ],
   "_sources": "LLP 1027 D2: the data seam's signatures. One row per data-source name the app's `resource` and `send` declarations use, with the parameter types and the result type every use agrees on (the compiler refuses a disagreement by name). An executor that marshals by shape \u2014 the TypeScript module's \u2014 reads this table at bind; a Rust crate ignores it. formatVersion 3.",
