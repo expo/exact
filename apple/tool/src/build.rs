@@ -75,8 +75,9 @@ pub mod native_views;
 mod sdui;
 mod surface;
 pub use surface::{
-    canvas_refusals, drawn_selector, given as given_to_surfaces, has_drawer, hears_surfaces,
-    linux_library, swift_hooks as surface_swift_hooks, Given as GivenToSurfaces,
+    canvas_refusals, crates as surface_crates, drawn_selector, given as given_to_surfaces,
+    has_drawer, hears_surfaces, linux_library, swift_hooks as surface_swift_hooks,
+    web_module as web_surface_module, Given as GivenToSurfaces, WebModule as WebSurfaceModule,
 };
 mod world;
 mod world_target;
@@ -1151,6 +1152,7 @@ fn build_at(
         sources.swift(hooks.heading, "swift/Heading");
         hooks.accessibility_acceptance =
             hooks.accessibility && development && (accessibility_fixture || is_resident && !canvas);
+        sources.swift(hooks.access_options, "accessibility/AccessOptions");
         if hooks.accessibility {
             let accessibility = swift(
                 images,

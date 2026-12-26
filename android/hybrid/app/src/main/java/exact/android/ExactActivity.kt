@@ -14,6 +14,7 @@ import android.widget.FrameLayout
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import exact.android.images.*
+import exact.android.orientation.*
 import exact.android.power.*
 import java.io.FileDescriptor
 import java.io.PrintWriter
@@ -155,6 +156,7 @@ open class ExactActivity : PlaybackLevelActivity() {
         }
         if (EXACT_LOCAL_CALLS) localCalls?.restoreRequests(savedInstanceState)
         if (EXACT_WALL_CLOCK) wallClock?.register()
+        if (ORIENTATION_LOCK) bindOrientation { owner.scheduleDrain { drainOwner() } }
         if (EXACT_REDUCED_MOTION) bindMotion(owner, { sessionHandle }, ::nowMs) { drainOwner() }
         bootStartMs = SystemClock.uptimeMillis()
 
@@ -343,6 +345,10 @@ open class ExactActivity : PlaybackLevelActivity() {
             }
         }
         if (SHARED_ELEMENTS) scene.shared.view = canvasView
+        if (EXIT_MOTION) {
+            scene.exits.view = canvasView
+            scene.exits.sheet = { if (::dialogHost.isInitialized) dialogHost.sheetCanvasFor(it) else null }
+        }
         scene.layoutMotion.onFrame {
             canvasView.layoutFrame()
             if (::dialogHost.isInitialized) {
@@ -1057,6 +1063,7 @@ open class ExactActivity : PlaybackLevelActivity() {
         val delta = themeState.drainScheme({ themeState.setDark(h, it, nowMs()) }) {
             if (SCREEN_WAKE) takeWakeDelta(h) else Native.takeDelta(h)
         }
+        if (ORIENTATION_LOCK) exchangeOrientation(h)
         val flightSeq = if (delta != null) Native.inFlightSeq(h) else 0L
         if (flightSeq > lastIssuedFlightSeq) lastIssuedFlightSeq = flightSeq
         val err = Native.lastError(h)
@@ -1402,6 +1409,10 @@ open class ExactActivity : PlaybackLevelActivity() {
         if (SHARED_ELEMENTS) {
             scene.shared.clear()
             scene.shared.view = null
+        }
+        if (EXIT_MOTION) {
+            scene.exits.clear()
+            scene.exits.view = null
         }
         deadlineWake.onDestroy()
         if (EXACT_WALL_CLOCK) wallClock?.onDestroy()

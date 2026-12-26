@@ -251,7 +251,7 @@ pub(super) fn snake_slug(s: &str) -> String {
         .to_ascii_lowercase()
 }
 
-pub(super) fn snake_case(s: &str) -> String {
+pub(crate) fn snake_case(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         if c.is_ascii_uppercase() && !out.is_empty() {
@@ -443,8 +443,11 @@ pub(crate) fn type_scopes(schema: &ModuleSchema) -> Vec<Position> {
     if fields.clone().any(|f| f.optional) {
         include(OptionalType);
     }
-    let results = schema.operations.iter().map(|o| &o.result);
-    for ty in fields.map(|f| &f.ty).chain(results).flat_map(nested) {
+    for ty in fields
+        .map(|f| &f.ty)
+        .chain(results(schema))
+        .flat_map(nested)
+    {
         match ty {
             TypeRef::Option { .. } => include(OptionalType),
             TypeRef::List { .. } => include(ListType),
@@ -455,6 +458,13 @@ pub(crate) fn type_scopes(schema: &ModuleSchema) -> Vec<Position> {
         }
     }
     scopes
+}
+
+/// What an operation or a view command returns to its caller.
+fn results(schema: &ModuleSchema) -> impl Iterator<Item = &TypeRef> {
+    let commands = schema.views.iter().flat_map(|view| &view.commands);
+    let operations = schema.operations.iter().map(|op| &op.result);
+    operations.chain(commands.map(|command| &command.result))
 }
 
 pub(crate) fn bindings(schema: &ModuleSchema, errors: &mut Vec<SchemaError>) {
@@ -480,10 +490,12 @@ pub(crate) fn bindings(schema: &ModuleSchema, errors: &mut Vec<SchemaError>) {
             check(&op.name, Operation, path, errors);
             check(&op.name, Method, path, errors);
             methods.add(&RUST, &op.name, snake_ident(&op.name), path, errors);
-            if let TypeRef::Named { name } = &op.result {
-                if schema.shapes.iter().any(|shape| shape.name == *name) {
-                    check(name, RecordResult, || format!("shapes.{name}"), errors);
-                }
+        }
+    }
+    for result in results(schema) {
+        if let TypeRef::Named { name } = result {
+            if schema.shapes.iter().any(|shape| shape.name == *name) {
+                check(name, RecordResult, || format!("shapes.{name}"), errors);
             }
         }
     }

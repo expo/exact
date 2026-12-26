@@ -39,6 +39,7 @@ pub(super) fn field_kind(action: &FieldAction) -> EventKind {
         Dialog(input) if input.command.is_none() => EventKind::Cancel,
         Dialog(_) => EventKind::Press,
         Control(ControlEdit::Adjust { commit: false, .. }) => EventKind::Input,
+        Files(wire) if wire.is_empty() => EventKind::Error,
         Change(_) | Control(_) | Choose(_) | Files(_) => EventKind::Change,
         Blur => EventKind::Blur,
         Submit => EventKind::Submit,
@@ -1420,6 +1421,7 @@ mod contact;
 
 #[cfg(any(
     exact_engine_development,
+    feature = "pointer-events",
     feature = "contact-input",
     all(exact_native, any(exact_host_appkit, exact_context_events))
 ))]

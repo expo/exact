@@ -969,8 +969,8 @@ fn engine_back_transitions_run_without_the_android_toolchain() {
 #[ignore = "compiles stub, dialog-only, routed-without-dialogs, and full Android hybrid Kotlin graphs against Android SDK and executes PredictiveBackTest with real-engine P11 wire parity on JVM"]
 fn android_predictive_back_jvm_compile_and_regressions() {
     assert!(
-        cfg!(all(exact_native, exact_dialogs, exact_back_fence)),
-        "run with RUSTFLAGS='--cfg exact_native --cfg exact_dialogs --cfg exact_back_fence' so CoreEngine back-guard and fence enforcement are compiled"
+        cfg!(all(exact_native, exact_dialogs, exact_back_fence, exact_android_canvas, exact_layout_motion)),
+        "run with RUSTFLAGS='--cfg exact_native --cfg exact_dialogs --cfg exact_back_fence --cfg exact_android_canvas --cfg exact_layout_motion' so CoreEngine back-guard and fence enforcement and layout transitions are compiled"
     );
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let jdk = tools::Jdk::resolve(&["java", "javac"]);
@@ -1054,6 +1054,7 @@ full_sources+=(
     "$java_dir/layout/LayoutMotion.kt"
     "$java_dir/motion/RouteZoom.kt"
     "$java_dir/motion/SharedElements.kt"
+    "$java_dir/motion/InView.kt"
     "$java_dir/motion/MotionTransaction.kt"
     "$java_dir/clock/DeadlineWake.kt"
     "$java_dir/media/MediaSource.kt"
