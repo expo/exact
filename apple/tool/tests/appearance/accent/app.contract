@@ -21,5 +21,5 @@ component Paints(place: string):
       view role="img" aria-label=`${place} fill` width=32 height=32 background-color="AccentColor"
       view role="img" aria-label=`${place} border` width=32 height=32 border-width=12 border-style="solid" border-color="AccentColor"
       image "symbol:sf/square.fill" aria-label=`${place} symbol` width=32 height=32 color="AccentColor"
-      svg role="img" aria-label=`${place} drawing` width=32 height=32 viewBox="0 0 8 8":
+      svg aria-label=`${place} drawing` width=32 height=32 viewBox="0 0 8 8":
         rect x=0 y=0 width=8 height=8 fill="AccentColor"
