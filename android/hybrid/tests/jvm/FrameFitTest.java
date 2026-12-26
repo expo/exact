@@ -1,6 +1,7 @@
 package exact.android;
 
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.View.MeasureSpec;
 import android.view.ViewGroup.LayoutParams;
 import android.webkit.WebView;
@@ -20,6 +21,7 @@ final class FrameFitTest {
     private final SceneState scene;
     private final SceneNode list;
     private final SceneNode node = new SceneNode(4);
+    private final ExactCanvasView canvas;
     private final FrameLayout root;
     private final ExactFrameHost host;
     private final List<String> reports = new ArrayList<>();
@@ -27,6 +29,7 @@ final class FrameFitTest {
     FrameFitTest(CanvasHandoffTest page) {
         scene = page.scene;
         list = page.list;
+        canvas = page.canvas;
         root = new FrameLayout(page.canvas.getContext());
         root.addView(page.canvas);
         host = new ExactFrameHost(root, scene, page.canvas, (revision, id, generation, kind, value) -> {
@@ -81,6 +84,33 @@ final class FrameFitTest {
         client.onPageFinished(web, url);
     }
 
+    private static void send(View view, long time, int action, int x, int y) {
+        var event = MotionEvent.obtain(1, time, action, x, y, 0);
+        check(view.dispatchTouchEvent(event), "refused touch " + action);
+        event.recycle();
+    }
+
+    /** Starts a drag that the canvas takes over, and does not end it. */
+    private void startDrag(View view) {
+        list.setScrollY(0);
+        send(view, 1, ACTION_DOWN, 80, 140);
+        send(view, 21, ACTION_MOVE, 80, 60);
+        check(list.getScrollY() > 0, "the canvas has the drag");
+    }
+
+    /** The canvas follows a new contact beside the frame. */
+    private void canvasIsFree(String after) {
+        list.setScrollY(0);
+        int y = 140;
+        for (int action : new int[]{ACTION_DOWN, ACTION_MOVE, ACTION_CANCEL}) {
+            var event = MotionEvent.obtain(41, 41 + 10 * action, action, 300, y, 0);
+            check(canvas.onTouchEvent(event), after + " refused " + action);
+            event.recycle();
+            y = 60;
+        }
+        check(list.getScrollY() > 0, after);
+    }
+
     /** Drags the frame, and returns the actions that its page saw. */
     private List<Integer> drag(int step, int... points) {
         var page = web();
@@ -88,9 +118,7 @@ final class FrameFitTest {
         list.setScrollY(0);
         for (int i = 0; i < points.length; i += 2) {
             int action = i == 0 ? ACTION_DOWN : i == points.length - 2 ? ACTION_UP : ACTION_MOVE;
-            var event = MotionEvent.obtain(1, 1 + (long) step * i / 2, action, points[i], points[i + 1], 0);
-            check(mount().dispatchTouchEvent(event), "refused touch " + action);
-            event.recycle();
+            send(mount(), 1 + (long) step * i / 2, action, points[i], points[i + 1]);
         }
         return page.touchesForTest.stream().map(MotionEvent::getActionMasked).toList();
     }
@@ -121,6 +149,12 @@ final class FrameFitTest {
         node.setWidth(420);
         layout();
         expect("a wider frame", size("420.0", "240.0"));
+        // The engine can drop a report while the width changes, so a width that returns reports again.
+        node.setWidth(220);
+        host.sync();
+        node.setWidth(420);
+        layout();
+        expect("a width that returns", size("420.0", "240.0"));
         web.documentForTest = 400;
         layout();
         expect("a changed document", size("420.0", "100.0"));
@@ -141,9 +175,38 @@ final class FrameFitTest {
         drags("within the slop", false, 20, 80, 140, 80, 135, 80, 135);
         drags("after a hold", false, 600, 80, 140, 80, 60, 80, 60);
         drags("horizontal", false, 20, 80, 140, 160, 140, 160, 140);
+        list.setContentHeight(700);
+        drags("where the app has no more to show", false, 20, 80, 140, 80, 60, 80, 60);
+        drags("sideways there", false, 20, 80, 140, 160, 140, 160, 140);
+        list.setContentHeight(1000);
+
+        node.setWidth(220);
+        web.documentForTest = 2000;
+        layout();
+        startDrag(mount());
+        send(mount(), 31, ACTION_DOWN, 80, 60);
+        send(mount(), 32, ACTION_UP, 80, 60);
+        canvasIsFree("a second contact without the end of the first");
         node.setHeight(150);
         layout();
         drags("in a capped page", false, 20, 80, 140, 80, 60, 80, 60);
+
+        // A frame that leaves in the middle of a drag gives the canvas back.
+        node.setHeight(1000);
+        layout();
+        startDrag(root);
+        scene.getNodes().remove(4);
+        host.sync();
+        canvasIsFree("a frame that left, through its parent");
+        scene.getNodes().put(4, node);
+        show(128);
+        startDrag(mount());
+        scene.getNodes().remove(4);
+        host.sync();
+        canvasIsFree("a frame that left");
+        scene.getNodes().put(4, node);
+        node.setHeight(150);
+        reports.clear();
 
         // Without `frame-sizing` the page fills its frame, reports no size and keeps its drags.
         scene.getNodes().remove(4);

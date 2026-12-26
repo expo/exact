@@ -264,6 +264,7 @@ internal class ExactFrameHost(
         fun current() = scene.nodes[idAtMount]?.inputToken === token
 
         fun dispose() {
+            drag?.cancel()
             visibility = View.INVISIBLE
             root.removeView(this)
             canvas.releaseHardwareLayer()
@@ -277,6 +278,8 @@ internal class ExactFrameHost(
             val w = innerWidth(n, width)
             val h = ((height - n.borderTop - n.borderBottom) * d).roundToInt().coerceAtLeast(1)
             if (layoutParams.width == w && layoutParams.height == h) return
+            // The engine drops a report for a width that it has left.
+            if (layoutParams.width != w) fitted = ""
             layoutParams = LayoutParams(w, h)
             radii[0] = Float.NaN
         }

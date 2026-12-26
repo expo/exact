@@ -220,7 +220,7 @@ fn frame_sizing_names_the_targets_that_take_it() {
     ];
     let (web, _) = run("exact check web --strict", files);
     assert_eq!(web.exit_code, 0, "{:?}", web.findings);
-    for host in ["macos", "ios", "android", "linux"] {
+    for host in ["macos", "ios", "android", "linux", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), files);
         assert_eq!(out.exit_code, 1, "{host}");
         let mut lines = Vec::new();

@@ -52,6 +52,7 @@ fn a_document_height_leaves_the_width_of_its_frame_alone() {
       iframe "/message.html" sandbox="" max-height=240
       iframe "/message.html" sandbox="" border-width=10 border-style="solid"
       iframe "/message.html" sandbox="" width="100%" max-height=240
+      iframe "/message.html" sandbox="" width=300 box-sizing="border-box" border-width=10 border-style="solid"
 "#,
     )
     .unwrap();
@@ -73,7 +74,7 @@ fn a_document_height_leaves_the_width_of_its_frame_alone() {
     for _ in 0..2 {
         for (&node, expected) in frames
             .iter()
-            .zip([(300., 240.), (320., 500.), (600., 240.)])
+            .zip([(300., 240.), (320., 500.), (600., 240.), (300., 500.)])
         {
             let row = scene.item(node).unwrap().node;
             let target = exact_scene::Target::new(scene.header.revision, node, row.generation);

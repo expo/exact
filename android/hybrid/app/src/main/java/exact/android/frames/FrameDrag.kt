@@ -17,16 +17,24 @@ internal class FrameDrag(private val canvas: ExactCanvasView, private val page: 
         }
     private var handed = false
 
+    /** Ends the drag that the canvas has, when its frame leaves or another contact starts. */
+    fun cancel() {
+        val start = down.takeIf { handed }
+        handed = false
+        start?.dispatchCancel { toCanvas(it) }
+        down = null
+    }
+
     fun dispatch(event: MotionEvent, toPage: (MotionEvent) -> Boolean): Boolean {
         val start = down
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                cancel()
                 down = MotionEvent.obtain(event)
-                handed = false
             }
             // A pinch and a hold belong to the page.
-            MotionEvent.ACTION_POINTER_DOWN -> down = null
-            MotionEvent.ACTION_MOVE -> if (start != null) {
+            MotionEvent.ACTION_POINTER_DOWN -> if (!handed) down = null
+            MotionEvent.ACTION_MOVE -> if (start != null && !handed) {
                 val dx = event.rawX - start.rawX
                 val dy = event.rawY - start.rawY
                 if (event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()) {
@@ -35,8 +43,7 @@ internal class FrameDrag(private val canvas: ExactCanvasView, private val page: 
                     if (!pageScrolls(dx, dy) && appScrolls(start, dx, dy) && toCanvas(start)) {
                         handed = true
                         event.dispatchCancel { toPage(it) }
-                    }
-                    down = null
+                    } else down = null
                 }
             }
         }
@@ -53,8 +60,11 @@ internal class FrameDrag(private val canvas: ExactCanvasView, private val page: 
         else page.canScrollVertically(if (dy < 0f) 1 else -1)
 
     private fun appScrolls(start: MotionEvent, dx: Float, dy: Float) = onCanvas(start) {
-        val axis = if (horizontalDrag(dx, dy)) ExactCanvasView.SCROLL_AXIS_X else ExactCanvasView.SCROLL_AXIS_Y
-        canvas.hitTest(it.x / canvas.density, it.y / canvas.density).choose(canvas.scene, dx, dy).axis == axis
+        val lock = canvas.hitTest(it.x / canvas.density, it.y / canvas.density).choose(canvas.scene, dx, dy)
+        // Without a scroller that can move, the lock names one that has nothing more to show.
+        val node = canvas.scene.nodes[lock.nodeId]
+        if (horizontalDrag(dx, dy)) lock.axis == ExactCanvasView.SCROLL_AXIS_X && node?.canScrollX == true
+        else lock.axis == ExactCanvasView.SCROLL_AXIS_Y && node?.canScrollY == true
     }
 
     private fun toCanvas(event: MotionEvent) =
