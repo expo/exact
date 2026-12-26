@@ -6,12 +6,12 @@ extension Snapshot {
     )
   }
 
-  private func searchEnabled(_ option: UInt32) -> Bool {
-    (node(option)?.flags ?? 0) & SceneFlag.disabled == 0
+  private func searchEnabled(_ id: UInt32) -> Bool {
+    (node(id)?.flags ?? 0) & SceneFlag.disabled == 0 && !inert(id)
   }
 
   private func searchIndex(_ options: [UInt32], _ value: String) -> Int {
-    options.firstIndex { name($0).utf8.elementsEqual(value.utf8) } ?? 0
+    options.firstIndex { option($0).value.utf8.elementsEqual(value.utf8) } ?? 0
   }
 
   // A native selection is a proposal. The app can defer it or publish no change.
@@ -24,7 +24,7 @@ extension Snapshot {
     guard acceptsTarget(id, generation: generation), options.indices.contains(index),
       searchEnabled(options[index])
     else { return nil }
-    let value = name(options[index])
+    let value = option(options[index]).value
     return current.utf8.elementsEqual(value.utf8) ? nil : value
   }
 }

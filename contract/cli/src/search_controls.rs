@@ -46,7 +46,10 @@ fn header_scopes(root: &[Node]) -> Result<(), LowerError> {
         }
         let mut options = Vec::new();
         scope_options(children, &mut options);
-        let off = |a: &&Attr| a.name == "disabled" && !matches!(a.value, Expr::Bool(false, _));
+        let off = |a: &&Attr| {
+            matches!(a.name.as_str(), "disabled" | "inert")
+                && !matches!(a.value, Expr::Bool(false, _))
+        };
         for (title, attrs) in options {
             let Some(a) = attrs.iter().find(off) else {
                 continue;

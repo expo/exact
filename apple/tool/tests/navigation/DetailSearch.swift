@@ -54,7 +54,8 @@ final class Snapshot {
   var allowed = true
   var first = "Current Collection"
   var selected = "current"
-  var unavailable: UInt32?
+  var (unavailable, closed): (UInt32?, UInt32?)
+  func inert(_ id: UInt32) -> Bool { id == closed }
   func parent(_ id: UInt32) -> Int64 {
     if id == 14 || id == 15 { return 13 }
     return wrapped ? 16 : 11
@@ -199,6 +200,7 @@ func exact_snapshot_native_chrome_control_exposed(_ scene: Snapshot, _ id: UInt3
 }
 extension Snapshot {
   var raw: Snapshot { self }
+  func option(_ id: UInt32) -> (value: String, name: String?) { (name(id), nil) }
   func name(_ id: UInt32) -> String {
     [13: "Search in", 14: "current", 15: "all"][id] ?? "Search"
   }
@@ -497,14 +499,16 @@ func checkSearchClear() {
     inline.selectedSegmentIndex == 1 && inline.titleForSegment(at: 0) == "Current Collection")
   field.text = ""
   field.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0))
-  scene.unavailable = 14
-  inline.apply(host, 13)
-  precondition(!inline.isEnabledForSegment(at: 0) && inline.isEnabledForSegment(at: 1))
-  inline.selectedSegmentIndex = 0
-  inline.sendActions(for: .valueChanged)
-  precondition(
-    inline.selectedSegmentIndex == 1 && host.choices == ["all"], "chose an unavailable option")
-  scene.unavailable = nil
+  for (unavailable, closed) in [(14, nil), (nil, 14)] as [(UInt32?, UInt32?)] {
+    (scene.unavailable, scene.closed) = (unavailable, closed)
+    inline.apply(host, 13)
+    precondition(!inline.isEnabledForSegment(at: 0) && inline.isEnabledForSegment(at: 1))
+    inline.selectedSegmentIndex = 0
+    inline.sendActions(for: .valueChanged)
+    precondition(
+      inline.selectedSegmentIndex == 1 && host.choices == ["all"], "chose an unavailable option")
+  }
+  scene.closed = nil
   inline.apply(host, 13)
   precondition(inline.isEnabledForSegment(at: 0) && inline.selectedSegmentIndex == 1)
   precondition(field.markedTextRange.flatMap { field.text(in: $0) } == "かな")

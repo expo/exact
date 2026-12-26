@@ -610,14 +610,16 @@ fn search_placement_requires_one_editor_and_an_apple_presenter() {
         std::fs::write(&path, text).unwrap();
         check(host).unwrap();
     }
-    std::fs::write(&path, &header).unwrap();
-    let errors = check("ios")
-        .err()
-        .expect("an iOS header disabled one scope");
-    assert!(errors[0]
-        .message
-        .contains("cannot show \"All\" as unavailable"));
-    assert_eq!(errors[0].span.line, 11);
+    for text in [header.clone(), header.replace(" disabled=", " inert=")] {
+        std::fs::write(&path, &text).unwrap();
+        let errors = check("ios")
+            .err()
+            .expect("an iOS header disabled one scope");
+        assert!(errors[0]
+            .message
+            .contains("cannot show \"All\" as unavailable"));
+        assert_eq!(errors[0].span.line, 11);
+    }
     let late = header.replace(" disabled=(scope == \"one\")", "").replace(
         "toolbarPlacement=\"search\"",
         "toolbarPlacement=\"search\" searchScopeActivation=\"text-entry\"",
