@@ -797,6 +797,35 @@ component Days:
 
 `mandatory` always rests on an element. `scroll-snap-type="x"` does so only when the scroll ends near one. A scroller that rests on an element stays on it when the window changes size or content arrives in front of it. For pages, give each child `width="100%"` and `scroll-snap-align="start"`. On iOS such pages run from edge to edge, also beside a camera. Keep their content clear of it with `padding-left="env(safe-area-inset-left)"` and `padding-right="env(safe-area-inset-right)"`. All hosts take these two attributes on a `scroll`. `scroll-snap-stop="always"`, which keeps a flick from passing an element, works on the web, iOS and Android, and `exact check` refuses it elsewhere.
 
+### Know which card a scroll rests on
+
+On the web and Android, `scrollsnapchange` runs once when a scroll with `scroll-snap-type` comes to rest on another element. Its action can take a `SnapEvent`, which names that element by its own `id` and by the key of the innermost `for` around it:
+
+```contract
+component Shelf:
+  state books = ["Dune", "Emma", "Ulysses"]
+  state current = "Dune"
+  action settled(e: SnapEvent):
+    current = e.snapTargetInline?.id ?? ""
+  view:
+    column gap=8:
+      text `Now showing ${current}`
+      scroll height=120 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" scrollsnapchange=settled aria-label="Books":
+        row gap=12:
+          for name in books key=name:
+            column id=name width="9rem" height=100 flex-shrink=0 scroll-snap-align="center":
+              text name
+```
+
+- `e.snapTargetInline` is the element on the horizontal axis and `e.snapTargetBlock` the one on the vertical axis. Each is `none` when nothing is snapped on that axis.
+- `id` is empty when the element has none. Put `id=` on the element that has `scroll-snap-align`. `key` is `none` outside a `for`, and text for a number: `"7"`.
+- The event runs before `scrollend`. The element at the start is not reported, so give the state its first value yourself.
+- A scroll that ends on the same element sends no event. Neither does a book that arrives before the one shown.
+- When the element at rest is removed, a browser can report the next one at once. Android reports it when the next scroll ends.
+- In a browser without the event, Exact finds the element from the layout at `scrollend`.
+
+iOS, macOS, Linux and Windows do not send it yet, and `exact check` refuses it there by name.
+
 ### Show the shadows of a row of cards
 
 A `scroll` cuts its content at its edges, and with it the shadow below a card. On the web and Android, `-exact-scroll-clip-margin=8` shows 8 more pixels above and below a sideways `scroll`:

@@ -438,6 +438,65 @@ canceling this module’s active utterance clears the window’s speech
 queue. Calling `cancelSpeech()` while the module is idle leaves the
 queue alone.
 
+### Read an article sentence by sentence
+
+Pass the ID from `speak` to `speechSynthesisEnd`. It answers once that
+utterance has ended, also when the voice gave no ranges or the utterance
+was too short for the stream to show it. This article goes on only after
+a finished sentence. Pressing a button again starts it over.
+
+```contract
+use speak, speechSynthesisEnd, SpeechUtteranceInfo, SpeechSynthesisEnd from "local/speech-synthesis"
+
+component Article:
+  state sentences = ["明日は雨です。", "傘を持って行きましょう。"]
+  state line = 0
+  state pace = 1
+  mutation reading as shape SpeechUtteranceInfo then started
+  mutation ended as shape SpeechSynthesisEnd parallel then advance
+  action read(at: number, rate: number):
+    match sentences.at(at):
+      case some(sentence):
+        line = at
+        pace = rate
+        send reading = speak(text=sentence, lang="ja-JP", rate=rate)
+      case none:
+        line = 0
+  action started(info: SpeechUtteranceInfo):
+    send ended = speechSynthesisEnd(utterance=info.id)
+  action advance(end: SpeechSynthesisEnd):
+    if end.error == none:
+      read(line + 1, pace)
+  view:
+    column:
+      button "Listen" press=read(0, 1)
+      button "Listen slowly" press=read(0, 0.6)
+      text `Sentence ${line + 1}`
+```
+
+`error` is `none` for a finished utterance. Otherwise it is an error code
+of the [Web Speech API](https://webaudio.github.io/web-speech-api/#speechsynthesiserrorevent-attributes):
+
+| `error` | How the utterance ended |
+| --- | --- |
+| `"canceled"` | Stopped or replaced before the voice began |
+| `"interrupted"` | Stopped or replaced while it was spoken |
+| `"synthesis-failed"`, `"network"` or another code | The voice failed. iOS and macOS do not report this. |
+
+If a voice cannot start, `speak` itself fails and there is no ID. Ask for
+an utterance while it is one of the last 32. An older or unknown ID fails.
+
+`rate` changes the speed of one utterance, from 0.1 to 10. At 1, or
+without `rate`, the voice speaks at its normal speed. At 0.6 it speaks
+more slowly, and the ranges still count in the same text. The next call
+starts from the normal speed again. A voice can have limits of its own:
+on iOS and macOS the slowest is about half the normal speed and the
+fastest about four times.
+
+A module installed before `rate` and `speechSynthesisEnd` were added needs
+the new files. Take `local/speech-synthesis` out of `packages`, move
+`modules/speech-synthesis` away and install it again.
+
 ## Put readings above a sentence
 
 Run `exact module install reading-text` for a sentence with furigana or
@@ -710,6 +769,10 @@ must be listed. An import used only for its type brings in no provider.
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
   Commands targeting a hidden or retired instance can fail.
+- On the web, Android and Linux, a command can answer its caller. Declare the
+  type of the answer before `once`, as in `command undo() -> UndoResult once`,
+  and [send it to a mutation](#get-the-answer-of-a-view-command). iOS, macOS
+  and tvOS refuse the declaration. There, send the value in an event.
 - Declare the action in the component that places the view. Place the view there
   once, outside any `for`, and give no other element of the component its `id`.
   The command then goes to the view of the same component instance, so the
@@ -1253,7 +1316,7 @@ import against its own `packages` list in `app.json` and its own
 | Web | Export operations from one `web/index.mjs`, `index.js` or `index.ts`. Each receives an options object and a context with an abort signal. Export `implementation(context)` for per-session state. | Use statically resolvable imports within the app. A library that few visits need can wait for a lazy import with a literal path, as in `await import("room-client")`. The publisher keeps it in a file of its own, which the page requests at the first call. If the request fails or the file has changed, the import rejects, and the next call tries again. A release build minifies the provider and its libraries, as it does `app.ts`, and `process.env.NODE_ENV` is `"production"`; with `--dev` they stay readable. Exports keep their names, but functions and classes do not. Set an error's `name` to a string, not to `this.constructor.name`. A second output such as an extracted CSS file requires separate packaging. |
 | iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a Swift package under `SDK/<Product>/Package.swift` in the platform directory. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. Put Metal shaders (`.metal`) and their headers beside the Swift files. A shader in `ios/` or `macos/` includes a shared header as `"../apple/Name.h"`. The build compiles the shaders of all selected modules into the app's default library, which [`makeDefaultLibrary()`](https://developer.apple.com/documentation/metal/mtldevice/makedefaultlibrary()) and SwiftUI's [`ShaderLibrary.default`](https://developer.apple.com/documentation/swiftui/shaderlibrary) open, so give each function a name of its own. A module without Swift sources can [answer its operations in Rust](#write-a-provider-in-rust). |
 | Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. A record type is a data class whose constructor takes its fields in the order of `module.contract`. The class path holds Kotlin's standard library without `kotlinx.coroutines`: to wait, use `suspendCoroutine` with an Android callback or a `Handler`. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. A module without Kotlin sources can [answer its operations in Rust](#write-a-provider-in-rust). |
-| Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. A module without `linux/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates. Use GTK from `exact_linux::desktop::views::gtk`. Operation arguments and view props must be required `bool`, `number`, `string` or `Id<T>` values, and view events take no payload or one of those types. A result can be `unit`, one of those types or a record, and a record can hold lists, optional fields and other records. A Linux module can require at most one capability: `clipboard.write` or `media.camera`. With a capability, it needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. Streams and published values are refused. An app that uses Linux modules cannot also use an `app.ts` worker, a Rust query worker or custom protocol handlers. |
+| Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. A module without `linux/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates. Use GTK from `exact_linux::desktop::views::gtk`. Operation arguments and view props must be required `bool`, `number`, `string` or `Id<T>` values, and view events take no payload or one of those types. A result, also that of a view command, can be `unit`, one of those types or a record, and a record can hold lists, optional fields and other records. A Linux module can require at most one capability: `clipboard.write` or `media.camera`. With a capability, it needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. Streams and published values are refused. An app that uses Linux modules cannot also use an `app.ts` worker, a Rust query worker or custom protocol handlers. |
 | Windows | Put the provider in one `windows/lib.rs`, written as for Linux. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. Any other file or directory in `windows/` is refused. | Call Win32 through `super::api::windows_sys`, the [`windows-sys`](https://docs.rs/windows-sys) crate. The provider can use no other crate. A module without `windows/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates, `windows-sys` among them. Arguments and results are those of a Linux operation. A module can require `clipboard.write` and `device` grants that the app lists. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. For a stream, the function also takes a `Sender`, and a stream can have arguments. `present` operations, published values and views are refused. The app can also have an `app.ts`, though `app.ts` cannot call the module. |
 
 `ExactModule` runs on the main actor, and so does a closure written inside one
@@ -2733,6 +2796,56 @@ the widget out of the Tab order.
 
 Test navigation away and back, two widgets
 at once, focus, button overlays and denied permission on every target.
+
+### Get the answer of a view command
+
+A command answers when its declaration names a type:
+
+```text
+type UndoResult = { changed: boolean, remaining: number }
+
+module:
+  view ink-canvas:
+    command undo() -> UndoResult once
+```
+
+The app sends the command to a mutation of that type. It cannot call the
+command on its own, because the answer would be lost.
+
+```text
+use UndoResult, ink-canvas from "local/ink"
+
+component App:
+  mutation undone as shape UndoResult
+  action undo:
+    send undone = ink-canvas.undo(target="a")
+  view:
+    column:
+      ink-canvas id="a" height=300
+      button "Undo" press=undo
+      match undone:
+        some(done):
+          text `${done.remaining} strokes left`
+        none:
+          text ""
+```
+
+`failure(undone).code` is `targetGone` when no single visible view has the ID,
+or when that view left before it answered. The command did not reach another
+view. On the web, a view can take time to answer. New props or a hidden view do
+not end the wait. An answer of the wrong type, or an error in the view, gives `refused` on
+the web and `error` on Android and Linux.
+
+- On the web, return the value from `command(name, args)`, or a promise of it.
+- On Android, return it from `command(name, arguments)`, as the class that the
+  build generates in the package of the module, such as
+  `UndoResult(changed = true, remaining = 1.0)`. A `number` is a `Double`.
+- On Linux, implement the method that the build generates for the command,
+  `fn undo(&mut self, args: UndoArgs) -> Result<UndoResult, String>`. The
+  `Command` enum holds only the commands without an answer. An `Err` fails the
+  call and leaves the view in place. An answer can hold what the
+  [result of an operation](#implement-the-same-member-on-each-host) can. A command that
+  answers cannot be named `new`, `widget`, `update` or `command`.
 
 ### Show a live picture on macOS
 

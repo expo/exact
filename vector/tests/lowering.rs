@@ -637,8 +637,8 @@ component Dot:
     assert_eq!(actual.0.len(), expected.0.len());
     assert_eq!(actual.1, expected.1);
     assert!(
-        actual.1.iter().any(|r| r.what.contains("not a constant")),
-        "expected refused conditional SVG to exercise operand(): {:?}",
+        actual.1.iter().any(|r| r.what.contains("an `if` on")),
+        "expected refused conditional SVG to read its condition: {:?}",
         actual.1
     );
     let mut saw_bound = false;
