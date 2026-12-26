@@ -595,7 +595,9 @@ impl Sites {
             translations: (capture == CaptureSites::Admission).then(Default::default),
             commands: matches!(
                 capture,
-                CaptureSites::Admission | CaptureSites::Publication { .. }
+                CaptureSites::WithOmissions
+                    | CaptureSites::Admission
+                    | CaptureSites::Publication { .. }
             )
             .then(Default::default),
             extents: file.names.extents.clone(),

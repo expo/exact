@@ -806,6 +806,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     for (index, node) in plan.nodes.iter().enumerate() {
         report.node(NodesId(index as u32), &node, &leaf);
     }
+    for id in exact_core_plan::option_groups(plan) {
+        report.refuse(
+            "Windows does not support headings in a select (select.optgroup). Put the options directly in the select.".into(),
+            Some(AdmissionSite::Node(id)),
+        );
+    }
     for id in exact_core_plan::select_mounts(plan).collect::<BTreeSet<_>>() {
         report.refuse(
             "Windows does not support changing options in a select (select.options). Use fixed options or put a button for each choice in a column.".into(),

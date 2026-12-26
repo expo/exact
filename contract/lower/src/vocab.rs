@@ -126,6 +126,12 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
         note: "Moves the element under the finger. Handlers on the same element take the release: `swipeleft` and `swiperight`, `detentrelease`, `heightrelease`, `transformrelease`, `dblclick` for `tap(taps=2)`, and `longpress`. iOS needs a standalone build, Linux takes a few literal shapes, and macOS runs only `swipe(...)`. More: https://exact.expo.dev/docs/learn/motion#gestures",
     },
     CompileAttr {
+        name: "label",
+        accepts: "a string, a literal or a value that changes",
+        only: "`optgroup`",
+        note: "The heading over the group's options in the menu. An `optgroup` needs it. To name any other element, write `aria-label`.",
+    },
+    CompileAttr {
         name: "open",
         accepts: "true or false",
         only: "`details`",
@@ -254,6 +260,7 @@ pub const BUTTON_DEFAULT_NOTE: &str = button_default!();
 /// What a tag means beyond its node, where the hosts make more of it than
 /// the web: `contract vocab <tag>` prints it under the tag.
 pub const TAG_NOTES: &[(&str, &str)] = &[
+    ("optgroup", "In a `select`, options under a heading in the menu: `optgroup label=\"Installed\":` and its `option`s. `label` is required, and `disabled` disables them all. Web only."),
     ("text", "A `text` can hold others, each with its own style, `href` or `press`: `contract vocab rich-text`."),
     (
         "iframe",

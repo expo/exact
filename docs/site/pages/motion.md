@@ -660,7 +660,20 @@ On the web, omit `gesture` on the `transformDragFor` handle. Its drag recognizer
 
 For the release alone, put `gesture="photo-transform(...)"` on the moving element, as in [Gestures](#gestures). The web, iOS and Android deliver the drag, macOS does not deliver it yet, and Linux refuses it.
 
-`touch-action` differs by host. The web prints every CSS value, and sets its own value on a gesture element or a drag handle. iOS takes `auto`, `none`, `pan-x` and `pan-y`, which choose the pans an enclosing scroll view can take, and refuses `manipulation` and `pinch-zoom` with `host.ios.node.N.style.touch_action`. On Android, `none`, `pan-x` and `pan-y` narrow the axes an enclosing scroll view can take from a finger, but not from a mouse wheel. macOS uses it to pick the axis of a `pan=` mouse drag. Linux takes only `none`, and only on a `heightDragFor` or `reorderFor` handle.
+`touch-action` differs by host:
+
+- **Web:** prints every CSS value. On an element with `gesture`, the page replaces your value with the one that the gesture needs. A `heightDragFor` or `transformDragFor` handle has a default value, and yours takes its place.
+- **iOS:** takes literal `auto`, `none`, `pan-x` and `pan-y`, which choose the pans an enclosing scroll view can take. It refuses computed values and every other value, such as `manipulation`, `pinch-zoom` and `pan-left`, with `host.ios.node.N.style.touch_action`.
+- **Android:** `none`, `pan-x` and `pan-y` narrow the axes an enclosing scroll view can take from a finger, but not from a mouse wheel.
+- **macOS:** uses it to pick the axis of a `pan=` mouse drag.
+- **Linux:** takes only `none`, and only on a `heightDragFor` or `reorderFor` handle.
+- **Windows:** refuses it.
+
+On iOS and macOS, a `canvas` declared under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) keeps every scroll that starts on it by default. Write a literal `touch-action` to leave some scrolls to the page around it:
+
+- `touch-action="pan-y"` leaves scrolls up and down.
+- `touch-action="pan-x"` leaves scrolls to the sides.
+- `touch-action="auto"` leaves both.
 
 ## Haptic patterns on iOS
 
@@ -695,7 +708,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |
 | `host.android.transition.<property>` | Android | A transition names `opacity`, `rotate` or `translate` but cannot play. |
 | `value.style.press_haptic` | Android, Linux | `-exact-press-haptic`. |
-| `style-binding.computed` | iOS, Android, Linux | A computed `animation` value on iOS, or a bound `transition` on Android. |
+| `style-binding.computed` | iOS, macOS, Android, Linux | A computed `animation` value on iOS, a bound `transition` on Android, or a computed `touch-action` on macOS, Android or Linux. |
 | `resources.transient` | iOS, macOS, Android, Linux | `when env.reducedMotion:` in a `style` block. |
 | `host.macos.keyframe-animations` | macOS | An entry or exit animation uses an unsupported track, such as `background-color`. |
 

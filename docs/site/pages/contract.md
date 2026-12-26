@@ -1290,7 +1290,8 @@ resource feed = articles(cursor ?? 0)
   limit 10
 ```
 
-- Changing another input, such as a search query, clears the pages and starts again at the first page. When a `when` condition turns false, the list clears and waits for the condition to become true again.
+- Changing another argument, such as a search query, clears the pages and starts again at the first page. An answer or a record that the arguments or `next` read counts as a whole: with `articles(floor(latest.revision / 100), cursor)`, every new answer of `latest` starts the list again. Read the value through a derive, as in `derive cutoff = floor(latest.revision / 100)`. Then only a new `cutoff` starts it again.
+- When a `when` condition turns false, the list clears and waits for the condition to become true again. A change that leaves the condition true keeps the pages.
 - If a later page returns the same token that asked for it, the request fails with the code `pagination`.
 - A paginated resource takes no `else`, `with`, `keep` or `for`.
 - A route's screen cannot declare one (`syntax-resource-pages-for`). Declare it in the root component, and pass its pages and actions to the screen as props.
@@ -1607,7 +1608,11 @@ component App:
       text `${quote}, ${page}`
 ```
 
-This shows `ja-JP, en`. `langOf` gives the nearest `lang` on the element or around it, as it is written. Without one it gives the page’s language: the tag of the strings table that `t` reads. `lang` in `app.json` takes the place of the base table’s tag, and an app with neither is `en`. A component finds its own place with `localId`: `derive own = localId("own")`, `column id=own` and `langOf(own)`. Give each row of a list an `id` of its own too. `canonicalLocale` writes a tag in its usual form and gives `""` for text that is no language tag. Linux and Windows have no `lang` attribute yet, so `langOf` gives the page’s language there.
+This shows `ja-JP, en`. `langOf` gives the nearest `lang` on the element or around it, as it is written. Without one it gives the page’s language: the tag of the strings table that `t` reads. `lang` in `app.json` takes the place of the base table’s tag, and an app with neither is `en`.
+
+A component finds its own place with `localId`: `derive own = localId("own")`, `column id=own` and `langOf(own)`. Give each row of a list an `id` of its own too. `canonicalLocale` writes a tag in its usual form and gives `""` for text that is no language tag.
+
+The web, Android and Linux accept `lang` and also [choose glyphs and line breaks by it](contract-grammar.md#the-language-of-a-text). `exact check` refuses `lang` for iOS, macOS and Windows. Leave it out for those hosts, where `langOf` then gives the page’s language. If the app also runs on a host that accepts `lang`, put the section in a component and [use another file on one platform](#use-another-file-on-one-platform).
 
 #### Plural forms
 

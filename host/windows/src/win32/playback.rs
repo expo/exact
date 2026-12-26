@@ -99,18 +99,19 @@ impl Playback {
                     None => runtime.clone().and_then(|_| {
                         let source = files
                             .source(&track.source, video, || shared.lock().unwrap().reader(load))?;
+                        let mut reader = None;
                         let mut active = Player::open(load, source, finish.clone(), |player| {
                             if timed {
                                 listen(player, load, &shared, &wake, seekable)?;
                             }
                             if video {
-                                video::attach(
+                                reader = Some(video::attach(
                                     player,
                                     load,
                                     shared.clone(),
                                     wake.clone(),
                                     finish.clone(),
-                                )?;
+                                )?);
                             }
                             if video || shared.lock().unwrap().pending_rate(load).is_some() {
                                 let signal = opened.clone();
@@ -136,6 +137,7 @@ impl Playback {
                             }
                             Ok(())
                         })?;
+                        active.reader = reader;
                         active.update(&shared, wake.as_ref())?;
                         current = Some(active);
                         Ok(())
@@ -175,16 +177,18 @@ impl Playback {
         next: Option<&AudioTrack>,
         volume: Option<f64>,
         rate: Option<f64>,
-        video: bool,
+        // The size of the box of a video, in pixels.
+        video: Option<(u32, u32)>,
         minimized: bool,
         admission: Option<&Admission>,
         idle: impl FnOnce() -> bool,
     ) -> Option<AudioEvent> {
         let mut state = self.state.lock().unwrap();
-        state.video = video;
+        state.video = video.is_some();
+        state.room = video.unwrap_or_default();
         state.minimized = minimized;
-        let changed = state.request_rate(rate);
-        if state.update_playback(next, volume) || changed || state.ready() {
+        let changed = state.request_rate(rate) | state.update_playback(next, volume);
+        if changed || state.ready() || state.wants_still(state.load) {
             let _ = self.signal.try_send(());
         }
         match admission {
@@ -296,6 +300,7 @@ struct Player {
     paused: bool,
     volume: Option<f64>,
     released: bool,
+    reader: Option<Arc<video::Reader>>,
 }
 
 impl Player {
@@ -348,7 +353,27 @@ impl Player {
             }
             session.SetPosition(TimeSpan { Duration: ticks })?;
         }
+        self.still(shared, wake);
         Ok(())
+    }
+
+    /// Copy the paused frame at the size of its box. The last picture stays if that fails.
+    fn still(&self, shared: &Mutex<State>, wake: &dyn Fn()) {
+        let Some(reader) = &self.reader else {
+            return;
+        };
+        let mut state = shared.lock().unwrap();
+        let Some(room) = state.begin_still(self.load) else {
+            return;
+        };
+        let epoch = state.epoch();
+        drop(state);
+        let Ok(picture) = reader.still(&self.player, room) else {
+            return;
+        };
+        if shared.lock().unwrap().still(self.load, epoch, picture) {
+            wake();
+        }
     }
 
     fn open(
@@ -364,6 +389,7 @@ impl Player {
             paused: true,
             volume: None,
             released: false,
+            reader: None,
         };
         let player = &active.player;
         player.SetAutoPlay(false)?;
@@ -389,3 +415,7 @@ impl Drop for Player {
         let _ = self.source.Close();
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/player/still.rs"]
+mod still;

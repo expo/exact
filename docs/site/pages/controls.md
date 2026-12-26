@@ -244,7 +244,7 @@ component App:
       text `Plan: ${plan}`
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. A `select` holds only `option` elements, and each `option` belongs in a `select` (`lower-option-parent`).
+This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. A `select` holds only `option` and `optgroup` elements, and each `option` belongs in one of them (`lower-option-parent`).
 
 On the web, iOS and macOS, use `for`, `if` or `match` to change the list of options. Give each option a stable value so a choice survives a change in order. On these three hosts, the picker stays blank until an option matches the bound value.
 
@@ -263,6 +263,32 @@ component App:
 ```
 
 On Android, Linux and Windows, use fixed options and bind a value that matches one of them. For a changing list on these hosts, put a button for each choice in a column (`select.options`).
+
+### Group options under headings
+
+On the web, put options in an `optgroup` to show them under a heading in the menu:
+
+```contract
+component App:
+  state choice = "basic"
+  state installed = ["basic", "cloze"]
+  state offline = false
+  action goOffline:
+    offline = true
+  view:
+    column gap=8 padding=16:
+      select bind=choice aria-label="Note type":
+        optgroup label="Installed":
+          for name in installed key=name:
+            option name value=name
+        optgroup label="Suggested" disabled=offline:
+          option "Listening" value="listening"
+      button "Go offline" press=goOffline
+```
+
+`label` is required, and it can change while the app runs. `disabled` disables every option in the group. A group holds options, directly or through `for`, `if` and `match`, and no other group. Options can also stand before, between and after the groups. The bound value finds its option in any group, so the choice stays when an option moves to another one. The browser draws the heading, which nobody can choose.
+
+`exact check` refuses a group on iOS, macOS, Android, Linux and Windows (`select.optgroup`). For those hosts, put the options directly in the `select`.
 
 ### Choose one entity by its ID
 

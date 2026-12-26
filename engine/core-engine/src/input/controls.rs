@@ -820,14 +820,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> Option<(SlotId, u32)> {
         use exact_core::scene_delta::StringProperty::{SemanticTag, Value};
         let reader = self.session.as_ref()?.reader();
+        let tagged = |row: &exact_core::scene_delta::TextNode, name: &str| {
+            row.properties
+                .string(SemanticTag)
+                .is_some_and(|tag| tag == name)
+        };
+        // An option stands in the select or in one of its groups, which can disable it.
         let matching = |child| {
             let row = reader.get(child)?;
-            if row.layout?.parent != Some(id)
-                || !row
-                    .properties
-                    .string(SemanticTag)
-                    .is_some_and(|tag| tag == "option")
-            {
+            let parent = row.layout?.parent?;
+            let held = parent == id || {
+                let group = reader.get(parent)?;
+                tagged(&group, "optgroup")
+                    && group.layout?.parent == Some(id)
+                    && !self.view.slot_disabled(&reader, parent)
+            };
+            if !held || !tagged(&row, "option") {
                 return None;
             }
             let matches = match row.properties.string(Value) {
@@ -849,8 +857,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Some(child) = original {
             return matching(child);
         }
-        let children = reader.child_order(id);
-        (0..children.len()).find_map(|i| matching(children.get(i)?))
+        let within = |parent, find: &dyn Fn(SlotId) -> Option<(SlotId, u32)>| {
+            let children = reader.child_order(parent);
+            (0..children.len()).find_map(|i| find(children.get(i)?))
+        };
+        within(id, &|child| {
+            matching(child).or_else(|| within(child, &matching))
+        })
     }
 
     #[cfg(not(any(exact_core_product, exact_engine_development)))]

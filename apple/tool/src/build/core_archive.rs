@@ -215,7 +215,10 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     flags.extend(host_cfgs(plan, links));
     flags.extend_from_slice(release_size_flags(target, plan.development));
     push_rustflags(&mut args, &flags);
-    push_own_std(&mut args, target, plan.development);
+    // Cargo compiles the app's own library apart, and rustc refuses two builds of `std` in one link.
+    if plan.mac_store_package.is_none() {
+        push_own_std(&mut args, target, plan.development);
+    }
     args
 }
 
