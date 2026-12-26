@@ -5,7 +5,7 @@
 //! grouped list's row with its inset inside it.
 
 use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
-use crate::exact_runner::{Kernel, Offer};
+use crate::exact_runner::{Frame, Kernel, Offer};
 use exact_kernel_style::{PropId, StyleId};
 
 struct NoData;
