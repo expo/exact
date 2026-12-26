@@ -521,8 +521,8 @@ fn seeded_collection_hover_writes_only_from_live_pointer_targets() {
 
 #[cfg(feature = "commands")]
 #[test]
-fn seeded_collection_range_saves_one_normalized_commit_before_close() {
-    use exact_core_engine::forms::ControlEdit::Adjust;
+fn seeded_collection_range_saves_each_normalized_commit_before_close() {
+    use exact_core_engine::forms::ControlEdit::{Adjust, Commit};
     let saved = saved_by_controls(
         r#"  state level = 0
   state inputs = 0
@@ -534,14 +534,18 @@ fn seeded_collection_range_saves_one_normalized_commit_before_close() {
         r#"input type="range" value=level min=0 max=10 step=2 input=preview change=commit aria-label="Level""#,
         |list, input| {
             let t = target(list, "Level").unwrap();
-            for (value, commit) in [(3.8, false), (7.8, false), (7.8, true)] {
-                input
-                    .send(Action::Control(t, Adjust { value, commit }))
-                    .unwrap();
+            let slide = |value, commit| Adjust { value, commit };
+            for edit in [
+                slide(3.8, false),
+                slide(7.8, false),
+                Commit(7.8),
+                slide(2.1, true),
+            ] {
+                input.send(Action::Control(t, edit)).unwrap();
             }
         },
     );
-    assert_eq!(saved, ["8/8/3"]);
+    assert_eq!(saved, ["2/2/3", "8/8/2"]);
 }
 
 #[cfg(feature = "commands")]

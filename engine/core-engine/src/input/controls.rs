@@ -773,13 +773,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::Dropped;
         };
         let mut picker = None;
-        let (value, commit) = match action {
+        let (value, kinds): (String, &[_]) = match action {
             Control(edit) => match self.control_edit(node, *edit) {
                 Some(value) => value,
                 None => return Verdict::Dropped,
             },
             Choose(choice) if self.choice_target(node, choice) == Ok(Some(target)) => {
-                (choice.value.clone(), true)
+                (choice.value.clone(), &crate::forms::COMMITTED)
             }
             Files(wire) => {
                 picker = self
@@ -788,11 +788,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if picker.is_none() {
                     return Verdict::Dropped;
                 }
-                (wire.clone(), true)
+                (wire.clone(), &crate::forms::COMMITTED)
             }
             _ => return Verdict::Dropped,
         };
-        let events = self.control_events(id, commit);
+        let mut events = self.control_events(id, kinds.contains(&EventKind::Change));
+        events.0 &= kinds.contains(&EventKind::Input);
         let Some((payload, record)) = self.control_value(id, &value) else {
             return Verdict::Dropped;
         };

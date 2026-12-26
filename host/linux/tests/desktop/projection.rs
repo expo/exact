@@ -1273,7 +1273,7 @@ component Inbox:
 #[cfg(feature = "commands")]
 #[test]
 fn seeded_interactive_motion_preserves_a_range_until_release() {
-    use exact_core_engine::forms::ControlEdit::Adjust;
+    use exact_core_engine::forms::ControlEdit::{Adjust, Commit};
     let plan = contract::compile(
         r#"component Editor:
   state size = 25
@@ -1303,13 +1303,7 @@ fn seeded_interactive_motion_preserves_a_range_until_release() {
                 },
             ),
             Action::Presented(2),
-            Action::Control(
-                slider,
-                Adjust {
-                    value: 10.,
-                    commit: true,
-                },
-            ),
+            Action::Control(slider, Commit(10.)),
             Action::Presented(3),
             Action::End,
         ],

@@ -342,7 +342,12 @@ pub struct DialogInput {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ControlEdit {
     Toggle,
-    Adjust { value: f64, commit: bool },
+    Adjust {
+        value: f64,
+        commit: bool,
+    },
+    /// The end of a drag. Its adjustments already sent `input`, so only `change` follows.
+    Commit(f64),
 }
 
 /// The displayed option. Equal titles or values need not identify the same child.
