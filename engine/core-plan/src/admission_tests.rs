@@ -1514,3 +1514,34 @@ fn a_gradient_is_literal_and_paints_only_a_uikit_drawing() {
         );
     }
 }
+
+#[test]
+fn routes_render_cached_is_admitted_on_native_hosts() {
+    let plan = contract::compile(
+        r#"routes nav
+  home "/" render=cached Home
+component App
+  view
+    main navigationKey=`${top(nav).id}`
+      outlet
+component Home
+  view
+    text "Home"
+"#,
+    )
+    .unwrap();
+    for host in [
+        AdmissionHost::Portable,
+        AdmissionHost::UIKit,
+        AdmissionHost::AppKit,
+        AdmissionHost::AndroidCanvas,
+    ] {
+        let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+        assert!(
+            !report.missing.contains_key("routes.render.cached"),
+            "unexpected refusal on host: {:?}",
+            report.missing
+        );
+        assert_eq!(report.used.get("routes.render.cached"), Some(&1));
+    }
+}
