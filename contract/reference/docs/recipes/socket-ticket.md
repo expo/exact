@@ -1,15 +1,15 @@
 <!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
 
-# Recipe: subscribe to a WebSocket on the web
+# Recipe: subscribe to a WebSocket
 
-Open a declared WebSocket on a web page, subscribe to a feed, and show the latest price it sends.
+Open a declared WebSocket, subscribe to a feed, and show the latest price it sends.
 
-**Targets** Web
+**Targets** Web, iOS, macOS
 
 Use a declared WebSocket when a feed waits for a subscription before it sends
-the first price. Only the web opens one. iOS and macOS read
-[server-sent events](../../../../web/DATA.md#follow-a-declared-stream) and
-refuse a `wss:` source. Android, Linux and Windows refuse `event_streams`.
+the first price. For a feed that starts by itself, you can also use
+[server-sent events](../../../../web/DATA.md#follow-a-declared-stream).
+Android, Linux and Windows refuse `event_streams`, which both need.
 
 In `app.contract`, point the subscription at the **source** `book`.
 The resource `last` starts empty. Each text message must contain one
@@ -56,14 +56,14 @@ In `app.json`, grant the origin and name the resource that receives messages.
 ```
 
 `send` writes one JSON object with the parameter names as keys. The mutation
-returns `true` when the browser accepts the message. An acknowledgement from
+returns `true` when the browser or the system accepts the message. An acknowledgement from
 the service arrives separately on the stream. Use `queue` for several sends
 in order. Each send belongs to the connection open during its action.
 If there is no open connection, or it closes before the send leaves the
 queue, the send fails with `InvalidStateError`. This includes a send in the
 same action as `refresh last` or closing the resource gate. To send on the
 new connection, use `on_open`.
-More than 1 MiB waiting in the browser fails the send with `QuotaExceededError`.
+More than 1 MiB waiting to leave fails the send with `QuotaExceededError`.
 
 Each message renews the idle deadline. Silence for 60 seconds, a binary
 message, invalid data or a message over 64 KiB ends this stream with a
@@ -102,8 +102,7 @@ cannot read or an update that it refuses. A send while no connection is open
 still fails with `InvalidStateError`.
 
 To choose the delays yourself, leave `reconnect` out. Set a state in `closed`,
-and refresh the resource from a task that waits longer each time. This also
-works for server-sent events on iOS and macOS.
+and refresh the resource from a task that waits longer each time.
 
 ```contract
 type Book = { price: number }
@@ -180,16 +179,22 @@ new connection.
 
 If the service selects a subprotocol, add
 `header "Sec-WebSocket-Protocol" "graphql-transport-ws"` to `book`.
-The browser cannot attach an Authorization header. For a service you control,
-you can authenticate in the first JSON message.
+The connection fails if the server does not select it.
 
-If the service requires a single-use ticket in the upgrade URL, use a
+On iOS and macOS, `book` can have other `header` lines too, for example
+`header "X-Client" "{client}"` with the parameter `client`. An app with
+`event_streams` cannot have a sign-in, so a header cannot use `{secret:name}`.
+A browser cannot attach a header. `exact check web` refuses these lines.
+
+For a service you control, you can authenticate in the first JSON message on every host.
+
+On the web, if the service requires a single-use ticket in the upgrade URL, use a
 [trusted browser source](../../../../web/DATA.md#trusted-browser-sources).
 A refresh of a declared stream sends the same URL again, which would reuse the
 ticket. Request a fresh ticket over authenticated HTTPS for each connection, consume it once
 on the server and redact it from logs.
 
-`exact check web` and release builds require `wss:`. To test a loopback
-server over `ws:`, use `exact --static-web build . --dev --out dist` with
-a matching grant. A page with these declarations
+`exact check` and release builds require `wss:`. To test a loopback
+server over `ws:`, add a matching grant and make a development build: on the web,
+`exact --static-web build . --dev --out dist`. A page with these declarations
 cannot be a fragment or use snapshots, and its app cannot use client navigation.

@@ -5,6 +5,9 @@ use super::*;
 use exact_core_plan::WorkFailure;
 use exact_plan::{ActionsId, Value};
 
+#[cfg(any(exact_engine_development, exact_socket_streams))]
+mod sockets;
+
 /// A failure's code and message.
 type Why = (&'static str, String);
 
@@ -39,15 +42,27 @@ pub enum StreamCommand {
     /// The last bytes are read. Send the next ones.
     Read(u64),
     Stop(u64),
+    /// Send a text message, and report `Sent` when it has left. They leave in this order.
+    #[cfg(any(exact_engine_development, exact_socket_streams))]
+    Send(u64, String),
 }
 
 pub enum StreamInput<'a> {
-    /// The status, and the `Content-Type` as it arrived.
+    /// The status, and the `Content-Type` as it arrived. An open WebSocket has status 101.
     Open(u16, &'a str),
     Bytes(&'a [u8]),
     Closed,
     Idle,
     Failed(&'a str),
+    /// One text message of a WebSocket.
+    #[cfg(any(exact_engine_development, exact_socket_streams))]
+    Message(&'a str),
+    /// The connection brought what no other one can repair.
+    #[cfg(any(exact_engine_development, exact_socket_streams))]
+    Refused(&'a str),
+    /// Whether the first message still under way has left.
+    #[cfg(any(exact_engine_development, exact_socket_streams))]
+    Sent(bool),
 }
 
 #[derive(Clone, Copy)]
@@ -66,6 +81,8 @@ struct Connection {
     opened: Option<f64>,
     /// Connections in a row that carried no event.
     tries: u32,
+    #[cfg(any(exact_engine_development, exact_socket_streams))]
+    sends: sockets::Sends,
 }
 
 /// A connection that lasts this long starts the count of tries again.
@@ -92,6 +109,9 @@ pub(crate) struct Live {
     issued: Vec<Connection>,
     open: BTreeMap<u64, Connection>,
     commands: Vec<StreamCommand>,
+    /// Messages that no connection takes, each with its reason.
+    #[cfg(any(exact_engine_development, exact_socket_streams))]
+    refused: Vec<(Capability, &'static str)>,
 }
 
 impl Live {
@@ -142,7 +162,11 @@ impl Live {
     }
 
     fn stop(&mut self, id: u64) {
-        self.open.remove(&id);
+        let _ended = self.open.remove(&id);
+        #[cfg(any(exact_engine_development, exact_socket_streams))]
+        if let Some(mut connection) = _ended {
+            self.refuse_sends(&mut connection);
+        }
         self.commands.push(StreamCommand::Stop(id));
     }
 
@@ -171,6 +195,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(mut work) = released.pop() else {
             return;
         };
+        #[cfg(any(exact_engine_development, exact_socket_streams))]
+        if work.method == "socket" && !live.declared().is_empty() {
+            return live.message(work);
+        }
         let spec = (work.method == "GET").then(|| live.spec(&self.plan, &work.target));
         let Some(spec) = spec.flatten() else {
             released.push(work);
@@ -178,14 +206,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let accept = |name: &str| name.eq_ignore_ascii_case("accept");
         work.headers.retain(|(name, _)| !accept(name));
-        let events = ("Accept".into(), "text/event-stream".into());
-        work.headers.push(events);
+        if (work.url.get(..2)).is_none_or(|scheme| !scheme.eq_ignore_ascii_case("ws")) {
+            let events = ("Accept".into(), "text/event-stream".into());
+            work.headers.push(events);
+        }
         live.issued.push(Connection {
             work,
             spec,
             decoder: Decoder::default(),
             opened: None,
             tries: 0,
+            #[cfg(any(exact_engine_development, exact_socket_streams))]
+            sends: Default::default(),
         });
     }
 
@@ -198,6 +230,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Call after the carrier takes the requests and cancellations of the same turn. A stream
     /// whose arguments changed loses its value here, in a turn.
     pub fn take_stream_commands(&mut self) -> Vec<StreamCommand> {
+        #[cfg(any(exact_engine_development, exact_socket_streams))]
+        self.answer_refused();
         for connection in core::mem::take(&mut self.calls.live.issued) {
             let cap = &connection.work.capability;
             if self.stream_turn(cap, &StreamTurn::Subscribe) == Verdict::Accepted {
@@ -211,6 +245,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// `now` is any steady clock of the host, in milliseconds. It tells how long one lasted.
     pub fn stream_input(&mut self, id: u64, input: StreamInput<'_>, now: f64) -> Verdict {
         self.sync_auth_fence();
+        #[cfg(any(exact_engine_development, exact_socket_streams))]
+        if let StreamInput::Sent(sent) = input {
+            return self.message_sent(id, sent);
+        }
         let Some(mut connection) = self.calls.live.open.remove(&id) else {
             return Verdict::Cancelled;
         };
@@ -219,7 +257,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             clock_arm::advance_to(session, at.ms());
         }
         let reads = matches!(input, StreamInput::Bytes(_));
-        match self.read_stream(&mut connection, input, now) {
+        #[cfg(any(exact_engine_development, exact_socket_streams))]
+        let reads = reads || matches!(input, StreamInput::Message(_));
+        match self.read_stream(id, &mut connection, input, now) {
             Ok(()) => {
                 let live = &mut self.calls.live;
                 live.open.insert(id, connection);
@@ -228,7 +268,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
             Err(stop) => {
-                self.calls.live.stop(id);
+                let live = &mut self.calls.live;
+                #[cfg(any(exact_engine_development, exact_socket_streams))]
+                live.refuse_sends(&mut connection);
+                live.stop(id);
                 self.stop_stream(connection, stop, now);
             }
         }
@@ -240,12 +283,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     fn read_stream(
         &mut self,
+        _id: u64,
         connection: &mut Connection,
         input: StreamInput<'_>,
         now: f64,
     ) -> Result<(), Stop> {
         let spec = connection.spec;
         match input {
+            #[cfg(any(exact_engine_development, exact_socket_streams))]
+            StreamInput::Open(101, _) => self.open_socket(_id, connection, now)?,
             StreamInput::Open(status, media) => {
                 let media = media.split(';').next().unwrap_or_default().trim();
                 if status != 200 || !media.eq_ignore_ascii_case("text/event-stream") {
@@ -273,6 +319,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 return Err(Stop::Dropped(Some(("timeout", "Stream idle".into()))));
             }
             StreamInput::Failed(why) => return Err(Stop::Dropped(Some(("error", why.into())))),
+            #[cfg(any(exact_engine_development, exact_socket_streams))]
+            StreamInput::Message(text) => {
+                self.publish(connection, StreamTurn::Event(text.into(), spec.on_event))?;
+                connection.tries = 0;
+            }
+            #[cfg(any(exact_engine_development, exact_socket_streams))]
+            StreamInput::Refused(why) => return Err(failed(why)),
+            #[cfg(any(exact_engine_development, exact_socket_streams))]
+            StreamInput::Sent(_) => {}
         }
         Ok(())
     }

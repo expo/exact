@@ -111,10 +111,16 @@ mod reader {
         std::fs::write(&reader, source.replace(change.0, change.1)).unwrap();
         let main = dir.path().join("main.swift");
         std::fs::write(&main, include_str!("EventStreams.swift")).unwrap();
+        let stub = dir.path().join("Stub.swift");
+        let (mut header, mut links) = Default::default();
+        exact_apple_tool::build::streams::register("", super::STREAMS, &mut header, &mut links);
+        let stub_line = links.lines().find(|line| line.contains("func webSocket"));
+        std::fs::write(&stub, stub_line.unwrap()).unwrap();
         let binary = dir.path().join("reader");
         let status = Command::new("xcrun")
             .args(["swiftc", "-swift-version", "5", "-suppress-warnings"])
-            .args([&reader, &main])
+            .args([&reader, &main, &stub])
+            .arg(root.join("tests/StreamHost.swift"))
             .arg("-o")
             .arg(&binary)
             .status()

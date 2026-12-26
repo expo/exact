@@ -120,6 +120,45 @@ pub struct ResolvedStream {
     pub reconnect: bool,
 }
 
+impl ResolvedStream {
+    /// Check the address of a WebSocket against `net.websocket` in the manifest's grants.
+    /// Only a development build opens `ws:`, and only on loopback.
+    pub fn check_socket(
+        &self,
+        plan: &exact_plan::Plan,
+        manifest: &serde_json::Value,
+        development: bool,
+    ) -> Result<(), String> {
+        let Some(url) = self.socket_url else {
+            return Ok(());
+        };
+        let name = plan.str(self.resource);
+        let url = url::Url::parse(plan.str(url)).map_err(|e| e.to_string())?;
+        let loopback = match url.host() {
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            host => host == Some(url::Host::Domain("localhost")),
+        };
+        if url.scheme() == "ws" && !(development && loopback) {
+            return Err(format!(
+                "{name} needs wss:// outside a loopback development build"
+            ));
+        }
+        let grants = manifest["grants"].as_array().into_iter().flatten();
+        let grants = (grants.filter_map(serde_json::Value::as_str))
+            .filter(|g| g.split_whitespace().next() == Some("net.websocket"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if exact_data_seam::grants::admitting(&grants, None, url.as_str()).is_none() {
+            return Err(format!(
+                "Add `net.websocket {}` to grants in app.json for `{name}`",
+                url.origin().ascii_serialization()
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl EventStream {
     /// Bind one declaration for both web publication and hostless testing.
     pub fn resolve(&self, plan: &exact_plan::Plan, name: &str) -> Result<ResolvedStream, String> {
@@ -307,11 +346,12 @@ impl Manifest {
 
     /// The declared streams as a native build gives them to its engine. One row for each:
     /// the resource, `on_event`, `on_open`, `on_end`, `idle_ms` and `reconnect`, with `-` for
-    /// an action it does not name.
+    /// an action it does not name. The row of a WebSocket ends in `socket`.
     pub fn native_streams(
         &self,
         plan: &exact_plan::Plan,
         standalone: bool,
+        development: bool,
     ) -> Result<String, String> {
         let Some(streams) = self.json["event_streams"].as_object() else {
             return Ok(String::new());
@@ -323,13 +363,19 @@ impl Manifest {
             let stream = <EventStream as serde::Deserialize>::deserialize(options)
                 .map_err(|error| format!("event_streams.{name}: {error}"))?;
             let bound = stream.resolve(plan, name)?;
+            bound.check_socket(plan, &self.json, development)?;
             Ok(format!(
-                "{name} {} {} {} {} {}",
+                "{name} {} {} {} {} {}{}",
                 stream.on_event,
                 stream.on_open.as_deref().unwrap_or("-"),
                 stream.on_end.as_deref().unwrap_or("-"),
                 bound.idle,
                 u8::from(bound.reconnect),
+                if bound.socket_url.is_some() {
+                    " socket"
+                } else {
+                    ""
+                },
             ))
         });
         rows.collect::<Result<Vec<_>, String>>()
@@ -349,6 +395,7 @@ impl Manifest {
     pub(crate) fn check_sockets(
         &self,
         file: &contract_syntax::File,
+        host: Option<&str>,
         web: bool,
     ) -> Result<(), contract_lower::LowerError> {
         for source in &file.sources {
@@ -361,8 +408,20 @@ impl Manifest {
                 message,
                 span: source.span,
             };
-            if !web {
-                return Err(fail(format!("WebSocket source `{name}` requires the web publisher. Use a separate HTTP source on this target.")));
+            if !web && !matches!(host, Some("ios" | "macos")) {
+                return Err(fail(format!("WebSocket source `{name}` requires the web publisher or an iOS or macOS build. Use a separate HTTP source on this target.")));
+            }
+            // The browser's constructor takes a URL and subprotocols.
+            let mut headers = source.lines.iter().filter(|line| line.key == "header");
+            let refused = headers.find_map(|line| match line.words.first() {
+                Some(
+                    contract_syntax::SourceWord::Bare(field)
+                    | contract_syntax::SourceWord::Quoted(field),
+                ) if !field.eq_ignore_ascii_case("sec-websocket-protocol") => Some(field),
+                _ => None,
+            });
+            if let Some(field) = refused.filter(|_| host == Some("web")) {
+                return Err(fail(format!("A browser cannot set `{field}` on WebSocket source `{name}`. Use one Sec-WebSocket-Protocol token for a subprotocol or a single-use ticket in the URL for authentication.")));
             }
             let resources = file.components.iter().flat_map(|c| &c.resources);
             let one_shot = previews(file, name);

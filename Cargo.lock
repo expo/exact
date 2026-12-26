@@ -812,6 +812,7 @@ dependencies = [
  "sha2 0.10.9",
  "syn 2.0.119",
  "toml",
+ "url",
 ]
 
 [[package]]
@@ -1878,6 +1879,7 @@ dependencies = [
 name = "exact-apple-tool"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "contract",
  "contract-types",
  "exact-apple-images",
@@ -1942,6 +1944,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.10.9",
  "tempfile",
  "toml",
@@ -3313,6 +3316,7 @@ dependencies = [
 name = "exact-macos"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "contract",
  "contract-types",
  "exact-apple-stamp",
@@ -3341,6 +3345,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.10.9",
  "tempfile",
 ]

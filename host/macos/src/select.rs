@@ -169,6 +169,7 @@ macro_rules! selection_flags {
                 $(add(concat!("core.", stringify!($core)), *$core);)*
                 add("data_actor", !data_actor.is_empty());
                 add("event_streams", !event_streams.is_empty());
+                add("socket_streams", exact_apple_tool::build::streams::sockets(event_streams));
                 add("video_ticks", self.archive_plan.playback.video_ticks);
                 add("image_load", self.image_events.load);
                 add("image_error", self.image_events.error);

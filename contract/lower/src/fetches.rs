@@ -274,11 +274,13 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                     let lower = field.to_ascii_lowercase();
                     if !token(field) {
                         bad(format!("`{field}` is not a header name"));
-                    } else if socket && (lower != "sec-websocket-protocol" || !token(value)) {
-                        bad(format!("WebSocket cannot set `{field}` here. Use one Sec-WebSocket-Protocol token for a subprotocol or a single-use ticket in the URL for authentication."));
+                    } else if socket && lower == "sec-websocket-protocol" {
+                        if !token(value) {
+                            bad(format!("Give `{field}` one subprotocol name, such as \"graphql-transport-ws\"."));
+                        }
                     } else if FORBIDDEN.contains(&lower.as_str())
                         || lower.starts_with("proxy-")
-                        || (!socket && lower.starts_with("sec-"))
+                        || lower.starts_with("sec-")
                     {
                         bad(format!("`{field}` is a header the browser sets itself and drops from a request; leave it to the host"));
                     } else if fetch.headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(field)) {
