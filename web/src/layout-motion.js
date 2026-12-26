@@ -108,6 +108,21 @@
     return [[...motion.samples.map(pose), end], {duration}];
   }
 
+  // A box on its way can reach past the end of its scroller. An axis that needs no scrolling at the
+  // new layout offers none during the motion. An embedded view leaves the page around it alone.
+  function holding(node) {
+    const page = document.documentElement;
+    let port = node, css;
+    do css = (port = parentOf(port)) && getComputedStyle(port);
+    while (port !== root.host && port !== page && css.overflowX === 'visible' && css.overflowY === 'visible');
+    if (port === root.host || port === page && getComputedStyle(document.body).overflow !== 'visible') return;
+    const hold = {};
+    for (const [axis, side] of [['overflowX', 'Width'], ['overflowY', 'Height']]) {
+      if ((css[axis] === 'auto' || port === page && css[axis] === 'visible') && port['scroll' + side] <= port['client' + side]) hold[axis] = 'hidden';
+    }
+    return Object.keys(hold).length && {port, hold};
+  }
+
   // The size belongs to a plate behind the element. The plate wears the element's paint, so its
   // corners, border and shadow keep their form while only this empty box changes size.
   function prepare(node) {
@@ -117,8 +132,11 @@
     for (const name of [...paint, 'overflowX', 'overflowY', 'display', 'minWidth', 'minHeight', 'clipPath']) parts.css[name] = css[name];
     parts.borders = ['Top', 'Right', 'Bottom', 'Left'].map(side => parseFloat(css[`border${side}Width`]) || 0);
     parts.radii = ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map(corner => css[`border${corner}Radius`].split(' ')[0]);
-    const painted = css.backgroundColor !== 'rgba(0, 0, 0, 0)' || css.backgroundImage !== 'none' || css.boxShadow !== 'none' ||
-      css.backdropFilter !== 'none' || css.outlineStyle !== 'none' || parts.borders.some(v => v);
+    Object.assign(parts, holding(node));
+    const bare = ['backgroundImage', 'boxShadow', 'backdropFilter', 'outlineStyle'].every(name => css[name] === 'none') && !parts.borders.some(v => v);
+    const painted = !bare || css.backgroundColor !== 'rgba(0, 0, 0, 0)';
+    // One color in a square box looks the same scaled, so that plate is never laid out again.
+    parts.flat = bare && free && css.filter === 'none' && parts.radii.every(r => r === '0px') && width && height;
     // A virtualized list finds a row as the first child of its slot.
     if (!resizes || !painted || parts.picture/*windows{*/ || parentOf(node).dataset.k?.startsWith('w:')/*}else{*//*}windows*/) return parts;
     const box = node.getBoundingClientRect(), plate = motion.plate = document.createElement('div');
@@ -131,13 +149,13 @@
     return parts;
   }
 
-  function show(node, {css, free, added, width, height, resizes, picture, borders, radii, fit, running}) {
+  function show(node, {css, free, added, width, height, resizes, picture, borders, radii, fit, running, flat, port, hold}) {
     const motion = moving.get(node), {plate} = motion, px = (...values) => values.map(v => v + 'px').join(' ');
     const scales = motion.scales = picture && resizes && free && width && height, [ox, oy] = css.transformOrigin.split(' ').map(parseFloat);
-    const place = ([x, y, w, h]) => {
+    const place = ([x, y, w, h], scaled) => {
       if (!free) return {translate: px(x, y)};
-      const sx = 1 + w / width, sy = 1 + h / height;
-      return {transform: scales ? `translate(${px(x - ox * (1 - sx))},${px(y - oy * (1 - sy))}) scale(${sx},${sy})` : `translate(${px(x)},${px(y)})`};
+      const sx = Math.max(0, 1 + w / width), sy = Math.max(0, 1 + h / height);
+      return {transform: scaled ? `translate(${px(x - ox * (1 - sx))},${px(y - oy * (1 - sy))}) scale(${sx},${sy})` : `translate(${px(x)},${px(y)})`};
     };
     const clipped = [css.overflowX, css.overflowY], clips = resizes && !picture && css.clipPath === 'none' &&
       (clipped.some(v => v !== 'visible') || node.matches(fields));
@@ -150,11 +168,12 @@
     };
     const composite = !free && added ? 'add' : 'replace';
     motion.since = stamp;
-    animate(node, place, {composite});
+    animate(node, pose => place(pose, scales), {composite});
     motion.parts[0].onfinish = () => {
       stop(node);
       changes.takeRecords();
     };
+    if (hold) animate(port, () => hold);
     if (clips) animate(node, ([, , w, h]) => ({clipPath: `inset(${px(top, right - w, bottom - h, left)} round ${inner})`}));
     // A closing box shows its content up to the moving edge, which the clip above follows.
     if (clips && motion.moves.some(({change}) => change[2] > 0 || change[3] > 0) && /flex|grid/.test(css.display) &&
@@ -179,8 +198,8 @@
       else animation.startTime = source.startTime;
       motion.parts.push(animation);
     }
-    animate(plate, place, {composite});
-    animate(plate, ([, , w, h]) => ({width: px(Math.max(0, width + w)), height: px(Math.max(0, height + h))}));
+    animate(plate, pose => place(pose, flat), {composite});
+    if (!flat) animate(plate, ([, , w, h]) => ({width: px(Math.max(0, width + w)), height: px(Math.max(0, height + h))}));
     animate(node, () => clear);
   }
 

@@ -122,6 +122,22 @@ const fragment = `component App:
     column testId="top" width=(open ? 300 : 100) background-color="#ddeeff" -exact-layout-transition="400ms linear":
       button "Toggle" testId="toggle" press=toggle
 `;
+// A page of flat boxes beside a sidebar, taller than the window. While the sidebar closes, the page
+// reaches past the right edge of the window.
+const sidebar = `style Move:
+  -exact-layout-transition="200ms linear"
+component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    main display="flex" flex-direction="row":
+      view class=Move testId="side" width=(open ? 240 : 72) overflow="hidden" background-color="#ccddee":
+        button "Toggle" testId="toggle" press=toggle white-space="nowrap"
+      view class=Move testId="page" flex=1 height=2000:
+        text "Page title" testId="title"
+        view class=Move testId="card" height=80 background-color="#334455"
+`;
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="60"><rect width="50" height="60"/></svg>';
 
 const dir = mkdtempSync(resolve(tmpdir(), 'exact-layout-motion-'));
@@ -130,7 +146,7 @@ beforeAll(() => {
   writeFileSync(resolve(dir, 'app.json'), '{"app":{"id":"dev.exact.test.layout-motion","name":"LayoutMotion"},"host":{"web":{}}}');
   const cli = webPublisher(process.env.EXACT_BIN);
   for (const [site, source, ...flags] of [['app', app], ['embed', app, '--embed'], ['list', list], ['extras', extras],
-    ['scalar', scalar], ['routed', routed, '--embed', '--history', 'memory'], ['fragment', fragment, '--fragment', 'host']]) {
+    ['scalar', scalar], ['routed', routed, '--embed', '--history', 'memory'], ['fragment', fragment, '--fragment', 'host'], ['sidebar', sidebar]]) {
     writeFileSync(resolve(dir, 'app.contract'), source);
     const built = Bun.spawnSync([cli, '--static-web', 'build', dir, '--out', resolve(dir, site), ...flags], {cwd: root});
     const output = built.stdout.toString() + built.stderr.toString();
@@ -443,6 +459,30 @@ for (const engine of engines) {
     await press(page, 'toggle');
     await at(page, 200);
     expect((await plate(page, 'top')).box[1]).toBe(200);
+    await page.close();
+  });
+
+  test(`${engine}: a sidebar carries the page beside it, which gains no scrolling and no layout per frame`, async () => {
+    const page = await open(await suiteBrowser(engine), 'sidebar/', {viewport: {width: 900, height: 600}});
+    await page.evaluate(() => scrollTo(0, 100));
+    await press(page, 'toggle');
+    const layouts = engine === 'chromium' && await page.context().newCDPSession(page);
+    if (layouts) await layouts.send('Performance.enable');
+    const laidOut = async () => layouts && (await layouts.send('Performance.getMetrics')).metrics.find(({name}) => name === 'LayoutCount').value;
+    let before;
+    for (const [ms, edge] of [[50, 198], [100, 156], [150, 114]]) {
+      await at(page, ms);
+      expect([(await plate(page, 'side')).box[1], (await box(page, 'page'))[0], (await box(page, 'title'))[0]]).toEqual([edge, edge, edge]);
+      expect((await plate(page, 'card')).box.slice(0, 2)).toEqual([edge, 900 - edge]);
+      before ??= await laidOut();
+    }
+    expect(await laidOut()).toBe(before);
+    // The page keeps its place, and the axis that fits offers no scrolling.
+    expect(await page.evaluate(() => [getComputedStyle(document.documentElement).overflowX, scrollX, scrollY])).toEqual(['hidden', 0, 100]);
+    await page.evaluate(() => document.getAnimations().forEach(animation => animation.finish()));
+    await page.waitForFunction(() => !document.querySelector('[inert]'));
+    expect(await page.evaluate(() => [getComputedStyle(document.documentElement).overflowX, scrollY])).toEqual(['visible', 100]);
+    expect([await box(page, 'side'), await box(page, 'page')]).toEqual([[0, -100, 72, 2000], [72, -100, 828, 2000]]);
     await page.close();
   });
 
