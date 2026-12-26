@@ -4,6 +4,7 @@ import Foundation
 /// Menu key equivalents and event dispatch use the same logical key and modifiers (LLP 1253.001).
 struct MacKeyChord: Hashable {
   static let settings = MacKeyChord(key: ",", modifiers: .command)
+  static let sidebar = MacKeyChord(key: "s", modifiers: [.command, .control])
   let key: String
   let modifiers: NSEvent.ModifierFlags
 
@@ -233,6 +234,7 @@ final class MacMainMenuController: NSObject {
     if activeHost !== menuHost {
       activeHost?.removeProjectedMenusFromMainMenu()
       activeHost = menuHost
+      menuHost.offerSidebarKey(main)
       activateMacDock(self, menuHost)
     }
     menuHost.syncMountedProjection()
@@ -375,6 +377,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   @MainActor private func installProjectionOnMainMenu() {
     guard let mainMenu = NSApp?.mainMenu else { return }
     removeProjectedMenusFromMainMenu()
+    offerSidebarKey(mainMenu)
     guard !projectedItems.isEmpty else { return }
     // Only a command with a shortcut can take one from a standard item.
     var standard: [NSMenuItem] = []
@@ -455,6 +458,13 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       keyItems[chord, default: KeyItems()].commands.append(item)
     }
     syncEditorKeys(refresh: true)
+  }
+
+  // A command of the app takes the sidebar's shortcut also when it has no menu item.
+  @MainActor func offerSidebarKey(_ mainMenu: NSMenu) {
+    guard let item = macSidebarItem(mainMenu) else { return }
+    keyItems[.sidebar] = KeyItems(standard: item)
+    syncKey(.sidebar)
   }
 
   // The menus stay in the bar while the app is inactive and the window is not key.

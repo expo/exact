@@ -35,5 +35,5 @@ The terminal has no `exact check` host. `exact tui build` refuses styles a termi
 
 - **Apple TV.** No `exact` command builds for tvOS. For Apple Watch, [put a watch app](../../../@main/contract/reference/APP-JSON.md#an-apple-watch-app) in your iPhone app.
 - **Games on Windows.** `exact check windows` refuses `Canvas` and `exactSurface()`, which show a game in an app. Build the game for another platform.
-- **Some controls on Android.** `exact check android` refuses radio buttons, steppers, file inputs, and inputs for a time, a date with a time, a month, a week or a colour. [What Android shows](android.md#what-android-shows) names another control for most of them.
+- **Some controls on Android.** `exact check android` refuses radio buttons, steppers, file inputs, and inputs for a month, a week or a colour. [What Android shows](android.md#what-android-shows) names another control for most of them.
 - **A signed Windows app or an installer.** `exact build windows` writes a folder that runs where you put it. With `--release` it also writes a zip to share. Windows can warn people who download it, because the program is not signed.

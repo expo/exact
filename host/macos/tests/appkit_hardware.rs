@@ -286,6 +286,29 @@ fn appkit_reports_the_system_scheme_under_window_overrides() {
     ]);
 }
 
+#[test]
+fn appkit_reports_each_display_setting_that_the_app_reads() {
+    check_viewport(&[
+        include_str!("../swift/WindowInsets.swift"),
+        include_str!("../swift/SystemScheme.swift"),
+        include_str!("../swift/DisplayPreferences.swift"),
+        include_str!("DisplayPreferences.swift"),
+    ]);
+}
+
+#[test]
+fn show_borders_calls_back_while_somebody_observes_it() {
+    let source = [
+        include_str!("../swift/ShowBorders.swift"),
+        include_str!("ShowBorders.swift"),
+    ]
+    .join("\n");
+    let status = Command::new("xcrun")
+        .args(["swift", "-e", &source])
+        .status();
+    assert!(status.unwrap().success());
+}
+
 fn check_viewport(parts: &[&str]) -> String {
     let shared = concat!(
         include_str!("../swift/PageZoom.swift"),
@@ -503,6 +526,19 @@ fn build_window_fixture(
             );
         links = root.join("Links.swift");
         fs::write(&links, held).unwrap();
+    }
+    if name == "Panes" {
+        // The checks fill the worker's queue for the split.
+        let source = fs::read_to_string(&links).unwrap();
+        let binding = "private let macSetSplitWidth = ";
+        assert!(source.contains(binding) && selected.worker_engine);
+        let held = "@MainActor var macSplitQueueFull = false
+@MainActor private func macSetSplitWidth(
+  _ session: UnsafeMutableRawPointer, _ route: UInt32, _ width: UInt32
+) -> Int32 { macSplitQueueFull ? -2 : macSendSplitWidth(session, route, width) }
+private let macSendSplitWidth = ";
+        links = root.join("Links.swift");
+        fs::write(&links, source.replace(binding, held)).unwrap();
     }
     if name == "ListHeaders" {
         let source = fs::read_to_string(&links).unwrap();
@@ -767,6 +803,7 @@ mod floor;
 mod geometry;
 mod images;
 mod pages;
+mod panes;
 mod paste;
 mod reorder;
 mod slices;

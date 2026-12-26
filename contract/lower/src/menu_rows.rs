@@ -186,6 +186,7 @@ pub(crate) fn names_ids(attr: &str) -> bool {
         "interestfor"
             | "id"
             | "aria-actions"
+            | "aria-details"
             | "aria-describedby"
             | "aria-labelledby"
             | "aria-controls"

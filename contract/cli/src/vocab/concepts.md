@@ -271,6 +271,8 @@ test "a course is picked"
 - In a test or a drive, `type` picks an option by its `value`; a tap does not open the menu.
 - An option whose `value` is `""` stands for none chosen ("None", "Choose…"). Two to five
   short options are a `choice` (a segmented control).
+- On the web, `optgroup label="Installed"` around some of the options puts them under a
+  heading in the menu, and its `disabled` disables them all. The other hosts refuse it.
 - A `select` is no wider than what holds it (an implied `max-width: 100%`), however long its
   options. Beside a label in a row it keeps its width until the row is full: let the row
   wrap (`flex-wrap="wrap"`), or give the select `min-width=0` to shrink with the row.
@@ -1627,6 +1629,12 @@ selected text. Write the button directly after its `input` or `textarea`, give t
 system's commands and Markdown's Format, in document order. The button also stays in the page, where
 the keyboard and assistive technology reach it.
 
+`-exact-menu="selection only"` shows the action in that menu alone. The page has no button and no
+gap for it, and Tab and VoiceOver do not find one there. VoiceOver reads the action in the menu.
+Give the button `aria-keyshortcuts` when a person with a hardware keyboard needs the action often,
+and put it inside `if` to take the action away. A Contract test taps it by its `testId`. Without
+`only`, a button that `display="none"` hides is not in the menu either.
+
 The menu offers the action while the field has one unbroken selection and no input method is
 composing. Choosing it runs `press` if the field still has the same text and selection. The handler
 can take the selection as a `TextRange`. A press in the page gives the field's current selection,
@@ -1668,7 +1676,7 @@ component App
   view
     column
       input id="word" bind=word aria-label="Word"
-      button "Edit Reading" aria-controls="word" -exact-menu="selection" press=ask
+      button "Edit Reading" aria-controls="word" -exact-menu="selection only" press=ask
       match asked
         some(range)
           input submit=submit aria-label=`Reading of ${range.start}–${range.end}`
@@ -1679,8 +1687,8 @@ component App
 Other hosts refuse the value with `lower-menu-placement`. A search field, a password field, a
 field with `multiple` and a field whose `type` is not a literal take no action. Put an ordinary button beside the field there.
 
-## text-range: replace the text that a late answer belongs to
-names: TextRange, commitTextRange, RangeResult, dictation, transcript, stale selection
+## text-range: replace the text that a late answer belongs to, and learn what a field selected
+names: TextRange, commitTextRange, RangeResult, dictation, transcript, stale selection, setSelectionRange then, selection result, same selection, marked text
 
 On iOS and macOS a `TextRange` is a selection that belongs to one text in one field. It has `start`
 and `end`, in UTF-16 offsets. Only the host makes one: `selectionchange=act` on a plain field, or
@@ -1724,6 +1732,38 @@ component App
 - Two records with the same text look alike to the field. Give each record a field of its own, so
   that the other record ends the range: `for card in [current] key=card.id`, with the field in it.
 - A password field gives no range. Other hosts refuse the type with `lower-text-range`.
+
+`selectionchange` runs only when a selection changes. On the web, iOS and macOS, `then=` on
+`setSelectionRange` runs an action once for each call, also when the field already had the range.
+The action takes the values you pass, then `outcome: string, start: number, end: number`.
+
+```contract
+component App
+  state draft = "A猫B"
+  state request = 0
+  state ready = false
+  action selected(ticket: number, outcome: string, start: number, end: number)
+    if ticket == request
+      ready = outcome == "selected" && start == 1 && end == 2
+  action selectWord
+    let next = request + 1
+    request = next
+    ready = false
+    focus("draft")
+    setSelectionRange("draft", 1, 2, then=selected(next))
+  view
+    column
+      textarea id="draft" bind=draft aria-label="Draft"
+      button "Select word" press=selectWord
+      button "Next" disabled=!ready
+```
+
+- `selected`: the field has the range from `start` to `end`, in UTF-16 offsets. An offset past the
+  text moves to its end, so compare them with the ones you asked for.
+- `composing`: an input method has marked text, and that text stays. Ask again in `compositionend`.
+- `unavailable`: the field is missing, hidden, disabled or behind a dialog, has no focus on iOS, or
+  its text or selection changed first. The offsets of a refusal are -1.
+- On the web, an action cannot name itself with `then=`.
 
 ## ::placeholder: a text field's placeholder colour
 names: placeholder, placeholder-color, -exact-placeholder-color, placeholderTextColor, ::before, ::after
@@ -1993,6 +2033,10 @@ component App:
       button "Share Card" press=shareCard
       button "Share Link" press=shareLink
 ```
+
+On the web, `send outcome = share(url=link)` with `mutation outcome as shape string`
+gives the app `"handoff"` or `"cancelled"`, and `failed(outcome)` is true when the
+sheet did not open or its share failed. The other hosts refuse it.
 
 A browser can lack a share sheet. Show the button where the `canShare` field
 of `exactPage()` is true, and a `copyText` button elsewhere. When a host
@@ -2470,5 +2514,26 @@ component App:
 ```
 
 - The value is one or more literal ids, separated by spaces. Each belongs to a `button` with `press` in the same component and, in a `for`, in the same row.
-- Use it on a `text`, a `button`, a `link` or an element with a widget role.
+- Use it on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role.
 - VoiceOver on iOS and macOS and TalkBack on Android offer the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it. Linux and Windows refuse it.
+
+## aria-details: more to hear on demand
+names: accessibilityCustomContent
+
+Keep a row's name short and offer the rest when a screen reader's user asks.
+
+```contract
+component App:
+  view:
+    column role="group" a11y-merge=true aria-details="history":
+      text "Cat"
+      dl id="history":
+        dt:
+          text "Seen"
+        dd:
+          text "12 times"
+```
+
+- The value is one or more literal ids of `dl` elements in the same component and, in a `for`, in the same row.
+- Use it on a box with `role="group" a11y-merge=true`, a `text`, a `button`, a `link` or an element with a widget role. A list inside a merged box stays out of its name.
+- VoiceOver on iOS and macOS has each term and its description under More Content. The web writes the attribute. Android, Linux and Windows refuse it.

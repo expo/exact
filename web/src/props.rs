@@ -85,6 +85,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::AccessibilityRequired => Attribute("aria-required", Printer::Boolean, Target::Any),
         P::AccessibilityAtomic => Attribute("aria-atomic", Printer::Boolean, Target::Any),
         P::AccessibilityActions => Attribute("aria-actions", Printer::References, Target::Any),
+        P::AccessibilityDetails => Attribute("aria-details", Printer::References, Target::Any),
+        P::AccessibilitySpeakAs => Attribute("data-exact-speak-as", Printer::String, Target::Any),
         P::AccessibilityControls => Attribute("aria-controls", Printer::References, Target::Any),
         P::AccessibilityDescribedBy => Attribute("aria-describedby", Printer::References, Target::Any),
         P::AccessibilityLabelledBy => Attribute("aria-labelledby", Printer::References, Target::Any),
@@ -204,6 +206,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Text => Text,
         P::Markup => Elsewhere("constant reader pieces lower into ordinary child elements"),
         P::Atoms | P::AtomStyles | P::AtomFaces => Elsewhere("the editor projects atoms over source ranges, and read text draws them as labels"),
+        P::Decorations | P::DecorationStyles => Elsewhere("custom highlights paint the ranges of a field's text"),
         P::SemanticTag => Element,
         P::NavigationKey => Route,
         P::NavigationSelectedDetent | P::NavigationDetentRequest | P::NavigationGrabber => Inert("the browser has no native sheet detents or grabber"),
@@ -312,7 +315,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
         P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
         P::Start | P::End |
-        P::Decorations | P::DecorationStyles | P::Partition | P::MessageOrigins | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
+        P::Partition | P::MessageOrigins | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
         P::Orientationlock |
         P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
         P::AccessibilityDefaultFocus | P::ButtonRole | P::NeutralValue |
@@ -432,6 +435,14 @@ pub(crate) fn live(plan: &Plan) -> bool {
         })
 }
 
+/// An attribute that only this element has for the property.
+fn own_attribute(id: PropId, tag: &str) -> Option<(&'static str, Printer)> {
+    match (id, tag) {
+        (PropId::AccessibilityLabel, "optgroup") => Some(("label", Printer::String)),
+        _ => crate::disclosure::attribute(id, tag),
+    }
+}
+
 fn row(id: PropId, tag: &str, namespace: &str) -> Result<(&'static str, Printer), String> {
     if namespace == super::nodes::HTML && matches!(tag, "iframe" | "exact-preview") {
         match id {
@@ -440,7 +451,7 @@ fn row(id: PropId, tag: &str, namespace: &str) -> Result<(&'static str, Printer)
             _ => {}
         }
     }
-    if let Some(row) = crate::disclosure::attribute(id, tag) {
+    if let Some(row) = own_attribute(id, tag) {
         return Ok(row);
     }
     match disposition(id) {
@@ -715,11 +726,11 @@ pub(crate) fn direct(plan: &exact_plan::Plan, site: usize, id: PropId) -> Option
 /// The attribute that a write to the property changes on this element.
 pub(crate) fn written(plan: &Plan, site: usize, id: PropId) -> Option<(&'static str, Printer)> {
     let tag = direct(plan, site, PropId::SemanticTag).unwrap_or_default();
-    let own = || match disposition(id) {
+    let common = || match disposition(id) {
         Disposition::Attribute(name, printer, _) => Some((name, printer)),
         _ => None,
     };
-    crate::disclosure::attribute(id, tag).or_else(own)
+    own_attribute(id, tag).or_else(common)
 }
 
 pub(crate) fn literal(plan: &Plan, site: usize, id: PropId) -> Option<String> {

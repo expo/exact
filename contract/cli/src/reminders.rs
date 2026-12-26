@@ -1,4 +1,4 @@
-//! Refuse a reminder that Android would refuse when the call runs.
+//! Refuse a reminder that a host would refuse when the call runs.
 
 use crate::{modules::calls, CompileError, Manifest};
 use contract_syntax::{Expr, File, Span, TemplatePart};
@@ -40,6 +40,21 @@ pub(super) fn check_manifest(file: &File, manifest: &Manifest) -> Result<(), Vec
                     .into(),
             );
         }
+        let daily = written(options, "daily");
+        if let (Some(_), Some(daily)) = (written(options, "at"), daily) {
+            refuse(
+                "contract-module-argument",
+                daily.span(),
+                "Pass `at` for one time or `daily` for every day, not both.".into(),
+            );
+        }
+        if let Some((time, span)) = daily.and_then(literal).filter(|(time, _)| !is_time(time)) {
+            refuse(
+                "contract-module-argument",
+                span,
+                format!("Write `daily` as hours and minutes from \"00:00\" to \"23:59\", as in \"08:30\", not \"{time}\"."),
+            );
+        }
         let Some((id, span)) = written(options, "channelId").and_then(literal) else {
             return;
         };
@@ -52,6 +67,13 @@ pub(super) fn check_manifest(file: &File, manifest: &Manifest) -> Result<(), Vec
         }
     });
     errors.is_empty().then_some(()).ok_or(errors)
+}
+
+/// Whether the text is a time of day as a time field gives it, without seconds.
+fn is_time(text: &str) -> bool {
+    matches!(text.as_bytes(), [h1, h2, b':', m1, m2]
+        if [h1, h2, m1, m2].iter().all(|digit| digit.is_ascii_digit())
+            && &text[..2] < "24" && *m1 < b'6')
 }
 
 /// The value that the call passes for an option.

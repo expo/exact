@@ -28,6 +28,15 @@ final class SessionView: NSView {
   var fades: SessionView { self }
   func scale(_ id: UInt32, at: Double = 0, resting: CGFloat) -> CGFloat? { nil }
 }
+struct MacHeights {
+  static func drop(_ view: NSView) {}
+  func placing(_ id: UInt32, _ view: NSView, _ row: ExactSceneTransform?) {}
+  func follow(
+    _ box: NSView, _ timing: ExactSceneTransitionTiming, _ now: CFTimeInterval,
+    _ host: SessionView, _ snapshot: Snapshot
+  ) {}
+  func mirror(_ view: NSView, _ host: SessionView) {}
+}
 func appOuterShadowCarriers(_ host: SessionView, _ id: UInt32) -> [NSView] { [] }
 
 MainActor.assumeIsolated {

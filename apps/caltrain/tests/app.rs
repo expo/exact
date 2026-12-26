@@ -467,3 +467,23 @@ fn seeded_activity_bulletin_dismissal_retires_the_start_receipt() {
         assert!(find_node(&mut app, end).is_none());
     }
 }
+
+#[test]
+fn each_platform_has_its_web_deck() {
+    let app = concat!(env!("CARGO_MANIFEST_DIR"), "/app.contract");
+    let targets = [
+        ("web", false),
+        ("linux", false),
+        ("ios", true),
+        ("macos", true),
+        ("android", true),
+    ];
+    for (target, drawn) in targets {
+        let compiled = contract::compile_path_ported_for_target(app.as_ref(), target);
+        let contract::PortCompiled::Ordinary(plan, _) = compiled.unwrap() else {
+            panic!("this app has no collection");
+        };
+        let card = plan.strings.iter().any(|text| text == "Embedded document");
+        assert_eq!(card, drawn, "{target}");
+    }
+}

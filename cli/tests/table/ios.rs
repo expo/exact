@@ -62,6 +62,27 @@ fn native_targets_shrink_one_line_of_plain_text() {
 }
 
 #[test]
+fn a_host_typesets_a_text_in_its_language_or_names_lang() {
+    let source = "component App:\n  view:\n    text \"骨\" lang=\"ja\"\n";
+    let manifest = br#"{"app":{"id":"org.example.language","name":"Language"}}"#;
+    let files = [
+        ("app.contract", source.as_bytes()),
+        ("app.json", manifest.as_slice()),
+    ];
+    for host in ["web", "android", "linux", "ios", "macos", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        if matches!(host, "web" | "android" | "linux") {
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+            continue;
+        }
+        let [error] = &out.findings[..] else {
+            panic!("{host}: {:?}", out.findings)
+        };
+        assert!(error.message.contains("Remove `lang`"), "{}", error.message);
+    }
+}
+
+#[test]
 fn the_choice_guides_checklist_passes_the_ios_check() {
     let guide = include_str!("../../../contract/cli/src/vocab/concepts.md");
     let (_, example) = guide.split_once("A checklist every host accepts:").unwrap();
@@ -164,6 +185,49 @@ fn two_finger_world_refusal_points_to_the_undeclared_entry() {
         let range = error.range.as_ref().unwrap();
         assert_eq!(range.file, "app.json");
         assert_eq!(&manifest[range.start..range.end], br#""w\u006frld""#);
+    }
+}
+
+#[test]
+fn multi_touch_worlds_are_refused_by_name_where_they_do_not_run() {
+    let app = |names: &str| {
+        format!(
+            r#"{{"app":{{"id":"org.exact.game","name":"Game"}},"worlds":{{"world":"exact-game-dice"}},"multiTouchWorlds":{names}}}"#
+        )
+    };
+    let check = |host: &str, names: &str| {
+        let contract = b"component App:\n  view:\n    text \"Ready\"\n";
+        let manifest = app(names);
+        let files: super::Files = &[
+            ("app.json", manifest.as_bytes()),
+            ("app.contract", contract),
+        ];
+        run(&format!("exact check {host}"), files).0
+    };
+    for (host, instead) in [
+        ("ios", "name it in `apple.twoFingerWorlds` instead"),
+        ("macos", "reads with `pointers()`"),
+        ("linux", "reads with `pointers()`"),
+        ("windows", "reads with `pointers()`"),
+    ] {
+        let out = check(host, r#"["world"]"#);
+        assert_eq!(out.exit_code, 1, "{host}: {:?}", out.findings);
+        let refused = finding(&out, "multiTouchWorlds").unwrap();
+        assert!(refused.message.contains(instead), "{}", refused.message);
+        assert!(finding(&check(host, "[]"), "multiTouchWorlds").is_none());
+    }
+    for host in ["web", "android"] {
+        let out = check(host, r#"["world"]"#);
+        let warned = finding(&out, "multiTouchWorlds").map(|found| found.message.as_str());
+        let opt_in = "Set `multiTouch: true` in the game's page.mjs";
+        assert_eq!(warned.is_some(), host == "web", "{:?}", out.findings);
+        assert!(warned.is_none_or(|why| why.contains(opt_in)), "{warned:?}");
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        let undeclared = check(host, r#"["world","garden"]"#);
+        assert_eq!(undeclared.exit_code, 1);
+        let why = "Declare `garden` in `worlds`";
+        let named = undeclared.findings.iter().any(|f| f.message.contains(why));
+        assert!(named, "{:?}", undeclared.findings);
     }
 }
 

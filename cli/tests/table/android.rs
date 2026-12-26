@@ -235,7 +235,7 @@ fn android_locates_radio_inputs_and_accepts_the_choices_it_can_show() {
 
 #[test]
 fn android_locates_each_input_type_it_cannot_draw() {
-    let types = ["time", "datetime-local", "color", "month", "week"];
+    let types = ["color", "month", "week"];
     let app = |types: &[&str]| {
         let mut app = String::from(
             "component App:\n  state v = \"\"\n  action edit(text: string):\n    v = text\n  view:\n    column:\n",
@@ -255,7 +255,10 @@ fn android_locates_each_input_type_it_cannot_draw() {
             let key = format!("host.android.unpresented-control.{ty}");
             assert_eq!(finding_sites(&out, &key), [("app.contract", 7 + i)]);
         }
-        let drawn = run_app(command, &app(&["date", "text", "password", "number"]));
+        let drawn = run_app(
+            command,
+            &app(&["date", "time", "datetime-local", "text", "number"]),
+        );
         assert_eq!(drawn.exit_code, 0, "{command}: {:?}", drawn.findings);
     }
 }
@@ -1074,4 +1077,62 @@ fn linux_locates_independent_refusals_beside_a_video() {
     ] {
         assert_eq!(finding_sites(&out, key), [("app.contract", line)]);
     }
+}
+
+#[test]
+fn android_hears_a_drag_end_and_the_other_hosts_name_it() {
+    let app = |container: &str| {
+        format!(
+            "component App:\n  state held = false\n  action drag:\n    held = true\n  view:\n    {container} height=300 scrolldragstart=drag scrolldragend=drag:\n      text \"Harbor\"\n"
+        )
+    };
+    let list = app("list");
+    let check = |host: &str, source: &str| {
+        run(
+            &format!("exact check {host}"),
+            &[
+                (
+                    "app.json",
+                    br#"{"app":{"id":"example.drags","name":"Drags"}}"#,
+                ),
+                ("app.contract", source.as_bytes()),
+            ],
+        )
+        .0
+    };
+    let android = check("android", &list);
+    assert!(android.findings.is_empty(), "{:?}", android.findings);
+    let column = check("android", &app("column"));
+    for event in ["scrolldragstart", "scrolldragend"] {
+        assert!(
+            finding(&column, &format!("handlers.{event}-target")).is_some(),
+            "{:?}",
+            column.findings
+        );
+    }
+    let (start, end) = (
+        "handlers.event.scrolldragstart",
+        "handlers.event.scrolldragend",
+    );
+    assert!(finding(&check("ios", &list), start).is_none());
+    for (host, keys) in [
+        ("ios", &[end][..]),
+        ("macos", &[start, end]),
+        ("linux", &[start, end]),
+    ] {
+        let out = check(host, &list);
+        for key in keys {
+            let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
+            assert!(
+                hint.contains("`scrollend`") && hint.contains("Android"),
+                "{hint}"
+            );
+        }
+    }
+    let web = check("web", &list);
+    let text = format!("{:?}", web.findings);
+    assert!(
+        text.contains("`scrolldragstart`") && text.contains("Only Android"),
+        "{text}"
+    );
 }

@@ -38,14 +38,32 @@ pub(super) fn range_text_args(
     )
 }
 
-/// `setSelectionRange("id", start, end[, direction])`: HTML's method, its
-/// field named first by `id`.
+/// `setSelectionRange("id", start, end[, direction][, then=action(values)])`: HTML's method, its
+/// field named first by `id`. `then=` runs once with what the field has selected.
 pub(super) fn selection_range_args(
     args: &[Expr],
     scope: &Scope,
     shapes: &Shapes,
     span: Span,
 ) -> Result<(), TypeError> {
+    const ID: &str = "type-set-selection-range";
+    let usage = || {
+        err(
+            ID,
+            "`setSelectionRange(\"id\", start, end)` or `setSelectionRange(\"id\", start, end, \"backward\")`: the node's `id`, the UTF-16 offsets, and optionally `forward`, `backward` or `none`. `then=action` comes last",
+            span,
+        )
+    };
+    let args = match args {
+        [args @ .., Expr::NamedArg(name, value, at)] if name == "then" => {
+            crate::checks::commands::then_option(ID, value, *at, scope, shapes)?;
+            args
+        }
+        _ => args,
+    };
+    if args.iter().any(|a| matches!(a, Expr::NamedArg(..))) {
+        return usage();
+    }
     let types: Vec<Ty> = args
         .iter()
         .map(|a| infer(a, scope, shapes))
@@ -55,11 +73,7 @@ pub(super) fn selection_range_args(
     {
         return Ok(());
     }
-    err(
-        "type-set-selection-range",
-        "`setSelectionRange(\"id\", start, end)` or `setSelectionRange(\"id\", start, end, \"backward\")`: the node's `id`, the UTF-16 offsets, and optionally `forward`, `backward` or `none`",
-        span,
-    )
+    usage()
 }
 
 /// The DOM event record a handler's event offers its action as an optional
@@ -263,9 +277,9 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("clientY".into(), Ty::Number),
         ],
     );
-    // The runner's `ScrollDrag::value` builds it in this order: UIKit's release velocity, in
-    // CSS pixels per millisecond and signed as `scrollLeft` and `scrollTop` grow, then its
-    // `targetContentOffset` where the host knows it.
+    // The engine builds it in this order: the release velocity, in CSS pixels per millisecond
+    // and signed as `scrollLeft` and `scrollTop` grow, then the offsets where the scroller stops,
+    // where the host knows them, then whether it still moves after the release.
     let target = || Ty::Option(Box::new(Ty::Number));
     shapes.map.insert(
         "ScrollDragEvent".into(),
@@ -274,6 +288,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("velocityY".into(), Ty::Number),
             ("targetLeft".into(), target()),
             ("targetTop".into(), target()),
+            ("settling".into(), Ty::Bool),
         ],
     );
     shapes.map.insert(

@@ -425,19 +425,22 @@ fn the_views_check_refuses_views_left_in_the_runtime() {
 }
 
 #[test]
-fn fullscreen_entry_keeps_the_press_synchronous_but_exit_can_split() {
+fn a_command_that_needs_the_press_keeps_the_page_whole() {
     let pages: String = (1..8)
         .map(|n| format!("  page{n} \"/p{n}\" render=build\n"))
         .collect();
     for (command, split) in [
         ("requestFullscreen(\"player\")", false),
         ("exitFullscreen()", true),
+        ("share(url=\"/a\")", false),
+        ("send outcome = share(url=\"/a\")", false),
     ] {
         let source = format!(
             r#"routes nav:
   home "/" render=build
 {pages}
 component App:
+  mutation outcome as shape string
   action change:
     {command}
   action next:

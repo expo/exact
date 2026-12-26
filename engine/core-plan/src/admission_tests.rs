@@ -1,7 +1,7 @@
 use super::*;
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
-use exact_plan::{BindingKind, BindingsId, BindingsRow, NodesId, TypeKind};
+use exact_plan::{BindingKind, BindingsId, BindingsRow, EventKind, NodesId, TypeKind};
 use exact_schema::{NodeType, PropId, StyleId};
 
 #[test]
@@ -768,7 +768,7 @@ fn android_open_url_and_share_need_the_command_drain() {
 }
 
 #[test]
-fn native_hosts_refuse_to_scroll_the_page_and_to_read_a_scroller() {
+fn only_apple_hosts_scroll_a_box_and_read_scrollers_and_ranges() {
     let missing = |host, line: &str| {
         let plan = contract::compile(&format!(
             "component App:\n  state read = false\n  action go:\n    {line}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n"
@@ -787,14 +787,15 @@ fn native_hosts_refuse_to_scroll_the_page_and_to_read_a_scroller() {
     ] {
         let page = missing(host, "scrollBy(0, 200)");
         assert!(page.contains_key("command.scrollBy.page"), "{page:?}");
-        let read = missing(host, "read = scrollMetrics(\"feed\") == none");
-        assert!(
-            read.keys().any(|key| key.contains("scrollMetrics")),
-            "{read:?}"
-        );
-        let boxed = missing(host, "scrollBy(\"feed\", 0, 200)");
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
-        assert_eq!(boxed.contains_key("command.scrollBy"), !apple, "{boxed:?}");
+        for (key, call) in [
+            ("command.scrollBy", "scrollBy(\"feed\", 0, 200)"),
+            ("stdlib.scrollMetrics", "let m = scrollMetrics(\"feed\")"),
+            ("stdlib.rangeFrame", "let r = rangeFrame(\"feed\", 0, 1)"),
+        ] {
+            let missing = missing(host, call);
+            assert_eq!(missing.contains_key(key), !apple, "{missing:?}");
+        }
     }
 }
 
@@ -1449,14 +1450,20 @@ fn an_android_host_links_the_key_route_for_a_tab_stop_that_hears_keys() {
         };
         let quiet = plan("");
         assert_eq!(
-            (routes_keys(&quiet), canvas_keyboard(&quiet)),
+            (
+                routes_keys(&quiet),
+                canvas_keyboard(&quiet, &[EventKind::Key])
+            ),
             links,
             "{body}"
         );
         // The route carries `stopPropagation()` for any key.
         let stops = plan("\n    stopPropagation()");
         assert_eq!(
-            (routes_keys(&stops), canvas_keyboard(&stops)),
+            (
+                routes_keys(&stops),
+                canvas_keyboard(&stops, &[EventKind::Key])
+            ),
             (true, links.1),
             "{body}"
         );

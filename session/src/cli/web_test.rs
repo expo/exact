@@ -11,7 +11,7 @@ use crate::test_driver::{
     undeclared_call, Request as Issued, TestResult,
 };
 use crate::test_faults::{
-    browser_calls, sends, DeferredReplies, DeferredSends, Faults, Hit, Release,
+    browser_calls, renamed, sends, DeferredReplies, DeferredSends, Faults, Hit, Release,
 };
 use contract_syntax::{Span, Step, TapForm, TestDecl};
 use exact_engine_api::{CallFailure, CapabilityInfo, FailureKind, Reply, Ticket, Work};
@@ -464,7 +464,7 @@ impl Requests {
                 self.sends.release(slot)
             }
             _ => {
-                let (selector, times) = selector(step);
+                let (selector, times) = selector(step, &self.faults);
                 let Some(times) = times else {
                     self.replies.defer(selector.clone()).map_err(Failed)?;
                     self.faults.lock().defers(selector, step.span());
@@ -637,7 +637,7 @@ fn returned(plan: &Plan, source: &str, bytes: &[u8]) -> Result<Value, String> {
 
 /// Which calls wait for the runner: each one, or those of the sources that the case answers or
 /// defers.
-fn held_calls(test: &TestDecl) -> Value {
+fn held_calls(test: &TestDecl, plan: Option<&Plan>) -> Value {
     let holds = |s: &Step| {
         matches!(
             s,
@@ -650,9 +650,11 @@ fn held_calls(test: &TestDecl) -> Value {
     let names = test.steps.iter().filter_map(|step| match step {
         Step::AnswerCall { source, .. }
         | Step::FailCall { source, .. }
-        | Step::DeferCall { source, .. } => Some(source),
+        | Step::DeferCall { source, .. } => Some(source.as_str()),
         _ => None,
     });
+    let renamed = plan.map(renamed).unwrap_or_default();
+    let names = names.map(|name| renamed.get(name).copied().unwrap_or(name));
     json!(names.collect::<Vec<_>>())
 }
 
@@ -753,7 +755,7 @@ pub(super) fn run(
         let (launch, _) = Step::split_launch(&test.steps);
         let config = match settings(&**browser, launch) {
             Ok(mut settings) => {
-                let calls = held_calls(test);
+                let calls = held_calls(test, browser.plan().ok());
                 if calls != json!([]) {
                     settings["calls"] = calls;
                 }

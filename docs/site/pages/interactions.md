@@ -41,7 +41,7 @@ component Signup:
 - A text field or a `select` passes a `string`, a range a `number`, and a checkbox or switch a `bool`. An optional last parameter of type `InputEvent` adds the selection and the kind of edit. [Events](contract-grammar.md#events) lists every event and the fields of its record.
 - `textarea` takes the same `value`, `input` and `change` as a text field.
 - A field passes a number as text. For a price, see how to [read an amount of money](controls.md#read-an-amount-of-money).
-- iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. Android refuses inputs for a time. See [Controls on each host](controls.md).
+- iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. See [Controls on each host](controls.md).
 - Every host refuses `input type="radio"`. Use a `select` for one choice among several.
 - On macOS and iOS, a `readonly` date or time input shows a disabled picker.
 - On macOS and iOS, an empty date or time input shows a symbol. Its picker opens on a suggestion and sends nothing until someone chooses a value.
@@ -129,6 +129,10 @@ Write `aria-keyshortcuts="Mod+K"` for Command+K on macOS, iOS and iPadOS and Con
 
 On macOS, Linux and Windows, a chord that types a character without Command or Control, such as `D` or `/`, does not press its button while a text field has the focus.
 
+On iPhone and iPad, an arrow, Space or Return presses its button before the page scrolls. While a person edits a text field, these keys go to the field.
+
+On iPhone and iPad, a button with `aria-keyshortcuts="Mod+Z"` is also the page's action for Shake to Undo. A shake shows the system's Undo alert with the button's label as its title, and Undo in the alert presses the button. A button with `Mod+Shift+Z` adds Redo to that alert. No alert appears while both buttons are disabled, or when the person has turned off Shake to Undo in Settings. While a person edits a text field, a shake offers to undo the typing instead. In the menu bar of an iPad, Edit > Undo and Edit > Redo show these labels and press these buttons.
+
 On macOS, such a chord also does not press its button in these cases:
 
 - An `iframe` or a module's web view has the focus.
@@ -177,6 +181,7 @@ A canvas does not show text while a person composes it, as in Japanese or Chines
 - On iOS, the canvas takes the focus only when the app's Rust data crate (`data/Cargo.toml`) draws it. The canvas of a game, or of a type under `surfaces` in `app.json`, passes `exact check ios`, but a tap or `focus("id")` does not give it the focus.
 - On the web, a phone opens its keyboard only for a field. `exact check web` warns about a canvas that asks for it. A hardware keyboard works.
 - On iOS and Android, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. On iOS, it must not have a `press` or `role="separator"`. It never opens the software keyboard, so it takes no `inputmode`.
+- On iOS, a `canvas` or `view` with `tabindex=0` takes the focus with a `keyup` action alone too.
 - On Android, Tab and Shift+Tab call `keydown` and then move the focus to the next text field or Material button, unless the action calls `preventDefault()`. A terminal that uses Tab needs that call. To reach another `canvas` or box with Tab, call `focus("id")` in the action. The arrow keys never move the focus away.
 - On Android, Back closes the software keyboard first and does not call `keydown`. The volume keys and other system keys do not call it either, and Android keeps every chord with Meta for itself. In a canvas that a game draws, the game gets each key first and `keydown` hears the ones that the game does not take.
 
@@ -608,8 +613,52 @@ component Chapters:
 - A `testId` does not replace the `id`, except on Linux and Windows. `exact check` warns when `scrollIntoView`, `focus` or `showModal` names an `id` that nothing in the app has.
 - If no element on the screen has the `id`, nothing moves. A development build says so on the web in the browser console, on macOS in the terminal and on iOS in the device log.
 - `scrollBy("id", x, y)` works on the web, iOS and macOS. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own.
-- On the web, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
+- On the web, iOS and macOS, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - There is no `scrollTo`.
+
+### Hold new rows while a finger drags a list
+
+On Android, `scrolldragstart` runs when a finger begins to drag a `scroll` or `list`, and `scrolldragend` runs once when it lets go or the system takes the touch away. To keep a refresh from replacing the rows under the finger, publish it after the drag, or after the momentum that follows:
+
+```contract
+component Photos:
+  state photos = ["Harbor", "Forest"]
+  state moving = false
+  state waiting = false
+  action publish:
+    photos = ["Sunrise", "Harbor", "Forest"]
+    waiting = false
+  action refreshed:
+    if moving:
+      waiting = true
+    else:
+      publish()
+  action grabbed:
+    moving = true
+  action released(e: ScrollDragEvent):
+    moving = e.settling
+    if waiting && !e.settling:
+      publish()
+  action settled:
+    moving = false
+    if waiting:
+      publish()
+  view:
+    column:
+      button "Refresh" press=refreshed
+      list height=300 scrolldragstart=grabbed scrolldragend=released scrollend=settled:
+        for photo in photos key=photo:
+          text photo height=200
+```
+
+- `e.settling` is `true` when the list moves on, by momentum or to a snap position. A `scrollend` follows once it stops. Without `settling`, the list is already at rest.
+- `e.velocityX` and `e.velocityY` are in CSS pixels per millisecond, positive as the offsets grow. `e.targetLeft` and `e.targetTop` say where the list will stop.
+- A drag that the system cancels has no velocity, and `settling` is `false`.
+- A finger that rests on the list without moving it is not a drag. A finger that stops partway through a drag still holds the list.
+- A wheel, a keyboard and `scrollIntoView` send neither event, and neither does a change of the rows.
+- If the list leaves the page during the drag, no `scrolldragend` runs.
+
+A standalone iOS app sends `scrolldragstart` only. The web, macOS, Linux and Windows send neither, and `exact check` names the event it refuses.
 
 ### How a reveal ended
 
@@ -940,6 +989,33 @@ component Setting(name: string, value: string):
       text value
 ```
 
+To say in the source that two texts are a label and its value, write a `dl` with one `dt` and one `dd`. The row gets the same layout. Beside a value with `line-clamp=1`, the title keeps its full width. Put a `link` around the `dl` to open an editor. The link covers the whole row and gets the platform's disclosure chevron, unless you write an accessory of your own.
+
+```contract
+routes nav:
+  settings "/":
+    meaning "/meaning"
+
+component App:
+  state preview = "A small animal with fur"
+  view:
+    list listStyle="inset-grouped":
+      section:
+        dl:
+          dt:
+            text "Language"
+          dd:
+            text "English"
+        link href="/meaning":
+          dl:
+            dt:
+              text "Meaning"
+            dd:
+              text preview line-clamp=1
+```
+
+In an app, a screen reader stops once on the row and reads the title and the current value, such as "Language, English". A link reads both as its name, and the chevron is silent. On the web the list keeps its HTML elements. A symbol can stand before the `dl` in a `link` or a `row`. A `dl` with several terms, or with a `display` of its own, keeps your layout.
+
 For a long grouped list, set `virtualized=true` and repeat one `section` per key. Each section loads near the screen with its header, its rows and any footer. In an app for iOS, macOS, Android, Linux or Windows, a section with more than 16 rows in one keyed `for` loads only the rows near the screen. The web loads every row of the section. `scrollIntoView` takes the key of a section and, in an app, also the key of a row inside one. Estimate the height of a whole section, including the space between cards.
 
 ```contract
@@ -1048,6 +1124,33 @@ component Meal:
 ```
 
 Write a nonnegative number literal. With `cardInset=8`, the card starts 24 points from the panel edge. Headers and footers add the platform’s row inset to the card inset on each side. Padding on a header or footer overrides that side’s default. The list still respects safe areas. The `"grouped"` style keeps its platform margins.
+
+### Compact sections and prominent headings
+
+Write a word after the style in `listStyle` to change the space of the whole list. Put a `strong` in a section's `header` to make that heading stand out from the others:
+
+```contract
+component Stats:
+  view:
+    list listStyle="inset-grouped compact" flex=1:
+      section:
+        header:
+          strong "This week"
+        row:
+          text "Pages"
+          text "42"
+      section:
+        header:
+          text "Data source"
+        row:
+          text "Library"
+```
+
+- `compact` goes after `inset-grouped` or `grouped`. It leaves less space between sections. The space above the first card, the space around a header or footer and the height of the rows stay as they are. A `margin-top` or `margin-bottom` of your own on a section wins. macOS has no compact spacing, so the list keeps its ordinary spacing there.
+- `readable` goes after `plain`. It asks for the platform's readable margins on a wide screen. The web, Android, Linux, Windows and macOS have none, so the list keeps its ordinary margins there.
+- A `strong` heading has a larger type style and the color of a label. It follows the text size and keeps the alignment of the list. In a `plain` list it has the size and color of an ordinary header.
+
+iOS refuses `compact`, `readable` and the `strong` heading for now, and macOS refuses the `strong` heading. `exact check` names the word and what to write there.
 
 ## Drag and drop
 
@@ -1259,7 +1362,9 @@ The second button does the opposite. It fills its row, so the empty space betwee
 
 On the web, Exact sends `pointerdown`, `pointermove` and `pointerup` only for the primary pointer. With two fingers down, lifting the first ends the hold. The second finger doesn't take over. `e.isPrimary` is therefore true in these three handlers.
 
-Bind all three handlers on the same control for pointer capture on the web. The control keeps receiving moves and the release even if the pointer leaves its bounds. Save `e.pointerId` on `pointerdown` and handle only the moves and release that match it.
+An element with `pointerdown` and `pointerup` hears a press of the primary button and, once, the end of that press. On the web it hears the end wherever the pointer is by then, also when the browser cancels the press. These two handlers don't take the pointer: text inside can be selected, the controls inside keep their `press`, and the elements inside and around it hear the pointer too. To keep a press from the elements around this one, call `stopPropagation()` in the `pointerdown` action. On macOS, only the innermost element with a pointer handler hears a press.
+
+To make an element that can be dragged, bind `pointermove` on it as well. On the web, a drag begins when the pointer has moved more than four CSS pixels. From then on the element captures the pointer: it keeps receiving moves and the release outside its bounds, the other elements hear no moves, and the drag ends without a `press`. An element around it that heard the press still hears its end. Save `e.pointerId` on `pointerdown` and handle only the moves and release that match it.
 
 Use `pointerup` to clear the hold and `press` to activate the button. A tap sends `pointerup` followed by `press`. If the browser interrupts a captured touch, the button gets `pointerup` without `press`. In both cases, `e.buttons` is zero on `pointerup`.
 
@@ -1293,6 +1398,8 @@ component Talk:
 Call `haptic(kind)` in an action to request feedback after the action commits. Use `"selection"`, an impact such as `"impact-light"`, or an outcome such as `"success"`, `"warning"` or `"error"`.
 
 On iOS the command plays a haptic.
+
+On macOS it plays one of the trackpad's three [feedback patterns](motion.md#press-feedback). A Mac without a haptic trackpad does nothing.
 
 On Android the active view requests [touch feedback](https://developer.android.com/develop/ui/views/haptics/haptic-feedback) without the `VIBRATE` permission. The device and the user's touch feedback settings determine what plays.
 

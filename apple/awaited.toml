@@ -60,3 +60,6 @@ legacy_wake_refusal_does_not_leave_a_stale_interval = "Refuse a suspended wake w
 
 [input_roots]
 image_only = "The image archive holds the engine with every link, so an image-only probe reaches the clock arm and list feedback (LLP 1047.001.002 D2)."
+
+[canvas_links]
+list_window_and_seek = "The Canvas archive holds the engine with every link, so a plan without a list reaches the list window and the seek driver (LLP 1047.001.002 D2)."

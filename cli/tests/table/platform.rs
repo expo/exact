@@ -22,11 +22,11 @@ component App:
 }
 
 /// A look that only the web draws, beside a control that Android cannot draw.
-const GUARDED: &str = r#"if page.platform == "web":
+const GUARDED: &str = r##"if page.platform == "web":
   button "Web" appearance="none" class=Hot press=load
 if page.platform == "ios":
-  input type="time" value="" aria-label="Start"
-text `${loads}`"#;
+  input type="color" value="#336699" aria-label="Tint"
+text `${loads}`"##;
 
 const GUARDED_NAMES: &str = "  state loads = 0
   state busy = false
@@ -46,7 +46,7 @@ style Hot:
 #[test]
 fn a_host_admits_its_own_arms_and_no_others() {
     let guarded = app(GUARDED_NAMES, GUARDED) + HOT;
-    let time = "host.android.unpresented-control.time";
+    let color = "host.android.unpresented-control.color";
     for command in [
         "exact check android",
         "exact build android --profile app-drop --plan",
@@ -65,12 +65,12 @@ fn a_host_admits_its_own_arms_and_no_others() {
     ] {
         let out = run_app(command, &reachable);
         assert_eq!(out.exit_code, 1, "{command}");
-        assert_eq!(finding_sites(&out, time)[0], ("app.contract", 14));
+        assert_eq!(finding_sites(&out, color)[0], ("app.contract", 14));
     }
     // A condition that can change keeps both arms, and so does the check without a host.
     let changing = guarded.replace("== \"ios\"", "== \"ios\" || busy");
     let out = run_app("exact check android", &changing);
-    assert!(finding(&out, time).is_some(), "{:?}", out.findings);
+    assert!(finding(&out, color).is_some(), "{:?}", out.findings);
 }
 
 #[test]
@@ -212,6 +212,37 @@ fn a_check_gives_the_warnings_that_only_its_host_has() {
 }
 
 #[test]
+fn a_check_says_where_a_shared_element_does_not_move() {
+    let source = "component App:
+  state open = false
+  action flip:
+    open = !open
+  view:
+    main:
+      button \"Flip\" press=flip
+      if open:
+        box sharedElement=\"card\" height=200
+      else:
+        box sharedElement=\"card\" height=100
+";
+    for host in ["android", "ios", "macos"] {
+        let out = run_app(&format!("exact check {host}"), source);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        let found: Vec<_> = out
+            .findings
+            .iter()
+            .map(|f| (&*f.id, f.range.as_ref().unwrap().line, f.related.len()))
+            .collect();
+        let expected: &[_] = if host == "android" {
+            &[]
+        } else {
+            &[("check.warning", 9, 1)]
+        };
+        assert_eq!(found, expected, "{host}: {:?}", out.findings);
+    }
+}
+
+#[test]
 fn a_shared_component_takes_the_platform_that_the_root_provides() {
     let rows = "
 component Rows(press: action):
@@ -219,7 +250,7 @@ component Rows(press: action):
     picks: bool
   view:
     if picks:
-      input type=\"time\" value=\"\" aria-label=\"Start\"
+      input type=\"color\" value=\"#336699\" aria-label=\"Tint\"
     button \"Load\" press=press
 ";
     let provided = |value: &str| {
@@ -233,7 +264,7 @@ component Rows(press: action):
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
     let out = run_app("exact check android", &provided("loads > 0"));
-    assert!(finding(&out, "host.android.unpresented-control.time").is_some());
+    assert!(finding(&out, "host.android.unpresented-control.color").is_some());
 }
 
 #[test]
@@ -450,7 +481,7 @@ Frame():
         )
         .replace("      if page.platform == \"ios\":\n", "")
         .replace(
-            "        input type=\"time\" value=\"\" aria-label=\"Start\"\n",
+            "        input type=\"color\" value=\"#336699\" aria-label=\"Tint\"\n",
             "",
         )
         .replace(

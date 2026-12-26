@@ -9,6 +9,7 @@ use exact_pkg_contacts as contacts;
 use exact_pkg_device as device;
 use exact_pkg_in_app_browser as browser;
 use exact_pkg_local_auth as local_auth;
+use exact_pkg_local_network as local_network;
 use exact_pkg_location as location;
 use exact_pkg_notifications as notifications;
 use exact_pkg_passkeys as passkeys;
@@ -301,6 +302,9 @@ fn granted(
         contacts::PACKAGE_ID => local::contacts_provider(plan, id, contacts::schema()),
         device::PACKAGE_ID => local::device_provider(plan, id, device::schema()),
         local_auth::PACKAGE_ID => local::local_auth_provider(plan, id, local_auth::schema()),
+        local_network::PACKAGE_ID => {
+            local::local_network_provider(plan, id, local_network::schema())
+        }
         location::PACKAGE_ID => local::location_provider(plan, id, location::schema()),
         notifications::PACKAGE_ID => local::reminder_provider(plan, id, notifications::schema()),
         passkeys::PACKAGE_ID => local::passkeys_provider(plan, id, passkeys::schema()),
@@ -314,7 +318,7 @@ fn granted(
     });
     for grant in schema.slices.iter().flat_map(|slice| &slice.grants) {
         if let exact_module_schema::GrantSpec::Capability { name } = grant {
-            reject_if!(!config["grants"].as_array().is_some_and(|v| v.iter().any(|g| g == name)) =>
+            reject_if!(!local::approves(&config, name) =>
                 "Add {name} to app.json grants for {id}");
         }
     }
@@ -358,6 +362,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         | contacts::PACKAGE_ID
         | device::PACKAGE_ID
         | local_auth::PACKAGE_ID
+        | local_network::PACKAGE_ID
         | location::PACKAGE_ID
         | notifications::PACKAGE_ID
         | passkeys::PACKAGE_ID = local::provider_interface(id)
@@ -589,6 +594,13 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             write(dir, "LocalAuth.kt", local_auth::ANDROID_SOURCE)?;
             sources += 1;
             (schema, local_auth::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if local::provider_interface(id) == local_network::PACKAGE_ID {
+            let (schema, permission) = permitted(plan, id, &root)?;
+            // The permission is granted at install, so no call asks for it.
+            permissions.insert(permission);
+            write(dir, "LocalNetwork.kt", local_network::ANDROID_SOURCE)?;
+            sources += 1;
+            (schema, local_network::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == location::PACKAGE_ID {
             let (schema, permission) = permitted(plan, id, &root)?;
             write(dir, "Location.kt", location::ANDROID_SOURCE)?;

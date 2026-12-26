@@ -1,6 +1,7 @@
 //! Apple timings are resolved once per plan and gated per mounted row. Rotation, scale,
 //! opacity and dimensions come from the mounted row, including in keyed lists.
 pub use crate::paint::rotates;
+pub use crate::swipes::*;
 pub use crate::translate::UIKIT_GROUPED_ROW_INSET;
 
 pub mod literals;
@@ -291,12 +292,24 @@ pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Decla
 
 /// Whether a list that the binding can choose names a value of a drawing.
 pub(crate) fn names_svg(plan: &Plan, binding: &BindingsRow) -> bool {
+    names(plan, binding, Property::is_svg)
+}
+
+/// Whether a box animates its `height`.
+pub fn uses_height_transition(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_style(StyleId::Transition) && names(plan, &b, |p| matches!(p, Property::Height))
+    })
+}
+
+fn names(plan: &Plan, binding: &BindingsRow, wanted: impl Fn(Property) -> bool) -> bool {
     let mut named = false;
     crate::binding_closed_values(plan, binding, |value| {
         let list = Transitions::parse(transition_text(&value)?).ok()?;
-        let svg =
-            |t: &Transition| matches!(t.property, TransitionProperty::Property(p) if p.is_svg());
-        named |= list.0.iter().any(svg);
+        named |= list
+            .0
+            .iter()
+            .any(|t| matches!(t.property, TransitionProperty::Property(p) if wanted(p)));
         Some(())
     });
     named
@@ -562,7 +575,8 @@ pub(crate) fn android_motion_refusal(
     }
 }
 
-/// AppKit plays box geometry, planar transforms, opacity and background color on native layers.
+/// AppKit plays box geometry, height, planar transforms, opacity and background color on native
+/// layers.
 pub(crate) fn transition_supported(
     plan: &Plan,
     binding: &BindingsRow,
@@ -576,12 +590,7 @@ pub(crate) fn transition_supported(
         policy.style(plan, binding, None)
     };
     valid.is_some()
-        && (host != AdmissionHost::AppKit
-            || (policy.transitions & !(128 | 64 | 16 | 0b111) == 0
-                // A turn's keyframes sample a curve, so they cannot follow a spring. They replace
-                // the whole transform, and with it a scale or translation on another clock.
-                && (policy.transitions & 128 == 0
-                    || policy.transitions & 0b101 == 0 && policy.rotate.curve != 5)))
+        && (host != AdmissionHost::AppKit || policy.transitions & !(128 | 64 | 16 | 0b1111) == 0)
 }
 
 pub fn drag(plan: &Plan, handle: NodesId, photo: bool) -> Option<(NodesId, u32)> {
@@ -664,31 +673,6 @@ pub fn grouped_row(b: &BindingsRow) -> bool {
     !b.written && b.is_prop(PropId::GroupedRowSeparator)
 }
 
-/// The policy word of the Delete that `delete=` gives a card.
-const CARD_DELETE: &str = "delete";
-
-/// Whether `b` is a group that its author wrote with `SwipeActions`.
-pub fn authored_swipe_group(plan: &Plan, b: &BindingsRow) -> bool {
-    let policy = |b| Some(BindingsRow::direct_text(b, plan)?.split_once(' ')?.0);
-    swipe_group(plan, b).is_some() && policy(b) != Some(CARD_DELETE)
-}
-
-pub fn swipe_group(plan: &Plan, b: &BindingsRow) -> Option<u32> {
-    if b.written || !(b.is_prop(PropId::SwipeLeading) || b.is_prop(PropId::SwipeTrailing)) {
-        return None;
-    }
-    // Lowering orders the buttons around the content. A list row's generated Delete
-    // has a single id without a policy and keeps its own release rule.
-    let (policy, ids) = b.direct_text(plan)?.split_once(' ')?;
-    let full = matches!(policy, "full" | CARD_DELETE);
-    let edge = if b.is_prop(PropId::SwipeLeading) {
-        ((ids.split_whitespace().count() as u32) << 11) | (u32::from(full) << 9)
-    } else {
-        u32::from(full) << 10
-    };
-    Some(256 | edge)
-}
-
 /// Whether `b` can say no more than that root tabs may be a sidebar. A host without one draws the
 /// row where it is written.
 pub fn optional_sidebar(plan: &Plan, b: &BindingsRow) -> bool {
@@ -696,35 +680,6 @@ pub fn optional_sidebar(plan: &Plan, b: &BindingsRow) -> bool {
         && crate::literal_values(plan, b).is_some_and(|all| {
             (all.iter()).all(|v| matches!(v.as_str(), Some("" | "sidebar-adaptable")))
         })
-}
-
-/// Whether `node` is the scroll of a row's swipe actions.
-pub fn has_swipe(plan: &Plan, node: &NodesRow) -> bool {
-    node_bindings(plan, node).any(|b| b.is_prop(PropId::SwipeContent))
-}
-
-/// The place of the content among the children of a row's swipe, whose leading buttons come first.
-pub fn swipe_content(plan: &Plan, id: exact_plan::NodesId) -> Option<usize> {
-    let node = plan.node(id);
-    has_swipe(plan, &node).then(|| {
-        let groups = node_bindings(plan, &node).filter_map(|b| swipe_group(plan, &b));
-        groups.map(|group| group as usize >> 11).sum()
-    })
-}
-
-/// Whether a row hears its swipe actions open and close.
-pub fn has_swipe_toggles(plan: &Plan) -> bool {
-    let hears = |n: &NodesRow| {
-        let toggle = exact_plan::EventKind::Toggle;
-        n.handlers.iter().any(|h| plan.handler(h).event == toggle)
-    };
-    plan.nodes.iter().any(|n| hears(&n) && has_swipe(plan, &n))
-}
-
-pub fn has_swipe_groups(plan: &Plan) -> bool {
-    plan.bindings
-        .iter()
-        .any(|b| swipe_group(plan, &b).is_some())
 }
 
 fn generated_delete(plan: &Plan, b: &BindingsRow) -> bool {

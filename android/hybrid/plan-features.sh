@@ -25,6 +25,7 @@ plan_answers \
     --has-dialogs \
     --has-disclosures \
     --has-field-commands \
+    --has-field-decorations \
     --has-field-sizing \
     --has-font-typography \
     --has-fonts \
@@ -47,8 +48,10 @@ plan_answers \
     --has-link-role \
     --has-list-placement \
     --has-list-reveals \
+    --has-live-options \
     --has-markdown \
     --has-media-artwork \
+    --has-media-seek \
     --has-own-spinbutton \
     --has-page \
     --has-pan \
@@ -68,10 +71,12 @@ plan_answers \
     --has-route-zoom \
     --has-routes \
     --has-scene-overflow \
+    --has-scroll-drags \
     --has-scroll-snap \
     --has-select \
     --has-set-scheme \
     --has-share \
+    --has-shared-elements \
     --has-sizing-titles \
     --has-slider \
     "--has-sounds=$app_dir/app.json" \
@@ -79,7 +84,9 @@ plan_answers \
     --has-swipe-toggles \
     --has-text-box \
     --has-text-decoration \
+    --has-text-language \
     --has-text-selection \
+    --has-time-picker \
     --has-toggles \
     --has-transforms \
     --has-vectors \
@@ -115,6 +122,7 @@ read -r \
     has_dialogs \
     has_disclosures \
     has_field_commands \
+    has_field_decorations \
     has_field_sizing \
     has_font_typography \
     has_fonts \
@@ -137,8 +145,10 @@ read -r \
     has_link_role \
     has_placement \
     has_list_reveals \
+    has_live_options \
     has_markdown \
     has_media_artwork \
+    has_media_seek \
     has_own_spinbutton \
     has_page \
     has_pan \
@@ -158,10 +168,12 @@ read -r \
     has_route_zoom \
     has_routes \
     has_scene_overflow \
+    has_scroll_drags \
     has_scroll_snap \
     has_select \
     has_set_scheme \
     has_share \
+    has_shared_elements \
     has_sizing_titles \
     has_slider \
     sound_session \
@@ -169,7 +181,9 @@ read -r \
     has_swipe_toggles \
     has_text_box \
     has_text_decoration \
+    has_text_language \
     has_text_selection \
+    has_time_picker \
     has_toggles \
     has_transforms \
     has_vectors \
@@ -180,3 +194,5 @@ read -r \
     has_wall_clock \
     material_sp \
     has_tier2 < "$stage/plan-flags"
+# The paragraph's measurer takes the language of a plain text too.
+if [ "$has_text_language" = 1 ]; then has_paragraphs=1; fi

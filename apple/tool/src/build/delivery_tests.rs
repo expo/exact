@@ -816,6 +816,10 @@ fn an_ios_update_names_the_parts_of_the_drawing_code_that_it_needs() {
             &["moving"],
         ),
         (
+            "circle r=4 stroke=\"red\" stroke-dasharray=`${r} 9`",
+            &["moving"],
+        ),
+        (
             "circle r=4 clip-path=\"url(#c)\"\n        clipPath id=\"c\":\n          circle r=2",
             &["clips"],
         ),

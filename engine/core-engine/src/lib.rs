@@ -302,8 +302,6 @@ pub struct CoreEngine<
     #[cfg(not(exact_core_no_std))]
     receiver: submit::Receiver,
     reply_epoch: Option<reply_authority::ReplyEpoch>,
-    #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
-    swipes: Vec<swipe_toggles::OpenSwipe>,
     window: WindowState,
     host: HostConfig,
     log: TurnLog,
@@ -551,8 +549,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(not(exact_core_no_std))]
             receiver: submit::Receiver::new(epoch),
             reply_epoch,
-            #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
-            swipes: Vec::new(),
             window,
             host,
             log,
@@ -624,18 +620,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    /// A widget can publish its natural size only for its accepted mount.
+    /// A widget can publish its natural size, and with it the first baseline of its text from its
+    /// top, only for its accepted mount. A size without a baseline clears the last one.
     /// Hosts must also check their instance token before forwarding a callback.
     #[cfg(exact_native)]
     pub fn set_native_intrinsic(
         &mut self,
         target: exact_scene::Target,
         size: (f32, f32),
+        baseline: Option<f32>,
     ) -> Verdict {
         if self.view.status.in_flight() {
             return Verdict::Dropped;
         }
-        self.apply_native_size(target, Some(size))
+        self.apply_native_size(target, Some(size), baseline)
     }
 
     /// Set the display grid before opening this session. Sibling scenes inherit it.
@@ -919,7 +917,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // A product without a router holds no entry, so it has none to replace.
         self.view.entries = entries;
         if ROUTES {
-            session.presentation_requests_projected();
+            session.pane_requests_projected();
             self.view.covered.clear();
             #[cfg(exact_native)]
             self.view.covered_headers.clear();
@@ -931,8 +929,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(exact_live_reads)]
         session.show_feeds(self.window_page().hidden, self.window_page().has_focus);
         self.session = Some(session);
-        #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
-        self.swipes.clear();
         #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
         {
             self.drag_owner = Some(drag::Owner::default());
@@ -1387,6 +1383,8 @@ mod kept_answers_tests;
 mod kept_tests;
 #[cfg(all(test, exact_live_reads))]
 mod live_read_tests;
+#[cfg(test)]
+mod measured_tests;
 #[cfg(test)]
 mod routing_tests;
 #[cfg(all(test, exact_native))]

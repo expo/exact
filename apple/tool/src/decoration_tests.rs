@@ -1,18 +1,20 @@
 use super::*;
 
 #[test]
-fn decorations_require_a_controlled_plain_textarea_and_a_linked_reader() {
+fn decorations_require_a_controlled_plain_field_and_a_linked_reader() {
     let source = include_str!("../tests/fields/decorations.contract");
     let (app, plan) = compile_ios_plan(source);
     admit_ios_plan(&plan, app.path(), false).unwrap();
     for host in [
         exact_core_plan::AdmissionHost::AppKit,
-        exact_core_plan::AdmissionHost::AndroidCanvas,
         exact_core_plan::AdmissionHost::Portable,
     ] {
         let result = link::DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
         assert!(result.missing.contains_key("prop.decorations"));
     }
+    let android = exact_core_plan::AdmissionHost::AndroidCanvas;
+    let result = link::DYNAMIC.admit_on(android, &plan, |_, _| {}).unwrap();
+    assert!(!result.missing.contains_key("prop.decorations"));
     for s in [
         source.replace(" input=typed", ""),
         source.replace(" value=note", ""),

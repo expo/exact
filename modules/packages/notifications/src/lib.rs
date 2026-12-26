@@ -536,8 +536,8 @@ pub fn schema() -> ModuleSchema {
                 limited(
                     Target::Ios,
                     "UNUserNotificationCenter",
-                    vec!["local".into(), "push".into()],
-                    "Remove pushEvents() and cancelLocal() on iOS. Use pushEvents() on the web.",
+                    vec!["local".into(), "dismiss".into(), "push".into()],
+                    "Remove pushEvents() on iOS. Use it on the web.",
                 ),
                 limited(
                     Target::Android,
@@ -549,13 +549,13 @@ pub fn schema() -> ModuleSchema {
                     Target::Web,
                     "createNotificationsSession",
                     vec!["local".into(), "push".into(), "events".into()],
-                    "Remove cancelLocal(). It requires Android or Linux.",
+                    "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it.",
                 ),
                 limited(
                     Target::Macos,
                     "UNUserNotificationCenter",
-                    vec!["local".into()],
-                    "macOS supports scheduleLocal only. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal().",
+                    vec!["local".into(), "dismiss".into()],
+                    "macOS supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush() and pushEvents().",
                 ),
                 limited(
                     Target::Linux,
@@ -627,6 +627,18 @@ pub fn schema() -> ModuleSchema {
                         ty: TypeRef::Bool,
                         optional: true,
                         doc: "Ask for permission from a foreground user action on web, Apple and Android.".into(),
+                    },
+                    FieldDecl {
+                        name: "at".into(),
+                        ty: TypeRef::Float { min: None, max: None },
+                        optional: true,
+                        doc: "Epoch milliseconds at which iOS and macOS show this reminder.".into(),
+                    },
+                    FieldDecl {
+                        name: "daily".into(),
+                        ty: TypeRef::String { max_bytes: Some(16) },
+                        optional: true,
+                        doc: "Local time, as in 08:30, at which iOS and macOS show this reminder every day.".into(),
                     },
                 ],
                 result: TypeRef::Unit,
