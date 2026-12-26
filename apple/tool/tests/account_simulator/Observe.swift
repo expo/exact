@@ -10,6 +10,7 @@ import XCTest
 /// - `away` waits until the app has left the front, where it may not answer the other steps;
 /// - `tap <label>` taps the button with that label, and `type <label>=<text>` types into the
 ///   field with that label, in the front window if several have one;
+/// - `swipe` moves the content of the app's first scroll view up;
 /// - `sheet` continues past the system's prompt to sign in, when it asks, and `sheet required`
 ///   fails unless it asks;
 /// - `see <name>` prints every label the app shows at once, as `ACCOUNT SEEN <name> <json>`;
@@ -51,6 +52,10 @@ final class Observe: XCTestCase {
           field.tap()
           field.typeText(text)
         }
+      case "swipe":
+        let scroll = app.scrollViews.firstMatch
+        done = scroll.waitForExistence(timeout: Observe.bound)
+        if done { scroll.swipeUp(velocity: .fast) }
       case "sheet":
         // https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession
         let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Continue"]

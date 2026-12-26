@@ -123,6 +123,7 @@ pub use http_links::{
     APP_HTTP_STUB, APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
 };
 mod activities;
+pub mod measured;
 mod page;
 mod products;
 pub mod range_frames;
@@ -970,8 +971,13 @@ fn build_at(
             (false, None, false) => "exact_session_create".to_owned(),
         };
         let origin_prefix = origin.as_ref().map(origin::Origin::view_prefix);
-        if let Some(prefix) = origin_prefix.filter(|_| native_input) {
-            origin::native_entries(prefix, &mut header, &mut registry);
+        if let Some(prefix) = origin_prefix {
+            let host = origin::HostCalls {
+                native: native_input || native_hints,
+                measures: native_hints,
+                explains: development && observed,
+            };
+            host.bind(prefix, &mut header, &mut registry);
         }
         if let Some(mut dialogs) = dialogs {
             dialogs.prefix = origin_prefix.unwrap_or(dialogs.prefix);

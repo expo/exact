@@ -28,12 +28,49 @@ impl View {
         .is_some()
     }
 
+    /// The engine that a view shows, for an entry that only reads it.
+    fn engine(&mut self) -> Result<Reached<'_>, String> {
+        let shown = self.shown()?;
+        Ok(Reached {
+            engine: shown.engine(),
+        })
+    }
+
+    fn record(&mut self, result: Result<(), String>) {
+        self.remember(result);
+    }
+
+    /// Pass on what the host measured: 1 if a revision is owed, 0 if nothing changed and -1
+    /// if the engine refused it.
+    fn report_layout(
+        &mut self,
+        report: impl FnOnce(&mut exact_apple_session::CoreEngine) -> Verdict,
+    ) -> i32 {
+        let Some((verdict, ran)) = self.call(|engine| {
+            let before = engine.next_turn_index();
+            let verdict = engine.measured(report);
+            let ran = engine.next_turn_index() != before;
+            match verdict {
+                Verdict::Accepted | Verdict::Idle | Verdict::StaleGeneration => Ok((verdict, ran)),
+                _ => Err(format!("{verdict:?}; supply finite dimensions and insets")),
+            }
+        }) else {
+            return -1;
+        };
+        self.prune();
+        i32::from(ran || verdict == Verdict::Accepted)
+    }
+
     fn run_engine(&mut self) -> bool {
         let accepted = [Verdict::Accepted, Verdict::Idle, Verdict::Dropped];
         let ran = self.verdict("inspect the engine record", Engine::run, &accepted);
         self.prune();
         ran
     }
+}
+
+struct Reached<'a> {
+    engine: &'a exact_apple_session::CoreEngine,
 }
 
 fn read<'a>(bytes: *const u8, len: usize) -> Result<&'a str, String> {
@@ -145,3 +182,37 @@ entry!(exact_origin_view_scroll_interactive | exact_account_view_scroll_interact
 entry!(exact_origin_view_take_renewed | exact_account_view_take_renewed(v, context: *mut c_void, emit: extern "C" fn(*mut c_void, u32)) -> () {
     let _ = (v, context, emit);
 });
+
+// The session's entries for what a host measures, over this kind of view.
+macro_rules! measured_entries {
+    ($prefix:literal) => {
+        pub(crate) mod measured {
+            use super::View;
+            use exact_engine_api::{InsetViewport as _, SafeAreaInsets};
+            use std::ffi::c_void;
+
+            exact_apple_session::view_geometry_entries!(
+                View,
+                export_name = concat!($prefix, "next_view_geometry"),
+                export_name = concat!($prefix, "update_view_geometry")
+            );
+            exact_apple_session::scroll_geometry_entries!(
+                View,
+                export_name = concat!($prefix, "next_scroll_sample"),
+                export_name = concat!($prefix, "update_scroll_geometry")
+            );
+            exact_apple_session::viewport_entries!(@shared $prefix, View, all());
+            exact_apple_session::controller_entry!($prefix, View, all());
+
+            /// # Safety
+            /// The view is live and exclusive.
+            #[cfg(exact_native)]
+            #[export_name = concat!($prefix, "viewport_cover")]
+            pub unsafe extern "C" fn exact_session_viewport_cover(raw: *mut c_void) -> bool {
+                (*raw.cast::<View>())
+                    .engine()
+                    .is_ok_and(|e| e.engine.viewport_cover())
+            }
+        }
+    };
+}
