@@ -425,7 +425,7 @@ Each time is a whole number of milliseconds from the start of the subscription. 
 
 End with `close at 101` for a clean close or `error at 101` for a broken connection. Omit the end to stay subscribed. Each value must match the source’s return type. A bad value ends the stream, sets `failed(message)` and keeps the last good value. So does an `on_event` action that refuses its turn, for example because it writes a number that isn’t finite. Both make `expect no failures` fail. An `error at` that the test wrote doesn’t.
 
-Closing the gate or leaving the page discards the remaining events. A fresh subscription starts the list again. There’s no automatic retry. To test recovery, put another `answer events` before the action that refreshes the resource. Count HTTP subscriptions with `expect fetch`. For a local stream named `samples`, use `expect sent samples times == 1`.
+Closing the gate or leaving the page discards the remaining events. A fresh subscription starts the list again. A stream without `reconnect` in `app.json` stays closed after it ends. To test recovery, put another `answer events` before the action that refreshes the resource. With `reconnect`, `close at` and `error at` drop the connection instead. The next one opens after 1, 2, 4, 8, 16 and then 30 seconds of test time and plays the list that the test has set by then. Count HTTP subscriptions with `expect fetch`. For a local stream named `samples`, use `expect sent samples times == 1`.
 
 `exact verify` runs the schedules in your authored tests. Its generated walk leaves out stream events.
 
@@ -452,7 +452,7 @@ test "The menu cannot load":
   expect text "menu-error" == "Could not load the menu"
 ```
 
-A reply can hold up to 8 MiB, so a test can load as many rows as the app will have after a year of use. The [evaluation limits](contract.md#evaluation-limits) apply in the test as they do on iOS and Android. Write such a test file with a script.
+A reply can hold up to 8 MiB, so a test can load as many rows as the app will have after a year of use. The [evaluation limits](contract.md#evaluation-limits) apply in the test as they do on iOS and Android. If a reply takes a derive or a list past them, the app cannot use the reply and `exact test` prints a warning that names it and its line. The test fails only if one of its steps does. A text whose own expression passes the limit is left empty without a warning, so check the texts too. Write such a test file with a script.
 
 Each launch, reload or user input starts a new batch of HTTP requests. `expect request` and `expect no requests` read and clear that batch, including requests a fixture answered.
 
@@ -493,6 +493,24 @@ test "Save sends a content type":
 If several requests match, `has header` checks the last one the app sent, regardless of reply order. It fails if none matched or if that request lacked the header. You can check for `Authorization` without reading or printing its value.
 
 The [Notes tests](../../@main/apps/notes/app.test.contract) also check the body of each save request with `expect request` and retry after a failed read.
+
+### Tell requests to one URL apart
+
+An `answer fetch` rule matches the URL and the method. It does not read the body, so two requests that differ only in their body get the same answer. Check each body with `expect request`, and put the next answer before the step that sends the next request:
+
+```contract-test
+test "Each week asks for its own hauls":
+  clock data
+  expect request POST "https://api.example.com/hauls" {"week":1}
+  expect text "hauls" == "3 hauls"
+  answer fetch "https://api.example.com/hauls" method POST with 200 {"count":5}
+  tap "next-week"
+  clock data
+  expect request POST "https://api.example.com/hauls" {"week":2}
+  expect text "hauls" == "5 hauls"
+```
+
+Two requests that one step sends to the same URL with the same method cannot get different answers. If they only read, put what differs in the URL.
 
 ### Deliver an old reply late
 
