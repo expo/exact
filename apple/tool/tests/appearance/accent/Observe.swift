@@ -1,13 +1,11 @@
 import XCTest
 
-/// The pixels of every paint in the accent, in both appearances.
+/// The pixels of every paint in the accent, in the appearance that the simulator has.
 final class Observe: XCTestCase {
   typealias Colour = (red: UInt8, green: UInt8, blue: UInt8)
 
   private let app = XCUIApplication(bundleIdentifier: "BUNDLE_ID")
-  private let system: [XCUIDevice.Appearance: Colour] = [
-    .light: (0x00, 0x88, 0xff), .dark: (0x00, 0x91, 0xff),
-  ]
+  private let dark = IS_DARK
 
   /// The share of an element's pixels in a colour.
   @MainActor private func share(_ name: String, _ colour: Colour) throws -> Double {
@@ -39,20 +37,14 @@ final class Observe: XCTestCase {
   }
 
   @MainActor func testAccent() throws {
-    let device = XCUIDevice.shared
-    let before = device.appearance
-    defer { device.appearance = before }
-    for appearance in [XCUIDevice.Appearance.light, .dark] {
-      device.appearance = appearance
-      app.launch()
-      let system = try XCTUnwrap(system[appearance])
-      let changed: Colour = appearance == .light ? (0x11, 0x77, 0x33) : (0x55, 0xdd, 0x88)
-      for outer in [(0x88, 0x44, 0xcc), changed, system] {
-        try check("Outside", system)
-        try check("Outer", outer)
-        try check("Nested", (0xcc, 0x44, 0x11))
-        app.buttons["Recolour"].tap()
-      }
+    app.launch()
+    let system: Colour = dark ? (0x00, 0x91, 0xff) : (0x00, 0x88, 0xff)
+    let changed: Colour = dark ? (0x55, 0xdd, 0x88) : (0x11, 0x77, 0x33)
+    for outer in [(0x88, 0x44, 0xcc), changed, system] {
+      try check("Outside", system)
+      try check("Outer", outer)
+      try check("Nested", (0xcc, 0x44, 0x11))
+      app.buttons["Recolour"].tap()
     }
   }
 }

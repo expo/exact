@@ -4,9 +4,9 @@ mod observer;
 
 use exact_apple_tool::{
     build::{self, Options},
-    root,
+    root, run,
     simulator::Simulator,
-    Result,
+    strings, Result,
 };
 
 #[test]
@@ -22,9 +22,17 @@ fn every_paint_follows_the_accent_around_it() -> Result<()> {
     let mut device = Simulator::named(&format!("accent-roles-{}", std::process::id()))?;
     observer::install(&device.id, &product.bundle)?;
     let out = build::product_directory("ui-tests").join("accent-roles");
-    let swift = include_str!("accent/Observe.swift").replace("BUNDLE_ID", &product.identifier);
-    let log = observer::observe(&device.id, &out, &swift, "Test Case")?;
-    let passed = |line: &str| line.contains("testAccent") && line.contains("passed");
-    assert!(log.lines().any(passed), "{log}");
+    for appearance in ["light", "dark"] {
+        run(
+            "xcrun",
+            &strings(&["simctl", "ui", &device.id, "appearance", appearance]),
+        )?;
+        let swift = include_str!("accent/Observe.swift")
+            .replace("BUNDLE_ID", &product.identifier)
+            .replace("IS_DARK", &(appearance == "dark").to_string());
+        let log = observer::observe(&device.id, &out, &swift, "Test Case")?;
+        let passed = |line: &str| line.contains("testAccent") && line.contains("passed");
+        assert!(log.lines().any(passed), "{appearance}: {log}");
+    }
     device.delete()
 }
