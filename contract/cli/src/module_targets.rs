@@ -242,7 +242,7 @@ impl AppleOnly {
 }
 
 pub(crate) fn access_actions_refusal(target: &str, span: Span) -> Option<CompileError> {
-    (!matches!(target, "web" | "ios" | "macos")).then(|| contract_lower::LowerError {
+    (!matches!(target, "web" | "ios" | "macos" | "android")).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
         span,
         message: format!("`{target}` cannot offer another button's press on an element. Remove `aria-actions`. The buttons it names stay available on their own."),

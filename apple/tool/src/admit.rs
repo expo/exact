@@ -7,7 +7,7 @@ use exact_apple_stamp::classify::{touch_action_refusal, TOUCH_ACTION_HINT};
 pub use exact_apple_stamp::popovers::last_prop;
 use exact_apple_stamp::popovers::{self, all_closed_words, node_scope, single_constant_word};
 use exact_core_link::{self as link, PaintGap, COMPUTED, FILTER_VALUE};
-use exact_core_plan::{AdmissionSite, BindingKey};
+use exact_core_plan::{hosts_spinbutton, AdmissionSite, BindingKey};
 use exact_diag::Range;
 use exact_module_schema::local as modules;
 use exact_plan::{NodesId, NodesRow, Plan};
@@ -93,6 +93,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.event.intersect", "Build a standalone UIKit app for visibility events. For paging, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. To read offsets, put `scroll=` on the scroller."),
         ("handlers.event.resize", "Build a standalone UIKit app to hear the size of an element. For the size of the window, read `exactViewport()`."),
         ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
+        ("handlers.toggle-target", "On iOS, only an `input type=\"search\"` in a route's `header` reports `toggle`. Change your state in the action that shows or hides this popover."),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
         ("handlers.player-target", "Put this handler on a `video` or an `audio`."),
         ("handlers.picture-target", "Put this handler on a `video`."),
@@ -214,6 +215,7 @@ fn minute_picker_supported(plan: &Plan, node: &NodesRow) -> bool {
         })
 }
 
+pub const SPINBUTTON_REPAIR: &str = "Write the role on a `column`, `row` or `view` with `tabindex=0` and a `keydown` handler for `ArrowUp` and `ArrowDown`, and without `press`.";
 pub const DATE_TIME_REPAIR: &str =
     "Write literal values as YYYY-MM-DDTHH:mm and put min before max.";
 
@@ -1027,6 +1029,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                         .as_deref()
                         == Some("bottom")
                 }
+                Role::Spinbutton if hosts_spinbutton(plan, &node) => true,
                 Role::Combobox | Role::Slider | Role::Spinbutton => native_role == Some(role),
                 Role::Menu | Role::Menuitem | Role::Menuitemradio | Role::Menuitemcheckbox => {
                     role.presented(Host::Uikit) && popovers.menus.contains(&node_id)
@@ -1038,7 +1041,13 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                     Ok(Some(role)) if !presented(role) => {
                         let name = role.name();
                         let key = format!("host.ios.unpresented-role.{name}");
-                        if !rb.written && role == Role::Paragraph {
+                        if role == Role::Spinbutton {
+                            refuse(
+                                key,
+                                "UIKit cannot adjust this `role=\"spinbutton\"`.".into(),
+                                SPINBUTTON_REPAIR,
+                            );
+                        } else if !rb.written && role == Role::Paragraph {
                             refuse(
                                 key,
                                 "UIKit cannot present the `paragraph` role implied by `p`.".into(),

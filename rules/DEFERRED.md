@@ -75,9 +75,10 @@ than the beta still needs that reason answered.
   `host/web/`, `host/web-capabilities/`, `markdown/editor/`, and exact2-only `tools/browser/`
   scripts): `8f99fc310` (shared `web/serve/`, `web/motion/`, `store/collection-host/typed-slab.js`,
   `modules/web/`, and `tools/browser/` browser/schema/test helpers remain).
-- **Client adoption of server-rendered documents** (LLP 1153.004, LLP 1207 D8).
-  The owner waiver of 2026-12-23 covers anonymous, script-free request documents.
-  Reusing the server answers in an interactive client remains deferred.
+- **Personal and time-dependent pages rendered for a request** (LLP 1153.004, LLP 1207 D8).
+  The owner waiver of 2026-12-23 covers anonymous request documents, without scripts or
+  taken over by the browser with their answers. Request pages that read an account, the
+  viewport, the clock, persisted state or a timer remain deferred.
 - **Further investment in Thin Hermes** (`js/hermes`, `js/hermes-sys`, `tools/hermes-thin`). Retired
   in favor of `ibex3` behind `js/api` (LLP 1207 D3, LLP 1208).
 - **The earlier custom JavaScript prototype** (`js/vm`, `js/builtins`, LLP 1189) and W3 interim
@@ -223,7 +224,8 @@ than the beta still needs that reason answered.
   LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,
   pending owner ratification, for the session client port. It covers one
   actor in ordinary standalone iOS and macOS development apps. The owner
-  waiver of 2026-12-23 lets several sources share that actor.
+  waiver of 2026-12-23 lets several sources share that actor, and
+  `exact test` runs it.
   The Apple worker retains its realm from first use until navigation
   resets, the session ends or code changes. Standalone apps must reset
   navigation on every account change. Changing only the user in state
@@ -231,9 +233,9 @@ than the beta still needs that reason answered.
   Neither `exact check` nor `exact build` can detect a missing reset.
   Release stays closed until the owner decides whether this contract
   protects users and the client passes qualification on a physical iPhone.
-  The owner waiver of 2026-12-23 covers one asynchronous `exact:http`
-  request at a time under the actor’s `net.fetch` grants. New globals,
-  durable state, streaming and heap migration remain deferred.
+  The owner waiver of 2026-12-23 covers eight asynchronous
+  `exact:http` requests at a time under the actor’s `net.fetch` grants.
+  New globals, durable state, streaming and heap migration remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,
   LLP 1266.003 D2). Granted on 2026-12-19 under the owner's delegation,
@@ -438,7 +440,7 @@ than the beta still needs that reason answered.
   syntax grammar (`P11`/`P15`), `exact fmt`, and save-time `exact check --json` diagnostics.
   The owner waiver of 2026-12-23 admits `exact lsp` for live Contract checks,
   completion, hover, signature help, symbol navigation, rename, formatting
-  and suggested edits.
+  and suggested edits, and the VS Code and Zed extensions in `editors/`.
 - **Reactive documents, server-driven screens, and streamed widgets**
   ([LLP 1210](../llp/1210-server-driven-ui-and-streamed-widgets.research.md),
   [LLP 1210.000](../llp/1210.000-reactive-documents-and-streamed-widgets.rfc.md) D1–D7; owner

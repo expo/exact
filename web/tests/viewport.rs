@@ -157,6 +157,7 @@ fn viewport_unprovided_fields_and_embedded_mounts_are_refused() {
             "prefersReducedMotion",
             "prefersReducedTransparency",
             "displayMode",
+            "fullscreen",
             "keyboardHeight",
             "safeAreaTop",
             "safeAreaRight",

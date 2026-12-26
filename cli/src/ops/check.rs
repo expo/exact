@@ -193,7 +193,8 @@ pub fn run(request: &Request) -> Outcome {
     if request.flag("grammar-treesitter") {
         let grammar = contract_lower::editor_grammar::generate_treesitter_grammar();
         return Outcome::new(
-            json!({ "file": null, "ok": true, "errors": 0, "holes": [], "grammar": Value::String(grammar.clone()) }),
+            json!({ "file": null, "ok": true, "errors": 0, "holes": [], "grammar": Value::String(grammar.clone()),
+                "highlights": contract_lower::editor_grammar::generate_treesitter_highlights() }),
             grammar,
         );
     }

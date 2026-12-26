@@ -177,7 +177,7 @@ function releasePageApp(entry){
     const row=resources[entry.resource];
     let decoded;
     try{decoded=row.decode(value);}
-    catch(error){return settle({failure:['shape',source+': '+$appMessage(error),'']});}
+    catch(error){return settle({failure:['shape',source+': /*misfit*/'+$appMessage(error),'']});}
     settle({value:decoded});
   },error=>settle({failure:[$appCode(error),source+': '+$appMessage(error),'']}));
 }

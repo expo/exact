@@ -45,6 +45,8 @@ pub(crate) fn prop_syntax(name: &str, prop: PropId) -> PropSyntax {
         // LLP 1115 D6, LLP 1252 D3.
         PropId::ReturnPresses => PropSyntax::Words(&["descendants", "none", "default"], "`-exact-return-presses` takes \"descendants\" or \"none\" on a container, or \"default\" on one alert or header button"),
         PropId::ButtonRole => PropSyntax::Words(&["close", "cancel", "confirm"], "`-exact-button-role` takes \"close\", \"cancel\" or \"confirm\""),
+        PropId::SearchBarPlacement => PropSyntax::Words(&["automatic", "stacked"], "`searchBarPlacement` takes \"stacked\" (the field has a row of its own below the title) or \"automatic\" (the default)"),
+        PropId::SearchScopeActivation => PropSyntax::Words(&["text-entry"], "`searchScopeActivation` takes \"text-entry\". Without it, the scopes appear with the search"),
         PropId::FocusGuide => PropSyntax::Words(&["auto"], "`focusGuide` takes \"auto\""),
         PropId::MenuOrder => PropSyntax::Words(&["fixed", "priority", "automatic"], "`menuOrder` takes \"fixed\" (the rows as written, wherever the menu opens), \"priority\" (the first row nearest the finger) or \"automatic\" (the default: the platform's order, which on iOS shows a menu that opens upward last row first)"),
         PropId::Wakelock => PropSyntax::Words(&["screen", "none"], "`wakelock` takes \"screen\" (the display stays awake while this element is displayed) or \"none\" (the default)"),
