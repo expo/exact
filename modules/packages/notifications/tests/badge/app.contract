@@ -6,10 +6,13 @@ type Badge = {
 
 component App:
   mutation badge as shape Badge
+  state sent = "Nothing"
   derive answer = match failure(badge) { case some(e) => `${e.code} ${e.message}`, case none => match badge { case some(b) => `Shown ${b.shown}`, case none => "Ready" } }
   action three:
+    sent = "Three"
     setAppBadge(count=3)
   action clear:
+    sent = "Clear"
     clearAppBadge()
   action both:
     setAppBadge(count=8)
@@ -27,3 +30,4 @@ component App:
         button "Twelve" press=twelve height=44
         button "Remind" press=remind height=44
         text answer
+        text `Sent ${sent}`

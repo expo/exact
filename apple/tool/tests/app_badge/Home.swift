@@ -41,14 +41,16 @@ final class Observe: XCTestCase {
     app.buttons["Both"].tap()
     answer("Allow")
     icon("5")
-    app.buttons["Three"].tap()
-    icon("3")
     app.buttons["Twelve"].tap()
     shows("Shown 12")
     icon("12")
+    app.buttons["Three"].tap()
+    shows("Sent Three")
+    icon("3")
     app.terminate()
-    icon("12")
+    icon("3")
     app.buttons["Clear"].tap()
+    shows("Sent Clear")
     icon("")
   }
 
@@ -58,6 +60,7 @@ final class Observe: XCTestCase {
     app.buttons["Remind"].tap()
     answer("Allow")
     app.buttons["Three"].tap()
+    shows("Sent Three")
     icon("3")
     XCTAssertFalse(home.alerts.firstMatch.exists)
   }
@@ -82,6 +85,7 @@ final class Observe: XCTestCase {
     shows("PermissionDenied")
     icon("")
     app.buttons["Three"].tap()
+    shows("Sent Three")
     icon("")
   }
 }
