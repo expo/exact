@@ -680,6 +680,7 @@ grow = [
   [357, "A web box animates to its new place and size after an update or typing, with its content laid out once, and only an app that declares a layout transition has the script."],
   [84, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
   [9, "A Mac app can hold a disclosure that speaks whether it is open and takes the focus back when its content closes, and in a grouped list on the web the line below one starts at the row's inset."],
+  [31, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
 ]
 
 [[piece]]
@@ -2155,6 +2156,7 @@ grow = [
   [333, "The iOS and macOS presenters, the engine and the compiler gain the press on an inline atom, which only an app with atompress links."],
   [1, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
   [1, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
+  [18, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
 ]
 
 [[piece]]
@@ -3346,6 +3348,7 @@ grow = [
   [47, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
   [112, "The iOS and macOS presenters, the engine and the compiler gain the press on an inline atom, which only an app with atompress links."],
   [7, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
+  [10, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
 ]
 
 [[piece]]
@@ -4716,6 +4719,7 @@ grow = [
   [3, "Discard the retired node’s native gesture feedback and motion values."],
   [193, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
   [504, "An Android app can play, schedule and change its own short sounds."],
+  [4, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
 ]
 
 [[piece]]
@@ -4854,6 +4858,7 @@ grow = [
   [5, "Scale a box by a factor for each axis on Android."],
   [38, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
   [6, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
+  [44, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
 ]
 
 [[piece]]
@@ -5792,6 +5797,7 @@ grow = [
   [9, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
   [9, "Move three groups out of files near the line limit. Three files stand within 21 lines of the 1,500 that a source file may have, so the next change to any of them would fail the gate."],
   [32, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
+  [4, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
 ]
 
 [[piece]]
@@ -6473,6 +6479,7 @@ grow = [
   [65, "A Mac app can hold a disclosure that speaks whether it is open and takes the focus back when its content closes, and in a grouped list on the web the line below one starts at the row's inset."],
   [257, "The iOS and macOS presenters, the engine and the compiler gain the press on an inline atom, which only an app with atompress links."],
   [1, "Bring back an unsaved package after the app stops. A document of a Swift module that was never saved now comes back at the next launch if the app stopped."],
+  [5, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
 ]
 
 [[piece]]
