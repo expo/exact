@@ -8,6 +8,7 @@ use crate::Session;
 use exact_core_engine::ibex_carrier::capsec_carriers::{
     CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport, PendingHop,
 };
+use exact_core_engine::ibex_carrier::download::Read as ReadDownload;
 use exact_core_engine::ibex_carrier::upload::Read as ReadUpload;
 use exact_core_engine::ibex_carrier::{IbexAppCarrier, LocalCall, LocalRequest};
 use exact_core_engine::Capability;
@@ -41,6 +42,9 @@ pub enum Step {
     /// Answers with the path on the device of the app file that the data names. It belongs to no
     /// request.
     File,
+    /// Answers with the path on the device of the folder that is `app:/data/`. It belongs to no
+    /// request.
+    Data,
 }
 
 /// The bytes of a body in one `Write`.
@@ -57,6 +61,13 @@ const FILE_BODIES: Result<ReadUpload, &str> = Ok(upload::READ);
 const FILE_BODIES: Result<ReadUpload, &str> =
     Err("exactBodyFrom needs an `fs.read` line for its path in `grants`");
 
+#[cfg(exact_app_download)]
+const FILE_REPLIES: Result<ReadDownload, &str> =
+    Ok(exact_core_engine::ibex_carrier::download::read);
+#[cfg(not(exact_app_download))]
+const FILE_REPLIES: Result<ReadDownload, &str> =
+    Err("exactBodyTo needs an `fs.write` line for its path in `grants`");
+
 /// The carrier of the owner thread. The import needs a transport, and no call there may send.
 pub(crate) struct NoRequests;
 
@@ -67,6 +78,10 @@ impl HttpTransport for NoRequests {
 
     fn file_bodies(&self) -> Result<ReadUpload, &'static str> {
         FILE_BODIES
+    }
+
+    fn file_replies(&self) -> Result<ReadDownload, &'static str> {
+        FILE_REPLIES
     }
 
     fn send_hop(
@@ -131,6 +146,21 @@ impl HttpTransport for Sender {
         path: &str,
     ) -> Result<exact_core_engine::ibex_carrier::upload::AppFile, String> {
         upload::open(&self.client, path)
+    }
+
+    fn file_replies(&self) -> Result<ReadDownload, &'static str> {
+        FILE_REPLIES
+    }
+
+    #[cfg(exact_app_download)]
+    fn stage_file(
+        &self,
+        path: &str,
+    ) -> Result<Box<dyn exact_core_engine::ibex_carrier::download::StagedFile>, String> {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        let folder = (self.client)(Step::Data, 0, &[]).ok_or("the app has no folder")?;
+        let folder = std::path::Path::new(OsStr::from_bytes(&folder));
+        exact_core_engine::ibex_carrier::download::stage(folder, path)
     }
 
     fn send_hop(
