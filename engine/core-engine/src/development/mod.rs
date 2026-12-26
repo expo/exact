@@ -329,8 +329,11 @@ impl DevState {
     }
 
     fn display_file(&self, path: &Path) -> String {
-        path.strip_prefix(&self.directory)
-            .unwrap_or(path)
+        let inside = |path: &Path| Some(path.strip_prefix(&self.directory).ok()?.to_owned());
+        // The map can name a file through a symbolic link, such as `/var` on macOS.
+        inside(path)
+            .or_else(|| inside(&path.canonicalize().ok()?))
+            .unwrap_or_else(|| path.into())
             .display()
             .to_string()
     }
