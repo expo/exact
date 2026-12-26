@@ -226,12 +226,21 @@ impl Plan {
         let start = self
             .mutation_failures
             .partition_point(|row| (row.mutation.0 as usize) < index);
-        let rows = self.mutation_failures[start..]
+        let row = self.mutation_failures.get(start)?;
+        let failed = row.mutation.0 as usize == index && !self.is_reply_row(row);
+        failed.then_some(row.action)
+    }
+
+    /// Whether an action receives a failure. A plan can name only actions that take replies.
+    pub fn handles_failures(&self) -> bool {
+        self.mutation_failures
             .iter()
-            .take_while(|row| row.mutation.0 as usize == index);
-        // The last row of a mutation whose replies reach an action is that action's.
-        let answers = usize::from(self.receives_replies(index));
-        (rows.clone().count() > answers).then(|| self.mutation_failures[start].action)
+            .any(|row| !self.is_reply_row(row))
+    }
+
+    fn is_reply_row(&self, row: &MutationFailuresRow) -> bool {
+        self.receives_replies(row.mutation.0 as usize)
+            && self.mutation(row.mutation).then == Some(row.action)
     }
 
     /// Whether each reply runs `then` with that reply, since the slot can skip one.
@@ -258,9 +267,11 @@ impl Plan {
             if previous.is_some_and(|id| id > index || id == index && !(last && receives)) {
                 return Err(bad("mutation"));
             }
-            let answer = receives && last;
-            if answer {
-                if self.mutation(row.mutation).then != Some(row.action) {
+            let answer = self.is_reply_row(row);
+            // Two rows, also without a failure action: an engine that delivers no replies
+            // refuses the second, where it could take a lone one for a failure's.
+            if receives && last {
+                if !answer || previous != Some(index) {
                     return Err(bad("action"));
                 }
                 answers += 1;

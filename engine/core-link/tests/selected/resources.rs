@@ -165,7 +165,6 @@ component App:
         for selected in [
             ".with_failures()",
             "Decoder::with_failures",
-            "FAILURE_RECORDS",
             "SCHEDULED_HTTP_SENDS",
         ] {
             assert_eq!(
@@ -174,6 +173,8 @@ component App:
                 "{selected} in {product}"
             );
         }
+        // Only an action that receives a failure needs its decoded record.
+        assert_eq!(product.contains("FAILURE_RECORDS"), std::ptr::eq(p, &plan));
         assert_eq!(
             p.populated_tables_mask() & exact_plan::table_id::FAILURE_MASK != 0,
             enabled

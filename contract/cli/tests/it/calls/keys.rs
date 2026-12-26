@@ -316,6 +316,30 @@ fn a_parallel_then_receives_the_reply_and_the_key() {
 }
 
 #[test]
+fn a_reply_shaped_like_a_failure_never_passes_for_one() {
+    let source = r#"type Note = { code: string, message: string, reason: string }
+component App:
+  state log = ""
+  mutation saved as shape Note parallel then landed
+  action save:
+    send saved = store()
+  action landed(note):
+    log = note.message
+  view:
+    button log press=save
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(plan.failure_action(0), None);
+    // An engine without reply delivery reads a lone row as the failure action. It
+    // refuses a second row for one mutation.
+    assert_eq!(plan.mutation_failures.len(), 2);
+    let mut lone = plan.clone();
+    lone.mutation_failures.pop();
+    assert!(Plan::decode(&lone.encode()).is_err());
+    Plan::decode(&plan.encode()).unwrap();
+}
+
+#[test]
 fn a_parallel_then_refuses_an_action_that_cannot_take_the_reply() {
     let without_key = REVISIONS.replace(" key=id", "");
     for (source, id) in [
@@ -367,10 +391,11 @@ fn a_parallel_then_refuses_an_action_that_cannot_take_the_reply() {
 #[test]
 fn decoding_pairs_each_reply_action_with_its_row() {
     let plan = contract::compile(REVISIONS).unwrap();
-    let changes: [fn(&mut Plan); 4] = [
+    let changes: [fn(&mut Plan); 5] = [
         |p| p.mutation_failures.clear(),
         |p| p.mutation_failures.push(p.mutation_failures[0].clone()),
         |p| p.mutation_failures[0].action = p.handlers[0].action,
+        |p| p.mutation_failures[1].action = p.handlers[0].action,
         |p| p.mutations[0].then = None,
     ];
     for (i, change) in changes.into_iter().enumerate() {
