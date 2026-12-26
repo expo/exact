@@ -336,6 +336,10 @@ impl<E, W> Handle<E, W> {
         result
     }
 
+    /// How many more inputs the world takes before it takes some from the queue.
+    pub fn room(&self) -> usize {
+        MAX_INPUTS.saturating_sub(self.shared.entries.load(SeqCst))
+    }
     /// Reserve world occupancy and marked text bytes. Focus loss also has a crossing slot.
     pub fn input(&mut self, value: Posted<E>) -> Result<(), Unsent<Posted<E>>> {
         let (_, bytes) = value.charge();

@@ -87,8 +87,14 @@ struct Hosted<S> {
 }
 
 impl<S: Surface> Hosted<S> {
-    /// Hands over the newest arguments. Before each input too, since the turn that posted a
-    /// message set its arguments first.
+    /// Hands over what waits beside the queue. Before each input too, since the turn that posted
+    /// a message set its arguments first.
+    fn take_passed(&mut self) {
+        self.take_args();
+        for step in self.link.take_steps() {
+            self.runner.input(step);
+        }
+    }
     fn take_args(&mut self) {
         let args = self.link.take_args();
         let Some(args) = args.filter(|args| !(args.is_empty() && S::ARGS.is_empty())) else {
@@ -130,7 +136,7 @@ impl<S: Surface, E: HostEvent> World<E> for Hosted<S> {
         Ok(pixels)
     }
     fn admit(&mut self, input: Input<'_, E>) -> Result<(), Refusal> {
-        self.take_args();
+        self.take_passed();
         match input {
             Input::Device { event, .. } => {
                 if let Some(input) = event.input() {
@@ -148,7 +154,7 @@ impl<S: Surface, E: HostEvent> World<E> for Hosted<S> {
         Ok(())
     }
     fn frame(&mut self, clock: FrameClock, out: &mut Frame) -> Result<FrameAnswer, Failed> {
-        self.take_args();
+        self.take_passed();
         if let Some(why) = self.failed.take() {
             return Err(why.into());
         }

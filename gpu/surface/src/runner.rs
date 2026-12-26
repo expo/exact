@@ -1,7 +1,7 @@
 use crate::gpu::State;
 use crate::{
-    Args, Bundle, Cx, Format, Frame, Gpu, Handle, Input, Key, Link, Next, Phase, Pointer, Refusal,
-    Surface, Texture, View, Waker,
+    Args, Bundle, Cx, Format, Frame, Gpu, Handle, Input, Key, Link, Next, Phase, Pinch, Pointer,
+    Refusal, Surface, Texture, View, Waker, Wheel,
 };
 use std::time::Duration;
 
@@ -32,7 +32,11 @@ pub struct Runner<S> {
     next: Next,
     due: bool,
     owed: bool,
-    pointer: Option<[f32; 2]>,
+    /// The last sample of each contact that is down.
+    contacts: Vec<Pointer>,
+    hover: Option<Pointer>,
+    wheel: Option<Wheel>,
+    pinch: Option<Pinch>,
     keys: Vec<String>,
 }
 
@@ -58,7 +62,10 @@ impl<S: Surface> Runner<S> {
             next: Next::Rest,
             due: true,
             owed: false,
-            pointer: None,
+            contacts: Vec::new(),
+            hover: None,
+            wheel: None,
+            pinch: None,
             keys: Vec::new(),
         })
     }
@@ -83,20 +90,22 @@ impl<S: Surface> Runner<S> {
     pub fn input(&mut self, input: Input<'_>) {
         let away = self.hidden || !self.focused;
         match input {
-            Input::Pointer(Pointer {
-                phase: Phase::Down, ..
-            })
-            | Input::Key(Key { down: true, .. })
-                if away =>
-            {
-                return;
-            }
-            Input::Pointer(Pointer { phase, at }) => {
-                if (phase == Phase::Down) == self.pointer.is_some() {
+            Input::Key(Key { down: true, .. }) if away => return,
+            Input::Pointer(pointer) if !self.points(pointer, away) => return,
+            Input::Wheel(wheel) if !self.hidden => {
+                if let Some(phase) = wheel.phase
+                    && !gesture(&mut self.wheel, wheel, phase)
+                {
                     return;
                 }
-                self.pointer = matches!(phase, Phase::Down | Phase::Move).then_some(at);
             }
+            Input::Pinch(pinch) if !self.hidden => {
+                if !gesture(&mut self.pinch, pinch, pinch.phase) {
+                    return;
+                }
+            }
+            Input::Wheel(_) | Input::Pinch(_) => return,
+            Input::Pointer(_) | Input::Message(_) => {}
             Input::Key(Key { code, down: true }) => {
                 if !self.keys.iter().any(|held| held == code) {
                     self.keys.push(code.into());
@@ -115,15 +124,29 @@ impl<S: Surface> Runner<S> {
                 self.release();
                 self.focused = focused;
             }
-            Input::Message(_) => {}
         }
         self.due = true;
         self.surface.input(input, &mut self.cx);
     }
+    /// Whether the surface hears this sample after the ones before it.
+    fn points(&mut self, pointer: Pointer, away: bool) -> bool {
+        let mut contacts = self.contacts.iter();
+        let held = contacts.position(|held| held.contact == pointer.contact);
+        match (pointer.phase, held) {
+            (Phase::Down, None) if !away => self.contacts.push(pointer),
+            (Phase::Move, Some(at)) => self.contacts[at] = pointer,
+            (Phase::Up | Phase::Cancel, Some(at)) => drop(self.contacts.remove(at)),
+            (Phase::Hover, None) if !self.hidden => self.hover = Some(pointer),
+            (Phase::Leave, _) => return self.hover.take().is_some(),
+            _ => return false,
+        }
+        true
+    }
+    /// Ends what is held, since the surface will not hear its end.
     fn release(&mut self) {
-        if let Some(at) = self.pointer {
-            let phase = Phase::Cancel;
-            self.input(Input::Pointer(Pointer { phase, at }));
+        let phase = Phase::Cancel;
+        while let Some(&held) = self.contacts.last() {
+            self.input(Input::Pointer(Pointer { phase, ..held }));
         }
         while let Some(code) = self.keys.last().cloned() {
             let code = code.as_str();
@@ -134,6 +157,27 @@ impl<S: Surface> Runner<S> {
     pub fn hide(&mut self, hidden: bool) {
         if hidden {
             self.release();
+            let phase = Phase::Cancel;
+            if let Some(held) = self.wheel {
+                let (delta, phase) = ([0.0; 2], Some(phase));
+                self.input(Input::Wheel(Wheel {
+                    delta,
+                    phase,
+                    ..held
+                }));
+            }
+            if let Some(held) = self.pinch {
+                let scale = 1.0;
+                self.input(Input::Pinch(Pinch {
+                    scale,
+                    phase,
+                    ..held
+                }));
+            }
+            if let Some(over) = self.hover {
+                let phase = Phase::Leave;
+                self.input(Input::Pointer(Pointer { phase, ..over }));
+            }
         }
         self.hidden = hidden;
         self.due = true;
@@ -209,4 +253,13 @@ impl<S: Surface> Runner<S> {
             },
         })
     }
+}
+
+/// Whether a surface hears this step: a start first, then the steps after it.
+fn gesture<T>(held: &mut Option<T>, step: T, phase: Phase) -> bool {
+    if (phase == Phase::Down) == held.is_some() {
+        return false;
+    }
+    *held = matches!(phase, Phase::Down | Phase::Move).then_some(step);
+    true
 }

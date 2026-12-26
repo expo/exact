@@ -118,6 +118,10 @@ impl<S: Surface> Stage<S> {
     pub fn message(&mut self) -> Option<String> {
         self.link.take_message()
     }
+    /// Takes the text that the surface described last, if it is a new one.
+    pub fn description(&mut self) -> Option<String> {
+        self.link.take_description()
+    }
     pub fn surface(&self) -> &S {
         &self.runner.surface
     }

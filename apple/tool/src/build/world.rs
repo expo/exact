@@ -101,9 +101,11 @@ pub(super) fn attach(
     if surface::has_drawer(worlds) {
         *bridge += surface::header();
         if !captured {
-            *bridge += "const uint8_t *exact_session_surface_args(void *, uint32_t, uint32_t, size_t *);\n";
+            *bridge += "const uint8_t *exact_session_surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *);\n";
         }
-        sources.push(root.join("apple/surface/swift/SurfaceView.swift"));
+        for name in ["SurfaceView", "TouchInput"] {
+            sources.push(root.join(format!("apple/surface/swift/{name}.swift")));
+        }
     }
     for name in ["WorldView", "WorldAudio", "WorldGamepads"] {
         sources.push(root.join(format!("apple/world/swift/{name}.swift")));

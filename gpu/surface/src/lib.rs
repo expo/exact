@@ -12,6 +12,7 @@ mod link;
 mod pipeline;
 mod runner;
 mod stage;
+mod steps;
 
 pub use args::{Arg, Args, check};
 pub use exact_gpu_device::{
@@ -21,7 +22,7 @@ pub use exact_gpu_device::{
 };
 pub use glyphs::{Bitmap, Font, Glyphs, Metrics, Pixels};
 pub use gpu::{Gpu, Pass, VertexBuffer};
-pub use input::{Input, Key, Phase, Pointer};
+pub use input::{Input, Key, Modifiers, Phase, Pinch, Pointer, Wheel};
 pub use link::{Full, Link, MAX_MESSAGE_BYTES, MAX_MESSAGES};
 pub use pipeline::{Blend, Bundle, Pipeline, Shader};
 pub use runner::{Answer, Runner};
@@ -33,6 +34,8 @@ use std::time::Duration;
 
 /// The longest record that [`Cx::publish`] takes, in bytes.
 pub const MAX_RECORD_BYTES: usize = 65_536;
+/// How much of a text [`Cx::describe`] passes on, in bytes.
+pub const MAX_DESCRIPTION_BYTES: usize = 65_536;
 
 /// Why a surface cannot go on. It ends the surface, not the app.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,6 +132,13 @@ impl Cx {
         }
         self.record = Some(json);
         Ok(())
+    }
+    /// Says in words what the picture shows, for a screen reader. It reads the newest text after
+    /// the canvas's `aria-label`. Only the first [`MAX_DESCRIPTION_BYTES`] are passed on.
+    pub fn describe(&mut self, text: impl Into<String>) {
+        let mut text = text.into();
+        text.truncate(text.floor_char_boundary(MAX_DESCRIPTION_BYTES));
+        self.link.describe(text);
     }
     /// A handle that any thread can keep to ask for a frame.
     pub fn waker(&self) -> Waker {

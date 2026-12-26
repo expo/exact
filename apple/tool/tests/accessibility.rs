@@ -242,6 +242,36 @@ fn a_page_hears_the_release_of_the_key_it_heard() -> Result<()> {
 }
 
 #[test]
+#[ignore = "pinches and drags a canvas that Rust draws through XCTest"]
+fn a_surface_hears_fingers_and_reads_as_one_element() -> Result<()> {
+    let app = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let meter = root().join("apps/surface-meter");
+    let manifest = format!(
+        "[package]\nname = \"surface-access\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+         [lib]\npath = \"lib.rs\"\n[dependencies]\nmeter-view = {{ path = {meter:?} }}\n"
+    );
+    let config = r#"{ "app": { "id": "org.example.surface.access", "name": "Surface" }, "surfaces": { "meter": "meter_view::Meter" } }"#;
+    for (name, text) in [
+        ("lib.rs", ""),
+        ("Cargo.toml", &manifest),
+        ("app.json", config),
+        (
+            "app.contract",
+            include_str!("accessibility/surface.contract"),
+        ),
+    ] {
+        fs::write(app.path().join(name), text).map_err(|error| error.to_string())?;
+    }
+    observe_controls(
+        "surface-access",
+        app.path().join("app.contract").to_str().unwrap(),
+        true,
+        include_str!("accessibility/Surface.swift"),
+        "Surface",
+    )
+}
+
+#[test]
 #[ignore = "presses the corners of a rounded UIKit button through XCTest"]
 fn a_rounded_clip_shapes_where_a_button_is_pressed() -> Result<()> {
     observe_controls(

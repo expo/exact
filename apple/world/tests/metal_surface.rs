@@ -2,9 +2,7 @@
 #![cfg(target_os = "macos")]
 
 use exact_apple_world::{surface, AppleDeviceEvent, AppleWindow, Sides, WorldRow, WorldSession};
-use exact_game_host::{
-    Event, Frame, FrameClock, HostTime, Input, Made, ViewFacts, WallTime, World,
-};
+use exact_game_host::{Event, Frame, FrameClock, HostTime, Made, ViewFacts, WallTime, World};
 use exact_gpu_bake::bake_surface;
 use exact_gpu_device::{Command, Device, FrameExecutor, ReplyBody, SubmissionId, SurfaceId};
 use exact_gpu_manifest::{decode_metal_manifest, MetalTarget};

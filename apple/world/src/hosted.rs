@@ -63,6 +63,9 @@ pub enum AppleDeviceEvent {
         value: f32,
     },
     Step(u64),
+    /// A sample for an app's `Surface`. A game hears [`Self::Pointer`].
+    #[cfg(feature = "surface")]
+    Surface(exact_gpu_surface::Pointer),
 }
 
 /// Adapts an [`exact_game_core::Game`] and [`WorldSurface`] to [`exact_game_host::World`].
@@ -530,6 +533,8 @@ impl<S: WorldSurface> HostedWorld<S> {
                     AppleDeviceEvent::PadLeft { .. }
                     | AppleDeviceEvent::PadButton { .. }
                     | AppleDeviceEvent::PadAxis { .. } => {}
+                    #[cfg(feature = "surface")]
+                    AppleDeviceEvent::Surface(_) => {}
                     AppleDeviceEvent::Step(n) => {
                         extra_steps = extra_steps.saturating_add(n.saturating_sub(1));
                     }
