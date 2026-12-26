@@ -157,7 +157,7 @@ A [session actor](#share-typescript-state-across-calls) can also await a request
 
 ## Share TypeScript state across calls
 
-**Only development builds support this declaration until verification on a physical iPhone and approval of the beta waiver.** With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
+**Only development builds support this declaration. Release builds refuse it.** With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
 Add this field to `app.json` to keep one TypeScript client in memory between calls. Name every Contract app source that uses the client. Export each one from `app.ts`.
 
@@ -180,6 +180,22 @@ export function notes(): string {
 ```
 
 Both sources use the same `store`. Bind them in Contract with `resource list = notes() as shape string else empty()` and `mutation saved as shape number refreshes list`. After `send saved = addNote("Milk")` in an action, `list` shows the new note. Only the named sources share their module state. Every other source starts fresh on each call.
+
+When a source answers a long list and few rows change, freeze each row and keep the unchanged ones. From its third reply in a row, a frozen row is copied from the last answer instead of being read again. Freeze the objects and arrays inside the row too, and do not use getters.
+
+```ts
+type Quote = { id: string; price: number }
+let rows: Quote[] = []
+
+export function setPrice(id: string, price: number): number {
+  rows = rows.map((row) => (row.id === id ? Object.freeze({ ...row, price }) : row))
+  return price
+}
+
+export function quotes(): Quote[] {
+  return rows
+}
+```
 
 To share one refresh between callers, name `session` in `dataActor.sources` and keep its promise in the module. Replace the example origin in both the grant and the request. Keep credentials out of the bundle.
 

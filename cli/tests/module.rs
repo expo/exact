@@ -1285,3 +1285,79 @@ fn installed_audio_and_midi_check_on_each_playback_host() {
         out.result
     );
 }
+
+#[test]
+fn typescript_reads_local_auth_and_leaves_the_prompt_to_contract() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let write = |name: &str, text: &str| fs::write(app.join(name), text).unwrap();
+    write(
+        "app.json",
+        include_str!("../../modules/packages/local-auth/tests/unlock/app.json"),
+    );
+    write(
+        "app.contract",
+        r#"type Lock = { text: string }
+component App:
+  mutation lock as shape Lock
+  action read:
+    send lock = lockState()
+  view:
+    column:
+      button "Check" press=read testId="read"
+      text (match lock { case some(l) => l.text, case none => "unread" }) testId="lock"
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "no passcode":
+  answer call "canAuthenticate" with {"available":false,"biometry":"none"}
+  tap "read"
+  expect text "lock" == "Set a passcode"
+"#,
+    );
+    write(
+        "app.ts",
+        r#"import { canAuthenticate } from "@exact/local-auth"
+export async function lockState(): Promise<{ text: string }> {
+  const { available, biometry } = await canAuthenticate()
+  return { text: available ? biometry : "Set a passcode" }
+}
+"#,
+    );
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let run = |args: &[&str]| {
+        let args: Vec<_> = args.iter().map(|a| a.to_string()).collect();
+        exact_cli::run(&args, app)
+    };
+    for args in [
+        &["test"][..],
+        &["check", "ios"],
+        &["check", "android"],
+        &["check", "macos"],
+    ] {
+        let result = run(args);
+        assert_eq!(
+            result.verdict,
+            Verdict::Pass,
+            "{args:?}: {:?}",
+            result.findings
+        );
+    }
+    write(
+        "app.ts",
+        r#"import { authenticate } from "@exact/local-auth"
+export async function lockState(): Promise<{ text: string }> {
+  return { text: (await authenticate({ reason: "Unlock" })).status }
+}
+"#,
+    );
+    let result = run(&["check", "ios"]);
+    assert!(
+        format!("{:?}", result.findings).contains("contract-ts-press"),
+        "{:?}",
+        result.findings
+    );
+}

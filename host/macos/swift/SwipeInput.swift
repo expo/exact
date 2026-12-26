@@ -69,7 +69,12 @@
     guard let id = chain.first, let host = sessionView, let scene = host.snapshot,
       let parent = host.views[id]?.superview
     else { return super.track(c, phase) }
-    if phase == 0 { for id in chain { begin(id, scene) } }
+    if phase == 0 {
+      for id in chain {
+        begin(id, scene)
+        exact_gesture_measure(raw, UInt64(id), Double(host.views[id]?.bounds.width ?? 0))
+      }
+    }
     let now = c.last.timestamp
     let point = parent.convert(c.last.locationInWindow, from: nil)
     if phase == 0 {

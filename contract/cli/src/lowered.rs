@@ -147,7 +147,9 @@ fn compile_path_lowered(
     }
     let mut own = Vec::new();
     let compiled = loaded.and_then(|mut file| {
-        if cx.authored_test && file.collections().is_empty() {
+        let hostless = cx.authored_test || capture == CaptureSites::Verification;
+        if hostless && file.collections().is_empty() {
+            // No package runs without a host, so its calls wait on the session's call carrier.
             // Unit commands need a private mutation to receive a test reply.
             for m in &mut file.modules {
                 if answers_in_tests(&m.package, &m.request)
@@ -678,13 +680,15 @@ fn compile_loaded_once(
                 return Err(vec![sources.resolve(error.into())]);
             }
         }
-        // An ordinary resource must read the declared shape, so it cannot share the source of a
-        // stream that adds `none`.
+        // Every other use reads the declared shape, so it cannot share the source of a stream
+        // that adds `none`.
         for &at in &streamed {
             let source = &file.sources[at].name;
             let resources = file.components.iter().flat_map(|c| &c.resources);
             let readers = resources.filter(|r| r.source == *source).count();
-            file.sources[at].streamed = readers == streamed.iter().filter(|&&s| s == at).count();
+            let streams = streamed.iter().filter(|&&s| s == at).count();
+            let previews = crate::manifest::previews(&file, source);
+            file.sources[at].streamed = readers == streams && !previews;
         }
     }
     let targets = (host, sources.allow_web_options);
