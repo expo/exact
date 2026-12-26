@@ -4,7 +4,7 @@ import AppKit
 /// AppKit's table, unless the row leaves the focus where it is.
 @MainActor func focusMacList(_ row: SceneControlView) {
   guard let scene = row.enclosingSessionView()?.snapshot, let window = row.window,
-    selectionState(scene, row.nodeId) & SceneState.selectionMode != 0,
+    selectionState(scene, row.nodeId) & macBoundRowMask != 0,
     !macRetainsFocus(scene, row.nodeId)
   else { return }
   let owners = sequence(first: row as NSView, next: \.superview)
@@ -22,7 +22,7 @@ import AppKit
 extension SceneScrollView {
   fileprivate var selects: Bool {
     guard let scene = host?.snapshot else { return false }
-    return selectionState(scene, nodeId) & SceneState.boundList != 0
+    return selectionState(scene, nodeId) & macBoundListMask != 0
   }
 
   override var acceptsFirstResponder: Bool { selects || super.acceptsFirstResponder }
@@ -56,7 +56,7 @@ extension SceneScrollView {
     guard let scene = host.snapshot, let node = scene.node(nodeId) else { return false }
     let target = ExactSceneTarget(
       revision: scene.header.revision, node: nodeId, generation: node.generation)
-    let kind = SceneNativeEvent.controlChange.rawValue
+    let kind = SceneNativeEvent.controlchange.rawValue
     guard postAppNativeEvent(session, target, kind, String(key), scene) else { return false }
     host.take()
     return true
