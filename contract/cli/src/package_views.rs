@@ -11,7 +11,7 @@
 //! nearest enclosing `package.json` (`dependencies`).
 
 pub(crate) use crate::resolve::export;
-use contract_syntax::{Attr, Expr, Span};
+use contract_syntax::{Attr, Expr, FieldDefaults, Span};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -504,6 +504,7 @@ pub(crate) fn map_layers(file: &contract_syntax::File, tag: &str) -> bool {
 /// names before type checking, so no child owns a layout box or a native view.
 pub(crate) fn map_children(
     view: &PackageView,
+    defaults: &FieldDefaults,
     nodes: &mut [contract_syntax::Node],
 ) -> Result<(), crate::CompileError> {
     use contract_syntax::Node;
@@ -517,7 +518,7 @@ pub(crate) fn map_children(
             } if *tag == view.tag => (attrs, children),
             _ => {
                 for branch in node.child_lists_mut() {
-                    map_children(view, branch)?;
+                    map_children(view, defaults, branch)?;
                 }
                 continue;
             }
@@ -525,7 +526,7 @@ pub(crate) fn map_children(
         if children.is_empty() {
             continue;
         }
-        let lists = map_lists(view, std::mem::take(children), None)?;
+        let lists = map_lists((view, defaults), std::mem::take(children), None)?;
         for (name, value) in lists {
             let span = value.span();
             if parent.iter().any(|a| a.name == name) {
@@ -549,7 +550,7 @@ pub(crate) fn map_children(
 /// The records that a map's children stand for, one list per prop of the view. A loop maps its
 /// list and a condition chooses between lists, so a record comes and goes with its child.
 fn map_lists(
-    view: &PackageView,
+    view: (&PackageView, &FieldDefaults),
     nodes: Vec<contract_syntax::Node>,
     key: Option<&Expr>,
 ) -> Result<BTreeMap<&'static str, Expr>, crate::CompileError> {
@@ -634,7 +635,7 @@ fn map_lists(
 
 /// One child as a call of its record. In a loop, the key is the ID of a child that names none.
 fn map_record(
-    view: &PackageView,
+    (view, defaults): (&PackageView, &FieldDefaults),
     node: contract_syntax::Node,
     key: Option<&Expr>,
 ) -> Result<(&'static str, Expr), crate::CompileError> {
@@ -671,7 +672,17 @@ fn map_record(
     let id = key.filter(|_| attrs.iter().all(|a| a.name != "id"));
     let fields = attrs
         .into_iter()
-        .map(|a| Expr::NamedArg(a.name, Box::new(a.value), a.span))
+        .map(|a| {
+            let optional = defaults
+                .get(&(record.to_owned(), a.name.clone()))
+                .is_some_and(|d| d.optional);
+            let value = if optional {
+                Expr::Call(contract_types::BUILTIN_SOME.into(), vec![a.value], a.span)
+            } else {
+                a.value
+            };
+            Expr::NamedArg(a.name, Box::new(value), a.span)
+        })
         .chain(id.map(|key| Expr::NamedArg("id".into(), Box::new(key.clone()), key.span())))
         .collect();
     Ok((prop, Expr::Call(record.into(), fields, span)))

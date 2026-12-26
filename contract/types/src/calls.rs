@@ -15,6 +15,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// An internal call cannot be captured by an authored function or action.
 pub const BUILTIN_FLAT: &str = "builtin flat";
 
+/// A value for an optional field: an option stays as it is, and any other value is wrapped.
+pub const BUILTIN_SOME: &str = "builtin some";
+
 /// Resolve a call after authored names have been checked.
 pub fn resolve_stdlib(name: &str) -> Option<Stdlib> {
     match name {
@@ -86,6 +89,12 @@ pub(super) fn infer_call(
             crate::infer(arg, scope, shapes)?;
         }
         return Ok(Ty::String);
+    }
+    if let (BUILTIN_SOME, [value]) = (name, args) {
+        return Ok(match infer(value, scope, shapes)? {
+            option @ Ty::Option(_) => option,
+            held => Ty::Option(Box::new(held)),
+        });
     }
     if let (contract_syntax::ARRAY_FROM_LENGTH, [text]) = (name, args) {
         return lists::scalar_count(text, span, scope, shapes);
