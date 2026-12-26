@@ -994,16 +994,13 @@ fn check_grant(
 ) {
     match grant {
         GrantSpec::Capability { name } => {
-            if !local::approves(manifest, name) {
-                let line = match name.as_str() {
-                    local::local_network::GRANT => format!("{name} _example._tcp"),
-                    _ => name.clone(),
-                };
+            // `modules::service_types` names the type that each search needs.
+            if name != local::local_network::GRANT && !local::approves(manifest, name) {
                 issues.named(
                     "manifest-grant-missing",
                     "/grants/-",
                     name,
-                    format!("Add `{line}` to grants."),
+                    format!("Add `{name}` to grants."),
                 );
             }
         }

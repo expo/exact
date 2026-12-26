@@ -944,6 +944,9 @@ component App:
             .collect::<Vec<_>>()
             .join("\n")
     };
+    let compile = || {
+        contract::compile_path_ported_for_target(&app.0.join("app.contract"), "android").map(drop)
+    };
     for host in ["ios", "macos", "android"] {
         contract::preflight(&app.0, Some(host)).unwrap();
     }
@@ -966,13 +969,23 @@ component App:
     ] {
         other["grants"] = grants;
         app.manifest(&other);
-        let remedy = refusal("android", "manifest-grant-missing");
-        assert!(remedy.contains("`net.dns-sd _speaker._tcp`"), "{remedy}");
+        let error = &compile().unwrap_err()[0];
+        assert_eq!(error.id, "manifest-grant-missing");
+        assert!(
+            error.message.contains("`net.dns-sd _speaker._tcp`"),
+            "{}",
+            error.message
+        );
     }
     app.manifest(&manifest);
+    compile().unwrap();
     for ty in ["kind", r#""speaker""#, r#""_speaker._tcp.""#] {
         page(ty);
-        refusal("ios", "contract-module-literal");
+        assert_eq!(
+            compile().unwrap_err()[0].id,
+            "contract-module-literal",
+            "{ty}"
+        );
     }
 }
 
