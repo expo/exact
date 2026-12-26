@@ -414,23 +414,26 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
         let sync_handler_codes = crate::active::handler_roots(plan, |e| {
             matches!(e, EventKind::Press | EventKind::Submit)
         });
-        seen.activation_gated_handler = reached(plan, sync_handler_codes).any(|name| {
-            !matches!(
-                name,
-                "setMode"
-                    | "setScheme"
-                    | "setLocale"
-                    | "setRootFontSize"
-                    | "haptic"
-                    | "showModal"
-                    | "close"
-                    | "exitFullscreen"
-                    | "blur"
-                    | "scrollIntoView"
-            ) && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
-        });
+        seen.activation_gated_handler =
+            reached(plan, sync_handler_codes).any(|name| needs_activation(plan, name));
         seen
     })
+}
+/// Whether the browser can refuse this command outside a press.
+pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
+    !matches!(
+        name,
+        "setMode"
+            | "setScheme"
+            | "setLocale"
+            | "setRootFontSize"
+            | "haptic"
+            | "showModal"
+            | "close"
+            | "exitFullscreen"
+            | "blur"
+            | "scrollIntoView"
+    ) && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
 }
 fn reached<'a>(plan: &'a Plan, codes: Vec<Code>) -> impl Iterator<Item = &'a str> {
     crate::active::walk(plan, codes)

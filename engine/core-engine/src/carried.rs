@@ -947,6 +947,7 @@ pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
         "handlers.event.pointerdown",
         "handlers.event.pointermove",
         "handlers.event.pointerup",
+        "handlers.event.dblclick",
         "handlers.event.wheel",
         "handlers.event.historyswipe",
     ]
@@ -956,12 +957,11 @@ pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
 
 #[cfg(all(exact_native, exact_host_appkit))]
 pub(super) fn keyboard_hints(
-    carried: Option<&dyn Set>,
-    paste: bool,
+    carried: &dyn Set,
     node: u32,
     sides: &mut exact_scene::Sides,
 ) -> Result<(), exact_core::CoreFault> {
-    let get = |id: PropId| carried?.get(id as u16);
+    let get = |id: PropId| carried.get(id as u16);
     let (rank, explicit) = match get(PropId::TabIndex) {
         Some(Value::Int(rank)) => (*rank, 1),
         _ => (0, 0),
@@ -975,17 +975,12 @@ pub(super) fn keyboard_hints(
         }),
         _ => 0,
     };
-    let search = crate::native::search_control(carried);
-    let flags = explicit
-        | (u32::from(search) << 5)
-        | (u32::from(retain) << 1)
-        | (activation << 2)
-        | (u32::from(paste) << 4);
+    let search = crate::native::search_control(Some(carried));
+    let flags = explicit | (u32::from(search) << 5) | (u32::from(retain) << 1) | (activation << 2);
     let hints = exact_scene::KeyboardHints::new(node, flags, rank);
     #[cfg(exact_mac_type_select)]
-    if let Some(reading) = carried
-        .and_then(|set| column_text(set, PropId::TypeSelect))
-        .filter(|s| !s.with_str(str::is_empty))
+    if let Some(reading) =
+        column_text(carried, PropId::TypeSelect).filter(|s| !s.with_str(str::is_empty))
     {
         crate::publication::insert(sides, hints, reading.try_string()?);
         return Ok(());
@@ -1002,6 +997,7 @@ pub(super) fn pointer_target(
     site: exact_core_plan::Site,
     node: u32,
     cursor: exact_schema::Cursor,
+    pressable: bool,
     sides: &mut exact_scene::Sides,
 ) {
     use exact_plan::{EventKind, NodesId};
@@ -1014,7 +1010,9 @@ pub(super) fn pointer_target(
         match plan.handler(id).event {
             EventKind::Pointerdown => flags[0] = 1,
             EventKind::Pointermove => flags[1] = 1,
-            EventKind::Pointerup => flags[2] = 1,
+            EventKind::Pointerup => flags[2] |= 1,
+            // A pressed element hears its double-click after the press.
+            EventKind::Dblclick if !pressable => flags[2] |= 2,
             EventKind::Wheel => {
                 let veto = exact_core_plan::wheel_consumption(plan, plan.handler(id).action)
                     .expect("conditional wheel veto refused at admission");

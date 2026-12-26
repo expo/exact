@@ -186,7 +186,7 @@ A template string puts the value of each `${...}` expression into the text.
 
 A file can use only the names it declares and the names it imports. `use` names each import and the file it comes from.
 
-```contract parts.contract
+```text parts.contract
 type Station = {
   name: string,
   minutes: number,
@@ -468,16 +468,16 @@ Steps multiply when a list is read for each item of another. `items.filter(i => 
 ```contract
 fn among(terms: string[], text: string) -> string[] = terms.filter(t => text.includes(t))
 
+component App:
+  view:
+    Glossary(rows=["a blue house"], terms=["blue", "red"])
+
 component Glossary(rows: string[], terms: string[]):
   derive whole = rows.join(" ")
   // `terms.filter(t => whole.includes(t))` would charge the steps of `whole` for each term.
   derive found = among(terms, whole)
   view:
     text `${found.length}`
-
-component App:
-  view:
-    Glossary(rows=["a blue house"], terms=["blue", "red"])
 ```
 
 The compiler warns (`lower-termination-bound`) when it cannot prove that a derive or an action stays within the limit, for example when a state list has no maximum length. The warning says at about how many rows the page can stop, or how many times over the limit the worst case is, and names a derive that is charged for each item. Pass that derive's value as an argument of a `fn`, or cap the list. To cap it, give the state a bounded type, as in `state items: Item[256] = []`, or limit the list with `slice` before you iterate over it. `exact check` gives one warning for each such input, with every place it reaches, so one edit can clear many of them. `split` can make a piece of each character, so give its text an end too, as in `text.slice(0, 1024).split(" ")`. When the text is split once for each row, the warning gives an end that fits the rows.
@@ -771,7 +771,9 @@ component Recipe(name: string):
 
 - A route line is a name, a path and the component that draws it. A route indented under another is pushed on top of it. `:name` in a path is a parameter, which the route's component takes as a prop of the same name.
 - `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. The hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`.
-- Tab and a screen reader still reach a screen that you cover, for example with a sign-in drawn over the `outlet`. Neither an `if` nor an element with `inert` can hold the `outlet`, so [each screen turns itself off](sign-in.md#cover-the-screens-until-someone-signs-in).
+- `when signedIn else redirect login` under a route shows it, and the routes indented under it, [only to signed-in people](sign-in.md#show-screens-only-to-signed-in-people).
+- Tab and a screen reader still reach a screen that you cover, for example with a lock drawn over the `outlet`. Neither an `if` nor an element with `inert` can hold the `outlet`, so [each screen turns itself off](sign-in.md#cover-the-screens-until-someone-signs-in).
+- Keep what a person types in the state of its screen, so that [a reload keeps it and the next person does not see it](forms.md).
 - A screen can own `state`, a `mutation` and a `resource` that reads its parameters, its own state or the root's. To handle a save after the visit ends, declare the mutation in the root and [`provide` the action](#provide-and-inject) for the screen to `inject`. Keep tasks and resources that read another resource in the root (`syntax-child-request-place`, `syntax-child-request-state`).
 - `redirect "/old" -> route` sends an old path to a route. It is a `302` unless it says `status = 301`.
 - `notfound` is the screen for a path that no route matches (`notfound render=build MyNotFound` uses a custom component; without `notfound`, the compiler adds a "Page not found" screen). On the web, a `notfound` line needs `render=build`.
@@ -903,7 +905,7 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 
 Until the new answer arrives, `name` still reads the last one, which answered the earlier arguments. (If another resource already holds the new answer, [`name` starts from that one](#keep-a-preview-while-the-selected-day-loads).) Where that would be wrong, as when one game opens after another, show the value only if `current(name)` is true:
 
-```contract
+```text
   resource game = store.game(id)
   view:
     if current(game):
@@ -1167,7 +1169,7 @@ test "A post that leaves the first page stays in the list":
 
 A diary loads the days beside the selected one. Call one function for both resources:
 
-```contract
+```text
 component App:
   state date = "2026-12-23"
   resource near = loadDay(account, d) for d in beside(date) key=`${account}:${d}` as shape Day
@@ -1308,8 +1310,9 @@ component DishRow(dish: Dish, busy: bool, failed: bool, take: action(string)):
 - `then act` calls an action after a reply with a 2xx status and the declared shape. If the reply says that the server did nothing, as in `{"kind":"Busy"}`, `then` still runs, so test the reply there.
 - `on failed(e):` runs its actions when the request fails, such as after a lost connection or a 503 status. `then` does not run. So say there that it failed, and set back what the action set before the send, such as a state that turns buttons off. A "could not" message in the action of `then` is not shown after a lost connection. In a chain, where each `then` sends the next request, every mutation needs its own `on failed`. `exact check` names the requests that a person starts and whose failure nothing reads (`lower-unheard-failure`).
 - The mutation keeps its last reply while a new request is in flight. Test `pending(saved)` before an action or a timer reads the reply.
-- By default, a second `send` replaces the request that is in flight, and one path through an action can send that mutation only once (`analyze-send-twice`). `mutation saved as shape Reply queue` sends requests one at a time in order, and `mutation saved as shape Reply parallel` runs sends together without cancelling earlier ones; both are exempt from `analyze-send-twice`, and `parallel` cannot use `then` (`type-parallel-then`, use `refreshes` or `queue` instead).
+- By default, a second `send` replaces the request that is in flight, and one path through an action can send that mutation only once (`analyze-send-twice`). `mutation saved as shape Reply queue` sends requests one at a time in order, and `mutation saved as shape Reply parallel` runs sends together without cancelling earlier ones; both are exempt from `analyze-send-twice`.
 - When several rows send one `parallel` mutation, add a key to each send: `send archived = archive(id) key=id`. `pending(archived, id)` is then true only for the rows that are waiting, and `on failed(e, id):` receives the key of the send that failed. The key is not part of the request.
+- A `parallel` mutation shows only the latest send that ended, so a reply that another overtakes never reaches `saved`. Its `then` action receives every reply instead: with `mutation saved as shape Reply parallel then landed`, `action landed(reply, id):` runs once for each reply, in the order they arrive, with the key of its send. Without `key=` on the sends, write `action landed(reply):`. An action without the reply parameter is refused (`type-parallel-then`).
 - The action in `then` cannot send its own mutation again (`analyze-then-self-send`). To send several writes in order, declare the mutation `queue` and send each write from the action that makes it. The next one goes out when the one before it answers.
 - Setting the mutation, as in `saved = none`, cancels its default send that is in flight. If that send’s reply still arrives, Exact drops it: `saved` stays `none`, and neither `then` nor `on failed` runs. The server may already have taken that request, so the resources named by `refreshes` are asked again once no other send that refreshes them is pending. With `queue` or `parallel`, `saved = none` only clears the value. The sends continue, and the next reply sets `saved` again. A `change` or `after` task that waits for such a resource, as in `when !pending(items)`, and sets the mutation would then run again. The compiler refuses it (`analyze-change-cycle`) unless its gate also requires that no send is pending, or its action itself decides whether the task runs again. Gate or key it on the resource's value instead. In the mutation's `on failed` handler, `saved = none` only clears the failure.
 - `added is Pending` is true while the request is in flight, which stops a second press from sending again.
@@ -1458,12 +1461,14 @@ The middle line shows “Today” because `formatDay` compares `shown` with itse
 `time.utcOffset` is the offset now. When the clocks change during the year, it is wrong for part of the year: seen from December, 2:00 PM in July would show as 1:00 PM in New York. For a time that your app stored or received, ask for the offset at that time:
 
 ```contract
-component Catch(at: number):
+component App:
+  state at = 1783000000000
   resource time = exactTime()
   derive offset = utcOffsetAt(at, time.timeZone) ?? time.utcOffset
   view:
-    text(formatDate(at, offset, "medium"))
-    text(formatTime(at, offset, "short"))
+    column:
+      text(formatDate(at, offset, "medium"))
+      text(formatTime(at, offset, "short"))
 ```
 
 | Function | Result |
@@ -1511,6 +1516,31 @@ Call `setLocale("de")` in an action to choose German. A native app keeps the cho
 
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 
+A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
+
+`formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime` and `formatNumber` write in the language of the selected table. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS and macOS, times also follow the person’s 24-hour setting.
+
+If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.
+
+To add a language picker, use the same two tables with this `app.contract`. The buttons switch the text in place in a native app and on a live standalone web page. Web fragments, embedded web apps and snapshots cannot use `setLocale`.
+
+```contract app.contract
+component App:
+  action german:
+    setLocale("de")
+  action system:
+    setLocale("")
+  view:
+    column:
+      text(t("greeting", name="Exact"))
+      button("Deutsch", press=german)
+      button("Use system language", press=system)
+```
+
+When an action succeeds, a web page saves its last choice in local storage for this app. The document’s `lang` uses the matching table’s name even when the page has no live `t` calls. A page that ships without a script keeps the manifest language. On reload, that choice takes precedence over the browser language. If storage is blocked, the choice lasts for the current session. An empty string clears the choice and follows the browser again. If a table fails to load, choose the language again to retry.
+
+If the page reads `clock.resolvedLocale`, keep `resource clock = exactTime()` active. When all clocks are idle, the language switch waits for one to open.
+
 #### Plural forms
 
 When a text depends on a number, give one text for each form that the language has. `.input` declares the argument as a number, and `.match` chooses by it.
@@ -1543,28 +1573,3 @@ The app shows “2 cards due”, then “1 card due” and “0 cards due”. Ja
 Before each text in `{{…}}` stands the number it is for: one of [CLDR’s plural categories](https://cldr.unicode.org/index/cldr-spec/plural-rules) (`zero`, `one`, `two`, `few`, `many`, `other`) or a whole number such as `0`. `*` is required and stands for every other number. The language of the table decides which category a number has: in Russian, 21 is `one`. Exact looks for the whole number first. You can also put each form on a line of its own with `\n`.
 
 Without `.input` a message chooses by the printed value: `.match $role admin {{Administrator}} * {{Member}}`.
-
-A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
-
-`formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime` and `formatNumber` write in the language of the selected table. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS and macOS, times also follow the person’s 24-hour setting.
-
-If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.
-
-To add a language picker, use the same two tables with this `app.contract`. The buttons switch the text in place in a native app and on a live standalone web page. Web fragments, embedded web apps and snapshots cannot use `setLocale`.
-
-```contract app.contract
-component App:
-  action german:
-    setLocale("de")
-  action system:
-    setLocale("")
-  view:
-    column:
-      text(t("greeting", name="Exact"))
-      button("Deutsch", press=german)
-      button("Use system language", press=system)
-```
-
-When an action succeeds, a web page saves its last choice in local storage for this app. The document’s `lang` uses the matching table’s name even when the page has no live `t` calls. A page that ships without a script keeps the manifest language. On reload, that choice takes precedence over the browser language. If storage is blocked, the choice lasts for the current session. An empty string clears the choice and follows the browser again. If a table fails to load, choose the language again to retry.
-
-If the page reads `clock.resolvedLocale`, keep `resource clock = exactTime()` active. When all clocks are idle, the language switch waits for one to open.

@@ -362,6 +362,7 @@ function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[]},origi
 const refused=(setting,line)=>error=>{
   throw Object.assign(Error(`the browser refused ${line}: ${error.message}`),{setting});
 };
+const viewport=size=>call('Emulation.setDeviceMetricsOverride',{...size,deviceScaleFactor:1,mobile:false});
 async function configure(launch){
   if(!browser){
     await startBrowser();
@@ -372,7 +373,7 @@ async function configure(launch){
   if(context)generation++;
   await fresh();
   const {size,media,zone='UTC',locale='en-US'}=launch;
-  if(size)await call('Emulation.setDeviceMetricsOverride',{...size,deviceScaleFactor:1,mobile:false});
+  if(size)await viewport(size);
   await call('Emulation.setTimezoneOverride',{timezoneId:zone})
     .catch(refused('TimeZone','time-zone '+JSON.stringify(zone)));
   await call('Emulation.setLocaleOverride',{locale})
@@ -402,6 +403,14 @@ async function reload(){
   finally{cdp.listeners.splice(cdp.listeners.indexOf(leave),1);}
   generation++;
   booted=false;documentId=undefined;
+}
+// The page hears of its new size in the frame that first has it.
+async function resize({width,height}){
+  await viewport({width,height});
+  await evaluate(`new Promise(resolve=>{
+    const frame=()=>requestAnimationFrame(innerWidth===${width}&&innerHeight===${height}?resolve:frame);
+    frame();
+  })`);
 }
 
 async function stop(){
@@ -1352,6 +1361,11 @@ try{
       if(authored&&record.reload){
         await reload();
         emit({reloaded:true});
+        continue;
+      }
+      if(authored&&record.resize){
+        await resize(record.resize);
+        emit({resized:true});
         continue;
       }
       if(authored&&record.answer_request){

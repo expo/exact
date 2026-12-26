@@ -37,10 +37,10 @@ pub mod origin;
 pub use artwork::illustration;
 use exact_plan::{BindingKind, EventKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
-pub use heif::{heif, heif_size, scaled, PACKAGED_EDGE};
+pub use heif::{heif, heif_fits, heif_size, scaled, PACKAGED_EDGE};
 pub use images::{
-    open_window, origin as http_origin, own_dimensions, own_raster, png, png_pixels, raster,
-    sources as image_sources, Images, Raster,
+    large_jpeg, open_window, origin as http_origin, own_dimensions, own_raster, own_still, png,
+    png_pixels, raster, sources as image_sources, still, Images, Raster, Still, STILL_BYTES,
 };
 pub use local::{Binding, Row};
 use remote::{network, window_sources};
@@ -129,6 +129,9 @@ pub enum Provider {
     AccountCommands,
     #[cfg(feature = "script")]
     Script,
+    /// As `Script`, for an app.ts that sends requests.
+    #[cfg(feature = "script")]
+    ScriptHttp,
     #[cfg(feature = "script")]
     Documents,
     Regions,
