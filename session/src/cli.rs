@@ -212,7 +212,7 @@ fn run_tests(
     let mut rows = Vec::with_capacity(tests.len());
     let mut failed = 0;
     let mut unknown = 0;
-    let mut browser = web.map(|publish| web_test::run(publish, &app, &text, &tests));
+    let mut browser = web.map(|publish| web_test::run(publish, &app, fixtures, &text, &tests));
     for test in &tests {
         let explain = |id, why: &str| explained(id, format!("{}: {why}", test.name));
         let mut inputs = Vec::new();

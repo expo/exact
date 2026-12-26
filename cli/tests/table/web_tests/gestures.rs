@@ -1,17 +1,15 @@
 //! Each input step in a real browser, over an app that writes the events it receives into `seen`.
-use super::{run, wrong_lines};
+use super::{only_the_wrong_lines_fail, run, wrong_lines};
+
+/// Its browser module may hold state and listen to the document.
+const SOURCES: &str = r#"{"app":{"id":"example.test","name":"Test"},"modules":["app-sources"]}"#;
+const MANIFEST: &str = r#"{"app":{"id":"example.test","name":"Test"}}"#;
 
 /// The browser reports the lines marked `// wrong`, and no others.
-fn check(app: &str, module: &str, suite: &str) {
-    let files: super::super::Files = &[
-        (
-            "app.json",
-            br#"{"app":{"id":"example.test","name":"Test"}}"#,
-        ),
-        ("app.contract", app.as_bytes()),
-        ("app.ts", module.as_bytes()),
-        ("app.test.contract", suite.as_bytes()),
-    ];
+fn check(files: super::super::Files, suite: &str) {
+    let mut files = files.to_vec();
+    files.push(("app.test.contract", suite.as_bytes()));
+    let files = &files;
     let (out, _) = run("exact test web", files);
     let lines: Vec<_> = (out.findings.iter())
         .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
@@ -120,7 +118,13 @@ test "context menu":
   tap "menu" contextmenu
   expect text "seen" == "menu;"
 "#;
-    check(POINTER, "", suite);
+    check(
+        &[
+            ("app.json", MANIFEST.as_bytes()),
+            ("app.contract", POINTER.as_bytes()),
+        ],
+        suite,
+    );
 }
 
 #[test]
@@ -155,7 +159,13 @@ test "history":
 test "a missing node":
   tap "nothing" hover // wrong: mounted test id
 "#;
-    check(POINTER, "", suite);
+    check(
+        &[
+            ("app.json", MANIFEST.as_bytes()),
+            ("app.contract", POINTER.as_bytes()),
+        ],
+        suite,
+    );
 }
 
 #[test]
@@ -173,5 +183,196 @@ test "refusals":
 test "a refused double click":
   tap "refuse" dblclick // wrong: refused
 "#;
-    check(POINTER, "", suite);
+    check(
+        &[
+            ("app.json", MANIFEST.as_bytes()),
+            ("app.contract", POINTER.as_bytes()),
+        ],
+        suite,
+    );
+}
+
+#[test]
+#[ignore = "real browser keys and clipboard"]
+fn seeded_web_keys_and_clipboard_reach_the_page() {
+    let app = r#"component App:
+  state seen = ""
+  state draft = "tea"
+  state locked = "kept"
+  state size = 1e308
+  mutation copied as shape number then show
+  state copies = 0
+  action down(k: string, e: KeyboardEvent):
+    seen = seen + `down ${k} ${e.code} ${e.shiftKey};`
+  action up(k: string):
+    seen = seen + `up ${k};`
+  action edit(value: string):
+    draft = value
+  action refuse(value: string):
+    draft = value
+    size = size + size
+  action pasted(e: ClipboardEvent):
+    seen = seen + `paste ${e.text};`
+  action pressed(e: MouseEvent):
+    seen = seen + `press ${e.shiftKey};`
+  action ask:
+    send copied = copyCount()
+  action show:
+    copies = match copied { case some(n) => n, case none => 0 }
+  view:
+    column width=400:
+      text seen testId="seen" height=40
+      text `${size} ${copies}` testId="size"
+      box testId="game" tabindex=0 width=80 height=30 keydown=down keyup=up
+      input value=draft input=edit paste=pasted aria-label="Draft" testId="draft"
+      textarea value=draft input=edit aria-label="Long" testId="long"
+      input value=draft input=refuse aria-label="Refuses" testId="refuses"
+      input value=locked readonly=true aria-label="Locked" testId="locked"
+      button "Press" press=pressed testId="press"
+      button "Ask" press=ask testId="ask"
+"#;
+    let module = r#"let copies = 0;
+document.addEventListener("copy", () => copies++);
+document.addEventListener("cut", () => copies += 10);
+export const copyCount = (): number => copies;
+"#;
+    let keys = r#"test "a key needs the focus":
+  type "game" key "Escape" // wrong: does not have the focus
+test "keys":
+  tap "game" at 5 5
+  type "game" key "ArrowLeft"
+  type "game" key "j"
+  expect text "seen" == "down ArrowLeft ArrowLeft false;up ArrowLeft;down j KeyJ false;up j;"
+  type "game" key "Jump" // wrong: DOM key name
+test "half a key":
+  tap "game" at 5 5
+  type "game" key "Shift" down
+  tap "press" at 5 5
+  expect text "seen" == "down Shift ShiftLeft true;press true;"
+test "a key goes up":
+  tap "game" at 5 5
+  type "game" key "a" down
+  expect text "seen" == "down a KeyA false;"
+  type "game" key "a" up
+  expect text "seen" == "down a KeyA false;up a;"
+test "a held key":
+  tap "game" at 5 5
+  type "game" key " " for 200
+  expect text "seen" == "down   Space false;up  ;"
+"#;
+    let edits = r#"test "append":
+  type "draft" " and bread" append
+  expect text "draft" == "tea and bread"
+  type "long" "!" append
+  expect text "long" == "tea and bread!"
+test "a refused edit":
+  type "refuses" "x" expect refusal
+  type "refuses" "x" append expect refusal
+  type "locked" "x" expect refusal
+  type "draft" "x" expect refusal // wrong: accepted
+test "paste":
+  type "draft" paste " with milk"
+  expect text "seen" == "paste  with milk;"
+  expect text "draft" == "tea with milk"
+test "copy":
+  tap "ask"
+  type "draft" copy
+  tap "ask"
+  expect text "size" == "1e+308 1"
+  expect text "draft" == "tea"
+test "cut":
+  tap "ask"
+  type "draft" cut
+  expect text "draft" == ""
+  tap "ask"
+  expect text "size" == "1e+308 10"
+"#;
+    let run = |suite| {
+        check(
+            &[
+                ("app.json", SOURCES.as_bytes()),
+                ("app.contract", app.as_bytes()),
+                ("app.ts", module.as_bytes()),
+            ],
+            suite,
+        )
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| run(keys));
+        run(edits);
+    });
+}
+
+#[test]
+#[ignore = "real browser file picker"]
+fn seeded_web_pick_answers_the_file_picker() {
+    let app = r#"component App:
+  state got = ""
+  action one(files: Picked[]):
+    got = got + `one ${files.length} ${files.at(0)?.name ?? ""};`
+  action many(files: Picked[]):
+    got = got + `many ${files.length};`
+  view:
+    column width=400:
+      text got testId="got" height=20
+      input type="file" change=one aria-label="One" testId="one"
+      input type="file" multiple=true change=many aria-label="Many" testId="many"
+      input type="file" disabled=true change=one aria-label="Off" testId="off"
+      box testId="box" width=80 height=20
+"#;
+    let suite = r#"test "pick":
+  pick "one" "a.txt"
+  expect text "got" == "one 1 a.txt;"
+  pick "many" "a.txt" "app.json"
+  expect text "got" == "one 1 a.txt;many 2;"
+  pick "one" cancel
+  expect text "got" == "one 1 a.txt;many 2;"
+  pick "one" "a.txt" "app.json" // wrong: `multiple=true`
+test "a disabled picker":
+  pick "off" "a.txt" // wrong: disabled
+test "no picker":
+  pick "box" "a.txt" // wrong: opened no file picker
+"#;
+    check(
+        &[
+            (
+                "app.json",
+                SOURCES.as_bytes(),
+            ),
+            ("app.contract", app.as_bytes()),
+            (
+                "modules/web/index.mjs",
+                b"export const implementation = () => ({pickFiles: files => \
+                Array.from(files, f => ({path: f.name, name: f.name, type: f.type, size: f.size}))});",
+            ),
+            ("a.txt", b"Tea"),
+        ],
+        suite,
+    );
+}
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn seeded_web_burst_sends_every_input_before_a_reply() {
+    let app = include_str!("../../../../session/tests/fixtures/burst/app.contract");
+    let suite = r#"answer call "leave" with true
+test "back to back":
+  type "search" "abc"
+  burst
+    type "search" key "Escape"
+    type "list" key "j"
+  expect state selected == 1
+  expect state copied == true
+  expect focused "list"
+test "no focus":
+  burst
+    type "list" key "j" // wrong
+    type "search" key "Escape"
+"#;
+    let module = "export const leave = (): boolean => true;";
+    only_the_wrong_lines_fail(MANIFEST, app, module, suite);
+    // A handler that reads what the reply writes misses the second key.
+    let stale = app.replace("&& current", "&& copied");
+    let suite = suite.replace("selected == 1", "selected == 1 // wrong");
+    only_the_wrong_lines_fail(MANIFEST, &stale, module, &suite);
 }

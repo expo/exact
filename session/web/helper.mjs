@@ -258,6 +258,8 @@ async function configure(launch){
   const userAgent=await evaluate('navigator.userAgent');
   await call('Emulation.setUserAgentOverride',{userAgent,acceptLanguage:locale});
   if(media.length)await call('Emulation.setEmulatedMedia',{features:media});
+  // A browser lets the page in front write to the clipboard. A headless one refuses.
+  await cdp.send('Browser.setPermission',{browserContextId:context,permission:{name:'clipboard-write'},setting:'granted'});
   await install(launch);
 }
 async function install(launch){
@@ -1228,7 +1230,8 @@ try{
       }
       if(authored&&record.check){emit(await check(record.check));continue;}
       if(authored&&record.gesture){
-        gesture??=(await import('./gestures.mjs')).gestures({call,evaluate,surface,observe,traverse,InputRefusal});
+        gesture??=(await import('./gestures.mjs')).gestures(
+          {cdp,call,evaluate,surface,observe,traverse,inputBox,requireFocus,typeText,InputRefusal});
         await gesture(record.gesture);
         emit({done:true});
         continue;

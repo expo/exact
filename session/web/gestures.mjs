@@ -1,16 +1,38 @@
-// The pointer steps of `exact test web`, sent as the browser's own input.
+// The pointer, keyboard, clipboard and file steps of `exact test web`, sent as the browser's own input.
 
 const bits={Alt:1,Control:2,Meta:4,Shift:8};
-const codes={Shift:16,Control:17,Alt:18,Meta:91};
+const codes={Backspace:8,Tab:9,Enter:13,Shift:16,Control:17,Alt:18,Escape:27,PageUp:33,PageDown:34,End:35,Home:36,
+  ArrowLeft:37,ArrowUp:38,ArrowRight:39,ArrowDown:40,Insert:45,Delete:46,Meta:91};
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+// The physical key of a US keyboard for a DOM key name, or `undefined`.
+function physical(key){
+  const fn=/^F([1-9]|1[0-2])$/.exec(key),named=codes[key]??(fn?111+Number(fn[1]):undefined);
+  if(named)return {key,code:key in bits?key+'Left':key,windowsVirtualKeyCode:named,text:key==='Enter'?'\r':undefined};
+  if([...key].length!==1)return;
+  const upper=key.toUpperCase(),plain=/^[A-Z0-9 ]$/.test(upper);
+  return {key,text:key,windowsVirtualKeyCode:plain?upper.charCodeAt(0):0,
+    code:key===' '?'Space':/^[A-Z]$/.test(upper)?'Key'+upper:/^\d$/.test(key)?'Digit'+key:''};
+}
 
-// Runs in the page. Finds the point that the input goes to and listens for `type` there.
-function begin(host,{form,target,at},type){
+// These functions run in the page. `exactGesture` ends the watch and says what the input did.
+function watch(type,received,settled=()=>false){
+  const listening=new AbortController(),{refusals}=__exactTest,before=refusals.length;
+  let arrived=false;
+  addEventListener(type,event=>{if(event.isTrusted&&received(event.target))arrived=true;},{capture:true,signal:listening.signal});
+  self.exactGesture=()=>{
+    listening.abort();
+    return {received:arrived||settled(),refusal:refusals[before]};
+  };
+}
+// Finds the point that the input goes to and watches for `type` there.
+function begin(host,watch,{form,target,at},type){
   const node=host.node(target);
   if(!node)return {reason:'use a mounted test id',missing:true};
   if(!node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return {reason:'reveal the element first'};
   if(node.closest('[inert]'))return {disabled:'the element is inert'};
   if(!['hover','wheel'].includes(form)&&(node.matches(':disabled')||node.closest('[aria-disabled="true"]')))
     return {disabled:'the control is disabled'};
+  if(['type','paste'].includes(form)&&node.readOnly)return {disabled:'the field is read-only'};
   const box=node.getBoundingClientRect();
   const x=box.x+(at?at[0]:box.width/2),y=box.y+(at?at[1]:box.height/2),hit=document.elementFromPoint(x,y);
   if(!hit)return {reason:'the point is outside the viewport. Bring it into view with `scroll`'};
@@ -21,18 +43,27 @@ function begin(host,{form,target,at},type){
     return {reason:getComputedStyle(node).pointerEvents==='none'?'the element has `pointer-events: none`, so '+name+' takes the pointer':
       name+' is in front and takes the pointer'};
   }
-  const listening=new AbortController(),{refusals}=__exactTest,before=refusals.length;
-  let received=false;
-  addEventListener(type,event=>{if(event.isTrusted&&node.contains(event.target))received=true;},{capture:true,signal:listening.signal});
-  self.exactGesture=()=>{
-    listening.abort();
-    // A pointer that was already there sends no event.
-    return {received:received||form==='hover'&&node.matches(':hover'),refusal:refusals[before]};
-  };
+  // A pointer that was already there sends no event.
+  watch(type,at=>node.contains(at),()=>form==='hover'&&node.matches(':hover'));
   return {x,y};
 }
-// Runs in the page. `true` once the row is mounted and in view.
-function reveal(host,{target,key}){
+// Keys go to the element with the focus. Without one, the page's `main` hears them.
+function focused(host,watch,{target,phase}){
+  const node=host.node(target),at=document.activeElement;
+  if(!node)return {reason:'use a mounted test id',missing:true};
+  if(phase!=='up'&&!node.contains(at)&&!(at===document.body&&node.localName==='main'))
+    return {reason:'the element does not have the focus. Press it first'};
+  watch(phase==='up'?'keyup':'keydown',()=>true);
+  return {};
+}
+function select(host,watch,target){
+  const node=host.node(target);
+  if(!node.select)return getSelection().selectAllChildren(node);
+  node.focus();
+  node.select();
+}
+// `true` once the row is mounted and in view.
+function reveal(host,watch,{target,key}){
   const node=host.node(target);
   if(!node)return 'use a mounted test id';
   if(!node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return 'reveal the element first';
@@ -42,13 +73,28 @@ function reveal(host,{target,key}){
 }
 
 /** The input of one page. `browser` is the helper's own access to that page. */
-export function gestures({call,evaluate,surface,observe,traverse,InputRefusal}){
+export function gestures({cdp,call,evaluate,surface,observe,traverse,inputBox,requireFocus,typeText,InputRefusal}){
   let modifiers=0;
-  const page=(run,...args)=>evaluate(`(${run})(${[surface,...args.map(arg=>JSON.stringify(arg))].join()})`);
+  const page=(run,...args)=>evaluate(`(${run})(${[surface,watch,...args.map(arg=>JSON.stringify(arg))].join()})`);
   const mouse=(type,point,more)=>call('Input.dispatchMouseEvent',{type,...point,modifiers,...more});
-  async function hold(key,down){
+  const keyboard=(type,more)=>call('Input.dispatchKeyEvent',{type,modifiers,...more});
+  async function send(key,down){
+    const {text,...event}=physical(key);
     modifiers=down?modifiers|bits[key]:modifiers&~bits[key];
-    await call('Input.dispatchKeyEvent',{type:down?'rawKeyDown':'keyUp',key,code:key+'Left',windowsVirtualKeyCode:codes[key],modifiers});
+    // A shortcut types nothing.
+    const typed=text&&!(modifiers&~bits.Shift);
+    await keyboard(down?typed?'keyDown':'rawKeyDown':'keyUp',{...event,...down&&typed&&{text}});
+  }
+  // An editing command runs the same way on every platform.
+  async function edit(key,command){
+    const {text,...event}=physical(key),held=process.platform==='darwin'?bits.Meta:bits.Control;
+    await keyboard('rawKeyDown',{...event,modifiers:held,commands:[command]});
+    await keyboard('keyUp',event);
+  }
+  async function enter(target,command){
+    await inputBox('type',target);
+    await requireFocus('type',target);
+    await edit(command==='selectAll'?'a':'End',command);
   }
   async function click(point,button='left',clickCount=1){
     for(const type of ['mousePressed','mouseReleased'])await mouse(type,point,{button,clickCount});
@@ -56,17 +102,61 @@ export function gestures({call,evaluate,surface,observe,traverse,InputRefusal}){
   // The event that shows the input arrived, and how to send it.
   const forms={
     press:['click',async(point,{held=[]})=>{
-      for(const key of held)await hold(key,true);
+      for(const key of held)await send(key,true);
       await click(point);
-      for(const key of held)await hold(key,false);
+      for(const key of held)await send(key,false);
     }],
     hover:['pointermove',()=>{}],
     dblclick:['dblclick',async point=>{await click(point);await click(point,'left',2);}],
     contextmenu:['contextmenu',point=>click(point,'right')],
     wheel:['wheel',(point,{by:[deltaX,deltaY]})=>mouse('mouseWheel',point,{deltaX,deltaY})],
+    type:['input',async(point,{target,text,append,refused})=>{
+      const before=append?await evaluate(`${surface}.node(${JSON.stringify(target)}).value`):'';
+      await enter(target,append?'moveToEndOfDocument':'selectAll');
+      await typeText(text);
+      if(refused)await evaluate(surface+'.delivery?.finish()');
+      else await observe('type',{test_id:target,text:before+text});
+    }],
+    copy:['copy',async(point,{target})=>{await page(select,target);await edit('c','copy');}],
+    cut:['cut',async(point,{target})=>{await page(select,target);await edit('x','cut');}],
+    paste:['paste',async(point,{target,text})=>{
+      await enter(target,'moveToEndOfDocument');
+      await evaluate(surface+'.delivery?.finish()');
+      const {exceptionDetails}=await call('Runtime.evaluate',{expression:`navigator.clipboard.writeText(${JSON.stringify(text)})`,awaitPromise:true,userGesture:true});
+      if(exceptionDetails)throw Error('Could not fill the clipboard: '+exceptionDetails.exception?.description);
+      await edit('v','paste');
+    }],
+    pick:['click',async(point,{files,fail})=>{
+      let opened;
+      const chooser=new Promise(resolve=>{opened=({method,params})=>{if(method==='Page.fileChooserOpened')resolve(params);};});
+      cdp.listeners.push(opened);
+      await call('Page.setInterceptFileChooserDialog',{enabled:true,cancel:!files.length});
+      try{
+        await click(point);
+        const {mode,backendNodeId}=await Promise.race([chooser,sleep(2000)])??fail('the press opened no file picker');
+        if(files.length>1&&mode!=='selectMultiple')fail('picking several files needs `multiple=true`');
+        if(files.length)await call('DOM.setFileInputFiles',{files,backendNodeId});
+      }finally{
+        cdp.listeners.splice(cdp.listeners.indexOf(opened),1);
+        await call('Page.setInterceptFileChooserDialog',{enabled:false});
+      }
+    }],
   };
   return async step=>{
     const {form,target,refused}=step,fail=(reason,missing=false)=>{throw new InputRefusal(form,target,reason,missing);};
+    if(form==='wait')return sleep(step.ms);
+    if(form==='key'){
+      if(!physical(step.key))fail('use a DOM key name, such as "Escape", "ArrowLeft" or "j"');
+      const {reason,missing}=await page(focused,step);
+      if(reason)fail(reason,missing);
+      if(step.phase!=='up')await send(step.key,true);
+      if(step.phase!=='down')await send(step.key,false);
+      await observe('gesture');
+      const {received,refusal}=await evaluate('exactGesture()');
+      if(!received)fail('the browser sent no key event');
+      if(refusal)fail('the app refused the input: '+refusal);
+      return;
+    }
     if(form==='history'){
       if(!await traverse(step.by))fail('the browser history has no such entry');
       return;
@@ -81,11 +171,11 @@ export function gestures({call,evaluate,surface,observe,traverse,InputRefusal}){
       }
       fail('the row did not come into view');
     }
-    const [type,send]=forms[form],point=await page(begin,step,type);
+    const [type,perform]=forms[form],point=await page(begin,step,type);
     if(point.disabled&&refused)return;
     if(!('x' in point))fail(point.disabled??point.reason,point.missing);
     await mouse('mouseMoved',point);
-    await send(point,step);
+    await perform(point,{...step,fail});
     await observe('gesture');
     const {received,refusal}=await evaluate('exactGesture()');
     if(!received)fail('the browser sent no `'+type+'` to the element');

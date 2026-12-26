@@ -101,8 +101,6 @@ fn burst_needs_the_hostless_reply_schedule() {
 "#;
     let files: super::Files = &[("app.contract", b"broken"), ("app.test.contract", suite)];
     for command in [
-        "exact test web",
-        "exact check web app.test.contract",
         "exact check ios app.test.contract",
         "exact check windows app.test.contract",
     ] {
@@ -131,8 +129,10 @@ test "invalid"
             &format!("exact check {host} app.test.contract"),
             &[("app.test.contract", suite)],
         );
-        assert_eq!(out.result["errors"], 2, "{out:?}");
-        for (line, reason) in [(2, "do not support `burst`"), (5, "notACommand")] {
+        let burst = (host != "web").then_some((2, "do not support `burst`"));
+        let reasons: Vec<_> = burst.into_iter().chain([(5, "notACommand")]).collect();
+        assert_eq!(out.result["errors"], reasons.len(), "{out:?}");
+        for (line, reason) in reasons {
             assert!(
                 out.findings.iter().any(|f| f.message.contains(reason)
                     && f.range.as_ref().is_some_and(|r| r.line == line)),
@@ -799,11 +799,7 @@ release emit first
 request POST "/a" {}
 fresh
 seed 1
-type "id" "x" expect refusal
-type "id" key "Escape"
-pick "id" cancel
 authorize cancel
-type "id" copy
 clock +5 real
 clock held
 clock until state x == 1 within 5
@@ -820,12 +816,9 @@ expect mediasession has "play"
 expect sound has "note"
 expect wakelock held
 tap midi "keys" 90 00 08
-burst
-    tap "id"
 perf
     tap "id"
   expect perf built "id" <= 1
-type "id" "x" append
 tap "id" dragenter text "A"
 tap "id" drop text "A"
 tap "id" pinch 2
@@ -879,6 +872,11 @@ tap "id" mediasession "play"
         "Scroll",
         "Tap",
         "Type",
+        "TypeRefusal",
+        "Key",
+        "Clipboard",
+        "Pick",
+        "Burst",
     ]);
     kinds.extend(tests.iter().flat_map(|t| t.steps.iter().map(Step::kind)));
     assert_eq!(kinds, Step::KINDS.iter().copied().collect());
