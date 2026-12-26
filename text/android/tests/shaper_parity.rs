@@ -184,6 +184,8 @@ fn packed_wire_round_trip_and_utf16_surrogate_mapping() {
 fn android_shaper_prepares_and_lays_out_multilingual_bidi_bold_and_thai() {
     let mut shaper = AndroidShaper::new(ReferenceAndroidBridge::new());
     let samples = [
+        (Direction::Ltr, 200, "", "A light label that wraps."),
+        (Direction::Ltr, 600, "", "A semibold heading that wraps."),
         (
             Direction::Ltr,
             400u16,
@@ -241,10 +243,10 @@ fn android_shaper_prepares_and_lays_out_multilingual_bidi_bold_and_thai() {
             "expected wrapped lines for {text:?}, got {}",
             lines.len()
         );
-        // Verify bold resolved to the emphasized bold face.
+        let (face, resolved) = shaper.fonts.face_key(prepared.runs[0].font);
+        assert_eq!(resolved, weight, "{text}");
         if weight >= 600 {
-            let face_id = prepared.runs[0].font;
-            assert_eq!(shaper.fonts.face_key(face_id).0, SYSTEM_BOLD_FACE);
+            assert_eq!(face, SYSTEM_BOLD_FACE);
         }
     }
 
@@ -424,7 +426,9 @@ fn a_wrapped_line_keeps_the_requested_family_weight_and_slant() {
     for (family, italic, weight, asked) in [
         (2, false, 400, "monospace"),
         (2, false, 500, "monospace"),
+        (1, true, 300, "serif:italic"),
         (1, true, 400, "serif:italic"),
+        (0, false, 600, "sans-serif:bold"),
         (0, false, 900, "sans-serif:bold"),
         (0, false, 400, "sans-serif"),
     ] {
