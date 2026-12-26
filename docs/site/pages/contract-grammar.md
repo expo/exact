@@ -1024,6 +1024,7 @@ binding    = NAME | "_" ;
 - An arrow function is only an argument, as in `xs.map(x => x * 2)`. It cannot be stored.
 - Use `Array.from(text).length <= 500` for a 500-scalar limit. It counts Unicode scalars in the original spelling. For example, `𠮷` counts as one scalar and two UTF-16 code units. `text.length` counts code units. Only the single-string form followed by `.length` is supported.
 - Use `firstGraphemes(text, n)` for the first `n` characters as people see them. An accent, a flag and a joined emoji stay whole, where `text.slice(0, 1)` takes one UTF-16 code unit. The text keeps its own spelling. A count of 0 or less gives `""`, and a computed fraction truncates.
+- Use `canonicalLocale(tag)` to compare or store language tags: `EN-us` gives `en-US`, and text that is no language tag gives `""`. It is `Intl.getCanonicalLocales(tag)[0]`, except that an outdated code such as `iw` keeps its spelling, so every host gives the same text.
 - A named argument uses `=`: `Book(title="Dune", rating=4)`. A `:` there is refused (`syntax-named-argument`).
 - `?` alone is a typed hole. The compiler reports the type it expects there and the names that fit (`type-hole`).
 

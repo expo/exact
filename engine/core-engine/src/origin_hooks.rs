@@ -3,10 +3,19 @@
 #![cfg(not(exact_core_no_std))]
 
 use super::*;
+use exact_core::scene_delta::ReaderProjection;
 use exact_core_plan::{ActionHook, MAX_CLOCK};
 use exact_plan::Value;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
+
+/// The `lang` of an element, or of the nearest element around it that has one.
+fn lang(reader: &ReaderProjection, element: SlotId) -> Option<String> {
+    let parent = |id: &SlotId| reader.get(*id)?.layout?.parent;
+    std::iter::successors(Some(element), parent)
+        .find_map(|id| carried::owned_text(&reader.get(id)?.properties, PropId::Lang))
+}
 
 impl CoreEngine {
     /// Open a dynamic [`CoreEngine`] with account sources (`exactAccount`, `exactSignIn`,
@@ -135,9 +144,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             None => return,
         };
         let reader = session.reader();
+        let mut langs = BTreeMap::new();
+        let reads_lang = admitted.used().contains_key("stdlib.langOf");
         let (layout, transformed) = tables.action_frames(|node| {
             let row = reader.get(reader.resolve(node.node)?)?;
             let name = row.properties.owned(StringProperty::Id).ok().flatten();
+            if let Some(name) = name.as_ref().filter(|_| reads_lang) {
+                match lang(&reader, row.id) {
+                    Some(lang) => langs.insert(name.clone(), lang),
+                    None => langs.remove(name),
+                };
+            }
             let travel = if node.flags & exact_scene::flag::SCROLLS != 0 {
                 Self::travel(session, &view.numbers, row.id)
             } else {
@@ -145,7 +162,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             };
             Some((row.id, row.layout.and_then(|l| l.parent), name, travel))
         });
-        session.set_action_frames(layout, transformed);
+        session.set_action_frames(layout, transformed, langs);
         view.frame_epoch = view.last.as_ref().map(|_| epoch);
     }
 

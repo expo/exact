@@ -51,6 +51,7 @@ pub(crate) struct Selection {
     geometry: bool,
     range: bool,
     metrics: bool,
+    lang: bool,
     /// Whether an action calls `elementFromPoint`, and `elementsFromPoint`.
     point: (bool, bool),
     popover: bool,
@@ -365,6 +366,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     Some(Stdlib::Frame | Stdlib::Measure) => seen.geometry = true,
                     Some(Stdlib::RangeFrame) => seen.range = true,
                     Some(Stdlib::ScrollMetrics) => seen.metrics = true,
+                    Some(Stdlib::LangOf) => seen.lang = true,
                     Some(Stdlib::ElementFromPoint) => seen.point.0 = true,
                     Some(Stdlib::ElementsFromPoint) => seen.point.1 = true,
                     Some(Stdlib::QuerySelectorAll) => seen.browser = true,
@@ -436,6 +438,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             || seen.geometry
             || seen.range
             || seen.metrics
+            || seen.lang
             || seen.point != (false, false)
             || seen.popover
             || seen.element_command
@@ -1048,7 +1051,7 @@ pub(crate) fn wire(
             selection.select_text,
             selection.reveal,
             selection.geometry,
-            selection.metrics,
+            selection.metrics || selection.lang,
             selection.popover
                 || selection.context
                 || selection.picture
@@ -1115,6 +1118,7 @@ pub(crate) fn wire(
             let metrics = include_str!("scroll-metrics.js");
             script.push_str(&crate::page_scroll::select(plan, "page", metrics));
         }
+        script.push_if(selection.lang, include_str!("lang-of.js"));
         let (one, all) = selection.point;
         if one || all {
             let point = select_template(include_str!("element-from-point.js"), "one", one);

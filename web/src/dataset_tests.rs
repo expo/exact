@@ -7,6 +7,7 @@ impl Helper {
             Helper::CountScalars => ("$scalars", "Array.from(slug).length"),
             Helper::Slice => ("$slice", "slug.slice(0, 1)"),
             Helper::FirstGraphemes => ("$graphemes", "firstGraphemes(slug, 1)"),
+            Helper::Locale => ("$locale", "canonicalLocale(slug)"),
             Helper::Number => ("$num", "parseNumber(slug)"),
             Helper::Parsed => ("$parsed", "parseNumber(Row(text=slug).text)"),
             Helper::MsunNotice | Helper::Trig | Helper::High | Helper::ExpKernel => return None,

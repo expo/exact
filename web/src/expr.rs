@@ -1080,6 +1080,12 @@ fn lower_ops(
                         ..entry(js, false)
                     })
                 }
+                Opcode::Call if id == Stdlib::LangOf as u32 => {
+                    let page = pop(&mut stack)?.js;
+                    let target = pop(&mut stack)?.js;
+                    let js = format!("langOf({target},typeof k==='undefined'?null:k,{page})");
+                    Some(entry(js, false))
+                }
                 Opcode::Call if id == Stdlib::Frame as u32 || id == Stdlib::Measure as u32 => {
                     let target = pop(&mut stack)?;
                     let measure = id == Stdlib::Measure as u32;

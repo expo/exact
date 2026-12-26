@@ -10,6 +10,8 @@ pub(in crate::state) struct Geometry {
     pub(super) frames: BTreeMap<String, Rect>,
     /// Only boxes whose visible bounds differ from layout need an entry.
     pub(super) transformed: BTreeMap<String, Rect>,
+    /// The nearest `lang` of each element that has one on it or around it.
+    pub(super) langs: BTreeMap<String, String>,
     #[cfg(any(exact_selection_events, not(exact_core_product)))]
     editor_revision: u64,
     #[cfg(any(exact_selection_events, not(exact_core_product)))]
@@ -41,6 +43,10 @@ impl Geometry {
             pc,
             op: Opcode::Call,
         };
+        if let (Stdlib::LangOf, [id, page]) = (op, args) {
+            let lang = self.langs.get(id.as_str().ok_or(mismatch)?);
+            return Ok(lang.map_or_else(|| page.clone(), |lang| Value::str(lang)));
+        }
         let rect = match (op, args) {
             (Stdlib::Frame | Stdlib::Measure, [id]) => {
                 let id = id.as_str().ok_or(mismatch)?;

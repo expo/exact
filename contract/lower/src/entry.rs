@@ -515,6 +515,10 @@ fn lower_expanded<'a>(
         .filter(|p| refers || p.called.iter().skip(1).any(undecided))
         .map(|_| options.clone());
     let mut cx = LowerCx::from_options(options);
+    cx.page_language = manifest
+        .and_then(|manifest| manifest.get("lang")?.as_str())
+        .filter(|lang| !lang.is_empty())
+        .map(Into::into);
     let targets = crate::icons::targets(asset_root, manifest);
     if let Some(reads) = &mut cx.reads {
         reads.targets = targets.clone();

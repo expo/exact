@@ -923,6 +923,9 @@ fn compile_call(
             }
         }
     }
+    if f.paged() {
+        l.push_page_language(asm)?;
+    }
     if f.localized() {
         if let (Stdlib::FormatDate, Some(Expr::Str(style, _))) = (f, args.get(2)) {
             l.format_fields.select(style);
