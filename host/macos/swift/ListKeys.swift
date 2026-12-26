@@ -36,43 +36,44 @@ extension FlippedDocumentView {
     selector == #selector(selectAll(_:)) ? selects : super.responds(to: selector)
   }
 
-  override func selectAll(_ sender: Any?) { _ = move(8) }
+  override func selectAll(_ sender: Any?) { move(8) }
 
   override func keyDown(with event: NSEvent) {
-    guard selects, let scroll = scrollOwner, let key = event.specialKey else {
-      return super.keyDown(with: event)
+    let keys: [NSEvent.SpecialKey] = [.upArrow, .downArrow, .home, .end, .pageUp, .pageDown]
+    guard selects, let scroll = scrollOwner, let host = scroll.host, let key = event.specialKey,
+      keys.contains(key)
+    else { return super.keyDown(with: event) }
+    // An app's `keydown` hears the key first and can prevent what the list does with it.
+    if host.editorData.delivered !== event, host.dispatchMacKeyEvent(event, defaultOf: self) {
+      return
     }
-    let flags = event.modifierFlags
     let clip = scroll.contentView
     let (at, end) = (clip.scrollPosition, clip.scrollRange.height)
     let page = max(1, clip.bounds.height - scroll.verticalPageScroll)
     func show(_ y: CGFloat) { scroll.revealPosition(CGPoint(x: at.x, y: min(end, max(0, y)))) }
     switch key {
-    case .upArrow, .downArrow:
-      // The bits of `keys` in the engine's `selection.rs`.
-      let moved = move(
-        (key == .upArrow ? 1 : 0) | (flags.contains(.shift) ? 2 : 0)
-          | (flags.contains(.option) ? 4 : 0))
-      if !moved { super.keyDown(with: event) }
     case .home: show(0)
     case .end: show(end)
     case .pageUp: show(at.y - page)
     case .pageDown: show(at.y + page)
-    default: super.keyDown(with: event)
+    default:
+      // The bits of `keys` in the engine's `selection.rs`.
+      let flags = event.modifierFlags
+      move(
+        (key == .upArrow ? 1 : 0) | (flags.contains(.shift) ? 2 : 0)
+          | (flags.contains(.option) ? 4 : 0))
     }
   }
 
-  private func move(_ key: Int) -> Bool {
+  private func move(_ key: Int) {
     guard let scroll = scrollOwner, let host = scroll.host, let session = host.session else {
-      return false
+      return
     }
     host.flushPendingFocusOut()
-    guard let scene = host.snapshot, let node = scene.node(scroll.nodeId) else { return false }
+    guard let scene = host.snapshot, let node = scene.node(scroll.nodeId) else { return }
     let target = ExactSceneTarget(
       revision: scene.header.revision, node: node.node, generation: node.generation)
     let kind = SceneNativeEvent.controlchange.rawValue
-    guard postAppNativeEvent(session, target, kind, String(key), scene) else { return false }
-    host.take()
-    return true
+    if postAppNativeEvent(session, target, kind, String(key), scene) { host.take() }
   }
 }

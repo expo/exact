@@ -113,6 +113,13 @@ extension ExactMacAppDelegate {
     check(selected(5) && !selected(4), "the selected state of deck 5")
     click("deck-4", .shift)
     until("Shift-click") { text("destination") == "4" && selected(4) && !selected(5) }
+    // The app hears each key first. It prevents Option-Up, which would go to the first deck.
+    check(text("heard") == "ArrowDown", "the app heard \(text("heard"))")
+    up(.option)
+    down()
+    until("Down after a prevented key") { text("destination") == "5" }
+    click("deck-4")
+    until("deck 4 again") { text("destination") == "4" }
     // The other keys of a table only scroll.
     key(.end, 119)
     until("End") { shows("deck-39", in: decks) }

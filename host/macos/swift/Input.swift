@@ -288,7 +288,7 @@ extension SessionView {
 
   @discardableResult
   func dispatchMacKeyEvent(
-    _ event: NSEvent, toWorld: Bool = true, tabOrigin: NSResponder? = nil
+    _ event: NSEvent, toWorld: Bool = true, defaultOf: NSResponder? = nil
   ) -> Bool {
     editorIdle.activity()
     // AppKit can forward a key the native editor did not consume.
@@ -308,11 +308,11 @@ extension SessionView {
       let target = ExactSceneTarget(
         revision: snapshot.header.revision, node: node.node, generation: node.generation)
       if shortcutInput.postKey(self, session, target, snapshot, event) {
-        if let tabOrigin {
+        if let defaultOf {
           editorData.delivered = event
-          let held = shortcutInput.holdDefaultAction(self, event, tabOrigin, target)
+          let held = shortcutInput.holdDefaultAction(self, event, defaultOf, target)
           take()
-          return held || macInputWindow(self)?.firstResponder !== tabOrigin
+          return held || macInputWindow(self)?.firstResponder !== defaultOf
         }
         take()
         return true
@@ -490,7 +490,7 @@ extension NSWindow {
         || macListKeyView(origin) != nil || macTabFocusNode(origin) != nil
     else { return false }
     if offer, host.editorData.delivered !== event,
-      host.dispatchMacKeyEvent(event, tabOrigin: macKeyboardNavigation ? firstResponder : nil)
+      host.dispatchMacKeyEvent(event, defaultOf: macKeyboardNavigation ? firstResponder : nil)
     {
       return true
     }
