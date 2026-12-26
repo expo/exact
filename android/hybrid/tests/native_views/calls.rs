@@ -284,6 +284,93 @@ fn presents(source: &std::path::Path, text: &str) {
     assert!(!session.complete_local_call(ticket, None, 38));
 }
 
+/// Kotlin answers with null for a call that failed, and with no bytes for one that it clears.
+#[cfg(exact_android_open_url)]
+#[test]
+fn a_failed_call_reaches_the_app() {
+    use std::ffi::c_void;
+    use std::ptr::null;
+    extern "C" {
+        fn Java_exact_android_LocalCalls_complete(
+            env: *const c_void,
+            class: *const c_void,
+            session: i64,
+            id: i64,
+            reply: *const c_void,
+            now: i64,
+        ) -> u8;
+    }
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/native-calls-demo/app.contract");
+    let greeting = r#"text (greeting ?? "Waiting")"#;
+    let problem = r#"text (match failure(greeting) { case some(f) => f.code, case none => "none" }) testId="problem""#;
+    let text = std::fs::read_to_string(&source).unwrap();
+    assert!(text.contains(greeting));
+    let plan = contract::compile_path_source(&source, &text.replace(greeting, problem)).unwrap();
+    let inset = SafeAreaInsets::default();
+    let mut session = Session::boot(&plan.encode(), 77, viewport(), inset, FixedMeasure).unwrap();
+    let mut mirror = Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let open = mirror.by_test_id("open").unwrap();
+    assert!(session.press(mirror.revision, open, mirror.nodes[&open].generation, 10));
+    let frame = session.take_local_calls();
+    let ticket = i64::from_le_bytes(frame[4..12].try_into().unwrap());
+    let handle = &raw mut session as i64;
+    let none = null();
+    // SAFETY: the handle is a live session, and a null reply reads nothing from the environment.
+    let accepted =
+        unsafe { Java_exact_android_LocalCalls_complete(none, none, handle, ticket, none, 20) };
+    assert_eq!(accepted, 1);
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let problem = mirror.by_test_id("problem").unwrap();
+    assert_eq!(mirror.nodes[&problem].text, "error");
+}
+
+#[cfg(feature = "app-modules")]
+#[test]
+fn an_answer_makes_room_for_the_next_of_some_thousand_calls() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/native-calls-demo/app.contract");
+    let source = r#"use read from "local/counter"
+component App:
+  mutation answer as shape string parallel
+  state n = 0
+  action count:
+    send answer = read(label="next")
+    n = n + 1
+  view:
+    column:
+      button "Read" press=count testId="count"
+      text `Read ${n}` testId="reads"
+"#;
+    let plan = contract::compile_path_source(&path, source).unwrap();
+    let inset = SafeAreaInsets::default();
+    let mut session = Session::boot(&plan.encode(), 79, viewport(), inset, FixedMeasure).unwrap();
+    let mut mirror = Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let count = mirror.by_test_id("count").unwrap();
+    let answer = exact_plan::Value::from("done").to_bytes();
+    let mut waiting = std::collections::VecDeque::new();
+    for n in 0..3064 {
+        if n >= 64 {
+            let ticket = waiting.pop_front().unwrap();
+            assert!(session.complete_local_call(ticket, Some(answer.clone()), n));
+        }
+        assert!(session.press(mirror.revision, count, mirror.nodes[&count].generation, n));
+        let call = session.take_local_calls();
+        waiting.push_back(u64::from_le_bytes(call[4..12].try_into().unwrap()));
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    }
+    let reads = mirror.by_test_id("reads").unwrap();
+    assert_eq!(mirror.nodes[&reads].text, "Read 3064");
+    assert!(!session.press(
+        mirror.revision,
+        count,
+        mirror.nodes[&count].generation,
+        3064
+    ));
+}
+
 #[cfg(feature = "app-modules")]
 #[test]
 fn a_second_reader_takes_the_latest_sample_and_starts_no_call() {

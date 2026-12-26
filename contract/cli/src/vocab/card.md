@@ -18,7 +18,7 @@ are checked against cli/tables/operations.toml.
 `contract vocab <name> … | --all`
 
 ## functions
-at: xs.at(i) -> T?  (-1 is last)
+at: xs.at(i) -> T?  (-1: last)
 calendarAdd: calendarAdd(day, n, "days"|"months"|"years") -> string?  (YYYY-MM-DD)
 calendarDiff: calendarDiff(from, to, "years"|"months"|"days") -> number?
 concat: xs.concat(ys) -> T[]
@@ -42,7 +42,7 @@ length: s.length -> number  (text|list)
 map: xs.map(x => U) -> U[]
 measure: (action)
 params: params(router, name) -> string[]
-parseNumber: parseNumber(text) -> number?  (none for "12px")
+parseNumber: parseNumber(text) -> number?  ("12px": none)
 performanceNow: (ms since launch)
 rangeFrame: (action)
 reset: reset(r, url) -> Router
@@ -183,7 +183,7 @@ column:
     text("Failed")
 ```
 ### a dated record
-Log an `"iso"` day key. `formatDay` says Today/Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
+Log an `"iso"` day key. `formatDay` says Today/Yesterday, `time.utcOffset` is now's: a stored time takes `utcOffsetAt(ms, time.timeZone)`. Pin `epoch` and `time-zone` in tests.
 ```contract
 state days = []
 resource time = exactTime()
