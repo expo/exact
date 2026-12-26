@@ -1,4 +1,4 @@
-use super::{ui, Simulator};
+use super::{sdk_tool, strings, ui, Simulator};
 use exact_apple_tool::build::{self, Options};
 use std::fs;
 
@@ -60,7 +60,8 @@ component Add:
 const TEST: &str = r#"import XCTest
 
 final class Observe: XCTestCase {
-  @MainActor func testPages() {
+  @MainActor func testPages() throws {
+    let page = LOOK
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
     let (chart, more) = (app.buttons["tab-chart"], app.buttons["tab-more"])
@@ -71,17 +72,23 @@ final class Observe: XCTestCase {
     let window = app.windows.firstMatch.frame
     let bottom = window.maxY - INDICATOR
 
-    func check(_ what: String) {
+    func check(_ what: String) throws {
       settle({ near(chart.frame.maxY, bottom) }, "bar: \(what)") { "\(chart.frame)" }
       settle({ end.exists && near(end.frame.maxY, chart.frame.minY) }, "page: \(what)") {
         "\(end.frame) \(chart.frame)"
       }
+      let strips = [window.minY + 40, chart.frame.minY - 30] + (INDICATOR > 0 ? [bottom + 22] : [])
+      for y in strips {
+        let shown = try colour(CGPoint(x: 4, y: y))
+        let same = zip(shown, page).allSatisfy { abs($0 - $1) <= 6 }
+        XCTAssertTrue(same, "colour at \(y): \(what): \(shown)")
+      }
     }
-    check("at first")
+    try check("at first")
     more.tap()
-    check("large title")
+    try check("large title")
     chart.tap()
-    check("inline title")
+    try check("inline title")
 
     let save = app.buttons["save"]
     let press = { save.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
@@ -89,9 +96,9 @@ final class Observe: XCTestCase {
     settle({ save.exists && near(save.frame.maxY, window.maxY - 34) }, "sheet") { "\(save.frame)" }
     press()
     settle({ !save.exists }, "closed at rest") { "\(save.frame)" }
-    check("after the sheet")
+    try check("after the sheet")
     more.tap()
-    check("large title after the sheet")
+    try check("large title after the sheet")
   }
 
   @MainActor private func settle(
@@ -101,6 +108,22 @@ final class Observe: XCTestCase {
       predicate: NSPredicate { _, _ in ready() }, object: nil)
     let result = XCTWaiter.wait(for: [arrival], timeout: 5)
     if result != .completed { XCTFail("\(what): \(seen())") }
+  }
+
+  @MainActor private func colour(_ point: CGPoint) throws -> [Int] {
+    let shot = XCUIScreen.main.screenshot().image
+    let image = try XCTUnwrap(shot.cgImage)
+    let scale = CGFloat(image.width) / shot.size.width
+    let pixel = try XCTUnwrap(
+      image.cropping(to: CGRect(x: point.x * scale, y: point.y * scale, width: 1, height: 1)))
+    var bytes = [UInt8](repeating: 0, count: 4)
+    let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+    let context = try XCTUnwrap(
+      CGContext(
+        data: &bytes, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    return bytes.prefix(3).map(Int.init)
   }
 }
 "#;
@@ -117,18 +140,30 @@ fn observe(name: &str, fit: &str, read: &str, indicator: &str) -> exact_apple_to
     };
     let app = build::build_app_core_from(options, name, &source)?;
     let mut device = Simulator::named_for_automation(&format!("{name}-{}", std::process::id()))?;
-    let test = TEST
-        .replace("PRODUCT_IDENTIFIER", &app.identifier)
-        .replace("INDICATOR", indicator);
-    let result = device
-        .install(&app)
-        .and_then(|_| ui::run_xctest(&device, "testPages", &test));
+    let looks = [
+        ("light", "[0xd8, 0xec, 0xff]"),
+        ("dark", "[0x0e, 0x1a, 0x24]"),
+    ];
+    let mut result = Ok(());
+    for (look, colour) in looks {
+        let args = ["simctl", "ui", &device.id, "appearance", look];
+        sdk_tool("xcrun", &strings(&args))?;
+        // A new installation starts on the first tab.
+        device.install(&app)?;
+        let test = TEST
+            .replace("PRODUCT_IDENTIFIER", &app.identifier)
+            .replace("INDICATOR", indicator)
+            .replace("LOOK", colour);
+        result = result.and(ui::run_xctest(&device, "testPages", &test));
+        let args = ["simctl", "uninstall", &device.id, &app.identifier];
+        sdk_tool("xcrun", &strings(&args))?;
+    }
     let deleted = device.delete();
     result?;
     deleted
 }
 
-/// The page ends at the bar, and the bar stays in its place, whatever title or
+/// The page fills the screen with its own background and ends at the bar, whatever title or
 /// sheet was shown before.
 #[test]
 #[ignore = "drives a linked release app on the iOS simulator"]
