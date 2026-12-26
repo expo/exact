@@ -132,11 +132,19 @@ private class Session(name: String) {
         error("the provider did not start")
     }
 
+    /** Wait until the closed session has dropped a module's provider. */
+    fun dropped(module: String) {
+        Thread.getAllStackTraces().keys.filter { it.name == module }.forEach { it.join(20_000) }
+    }
+
     /** The calls that the provider had counted when the closed session dropped it. */
     fun counted(): String {
-        Thread.getAllStackTraces().keys.filter { it.name == "my-notes" }.forEach { it.join(20_000) }
+        dropped("my-notes")
         return File(folder, "closed").readText()
     }
+
+    /** What the hook of a stream wrote each time it ran. */
+    fun heard() = File(files, "modules/feed/heard").readText()
 }
 
 /** A value of each kind goes to Rust and comes back. */
@@ -323,6 +331,22 @@ private fun aSessionClosesItsStreams() {
     }
 }
 
+/** The provider can go before the host closes the calls, and its last sender with it. */
+private fun aProviderThatKeepsItsSenderHearsTheEnd() {
+    val session = Session("keeps")
+    val page = Page()
+    // A page that has left hears once, and the end of the session does not repeat it.
+    val left = session.open("recent", page, "keep", count = 1)
+    page.hold()
+    left.lease.close()
+    check(session.heard() == "closed;") { "a page that left: ${session.heard()}" }
+
+    session.open("recent", page, "keep", count = 1)
+    page.hold()
+    session.close { session.dropped("feed") }
+    check(session.heard() == "closed;") { "the end of the session: ${session.heard()}" }
+}
+
 private fun aStreamThatFailsSaysSo() {
     val session = Session("failed")
     val page = Page()
@@ -362,6 +386,7 @@ fun main() {
     theOtherStreamsLetTheOldestValueGiveWay()
     aClosedPageFreesAWaitingSender()
     aSessionClosesItsStreams()
+    aProviderThatKeepsItsSenderHearsTheEnd()
     aStreamThatFailsSaysSo()
     aStreamCanCloseAtAnyMoment()
 }

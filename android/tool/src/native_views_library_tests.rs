@@ -68,7 +68,6 @@ fn a_provider_in_rust_is_staged_beside_one_in_kotlin() {
     let notes = read("bindings_2.kt");
     assert!(notes.contains(class));
     assert!(!notes.contains("RustStream"), "a module without a stream");
-    // `build.sh` looks for the last call to keep the sharing of a stream's readers.
     let feed = read("bindings_1.kt");
     for call in [
         "\"messages\" -> RustStream(2, true)",
@@ -81,6 +80,21 @@ fn a_provider_in_rust_is_staged_beside_one_in_kotlin() {
     // Kotlin compiles each of these folders, and a source in Rust is not for it.
     let rust = fs::read_dir(out.join("provider_my-notes")).unwrap();
     assert_eq!(rust.count(), 0);
+}
+
+/// The declaration holds a capacity that is too large for an `Int`, and no page lets so many wait.
+#[test]
+fn a_capacity_fits_the_kotlin_that_passes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("app");
+    let plan = app(
+        &root,
+        "module:\n  stream all: string lossless(4294967295)\n",
+    );
+    let out = dir.path().join("staged");
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let kotlin = fs::read_to_string(out.join("bindings_0.kt")).unwrap();
+    assert!(kotlin.contains("RustStream(2147483647, true)"), "{kotlin}");
 }
 
 #[test]

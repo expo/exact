@@ -996,9 +996,11 @@ mod service;
 /// Emit the worker and GTK bindings of a Linux package (LLP 1231.000 D29).
 pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
     let id = &schema.package_id;
-    if !schema.streams.is_empty() || !schema.published_values.is_empty() {
+    let stream = schema.streams.first().map(|s| ("stream", &s.name));
+    let value = schema.published_values.first().map(|v| ("value", &v.name));
+    if let Some((kind, name)) = stream.or(value) {
         return Err(format!(
-            "Linux has no streams or published values for {id}. Declare a `read`, and refresh its resource for a new value"
+            "Linux has no streams or published values, so it refuses `{kind} {name}` of {id}. Declare a `read`, and refresh its resource for a new value"
         ));
     }
     if schema.operations.is_empty() && schema.views.is_empty() {

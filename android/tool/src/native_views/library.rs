@@ -161,7 +161,7 @@ impl Library {
             for StreamDecl { name, contract, .. } in &self.streams {
                 let (capacity, lossless) = contract.limit();
                 let latest = matches!(contract, StreamContract::LatestValue { .. });
-                // `build.sh` looks for the call to `emit` with `true`.
+                let capacity = capacity.min(i32::MAX as u32);
                 call += &format!("        \"{name}\" -> RustStream({capacity}, {lossless}).read(provider, context, operation, bytes) {{ emit(it, {latest}) }}\n");
             }
             call += "        else -> provider.call(context, operation, bytes)\n    }\n}";

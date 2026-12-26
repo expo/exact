@@ -3,7 +3,9 @@ use super::api::{
     SentArgs,
 };
 use std::{
-    fs,
+    any::Any,
+    fs::{self, File},
+    io::Write,
     sync::{
         atomic::{AtomicU32, Ordering},
         mpsc::{channel, Receiver},
@@ -24,6 +26,8 @@ pub struct Provider {
     counts: Arc<Counts>,
     /// Lets a stream that holds send the rest of its values.
     go: Option<std::sync::mpsc::Sender<()>>,
+    /// The last sender of a stream, which goes with the provider.
+    kept: Option<Box<dyn Any + Send>>,
 }
 
 fn add(count: &AtomicU32) {
@@ -82,6 +86,15 @@ impl Provider {
         self.go = Some(go);
         let folder = context.data_dir()?.to_owned();
         fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        if how == "keep" {
+            let mut heard = File::create(folder.join("heard")).map_err(|e| e.to_string())?;
+            sender.on_close(move || {
+                let _ = heard.write_all(b"closed;");
+            });
+            send(&counts, &sender, values, None);
+            self.kept = Some(Box::new(sender));
+            return Ok(());
+        }
         thread::spawn(move || {
             send(&counts, &sender, values, held);
             match &*how {
