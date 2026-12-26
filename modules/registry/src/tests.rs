@@ -221,6 +221,11 @@ fn e14_multi_capability_app_per_artifact_containment_and_toolchain_manifest() {
                 package_id: schema.package_id.clone(),
                 name: view.name.clone(),
             }
+        } else if let Some(stream) = schema.streams.first() {
+            SymbolRef::Stream {
+                package_id: schema.package_id.clone(),
+                name: stream.name.clone(),
+            }
         } else {
             continue;
         };

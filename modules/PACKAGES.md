@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 22 standard packages, named `@exact/<name>`. Their
+Exact includes 23 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -35,6 +35,9 @@ On **iOS, Android, macOS and Linux**, Contract can call
   Face ID, a fingerprint or the device passcode with
   [`@exact/local-auth`](#exactlocal-auth). On iOS, the app must also omit
   Canvas drawers and `worlds`.
+- Standalone iOS, macOS and Android apps without collections can find
+  devices on the network with [`@exact/local-network`](#exactlocal-network).
+  On iOS, the app must also omit Canvas drawers and `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
   can also record video with sound through [`@exact/media`](#exactmedia)
   and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
@@ -88,6 +91,7 @@ Check each package's entry for browser requirements.
 | [`@exact/in-app-browser`](#exactin-app-browser) | Read a link in the system browser | `openBrowser` |
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
+| [`@exact/local-network`](#exactlocal-network) | Find devices on the local network | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas and markers and read the visible bounds | `Map` with MapLibre GL JS |
@@ -106,7 +110,8 @@ Contract imports operations, result shapes, sets of names such as
 `barcode-scanner` view from `@exact/barcode-scanner`, the web `shader` surface
 from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` stream from `@exact/media`, the `networkChanges` stream from
-`@exact/device` and, on the web, the `pushEvents` stream from
+`@exact/device`, the `nearbyServices` stream from `@exact/local-network` and,
+on the web, the `pushEvents` stream from
 `@exact/notifications`.
 For other standard streams and views, such as `transferProgress` or
 `Viewfinder`, `exact check` reports
@@ -803,6 +808,87 @@ It does not encrypt anything either: code that skips the check can still read
 what the app stored. To protect a key, keep it in the Keychain or the Android
 Keystore under a rule that asks for the person on every read, from an
 [app-owned module](AUTHORING.md).
+
+### `@exact/local-network`
+
+On iOS, macOS and Android, finds the devices that announce a service on the
+local network, such as a speaker or a sensor. This is the search that Apple
+calls Bonjour and Android calls network service discovery
+([RFC 6763](https://www.rfc-editor.org/rfc/rfc6763.html)). Other hosts refuse
+the package.
+
+Name each service type that the app looks for in `grants`, with `net.dns-sd`
+before it. Explain the search for each platform you ship.
+
+```json
+{
+  "app": { "id": "com.example.speakers", "name": "Speakers" },
+  "packages": ["@exact/local-network"],
+  "grants": ["net.dns-sd _speaker._tcp"],
+  "apple": { "permissions": { "NSLocalNetworkUsageDescription": "Finds the speakers in your home." } },
+  "permissions": { "android.permission.CHANGE_WIFI_MULTICAST_STATE": "Finds the speakers in your home." }
+}
+```
+
+The build adds the types to
+[`NSBonjourServices`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsbonjourservices),
+without which iOS finds nothing. `exact check` refuses a type that `grants` does
+not name, so write the type as text in the call. A new type needs a new build.
+
+`nearbyServices(type)` is a stream. It follows the services while its component
+is mounted, and it rests while an Android app is in the background.
+
+```contract
+use nearbyServices, NearbyServices from "@exact/local-network"
+
+component App:
+  resource nearby = nearbyServices(type="_speaker._tcp") as shape NearbyServices
+  view:
+    column:
+      if nearby.status == "denied":
+        text "Allow the local network in Settings to find your speakers."
+      if nearby.status == "unavailable":
+        text "Connect to the Wi-Fi of your speakers."
+      for speaker in nearby.services key=speaker.name:
+        text `${speaker.name} at ${speaker.host}:${speaker.port}`
+```
+
+`NearbyServices` is `{ status, services }`.
+
+| `status` | Meaning |
+|---|---|
+| `"searching"` | The search runs. An empty list means that nothing has answered yet. |
+| `"denied"` | The app may not use the local network. iOS and macOS also answer this while they ask the person. |
+| `"unavailable"` | The device has neither Wi-Fi nor a wired network, and nothing is found. |
+
+Each entry of `services` has these fields. The list is sorted by name.
+
+| Field | Value |
+|---|---|
+| `name` | The name that the device announces, unique for the type |
+| `host` | Its address, as a URL writes it: `192.168.1.20`, or `[fd00::2]` for IPv6. On iOS and macOS, a name such as `speaker.local` |
+| `port` | The port of the service |
+| `txt` | The text that it announces beside, a list of `{ key, value }` sorted by key. A value that is not UTF-8 is left out. |
+
+A service enters the list when its address is known. If a device goes away
+without a word, it stays until the system stops waiting for it. Android 10 to 13
+report no change, so the package asks for each address and its text every ten
+seconds there.
+
+iOS and macOS ask the person when the search starts. Android asks nothing. On
+Android 17 a person can take the access away in Settings.
+
+The app's own requests use HTTPS, which few devices at home speak. For
+`http://${host}:${port}`, call the device from an [app-owned
+module](AUTHORING.md).
+
+In `app.test.contract`, send the services with `answer events`.
+
+```contract
+test "A speaker":
+  answer events "nearby" with [at 0 {"status":"searching","services":[{"name":"Kitchen","host":"192.168.1.20","port":8080,"txt":[]}]}]
+  expect text "Kitchen at 192.168.1.20:8080"
+```
 
 ### `@exact/local-server`
 

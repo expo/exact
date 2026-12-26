@@ -13,9 +13,7 @@
 
 use crate::CompileError;
 use contract_syntax::scope::{Kind, Scope};
-use contract_syntax::{
-    Expr, Field, File, ModuleDecl, ModuleKind, ResourceDecl, ShapeDecl, Span, Stmt, TypeExpr,
-};
+use contract_syntax::{Expr, Field, File, ModuleDecl, ModuleKind, ShapeDecl, Span, Stmt, TypeExpr};
 use std::collections::{BTreeMap, HashMap};
 
 /// What a call's literals are checked against: the canvases' surface names
@@ -675,38 +673,49 @@ fn literal(m: &ModuleDecl, option: &str, value: &Expr) -> Option<CompileError> {
 }
 
 /// iOS finds only the service types that the installed app lists (LLP 1133.036). So a search writes
-/// its type as text, and the app grants it.
+/// its type as text, and the app grants it. The calls of `file` hold their options as one record.
 pub(crate) fn service_types(
     file: &File,
     manifest: Option<&serde_json::Value>,
 ) -> Result<(), Vec<CompileError>> {
     use exact_module_schema::local::{self, local_network};
-    let search = |r: &ResourceDecl| {
+    let searches = |source: &str| {
         file.modules.iter().any(|m| {
-            m.name == r.source
+            m.name == source
                 && m.package == local_network::PACKAGE_ID
                 && m.declared == local_network::NEARBY
         })
     };
-    let resources = file.components.iter().flat_map(|c| &c.resources);
-    let errors: Vec<_> = resources
-        .filter(|r| search(r))
-        .filter_map(|r| {
-            let written = r.args.first()?;
-            let ty = match written {
-                Expr::Str(ty, _) if exact_grants::is_service_type(ty) => ty,
-                _ => {
-                    let why = "Write the service type as text, as in `type=\"_example._tcp\"`. The protocol is `_tcp` or `_udp`.";
-                    return Some(error("contract-module-literal", why.into(), written.span()));
-                }
+    let mut errors = Vec::new();
+    for resource in file.components.iter().flat_map(|c| &c.resources) {
+        let Some(Expr::Call(_, options, _)) = resource.args.first() else {
+            continue;
+        };
+        if !searches(&resource.source) {
+            continue;
+        }
+        for option in options {
+            let Expr::NamedArg(_, value, _) = option else {
+                continue;
             };
-            let granted = manifest.is_none_or(|m| local::service_types(m).any(|t| t == ty));
-            (!granted).then(|| {
-                let line = format!("Add `{} {ty}` to `grants` in app.json.", local_network::GRANT);
-                error("manifest-grant-missing", line, written.span())
-            })
-        })
-        .collect();
+            match &**value {
+                Expr::Str(ty, at) if exact_grants::is_service_type(ty) => {
+                    if manifest.is_some_and(|m| !local::service_types(m).any(|t| t == ty)) {
+                        errors.push(error(
+                            "manifest-grant-missing",
+                            format!("Add `{} {ty}` to `grants` in app.json.", local_network::GRANT),
+                            *at,
+                        ));
+                    }
+                }
+                other => errors.push(error(
+                    "contract-module-literal",
+                    "Write the service type as text, as in `type=\"_example._tcp\"`. The protocol is `_tcp` or `_udp`.".into(),
+                    other.span(),
+                )),
+            }
+        }
+    }
     if errors.is_empty() {
         Ok(())
     } else {

@@ -908,6 +908,75 @@ component App:
 }
 
 #[test]
+fn a_search_names_a_service_type_that_the_app_grants() {
+    let app = App::new();
+    let page = |ty: &str| {
+        app.write(
+            "app.contract",
+            &format!(
+                r#"use nearbyServices, NearbyServices from "@exact/local-network"
+component App:
+  state kind = "_speaker._tcp"
+  action other:
+    kind = "_light._udp"
+  resource nearby = nearbyServices(type={ty}) as shape NearbyServices
+  view:
+    button nearby.status press=other
+"#
+            ),
+        )
+    };
+    let manifest = json!({
+        "app": {"id": "example.speakers", "name": "Speakers"},
+        "packages": ["@exact/local-network"],
+        "grants": ["net.dns-sd _speaker._tcp"],
+        "apple": {"permissions": {"NSLocalNetworkUsageDescription": "Finds your speakers."}},
+        "permissions": {"android.permission.CHANGE_WIFI_MULTICAST_STATE": "Finds your speakers."}
+    });
+    page(r#""_speaker._tcp""#);
+    app.manifest(&manifest);
+    let refusal = |host, code: &str| {
+        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+        assert!(errors.iter().all(|e| e.code == code), "{errors:?}");
+        errors
+            .into_iter()
+            .map(|e| e.remedy)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    for host in ["ios", "macos", "android"] {
+        contract::preflight(&app.0, Some(host)).unwrap();
+    }
+    for host in ["web", "linux", "windows", "tvos"] {
+        let remedy = refusal(host, "contract-module-target-unsupported");
+        assert!(remedy.contains("the device's address"), "{remedy}");
+    }
+
+    let mut silent = manifest.clone();
+    silent["apple"] = json!({});
+    silent["permissions"] = json!({});
+    app.manifest(&silent);
+    refusal("ios", "manifest-usage-description-missing");
+    refusal("android", "manifest-android-permission-missing");
+
+    let mut other = manifest.clone();
+    for grants in [
+        json!([]),
+        json!(["net.dns-sd _light._udp", "net.dns-sd speaker"]),
+    ] {
+        other["grants"] = grants;
+        app.manifest(&other);
+        let remedy = refusal("android", "manifest-grant-missing");
+        assert!(remedy.contains("`net.dns-sd _speaker._tcp`"), "{remedy}");
+    }
+    app.manifest(&manifest);
+    for ty in ["kind", r#""speaker""#, r#""_speaker._tcp.""#] {
+        page(ty);
+        refusal("ios", "contract-module-literal");
+    }
+}
+
+#[test]
 fn web_push_requires_a_public_key_and_grant_only_for_selected_calls() {
     let app = App::new();
     let pkg = "@exact/notifications";
