@@ -107,6 +107,13 @@ pub(crate) fn compile_path_warned_inline(
     .map(ordinary)
 }
 
+/// Whether an authored test can answer this operation of an Exact package.
+pub fn answers_in_tests(package: &str, request: &str) -> bool {
+    package.starts_with("@exact/")
+        && package != "@exact/clipboard"
+        && request.starts_with("schema:")
+}
+
 enum PathMode<'a> {
     Compile(ComponentTier),
     Check(&'a mut CheckedDiagnostics),
@@ -143,9 +150,7 @@ fn compile_path_lowered(
         if cx.authored_test && file.collections().is_empty() {
             // Unit commands need a private mutation to receive a test reply.
             for m in &mut file.modules {
-                if m.package.starts_with("@exact/")
-                    && m.package != "@exact/clipboard"
-                    && m.request.starts_with("schema:")
+                if answers_in_tests(&m.package, &m.request)
                     && m.kind != contract_syntax::ModuleKind::Event
                 {
                     m.package.insert_str(0, "local/");
@@ -357,14 +362,94 @@ pub(crate) fn compile_loaded_lowered(
     )
 }
 
-fn search_controls(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
-    use contract_syntax::{Attr, Expr, Node};
-    fn word<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
-        match &attrs.iter().rev().find(|a| a.name == name)?.value {
-            Expr::Str(s, _) => Some(s),
-            _ => None,
+/// The attribute's value if it is a literal string.
+fn word<'a>(attrs: &'a [contract_syntax::Attr], name: &str) -> Option<&'a str> {
+    match &attrs.iter().rev().find(|a| a.name == name)?.value {
+        contract_syntax::Expr::Str(s, _) => Some(s),
+        _ => None,
+    }
+}
+
+/// A host pairs a selection action with the editor before it, because the scene carries no authored
+/// ids (LLP 1253.001 D1).
+fn selection_actions(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::{Expr, Node};
+    let edits_plain_text = |tag: &str, attrs: &[contract_syntax::Attr]| {
+        let kind = attrs.iter().rev().find(|a| a.name == "type");
+        contract_syntax::edits_text(contract_syntax::payload_control(tag, attrs))
+            && kind.is_none_or(|a| {
+                matches!(&a.value, Expr::Str(s, _)
+                    if !["search", "password"].iter().any(|k| s.eq_ignore_ascii_case(k)))
+            })
+            && (attrs.iter().rev().find(|a| a.name == "multiple"))
+                .is_none_or(|a| matches!(a.value, Expr::Bool(false, _)))
+    };
+    for component in &file.components {
+        let root = component.view.as_slice();
+        for siblings in std::iter::once(root).chain(Node::walk(root).flat_map(Node::child_lists)) {
+            let mut editor = None;
+            for node in siblings {
+                let Node::Element { tag, attrs, .. } = node else {
+                    editor = None;
+                    continue;
+                };
+                if tag != "button" || word(attrs, "-exact-menu") != Some("selection") {
+                    editor = word(attrs, "id").filter(|_| edits_plain_text(tag, attrs));
+                    continue;
+                }
+                let fix = if !matches!(host, None | Some("ios" | "macos")) {
+                    "requires iOS or macOS. Omit it and keep the button beside the field."
+                } else if editor.is_none() || word(attrs, "aria-controls") != editor {
+                    "needs the plain `input` or `textarea` that it acts on directly before it. Give that field a literal id and set the button's aria-controls to it."
+                } else {
+                    continue;
+                };
+                return Err(contract_lower::LowerError {
+                    id: "lower-menu-placement",
+                    message: format!(r#"`-exact-menu="selection"` {fix}"#),
+                    span: attrs
+                        .iter()
+                        .rev()
+                        .find(|a| a.name == "-exact-menu")
+                        .map_or(node.span(), |a| a.span),
+                });
+            }
         }
     }
+    Ok(())
+}
+
+/// A host without a native sidebar refuses the literal placement. A value that follows
+/// `page.platform` can name it for another host.
+fn sidebar_tabs(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::Node;
+    for node in (file.components.iter()).flat_map(|c| Node::walk(&c.view)) {
+        let Node::Element { attrs, .. } = node else {
+            continue;
+        };
+        if word(attrs, "toolbarPlacement") != Some("sidebar-adaptable") {
+            continue;
+        }
+        let fix = if word(attrs, "role") != Some("tablist") {
+            r#"needs the root `row role="tablist"`"#
+        } else if !matches!(host, None | Some("ios" | "macos")) {
+            r#"requires iOS or macOS. Write toolbarPlacement=(page.platform == "ios" ? "sidebar-adaptable" : ""). Here the tablist stays a row; show ordinary links to the tabs beside the page in a wide window."#
+        } else {
+            continue;
+        };
+        return Err(contract_lower::LowerError {
+            id: "lower-attr-value",
+            message: format!(r#"toolbarPlacement="sidebar-adaptable" {fix}"#),
+            span: (attrs.iter().rev())
+                .find(|a| a.name == "toolbarPlacement")
+                .map_or(node.span(), |a| a.span),
+        });
+    }
+    Ok(())
+}
+
+fn search_controls(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::{Expr, Node};
     fn may_be_search(value: &Expr) -> bool {
         match value {
             Expr::Str(s, _) => s == "search",
@@ -458,7 +543,10 @@ fn compile_loaded_once(
     holes_out: Option<&mut TypedHoles>,
     refused: &mut sources::Refused,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
-    search_controls(&file, host).map_err(|e| vec![sources.resolve(e.into())])?;
+    search_controls(&file, host)
+        .and_then(|()| selection_actions(&file, host))
+        .and_then(|()| sidebar_tabs(&file, host))
+        .map_err(|e| vec![sources.resolve(e.into())])?;
     if let Some(host) = host.filter(|h| *h != "web") {
         let mut steps = file
             .tests
@@ -547,14 +635,17 @@ fn compile_loaded_once(
     if let (Some(streams), Some(root)) =
         (manifest.json.get("event_streams"), file.components.first())
     {
+        let mut streamed = Vec::new();
         for resource in root
             .resources
             .iter()
             .filter(|r| streams.get(&r.name).is_some())
         {
-            let Some(source) = file.sources.iter().find(|s| s.name == resource.source) else {
+            let Some(at) = (file.sources.iter()).position(|s| s.name == resource.source) else {
                 continue;
             };
+            let source = &file.sources[at];
+            streamed.push(at);
             let live = contract_syntax::SourceForm::Live.word();
             if let Some(line) = source.lines.iter().find(|l| l.key == live) {
                 let error = contract_lower::LowerError {
@@ -586,6 +677,16 @@ fn compile_loaded_once(
                 };
                 return Err(vec![sources.resolve(error.into())]);
             }
+        }
+        // Every other use reads the declared shape, so it cannot share the source of a stream
+        // that adds `none`.
+        for &at in &streamed {
+            let source = &file.sources[at].name;
+            let resources = file.components.iter().flat_map(|c| &c.resources);
+            let readers = resources.filter(|r| r.source == *source).count();
+            let streams = streamed.iter().filter(|&&s| s == at).count();
+            let previews = crate::manifest::previews(&file, source);
+            file.sources[at].streamed = readers == streams && !previews;
         }
     }
     let targets = (host, sources.allow_web_options);
@@ -653,7 +754,7 @@ fn compile_loaded_once(
     };
     let joined = |mut all: Vec<CompileError>| {
         all.extend(surface.iter().cloned());
-        cap_diagnostics(all)
+        all
     };
     if let Some(ret) = cx.retention.as_mut() {
         ret.keep_paths(sources.paths());
@@ -876,7 +977,7 @@ fn compile_loaded_once(
         )
     })?;
     if !surface.is_empty() {
-        return Err(cap_diagnostics(surface));
+        return Err(surface);
     }
     // Only an account partition can select the door that fills sealed headers.
     let finish_without_account = |plan: &mut Plan| {
@@ -1144,7 +1245,7 @@ fn compile_file_as_shared<'a>(
     // Each pass runs on what the one before it accepted, and reports all of
     // its own refusals.
     fn each<E: Into<CompileError>>(all: Vec<E>) -> Vec<CompileError> {
-        cap_diagnostics(all.into_iter().map(Into::into).collect())
+        all.into_iter().map(Into::into).collect()
     }
     // Lowering needs what types and analysis establish; when either refuses,
     // what it would find without them (tags, attribute names, literal values)
@@ -1155,7 +1256,7 @@ fn compile_file_as_shared<'a>(
                 .into_iter()
                 .map(CompileError::from),
         );
-        cap_diagnostics(all)
+        all
     };
     contract_analyze::check_routes_root(file, true).map_err(CompileError::from)?;
     let held = strings.clone();

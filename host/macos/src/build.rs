@@ -288,7 +288,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
             "modules/packages/webview/swift/ExactWebView.swift",
         ),
         (
-            s.archive_plan.images || s.video,
+            s.archive_plan.images || s.video || s.archive_plan.app_upload,
             "apple/image-pipeline/ExactAppFiles.swift",
         ),
         (s.video_picture, "apple/video/VideoPicture.swift"),
@@ -755,6 +755,7 @@ fn build_compiled(
     )?;
     let mut selected = compiled.select(&mut config, options.release);
     selected.archive_plan.app_http = exact_apple_tool::build::app_http(ibc.as_deref());
+    selected.archive_plan.app_upload = exact_apple_tool::build::app_upload(ibc.as_deref());
     selected.archive_plan.data_actor = manifest.data_actor();
     if config.store {
         selected.archive_plan.mac_store = Some(app_dir.join("store.rs"));
@@ -906,6 +907,9 @@ fn build_compiled(
     if selected.archive_plan.app_http {
         swift_sources.push(ws.join("apple/native-views/HttpSender.swift"));
     }
+    if selected.archive_plan.app_upload {
+        swift_sources.push(ws.join("apple/native-views/HttpUpload.swift"));
+    }
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);
@@ -1046,7 +1050,7 @@ fn build_compiled(
     let signed = !options.unsigned;
     let identity = package::identity(options.signing_identity.as_deref());
     let hardened_runtime = signed && identity.is_some();
-    let capture = hardened_runtime && !packages.purposes.is_empty();
+    let capture = hardened_runtime && !packages.entitlements.is_empty();
     if capture || external {
         fs::write(&entitlements, crate::plist::module_entitlements(packages))
             .map_err(|e| e.to_string())?;
@@ -1189,7 +1193,7 @@ pub fn build_or_stamp_dev_host_generation(
     cache_dir: &Path,
     generation: Option<u64>,
 ) -> Result<MacosProduct, String> {
-    build_dev_generation_observing(app_dir, cache_dir, generation, None)
+    build_dev_generation_observing(app_dir, cache_dir, generation, None).map_err(|e| e.to_string())
 }
 
 /// Stamp a development generation with the foreground launcher's input observer.
@@ -1198,14 +1202,14 @@ pub fn build_dev_generation_observing(
     cache_dir: &Path,
     generation: Option<u64>,
     inputs: Option<&mut Vec<PathBuf>>,
-) -> Result<MacosProduct, String> {
+) -> Result<MacosProduct, BuildError> {
     reject_if!(!cfg!(target_os = "macos") =>
         "building a native macOS dev host requires macOS with the Xcode macOS SDK");
     let app_dir = resolve(app_dir)?;
 
     let mut config = MacosAppConfig::load(&app_dir)?;
-    let compiled = compile_presented_app(&app_dir, inputs, false).map_err(|e| e.to_string())?;
-    reject_if!(compiled.packages.apple_sign_in => BuildError::ExternalSigning.to_string());
+    let compiled = compile_presented_app(&app_dir, inputs, false)?;
+    reject_if!(compiled.packages.apple_sign_in => BuildError::ExternalSigning);
     let (compatible, mut report) =
         compatibility::requirements(&compiled, &config, &app_dir, app_has_worlds(&app_dir)?);
     if !compatible {
@@ -1222,9 +1226,11 @@ pub fn build_dev_generation_observing(
             &ReleaseOptions::default(),
             generation,
             Some((cache_dir, report)),
-        )
-        .map_err(|e| e.to_string())?;
+        )?;
         return Ok(product);
+    }
+    if let Err(refusals) = crate::admit::development(&compiled.plan) {
+        return Err(presentation(compiled.plan, compiled.map, refusals));
     }
 
     fs::create_dir_all(cache_dir).map_err(|e| e.to_string())?;

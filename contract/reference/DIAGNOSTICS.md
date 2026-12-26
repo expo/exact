@@ -5676,7 +5676,7 @@ component Child:
 ```
 
 ```text
-3:5 [route-split-modal] `split` on route `sheet` cannot be combined with `modal`, `fullscreen`, `modal-on-compact`, or `notfound`
+3:5 [route-split-modal] `split` on route `sheet` cannot be combined with `modal`, `fullscreen`, `modal-on-compact`, `inspector`, or `notfound`
 ```
 
 ### `route-split-target`
@@ -6016,11 +6016,17 @@ an arrow function is only the argument of `xs.map(…)` or `xs.filter(…)`
 
 ### `lower-atom-field`
 
+```contract
+component App:
+  state open = ""
+  action pressed(e: AtomEvent):
+    open = e.href
+  view:
+    text "By [Sam](who:1)" markup="markdown" atompress=pressed
+```
+
 ```text
-`atomFaces` needs `atoms` on the same field. Name the declared kinds in `atoms`.
-`…` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web.
-`…` draws inline atoms only with `atomFaces`. Add it, with `[]` for no faces, or remove `atoms` to show the source.
-`…` needs a plain `textarea` or a `text` or `textarea` with `markup="markdown"`
+6:46 [lower-atom-field] `atompress` needs `atoms` on the same text. Name the declared kinds in `atoms`.
 ```
 
 ### `lower-atom-style`
@@ -7638,7 +7644,7 @@ component App:
 ### `lower-menu-placement`
 
 ```text
-`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone or `status` alone
+`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone, `status` or `selection` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field
 ```
 
 ### `lower-menu-remove`
@@ -9355,6 +9361,7 @@ no `members "…"` line in `…` lists this text, so its members belong to no co
 ### `contract-module-argument`
 
 ```text
+Pass `group` with `groupSummary`: a summary stands for the reminders of its group.
 `…` declares no word `…` for `…`; its words are …
 `…` has no option `…`; its options are …
 `…` is one of …, given `…`
@@ -9389,6 +9396,12 @@ Declare the channel `…` in `host.android.notificationChannels` of app.json, or
 `…`'s `…` declares `…` twice, differently: an … means one thing in the app, so write it the same way each time: first …, here …
 a notification declares at most four actions
 notification action names must be nonempty, contain neither `,` nor `=`, and be unique within their list
+```
+
+### `contract-module-entry-unsupported`
+
+```text
+`exact build` reads only `app.ts`, so it cannot load `exact:secrets` from this entry. Rename the entry to `app.ts`.
 ```
 
 ### `contract-module-kind`
@@ -9485,6 +9498,12 @@ iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` 
 
 ```text
 `…` takes no `with` context
+```
+
+### `contract-more-errors`
+
+```text
+… not listed (…): repair those above and check again to see the rest
 ```
 
 ### `contract-no-imports`
@@ -10419,17 +10438,11 @@ Rebuild the plan for … to read exactPage().platform
 `…` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`.
 ```
 
-### `send-key-target`
-
-```text
-`…` cannot track parallel sends to `…` by `key=`. Use distinct mutations for fixed IDs or an app-owned write store for a dynamic list.
-```
-
 ### `share-file-target`
 
 ```text
-`android` cannot share pictures or files yet. Share text with `text=` or a link with `url=`, or share pictures only where the `canSharePictures` field of `exactPage()` is true.
-`…` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
+`android` cannot share pictures or files yet. Share text with `text=` or a link with `url=`, or share pictures only where the `canSharePictures` field of `exactPage()` is true and files only where `canShareFiles` is.
+`…` cannot share files yet. Share them only where the `canShareFiles` field of `exactPage()` is true. It is false here, even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
 ```
 
 ### `style-undrawn`
@@ -10523,6 +10536,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `forma-contrast`
 
 ```text
+`AccentColor` is …:1 as a link's text on the page in …: below …:1, WCAG's ratio for text; the web and iOS draw a link in the accent, so … its … side or give the link a `color` (the first at line …)
 `AccentColor` is …:1 under a prominent button's white label in …: below …:1, a control label's ratio; UIKit keeps the label white on any tint, so leave the accent unsaid (the platform's blue) or deepen its … side (the first at line …)
 `…` on `…` is …:1 in… …: below …:1, WCAG's ratio for text…
 ```

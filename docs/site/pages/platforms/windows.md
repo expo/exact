@@ -123,6 +123,32 @@ Here `leave` is an action that calls `hideWindow()`, or `close()` to end the app
 
 One page covers all displays, at one scale. The check refuses `width`, `height`, `minWidth` and `minHeight` beside `overlay`. An overlay shows no menu bar. The check also refuses an [`iframe`](#show-an-html-document) in an app with an overlay. To show a document, remove `kind` so that the window has a frame.
 
+## Show a hint
+
+Name an element in `interestfor` to show its text beside a button or link:
+
+```contract
+component App:
+  state copies = 0
+  action save:
+    copies = copies + 1
+  view:
+    column gap=8:
+      button "Save" press=save interestfor="save-tip" aria-describedby="save-tip"
+      text "Saves a copy of the draft" id="save-tip" role="tooltip" popover="hint"
+      text `Copies: ${copies}`
+```
+
+The hint opens when the pointer rests on the button or a key moves the focus to it. It closes when the pointer or the focus leaves, and on Escape, a press or a scroll. With `aria-describedby`, a screen reader reads it with the button.
+
+Windows shows a tooltip in the system's font and colors, so the check refuses a picture or a control inside it. Give the hint a `width` to break a long text into lines, and a `position-area` such as `right` to choose its side.
+
+The hint waits for 500 ms. Set other delays in `app.json`:
+
+```json
+{ "web_tooltips": { "hover_delay_ms": 300, "focus_delay_ms": 800 } }
+```
+
 ## Add a menu bar
 
 Write `-exact-menu` on a button to repeat it in the window's menu bar:
@@ -329,9 +355,9 @@ $to.Dispose(); $copy.Dispose()
 | Fields | Text, search, email, telephone, URL, number and password fields, any number of them | `textarea`, and date, time, file and color inputs |
 | Controls | Buttons, checkboxes, switches, sliders, `select` and progress bars | Radio buttons |
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons and static SVG | Animated vectors |
-| Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | `navigate`, `traverseHistory`, `stopLoading` and the events of a browser tab |
+| Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app |
 | Motion | | Animations, transitions, `box-shadow`, `text-shadow` and `filter` |
-| Dialogs | `dialog`, alerts, `showModal(id)` and `close(id)` | Popovers, except the menu of an [icon](#put-an-icon-in-the-notification-area) |
+| Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)` and [hints](#show-a-hint) | Popovers, except a [hint](#show-a-hint) and the menu of an [icon](#put-an-icon-in-the-notification-area) |
 | Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, `focus`, `blur`, `scrollIntoView`, `close()` and `hideWindow()` | `scrollIntoView` with a row number, `openWindow` and other host commands |
 | Facts | `exactTime()`, `exactViewport()` and `exactPage()`, whose `platform` is `"windows"` | `exactDelivery()` |
 | Logic | Actions, routes, [TypeScript functions](../typescript.md) and the app's [own Rust](#call-win32) | Native views, `@exact/` packages and canvas drawing |
@@ -436,6 +462,8 @@ component App:
 - Give the `iframe` a `width` and a `height`. The page scrolls inside it.
 - A person can follow links to other pages in the same place. `load` runs for each page that has loaded. A new window, a download, an `alert`, another program and a permission such as the camera are refused. So is a server's question for a password or a certificate that the browser itself would ask.
 - If a page fails, the browser's own error page says why and `load` does not run. `reload(id)` loads the page again that is there now. With `ignoreCache=true` it also asks the server again for what the browser has kept.
+- `navigate("status", address)` goes to any `http://` or `https://` address, such as one that the person typed, or to `about:blank`. The page stays as it is when the address is of another kind. `traverseHistory("status", -1)` goes back a page and `1` goes forward, if there is one. `stopLoading("status")` stops a page that is on its way. A new `src` starts with an empty history.
+- `currententrychange`, `navigatesuccess`, `navigateerror` and `navigate` tell the app where the page is, its title, whether it can go back or forward, why it failed and which link the person follows. [Frames and canvases](../contract-grammar.md#frames-and-canvases) shows the page of a browser tab with them. The page cannot tell that the app listens. The app gets each address whole, with what its query carries.
 - Cookies and other data of the pages stay in the app's folder on this computer, so the app needs an `app.id` in `app.json`.
 
 If the process of a page or a document ends, the place of the `iframe` says that it stopped working. `reload(id)` or a new `src` starts it again.
@@ -609,4 +637,4 @@ The [Windows notes](https://github.com/expo/exact/blob/main/host/windows/README.
 
 ## Before you ship
 
-Try the app on the oldest computer you support. Windows draws with the CPU, so a very large window full of text costs more there. The host has been tried on Windows 11 x64 only. Arm computers, Windows 10 and signed delivery are still being qualified. Direct3D 12 is [out of scope for the beta](index.md#not-in-the-beta).
+Try the app on the oldest computer you support. Windows draws with the CPU, so a very large window full of text costs more there. The host has been tried on Windows 11 x64 only. Arm computers, Windows 10 and signed delivery are still being qualified. Windows does not [show games or a `Canvas`](index.md#not-there-yet) yet.

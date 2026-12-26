@@ -924,6 +924,12 @@ pub fn gesture_spec(dataset: &str) -> Option<String> {
     exact_core_eval::native_props::string_property(dataset, GESTURE)
 }
 
+/// Whether a clause of a checked gesture is a swipe.
+pub fn swipes(spec: &str) -> bool {
+    spec.split(';')
+        .any(|clause| clause.trim_start().starts_with("swipe"))
+}
+
 pub fn markdown_links(dataset: &str) -> bool {
     exact_core_eval::native_props::string_property(dataset, MARKDOWN_LINKS).as_deref()
         == Some("true")

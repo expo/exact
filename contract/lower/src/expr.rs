@@ -20,6 +20,17 @@ pub(crate) struct LocalScope<'a> {
 
 struct ValueScope<'a>(&'a Scope, &'a mut u16, bool);
 
+/// The action that a reveal names with `then=`, and the values to pass it before the result.
+pub fn reveal_then(args: &[Expr]) -> Option<(&str, &[Expr], Span)> {
+    args.iter().find_map(|a| match a {
+        Expr::NamedArg(n, callee, at) if n == "then" => {
+            let (action, held) = crate::components_frames::split_action_arg(callee)?;
+            Some((action, held, *at))
+        }
+        _ => None,
+    })
+}
+
 /// A host command's arguments in the order its hosts read them. `share`'s
 /// are named (LLP 1069.003 D1) and lower as `(title, text, url, files)`,
 /// `None` for an absent one, so the plan's `Command` op stays positional.
@@ -757,8 +768,17 @@ fn compile_call(
             Some((Ref::Mutation(i), _)) => {
                 let mutation = l.mutations[i as usize];
                 if let Some(key) = args.get(1) {
+                    let owned = l.b.plan().mutation_status(i as usize);
+                    if let Some([slot, _]) = owned {
+                        asm.load_slot(slot);
+                    }
                     compile(l, asm, key, scope, locals)?;
-                    asm.op(Opcode::PendingKey, &[exact_plan::asm::Arg::Idx(mutation.0)])
+                    match owned {
+                        Some(_) => asm.call(Stdlib::Includes),
+                        None => {
+                            asm.op(Opcode::PendingKey, &[exact_plan::asm::Arg::Idx(mutation.0)])
+                        }
+                    }
                 } else {
                     l.mutation_read(asm, mutation, Opcode::PendingMutation)
                 }

@@ -319,7 +319,7 @@ release window and a virtualized list on the worker.
    - A focused box handles Tab and Shift-Tab before a key listener, including when explicit focus placed it at a negative rank. Leave modified shortcuts and ordinary keys to the responder chain. Hit test a focusable box after its children and before allowing a window drag. The mail key exercises check both directions through a custom listener, explicit focus at a skipped box, Control-Tab delivery and click eligibility.
    - A button click leaves the first responder and its selection in place, including on a toolbar that sets `retainFocus`. Like a native button, a scene button declines key status on mouse-down. It still accepts explicit focus and keyboard traversal. An app action can request a different focus.
    - A press on blank space ends a field's edit, as in a browser, in the window, a sheet, a dialog and a popover. AppKit passes a press that no view handles up to the root view, and the root ends the edit there. In a popover, whose window has AppKit's own root, the view around its content does so. A press in the field's text, on an ordinary button, on a box with pointer handlers that takes no focus, or on the blank space of a container with `retainFocus=true` keeps it. A press on the bezel of a one-line field starts its edit again, as AppKit does. In an app with fields, give each such container a view, so that the root finds the container under the press. The root asks the host's hit test with every box counted. The view takes no press itself unless the container has a `hover` handler, and a binding can change the answer between presses. A field in an alert keeps AppKit's behavior. `blank_press_ends_editing_on_main` and `blank_press_ends_editing_on_worker` press these places in every surface except an alert.
-   - Space presses the focused control. Return and keypad Enter activate a link. For a button or pressable, read the nearest ancestor's `-exact-return-presses` from the displayed scene, including groups with no native view. Under `descendants`, activate it as for Space. Under `none` or with no declaration, leave Return to the responder chain. A modified key remains available to the shortcut or key handler. Link the ancestor lookup only for plans that use the property.
+   - Space presses the focused control. Return and keypad Enter activate a link. For a button or pressable, read `-exact-return-presses` on it or its nearest ancestor from the displayed scene, including groups with no native view. The `summary` of a `details` carries `descendants`, so Return opens it as in a browser. Under `descendants`, activate it as for Space. Under `none` or with no declaration, leave Return to the responder chain. A modified key remains available to the shortcut or key handler. Link the ancestor lookup only for plans that use the property.
    - Draw the selection and a module’s text mark behind shaped glyphs. Use the system selection colour at 80% opacity in dark mode. In light mode, choose a four-bit opacity from 60% to 80% and remove the white contribution from each channel. Fill overlapping ranges once. Keep the module’s mark separate from the selection used by Copy (LLP 1172.008.003 D5).
    - A glyph label with `pointer-events: none` lets a press reach the control behind it. Use the label’s resolved value so that `auto` inside such an overlay still permits text selection. Clear the flag on reuse even when the glyphs stay the same. `checkGlyphHits` checks the label, the space beside it and a toggle in the overlay.
    - A click that activates an inactive window also presses the control under it, as it does a native button. A disabled scene button, link or pressable box, and one with `pointer-events: none`, leave the click to the window. A box inside a pressable box answers for it, and so does the space around a switch. `painted_controls_in_the_title_bar_receive_clicks` clicks a control in an inactive window and asks each view under the pointer.
@@ -616,9 +616,11 @@ a previous offset.
 
 A rotation around the z axis turns the view around its layout centre. A computed angle can supply finite degrees or select from a closed set of planar rotations. Every branch must be planar, including branches the initial state skips. AppKit rotates around the frame origin, so placement adds the difference between the original and rotated half-size. Split columns and transitions use the same offset. The transformed view supplies native hit testing.
 
-A negative uniform scale turns both axes by half a turn. Hide a zero-scale
-subtree to keep it out of hit testing. Consult the previous scene when
-restoring visibility. A transform removal restores ordinary placement.
+Two negative scale factors turn the box by half a turn. A view's frame cannot
+mirror its contents, so the build refuses factors with opposite signs
+(`host.macos.mirrored-scale`). Hide a subtree while either factor is zero to
+keep it out of hit testing. A transition from zero plays, and one to zero hides
+the subtree at once. Consult the previous scene when restoring visibility. A transform removal restores ordinary placement.
 A literal pivot cannot share the translation channel with another transform
 or a gesture.
 
@@ -688,16 +690,18 @@ The scene accepts the field through its own header cover. Keep that exception lo
 
 The window's subtitle is the first plain text after the heading of the
 page in front (LLP 1172.007 E7), with white space collapsed. Choose the
-page as the Settings title does. Read the text on every applied revision
-of an app that may have one. The native engine takes the header out of
-the page even when the app links no toolbar, so the subtitle does not
+page as the Settings title does. The entry of a page without an outlet does
+not name its node. Take the first shown page that has a header then. Read the
+text on every applied revision of an app that may have one. The native
+engine takes the header out of the page even when the app links no toolbar, so the subtitle does not
 depend on the navigation chrome. The minimal engine keeps the header in
 the page, and the subtitle must not select the native one. A page without a subtitle clears it, and a change
 on a covered page appears when that page returns. A sheet shows the
 subtitle of its own page. Check two widths, a changing count, a page
 without a subtitle, a change on a covered page, Back, a sheet and a
 visit whose page is not on screen with
-`a_header_subtitle_follows_the_page_in_front`. Check an app with neither
+`a_header_subtitle_follows_the_page_in_front`. Check a page without an outlet
+with `header_buttons_show_without_navigation_chrome`. Check an app with neither
 document titles nor navigation chrome with
 `a_header_subtitle_shows_without_navigation_chrome`.
 
@@ -3634,10 +3638,10 @@ arrangement tells us the bounds changed. A scene change or an appearance
 change can still request a draw at the same size. Forget the recorded
 bounds on reuse.
 
-The scene configures the clip before placing the view. Fit the mask to
-the placed bounds during layout and keep its authored path. Both
-`scroll_actions` window tests check the first placement, eight unchanged
-layouts with a fill and with a divider, and the new edge after resize.
+Layout fits the preconfigured mask to the placed bounds, keeping its path.
+Bordered boxes clip child paint and hits to the padding in a flipped view.
+Both `scroll_actions` tests check first placement, eight unchanged layouts
+with a fill and with a divider, and the new edge after resize.
 
 A repaint keeps the measured document size while the inputs to the
 extent calculation stay fixed (LLP 1253.000 D1). The navigation test

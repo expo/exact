@@ -50,6 +50,9 @@ component App
   To restore after remount, save `ScrollEvent.firstVisibleKey` and
   `firstVisibleOffset` in the app, then call `scrollIntoView("list-id", key, offset=within)`.
   The optional key is text; the offset is signed CSS pixels into the row on the list's axis.
+- On iOS and macOS, `then=finished(ticket)` runs `action finished(ticket: number, outcome:
+  string)` once when the scroll is over. The outcome is `"arrived"`, `"unchanged"`,
+  `"interrupted"`, `"superseded"` or `"removed"`.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
   nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`).
 - To rest on a card or a page, use `scroll-snap-type` and `scroll-snap-align`
@@ -763,7 +766,8 @@ component App
   `code` is `"error"` and `reason` is `""`.
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
   second, unseen unless the answer differs, and after each `send` over a declared source. Another
-  `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. The source
+  `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. A server that
+  sends an `ETag` and honors `Prefer: wait=7` answers when the answer changes instead. The source
   only reads, and its resource has no `for` or `pages`.
 - `timeout 20000` fails a request with `timeout` after that many milliseconds. A source clears
   its `api`'s with `timeout none`.
@@ -1433,6 +1437,61 @@ component App
       button "Check for Updates…" -exact-menu="app" press=checkUpdates testId="updates"
       text message
 ```
+
+## selection-menu: an app action beside Copy
+names: selection menu, edit menu, text selection menu, UIEditMenuInteraction, editMenuForTextIn
+
+On iOS and macOS, `-exact-menu="selection"` adds a button to the menu that the system shows for
+selected text. Write the button directly after its `input` or `textarea`, give the field a literal
+`id`, and name it with `aria-controls`. Several actions can follow one field. They come after the
+system's commands and Markdown's Format, in document order. The button also stays in the page, where
+the keyboard and assistive technology reach it.
+
+The menu offers the action while the field has one unbroken selection and no input method is
+composing. Choosing it runs `press` if the field still has the same text and selection.
+`selectionchange` gives the selected range in UTF-16 offsets.
+
+A prompt can stay open while the text or the app's own annotations change. Count both kinds of
+change, keep the counts with the prompt, and compare them before saving. Here a newer reading or an
+edit elsewhere wins over the prompt:
+
+```contract
+type Prompt = { start: number, end: number, edits: number, readings: number }
+component App
+  state word = "生と生"
+  state edits = 0
+  state reading = ""
+  state readings = 0
+  state start = 0
+  state end = 0
+  state prompt = Prompt(start=0, end=0, edits=0, readings=0)
+  state asking = false
+  action edit(value: string)
+    word = value
+    edits = edits + 1
+  action select(e: InputEvent)
+    start = e.selectionStart
+    end = e.selectionEnd
+  action ask
+    prompt = Prompt(start=start, end=end, edits=edits, readings=readings)
+    asking = true
+  action save(value: string)
+    if prompt.edits == edits && prompt.readings == readings
+      reading = `${prompt.start}–${prompt.end}: ${value}`
+      readings = readings + 1
+    asking = false
+  view
+    column
+      input id="word" value=word input=edit selectionchange=select aria-label="Word"
+      button "Edit Reading" aria-controls="word" -exact-menu="selection" press=ask
+      if asking
+        input submit=save aria-label="Reading"
+      text reading
+```
+
+Other hosts refuse the value with `lower-menu-placement`. A search field, a password field, a
+field with `multiple` and a field whose `type` is not a literal take no action. Put an ordinary button beside the field there.
+
 ## ::placeholder: a text field's placeholder colour
 names: placeholder, placeholder-color, -exact-placeholder-color, placeholderTextColor, ::before, ::after
 
@@ -1676,8 +1735,12 @@ names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker
 `share(title=, text=, html=, url=, files=)` opens the system share sheet. Pass
 `text=` for a message or `url=` for a link. On iOS and macOS, each
 `"#id"` in `files=` shares a picture of that element as it appears on
-screen. The web and Android reject `files=` outside
+screen. The web and Android reject a picture outside
 `if page.canSharePictures`, where `page` is an `exactPage()` resource.
+On the web, `files=` takes the `app:/` paths of files that the app holds:
+enable `app-sources` in `app.json` and export `shareFiles(paths)` from
+`app.ts`, which returns a `File` for each path. Its `name` is what the
+receiver sees. Share files only where `page.canShareFiles` is true.
 `html=` beside `text=` is a formatted version of the same text, for
 receivers such as Mail and Notes. The web and Android share `text=` only.
 
@@ -1700,10 +1763,10 @@ of `exactPage()` is true, and a `copyText` button elsewhere. When a host
 refuses a share, nothing opens and its log says why. Closing the sheet is
 not an error.
 
-On iOS and macOS, `exactPage().canShareFiles` is false even with an
-`fs.read` grant. The host check rejects a literal `app:/` path in
-`files=`. If a computed entry is a path, the host refuses the whole
-request at run time.
+On iOS, macOS and Android, `exactPage().canShareFiles` is false even with
+an `fs.read` grant. The host check rejects a literal `app:/` path in
+`files=` outside `if page.canShareFiles`. If a computed entry is a path,
+iOS and macOS refuse the whole request at run time.
 
 ## use: an app in several `.contract` files
 names: import, imports, export, exports, require, include, multiple files, several files, split, by platform, platform-specific file

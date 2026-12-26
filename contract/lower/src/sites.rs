@@ -145,10 +145,9 @@ pub struct Sites {
     pub split_read: Option<Span>,
     /// First preferred width requested by a form sheet.
     pub form_width: Option<Span>,
-    /// Literal file paths in share requests, once per authored entry.
-    pub share_paths: std::collections::BTreeSet<Span>,
-    /// The `files=` of each share request, keyed as `commands`, for hosts that share text alone.
-    pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
+    /// The `files=` of each share request and its literal file paths, keyed as `commands`, for
+    /// hosts that share less.
+    pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), (Span, Vec<Span>)>,
     /// First node with inline atoms, for host admission.
     pub atoms: Option<Span>,
     /// First node whose atoms no Apple host draws: those without `atomFaces`.
@@ -167,8 +166,6 @@ pub struct Sites {
     pub stepper: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.
     pub svg_filters: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<Span>>,
-    /// First mutation that needs per-send keys.
-    pub send_key: Option<Span>,
     /// First explicit default button in a header or alert.
     pub return_default: Option<Span>,
     /// First header button with a system role.
@@ -590,7 +587,6 @@ impl Sites {
             dialog_bind: None,
             split_read: None,
             form_width: None,
-            share_paths: Default::default(),
             share_files: Default::default(),
             atoms: None,
             undrawn_atoms: None,
@@ -601,7 +597,6 @@ impl Sites {
             neutral_value: None,
             stepper: None,
             svg_filters: Default::default(),
-            send_key: None,
             return_default: None,
             button_role: None,
             scale_pair: None,

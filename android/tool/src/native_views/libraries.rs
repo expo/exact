@@ -1,4 +1,6 @@
 mod approvals;
+mod assets;
+mod defaults;
 mod native;
 use super::resources::Resources;
 use crate::Result;
@@ -36,8 +38,9 @@ pub(super) struct Runtime {
     classes: BTreeMap<String, Vec<String>>,
     rules: Vec<Rules>,
     pub(super) services: super::Services,
+    /// The SHA-256 of each native library and asset that the package takes from an archive.
     #[serde(skip)]
-    natives: BTreeMap<String, String>,
+    files: BTreeMap<String, String>,
     #[serde(skip_serializing)]
     origins: BTreeMap<String, String>,
 }
@@ -48,7 +51,7 @@ struct Rules {
     scope: Vec<String>,
     /// An option with its class kind, the classes, the same two of its `-if`, and the line.
     directives: Vec<(String, String, Option<(String, String)>, u32)>,
-    /// The assumptions, which no build applies.
+    /// The assumptions and the options without effect, which no build applies.
     omitted: Vec<String>,
 }
 
@@ -87,7 +90,7 @@ impl Runtime {
             "ExactLibraries.json",
             serde_json::to_vec(self).map_err(|e| e.to_string())?,
         )?;
-        if self.rules.is_empty() {
+        if self.rules.is_empty() && self.files.is_empty() {
             return Ok(None);
         }
         // R8 resolves member, inheritance and conditional matches. A direct
@@ -176,7 +179,7 @@ impl Runtime {
         let digest = format!("{:x}", sha2::Sha256::digest(rules));
         let omitted = self.rules.iter().flat_map(|r| r.omitted.clone()).collect();
         let required = required.into_iter().map(String::from).collect();
-        let receipt = super::Receipt(digest, required, omitted, self.natives.clone());
+        let receipt = super::Receipt(digest, required, omitted, self.files.clone());
         let bytes = serde_json::to_vec(&receipt).map_err(|e| e.to_string())?;
         super::write(dir, "ExactKeep.json", &bytes)?;
         Ok(Some(bytes))
@@ -273,14 +276,16 @@ impl Runtime {
         };
         for item in selected {
             match item {
-                BundleContribution::AndroidActivity { name, .. } => retain("activity", name),
                 BundleContribution::AndroidApplication { attribute, value }
                     if attribute == "appComponentFactory" =>
                 {
                     retain("component factory", value);
                 }
                 BundleContribution::AndroidComponent(c)
-                    if !matches!(c.element.as_str(), "activity-alias" | "permission") =>
+                    if !matches!(
+                        c.element.as_str(),
+                        "activity-alias" | "permission" | "uses-library"
+                    ) =>
                 {
                     // The class of a module's own service is compiled later, with the release class.
                     let own = approvals::module_service(c);
@@ -427,12 +432,14 @@ struct Contribution {
     pins: Vec<Pin>,
     notices: Vec<String>,
     natives: Vec<native::Native>,
+    assets: Vec<assets::Asset>,
 }
 
 #[derive(Default)]
 pub(super) struct Libraries {
     approvals: Approvals,
     natives: native::Natives,
+    assets: assets::Assets,
     pub(super) runtime: Runtime,
     pins: BTreeMap<String, Pin>,
     seen_notices: BTreeSet<String>,
@@ -538,6 +545,8 @@ impl Libraries {
             .validate(dir, &self.approvals.selected, &mut self.refusals);
         self.report()?;
         self.natives.publish(&mut self.runtime);
+        self.assets.publish(&mut self.runtime);
+        defaults::publish(&mut self.runtime);
         if !keep.is_empty() {
             super::write(dir, "activities.pro", &keep)?;
         }
@@ -602,6 +611,11 @@ impl Libraries {
                 .args(artifacts);
             let bytes = super::output(&mut stage, id)?;
             result = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            for asset in result.assets {
+                if let Err(e) = self.assets.add(id, asset, work, out) {
+                    self.refusals.push(e);
+                }
+            }
             for digest in result.notices {
                 let entry = work.join(&digest);
                 if self.seen_notices.insert(digest) {
@@ -788,9 +802,12 @@ fn manifest(
                 let min = node.attribute((ANDROID, "minSdkVersion"));
                 let library = source.ends_with("!/AndroidManifest.xml");
                 let target = library && node.has_attribute((ANDROID, "targetSdkVersion"));
-                if !empty || attrs != usize::from(min.is_some()) + usize::from(target) {
+                // It lifts no minimum here: each library that it names is checked by its own.
+                let lifted = library && node.has_attribute((approvals::TOOLS, "overrideLibrary"));
+                let known = [min.is_some(), target, lifted];
+                if !empty || attrs != known.into_iter().filter(|known| *known).count() {
                     refuse(if library {
-                        "unsupported uses-sdk declaration. Keep only android:minSdkVersion and android:targetSdkVersion."
+                        "unsupported uses-sdk declaration. Keep only android:minSdkVersion, android:targetSdkVersion and tools:overrideLibrary."
                     } else {
                         "unsupported uses-sdk declaration. Keep only android:minSdkVersion."
                     });
@@ -867,6 +884,7 @@ refusals = []
 pins = []
 artifacts = []
 natives = []
+assets = []
 classes = {}
 kotlin, host = sys.argv[2:4]
 notices = []
@@ -885,15 +903,18 @@ spec = rf'!?{pattern}(?:\s*,\s*!?{pattern})*(?:\s+(?:extends|implements)\s+(?:@{
 class_rule = re.compile(rf'((?:{keep}|-if)(?:\s*,\s*{modifier})*\s+{kind})({spec})')
 
 annotations = [f'Runtime{v}isible{on}Annotations' for v in ('V', 'Inv') for on in ('', 'Parameter', 'Type')]
-attributes = ['Signature', 'InnerClasses', 'EnclosingMethod', 'Exceptions', 'MethodParameters', 'AnnotationDefault', *annotations]
-other_attributes = ['SourceFile', 'SourceDebugExtension', 'LineNumberTable', 'LocalVariableTable', 'LocalVariableTypeTable',
-                    'StackMapTable', 'BootstrapMethods', 'PermittedSubclasses', 'Synthetic']
+# The two lists hold every attribute of a class file (JVMS 4.7) except SourceFile and
+# LineNumberTable. R8 writes the same lines and file names without those when it renames nothing.
+attributes = ['Signature', 'InnerClasses', 'EnclosingMethod', 'Exceptions', 'MethodParameters', 'AnnotationDefault', *annotations,
+              'PermittedSubclasses', 'Record', 'NestHost', 'NestMembers', 'Deprecated', 'Synthetic', 'BootstrapMethods',
+              'ConstantValue', 'Code', 'Module', 'ModulePackages', 'ModuleMainClass']
+other_attributes = ['SourceDebugExtension', 'LocalVariableTable', 'LocalVariableTypeTable', 'StackMapTable']
 
 def attribute(name):
-    """The attributes that a name or a pattern selects, or nothing if a library cannot keep one of them."""
+    """The attributes that a name or a pattern selects, or None if a library cannot keep one of them."""
     if name in ('*Annotation*', *attributes):
         return name
-    return '' if fnmatch.filter(other_attributes, name) else ','.join(fnmatch.filter(attributes, name))
+    return None if fnmatch.filter(other_attributes, name) else ','.join(fnmatch.filter(attributes, name))
 
 def consumer(source, data):
     try:
@@ -922,24 +943,31 @@ def consumer(source, data):
                 result.append((*valid.groups(), condition, number))
                 condition = None
             continue
-        if rule.startswith(('-assume', '-identifiernamestring')) and not condition:
+        if not condition and (rule.startswith(('-assume', '-identifiernamestring'))
+                              or re.fullmatch(r'-keeppackagenames\b[\w\s$.,*?!]*', rule)):
             # An assumption allows R8 to remove more, in subclasses and superclasses outside the
-            # library too. The other renames classes in strings, and Exact never renames a class.
+            # library too. The others matter to a build that renames classes, and Exact renames none.
             omitted.append(line + ' ' + rule.split()[0])
             continue
         warning = r'(?:module-info|[\w$]+(?:\.[\w$*?]+)+)'
-        kept = re.fullmatch(r'(-keepattributes\s+)([\w*]+(?:\s*,\s*[\w*]+)*)', rule)
+        kept = re.fullmatch(r'-keepattributes\s+([\w*]+(?:\s*,\s*[\w*]+)*)', rule)
+        kept = kept and {name: attribute(name) for name in re.findall(r'[\w*]+', kept[1])}
         if not condition and re.fullmatch(rf'-dont(?:warn|note)\s+{warning}(?:\s*,\s*{warning})*', rule):
             # These filters name missing types, which have no program class owner.
             result.append((rule, '', None, number))
-        elif not condition and kept and all(map(attribute, re.findall(r'[\w*]+', kept[2]))):
-            names = re.sub(r'[\w*]+', lambda m: attribute(m[0]), kept[2])
+        elif not condition and kept and None not in kept.values():
+            names = ','.join(filter(None, kept.values()))
             if 'EnclosingMethod' in names and 'InnerClasses' not in names:
                 # R8 needs both. Libraries count on Android's default rules for the second one.
                 names += ',InnerClasses'
-            result.append((kept[1] + names, '', None, number))
+            if names:
+                result.append(('-keepattributes ' + names, '', None, number))
+            if '' in kept.values():
+                idle = [name for name in kept if not kept[name]]
+                omitted.append(f"{line} -keepattributes {','.join(idle)}")
         else:
-            refuse(line, 'unsupported consumer rule ' + rule.split()[0], 'Remove it or use a library-scoped keep rule')
+            unsupported = ','.join(name for name in kept or () if kept[name] is None)
+            refuse(line, f'unsupported consumer rule {rule.split()[0]} {unsupported}'.rstrip(), 'Remove it or use a library-scoped keep rule')
             condition = None
             for i, extra in enumerate(rule.splitlines()[1:], 1):
                 if extra.lstrip().startswith('@'):
@@ -1083,6 +1111,12 @@ def native(source, entry, data):
         target.parent.mkdir(exist_ok=True)
         target.write_bytes(data)
 
+def asset(source, entry, data):
+    digest = hashlib.sha256(data).hexdigest()
+    assets.append(dict(source=source + '!/' + entry, entry=entry, digest=digest))
+    if scratch:
+        (scratch / ('asset-' + digest)).write_bytes(data)
+
 def stage(source, data, jars, digest=None, product=False, member=None):
     if not member and Path(source).suffix not in ('.jar', '.aar'):
         return refuse(source, 'unsupported Android runtime artifact', 'Supply a JAR or AAR')
@@ -1135,6 +1169,11 @@ def extract(z, source, data, jars, digest, product, member):
         refuse(source, 'no native library for arm64-v8a, only ' + ', '.join(sorted(abis)), 'Use a library that supports 64-bit Arm')
     for entry in z.infolist():
         n = entry.filename
+        if n.startswith('assets/') and not entry.is_dir():
+            # Android's packager drops hidden files and folders.
+            if not re.search(r'/\.[^./]', n):
+                asset(source, n, z.read(entry))
+            continue
         if entry.is_dir() or n.startswith(('META-INF/', 'res/')) or not entry.file_size:
             continue
         # Prefab files are for the C++ builds of other libraries.
@@ -1149,7 +1188,7 @@ def extract(z, source, data, jars, digest, product, member):
         member = source + '!/' + n
         if n == 'proguard.txt':
             add_rules(member, z.read(entry), jars)
-        elif n == 'third_party_licenses.txt':
+        elif re.fullmatch(r'third_party_licenses\.txt|(?:LICENSE|NOTICE)(?:\.txt)?', n):
             if out:
                 notice(source, z.read(entry))
         elif n == 'classes.jar' or n.startswith('libs/') and n.endswith('.jar'):
@@ -1159,10 +1198,7 @@ def extract(z, source, data, jars, digest, product, member):
         elif n.startswith('jni/'):
             native(source, n, z.read(entry))
         else:
-            kind = {
-                'assets': 'embedded assets',
-                'aidl': 'AIDL files that define an interface or fields'
-            }.get(n.split('/')[0], 'this entry')
+            kind = 'AIDL files that define an interface or fields' if n.startswith('aidl/') else 'this entry'
             refuse(member, 'unsupported Android library contribution', 'Use a library without ' + kind)
     compiled = {name for jar in jars.values() for name in classes[jar]}
     for member, names in declared.items():
@@ -1251,7 +1287,7 @@ for rule in rules:
     near = key and reach(key, uses) | reach(key, users)
     digests = {d for a in artifacts if not (near and a['module']) or a['module'] in near for d in a['jars'].values()}
     rule['scope'] = sorted(digests if near else digests | ({host} - {''}))
-print(json.dumps(dict(manifests=manifests, refusals=refusals, pins=pins, notices=notices, natives=natives,
+print(json.dumps(dict(manifests=manifests, refusals=refusals, pins=pins, notices=notices, natives=natives, assets=assets,
                       runtime=dict(artifacts=artifacts, classes=classes, rules=rules, services=services, origins=origins))))
 "#;
 

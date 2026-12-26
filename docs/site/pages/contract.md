@@ -591,7 +591,7 @@ component App:
 
 ### Long lists
 
-`list virtualized=true` creates rows in and around the visible area. Limit its height with `height`, `max-height` or `flex` (`lower-collection-unbounded`). It holds exactly one `for` and nothing beside it (`lower-collection-template`), so a header or a loading row is an item of the list. `estimated-item-height` tells the list how tall a row is before it is drawn.
+`list virtualized=true` creates rows in and around the visible area. Limit its height with `height`, `max-height` or `flex` (`lower-collection-unbounded`). `height="auto"` and `height="max-content"` follow the content and don't count as a limit, so give the list one such as `height=400`. It holds exactly one `for` and nothing beside it (`lower-collection-template`), so a header or a loading row is an item of the list. `estimated-item-height` tells the list how tall a row is before it is drawn.
 
 Start with one page of rows so there is a last row to scroll to. Here `range(24)` gives the numbers 0 through 23. As you scroll near the end, `reachend=more` calls `more` to append the next 24 numbers, up to 1,000 rows.
 
@@ -901,7 +901,7 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 - `refreshes name` on each mutation that changes what the source returns.
 - `refresh name` in an action, such as the one behind a **Try again** button.
 
-Until the new answer arrives, `name` still reads the last one, which answered the earlier arguments. Where that would be wrong, as when one game opens after another, show the value only if `current(name)` is true:
+Until the new answer arrives, `name` still reads the last one, which answered the earlier arguments. (If another resource already holds the new answer, [`name` starts from that one](#keep-a-preview-while-the-selected-day-loads).) Where that would be wrong, as when one game opens after another, show the value only if `current(name)` is true:
 
 ```contract
   resource game = store.game(id)
@@ -1049,6 +1049,7 @@ component App:
 ```
 
 - Exact asks again one second after an answer that changed nothing, and 250 ms after one that did. Only a different answer redraws the screen. These asks never set `pending(feed)`.
+- Your server can show a change sooner, with fewer requests. See [Hold a live request](#hold-a-live-request).
 - An answer that may be older than the user's own write is dropped, and Exact asks again when the write settles. To show a write before its answer, keep its row on screen while the mutation or a read in its `refreshes` is pending, as above.
 - After a lost connection, a timeout or a 408, 429 or 5xx status, the last answer stays. Exact asks again after 1, 2, 4 and up to 30 seconds. `failed(feed)` becomes true at the second failure in a row and false at the next answer. After an argument changes it becomes true at the first, while `feed` still reads the answer for the earlier argument and `current(feed)` is false.
 - Any other 4xx status sets `failed(feed)` and stops the asks until an argument or token changes or something refreshes the resource.
@@ -1056,9 +1057,32 @@ component App:
 - After several failures, a resource need not wait out its 30 seconds. It asks at once when another request to the same server succeeds, when the browser is back online, when the app returns to the front on iOS, or when its window gets the focus on macOS or Android. If that fails too, the waits start again at 1 second.
 - Native hosts do not notice that the connection is back while the app stays in front. A button that runs `refresh` asks at once.
 
-Every screen that shows a live resource sends about one request a second, so give each one an answer that is cheap to compute. Writes sent more often than the server can answer delay other people's changes until a pause.
+Every screen that shows a live resource sends about one request a second unless your server holds the requests, so give each one an answer that is cheap to compute. Writes sent more often than the server can answer delay other people's changes until a pause.
 
 `live` works on a source that only reads: a `GET`, a `POST` or a GraphQL query. Its resource holds one answer. For a `send`, a resource with `for` or `pages`, a collection or a placeholder, declare a second source without `live`. [Keep a long list up to date](#keep-a-long-list-up-to-date) uses both for one list. [Test a live read](testing.md#test-a-live-read) shows how a test moves the clock.
+
+#### Hold a live request
+
+A server that sends an `ETag` with its answer can hold the next request until the answer changes. Exact then sends `If-None-Match` with that tag, and `Prefer: wait=7`:
+
+- If the current answer has another tag, reply with it at once.
+- If not, wait until the answer changes. After 7 seconds without a change, reply with the same `ETag` and any short body, such as `{}`. Exact does not read that body. For a `GET` you can send status 304 instead.
+
+Hold only a request that has `Prefer: wait`. A browser also sends `If-None-Match` by itself, for an answer that it stored, and that request must not wait.
+
+Exact asks again at once after a held reply. A server that ignores `Prefer` is asked about once a second, as before.
+
+If the web page and the server have different origins, the server also sends these headers with every reply:
+
+- `Access-Control-Expose-Headers: ETag`
+- `Access-Control-Allow-Headers` with `If-None-Match` and `Prefer`
+- `Timing-Allow-Origin` with the page's origin, which lets the page see that the server uses HTTP/2 or HTTP/3
+
+Chrome and Firefox also send an `OPTIONS` request before each one that is held. Safari does so less often.
+
+With [sign-in](sign-in.md) that uses a cookie, a 304 needs `Exact-Login` like any other answer.
+
+Over HTTP/2 or HTTP/3 a web page has your server hold every live resource. Otherwise it has it hold one, because a browser opens only six connections to a host. If six windows of one browser show the page over HTTP/1.1, the held requests can take all six. A write or another read then waits for several seconds, so use HTTP/2 there. An iOS, Android or macOS app has it hold two. Exact asks for the others about once a second. Apps on Linux and Windows hold none.
 
 ### Keep a long list up to date
 
@@ -1141,32 +1165,24 @@ test "A post that leaves the first page stays in the list":
 
 ### Keep a preview while the selected day loads
 
-When selecting a date removes it from a keyed resource, the resource
-drops that answer. Copy the matching day before changing the date.
-Include the account in the key so two accounts cannot share a preview.
+A diary loads the days beside the selected one. Call one function for both resources:
 
 ```contract
-  state preview: Day? = none
-  resource near = loadNear(account, d) for d in dates key=`${account}:${d}` as shape Day
+component App:
+  state date = "2026-12-23"
+  resource near = loadDay(account, d) for d in beside(date) key=`${account}:${d}` as shape Day
   resource selected = loadDay(account, date) as shape Day
-  action pick(next: string):
-    preview = near.find(d => d.account == account && d.date == next)
-    date = next
+  view:
+    column:
+      if current(selected):
+        text selected.title
+      else:
+        text "Loading"
 ```
 
-Use the selected answer as soon as it is current. A miss clears the
-preview. Clear it on sign-out or account change too. Only the selected
-answer should supply values for edits.
+When `date` moves to a neighbour, `selected` takes the answer that `near` holds for that day, in the same update. `current(selected)` is true at once. `pending(selected)` is also true, because `selected` still asks, and the new answer replaces the one it took. The day that was selected passes to `near` the same way.
 
-```contract
-if current(selected):
-  text selected.title
-else:
-  if pending(selected) && preview?.account == some(account) && preview?.date == some(date):
-    text (preview?.title ?? "Loading")
-  else:
-    text "Loading"
-```
+A resource takes an answer only from another resource of its component that calls the same function with equal arguments and has not failed. The answer must be on hand when the arguments change: Exact keeps no answers that no resource holds. Pass the account as an argument, as here, so that one account never shows the answer of another.
 
 ### Load more pages
 
@@ -1293,6 +1309,7 @@ component DishRow(dish: Dish, busy: bool, failed: bool, take: action(string)):
 - `on failed(e):` runs its actions when the request fails, such as after a lost connection or a 503 status. `then` does not run. So say there that it failed, and set back what the action set before the send, such as a state that turns buttons off. A "could not" message in the action of `then` is not shown after a lost connection. In a chain, where each `then` sends the next request, every mutation needs its own `on failed`. `exact check` names the requests that a person starts and whose failure nothing reads (`lower-unheard-failure`).
 - The mutation keeps its last reply while a new request is in flight. Test `pending(saved)` before an action or a timer reads the reply.
 - By default, a second `send` replaces the request that is in flight, and one path through an action can send that mutation only once (`analyze-send-twice`). `mutation saved as shape Reply queue` sends requests one at a time in order, and `mutation saved as shape Reply parallel` runs sends together without cancelling earlier ones; both are exempt from `analyze-send-twice`, and `parallel` cannot use `then` (`type-parallel-then`, use `refreshes` or `queue` instead).
+- When several rows send one `parallel` mutation, add a key to each send: `send archived = archive(id) key=id`. `pending(archived, id)` is then true only for the rows that are waiting, and `on failed(e, id):` receives the key of the send that failed. The key is not part of the request.
 - The action in `then` cannot send its own mutation again (`analyze-then-self-send`). To send several writes in order, declare the mutation `queue` and send each write from the action that makes it. The next one goes out when the one before it answers.
 - Setting the mutation, as in `saved = none`, cancels its default send that is in flight. If that send’s reply still arrives, Exact drops it: `saved` stays `none`, and neither `then` nor `on failed` runs. The server may already have taken that request, so the resources named by `refreshes` are asked again once no other send that refreshes them is pending. With `queue` or `parallel`, `saved = none` only clears the value. The sends continue, and the next reply sets `saved` again. A `change` or `after` task that waits for such a resource, as in `when !pending(items)`, and sets the mutation would then run again. The compiler refuses it (`analyze-change-cycle`) unless its gate also requires that no send is pending, or its action itself decides whether the task runs again. Gate or key it on the resource's value instead. In the mutation's `on failed` handler, `saved = none` only clears the failure.
 - `added is Pending` is true while the request is in flight, which stops a second press from sending again.

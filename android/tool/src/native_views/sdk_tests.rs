@@ -60,15 +60,19 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::process::Command;
 
+pub(super) mod python;
+
 pub(super) fn run(dir: &Path, name: &str, args: &[&str]) -> Vec<u8> {
-    let out = Command::new(name)
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .unwrap();
+    finish(Command::new(name).args(args).current_dir(dir))
+}
+
+/// The output of a command that has to succeed.
+pub(super) fn finish(command: &mut Command) -> Vec<u8> {
+    let out = python::output(command).unwrap();
     assert!(
         out.status.success(),
-        "{name}: {}",
+        "{:?}: {}",
+        command.get_program(),
         String::from_utf8_lossy(&out.stderr)
     );
     out.stdout
@@ -405,11 +409,23 @@ fn seeded_the_license_texts_of_libraries_go_into_the_app_once() {
     fs::rename(android.join("widgets.aar"), android.join("common.aar")).unwrap();
     aar(&root, "one", "example.second", files, "Terms", "");
     aar(&root, "two", "example.third", files, "Leaf:\nTerms", "");
+    let two = root.join("modules/two/android");
+    fs::rename(two.join("widgets.aar"), two.join("play.aar")).unwrap();
+    let mut expected = String::from("common.aar\nLeaf:\nTerms\nwidgets.aar\nTerms\n");
+    for (i, file) in ["LICENSE", "LICENSE.txt", "NOTICE", "NOTICE.txt"]
+        .iter()
+        .enumerate()
+    {
+        let (package, text) = (format!("example.other{i}"), format!("Terms of {file}"));
+        aar(&root, "two", &package, file, &text, "");
+        fs::rename(two.join("widgets.aar"), two.join(format!("w{i}.aar"))).unwrap();
+        expected.push_str(&format!("w{i}.aar\n{text}\n"));
+    }
     let out = tmp.path().join("stage");
     stage_android_native_views(&plan, &root, &out).unwrap();
     assert_eq!(
         fs::read_to_string(out.join("ExactNotices.txt")).unwrap(),
-        "common.aar\nLeaf:\nTerms\nwidgets.aar\nTerms\n"
+        expected
     );
 }
 
@@ -559,6 +575,90 @@ component App:
         sound.is_some_and(|entry| entry.starts_with("0:")),
         "{files}"
     );
+}
+
+#[test]
+#[ignore = "requires the Android SDK, aapt2 and javac"]
+fn seeded_library_resources_link_as_in_a_gradle_build() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let turn = r#"<animated-vector xmlns:aapt="http://schemas.android.com/aapt"
+      xmlns:android="http://schemas.android.com/apk/res/android"><aapt:attr name="android:drawable">
+      <vector android:width="1dp" android:height="1dp" android:viewportWidth="1" android:viewportHeight="1"/>
+    </aapt:attr></animated-vector>"#;
+    aar(
+        &root,
+        "one",
+        "example.turn",
+        "res/drawable/turn.xml",
+        turn,
+        "",
+    );
+    let libraries = root.join("modules/one/android");
+    fs::rename(libraries.join("widgets.aar"), libraries.join("turn.aar")).unwrap();
+    aar(
+        &root,
+        "one",
+        "example.form",
+        "res/layout/form.xml",
+        "<example.form.Field/>",
+        "",
+    );
+    fs::rename(libraries.join("widgets.aar"), libraries.join("form.aar")).unwrap();
+    let library = |owner, namespace, attributes: &str| {
+        let values = format!(
+            r#"<resources><declare-styleable name="Search">{attributes}</declare-styleable></resources>"#
+        );
+        aar(
+            &root,
+            owner,
+            namespace,
+            "res/values/values.xml",
+            &values,
+            "",
+        );
+    };
+    library(
+        "one",
+        "example.first",
+        r#"<attr name="android:hint"/><attr name="icon" format="reference"/>"#,
+    );
+    library(
+        "two",
+        "example.second",
+        r#"<attr name="icon"/><attr name="caption" format="string"/>"#,
+    );
+    let out = tmp.path().join("stage");
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let files = fs::read_to_string(out.join("ExactResources.json")).unwrap();
+    assert!(files.contains("res/drawable/$turn__0.xml"), "{files}");
+    let rules = fs::read_to_string(out.join("layouts.pro")).unwrap();
+    assert!(
+        rules.contains("-keep class example.form.Field { <init>("),
+        "{rules}"
+    );
+    for class in ["example.first.R$styleable", "example.second.R$styleable"] {
+        let result = std::process::Command::new("javap")
+            .current_dir(&out)
+            .args(["-constants", "-classpath", "resources.jar", class])
+            .output()
+            .unwrap();
+        let fields = String::from_utf8(result.stdout).unwrap();
+        for attribute in ["android_hint", "caption", "icon"] {
+            assert!(
+                fields.contains(&format!(" Search_{attribute} = ")),
+                "{fields}"
+            );
+        }
+    }
+
+    library(
+        "two",
+        "example.second",
+        r#"<attr name="icon" format="color"/>"#,
+    );
+    let error = stage_android_native_views(&plan, &root, &tmp.path().join("refused")).unwrap_err();
+    assert!(error.contains("attr/icon"), "{error}");
 }
 
 #[test]
@@ -756,6 +856,14 @@ fn seeded_component_preview_must_match_the_packaged_tree() {
                     A: http://schemas.android.com/apk/res/android:name(0x01010003)="example.INSTALL"
 "#;
     assert!(component_tree("      E: permission (line=2)\n").0.is_some());
+    let device_library = |name: &str| {
+        let name =
+            format!("http://schemas.android.com/apk/res/android:name(0x01010003)=\"{name}\"");
+        format!("      E: application (line=2)\n          E: uses-library (line=3)\n            A: {name}\n")
+    };
+    assert!(component_tree(&device_library("sdk.scanner")).0.is_some());
+    let host = component_tree(&device_library("androidx.window.extensions"));
+    assert!(host.0.is_none());
     let (digest, host) = component_tree(tree);
     assert!(
         host.contains("example.store")

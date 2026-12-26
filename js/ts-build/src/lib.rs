@@ -311,11 +311,14 @@ pub fn app_bytecode(
         mode,
         &PublicEnv::default(),
         native::Publication::Shared,
+        None,
     )
     .map(|(bytes, _)| bytes)
 }
 
-/// Return the manifest alongside the bytecode for hosts that check its exports.
+/// Return the manifest alongside the bytecode for hosts that check its exports. With
+/// `kept`, the bytecode carries the `secret.keep` lines no reserved name takes, for a host
+/// with a secret store.
 fn app_bytecode_with_env(
     app: &Path,
     contract_dts: &str,
@@ -323,6 +326,7 @@ fn app_bytecode_with_env(
     mode: BuildMode,
     env: &PublicEnv,
     publication: native::Publication,
+    kept: Option<&secrets::Reservations>,
 ) -> Result<(Vec<u8>, String), String> {
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let request = BuildRequest {
@@ -334,7 +338,7 @@ fn app_bytecode_with_env(
         grants: Default::default(),
         mode,
     };
-    native::product(&request, env, publication, None)
+    native::product(&request, env, publication, None, kept)
         .map(|(_, manifest, bytes)| (bytes, manifest))
         .map_err(|e| format!("app.ts [{}]: {e}", e.code()))
 }
@@ -461,7 +465,13 @@ fn build_staged(
         if let Some(export) = exact_js_admit::check_app_grants(&original)
             .map_err(|e| BuildError::new("contract-ts-grants", e.message))?
         {
-            built.fetch = built.fetch.map(|_| export.fetch);
+            if let Some(fetch) = &mut built.fetch {
+                *fetch = export.fetch;
+                // These lines select the host's file sender, so only an app that names it carries them.
+                if !fetch.is_empty() && built.bundle_mjs.contains("exactBodyFrom") {
+                    fetch.extend(export.files);
+                }
+            }
             built.secrets = built.secrets.map(|_| export.secrets);
         }
     }

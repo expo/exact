@@ -370,29 +370,72 @@ fn android_links_a_range_and_refuses_the_inputs_it_cannot_draw() {
 }
 
 #[test]
-fn two_scale_factors_link_only_where_keyframes_play_them() {
+fn two_scale_factors_link_in_a_box_and_only_where_keyframes_play_them() {
     use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, UIKit};
 
-    let source = r#"keyframes shrink:
+    let keyframes = r#"keyframes shrink:
   to scale="0.4 0.55" opacity=0
 component App:
   view:
     box animation="shrink 200ms" -exact-exit-animation="shrink 200ms"
 "#;
-    let plan = contract::compile(source).unwrap();
-    for (name, host, plays) in [
-        ("iOS", UIKit, true),
-        ("macOS", AppKit, true),
-        ("Android canvas", AndroidCanvas, false),
-        ("Android hybrid", AndroidHybrid, false),
-    ] {
-        let target = NativeTarget {
-            host,
-            scene_admission: plays.then_some(true),
-        };
-        let linked = emit_for(&plan, false, false, false, Some(target), plays, false);
-        assert_eq!(linked.is_ok(), plays, "{name}: {:?}", linked.err());
+    let scaled = "component App:\n  view:\n    box scale=\"0.4 0.55\"\n";
+    for (source, everywhere) in [(keyframes, false), (scaled, true)] {
+        let plan = contract::compile(source).unwrap();
+        for (name, host, plays) in [
+            ("iOS", UIKit, true),
+            ("macOS", AppKit, true),
+            ("Android canvas", AndroidCanvas, false),
+            ("Android hybrid", AndroidHybrid, false),
+        ] {
+            let target = NativeTarget {
+                host,
+                scene_admission: plays.then_some(true),
+            };
+            let linked = emit_for(&plan, false, false, false, Some(target), plays, false);
+            assert_eq!(
+                linked.is_ok(),
+                plays || everywhere,
+                "{name}: {:?}",
+                linked.err()
+            );
+        }
     }
+}
+
+#[test]
+fn android_admits_sounds_and_app_json_names_their_session() {
+    let app = |command: &str| {
+        contract::compile(&format!(
+            "component App:\n  action go:\n    {command}\n  view:\n    button \"Go\" press=go\n"
+        ))
+        .unwrap()
+    };
+    let plan = app("stopSounds()");
+    let links = crate::dynamic(StyleColumn::Ios);
+    for (name, host, missing) in [
+        ("Android", AdmissionHost::AndroidCanvas, None),
+        ("hybrid", AdmissionHost::AndroidHybrid, None),
+        ("Linux", AdmissionHost::Gtk, Some(1)),
+    ] {
+        let report = links.admit_on(host, &plan, |_, _| {}).unwrap();
+        let found = report.missing.get("command.stopSounds").copied();
+        assert_eq!(found, missing, "{name}");
+    }
+
+    let manifest = std::env::temp_dir().join(format!("exact-sounds-{}.json", std::process::id()));
+    let session = |plan: &Plan, fields: &str| {
+        let text = format!(r#"{{"id":"org.exact.pad","name":"Pad"{fields}}}"#);
+        std::fs::write(&manifest, text).unwrap();
+        let session = crate::app_sound_session(plan, &manifest);
+        std::fs::remove_file(&manifest).unwrap();
+        session
+    };
+    let playback = r#","audio_session":"playback""#;
+    assert_eq!(session(&plan, ""), Ok(Some("ambient".into())));
+    assert_eq!(session(&plan, playback), Ok(Some("playback".into())));
+    assert!(session(&plan, r#","audio_session":"loud""#).is_err());
+    assert_eq!(session(&app("haptic(\"success\")"), playback), Ok(None));
 }
 
 #[test]
@@ -1225,6 +1268,34 @@ component App:
             assert_eq!(links.contains(exact_plan::code_links::REREADS), expected);
             enable_plan_updates(&mut links);
             assert!(links.contains(exact_plan::code_links::REREADS));
+        }
+    }
+}
+
+#[test]
+fn only_two_resources_that_call_one_function_link_shared_answers() {
+    for (call, expected) in [("day(shown)", true), ("other(shown)", false)] {
+        let source = format!(
+            r#"source day(n: number) -> string:
+  url "https://diary.example/day"
+source other(n: number) -> string:
+  url "https://diary.example/other"
+component App:
+  state shown = 1
+  resource next = day(shown + 1) as shape string
+  resource selected = {call} as shape string
+  view:
+    text next + selected
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(crate::archive_code(&plan).shared_answers, expected);
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            let marker = exact_plan::code_links::SHARED_ANSWERS;
+            assert_eq!(links.contains(marker), expected);
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(marker).count(), 1);
         }
     }
 }

@@ -69,7 +69,7 @@ A keyed read can use a declared HTTP source or a pure TypeScript export. Members
 
 On a page without account operations, a web action can keep `copyText(value)` when `app.json` declares the `clipboard.write` grant.
 
-Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the browser to share a link. Both need an active user gesture. URLs must use HTTP or HTTPS, or start with a single `/`. The web host rejects credentials in URLs, file shares, and completion handlers for `openURL`.
+Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the browser to share a link. Both need an active user gesture. URLs must use HTTP or HTTPS, or start with a single `/`. The web host rejects credentials in URLs and completion handlers for `openURL`.
 
 ### Trusted browser sources
 
@@ -99,11 +99,13 @@ Use one filename directly under `fs.directories.data` or `fs.directories.cache`.
 
 `writeFile` and `atomicWriteFile` replace one file. `appendFile` creates it if absent and serializes concurrent appends. Each accepts an `ArrayBuffer` or `Uint8Array` and resolves after its transaction commits. Keep queues bounded because appending copies the current file. Handle quota and permission failures before reporting success. Browser storage can be cleared or evicted. Keep credentials out of them.
 
-To supply a separate web implementation, export `implementation()` from `modules/web/index.mjs` and return an object with a method for each app source. The presence of `modules/web` disables the `app.ts` bundle. An `index.js` page module alone cannot provide app sources. Return any `pickFiles` and `saveFile` handlers on the same object as the source methods. To use the TypeScript bundle instead, move `modules/web` outside the app and export the handlers and sources by name from `app.ts`.
+To supply a separate web implementation, export `implementation()` from `modules/web/index.mjs` and return an object with a method for each app source. The presence of `modules/web` disables the `app.ts` bundle. An `index.js` page module alone cannot provide app sources. Return any `pickFiles`, `saveFile` and `shareFiles` handlers on the same object as the source methods. To use the TypeScript bundle instead, move `modules/web` outside the app and export the handlers and sources by name from `app.ts`.
 
 To receive each choice, bind `change=receive` to an `input type="file"` and declare `action receive(files: Picked[])`. The picker clears after each choice so a person can choose the same file twice. The browser then says that no file is chosen. Show the file name in the app.
 
 For a file drop, bind `drop=receive` to the target and declare `action receive(e: DragEvent)`. The browser passes the dropped files to `pickFiles` as an array of `File` objects. Return one picked record per file in order. The action receives each record’s `path` in `e.files`. If the action takes no event, it needs no picker. Text drops keep their browser behavior.
+
+For pasted files and pictures, bind `paste=pasted` to a `textarea` or a text `input` and declare `action pasted(e: ClipboardEvent)`. The files go to `pickFiles` as dropped files do, and their paths arrive in `e.files`. An action that reads only `e.text` or `e.html` needs no picker.
 
 To preview a picked file, return `URL.createObjectURL(file)` as its `path` and bind that value to an `image`, `video` or `audio` source. For streaming playback, the module can return `URL.createObjectURL(mediaSource)` for a `video` or `audio` element. Call `URL.revokeObjectURL(url)` when the app no longer needs the URL. Links and literal sources in Contract refuse `blob:` URLs.
 
@@ -112,6 +114,54 @@ Set `fn.pure = true` on a source method only if it computes its result from its 
 Methods take positional arguments and may return promises. Contract checks the reply shape. An ordinary read may also return a `ReadableStream` of replies. Its reader stays live until the stream ends, the request changes, its gate closes or the page retires. Implement `cancel()` to release the underlying connection. `current(read)` stays true while refreshing the same arguments, including changes to trailing `with` values.
 
 A committed reply can feed a new read, even when the two reads change roles after navigation. Exact checks each key again before dispatch. Include the team or grant in the request key and check `current(read)` and the grant in the reply before using private data. Keep each chain of requests finite. A cycle through pending flags, page gates or derives still fails the order check. See [the stream and file tests](tests/app-data-browser.test.mjs).
+
+### Share a file
+
+Export `shareFiles(paths)` from `app.ts` to answer `share(files=[path])`. Return a `File` for each path, in order. The receiver sees the `name` of the `File`. The other fields of `share` go with the files.
+
+```contract
+type Page = { canShareFiles: bool }
+component App:
+  resource page = exactPage() as shape Page
+  resource report = openReport("7") as shape string
+  action send:
+    if page.canShareFiles:
+      share(title="Report", files=[report])
+    else:
+      saveFile("report", report, "Report.pdf")
+  view:
+    column:
+      if current(report):
+        button (page.canShareFiles ? "Share" : "Download") press=send
+```
+
+```ts
+const held = new Map<string, File>()
+
+export async function openReport(id: string) {
+  const reply = await fetch(`/reports/${id}.pdf`)
+  if (!reply.ok) throw Error(`Report ${id}: ${reply.status}`)
+  const path = `app:/data/${id}`
+  held.set(path, new File([await reply.blob()], "Report.pdf", { type: "application/pdf" }))
+  return path
+}
+
+export function shareFiles(paths: string[]) {
+  return paths.map(path => held.get(path))
+}
+
+export function saveFile(path: string, name: string) {
+  const link = document.createElement("a")
+  link.href = URL.createObjectURL(held.get(path)!)
+  link.download = name
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
+}
+```
+
+A browser opens its share sheet only [shortly after a press](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/share). Read the bytes first, as `openReport` does, and show the button once they are ready. `shareFiles` can also return a promise. If it takes too long, the browser refuses the share.
+
+`canShareFiles` is true where the browser shares a text file. It can still refuse another type or a large file. When it does, nothing opens and the console says why.
 
 ### Offline data on the web
 
@@ -149,7 +199,7 @@ Open tabs that share a localStorage key pick up each other's changes without rel
 
 For an offline web editor without account operations, store rows in IndexedDB from an app-owned view. Declare the view tag (for example, `"modules": ["diary-editor"]`) in `app.json` and mount `diary-editor` in Contract. Implement the view in `modules/web/index.js` and keep shared calculations in pure TypeScript. The module exports `abi = 1` and the functions `create`, `setProps` and `destroy`.
 
-Open a database with a stable app-specific name and create an object store with `keyPath: "id"` during its version upgrade. Read an entry with `get(id)`. Save an insert or edit with `put(record)` in a `readwrite` transaction, keeping the same ID on edits. Report success when the transaction completes, surface open or transaction failures to the editor, and close the database when the view is destroyed. The same browser profile and serving origin can reopen those rows after publication. The view owns schema upgrades. If it syncs edits, store each pending edit with its retry ID and reuse that ID on retry. Local writes work offline once the page has loaded. An offline launch also needs a cached page and assets.
+Open a database with a stable app-specific name and create an object store with `keyPath: "id"` during its version upgrade. Read an entry with `get(id)`. Save an insert or edit with `put(record)` in a `readwrite` transaction, keeping the same ID on edits. Report success when the transaction completes, surface open or transaction failures to the editor, and close the database when the view is destroyed. The same browser profile and serving origin can reopen those rows after publication. The view owns schema upgrades. If it syncs edits, store each pending edit with its retry ID and reuse that ID on retry. Local writes work offline once the page has loaded. For a launch without a connection, also [store the site](REFERENCE.md#open-without-a-connection).
 
 ### Reads and saves in a routed form
 
@@ -176,7 +226,7 @@ For an editor buffer, `exact check --strict --stdin` checks preview admission ag
 
 For a feed that needs a subscription on open, [declare a WebSocket source](../contract/reference/docs/recipes/socket-ticket.md) and send a JSON message from the opening action.
 
-The [reply viewer](tests/fixtures/live-replies/app.contract) follows a same-origin GET. In [app.json](tests/fixtures/live-replies/app.json), `event_streams.event.on_event` names the root action that runs once per decoded event. Set `idle_ms` to the longest expected gap between bytes. Send a comment heartbeat to keep an otherwise quiet connection open. This standalone web beta needs an unkeyed resource without arguments, a pointer, an Accept override or `keep`. Optional `on_open` and `on_end` callbacks take no arguments. Callbacks cannot refresh resources. To fetch paginated history alongside a stream, declare a separate resource with `pages`.
+The [reply viewer](tests/fixtures/live-replies/app.contract) follows a same-origin GET. In [app.json](tests/fixtures/live-replies/app.json), `event_streams.event.on_event` names the root action that runs once per decoded event. Set `idle_ms` to the longest expected gap between bytes. Send a comment heartbeat to keep an otherwise quiet connection open. Read the stream in a root resource of a standalone page without routes. The source is a GET without a body or its own `Accept` header. Optional `on_open` and `on_end` callbacks take no arguments. Callbacks cannot refresh resources. To fetch paginated history alongside a stream, declare a separate resource with `pages`.
 
 For the example, send HTTP 200 with Content-Type `text/event-stream`. End each record with a blank line.
 
@@ -186,6 +236,54 @@ data: {"snapshot":true,"text":"Build started"}
 data: {"snapshot":false,"text":"**Tests passed**"}
 
 ```
+
+To follow what a person has open, pass it to the source. Here `event_streams.event.on_event` names `record`.
+
+```contract
+type Event = { text: string }
+source room(id: string, token: string) -> Event:
+  origin serving
+  url "/rooms/{id}/events"
+  header "X-Token" "{token}"
+component Chat:
+  state id = "general"
+  state token = "example"
+  state open = true
+  state log: string[] = []
+  resource event = room(id) with token when open as shape Event?
+  action record:
+    log = log.slice(max(0, log.length - 49)).concat([match event { case some(e) => e.text, case none => "" }])
+  action choose(next: string):
+    id = next
+    log = []
+  view:
+    column:
+      button "Random" press=choose("random")
+      text (pending(event) ? "Waiting" : log.join(", "))
+```
+
+When `id` changes, Exact closes the first connection and opens the next one. The first room delivers no more events and does not run `on_end`. `event` returns to `none`, and `pending(event)` is true until the first event of the new room. A resource that reads `Event` instead of `Event?` returns to its `else` value. An ordinary resource cannot share the source of a stream that reads `Event?`, so declare a second source for it. A change to a value after `with`, such as a new token, also opens a new connection but keeps the last event on screen. State such as `log` belongs to your app, so clear it when the room changes.
+
+If each event wraps the value, name its place with `pointer "/data/message"` in the source. An event without that place stops the reader.
+
+A stream takes no `keep`, because an old event would look live. It takes no `pages`, because a page has one reply. It takes no `for`, because a browser allows six connections to a host over HTTP/1.1 and each row would hold one. Ask your server for one stream that carries every row.
+
+A stream that ends stays closed. To open it again after a growing delay, set a state in `on_end` and wait in a [task](../docs/site/pages/contract.md):
+
+```contract
+  action record:
+    tries = 0
+  action closed:
+    down = true
+  action again:
+    tries = tries + 1
+    down = false
+    refresh event
+  task retry when down key=tries:
+    after(min(30000, 1000 * pow(2, tries)), again)
+```
+
+An `on_end` action that changes an argument opens the next connection at once, so do not count tries in an argument.
 
 A malformed event stops this reader. Earlier commits remain visible. Refresh explicitly to reconnect. Use a new snapshot or a separate history request to recover a gap. The example preserves order within one connection. It offers no replay guarantee. Other targets refuse the stream declaration. Use the static web build to check this entry.
 

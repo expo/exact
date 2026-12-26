@@ -347,6 +347,7 @@ extension SessionView {
           gates.formUnion(snapshot.subtree(changedEntries))
         }
       }
+      applyRouteSources(self, revision)
       syncControllerMargins(self, revision, navChanged)
       #if BACK_GUARDS
         if backGuardsActive { applyBackGuards(revision.entries) }
@@ -1044,8 +1045,11 @@ extension SessionView {
       if n.kind == SceneKind.text.rawValue { type = selectableParagraphType(self, id, type) }
       type = foregroundTextType(self, id, type)
       if let held = views[id], Swift.type(of: held) != type || hatchBindingLost(self, id, held) {
-        // Blur can switch label classes. Empty text can do so even at a fixed blur radius.
-        if replacesBlurLabel(self, held, type) { onBlurSwap() }
+        // Blur can switch label classes. Empty text can do so even at a fixed blur radius. So can
+        // the first pill of a text that hears a press.
+        if replacesBlurLabel(self, held, type) || replacesAtomLabel(self, held, type) {
+          onBlurSwap()
+        }
         remove(id)
       }
       #if APPEARANCE
@@ -1396,6 +1400,7 @@ private func applyTransformOnlyHook(_: some UIView, _: SceneRevision, _: UInt64,
   false
 }
 private func applyTransformDeltaHook(_: some UIView, _: SceneRevision) {}
+private func applyRouteSources(_: some UIView, _: SceneRevision) {}
 private func syncTransformHook(_: some UIView, _: UInt32) {}
 private func retireTransformHook(_: some UIView, _: UInt32) {}
 private func scrollEdgeFaceHook(_: some UIView, _: UInt32) {}
@@ -1438,6 +1443,8 @@ private func isSearchSegments(_: some UIView) -> Bool { false }
 private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
 private func tracksFieldSwaps(_: some UIView) -> Bool { false }
 private func replacesBlurLabel(_: some UIView, _: UIView, _: UIView.Type) -> Bool { false }
+@inline(__always)
+private func replacesAtomLabel(_: some UIView, _: UIView, _: UIView.Type) -> Bool { false }
 private func finishFieldSwap(
   _: some UIView, _: UIView?, _: UInt32, _: inout Set<UInt32>, _: inout [UInt32], _: inout [UInt32]
 ) {}

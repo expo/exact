@@ -9,7 +9,7 @@ use exact_apple_tool::build::{account_origin, clipboard::clipboard_writer, nativ
 use exact_apple_tool::{reject_if, selection};
 use exact_core_plan::AdmissionSite;
 use exact_plan::Plan;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Check the complete AppKit presentation, including uses outside the candidate subtree.
@@ -251,6 +251,12 @@ pub(super) fn plan_refusals(
             "Page zoom requires a standalone AppKit session with window commands",
         ));
     }
+    if is_origin && !plan.reveal_actions().is_empty() {
+        out.push(keyed(
+            "command.scrollIntoView.then",
+            "scrollIntoView with then= requires a standalone Mac app",
+        ));
+    }
     out.extend(refusals.into_values());
     if exact_core_plan::any_command(plan, |name, _| name == "fastSeek") {
         let refusal = if !exact_core_link::plan_uses_video(plan) {
@@ -404,6 +410,24 @@ fn macos_checker<'a>(
         }
         refusals.is_empty().then_some(()).ok_or(refusals)
     }
+}
+
+/// Refuse what the engine of the shared development host cannot run. That host boots any plan,
+/// so its window would stay empty.
+pub(super) fn development(plan: &Plan) -> AdmissionResult {
+    let (links, host) = contract::target_links("macos", plan);
+    let mut sites = BTreeMap::<_, BTreeSet<_>>::new();
+    let admission = links.admit_on(host, plan, |site, key| {
+        sites.entry(key.to_owned()).or_default().insert(site);
+    });
+    let mut gaps = exact_core_link::ProductGaps::default();
+    let supported = admission.and_then(|admission| {
+        let supported = exact_core_plan::require_supported::<{ u32::MAX }>(&admission);
+        let missing = admission.missing;
+        gaps.appkit = Some(Box::new(exact_core_link::AppkitGaps { missing, sites }));
+        supported
+    });
+    supported.map_err(|error| vec![link_refusal(error, gaps)])
 }
 
 pub(super) fn link_refusal(

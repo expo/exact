@@ -165,6 +165,8 @@ row_hooks! {
     client_shell: bool = false,
     menu_pointer: bool = false,
     character: bool = false,
+    paste_html: bool = false,
+    drag_record: bool = false,
     /// Delivers the document's early media events, where no log of early presses does.
     early_media: String = String::new(),
     layout_pan: bool = false,
@@ -182,6 +184,8 @@ row_hooks! {
     after_scroll: bool = false,
     window_margin: (bool, Option<crate::events::reach::EdgeMargin>) = (false, None),
     contained_reach: bool = true,
+    /// An element can leave a copy among the children of its parent.
+    exits: bool = false,
     row_input: bool = true,
     file_input: bool = false,
     unbound_multi_input: bool = false,

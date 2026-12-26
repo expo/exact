@@ -208,6 +208,17 @@ pub(super) fn ask(
     ask(scope)
 }
 
+/// Start a changed question from the answer that another resource showed before this turn.
+#[cfg(exact_shared_answers)]
+pub(super) fn take_answers(plan: &Plan, state: &State, resource: usize, question: &mut Question) {
+    let Some(data) = &state.data else { return };
+    data.resources()
+        .take_answers(plan, resource, question, &|peer| {
+            let failed = &state.graph.slots[cell(plan, peer, Failed)].value;
+            (*failed != Value::Bool(true)).then(|| state.resource_cell(peer).clone())
+        });
+}
+
 fn tail_flags<const SELECT: u32>(question: &Question) -> Option<[Value; PAGE_CELLS]> {
     if SELECT & PAGINATED != 0 {
         question.page_flags()
@@ -314,6 +325,10 @@ impl Staging<'_> {
         locals: &mut LocalWrites<Value>,
     ) -> Result<(), CoreFault> {
         for (index, pending, failure) in &mutations.flags {
+            let pending = Value::Bool(*pending);
+            #[cfg(exact_send_keys)]
+            let pending = (mutations.keys.iter().find(|(i, _)| i == index))
+                .map_or(pending, |(_, keys)| keys.clone());
             if const { SELECT & crate::MUTATION_OWNERS != 0 } {
                 let id = self.state.data.as_ref().unwrap().declaration(*index);
                 if let Some([busy, error]) = self.plan.mutation_status(id) {
@@ -324,12 +339,7 @@ impl Staging<'_> {
                     else {
                         continue;
                     };
-                    owner.stage(
-                        locals,
-                        busy.0,
-                        Value::Bool(*pending),
-                        exact_core_eval::equivalent,
-                    )?;
+                    owner.stage(locals, busy.0, pending, exact_core_eval::equivalent)?;
                     owner.stage(
                         locals,
                         error.0,
@@ -339,10 +349,8 @@ impl Staging<'_> {
                     continue;
                 }
             }
-            for (is_failed, value) in [
-                (false, Value::Bool(*pending)),
-                (true, Failure::option(failure.as_ref())),
-            ] {
+            for (is_failed, value) in [(false, pending), (true, Failure::option(failure.as_ref()))]
+            {
                 let cell = mutation_cell(self.state.mutation_start, *index, is_failed);
                 self.stage(turn, cell, value)?;
             }
@@ -403,6 +411,8 @@ impl Staging<'_> {
             Question::Sample(v) | Question::Baked { value: v, .. } | Question::Unmount(v) => {
                 Some(v.clone())
             }
+            #[cfg(exact_shared_answers)]
+            Question::Ask { taken: Some(t), .. } => Some(t.value.clone()),
             Question::Ask { args, .. } if !data.is_current(resource) => self
                 .state
                 .kept_seed
@@ -497,6 +507,9 @@ impl Staging<'_> {
 #[derive(Clone)]
 pub(super) enum Sample {
     Value(Value),
+    /// Show the placeholder. The request stays pending.
+    #[cfg(not(exact_core_product))]
+    Clear,
     #[cfg(not(exact_core_product))]
     End {
         failure: Option<Failure>,

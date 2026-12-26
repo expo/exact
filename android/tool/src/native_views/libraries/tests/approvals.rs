@@ -1,6 +1,6 @@
 //! Services, the app's own permission and AIDL files, which published libraries declare in parts.
 
-use super::{approved, class_file, resource_app};
+use super::{approved, class_file, resource_app, stage_android_native_views};
 
 /// The element that a refusal prints for the app's manifest.
 fn printed(error: &str) -> String {
@@ -149,6 +149,60 @@ fn seeded_a_component_keeps_what_published_libraries_write() {
 }
 
 #[test]
+fn seeded_an_attribute_without_effect_needs_no_approval_and_the_others_do() {
+    // As in the manifests of Credential Manager, Google sign-in, Play Core and AndroidX Lifecycle.
+    let library = r#"<activity android:name="sdk.Hidden" android:enabled="true" android:exported="false"
+            android:configChanges="orientation|screenSize" android:fitsSystemWindows="true" android:theme="@style/Theme.Hidden"/>
+        <activity android:name="sdk.SignIn" android:excludeFromRecents="true" android:exported="false"/>
+        <activity android:name="sdk.Dialog" android:exported="false" android:stateNotNeeded="true"/>
+        <provider android:name="sdk.Lifecycle" android:authorities="${applicationId}.lifecycle"
+            android:exported="false" android:multiprocess="true"/>
+        <service android:name="sdk.Revocation" android:enabled="true" android:exported="true"
+            android:permission="sdk.REVOKE" android:visibleToInstantApps="true"/>"#;
+    let error = approved("", &[("sdk", library)]).unwrap_err();
+    assert_eq!(error.matches("Approve application/").count(), 5, "{error}");
+    let approval = printed(&error);
+    let merged = approved(&approval, &[("sdk", library)]).unwrap();
+    assert_eq!(merged, approved(library, &[("sdk", library)]).unwrap());
+    let hidden = r#"<activity android:name="sdk.Hidden" android:configChanges="orientation|screenSize" android:exported="false" android:theme="@style/Theme.Hidden">"#;
+    assert!(merged.contains(hidden), "{merged}");
+    for attribute in [
+        r#" android:excludeFromRecents="true""#,
+        r#" android:stateNotNeeded="true""#,
+        r#" android:multiprocess="true""#,
+        r#" android:visibleToInstantApps="true""#,
+    ] {
+        assert_eq!(merged.matches(attribute).count(), 1, "{merged}");
+        let without = approval.replace(attribute, "");
+        let error = approved(&without, &[("sdk", library)]).unwrap_err();
+        assert!(error.contains(attribute), "{error}");
+        let invalid = library.replace(attribute, &attribute.replace("true", "@bool/sdk"));
+        let error = approved(&invalid, &[("sdk", &invalid)]).unwrap_err();
+        assert!(error.contains("unsupported"), "{error}");
+    }
+    for (valid, invalid) in [
+        (
+            r#"fitsSystemWindows="true""#,
+            r#"fitsSystemWindows="maybe""#,
+        ),
+        (r#"configChanges="orientation"#, r#"launchMode="singleTop"#),
+    ] {
+        let invalid = library.replace(valid, invalid);
+        let error = approved(&invalid, &[("sdk", &invalid)]).unwrap_err();
+        assert!(error.contains("unsupported"), "{error}");
+    }
+    let mode = library.replace(
+        "configChanges=\"orientation|screenSize",
+        "launchMode=\"singleTop",
+    );
+    let merged = approved(&mode, &[("sdk", &mode)]).unwrap();
+    assert!(merged.contains(r#"launchMode="singleTop""#), "{merged}");
+    // A component that the library turns off stays off.
+    let off = library.replace(r#"enabled="true""#, r#"enabled="false""#);
+    assert!(approved(&approval, &[("sdk", &off)]).is_err());
+}
+
+#[test]
 fn seeded_only_a_service_of_a_module_changes_the_release_class() {
     use crate::native_views::libraries::release_source;
     use exact_module_schema::BundleContribution::AndroidComponent;
@@ -216,6 +270,66 @@ fn seeded_the_app_approves_the_class_that_makes_its_components() {
         let other = open(other);
         assert!(approved(&other, &[("sdk", &library)]).is_err());
     }
+}
+
+#[test]
+fn seeded_the_app_approves_a_shared_library_of_the_device() {
+    let optional =
+        r#"<uses-library android:name="androidx.window.extensions" android:required="false"/>"#;
+    let required = r#"<uses-library android:name="sdk.scanner"/>"#;
+    let inputs = [
+        ("window", optional),
+        ("panes", optional),
+        ("scan", required),
+    ];
+    let error = approved("", &inputs).unwrap_err();
+    let heading = "Approve application/uses-library androidx.window.extensions from panes, window with this element";
+    assert!(error.contains(heading), "{error}");
+    let approval = printed(&error);
+    let merged = approved(&approval, &inputs).unwrap();
+    for text in [
+        r#"<uses-library android:name="androidx.window.extensions" android:required="false">"#,
+        r#"<uses-library android:name="sdk.scanner" android:required="true">"#,
+    ] {
+        assert_eq!(merged.matches(text).count(), 1, "{merged}");
+    }
+    // A required library limits the devices that can install the app.
+    let changed = approval.replace(r#"required="true""#, r#"required="false""#);
+    let error = approved(&changed, &inputs).unwrap_err();
+    assert!(
+        error.contains("Approve application/uses-library sdk.scanner"),
+        "{error}"
+    );
+    let remove = r#"<uses-library android:name="sdk.scanner" tools:node="remove"/>"#;
+    let removed = approved(remove, &inputs[2..]).unwrap();
+    assert!(!removed.contains("sdk.scanner"), "{removed}");
+}
+
+#[test]
+fn seeded_window_extensions_are_declared_once_with_a_library_that_declares_them() {
+    let (tmp, _) = resource_app();
+    let app = tmp.path().join("app");
+    let source = "type V = { devicePosture: string }\nroutes nav:\n  home \"/\"\n  open \"/open\" ?url: string = \"\"\ncomponent App:\n  resource v = exactViewport() as shape V\n  view:\n    text \"SDK\"\n";
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    let manifest = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application>
+        <uses-library android:name="androidx.window.extensions" android:required="false"/></application></manifest>"#;
+    let aar = crate::hybrid_fixture::zip(
+        &[("AndroidManifest.xml", manifest.as_bytes(), 0)],
+        false,
+        None,
+    );
+    std::fs::write(app.join("modules/one/android/window.aar"), aar).unwrap();
+    std::fs::create_dir(app.join("android")).unwrap();
+    std::fs::write(app.join("android/AndroidManifest.xml"), manifest).unwrap();
+    let out = tmp.path().join("stage");
+    stage_android_native_views(&plan, &app, &out).unwrap();
+    let merged = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert_eq!(
+        merged.matches("androidx.window.extensions").count(),
+        1,
+        "{merged}"
+    );
 }
 
 #[test]
