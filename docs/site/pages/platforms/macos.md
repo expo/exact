@@ -42,6 +42,8 @@ Buttons in a page's `header` go in the window's toolbar. If the first of them ap
 
 Set the oldest macOS the app supports in `host.macos.minimumOS`. The default is macOS 14.0.
 
+Put an `Info.plist` key that a native SDK asks for in `host.macos.infoPlist`, as [on iOS](ios.md#set-a-key-that-an-sdk-asks-for). To load plain HTTP from local hosts, set `host.macos.appTransportSecurity.allowsLocalNetworking` to `true`, or `allowsArbitraryLoads` for any host.
+
 ```json
 {
   "host": {
@@ -850,7 +852,7 @@ public func setArchived(_ archived: Bool, ids: [Int]) async throws {
 
 If a row is missing or already has the requested state, throwing rolls back the whole batch. Add `async archive() -> bool` to `module.contract` and import `archive` with the other operations in `app.contract`. Add a mutation and an action to `App`.
 
-```contract
+```text
   mutation archived as shape bool
   action archiveWords:
     send archived = archive()
@@ -858,7 +860,7 @@ If a row is missing or already has the requested state, throwing rolls back the 
 
 Under `main`, add the button and a place to try text undo.
 
-```contract
+```text
       button "Archive" press=archiveWords disabled=pending(archived) testId="archive"
       if failed(archived):
         text "Archive failed" testId="archive-error"
