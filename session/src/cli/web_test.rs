@@ -830,8 +830,12 @@ fn standalone(entry: &Path, source: &str, dir: &Path) -> Result<(), String> {
         }
     }
     let overlay = [(root.join("app.contract"), text)];
-    let files = crate::authored::Sources::read_contracts(root, &overlay, |e| e.to_string())?;
-    for (_, path, text) in files.contracts() {
+    // The web's own files, and the files they replace: a build checks one against the other.
+    let read = |target| {
+        crate::authored::Sources::read_contracts(root, &overlay, target, |e| e.to_string())
+    };
+    let (web, named) = (read(Some("web"))?, read(None)?);
+    for (_, path, text) in named.contracts().chain(web.contracts()) {
         if let Ok(relative) = path.strip_prefix(root) {
             let to = dir.join(relative);
             fs::create_dir_all(to.parent().unwrap()).map_err(io)?;

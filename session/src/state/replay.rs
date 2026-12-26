@@ -121,7 +121,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             self.between.push((n, Between::ResetPresentation));
         }
         self.source_shifts.retain(|(at, _)| *at <= cursor);
-        self.authored = self.app.as_deref().map(crate::authored::Sources::read);
+        self.authored = crate::authored::Sources::preview(self.app.as_deref());
         self.digests.truncate(n + 1);
         self.revisions.truncate(n);
         shrink!(self.journal, self.between, self.source_shifts);

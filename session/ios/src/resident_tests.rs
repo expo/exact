@@ -598,13 +598,13 @@ fn style_preparation_accepts_held_design_and_the_import_spelling_it_reads() {
             "the launch census included {missing:?}"
         );
         let edit =
-            edit::prepare_style(&source, &record, None, Some((&design, held)), None).unwrap();
+            edit::prepare_style(&source, &record, &vec![], Some((&design, held)), None).unwrap();
         exact_session::edit::mapped_with_design(&edit, Some((&design, held))).unwrap();
         assert!(edit.after.contains("row-gap=16"));
         fs::write(missing, before).unwrap();
     }
     fs::remove_file(&alias).unwrap();
-    let error = edit::prepare_style(&source, &record, None, None, None).unwrap_err();
+    let error = edit::prepare_style(&source, &record, &vec![], None, None).unwrap_err();
     assert!(
         error
             .message
@@ -615,8 +615,55 @@ fn style_preparation_accepts_held_design_and_the_import_spelling_it_reads() {
     fs::copy(&original, &alias).unwrap();
     fs::remove_file(app.join("app.json")).unwrap();
     let beside = source.with_extension("forma");
-    let edit = edit::prepare_style(&source, &record, None, Some((&beside, &held)), None).unwrap();
+    let edit =
+        edit::prepare_style(&source, &record, &vec![], Some((&beside, &held)), None).unwrap();
     exact_session::edit::mapped_with_design(&edit, Some((&beside, &held))).unwrap();
+}
+
+#[test]
+fn style_edits_keep_the_text_of_every_file_they_change() {
+    let scratch = caltrain::Scratch::at(
+        std::env::temp_dir().join(format!("ex-ios-held-files-{}", std::process::id())),
+    );
+    let app = &scratch.0;
+    fs::create_dir_all(app).unwrap();
+    let row = |gap| format!("    column testId=\"sample\" row-gap={gap}\n      text \"Row\"\n");
+    let source = app.join("app.contract");
+    fs::write(&source, "use Row from \"./row.contract\" by platform\ncomponent App\n  view\n    column testId=\"root\" row-gap=1\n      Row()\n").unwrap();
+    for (file, gap) in [("row.contract", 2), ("row.ios.contract", 3)] {
+        fs::write(
+            app.join(file),
+            format!("component Row\n  view\n{}", row(gap)),
+        )
+        .unwrap();
+    }
+    let style = |id: &str, value: &str| Record::SetStyle {
+        test_id: id.into(),
+        property: "row-gap".into(),
+        value: value.into(),
+    };
+    let prepare = |record, held: &edit::Texts, built: &str| {
+        let digest = exact_session_host::revision_of(&[], built.as_bytes());
+        edit::prepare_style(&source, &record, held, None, Some(&digest))
+    };
+    let ios = fs::read_to_string(app.join("row.ios.contract")).unwrap();
+    let first = prepare(style("sample", "16"), &vec![], &ios).unwrap();
+    assert_eq!(first.place().file, "row.ios.contract");
+    assert!(first.after.contains(&row(16)));
+
+    // The next edit reads the held text, and an edit of another file leaves it alone.
+    let held = vec![(first.path.clone(), first.after.clone())];
+    let next = prepare(style("sample", "20"), &held, &first.after).unwrap();
+    assert!(next.before == first.after && next.after.contains(&row(20)));
+    let entry = fs::read_to_string(&source).unwrap();
+    let root = prepare(style("root", "5"), &held, &entry).unwrap();
+    assert_eq!(root.place().file, "app.contract");
+
+    // The edit names text, or an element, that the captured app never had.
+    for (id, built) in [("sample", ios.as_str()), ("added-later", entry.as_str())] {
+        let stale = prepare(style(id, "8"), &held, built).unwrap_err();
+        assert!(stale.message.contains("stale source preimage"), "{stale:?}");
+    }
 }
 
 #[test]
@@ -656,7 +703,7 @@ fn replacement_compile_refusal_leaves_no_output() {
             property: "opacity".into(),
             value: "0.5".into(),
         },
-        None,
+        &vec![],
         None,
         None,
     )
@@ -667,7 +714,7 @@ fn replacement_compile_refusal_leaves_no_output() {
             "edit-a",
             &replacement,
             &source,
-            Some(text),
+            &vec![(source.clone(), text.into())],
             None,
             None,
         )

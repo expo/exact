@@ -325,7 +325,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             app: app.map(Path::to_path_buf),
             source: None,
             selection: Default::default(),
-            authored: app.map(crate::authored::Sources::read),
+            authored: crate::authored::Sources::preview(app),
             source_shifts: vec![],
             edit_serial: 0,
             #[cfg(test)]
@@ -646,7 +646,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 self.kept.take().map_or(file, |k| k.0),
                 std::fs::read(path).unwrap_or_default(),
             ));
-            self.authored = self.app.as_deref().map(crate::authored::Sources::read);
+            self.authored = crate::authored::Sources::preview(self.app.as_deref());
         }
         // The replay maps accepted presentation records to the candidate's stamps.
         let retain = |op: &Op| match op {
