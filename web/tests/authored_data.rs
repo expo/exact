@@ -1007,6 +1007,14 @@ fn inert_hatches_leave_routed_startup_selection_unchanged() {
                 .map(|part| part.split_once("</script>").unwrap().0)
                 .collect::<Vec<_>>()
                 .join("</script>")
+                // The hatches change the plan, whose digest the reader of answers holds.
+                .split("exactPlan")
+                .map(|part| {
+                    part.strip_prefix("!==\"")
+                        .or(part.strip_prefix("===\""))
+                        .map_or(part, |digest| &digest[12..])
+                })
+                .collect::<String>()
         })
     };
     for development in [false, true] {

@@ -355,6 +355,9 @@ struct Entry {
     class_name: Option<String>,
 }
 
+/// The name and the declarations of a shared class.
+pub(crate) type Class = (String, Arc<str>);
+
 /// Publication-wide static CSS class table.
 #[derive(Default)]
 pub(crate) struct Sheet {
@@ -422,6 +425,30 @@ impl Sheet {
         if self.enabled {
             layout_css.push_str(&self.slot);
         }
+    }
+
+    /// The classes that a published document declares.
+    pub(crate) fn classes_in(&self, head: &str) -> Vec<Class> {
+        let class = |e: &Entry| Some((e.class_name.clone()?, e.css.clone()));
+        let classes = self.entries.iter().filter_map(class);
+        classes
+            .filter(|(name, _)| head.contains(&format!(".{name}{{")))
+            .collect()
+    }
+
+    /// A finished table, for markup that joins a published document.
+    pub(crate) fn of(classes: &[Class]) -> Self {
+        let mut sheet = Self {
+            enabled: !classes.is_empty(),
+            finalized: true,
+            named: true,
+            ..Self::default()
+        };
+        for (name, css) in classes {
+            let id = sheet.record(css, 0, []);
+            sheet.entries[id].class_name = Some(name.clone());
+        }
+        sheet
     }
 
     pub(crate) fn next_doc(&mut self) {

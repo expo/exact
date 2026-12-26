@@ -892,7 +892,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     fn project_session(
         &self,
         index: Rc<PlanIndex>,
-        request: bool,
+        request: Option<&BTreeSet<String>>,
     ) -> Result<DevStyleSnapshot, String> {
         let session = self
             .session
@@ -945,12 +945,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // inside mounted regions/component uses evaluate against real values.
         eval.init_slots(|_, s| s.owner.is_some());
 
-        if request {
+        if let Some(unanswered) = request {
             let sending = eval.pending_mutations.iter().any(|pending| match pending {
                 Value::List(keys) => !keys.is_empty(),
                 flag => *flag == Value::Bool(true),
             });
-            if sending || eval.pending_resources.contains(&true) {
+            let waits = authored.resources.iter().enumerate().any(|(i, row)| {
+                eval.pending_resources[i] && !unanswered.contains(authored.str(row.name))
+            });
+            if sending || waits {
                 return Err("The request still has pending work".into());
             }
             if eval.failed_resources.iter().any(Option::is_some) {
@@ -978,7 +981,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Build a runner-free [`DevStyleSnapshot`] synced to this engine's committed state.
     pub fn style_snapshot(&self) -> Result<DevStyleSnapshot, String> {
         let index = Rc::new(PlanIndex::new(Arc::clone(&self.plan)));
-        let mut snap = self.project_session(index, false)?;
+        let mut snap = self.project_session(index, None)?;
         let session = self.session.as_ref().unwrap();
 
         let view_count = snap.sites.len();
@@ -1134,13 +1137,18 @@ impl RequestPlan {
         CoreEngine::with_admission(|| Ok(self.graph.clone()), 1, host)
     }
 
-    /// An unhandled upstream failure yields no document.
-    pub fn project(&self, engine: &CoreEngine) -> Result<Option<DevStyleSnapshot>, String> {
+    /// An unhandled upstream failure yields no document. The caller names the resources whose
+    /// replies it did not deliver. Any other pending work is refused.
+    pub fn project(
+        &self,
+        engine: &CoreEngine,
+        unanswered: &BTreeSet<String>,
+    ) -> Result<Option<DevStyleSnapshot>, String> {
         if !std::ptr::eq(self.graph.plan(), engine.plan()) {
             return Err("Project the engine opened for this request plan".into());
         }
         let index = Rc::new(PlanIndex::sharing(self.view.clone()));
-        let mut snapshot = engine.project_session(index, true)?;
+        let mut snapshot = engine.project_session(index, Some(unanswered))?;
         if let Some(reads) = snapshot.eval.failure_reads.take() {
             let mut unhandled: BTreeSet<_> = snapshot
                 .eval

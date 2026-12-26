@@ -15,7 +15,7 @@ export function openingRequests(script, address) {
   const page = {
     globalThis: { origin: address.origin, navigation: { currentEntry: { key: '', getState: ignore } } },
     location: address,
-    document: { currentScript: {}, body: {} },
+    document: { currentScript: {}, body: {}, querySelector: ignore },
     fetch: (url, options = {}) => (requests.push({ url, options }), pending),
     addEventListener: ignore,
     removeEventListener: ignore,

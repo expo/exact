@@ -402,6 +402,10 @@ pub(crate) fn project_plan<'p>(
             None,
         );
     }
+    if context.census.markup_only {
+        context.ids.check(runner, context.census);
+        return Ok(page);
+    }
     page.cold.inert = crate::control::Inert::for_plan(plan);
     if crate::control::admission::outside(plan) {
         page.cold.leave(context.census.large);
@@ -425,8 +429,10 @@ pub(crate) fn project_plan<'p>(
         if context.census.route_launch && !plan.resources.is_empty() {
             let set = exact_plan::launch_set::LaunchSet::derive(plan);
             let keep_headers = !crate::web_keep::eligible_indices(plan, context.census).is_empty();
-            page.request_head = crate::routes::requests::document(plan, runner, &set, keep_headers)
-                .map_err(unsupported)?;
+            let answers = crate::request_answers::enabled(plan, context.census);
+            page.request_head =
+                crate::routes::requests::document(plan, runner, &set, keep_headers, answers)
+                    .map_err(unsupported)?;
             page.initial_read = crate::routes::requests::initial_read(plan, runner, &set);
         }
         if !context.census.emitted_live || context.census.refusals.is_empty() {
