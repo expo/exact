@@ -216,6 +216,53 @@ fn a_target_that_cannot_run_is_refused() {
 }
 
 #[test]
+fn the_web_takes_the_options_that_only_its_publisher_takes() {
+    let json = r#"{"app":{"id":"example.testplat","name":"TestPlat"},"packages":["{scope}/in-app-browser"],
+        "web_routes":{"transition":"slide"},"event_streams":{"message":{"on_event":"received"}}}"#;
+    let source = r#"type Message = { text: string }
+source chat() -> Message:
+  url "https://chat.example/messages"
+component App:
+  state history = ""
+  resource message = chat() as shape Message else empty()
+  action received:
+    history = history + message.text
+  view:
+    text history testId="history"
+"#;
+    let tests = r#"answer events "message" with [at 1 {"text":"Hi"}] close at 2
+test "stream":
+  clock +2
+  expect text "history" == "Hi"
+"#;
+    let dir = app(tests, &[("app.json", json), ("app.contract", source)]);
+    for targets in [&["web"][..], &[]] {
+        let out = on(&dir, None, targets);
+        assert!(out.findings.is_empty(), "{:?}", out.findings);
+    }
+    let macos = on(&dir, None, &["macos"]);
+    let why = &macos.findings[0].message;
+    assert!(why.contains("requires the web publisher"), "{why}");
+}
+
+#[test]
+fn a_target_refuses_an_attribute_that_its_host_does_not_support() {
+    let source = r#"component App:
+  view:
+    textarea value="x" aria-label="Note" keyboardDismissMode="on-drag" testId="note"
+"#;
+    let tests = "test \"note\":\n  expect tree has \"note\"\n";
+    let dir = app(tests, &[("app.contract", source)]);
+    let ios = on(&dir, None, &["ios"]);
+    assert!(ios.findings.is_empty(), "{:?}", ios.findings);
+    let macos = on(&dir, None, &["macos"]);
+    let why = &macos.findings[0].message;
+    assert!(why.contains("`macos` cannot dismiss the keyboard"), "{why}");
+    let mut rows = macos.result["tests"].as_array().unwrap().iter();
+    assert!(rows.all(|row| row["passed"] != true), "{}", macos.result);
+}
+
+#[test]
 fn a_target_that_the_app_leaves_out_of_host_is_named() {
     let host = r#"{"app":{"id":"example.testplat","name":"TestPlat"},"packages":["{scope}/in-app-browser"],"host":{"ios":{}}}"#;
     let dir = app(MACOS, &[("app.json", host)]);
@@ -228,6 +275,8 @@ fn a_target_that_the_app_leaves_out_of_host_is_named() {
     assert!(finding
         .message
         .starts_with("macos: `host` in app.json names ios, not macos."));
+    // The tests ran, so nothing is lost.
+    assert_eq!(finding.lost, None);
     // The run without a target tests the shared files of an app for any platform.
     std::fs::write(dir.0.join("app.test.contract"), WEB).unwrap();
     assert!(exact_test(&dir.0, "app.test.contract").findings.is_empty());

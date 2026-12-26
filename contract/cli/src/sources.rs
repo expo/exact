@@ -58,6 +58,8 @@ thread_local! {
 #[derive(Clone)]
 pub(crate) struct Sources {
     pub(crate) allow_web_options: bool,
+    /// Compiled for a session that has neither a host nor a target.
+    pub(crate) hostless: bool,
     /// Watch plans share GUI lowering but have their own root and tools.
     pub(crate) watch_entry: bool,
     paths: Vec<PathBuf>,
@@ -738,6 +740,7 @@ impl<'a, 'b> Loader<'a, 'b> {
             .cache
             .as_deref()
             .map_or_else(Default::default, |cache| cache.file_load());
+        let hostless = cx.hostless && cx.page_target.is_none();
         Loader {
             cx,
             file_load,
@@ -746,6 +749,7 @@ impl<'a, 'b> Loader<'a, 'b> {
             root_given: path.to_path_buf(),
             sources: Sources {
                 allow_web_options: false,
+                hostless,
                 watch_entry: false,
                 paths: vec![first],
                 origins: vec![Origin::App],

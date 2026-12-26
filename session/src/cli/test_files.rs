@@ -159,6 +159,7 @@ impl Builds {
                 let left_out = contract::undeclared_host(root.parent().unwrap_or(&root), platform);
                 findings.extend(left_out.map(|why| Diagnostic {
                     severity: exact_diag::Severity::Warning,
+                    lost: None,
                     ..explained(ids::SESSION_REFUSED, why)
                 }));
             }

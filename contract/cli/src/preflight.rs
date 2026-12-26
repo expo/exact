@@ -427,7 +427,7 @@ pub fn undeclared_host(app: &Path, target: &str) -> Option<String> {
     let named = selected_targets(&manifest.json, None);
     (!named.is_empty() && !named.contains(&target)).then(|| {
         format!(
-            "`host` in app.json names {}, not {target}. The tests ran on the files for {target}; if the app ships there, add \"{target}\": {{}} to `host`",
+            "`host` in app.json names {}, not {target}. If the app ships there, add \"{target}\": {{}} to `host`",
             named.join(", ")
         )
     })

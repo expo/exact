@@ -302,6 +302,12 @@ impl SourceMap {
         &self.graph_base.app_root
     }
 
+    /// Whether this program was compiled for a session that has neither a host nor a target. Its
+    /// `exactPage().platform` is `"web"`, but its `by platform` imports read the shared files.
+    pub fn hostless(&self) -> bool {
+        self.sources.hostless
+    }
+
     /// Look up the declaration by the local name, independent of the import alias.
     pub fn local_view(
         &self,

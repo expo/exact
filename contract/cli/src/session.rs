@@ -270,9 +270,15 @@ impl CompileSession {
         self.with_cx(|cx| crate::compile_path_all_in(cx, path, mapped))
     }
 
-    /// Compile the Contract program at `path` with source provenance inside this session.
+    /// Compile the Contract program at `path` with source provenance inside this session. A test
+    /// session for a target also refuses what the target's host cannot run.
     pub fn compile_path_mapped(&mut self, path: &Path) -> Result<(Plan, SourceMap), CompileError> {
-        self.with_cx(|cx| crate::compile_path_mapped_in(cx, path))
+        let (plan, map) = self.with_cx(|cx| crate::compile_path_mapped_in(cx, path))?;
+        if let Some(target) = self.target.as_deref().filter(|_| self.authored_test) {
+            map.check_host_support(target, &plan)
+                .map_err(crate::first)?;
+        }
+        Ok((plan, map))
     }
 
     /// Compile for web publication inside this session, reusing cached inputs and plans.

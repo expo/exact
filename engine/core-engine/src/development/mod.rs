@@ -1244,8 +1244,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         name: String,
         value: String,
     ) -> Result<Answered, Verdict> {
-        self.replay_design_token(&mut contract::CompileSession::new(), &name, &value)
+        let mut session = match self.hostless() {
+            true => contract::CompileSession::for_target(None),
+            false => contract::CompileSession::new(),
+        };
+        self.replay_design_token(&mut session, &name, &value)
             .map(Answered::Texts)
+    }
+
+    /// Whether the app was compiled for a session that has neither a host nor a target.
+    fn hostless(&self) -> bool {
+        let map = self.inspect.dev.as_ref().and_then(|dev| dev.map.as_ref());
+        map.is_some_and(|map| map.hostless())
     }
 
     /// Replay a design token edit against an explicit [`contract::CompileSession`] (for
@@ -1259,7 +1269,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let dev = self.inspect.dev.as_ref().ok_or(Verdict::AppRefused)?;
         let entry = dev.directory.join("app.contract");
         let verification = dev.locations.uses.is_none();
-        let target = self.plan.page_platform().map(str::to_owned);
+        // A hostless plan names the web, but was not compiled for it.
+        let target = self.plan.page_platform().filter(|_| !self.hostless());
+        let target = target.map(str::to_owned);
         session
             .edit_design_token_for_target(
                 &entry,
