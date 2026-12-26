@@ -3414,6 +3414,8 @@ grow = [
   [7, "The macOS reader resolves both colours of a grouped button whose disabled state is computed, as the iOS reader does."],
   [12, "The failure of a resource that layout refused names the box and the solver's reason."],
   [6, "Give buttons and scrolling in a plan their own files. `engine/core-plan/src/sites.rs` held 1,476 of the 1,500 lines that a file may have."],
+  [3, "Give the Android admission of a plan its own file. `engine/core-link/src/native.rs` held 1,439 of the 1,500 lines that a file may have."],
+  [36, "An Android panel, menu or hint opens beside the box that position-anchor names, follows it and moves to its button when the box is gone."],
 ]
 
 [[piece]]
@@ -4748,6 +4750,7 @@ grow = [
   [5, "An app that sets an Info.plist key without a native module gets a release record, so an update cannot change the key unnoticed"],
   [6, "A Mac app that writes reminders signs the calendars entitlement, which also covers reminders"],
   [1, "Protocol handlers and background audio of an app without a native module enter its release record"],
+  [218, "The installable desktop-window module adds its Swift provider, its declaration and the accessor that gives a provider the window of the calling page."],
 ]
 
 [[piece]]
@@ -4948,6 +4951,7 @@ grow = [
   [421, "An Android app sends requests from app.ts through `exact:http`: a worker thread with its own VM keeps the page answering, and each hop is one connection to the address that the grants allowed. The Android build learns from the app's bytecode whether app.ts sends requests, so that only such an app gets the HTTP client."],
   [2, "The failure of a resource that layout refused names the box and the solver's reason."],
   [1, "When a reply takes a derived value or a list past the step limit, the Android log names it."],
+  [67, "An Android panel, menu or hint opens beside the box that position-anchor names, follows it and moves to its button when the box is gone."],
 ]
 
 [[piece]]
@@ -5349,6 +5353,7 @@ grow = [
   [27, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
   [2, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
   [5, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
+  [2, "An app sends an app file, or a range of it, as a request body on Linux and Windows without holding it in memory: host/linux opens the files that the app can name, those in its folder and those a person picked, and streams them, and host/windows/app names its folder."],
 ]
 
 [[piece]]
@@ -5911,6 +5916,7 @@ grow = [
   [2, "Compile the examples of every guide. The guide test now reads every page under `docs/site/pages`, so an example that stops compiling fails the gate."],
   [187, "Decoding a JPEG in strips at the size of its box, so a 48 megapixel phone photo opens within the memory limit on Windows and Linux; asked for in an issue."],
   [32, "Apply maxlength in the fields of the Linux desktop and the terminal. `exact check linux` refused `maxlength`, and a terminal app ignored it, so an app had to check the length of a field itself on both."],
+  [183, "An app sends an app file, or a range of it, as a request body on Linux and Windows without holding it in memory: host/linux opens the files that the app can name, those in its folder and those a person picked, and streams them, and host/windows/app names its folder."],
 ]
 
 [[piece]]
