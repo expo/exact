@@ -528,6 +528,7 @@ fn with_image_rows(
                     f32::from_bits(row.metrics[0]),
                     f32::from_bits(row.metrics[1]),
                     f32::from_bits(row.metrics[2]),
+                    f32::from_bits(row.metrics[3]),
                 ),
                 path,
             ),

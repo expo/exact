@@ -55,6 +55,12 @@ pub(super) fn svg_part(n: &NodesRow) -> bool {
     NodeType::from_wire(n.node_type).is_some_and(|ty| ty == NodeType::SvgGroup || ty.is_svg_shape())
 }
 
+/// An element inside an `svg`, a definition included.
+#[cfg(not(exact_core_no_std))]
+pub(super) fn in_svg(n: &NodesRow) -> bool {
+    NodeType::from_wire(n.node_type).is_some_and(|ty| ty != NodeType::Svg && ty.svg_tag().is_some())
+}
+
 /// Whole minutes since midnight for a canonical HH:mm control value.
 pub fn clock_minutes(value: &str) -> Option<u16> {
     let [a @ b'0'..=b'2', b @ b'0'..=b'9', b':', c @ b'0'..=b'5', d @ b'0'..=b'9'] =

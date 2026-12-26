@@ -172,6 +172,9 @@ extension SessionView {
       let vector = VectorView(record: record)
       (vector.isUserInteractionEnabled, vector.isAccessibilityElement) = (false, false)
       vector.accessibilityElementsHidden = true
+      #if VECTOR_MOTION
+        vector.animation = ExactSceneTransitionTiming.animation
+      #endif
       view.addSubview(vector)
       (view.vector, view.site, vector.frame) = (vector, row.site, view.bounds)
     }
@@ -209,8 +212,12 @@ extension SessionView {
           vector.setPath(node, wire: wire)
         } else {
           let scalar =
-            binding.what == 4
-            ? value.radius : (binding.what == 5 ? value.stroke_width : value.stroke_opacity)
+            switch binding.what {
+            case 4: value.radius
+            case 5: value.stroke_width
+            case 6: value.stroke_opacity
+            default: value.dash_offset
+            }
           vector.setMetric(index, value: CGFloat(scalar))
         }
         continue

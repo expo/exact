@@ -4520,6 +4520,7 @@ dependencies = [
  "exact-core-engine",
  "exact-engine-api",
  "exact-kernel-style",
+ "exact-motion",
  "exact-plan",
  "exact-svg-parse",
  "serde",

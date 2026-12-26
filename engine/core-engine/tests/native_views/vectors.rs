@@ -24,6 +24,7 @@ fn bound_svg_path_changes_on_a_retained_node_and_clears_bad_data() {
         rect width=9 height=r testId="height"
         rect x=(r - 8) y=3 rx=r width=(r + 4) height=6 fill="red" testId="box"
         circle cx=20 cy=20 r=r stroke="gray" stroke-width=(r + 2) stroke-opacity=(r == 4 ? 0.4 : 1) testId="point"
+        circle r=40 stroke="gray" stroke-dasharray=252 stroke-dashoffset=(r - 9) testId="ring"
       button "Change" press=update testId="bump"
 "#,
     )
@@ -123,6 +124,13 @@ fn bound_svg_path_changes_on_a_retained_node_and_clears_bad_data() {
                 .collect::<Vec<_>>();
             assert_eq!(coordinates, values, "{name} at step {i}");
         }
+        let Ok(Answered::Node(Some(ring))) = engine.sync(Question::Find {
+            test_id: "ring".into(),
+        }) else {
+            panic!("no ring")
+        };
+        let (ring, _) = snapshot.row::<exact_scene::VectorPaint>(ring).unwrap();
+        assert_eq!((ring.dash_offset, circle.dash_offset), (i as f32 - 5., 0.));
         assert_eq!(circle.radius, 4. + i as f32);
         assert_eq!(circle.stroke_width, 6. + i as f32);
         assert_eq!(circle.stroke_opacity, if i == 0 { 0.4 } else { 1. });

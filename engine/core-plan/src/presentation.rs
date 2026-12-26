@@ -278,6 +278,8 @@ pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Decla
             Named(Property::Height) => 8,
             Named(Property::BackgroundColor) => 64,
             Named(Property::Rotate) => 128,
+            // The box of an `svg` leaves these to its drawing. `names_svg` finds them on other boxes.
+            Named(p) if p.is_svg() => continue,
             _ => return None,
         };
         timings.insert(bit, Presentation::timing(&row)?);
@@ -285,6 +287,19 @@ pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Decla
     Some(Declaration::Transition(CssList(Cow::Owned(
         timings.into_iter().collect(),
     ))))
+}
+
+/// Whether a list that the binding can choose names a value of a drawing.
+pub(crate) fn names_svg(plan: &Plan, binding: &BindingsRow) -> bool {
+    let mut named = false;
+    crate::binding_closed_values(plan, binding, |value| {
+        let list = Transitions::parse(transition_text(&value)?).ok()?;
+        let svg =
+            |t: &Transition| matches!(t.property, TransitionProperty::Property(p) if p.is_svg());
+        named |= list.0.iter().any(svg);
+        Some(())
+    });
+    named
 }
 
 impl Presentation {
@@ -735,6 +750,10 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
     let mut rows = BTreeMap::<u32, Presentation>::new();
     let selection = crate::uses_selection_group(plan);
     for (i, node) in plan.nodes.iter().enumerate() {
+        // A part of a drawing has no box to present.
+        if crate::sites::svg_part(&node) {
+            continue;
+        }
         let mut row = Presentation::default();
         if uikit && list_symbol(plan, &node) {
             row.grouped_edges = 8;

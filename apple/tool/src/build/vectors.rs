@@ -7,7 +7,7 @@ pub(super) fn swift(
     sdk: &str,
     triple: &str,
     development: bool,
-    [clips, gradients]: [bool; 2],
+    [clips, gradients, motion]: [bool; 3],
     colours: &BTreeSet<u8>,
     cache: &Path,
     host: Option<&mut Vec<String>>,
@@ -35,6 +35,10 @@ pub(super) fn swift(
         args.extend(strings(&["-D", "VECTOR_GRADIENTS"]));
         args.push(source("VectorGradients"));
     }
+    if motion {
+        args.extend(strings(&["-D", "VECTOR_MOTION"]));
+        args.push(source("VectorMotion"));
+    }
     if !colours.is_empty() {
         let path = out.join("VectorSystemColours.swift");
         fs::write(&path, system_colours::swift(colours))?;
@@ -53,3 +57,7 @@ pub(super) fn swift(
     run_swift(&args, cache)?;
     Ok(archive)
 }
+
+#[cfg(test)]
+#[path = "vectors_tests.rs"]
+mod tests;
