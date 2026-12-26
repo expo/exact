@@ -119,7 +119,7 @@ component Opener(go: action()):
   expect(new URL(page.url()).pathname).toBe('/second');
 });
 
-// An app that keeps no state has a smaller script, and both kinds own their address in the same way.
+// An app without state gets a smaller script than one with state, and both must treat an address alike.
 for (const [kind, name, root, state, button] of [
   ['without state', 'embed-address', 'home', '', ''],
   ['with state', 'embed-address-state', 'tab home', '  state count = 0\n  action add:\n    count = count + 1\n', '      button "Add" press=add\n'],
