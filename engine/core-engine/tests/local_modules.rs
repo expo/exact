@@ -1103,19 +1103,19 @@ component App:
     let positions =
         |session: &exact_core_plan::Session| [0, 1].map(|i| session.next_module_sequence(i));
     assert!(session
-        .publish_module_value(&readers, Value::Bool(false), None)
+        .publish_shared_value(&readers, Value::Bool(false), None)
         .is_err());
     assert!(!session.is_resource_current(0));
     assert_eq!(positions(&session), [Some(1), Some(1)]);
     session
-        .publish_module_value(&readers, sample("finch"), None)
+        .publish_shared_value(&readers, sample("finch"), None)
         .unwrap();
     assert!(session.is_resource_current(0) && session.is_resource_current(1));
     assert_eq!(positions(&session), [Some(2), Some(2)]);
     // The next expected position is state even when the value repeats.
     let first = canonical(&session);
     session
-        .publish_module_value(&[cap], sample("finch"), None)
+        .publish_module_value(cap, sample("finch"), None)
         .unwrap();
     assert_ne!(canonical(&session), first);
     session.settle_answer(cap, None).unwrap();
@@ -1123,7 +1123,7 @@ component App:
     assert_eq!(session.resource_value(0), Some(&sample("finch")));
     // A reader whose request has ended refuses the value for both.
     assert!(session
-        .publish_module_value(&[other, cap], sample("kite"), None)
+        .publish_shared_value(&[other, cap], sample("kite"), None)
         .is_err());
     assert_eq!(session.resource_value(1), Some(&sample("finch")));
     assert_eq!(positions(&session)[1], Some(2));

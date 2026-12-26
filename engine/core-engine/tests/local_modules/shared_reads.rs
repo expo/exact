@@ -324,6 +324,38 @@ fn a_question_that_compares_two_readers_never_sees_one_value_without_the_other()
 }
 
 #[test]
+fn streams_joined_together_land_in_the_order_in_which_their_readers_asked() {
+    let (_, mut engine, _) = boot_with_source(
+        r#"use observeDeck, Sample from "local/meter"
+component App:
+  state listed = false
+  resource red = observeDeck(deckID="birds", search="red") as shape Sample
+  resource blue = observeDeck(deckID="birds", search="blue") as shape Sample
+  resource second = observeDeck(deckID="birds", search="blue") when listed as shape Sample else empty()
+  resource first = observeDeck(deckID="birds", search="red") when listed as shape Sample else empty()
+  resource detail = observeDeck(deckID="birds", search="jay") when !current(first) || current(second) as shape Sample else empty()
+  action open:
+    listed = true
+  view:
+    column:
+      text `${red.code} ${blue.code}`
+      text `${first.code} ${second.code}` testId="opened"
+      text detail.code
+      button "Open" press=open testId="open"
+"#,
+    );
+    let mut provider = Provider::default();
+    provider.pump(&mut engine);
+    publish(&mut engine, provider.call("red"), 1, "robin");
+    publish(&mut engine, provider.call("blue"), 1, "jay");
+    provider.seen();
+    press(&mut engine, "open");
+    provider.pump(&mut engine);
+    expect_text(&mut engine, "opened", "robin jay");
+    assert_eq!(provider.seen(), "");
+}
+
+#[test]
 fn readers_that_join_a_running_call_together_take_its_value_in_one_turn() {
     let source = TWO_READERS.replace(
         "  action search(",

@@ -36,7 +36,7 @@ impl CoreEngine {
                 (Some(*action), turn.map(|changed| (changed, None)))
             }
             TestStream::Sample(value) => {
-                let turn = session.publish_module_value(&[cap.record], value.clone(), None);
+                let turn = session.publish_module_value(cap.record, value.clone(), None);
                 (None, turn.map(|changed| (changed, None)))
             }
             TestStream::Event(json, action) => {

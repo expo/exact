@@ -148,7 +148,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             false,
             [],
             #[cfg(feature = "app-modules")]
-            Vec::new(),
+            &mut core::iter::empty(),
         )
     }
 
@@ -160,7 +160,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
         landed: bool,
         overlays: impl IntoIterator<Item = (usize, Value)>,
-        #[cfg(feature = "app-modules")] samples: Vec<(usize, data::Sample)>,
+        #[cfg(feature = "app-modules")] samples: &mut dyn Iterator<Item = (usize, data::Sample)>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         if SELECT & crate::STATEFUL == 0 {
             return Err(ActionError::MissingRouter);
@@ -194,7 +194,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
         landed: bool,
         overlays: Vec<(usize, Value)>,
-        #[cfg(feature = "app-modules")] samples: Vec<(usize, data::Sample)>,
+        #[cfg(feature = "app-modules")] samples: &mut dyn Iterator<Item = (usize, data::Sample)>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let (state, font) = self.state.parts_mut().ok_or(ActionError::MissingRouter)?;
         #[cfg(exact_locale_choice)]

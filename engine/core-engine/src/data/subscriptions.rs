@@ -78,21 +78,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // The value that a new reader takes can ask for more work. Readers that send each other
         // on without end continue at the next take.
         for round in 0..16 {
-            let mut landing = BTreeMap::<_, (Vec<_>, _)>::new();
+            // One entry for each stream, in the order in which their first readers asked.
+            let mut landing = Vec::<(usize, Vec<_>, Value)>::new();
             for call in self.issued_calls(activated && round == 0) {
                 match self.join_stream(&call.0) {
                     None => out.push(call),
                     Some(None) => {}
                     Some(Some((stream, latest))) => {
-                        let (readers, _) = landing.entry(stream).or_insert((Vec::new(), latest));
-                        readers.push(call.0.capability);
+                        let reader = call.0.capability;
+                        match landing.iter_mut().find(|(at, ..)| *at == stream) {
+                            Some((_, readers, _)) => readers.push(reader),
+                            None => landing.push((stream, vec![reader], latest)),
+                        }
                     }
                 }
             }
             if landing.is_empty() {
                 break;
             }
-            for (readers, value) in landing.into_values() {
+            for (_, readers, value) in landing {
                 let landed = self.land_sample(&readers, &value, None);
                 if landed == Verdict::CommitRefused {
                     for reader in &readers {
@@ -292,7 +296,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let admitted: Vec<_> = admitted.map(|r| r.record).collect();
             !admitted.is_empty()
                 && (self.session.as_mut()).is_some_and(|s| {
-                    s.publish_module_value(&admitted, value.clone(), now)
+                    s.publish_shared_value(&admitted, value.clone(), now)
                         .is_ok()
                 })
         };
@@ -304,7 +308,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let admitted = self.admit(reader, None);
             let landed = admitted.and_then(|()| {
                 let session = self.session.as_mut().expect("admitted session");
-                (session.publish_module_value(&[reader.record], value.clone(), now))
+                (session.publish_module_value(reader.record, value.clone(), now))
                     .map_err(|_| Verdict::CommitRefused)
             });
             match landed {

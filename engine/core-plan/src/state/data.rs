@@ -693,7 +693,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             false,
             values,
             #[cfg(feature = "app-modules")]
-            Vec::new(),
+            &mut core::iter::empty(),
         )
     }
 
@@ -702,29 +702,62 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.data()?.stream_sequence(index)?.checked_add(1)
     }
 
-    /// Commit one subscription value for all its readers in one turn, without spending their
-    /// end tokens. The book still owns cancellation when a gate closes or arguments change.
+    /// Commit one subscription value without spending the resource's end token.
+    /// The book still owns cancellation when its gate closes or arguments change.
     #[cfg(feature = "app-modules")]
     pub fn publish_module_value(
+        &mut self,
+        cap: Capability,
+        value: Value,
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        let reader = self.sample_reader(cap, &value)?;
+        self.commit_sample(&[reader], value, now)
+    }
+
+    /// Commit one value of a shared subscription for all its readers in one turn, or for none.
+    #[cfg(feature = "app-modules")]
+    pub fn publish_shared_value(
         &mut self,
         readers: &[Capability],
         value: Value,
         now: Option<f64>,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        let (mut taken, mut samples) = (Vec::new(), Vec::new());
-        for &cap in readers {
-            let Some(crate::WorkTarget::Resource(index)) = self.work_target(cap) else {
-                return Err(ActionError::MissingRouter);
-            };
-            let sequence = self
-                .next_module_sequence(index)
-                .ok_or(ActionError::MissingRouter)?;
-            if !value.conforms(&self.plan, self.plan.resources[index].ty) {
-                return Err(ActionError::MissingRouter);
-            }
-            taken.push((index, cap, sequence));
-            samples.push((index, Sample::Value(value.clone())));
+        let readers = readers
+            .iter()
+            .map(|&cap| self.sample_reader(cap, &value))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.commit_sample(&readers, value, now)
+    }
+
+    /// The resource that takes `value`, with the position the value gets there.
+    #[cfg(feature = "app-modules")]
+    fn sample_reader(
+        &self,
+        cap: Capability,
+        value: &Value,
+    ) -> Result<(usize, Capability, u64), ActionError> {
+        let Some(crate::WorkTarget::Resource(index)) = self.work_target(cap) else {
+            return Err(ActionError::MissingRouter);
+        };
+        let sequence = self
+            .next_module_sequence(index)
+            .ok_or(ActionError::MissingRouter)?;
+        if !value.conforms(&self.plan, self.plan.resources[index].ty) {
+            return Err(ActionError::MissingRouter);
         }
+        Ok((index, cap, sequence))
+    }
+
+    #[cfg(feature = "app-modules")]
+    fn commit_sample(
+        &mut self,
+        readers: &[(usize, Capability, u64)],
+        value: Value,
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        // The last reader takes the value itself, so a single one costs no copy.
+        let values = core::iter::repeat_n(value, readers.len()).map(Sample::Value);
         let writes = self.sampled(now, ActionError::MissingRouter, |s| {
             s.settle_with_reply(
                 &Context::default(),
@@ -733,11 +766,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 None,
                 false,
                 [],
-                samples,
+                &mut readers.iter().map(|reader| reader.0).zip(values),
             )
         })?;
         if let Some(data) = self.data_mut() {
-            for (index, cap, sequence) in taken {
+            for &(index, cap, sequence) in readers {
                 data.confirm_sample(index, cap, sequence);
             }
         }
@@ -759,7 +792,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             landed,
             [],
             #[cfg(feature = "app-modules")]
-            Vec::new(),
+            &mut core::iter::empty(),
         );
         match result {
             Ok(writes) => Ok(Delivered {
