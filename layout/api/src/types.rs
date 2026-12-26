@@ -482,6 +482,7 @@ pub struct SubtreeDeps {
     pub calc: [u32; 2],
     pub available_block: u32,
     pub viewport: u32,
+    /// Boxes that float or clear floats.
     pub clearance: u32,
     pub nan_lengths: u32,
 }

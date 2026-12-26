@@ -18,7 +18,7 @@ use crate::simple_inline::support::{
 use crate::simple_inline::{MAX_SIMPLE_COLS, MAX_SIMPLE_ITEMS};
 use crate::sizing::finalize_simple_tracks;
 use crate::style::ContentAlign;
-use crate::tracks::{unit, Breadth, SmallBuf, Track, ONE_FR};
+use crate::tracks::{track_reads_basis, unit, Breadth, SmallBuf, Track, ONE_FR};
 use exact_layout::*;
 
 const MAX_DIRTY: usize = 8;
@@ -363,6 +363,25 @@ pub(super) fn try_patch_prev_grid(
     let (any_auto_min_col, any_auto_col) =
         init_simple_cols(columns, Some(basis_x), calc, &mut col_tracks)?;
     if is_dense && any_auto_col {
+        return None;
+    }
+    // A width that follows a height sizes the columns again once the rows are known. The rows then
+    // share what is left of the height that they had before (CSS Grid 2 §12.1), and an edit of one
+    // changes them all.
+    let columns_read_rows =
+        (any_auto_min_col || any_auto_col) && info.hints.intrinsic_depends_on_block != 0;
+    // In an automatic height, a row that is a percentage of it counts as `auto`, and flex factors
+    // that add up to less than 1 take a part (CSS Grid 2 §7.2.1, §12.7.1). The `auto` rows then
+    // stretch into the space that is left, and an edit of one changes them all.
+    let leaves_space = |row: &GridTrackSize| {
+        let largest = match row {
+            GridTrackSize::MinMax(pair) => &pair.1,
+            row => row,
+        };
+        matches!(largest, GridTrackSize::Fr(factor) if *factor < 1.) || track_reads_basis(row, calc)
+    };
+    let mut rows = s.grid.rows.iter().chain(&s.grid_container.auto_tracks[1]);
+    if geom.basis[1].is_none() && (columns_read_rows || rows.any(leaves_space)) {
         return None;
     }
     let [col_gap, row_gap] = geom.simple_gaps(s, calc)?;

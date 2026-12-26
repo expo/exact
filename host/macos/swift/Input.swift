@@ -39,7 +39,9 @@ extension SessionView {
     let id: UInt32
     if let box = selectionTabOrigin(view), let node = views.first(where: { $0.value === box }) {
       id = node.key
-    } else if let node = macNativeTabOrigin(self, snapshot, view, forward: forward) {
+    } else if let node = macNativeTabOrigin(self, snapshot, view, forward: forward)
+      ?? macListTabOrigin(view)
+    {
       id = node
     } else {
       guard macHasTabRanks, let active = activeFocusedMacNodeId(),
@@ -510,7 +512,7 @@ extension NSWindow {
       atRoot || selectionTabOrigin(origin) != nil || (origin as? NSControl)?.isMacTabStop == true
     guard
       offer || origin is SceneControlView || isMacRouteDivider(origin)
-        || macListKeyView(origin) != nil || macTabFocusNode(origin) != nil
+        || macListTabOrigin(origin) != nil || macTabFocusNode(origin) != nil
     else { return false }
     if offer, host.editorData.delivered !== event,
       host.dispatchMacKeyEvent(event, defaultOf: macKeyboardNavigation ? firstResponder : nil)
