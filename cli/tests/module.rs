@@ -963,6 +963,43 @@ export async function countFiles(): Promise<number> {
 }
 
 #[test]
+fn seeded_a_desktop_app_moves_its_window_without_a_press() {
+    use exact_module_schema::{local, Target};
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.reader","name":"Reader"}}"#,
+    )
+    .unwrap();
+    let run = |line: &str| {
+        let arguments: Vec<String> = line.split(' ').map(String::from).collect();
+        let out = exact_cli::run(&arguments, app);
+        (out.verdict == Verdict::Pass, format!("{:?}", out.findings))
+    };
+    let (passed, said) = run("module install desktop-window");
+    assert!(passed, "{said}");
+    let page =
+        include_str!("../../modules/schema/src/local/install/desktop-window/reader.contract");
+    let guide = include_str!("../../modules/AUTHORING.md");
+    assert!(guide.contains(page), "the guide has another page");
+    fs::write(app.join("app.contract"), page).unwrap();
+    let (passed, said) = run("check macos");
+    assert!(passed, "{said}");
+    // The page moves the window when a reply arrives and at launch.
+    let schema = local::load(app, "local/desktop-window", Target::Macos).unwrap();
+    assert!(schema
+        .operations
+        .iter()
+        .all(|op| !op.requires_user_activation));
+    let (passed, said) = run("check windows");
+    assert!(passed, "{said}");
+    let (passed, said) = run("check linux");
+    let reason = "Wayland does not let an app place its window.";
+    assert!(!passed && said.contains(reason), "{said}");
+}
+
+#[test]
 fn scan_labels_from_bytes_without_camera_access() {
     use exact_module_schema::{local, Target};
     let tmp = tempfile::tempdir().unwrap();

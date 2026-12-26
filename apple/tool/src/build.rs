@@ -582,10 +582,16 @@ fn build_at(
         own.config.gestures = hooks.gestures;
         let separator_keys = shared_submit || selection::separator_keys(&plan);
         sources.swift(separator_keys, "swift/Separator");
+        let disclosures = reloadable || selection::disclosures(&plan);
+        sources.swift(disclosures, "swift/Disclosure");
+        sources.swift(disclosures && hooks.field, "swift/HiddenEditor");
         let keys = hooks.field_keys || separator_keys;
         let media = hooks.video || own.config.playback.audio;
-        let input_controls =
-            hooks.slider || hooks.switch_control || hooks.file_picker || hooks.date_picker.any();
+        let input_controls = hooks.slider
+            || hooks.stepper
+            || hooks.switch_control
+            || hooks.file_picker
+            || hooks.date_picker.any();
         hooks.press_detail = reloadable || plan.reads_mouse_record();
         own.config.press_detail = hooks.press_detail;
         let direct_input = hooks.press_detail
@@ -595,18 +601,17 @@ fn build_at(
             || hooks.context_events
             || hooks.refresh
             || own.config.list_selection;
-        let native_interactions = direct_input
-            || keys
-            || hooks.gesture_commits
-            || search
-            || own.config.composition
-            || hooks.paste;
-        captured_inputs::add_event_sources(
+        let native_input = captured_inputs::add_event_sources(
             &mut sources,
             &plan,
             hooks.field && origin.is_none(),
             reloadable || canvas_field_events,
-            native_interactions
+            direct_input
+                || keys
+                || hooks.gesture_commits
+                || search
+                || own.config.composition
+                || hooks.paste
                 || hooks.field_selection
                 || hooks.growing_textarea
                 || canvas_field_events
@@ -922,7 +927,7 @@ fn build_at(
             (false, None, false) => "exact_session_create".to_owned(),
         };
         let origin_prefix = origin.as_ref().map(origin::Origin::view_prefix);
-        if let Some(prefix) = origin_prefix.filter(|_| native_interactions) {
+        if let Some(prefix) = origin_prefix.filter(|_| native_input) {
             origin::native_entries(prefix, &mut header, &mut registry);
         }
         if let Some(mut dialogs) = dialogs {
@@ -1217,11 +1222,6 @@ fn build_at(
         );
         if let Some(target) = app_target {
             share_target::link(&target.json, &identifier, &mut registry, &mut sources);
-            if let Some(entry) = crate::admit::fresh_entry(&plan, &target.json)? {
-                registry += &format!(
-                    "func freshWindowLocation(_: ScreenController) -> String {{ {entry:?} }}\n"
-                );
-            }
         }
         fs::write(out.join("Links.h"), header).map_err(|e| e.to_string())?;
         fs::write(out.join("Links.swift"), registry).map_err(|e| e.to_string())?;

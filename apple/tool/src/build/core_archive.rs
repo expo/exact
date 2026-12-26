@@ -143,6 +143,8 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.page, "exact_page"),
     ]));
     if product {
+        // An update can bring what the app does not have yet.
+        let fixed = !(plan.delivery_check || plan.development || plan.appkit_host);
         flags.extend(["--cfg", SELECTS]);
         flags.extend(cfgs([
             (plan.text_root, "exact_text_root"),
@@ -161,14 +163,8 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
                 "exact_later_rows",
             ),
             (plan.delivery_check, "exact_delivery_check"),
-            // An update can bring Markdown to an app that has none.
-            (
-                !(plan.markdown_runs
-                    || plan.delivery_check
-                    || plan.development
-                    || plan.appkit_host),
-                "exact_no_markdown",
-            ),
+            (fixed && !plan.markdown_runs, "exact_no_markdown"),
+            (fixed && !plan.section_rows, "exact_no_section_rows"),
             (!plan.timer_delays, "exact_literal_timers"),
             (plan.button_metrics, "exact_button_metrics"),
             (plan.sheet_return, "exact_sheet_return"),
@@ -336,6 +332,7 @@ pub struct CoreArchivePlan {
     pub catalogue: String,
     pub piece: String,
     pub images: bool,
+    pub remote_tab_icons: bool,
     pub worlds: bool,
     pub tier2: bool,
     /// Enable the `gestures` Cargo feature alongside `--cfg exact_apple_world` or
@@ -439,6 +436,8 @@ pub struct CoreArchivePlan {
     pub system_spacing: bool,
     pub grouped_rows: bool,
     pub section_reorder: bool,
+    /// Whether a list windows the rows inside its sections.
+    pub section_rows: bool,
     pub localized: bool,
     pub wall_clock: bool,
     /// The plan reads the scene's visibility or focus, or polls while it is visible.
@@ -602,6 +601,7 @@ fn host_cfgs(
     let mac = plan.appkit_host;
     cfgs([
         (!mac && plan.development, IOS_DEVELOPMENT),
+        (plan.remote_tab_icons, "exact_tab_images"),
         (plan.mac_store.is_some(), "exact_mac_store"),
         (plan.mac_dynamic(links_path), DYNAMIC),
         (
