@@ -539,7 +539,10 @@ fn build_at(
         hooks.run_checks = simulator && app == "inline-runs" && enabled(exact_core_plan::pads_runs);
         sources.swift(hooks.run_checks, "tool/tests/fields/RunChecks");
         hooks.selected_run_checks = simulator && app == "selected-runs";
-        sources.swift(hooks.selected_run_checks, "tool/tests/fields/SelectedRunChecks");
+        sources.swift(
+            hooks.selected_run_checks,
+            "tool/tests/fields/SelectedRunChecks",
+        );
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
@@ -1252,7 +1255,8 @@ fn build_at(
                 || own.config.sounds
                 || !hooks.app_fonts.is_empty()
                 || manifest.json.get("assets").is_some()
-                || selection::drag_assets(&plan),
+                || selection::drag_assets(&plan)
+                || exact_module_schema::local::maps::has_layers(&plan),
         )?;
         haptics.stage(&bundle)?;
         publication::stage_font_stacks(&bundle, &plan)?;
