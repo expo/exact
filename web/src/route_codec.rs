@@ -6,6 +6,7 @@ use crate::events::Template;
 use crate::plan::Plan;
 use crate::resource::{comma, quote};
 use serde_json::{json, Value as Json};
+use std::borrow::Cow;
 
 /// One route: the row that the page keeps, and what the rows of other routes read of it.
 #[derive(Clone)]
@@ -63,9 +64,12 @@ pub(crate) fn read_options(plan: &mut Plan, manifest: &Json) -> Result<(), Strin
         return Err("web_routes.client_shell requires a router at /".into());
     }
     plan.facts.route_options.separate = contract::separate_routes(manifest, plan)?;
-    plan.facts.route_options.reserve_literals = opts["reserved_literals"] == true;
-    if plan.facts.route_options.reserve_literals {
-        if let Some(why) = contract::reserved_literals_refusal(plan) {
+    let shared = exact_core_route::check_open_patterns(plan) == Ok(true);
+    let plain = plan.route_params.is_empty() && plan.redirects.is_empty();
+    plan.facts.route_options.reserve_literals =
+        shared || plain && opts["reserved_literals"] == true;
+    if shared {
+        if let Some(why) = contract::shared_urls_refusal(plan) {
             return Err(why.into());
         }
     }
@@ -156,7 +160,21 @@ impl CodecSpec {
         }
         let redirect = |rd: &exact_plan::RedirectsRow| {
             let target = plan.routes.get(rd.to_route.0 as usize)?;
-            let parts = split_parts(plan.str(rd.from_pattern), false);
+            let from = plan.str(rd.from_pattern);
+            let mut parts: Vec<_> = split_parts(from, false)
+                .into_iter()
+                .map(Cow::from)
+                .collect();
+            // The browser compares decoded segments. Text that starts with a colon would read
+            // as a capture, and an invalid source belongs to the host, so both stay as written.
+            if exact_location::url::web_path_key(from, true).is_some() {
+                for part in parts.iter_mut().filter(|p| p.contains('%')) {
+                    let text = exact_location::decode_url(part, false);
+                    if !text.starts_with(':') {
+                        *part = text.into();
+                    }
+                }
+            }
             let pairs = plan.str(rd.param_map).split(',');
             let captures: Vec<_> = pairs.filter_map(|pair| pair.split_once('=')).collect();
             let status = rd.status as u16;

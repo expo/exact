@@ -140,6 +140,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.root_settings, "exact_root_settings"),
         (plan.watch_state, "exact_watch_state"),
         (plan.wall_clock, "exact_wall_clock"),
+        (plan.page, "exact_page"),
     ]));
     if product {
         // An update can bring what the app does not have yet.
@@ -245,6 +246,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_popover_anchor"),
         (true, "exact_background_layers"),
         (true, "exact_wall_clock"),
+        (true, "exact_page"),
         (true, "exact_localized"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
         (catalogue.starts_with("rust-vectors"), "exact_vector_clips"),
@@ -438,6 +440,8 @@ pub struct CoreArchivePlan {
     pub section_rows: bool,
     pub localized: bool,
     pub wall_clock: bool,
+    /// The plan reads the scene's visibility or focus, or polls while it is visible.
+    pub page: bool,
     pub bundle_version: bool,
     pub button_metrics: bool,
     pub sheet_return: bool,
@@ -452,6 +456,8 @@ pub struct CoreArchivePlan {
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
     pub shared_settings: bool,
     pub timer_delays: bool,
+    /// Link the whole evaluator, for expressions that a signed update brings.
+    pub any_expression: bool,
     pub mac_store: Option<PathBuf>,
     pub mac_store_package: Option<mac_store::Package>,
     /// Names of app calls routed to the native store.
@@ -494,14 +500,22 @@ impl CoreArchivePlan {
         scene_admission: Option<bool>,
         gaps: &mut exact_core_link::ProductGaps,
     ) -> std::result::Result<String, String> {
+        use exact_core_link::Reach;
         use exact_core_plan::AdmissionHost::{AppKit, UIKit};
+        let reach = if self.development {
+            Reach::Development
+        } else if self.any_expression {
+            Reach::Expressions
+        } else {
+            Reach::Plan
+        };
         let (links, mask) = exact_core_link::emit_apple_with_sites(
             plan,
             self.images,
             tier2,
             if self.appkit_host { AppKit } else { UIKit },
             scene_admission,
-            self.development,
+            reach,
             gaps,
         )?;
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);

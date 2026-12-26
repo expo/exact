@@ -1,0 +1,219 @@
+use super::super::layers::tests::{in_window, labelled, Hand};
+use super::*;
+use gtk4::{prelude::GtkWindowExt, TextView};
+use std::time::Duration;
+
+const SOURCE: &str = include_str!("../../tests/desktop/disclosure.contract");
+
+fn plan() -> exact_plan::Plan {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("app.contract");
+    std::fs::write(&path, SOURCE).unwrap();
+    match contract::compile_path_ported_for_target(&path, "linux") {
+        Ok(contract::PortCompiled::Ordinary(plan, _)) => plan,
+        Ok(_) => panic!("expected an ordinary plan"),
+        Err(e) => panic!("{} {}", e[0].id, e[0].message),
+    }
+}
+
+/// The first widget of a type in `widget`, in order.
+fn first<W: IsA<Widget>>(widget: &Widget) -> Option<W> {
+    if let Some(found) = widget.downcast_ref::<W>() {
+        return Some(found.clone());
+    }
+    std::iter::successors(widget.first_child(), |w| w.next_sibling()).find_map(|w| first(&w))
+}
+
+/// Whether the arrow of a closed summary points right: its tip, at mid height, is to the right
+/// of its corners.
+fn points_right(hand: &Hand, summary: &Widget) -> bool {
+    let icon = first::<gtk4::Image>(summary).unwrap();
+    assert_eq!((icon.width(), icon.height()), (16, 16));
+    let frame = gtk4::Snapshot::new();
+    gtk4::WidgetPaintable::new(Some(&icon)).snapshot(&frame, 16., 16.);
+    let picture = hand.0.renderer().unwrap().render_texture(
+        frame.to_node().unwrap(),
+        Some(&gtk4::graphene::Rect::new(0., 0., 16., 16.)),
+    );
+    let mut pixels = [0; 16 * 16 * 4];
+    picture.download(&mut pixels, 16 * 4);
+    let middles = pixels.chunks(16 * 4).filter_map(|row| {
+        let ink = (0..16).filter(|x| row[x * 4 + 3] > 127);
+        let (count, sum) = ink.fold((0, 0), |(n, sum), x| (n + 1, sum + x));
+        (count > 0).then(|| sum as f32 / count as f32)
+    });
+    let middles = middles.collect::<Vec<_>>();
+    middles[middles.len() / 2] > middles[0]
+}
+
+async fn use_disclosures() {
+    let hand = Hand::opened("Add note").await;
+    let root = hand.0.clone().upcast::<Widget>();
+    let label = |text: &str| labelled(&root, text).unwrap_or_else(|| panic!("no {text}"));
+    let button = |text: &str| label(text).ancestor(gtk4::Button::static_type()).unwrap();
+    let until = async |what: &str, ready: &dyn Fn() -> bool| {
+        for _ in 0..250 {
+            if ready() {
+                return;
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        panic!("{what}: the focus is on {:?}", GtkWindowExt::focus(&hand.0));
+    };
+    let editor = || first::<TextView>(&root).filter(|v| v.is_mapped());
+    let top = |text: &str| label(text).compute_bounds(&root).unwrap().y();
+    let on = |w: &Widget| GtkWindowExt::focus(&hand.0).as_ref() == Some(w);
+
+    let note = button("Add note");
+    assert!(editor().is_none());
+    assert_eq!(
+        top("Below") - top("Add note"),
+        top("Add note") - top("Above")
+    );
+
+    // The whole summary is one control.
+    let below = top("Below");
+    hand.click_in("1", &note, 0.97).await;
+    until("the first click", &|| editor().is_some()).await;
+    hand.shows("1 turns").await;
+    let arrow = |summary: &Widget| first::<gtk4::Image>(summary).unwrap().icon_name();
+    assert_eq!(arrow(&note).as_deref(), Some("pan-down-symbolic"));
+    until("room for the content", &|| top("Below") - below >= 60.).await;
+
+    // Content that closes while it has the focus gives it to the summary.
+    let field = editor().unwrap();
+    field.grab_focus();
+    hand.run(&["type", "Oat milk"]).await;
+    let text = |field: &TextView| {
+        let (a, z) = field.buffer().bounds();
+        field.buffer().text(&a, &z, true)
+    };
+    until("typing", &|| text(&field) == "Oat milk").await;
+    let buffer = field.buffer();
+    buffer.select_range(&buffer.iter_at_offset(1), &buffer.iter_at_offset(3));
+    let flip = button("Flip").downcast::<gtk4::Button>().unwrap();
+    flip.emit_clicked();
+    until("the focus returns", &|| on(&note)).await;
+    assert!(editor().is_none());
+    assert_eq!(arrow(&note).as_deref(), Some("pan-end-symbolic"));
+
+    // Space and Return each press it once, and a held key presses it once.
+    hand.key("space").await;
+    until("Space", &|| editor().is_some()).await;
+    hand.shows("2 turns").await;
+    let field = editor().unwrap();
+    assert_eq!(text(&field), "Oat milk");
+    let selected = field
+        .buffer()
+        .selection_bounds()
+        .map(|(a, z)| (a.offset(), z.offset()));
+    assert_eq!(selected, Some((1, 3)));
+    assert!(field.buffer().can_undo());
+    assert!(on(&note));
+    glib::timeout_future(Duration::from_millis(400)).await;
+    hand.key("Return").await;
+    until("Return", &|| editor().is_none()).await;
+    hand.shows("3 turns").await;
+    glib::timeout_future(Duration::from_millis(400)).await;
+    hand.run(&["keydown", "space"]).await;
+    glib::timeout_future(Duration::from_millis(1500)).await;
+    hand.run(&["keyup", "space"]).await;
+    hand.shows("4 turns").await;
+    assert!(editor().is_some());
+
+    // The editor still tells the app what a person types, and Undo takes it back.
+    let field = editor().unwrap();
+    field.grab_focus();
+    hand.key("End").await;
+    hand.run(&["type", "!"]).await;
+    until("more typing", &|| text(&field) == "Oat milk!").await;
+    hand.key("ctrl+z").await;
+    until("Undo", &|| text(&field) != "Oat milk!").await;
+
+    // Focus elsewhere stays.
+    hand.click_in("1", &first::<Entry>(&root).unwrap().upcast(), 0.5)
+        .await;
+    let other = GtkWindowExt::focus(&hand.0).unwrap();
+    for shown in [false, true, false] {
+        flip.emit_clicked();
+        until("the state opens and closes it", &|| {
+            editor().is_some() == shown
+        })
+        .await;
+        assert!(on(&other));
+    }
+    hand.shows("4 turns").await;
+    until("the rows move back", &|| top("Below") == below).await;
+
+    // The app can keep it closed.
+    hand.click_in("1", &button("Shut"), 0.5).await;
+    hand.shows("14 turns").await;
+    assert!(labelled(&root, "Never").is_none());
+
+    // A checkbox in the summary keeps its own click, and the arrow mirrors.
+    let terms = button("Terms");
+    let agree = first::<gtk4::CheckButton>(&terms).unwrap();
+    hand.click_in("1", agree.upcast_ref(), 0.5).await;
+    hand.shows("Agreed").await;
+    assert!(
+        labelled(&root, "Content").is_none(),
+        "the checkbox opened the section"
+    );
+    let icon = first::<gtk4::Image>(&terms).unwrap();
+    let at = icon.compute_bounds(&terms).unwrap().x();
+    assert!(at > terms.width() as f32 / 2., "the arrow is at {at}");
+    assert!(points_right(&hand, &button("Shut")));
+    assert!(!points_right(&hand, &terms));
+    hand.click_in("1", &label("Terms"), 0.5).await;
+    hand.shows("Content").await;
+
+    // Two sections close together, and only the outer summary still shows.
+    let content = button("Inner").parent().unwrap();
+    let deep = std::iter::successors(content.last_child(), |w| w.prev_sibling())
+        .find_map(|w| {
+            first::<Entry>(&w).filter(|e| e.placeholder_text().as_deref() == Some("Deep"))
+        })
+        .unwrap();
+    deep.grab_focus();
+    hand.run(&["type", "deep"]).await;
+    until("typing in the inner field", &|| deep.text() == "deep").await;
+    deep.select_region(3, 1);
+    terms.downcast_ref::<gtk4::Button>().unwrap().emit_clicked();
+    until("the focus returns to the outer summary", &|| on(&terms)).await;
+    assert!(labelled(&root, "Content").is_none());
+    hand.click_in("1", &label("Terms"), 0.5).await;
+    hand.shows("Content").await;
+    let line = deep.delegate().and_downcast::<gtk4::Text>().unwrap();
+    assert_eq!(line.selection_bounds(), Some((1, 3)));
+    assert_eq!(line.selection_bound(), 3);
+
+    // A caret comes back too.
+    deep.grab_focus();
+    deep.set_position(2);
+    terms.downcast_ref::<gtk4::Button>().unwrap().emit_clicked();
+    until("the focus returns again", &|| on(&terms)).await;
+    hand.click_in("1", &label("Terms"), 0.5).await;
+    hand.shows("Content").await;
+    assert_eq!((line.selection_bounds(), line.position()), (None, 2));
+
+    // The boxes around a section leave with its content, and its summary still gets the focus.
+    let stow = button("Stow").downcast::<gtk4::Button>().unwrap();
+    stow.emit_clicked();
+    until("the tips", &|| editor().is_some()).await;
+    for turns in [114, 214, 314, 414] {
+        editor().unwrap().grab_focus();
+        stow.emit_clicked();
+        until("the tips close", &|| editor().is_none()).await;
+        hand.key("space").await;
+        hand.shows(&format!("{turns} turns")).await;
+        assert!(editor().is_some());
+    }
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_disclosure_opens_and_returns_the_focus_in_a_real_window() {
+    let name = "disclosure::tests::a_disclosure_opens_and_returns_the_focus_in_a_real_window";
+    in_window(name, plan(), use_disclosures());
+}

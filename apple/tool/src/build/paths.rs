@@ -119,11 +119,18 @@ pub(super) trait SwiftFiles {
     /// answer for an older SDK.
     fn sdk_swift(&mut self, enabled: bool, source: &str, sdk: &str) -> Result<()>;
     fn group(&mut self, directory: &str, files: &[&str]);
+    /// Fields, canvases and boxes share the file that admits a focus command.
+    fn focus(&mut self, enabled: bool);
     /// Add the one writer of an element's actions when a listed file puts actions on one.
     fn element_actions(&mut self);
 }
 
 impl SwiftFiles for Vec<PathBuf> {
+    fn focus(&mut self, enabled: bool) {
+        let linked = self.iter().any(|file| file.ends_with("TakeFocus.swift"));
+        self.swift(enabled && !linked, "swift/TakeFocus");
+    }
+
     fn swift(&mut self, enabled: bool, source: &str) {
         debug_assert!(!SDK_SOURCES.iter().any(|(name, _)| *name == source));
         if enabled {

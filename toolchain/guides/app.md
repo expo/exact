@@ -79,6 +79,60 @@ Omit credentials, query strings and fragments from the URL.
   6 MB (3 MB compressed), because it holds the update library and an
   engine for any plan instead of only its own.
 
+### Let updates use new expressions
+
+An iOS or Mac release contains the expressions of its own screens and actions
+and no others. An update that changes `count == 1` to
+`count > 0 && count < 3`, or adds a line of text, then needs a new binary. To
+let later updates use any expression, add this to `app.json` before the
+release build:
+
+```json
+{
+  "host": {
+    "ios": { "updates": { "expressions": "any" } },
+    "macos": { "updates": { "expressions": "any" } }
+  }
+}
+```
+
+The setting applies when a release build includes `delivery.json`. Other
+builds ignore it. An installed binary keeps what it was built with, so the
+setting helps from the next binary on.
+
+Updates to that binary can use every operator and function that the
+platform supports, new text, and new calculations in `derive`s and
+actions. These changes still need a new binary:
+
+- a kind of style value that the binary does not read, such as the first
+  `padding-top="env(safe-area-inset-top)"`
+- a kind of element, attribute, event, command or declaration that the app
+  uses nowhere yet, such as its first `input`, `if`, `for`, `disabled`,
+  timer or `fetch`
+- native parts, permissions and modules that the binary lacks
+- [values that the build writes into the app](#values-that-an-update-cannot-change)
+- a function that a later version of Exact adds
+- the first `testId`, if UI tests have to find it. The check does not report
+  this one.
+
+Run the [check for each installed build](#check-expressions-and-style-values-for-an-ios-build)
+before you publish an iOS update. It names what the binary lacks. The app
+itself refuses most of these changes and keeps its release, but it can open
+an update whose first `input` it cannot draw.
+
+The binary grows by the part of the evaluator that the app does not use
+itself. Hello grows most, because its own release cannot even change its
+text. For arm64 devices we measured these executables:
+
+| App | Without the setting | With the setting |
+| --- | --- | --- |
+| Hello, one line of text | 1.60 MB | 3.13 MB |
+| One `state` and one condition | 3.06 MB | 3.45 MB |
+| [Shop](../../apps/shop/README.md) | 8.68 MB | 8.71 MB |
+
+Android, Linux and web apps evaluate any expression that an update brings
+and need no setting. The same holds for an iOS app with a `canvas`.
+
 ### Create a trust root
 
 The installed CLI signs updates offline. For a new stream, save the build inputs in
@@ -209,7 +263,10 @@ check does not cover other [values that the build writes into the
 app](#values-that-an-update-cannot-change). A Mac app whose build recorded
 no features refuses every update that lists them, and one that keeps its
 drawings in the app refuses an update with drawings (`capability
-host.macos.v1.vectors-file`). Give both a new executable.
+host.macos.v1.vectors-file`). Give both a new executable. A candidate built
+with [`host.macos.updates`](#let-updates-use-new-expressions) lists
+`host.macos.v1.core.any_expression`, so build it without the setting for an
+installed app that lacks it.
 
 ### Sign an Android update
 
@@ -343,6 +400,11 @@ earlier check.
 Use a version 2 record. A missing, mismatched or expression-only record
 stops the command with `not checked`.
 Dynamic world products and separate Canvas archives have no fixed record.
+A build with [`"expressions": "any"`](#let-updates-use-new-expressions)
+records the instructions and functions of its evaluator and the kinds of
+element, attribute, event, command and declaration that the app uses.
+`result.ios_kinds` reports the kinds. A new expression passes unless a
+later version of Exact added the function.
 Omitting the option skips the check and leaves the receipt unchanged.
 
 The check counts missing expression uses and style bindings that need
@@ -353,7 +415,9 @@ expression for padding can require a computed length reader. The check also
 catches a first `letter-spacing` without typography support, a computed
 border width on an unlinked edge and changes to linked keyframe stops.
 If the check reports `evaluator.body-unlinked` or `style.value-unlinked`,
-ship a new binary or revert the edit.
+ship a new binary or revert the edit. To avoid the first report in later
+updates, [build the new binary for any expression](#let-updates-use-new-expressions).
+Such a build can report `plan.kind-unlinked` for a first `input` or `if`.
 
 Coverage excludes animation playback, runtime results of open style
 expressions, layout admission, native providers, imported modules,

@@ -10,7 +10,7 @@ pub const VIDEO_REFUSAL: &str = "The Linux host has no video player.";
 
 pub const HIDE_REPAIR: &str = "To hide the window, put -exact-menu=\"status\" on a button, so that the person can bring it back.";
 
-pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with a collection, an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
+pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with Rust queries, live activities, build facts, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
 
 /// Ends the protocol of a presenter that links status items.
 pub const TRAY: &str = "+tray";
@@ -89,6 +89,23 @@ pub fn context_menus(plan: &Plan) -> bool {
             b.kind == exact_plan::BindingKind::Prop
                 && b.id == exact_schema::PropId::ContextPopover as u16
         })
+}
+
+/// Whether this build admits menus in a window that shows a collection.
+pub(super) const COLLECTION_MENUS: bool = cfg!(all(
+    feature = "collections",
+    any(feature = "commands", feature = "providers")
+));
+
+/// Whether an app has a menu that no button of the page opens.
+pub(super) fn pointed_menus(plan: &Plan) -> bool {
+    context_menus(plan) || (cfg!(feature = "tray") && super::status_item(plan))
+}
+
+/// Whether a button opens or closes a menu.
+pub fn menus(plan: &Plan) -> bool {
+    let mut bindings = plan.bindings.iter();
+    bindings.any(|b| exact_core_plan::BindingKey::is_prop(&b, exact_schema::PropId::Popovertarget))
 }
 
 /// An older presenter must reject a bundle even when the listener mounts later.
@@ -273,13 +290,14 @@ impl Provider {
         )
     }
 
-    /// Whether this presenter opens context menus.
+    /// Whether this presenter opens context menus, and puts status items in a panel.
     pub(super) fn context_menus(self) -> bool {
         match self {
             #[cfg(feature = "providers")]
             Self::Providers => return true,
             #[cfg(feature = "wall-clock")]
             Self::TimedCommands => return true,
+            _ if self.collection() => return COLLECTION_MENUS,
             _ => {}
         }
         match self.base() {
@@ -287,16 +305,6 @@ impl Provider {
             #[cfg(feature = "script")]
             Self::Script | Self::Documents => true,
             base => base.data_commands(),
-        }
-    }
-
-    /// Whether this presenter puts status items in a panel. Its windows share
-    /// the one main loop that owns them.
-    pub(super) fn status_items(self) -> bool {
-        match self {
-            #[cfg(feature = "providers")]
-            Self::Providers => false,
-            _ => self.context_menus(),
         }
     }
 
@@ -354,14 +362,14 @@ impl Provider {
             Self::World(world) => &world.protocol(),
             Self::Origin => "origin-v1",
             #[cfg(feature = "script")]
-            Self::OriginScript => "origin-script-v1",
-            Self::OriginCommands => "origin-commands-v6",
+            Self::OriginScript => "origin-script-v2",
+            Self::OriginCommands => "origin-commands-v7",
             #[cfg(feature = "account")]
             Self::Account => "account-v1",
             #[cfg(all(feature = "account", feature = "script"))]
-            Self::AccountScript => "account-script-v1",
+            Self::AccountScript => "account-script-v2",
             #[cfg(feature = "account")]
-            Self::AccountCommands => "account-commands-v6",
+            Self::AccountCommands => "account-commands-v7",
             #[cfg(feature = "script")]
             Self::Script => "script-v7",
             #[cfg(feature = "script")]
@@ -468,7 +476,7 @@ impl App {
             Some(Payload::Facts(_)) if services::needs_clock(plan) => {
                 let needs = interactions(plan, false);
                 let window =
-                    needs.collection_commands || needs.other_commands || context_menus(plan);
+                    needs.collection_commands || needs.other_commands || pointed_menus(plan);
                 return if window || self.workspace.is_some() {
                     Provider::TimedCommands
                 } else {
@@ -495,11 +503,11 @@ impl App {
             }
             #[cfg(feature = "script")]
             Some(Payload::DeviceScript(..)) => return Provider::OriginScript,
-            Some(Payload::Device(_)) => return Provider::origin(super::origin::commands(plan)),
+            Some(Payload::Device(_)) => return Provider::origin(super::origin::window(plan)),
             #[cfg(all(feature = "account", feature = "script"))]
             Some(Payload::Account(a)) if a.module.is_some() => return Provider::AccountScript,
             #[cfg(feature = "account")]
-            Some(Payload::Account(_)) => return Provider::account(super::origin::commands(plan)),
+            Some(Payload::Account(_)) => return Provider::account(super::origin::window(plan)),
             None => {}
         }
         let Interactions {
@@ -510,7 +518,7 @@ impl App {
         let window = collection_commands
             || other_commands
             || self.workspace.is_some()
-            || context_menus(plan);
+            || pointed_menus(plan);
         let mut self_contained =
             self.binding.is_none() && !self.images.remote() && plan.fetches.is_empty();
         let mut viewport = false;
