@@ -150,7 +150,66 @@ const early = (field = '') => `component App:
           button "More" press=add(10) testId="more"
 ${field}`;
 const field = '          input value=words input=word aria-label="Words" testId="field"\n';
-const sources = {page, shaped, routed, presses: early(), edits: early(field)};
+// The host element around this page is inert, and the page does not see that.
+const embedded = `component App:
+  state locked = false
+  action aim:
+    scrollIntoView("tail")
+  action open:
+    showModal("panel")
+  view:
+    column:
+      button "Aim" press=aim testId="aim"
+      button "Open" press=open
+      column inert=locked:
+        dialog id="panel" aria-label="Panel":
+          text "Panel"
+      column height=3000:
+        text "Space"
+      text "Tail" id="tail"
+`;
+// Pages whose script comes in files: one with two routes of much text fetches them at the first input,
+// and one whose route reads data fetches them at once.
+const waiting = (head, view, body = '', declared = '') => `${declared}component App:
+${head}  state total = 0
+  action add(n: number):
+    total = total + n
+  action ask:
+    showModal("panel")
+  view:
+    column${view}:
+      button "Open" testId="open" commandfor="panel" command="show-modal"
+      button "Ask" press=ask
+      button "Mark" press=add(100) testId="mark"
+      text total testId="read"
+      column inert=true:
+        dialog id="panel" aria-label="Panel":
+          button "Add" press=add(1) testId="add"
+${body}`;
+const lines = (count, indent, text) => Array.from({length: count}, (_, i) => `${' '.repeat(indent)}text "${text} ${i}"\n`).join('');
+const routes = `routes nav:
+  home "/" render=build
+  about "/about" render=build
+  notfound render=build
+`;
+const follow = `  action follow(url: string):
+    nav = go(nav, url)
+`;
+const branches = body => ['home', 'about'].map(name => `      if top(nav).name == "${name}":\n${body(name)}`).join('');
+const sites = {
+  split: waiting(follow, ' navigationKey=`${top(nav).id}` navigate=follow',
+    branches(name => lines(45, 8, `A paragraph of ${name}, long enough for a route to get a file of its own,`)), routes),
+  // The field changes what a person types, so no part of the page records a press before its boot.
+  data: waiting(`  resource item = read(top(nav).name) when top(nav).name == "about" as shape Item else empty()
+  state words = ""
+  action word(value: string):
+    words = value.trim()
+`, '', '      input value=words input=word aria-label="Words"\n' + branches(name => `        text ${name === 'about' ? 'item.title' : '"Home"'}\n`),
+    `${routes}type Item = {\n  title: string,\n}\nsource read(id: string) -> Item:\n  url "https://routes.example/items/{id}"\n`),
+};
+// A part of the script that waits, in each of these pages.
+const doors = {split: 'async function verifiedRegion(', data: 'd.held=[]'};
+const sources = {page, shaped, routed, embedded, presses: early(), edits: early(field)};
 
 const app = mkdtempSync(resolve(tmpdir(), 'exact-inert-dialog-'));
 const modes = ['release', 'development'];
@@ -159,9 +218,9 @@ const html = {};
 beforeAll(() => {
   writeFileSync(resolve(app, 'app.json'), '{"app":{"id":"dev.exact.test.inert-dialog","name":"InertDialog"},"web_shortcuts":{},"host":{"web":{}}}');
   const cli = webPublisher(process.env.EXACT_BIN);
-  for (const [name, source] of Object.entries(sources)) {
+  for (const [name, source] of Object.entries({...sources, ...sites})) {
     writeFileSync(resolve(app, 'app.contract'), source);
-    for (const mode of modes) {
+    for (const mode of name in sites ? ['release'] : modes) {
       const out = resolve(app, name, mode);
       const result = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, ...(mode === 'release' ? [] : ['--dev'])], {cwd: root});
       expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
@@ -171,29 +230,39 @@ beforeAll(() => {
 }, 60000);
 afterAll(() => rmSync(app, {recursive: true, force: true}));
 
-// Opens `text` and runs `check`. With `stall`, the bytes from that text on wait for `arrive`.
-async function visit(engine, text, check, stall) {
-  const rest = Promise.withResolvers(), at = stall ? text.indexOf(stall) : text.length;
+// Opens `text` and runs `check`. With `stall`, the bytes from that text on wait for `arrive`. The
+// scripts of `site` wait for `load`.
+async function visit(engine, text, check, stall, site) {
+  const rest = Promise.withResolvers(), scripts = Promise.withResolvers();
+  const at = stall ? text.lastIndexOf(stall) : text.length;
   expect(at).toBeGreaterThan(0);
   if (!stall) rest.resolve();
-  const server = Bun.serve({hostname: '127.0.0.1', port: 0, idleTimeout: 60, fetch: request =>
-    new Response(new URL(request.url).pathname === '/favicon.ico' ? null : new ReadableStream({async start(body) {
+  const server = Bun.serve({hostname: '127.0.0.1', port: 0, idleTimeout: 60, async fetch(request) {
+    const {pathname} = new URL(request.url);
+    if (site && pathname.endsWith('.js')) {
+      await scripts.promise;
+      return new Response(Bun.file(resolve(site, pathname.slice(1))));
+    }
+    return new Response(pathname === '/favicon.ico' ? null : new ReadableStream({async start(body) {
       body.enqueue(new TextEncoder().encode(text.slice(0, at)));
       await rest.promise;
       body.enqueue(new TextEncoder().encode(text.slice(at)));
       body.close();
-    }}), {headers: {'content-type': 'text/html; charset=utf-8'}})});
+    }}), {headers: {'content-type': 'text/html; charset=utf-8'}});
+  }});
   const browser = await suiteBrowser(engine), page = await browser.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));
   try {
     await page.goto(server.url.href, {waitUntil: stall ? 'commit' : 'load'});
     const node = id => page.getByTestId(id);
-    const arrive = async () => { rest.resolve(); await page.waitForLoadState('load'); };
-    const result = await check(page, node, () => node('read').textContent(), arrive);
+    // Firefox holds the load event for the scripts of a site.
+    const arrive = async () => { rest.resolve(); await page.waitForLoadState(site ? 'domcontentloaded' : 'load'); };
+    const result = await check(page, node, () => node('read').textContent(), arrive, scripts.resolve);
     expect(errors).toEqual([]);
     return result;
   } finally {
     rest.resolve();
+    scripts.resolve();
     await page.close();
     server.stop(true);
   }
@@ -310,6 +379,39 @@ for (const engine of engines) for (const mode of modes) {
     expect(await visit(engine, text, check)).toEqual(['ax', 'ax']);
     const uncovered = seeded(text, `||n.closest('[data-route-pane=""][inert]')`, '');
     expect(await visit(engine, uncovered, check)).toEqual(['ax', 'late']);
+  }, 60000);
+}
+
+for (const engine of engines) for (const mode of modes) {
+  test(`${engine} ${mode}: a command does not ask whether the element around the page is inert`, async () => {
+    const check = async page => {
+      await page.evaluate(() => {
+        document.documentElement.inert = true;
+        document.querySelector('[data-testid=aim]').click();
+      });
+      return page.evaluate(() => scrollY > 0);
+    };
+    const text = html[`embedded ${mode}`];
+    expect(await visit(engine, text, check)).toBe(true);
+  }, 60000);
+}
+
+for (const engine of engines) for (const [name, door] of Object.entries(doors)) {
+  test(`${engine}: a press in the dialog of a ${name} page whose script waits acts once`, async () => {
+    const check = async (page, node, read, arrive, load) => {
+      await node('open').click();
+      await arrive();
+      await press(page, node('add'));
+      // This press comes from a script, so nothing refuses it. It runs last.
+      await node('mark').evaluate(n => n.click());
+      load();
+      await page.waitForFunction(() => +document.querySelector('[data-testid=read]').textContent >= 100);
+      return read();
+    };
+    const text = html[`${name} release`], site = resolve(app, name, 'release');
+    expect(text).toContain(door);
+    expect(await visit(engine, text, check, '<script>', site)).toBe('101');
+    expect(await visit(engine, ancestors(text), check, '<script>', site)).toBe('100');
   }, 60000);
 }
 

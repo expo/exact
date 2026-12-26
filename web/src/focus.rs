@@ -217,9 +217,11 @@ pub(crate) fn runtime(
             .replace("UNDER", pages.under)
             .replace("PAGE", pages.page);
     }
-    if inert != Inert::Ancestors {
-        let blocked = format!("parent===node&&{}", inert.blocks("node"));
-        target = target.replace("parent.hasAttribute('inert')", &blocked);
+    if let Inert::Modal(covered) = inert {
+        const INERT: &str = "parent.hasAttribute('inert')";
+        let covers = covered.map_or_else(String::new, |c| format!("||parent.matches('{c}')"));
+        let blocks = format!("{INERT}&&(parent===node.closest('[inert],dialog:modal'){covers})");
+        target = target.replace(INERT, &blocks);
     }
     let mut script = crate::control_emission::parts(
         target,

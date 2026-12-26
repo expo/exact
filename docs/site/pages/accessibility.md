@@ -196,7 +196,7 @@ The hosts move the screen reader themselves when a screen changes:
 - On the web, iOS, macOS and Android, it hides that part from input and from the screen reader.
 - On Linux and Windows, it blocks input and reports the controls in that part as disabled. They stay in the accessibility tree.
 
-A modal `dialog` without a `popover` attribute still works inside an inert part, so an action in the dialog can lock the page behind it. An `inert` on the dialog itself, or on a part of it, still applies, and a popover is inert with the page around it. On the web, drags and swipes in such a dialog do nothing. If it needs them, place it beside the inert part.
+A modal `dialog` without a `popover` attribute still works inside an inert part, so an action in the dialog can lock the page behind it. An `inert` on the dialog itself, or on a part of it, still applies, and a popover is inert with the page around it. On the web, controls, focus and keys work in such a dialog, but drags, swipes, video and audio that your app plays, views from native modules, block handles and Tab inside a popover do not. If the dialog needs one of those, place it beside the inert part.
 
 On macOS, buttons, links and form controls without text, such as a checkbox or a select, follow the system Keyboard Navigation setting. Set `host.macos.keyboardNavigation` to `true` in `app.json` to include them even when that setting is off. Tab and Shift-Tab then leave a text area. Set `tabindex=0` on one button or link to make it a stop without either setting. An explicit `tabindex=-1` still skips a control.
 

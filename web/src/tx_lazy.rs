@@ -224,14 +224,8 @@ pub(crate) fn maybe_wrap_documents(
                     .boot
                     .nav_span()
                     .map(|span| cand.boot.initializer(&raw_body[span]));
-                let wrapped = apply_external_wrap(
-                    html,
-                    &cand,
-                    boot_path,
-                    sri,
-                    init.as_deref(),
-                    plan.uses_mouse_offsets(),
-                );
+                let wrapped =
+                    apply_external_wrap(html, &cand, boot_path, sri, init.as_deref(), plan);
                 pending.insert(cand.file, wrapped.into_bytes());
                 pending
                     .entry(boot_path.clone())
@@ -520,15 +514,16 @@ fn apply_external_wrap(
     boot_path: &str,
     sri: &str,
     nav_init: Option<&str>,
-    offsets: bool,
+    plan: &Plan,
 ) -> String {
     let capture_door = "const s=document.currentScript,r=s.parentElement;s.remove();\
 const q=r._eq=[],dirty=r._ed=new Map(),ac=r._eac=new AbortController(),sig={capture:1,signal:ac.signal};\
 r.addEventListener('click',e=>{const t=e.target?.closest?.('/*buttons*/');\
-if(!t||t.closest('a,[inert],:disabled:not(fieldset)'))return;e.preventDefault();e.stopPropagation();/*point*/q.push([0,t,e]);},sig);\
+if(!t||/*closed*/)return;e.preventDefault();e.stopPropagation();/*point*/q.push([0,t,e]);},sig);\
 r.addEventListener('submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);},sig);\
 const mk=e=>{const t=e.target;if(t?.matches?.('input,textarea,select')){/*note*/}};\
 r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
+    let closed = crate::control::Inert::for_plan(plan).closest("t", crate::tx_wake::CLOSED_OR_LINK);
     use std::fmt::Write;
     let removed = cand.script_end - cand.script_start;
     let mut out = String::with_capacity(html.len() - removed + 920 + nav_init.map_or(0, str::len));
@@ -544,7 +539,11 @@ r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
         &capture_door
             .replace("/*buttons*/", &buttons(cand.boot))
             .replace("/*note*/", crate::tx_wake::NOTE_EDIT)
-            .replace("/*point*/", &crate::active::events::hold_point(offsets)),
+            .replace(
+                "/*point*/",
+                &crate::active::events::hold_point(plan.uses_mouse_offsets()),
+            )
+            .replace("/*closed*/", &closed),
     );
     if let Some(init) = nav_init {
         let init = if cand.boot.wrapped_shape {
@@ -610,9 +609,14 @@ fn build_lazy_door_body(
     boot: Boot,
     plan: &Plan,
 ) -> String {
-    use crate::tx_wake::{HELD_EDITS, NOTE_EDIT};
+    use crate::tx_wake::{CLOSED, CLOSED_OR_LINK, HELD_EDITS, NOTE_EDIT};
     let replay = crate::tx_wake::replay(plan, held_clicks);
     let buttons = buttons(boot);
+    let inert = crate::control::Inert::for_plan(plan);
+    let (asleep, closed) = (
+        inert.closest("t", CLOSED_OR_LINK),
+        inert.closest("t", CLOSED),
+    );
     let external = crate::routes::external_guard(plan, "a");
     let warm = crate::routes::external_guard(plan, "e.target?.closest?.('a')");
     // Window capture can install the document listener before this same key reaches it.
@@ -649,8 +653,8 @@ on(r,'focusin',e=>{{if(e.target?.matches?.(inp))wake();}});\
 on({key_target},'keydown',e=>{{{warm}if({key_test})wake();}});\
 const mk=e=>{{const t=e.target;if(t?.matches?.(inp)){{{NOTE_EDIT}{begin}wake();{end}}}}};\
 on(r,'input',mk);on(r,'change',mk);\
-on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.closest('a,[inert],:disabled:not(fieldset)'))return;{toggle}{point}wake();\
-if(!r.contains(t)||t.closest('[inert],:disabled:not(fieldset)'))stop(e);}});\
+on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||{asleep})return;{toggle}{point}wake();\
+if(!r.contains(t)||{closed})stop(e);}});\
 on(r,'submit',e=>{{if(!e.target)return;stop(e);q.push([1,e.target]);wake();}});\
 sig.capture=0;if(nv){{\
 on(nv,'navigate',e=>{{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
@@ -728,6 +732,22 @@ mod tests {
             r#"<link rel="preload" as="script" fetchpriority="high" href="/{path}""#
         )));
         assert!(body.contains(&format!(r#"<script defer src="/{path}""#)));
+
+        // A press in a modal dialog that escapes an inert part waits for the script too.
+        let dialog = contract::compile(
+            "component App:\n  view:\n    column inert=true:\n      dialog aria-label=\"Panel\":\n        text \"Hi\"\n",
+        )
+        .unwrap();
+        let (escaped, _) = wrap_document(&Plan::new(&dialog), &startup_html);
+        let nearest = "t.closest('[inert],dialog:modal')?.matches('[inert]')";
+        let asleep = format!("if(!t||(t.closest('a,:disabled:not(fieldset)')||{nearest}))return;");
+        assert!(escaped.contains(&asleep));
+        assert!(swrapped.contains("if(!t||t.closest('a,[inert],:disabled:not(fieldset)'))return;"));
+        let (inline, _) = wrap_document(&Plan::new(&dialog), &big_html);
+        assert!(inline.contains(&asleep));
+        assert!(inline.contains(&format!(
+            "(t.closest(':disabled:not(fieldset)')||{nearest}))stop(e);"
+        )));
 
         let js_str = std::str::from_utf8(js_bytes).unwrap();
         assert!(js_str.contains(

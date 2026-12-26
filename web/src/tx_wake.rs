@@ -10,8 +10,8 @@
 //! A failed load refuses the presses held for it, keeps the drafts and is tried again
 //! (`data_split::RETRY`).
 use crate::{
-    control_emission::pick, events::unique_hook, plan::Plan, region_tx::TxDoc, regions,
-    routes::external_guard,
+    control::Inert, control_emission::pick, events::unique_hook, plan::Plan, region_tx::TxDoc,
+    regions, routes::external_guard,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -166,10 +166,16 @@ pub(crate) const NOTE_EDIT: &str = "(dirty.get(t)??dirty.set(t,new Map()).get(t)
 /// Reads the fields before the session replaces their values.
 pub(crate) const HELD_EDITS: &str = "const vs=[...dirty].map(([n,k])=>{const p=n.type==='checkbox'||n.type==='radio'?'checked':'value';return[n,k,p,n[p]];});dirty.clear();";
 
+/// The parts of a page in which a press does nothing.
+pub(crate) const CLOSED: &str = "[inert],:disabled:not(fieldset)";
+
+/// The same for a press before the page wakes, which leaves a link to the browser.
+pub(crate) const CLOSED_OR_LINK: &str = "a,[inert],:disabled:not(fieldset)";
+
 /// Restore edits before the actions that read them. An event still on its way to a field
 /// needs no replay. A cancelled click needs the browser to run the button's command too.
 const REPLAY: &str = "for(const[n,k,p,v]of vs){if(!r.contains(n))continue;if(n[p]!==v)n[p]=v;if(n.model!==v)for(const[t,e]of k)e.eventPhase||ev(n,t);}\
-for(const[k,t,e]of q.splice(0)){if(!r.contains(t)||t.closest('[inert],:disabled:not(fieldset)'))continue;\
+for(const[k,t,e]of q.splice(0)){if(!r.contains(t)||/*closed*/)continue;\
 /*deliver*/}";
 
 // Inline startup can let a click finish. Only a script that arrives later holds clicks.
@@ -183,7 +189,10 @@ pub(crate) fn replay(plan: &Plan, held_clicks: bool) -> String {
     } else {
         "ev(t,'submit');".into()
     };
-    REPLAY.replace("/*deliver*/", &delivery)
+    let closed = Inert::for_plan(plan).closest("t", CLOSED);
+    REPLAY
+        .replace("/*closed*/", &closed)
+        .replace("/*deliver*/", &delivery)
 }
 
 fn build_wake_door(plan: &Plan) -> String {
@@ -211,7 +220,7 @@ on(r,'pointerdown',e=>{/*out*/if(e.target?.closest?.('a,'+btn+','+inp))load().ca
 on(r,'focusin',e=>{if(e.target?.matches?.(inp))load().catch(()=>{})});\
 const mk=e=>{const t=e.target;if(t?.matches?.(inp)){/*note*/go()}};\
 on(r,'input',mk);on(r,'change',mk);\
-on(r,'click',e=>{const t=e.target?.closest?.(btn);if(!t||t.closest('a,[inert],:disabled:not(fieldset)'))return;/*point*/hold(e,0,t)});\
+on(r,'click',e=>{const t=e.target?.closest?.(btn);if(!t||/*closed*/)return;/*point*/hold(e,0,t)});\
 on(r,'submit',e=>{if(e.target)hold(e,1,e.target)});\
 if(nv){\
 on(nv,'navigate',e=>{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
@@ -223,6 +232,10 @@ on(nv,'currententrychange',e=>{if(!aw&&e.navigationType==='traverse')wake().then
 })();";
     let script = script
         .replace("/*held*/", HELD_EDITS)
+        .replace(
+            "/*closed*/",
+            &Inert::for_plan(plan).closest("t", CLOSED_OR_LINK),
+        )
         .replace("/*retry*/", regions::data_split::RETRY)
         .replace(
             "/*point*/",

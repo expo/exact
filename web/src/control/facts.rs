@@ -38,17 +38,8 @@ pub(crate) enum Inert {
 
 impl Inert {
     pub(crate) fn for_plan(plan: &Plan) -> Self {
-        // A component's definition does not show the parts around its uses.
-        let shared = !plan.component_defs.is_empty();
-        let escapes = |node: exact_plan::NodesRow| {
-            crate::projection::nodes::plan_element(plan, &node)
-                .is_ok_and(|(tag, _)| tag == "dialog")
-                && (shared
-                    || crate::mode::ancestry(plan, crate::mode::parent(plan, &node))
-                        .any(|id| props::has_prop(plan, id.0 as usize, PropId::Inert)))
-        };
         let authored = crate::plan::has_prop(plan.bindings.iter(), PropId::Inert);
-        if authored && plan.nodes.iter().any(escapes) {
+        if authored && holds_dialog(plan) {
             Self::Modal(crate::focus::pages(plan).map(|pages| pages.covered))
         } else {
             Self::Ancestors
@@ -59,10 +50,19 @@ impl Inert {
     pub(crate) fn blocks(self, node: &str) -> String {
         let nearest = format!("{node}.closest('[inert],dialog:modal')?.matches('[inert]')");
         match self {
-            Self::Ancestors => format!("{node}.closest('[inert]')"),
+            Self::Ancestors => self.closest(node, "[inert]"),
             Self::Modal(None) => nearest,
             Self::Modal(Some(covered)) => format!("({nearest}||{node}.closest('{covered}'))"),
         }
+    }
+
+    /// `node.closest(selector)` as a condition, for a list of selectors that names `[inert]`.
+    pub(crate) fn closest(self, node: &str, selector: &str) -> String {
+        if self == Self::Ancestors {
+            return format!("{node}.closest('{selector}')");
+        }
+        let others = selector.replace("[inert],", "").replace(",[inert]", "");
+        format!("({node}.closest('{others}')||{})", self.blocks(node))
     }
 
     /// The expression that is true where control `n` cannot act.
@@ -74,6 +74,24 @@ impl Inert {
             (_, false) => self.blocks("n"),
         }
     }
+}
+
+/// Whether a dialog can stand in a part that the app makes inert.
+fn holds_dialog(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        crate::projection::nodes::plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "dialog")
+            && (crate::mode::ancestry(plan, crate::mode::parent(plan, &node))
+                .any(|id| props::has_prop(plan, id.0 as usize, PropId::Inert))
+                || moves(plan, node.arm))
+    })
+}
+
+/// Whether a component chooses the place of what `arm` holds: the arm is in the component's shared
+/// body or in the children that a use gives it.
+fn moves(plan: &Plan, arm: Option<exact_plan::ArmsId>) -> bool {
+    plan.arm_path(arm).last().is_some_and(|(root, _)| {
+        plan.fill_call(root).is_some() || plan.component_defs.iter().any(|def| def.arm == root)
+    })
 }
 
 /// `if(a||b)then` over the tests a page's facts keep, or nothing where they keep none.
