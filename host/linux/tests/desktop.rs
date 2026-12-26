@@ -74,6 +74,17 @@ fn seeded_script_packages_verify_the_export_on_every_load() {
     );
     let app = script::describe(&dir, &scripted, false, code.clone()).unwrap();
     script::decode(&encode(&app, &scripted).unwrap()).unwrap();
+    let edits = split(
+        "  action open:\n    nav = push(nav, \"/item\")\n  view:\n",
+        "  resource answer = countLetters(\"aaa\") as shape number
+  action open:
+    selectText(\"word\")
+  view:
+    text \"More\" contextmenu=open
+    input id=\"word\" value=\"a\" aria-label=\"Word\"\n",
+    );
+    let app = script::describe(&dir, &edits, false, code.clone()).unwrap();
+    script::decode(&encode(&app, &edits).unwrap()).unwrap();
     #[cfg(feature = "providers")]
     {
         let linked = split("nav = push", "copyText(\"open\")\n    nav = push");
