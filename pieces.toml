@@ -680,6 +680,9 @@ grow = [
   [357, "A web box animates to its new place and size after an update or typing, with its content laid out once, and only an app that declares a layout transition has the script."],
   [84, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
   [9, "A Mac app can hold a disclosure that speaks whether it is open and takes the focus back when its content closes, and in a grouped list on the web the line below one starts at the row's inset."],
+  [8, "A textarea on the web has the font family around it instead of the browser's monospaced font (LLP 1172.004)."],
+  [2, "Name the persisted state whose saved value was not read, and why, in the page's console or the device's log (LLP 1172.009 E9)."],
+  [4, "A page asked for during a refresh of a paginated resource follows the new first page (LLP 1262)."],
   [30, "A web page has to know when an answer is current whatever way it draws, and to compare arguments that come from another answer"],
   [35, "Open a page whatever parameters other sites add to its address. An address such as `/a?_gl=abc` did not open its page."],
   [31, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
@@ -2159,6 +2162,7 @@ grow = [
   [5, "The device table feeds the module grants of both Apple hosts, with a Bluetooth row, its background rule and a test for each host."],
   [333, "The iOS and macOS presenters, the engine and the compiler gain the press on an inline atom, which only an app with atompress links."],
   [1, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
+  [3, "Name the persisted state whose saved value was not read, and why, in the page's console or the device's log (LLP 1172.009 E9)."],
   [1, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
   [18, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
   [2, "Index once what each element of a plan holds. Admission asks a selection group, a hidden box and a line that shrinks to its box what they hold."],
@@ -3353,6 +3357,7 @@ grow = [
   [38, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
   [47, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
   [112, "The iOS and macOS presenters, the engine and the compiler gain the press on an inline atom, which only an app with atompress links."],
+  [19, "A page asked for during a refresh of a paginated resource follows the new first page (LLP 1262)."],
   [7, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
   [10, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
   [9, "Compile only the plan validator that a product selects."],
@@ -3553,6 +3558,9 @@ check = "cargo test -p exact-plan-observe --lib"
 seeded = "cargo test -p exact-plan-observe --lib seeded_oversize_observed_input_is_refused"
 interface = "plan/observe/src/lib.rs"
 ceiling = 400
+grow = [
+  [8, "Name the persisted state whose saved value was not read, and why, in the page's console or the device's log (LLP 1172.009 E9)."],
+]
 
 [[piece]]
 path = "plan/analysis"
@@ -4868,6 +4876,7 @@ grow = [
   [16, "A page grows out of the element that opened it as a part of the preview of Back; apps without navigationSource link none of it."],
   [5, "Scale a box by a factor for each axis on Android."],
   [38, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
+  [2, "Name the persisted state whose saved value was not read, and why, in the page's console or the device's log (LLP 1172.009 E9)."],
   [6, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
   [44, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
 ]
