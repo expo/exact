@@ -702,7 +702,7 @@ impl Patterns {
                 if category == "home-path" {
                     let outside = self.url_tokens.replace_all(line, |caps: &regex::Captures| {
                         let m = &caps[0];
-                        if m.len() >= 7 && m[..7].eq_ignore_ascii_case("file://") {
+                        if m.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://")) {
                             m.to_string()
                         } else {
                             "URL".to_string()
