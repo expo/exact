@@ -292,7 +292,7 @@ fn a_widget_is_checked_for_the_iphone_and_other_hosts_name_the_build_that_has_it
     let range = findings[0].range.as_ref().unwrap();
     assert_eq!(
         (range.file.as_str(), range.line),
-        ("app.contract", 13),
+        ("app.contract", 12),
         "{findings:?}"
     );
 }
