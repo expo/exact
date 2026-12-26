@@ -803,6 +803,24 @@ fn a_type_is_named_as_it_is_written() {
 }
 
 #[test]
+fn a_style_with_parameters_is_told_to_be_applied_beside_the_other() {
+    let source = |child: &str| {
+        format!(
+            "style Segment(active: bool):\n  opacity=(active ? 1 : 0.5)\n{child}\n  padding=8\ncomponent App:\n  view:\n    text \"a\" style=[Segment(true), Choice(true)]\n"
+        )
+    };
+    for child in [
+        "style Choice(active: bool) = Segment(active) with:",
+        "style Choice = Segment(active) with:",
+    ] {
+        let e = refused(&source(child));
+        assert_eq!((e.id.as_str(), e.span.line), ("syntax-expected", 3), "{e}");
+        assert!(e.message.contains("apply both with `style=["), "{e}");
+    }
+    contract::compile(&source("style Choice(active: bool):")).unwrap();
+}
+
+#[test]
 fn a_list_keeps_its_last_items_within_its_maximum() {
     let compiled = |slice: &str| {
         contract::compile(&format!(
