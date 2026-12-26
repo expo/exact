@@ -473,6 +473,9 @@ fn main() {
     if !selected.dates {
         tables.retain(|t| t["name"] != "date_styles");
     }
+    if !selected.dials {
+        tables.retain(|t| t["name"] != "dials");
+    }
     if !selected.functions {
         tables.retain(|t| t["function_extension"] != true);
     }

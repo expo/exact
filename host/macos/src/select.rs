@@ -243,6 +243,7 @@ selection_flags! {
         app_modules: false from app_modules,
         shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
+        account_windows: false,
         wakelock: false from exact_core_plan::wakelock_required(plan),
         sounds: true from exact_core_plan::sounds_required(plan),
         worker_haptics: false,
@@ -373,6 +374,10 @@ selection_flags! {
         textarea: true from selection::textarea(plan),
         editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),
         growing_textarea: true [hint] from selection::growing_textarea(plan),
+        option_groups: true => "macosHasOptionGroups"
+            from exact_core_plan::option_groups(plan).next().is_some(),
+        option_lines: true => "macosHasOptionLines"
+            from exact_core_plan::option_lines(plan).next().is_some(),
         form_controls: true [shown] derived(base.archive_plan.control_label || plan_uses_form_controls(plan)),
         day_picker: true from selection::native(plan, "Date"),
         time_picker: true from selection::native(plan, "Time"),
