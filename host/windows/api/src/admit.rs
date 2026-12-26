@@ -643,8 +643,8 @@ impl Report<'_> {
                                 attr.name
                             )
                         }
-                        None if prop == PropId::WritingSuggestions => {
-                            exact_core_plan::lists::repair_for("prop.writingSuggestions")
+                        None if matches!(prop, PropId::WritingSuggestions | PropId::TextAxis) => {
+                            exact_core_plan::lists::repair_for(&format!("prop.{}", prop.name()))
                                 .expect("a repair")
                                 .into()
                         }
@@ -849,6 +849,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             report.refuse(
                 if swipe {
                     "Windows does not support `toggle` on a row with swipe actions. Only Android reports it. Use explicit action buttons.".into()
+                } else if handler.event == EventKind::Pointercancel {
+                    exact_core_plan::lists::repair_for("handlers.event.pointercancel")
+                        .expect("a repair")
+                        .into()
                 } else if handler.event == EventKind::Compositionstart {
                     "Windows does not deliver `compositionstart` yet. Use `input`, which also runs while an input method composes.".into()
                 } else if matches!(handler.event, EventKind::Scrolldragstart | EventKind::Scrolldragend) {

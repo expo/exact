@@ -1,5 +1,7 @@
 //! Every generated event has a web disposition. Only reached attachment mechanisms ship.
-use crate::control_emission::{choose, disabled_guard, optional, pick, select_template, RowHooks};
+use crate::control_emission::{
+    choose, disabled_guard, optional, pick, select, select_template, RowHooks,
+};
 use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesId, NodesRow, Plan};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Carried {
@@ -164,6 +166,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Panrelease => Disposition::Lowered(Lowered { dom: "panrelease", inline: false, carried: Carried::Fixed(PAN_RELEASE_ARGS), attachment: Attachment::LayoutPan }),
         E::Pointerdown => Disposition::Lowered(Lowered { dom: "pointerdown", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
         E::Pointerup => Disposition::Lowered(Lowered { dom: "pointerup", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
+        E::Pointercancel => Disposition::Lowered(Lowered { dom: "pointercancel", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
         E::Pointermove => Disposition::Lowered(Lowered { dom: "pointermove", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
         E::Copy => Disposition::Lowered(Lowered { dom: "copy", inline: false, carried: Carried::Fixed(COPY_ARGS), attachment: Attachment::Clipboard }),
         E::Cut => Disposition::Refused("cut needs its own web delivery mechanism"),
@@ -524,10 +527,13 @@ pub(crate) mod drops;
 #[path = "reach.rs"]
 pub(crate) mod reach;
 use drops::DropTokens;
-/// Keeps an event from the elements around its handler. They hear a press and its lift too, unless
+/// Keeps an event from the elements around its handler. They hear a press and its end too, unless
 /// the action calls `stopPropagation()`.
 pub(crate) fn stop(kind: EventKind) -> &'static str {
-    let passes = matches!(kind, EventKind::Pointerdown | EventKind::Pointerup);
+    let passes = matches!(
+        kind,
+        EventKind::Pointerdown | EventKind::Pointerup | EventKind::Pointercancel
+    );
     pick(!passes, "e.stopPropagation();")
 }
 pub(crate) fn handles(plan: &Plan, node: &NodesRow, kind: EventKind) -> bool {
@@ -562,6 +568,7 @@ pub(crate) fn extended_events(
         EventKind::Pointerdown,
         EventKind::Pointermove,
         EventKind::Pointerup,
+        EventKind::Pointercancel,
     ];
     nodes.any(|n| n.handlers.len > 1) || events.any(|event| EXTENDED.contains(&event))
 }
@@ -651,6 +658,11 @@ pub(crate) fn layout_pan(plan: &Plan) -> bool {
                 handles(plan, &node, EventKind::Panrelease)
                     && !exact_core_plan::presentation::has_gesture(plan, &node)
             }))
+}
+
+/// Whether a condition turns a layout pan on and off.
+pub(crate) fn pan_switch(plan: &Plan) -> bool {
+    (plan.strings.iter()).any(|s| s == contract_lower::dataset::PAN_KEY)
 }
 
 /// Whether a layout pan starts only near one side of its box.
@@ -766,6 +778,7 @@ pub(crate) fn runtime_for_plan(
             press_keys,
             layout_pan: layout_pan(plan),
             pan_start: pan_start(plan),
+            pan_switch: pan_switch(plan),
             fieldset,
             source_selection: selects_source(plan),
             choices: chooses_several(plan),
@@ -1228,14 +1241,12 @@ fn runtime_for(
         include_str!("drag-velocity.js"),
     );
     if hooks.layout_pan {
-        let pan = disabled_guard(include_str!("layout-pan.js"), hooks.fieldset);
         if hooks.pan_start {
             removal.push_str(&compact_script(include_str!("pan-start.js")));
-            let every = "layoutPans.has(el)";
-            removal.push_str(&pan.replace(every, "layoutPans.has(el) && startsPan(el, start)"));
-        } else {
-            removal.push_str(&pan);
         }
+        let pan = disabled_guard(include_str!("layout-pan.js"), hooks.fieldset);
+        let parts = [("start", hooks.pan_start), ("switch", hooks.pan_switch)];
+        removal.push_str(&select(&pan, &parts));
         out.push_str("if(row.event[1]==='LayoutPan'){const type=row.event[0];if(type==='panrelease'&&n.dataset.exactGesture!==undefined)n.$panrelease=(...detail)=>run({detail,stopPropagation(){}});else attachLayoutPan(n,type,run);return;}");
     } else if kinds.contains(&EventKind::Panrelease) {
         out.push_str("if(row.event[1]==='LayoutPan'){n.$panrelease=(...detail)=>run({detail,stopPropagation(){}});return;}");
