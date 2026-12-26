@@ -224,8 +224,8 @@ struct Body {
     /// For each instruction, the first item written for it and after it, and whether the value on
     /// top of the stack is known there.
     places: Vec<(usize, bool)>,
-    /// The locals in force where each noted call begins. A call in an excluded side has none.
-    starts: BTreeMap<usize, Vec<Local>>,
+    /// The locals in force where each noted call begins. `None` for a call in an excluded side.
+    starts: BTreeMap<usize, Option<Vec<Local>>>,
     /// The conditions decided so far.
     decided: Vec<usize>,
     shared: Vec<Shared>,
@@ -273,7 +273,7 @@ impl Body {
         };
         for note in notes {
             let at = body.at(note.start.into())?;
-            body.starts.insert(at, Vec::new());
+            body.starts.insert(at, None);
         }
         body.run(cx, 0..last, 0)?;
         body.arrive(last);
@@ -288,7 +288,7 @@ impl Body {
 
     fn shares(&self, note: &Expansion) -> Option<Shared> {
         let range = self.at(note.start.into())?..self.at(note.end.into())?;
-        let locals = &self.starts[&range.start];
+        let locals = self.starts[&range.start].as_ref()?;
         let params: Vec<_> = (note.params.iter())
             .filter(|param| param.0 == Opcode::LoadLocal)
             .map(|param| usize::from(param.1))
@@ -310,7 +310,7 @@ impl Body {
         let known = matches!(self.stack.last(), Some(Entry::Known(..)));
         self.places[at] = (self.items.len(), known);
         if let Some(locals) = self.starts.get_mut(&at) {
-            locals.clone_from(&self.locals);
+            *locals = Some(self.locals.clone());
         }
         for call in self.shared.iter().filter(|call| call.range.start == at) {
             for &id in &call.params {
@@ -389,7 +389,10 @@ impl Body {
             if i.op == Opcode::JumpIfFalse {
                 self.take();
             }
-            self.run(cx, if taken { at + 1..jump } else { other..end }, base)?;
+            let side = if taken { at + 1..jump } else { other..end };
+            self.run(cx, side.clone(), base)?;
+            // A call can end with its side.
+            self.arrive(side.end);
             return (self.stack.len() == base + 1).then_some(end);
         }
         if i.op == Opcode::JumpIfFalse {
@@ -630,7 +633,7 @@ impl Body {
     fn note(&self, note: &Expansion, offsets: &[u32]) -> Option<Expansion> {
         let (start, end) = (self.at(note.start.into())?, self.at(note.end.into())?);
         let ((from, _), (to, known)) = (self.places[start], self.places[end]);
-        let locals = self.starts.get(&start)?;
+        let locals = self.starts.get(&start)?.as_ref()?;
         let kept =
             |local: &Local| (!self.bounds[local.bound].gone).then(|| self.index(local.bound));
         let (from, to) = (*offsets.get(from)?, *offsets.get(to)?);

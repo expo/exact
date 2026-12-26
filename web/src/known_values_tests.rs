@@ -218,3 +218,134 @@ fn a_known_value_that_refuses_stays_in_the_page() {
     });
     assert!(divides);
 }
+
+/// A noted call that still stands in the page covers exactly its body, also beside a side that was
+/// left out, and a call whose arguments are held back gives the same value.
+#[test]
+fn each_call_that_stays_is_noted_where_its_body_stands() {
+    let mut uses = String::new();
+    for a in ["\"k\"", "s"] {
+        for b in ["\"long\"", "s", "inner(s, \"q\")", "[\"b\"].join(\",\")"] {
+            for n in ["0", "3", "n"] {
+                uses +=
+                    &format!("      text mid({a}, {b}, {n}) + outer(mid({a}, {b}, n), {b}, {n})\n");
+            }
+        }
+    }
+    let source = format!(
+        r#"fn inner(a: string, b: string) -> string = b.length > 2 ? `${{a}}-${{b}}` : `${{b}}${{a}}`
+fn mid(a: string, b: string, n: number) -> string = n > 1 ? b : inner(b, a)
+fn outer(a: string, b: string, n: number) -> string =
+  n > 2 ? mid(a, b, n) + inner(a, b) : (n > 0 ? mid(b, a, n) : inner(a, b)) + a
+component App:
+  state s = "xyz"
+  state n = 2
+  view:
+    column:
+{uses}"#
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    std::fs::write(&path, &source).unwrap();
+    let mut census = crate::census::Census::default();
+    let (compiled, _) = crate::compile_publication_warned(&path, &mut census, None).unwrap();
+    let (plan, map) = compiled;
+    let (after, notes) = settle(plan.clone(), map.expansions()).unwrap();
+    assert!(compare(&plan, &after, &source) > 20);
+    let mut count = 0;
+    for code in expressions(&after) {
+        let code = after.code(code);
+        for note in notes.get(code).into_iter().flatten() {
+            let mut open = 0;
+            let mut at = BTreeMap::new();
+            for i in instructions(code).map(Result::unwrap) {
+                at.insert(i.pc, open);
+                open += i32::from(i.op == Opcode::BindLocal) - i32::from(i.op == Opcode::DropLocal);
+            }
+            let places = [note.start, note.end].map(|pc| at[&(pc as usize)]);
+            assert_eq!(places, [i32::from(note.locals); 2], "{note:?}");
+            count += 1;
+        }
+    }
+    assert!(count > 20, "{count}");
+}
+
+/// What the page leaves out for a value that only the release answers is still checked.
+#[test]
+fn an_arm_that_a_delivery_answer_excludes_is_still_checked() {
+    let error = build(
+        r#"type Delivery = { production: bool }
+component App:
+  state n = 0
+  resource installed = exactDelivery() as shape Delivery
+  action more:
+    n = n + 1
+  view:
+    column:
+      button `${n}` press=more
+      if pending(installed) && n > 1:
+        text "arm" aria-labelledby="missing"
+"#,
+    )
+    .unwrap_err();
+    assert!(error.contains("\"missing\""), "{error}");
+}
+
+/// A decided condition prints its taken side alone, in the pages of each route and in one that
+/// draws its stack.
+#[test]
+fn a_routed_page_prints_only_the_taken_side() {
+    let page = |stack: bool, test: &str| {
+        let (root, rows) = if stack {
+            (
+                "main navigationKey=`${top(nav).id}` navigate=follow",
+                "      for entry in stack(nav) key=entry.id:\n  ",
+            )
+        } else {
+            ("column", "")
+        };
+        let (_dir, mut request) = crate::regressions_tests::fixture(&format!(
+            r#"routes nav:
+  home "/" render=build
+  about "/about" render=build
+component App:
+  state n = 0
+  action more:
+    n = n + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    {root}:
+      button `${{n}}` press=more
+      button "Go" press=follow("/about")
+{rows}      Pill(size="tiny", n=n)
+component Pill(size: string, n: number):
+  view:
+    column:
+      if {test}:
+        text `yes ${{n}}`
+      else:
+        text "no"
+"#
+        ));
+        request.development = false;
+        let files = crate::prepare(&request).unwrap().files;
+        let scripts =
+            (files.iter()).filter(|(name, _)| name.ends_with(".html") || name.ends_with(".js"));
+        scripts
+            .map(|(_, bytes)| std::str::from_utf8(bytes).unwrap())
+            .collect::<String>()
+    };
+    for stack in [false, true] {
+        for (test, kept, left) in [
+            ("size == \"tiny\" || n > 1", "(\"yes \"", "\"no\""),
+            ("size == \"base\"", "\"no\"", "\"yes \""),
+        ] {
+            let script = page(stack, test);
+            assert!(script.contains(kept), "{script}");
+            for absent in [left, "(true?", "(false?", "{return []}"] {
+                assert!(!script.contains(absent), "{absent}: {script}");
+            }
+        }
+    }
+}
