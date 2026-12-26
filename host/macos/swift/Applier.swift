@@ -123,7 +123,9 @@ extension SessionView {
         || (whole && !revision.nodes.contains { $0.node == hov })
     }
     var transitions = MacTransitions(self, snapshot, revision)
-    var focusTopologyChanged = whole || !removed.isEmpty || macTabRanksChanged(revision, snapshot)
+    var focusTopologyChanged =
+      whole || !removed.isEmpty || macTabRanksChanged(revision, snapshot)
+      || macListStopsChanged(revision, snapshot)
     var inertRoots = [UInt32]()
     var accessibilityRoots = [UInt32]()
     var reorderedParents = [UInt32]()

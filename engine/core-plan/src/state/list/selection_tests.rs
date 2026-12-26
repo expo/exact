@@ -250,15 +250,18 @@ fn clicks_and_keys_select_what_appkits_table_selects() {
     }
 }
 
+/// The hosts read from the rows whether the list selects, so they offer nothing at `none`.
 #[test]
 fn a_key_is_no_error_while_the_selection_is_none() {
     let mut s = selection_session(
         r#"component App:
   state selected: string[]? = none
+  action choose:
+    selected = some([])
   view:
     list virtualized=true bind=selected height=100 testId="rows":
       for id in ["A", "B"] key=id:
-        button id height=20
+        button id height=20 testId=id
 "#,
     );
     let list = s.target("rows").unwrap();
@@ -267,6 +270,14 @@ fn a_key_is_no_error_while_the_selection_is_none() {
         assert_eq!((changed.unwrap(), reached), (vec![], None));
         assert_eq!(s.slot(SlotsId(0)), Some(&Value::NONE));
     }
+    let offered = |s: &Session| {
+        let row = s.reader().get(s.target("A").unwrap()).unwrap();
+        let selected = crate::vocab::PropId::AccessibilitySelected as u16;
+        row.properties.flag(selected)
+    };
+    assert_eq!(offered(&s), None);
+    s.action(ActionsId(0), &[]).unwrap();
+    assert_eq!(offered(&s), Some(false));
 }
 
 /// The clicks do what AppKit's table with `allowsMultipleSelection = false` does.
