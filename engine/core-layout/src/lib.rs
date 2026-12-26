@@ -760,6 +760,11 @@ impl LayoutDriver for CoreLayoutDriver {
             &self.inset_changes.changes
         }
     }
+    fn refused(&self) -> Option<exact_core::layout_seam::driver::RefusedBox> {
+        let (node, refusal) = self.job.refused()?;
+        let id = *self.key_to_slot.find(&node)?;
+        Some((id, refused(refusal), refusal.words()))
+    }
     fn retire(self: Box<Self>) -> exact_core::layout_seam::LayoutRetirement {
         let owner = (*self).retire();
         Box::new(move || owner.step(&mut Budget::new(1)))

@@ -136,12 +136,14 @@ Write tests (`test`) and top-level properties (`always`, `after` and `never`) in
 ### use
 
 ```text
-use      = "use" ( names | "{" names "}" ) "from" STRING NL ;
+use      = "use" ( names | "{" names "}" ) "from" STRING [ "by" "platform" ] NL ;
 names    = use-name { "," use-name } [ "," ] ;
 use-name = NAME [ "as" NAME ] ;
 ```
 
 `use Card, Row as ListRow from "./parts.contract"` brings in declarations from another file. The specifier is a relative `.contract` path, a built-in `exact:` module (`exact:content`, `exact:motion`) or a package name. A TypeScript or JSON file cannot be imported (`contract-no-imports`): call its exports as a [source](typescript.md), or read a JSON file with [`data`](#data).
+
+With `by platform` at the end of the line, a build for iOS reads `parts.ios.contract` when it exists beside `parts.contract`. Both files declare each name in the line, with the same props, parameters, results, fields and values (`contract-use-interface`). See [Give a platform its own styles](styles.md#give-a-platform-its-own-styles).
 
 ### type and enum
 
@@ -1151,7 +1153,7 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | `persist`, `tool`, `sequence`, list `resource … for …` | The root component (`type-persist-child`, `tool-root`, `type-child-resource`, `syntax-child-request-place`). Host-owned resources other than device facts (`exactViewport`, `exactPage`) are also root-only or on a route screen rendered only through `outlet`. |
 | `routes`, `app`, `collection` | Once in an app (`type-collection-count` for a second collection). |
 | A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. An option `match` arm, a tab panel or a use with its own `key=` cannot own it (`syntax-child-request-place`). On a route screen, its arguments and `when` can read the screen’s own state, so each visit asks with its own draft. There it cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
-| A child's `mutation` | At a fixed use, under `if` or any view `match` arm, in a keyed `for` row, on a component with `key=` or on a route screen that `outlet` draws. A screen in a `for` loop over `stack(nav)` cannot own it (`syntax-child-request-place`). Neither can a tab panel outside the `outlet` screens when the root element has `navigationKey` or a route names its component. |
+| A child's `mutation` | At a fixed use, under `if` or any view `match` arm, in a keyed `for` row, on a component with `key=`, in a tab panel or on a route screen, drawn by `outlet` or by a `for` loop over `stack(nav)`. |
 | A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row or with `key=`, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list accepts the call directly. On hosts that accept `listStyle="none"` (all except Windows), a non-virtualized list with that style can wrap the call in a `column`, `row` or `view`. Keep tasks outside option `match` arms, tab panels and route screens. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
 

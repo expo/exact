@@ -492,6 +492,10 @@ fn add_sources(
             refusal_reason: refusal.or_else(|| {
                 (!supported).then(|| {
                     let slug = &schema.package_id[6..];
+                    let places = schema.operations.iter().any(|op| op.name == "setBounds");
+                    if slug == "desktop-window" && places && target == Target::Linux {
+                        return "Wayland does not let an app place its window.".into();
+                    }
                     let file = match target {
                         Target::Tvos | Target::Web => String::new(),
                         Target::Linux | Target::Windows => {
