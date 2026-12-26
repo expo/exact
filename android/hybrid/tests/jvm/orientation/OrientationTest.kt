@@ -96,9 +96,9 @@ object OrientationTest {
                 for ((word, request) in requests + mapOf("natural" to SCREEN_ORIENTATION_PORTRAIT)) {
                     press(word)
                     expect(request, word)
-                    val writes = host.written.size
+                    val posts = host.posts
                     drain()
-                    check(host.written.size == writes) { "$word was written twice" }
+                    check(host.posts == posts) { "an idle read reached the UI thread for $word" }
                     press(if (word.startsWith("portrait")) "any" else "none")
                     expect(declared, "after $word")
                 }
@@ -162,7 +162,7 @@ object OrientationTest {
     }
 
     private fun lifecycle() {
-        // Android keeps the last request across a relaunch. Neither page writes one it already has.
+        // Android keeps the last request across a relaunch. The page that made it does not write it again.
         with(Window(SCREEN_ORIENTATION_UNSPECIFIED, phone(), SCREEN_ORIENTATION_SENSOR_LANDSCAPE)) {
             expect(SCREEN_ORIENTATION_UNSPECIFIED, "a relaunch without a request")
         }

@@ -18,6 +18,7 @@ open class Activity {
     val display get() = screen
     val windowManager get() = Windows(screen)
     val written = mutableListOf<Int>()
+    var posts = 0
     var requestedOrientation = -1
         set(value) {
             field = value
@@ -27,7 +28,10 @@ open class Activity {
     open fun onCreate(savedInstanceState: android.os.Bundle?) {}
     open fun onStart() {}
     open fun onStop() {}
-    fun runOnUiThread(action: () -> Unit) = action()
+    fun runOnUiThread(action: () -> Unit) {
+        posts++
+        action()
+    }
 
     @Suppress("UNCHECKED_CAST")
     fun <T> getSystemService(type: Class<T>): T = displayManager as T
