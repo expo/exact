@@ -928,6 +928,7 @@ grow = [
   [3, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
   [2, "Name the app.json setting that keeps an app with a module from running."],
   [8, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
+  [3, "Give the macOS build and the push of a release their own files. `cli/src/ops/release.rs` held 1,404 of the 1,500 lines that a file may have."],
 ]
 
 [[piece]]
