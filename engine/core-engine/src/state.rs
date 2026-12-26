@@ -77,6 +77,9 @@ pub(super) struct WindowState {
     /// Ordered resolved host commands waiting to be delivered on revision acknowledgement or command-only drain.
     #[cfg(not(exact_core_no_std))]
     pub(super) resolved_host_commands: Vec<HostCommand>,
+    /// The last id that a reveal did not find on the screen.
+    #[cfg(any(test, all(target_vendor = "apple", exact_core_dynamic)))]
+    pub(super) missed_reveal: Option<String>,
     #[cfg(not(exact_core_no_std))]
     pub(super) in_flight_host_commands: Option<(exact_scene::Acknowledgement, Vec<HostCommand>)>,
     /// The mutations that wait for the host's answer to a [`HostCommand::CommitRange`].

@@ -123,6 +123,7 @@ paths = [
     "apple/tool/src/build/core_product.rs",
     "apple/tool/src/build/scene_headers.rs",
     "apple/tool/src/build/swift_hooks.rs",
+    "apple/tool/src/build/host_hooks.rs",
     "apple/tool/src/build/captured_inputs.rs",
 ]
 
