@@ -787,6 +787,7 @@ fn a_selection_action_follows_the_editor_it_names() {
             input,
             r#"input id="word" type="email" multiple=true bind=word"#,
         ),
+        (input, r#"input id="word" type="email" multiple bind=word"#),
         (
             input,
             r#"input id="word" type=(word == "" ? "email" : "text") value=word change=edit"#,
@@ -801,6 +802,16 @@ fn a_selection_action_follows_the_editor_it_names() {
     ] {
         refused(&view.replacen(from, to, 1), "ios", 8, "directly before it");
     }
+    // The word on another input does not count.
+    let files = r#"  action pick(files: Picked[]):
+    word = ""
+  view:
+    column:
+      input type="file" multiple change=pick aria-label="Files"
+"#;
+    let beside = view.replacen("  view:\n    column:\n", files, 1);
+    std::fs::write(&path, beside).unwrap();
+    contract::compile_path_ported_for_target(&path, "ios").unwrap();
     let apart = view.replacen("      button", "      text word\n      button", 1);
     refused(&apart, "macos", 9, "directly before it");
     for placement in ["selection separator", "edit selection", " selection"] {
