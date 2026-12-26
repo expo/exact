@@ -15,6 +15,7 @@ fn a_changed_direction_publishes_the_scene_of_a_fixed_one() {
         "select aria-label=\"Pick\" value=name change=rename:\n          option \"One\" value=\"one\"",
         r#"progress aria-label="Load" value=0.3"#,
         r#"input type="range" aria-label="Level" value=3 min=0 max=10"#,
+        r#"input type="range" appearance="-exact-stepper" aria-label="Count" value=3 min=0 max=10 width=300"#,
         r#"input type="checkbox" role="switch" aria-label="On" checked=true"#,
         r#"a "Go" href="https://example.org" width=100"#,
         r#"text "Plain" width=100"#,
