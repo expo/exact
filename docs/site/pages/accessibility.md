@@ -241,7 +241,7 @@ component App:
 
 - **Reorder.** A row that can be dragged by a handle also gets "Move up" and "Move down" on iOS, macOS and Android. iOS and Android add "Move to" for each other list that takes the row. The host announces the move.
 - **Swipe to delete.** Give the row or [card](interactions.md#let-people-swipe-a-card-to-delete-it) a visible delete button too. The web, Linux and Windows refuse `delete` on either.
-- **Sliders.** VoiceOver on iOS and TalkBack on Android adjust an `input type="range"`. TalkBack moves it by one step, or by a twentieth of its range with `step="any"`. It reads `aria-valuetext` if you give one, and the number otherwise.
+- **Sliders.** VoiceOver on iOS and macOS and TalkBack on Android adjust an `input type="range"`. TalkBack moves it by one step, or by a twentieth of its range with `step="any"`. All of them read `aria-valuetext` if you give one, and the number otherwise.
 
 ### Offer a button's press on another element
 

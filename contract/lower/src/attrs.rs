@@ -233,7 +233,7 @@ impl Lowerer<'_> {
         font: &[FontUse],
     ) -> Result<(), LowerError> {
         match a.name.as_str() {
-            "decorations" => return self.bind_decorations(tag, a, scope, locals, bindings),
+            "decorations" => return self.bind_decorations(a, scope, locals, bindings),
             "markup"
                 if tag == "textarea"
                     && siblings.iter().any(|a| a.name == "atoms")

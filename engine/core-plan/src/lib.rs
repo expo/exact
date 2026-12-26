@@ -158,6 +158,7 @@ pub use queries::{
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
+mod kinds;
 mod mounts;
 mod regions;
 mod runs;
@@ -166,8 +167,9 @@ mod state;
 pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
+pub use kinds::kinds;
 pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
-pub use runs::{any_run, pads_runs, run_binds, symbol_runs};
+pub use runs::{any_run, inline_pills, pads_runs, run_binds, symbol_runs};
 pub use sites::literal_text;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, canvas_keyboard, clock_minutes,
@@ -323,6 +325,8 @@ pub struct Decoder {
     validate: exact_plan::input::Validator,
     tables: exact_plan::input::Tables,
     paged: bool,
+    #[cfg(exact_update_kinds)]
+    kinds: Option<&'static str>,
 }
 
 impl Decoder {
@@ -362,7 +366,16 @@ impl Decoder {
             validate: tables.validator(),
             tables,
             paged,
+            #[cfg(exact_update_kinds)]
+            kinds: None,
         }
+    }
+
+    /// Refuse a plan with a kind that is not in `own`, the [`kinds()`] of the release's plan.
+    #[cfg(exact_update_kinds)]
+    pub const fn with_kinds(mut self, own: &'static str) -> Self {
+        self.kinds = Some(own);
+        self
     }
 
     #[inline]

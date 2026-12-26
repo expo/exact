@@ -670,9 +670,7 @@ component App:
             expected.insert("prop.audiovisualBackgroundPlaybackPolicy".into());
         }
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
-        if (apple || host == AdmissionHost::AndroidCanvas)
-            && cfg!(any(not(exact_core_product), exact_vectors))
-        {
+        if cfg!(any(not(exact_core_product), exact_vectors)) {
             assert!(matches!(lookup("style.transform"), Some(Lower::Metadata)));
         } else {
             expected.remove("style.transform");
@@ -773,7 +771,7 @@ component App:
         ) {
             assert!(expected.remove("style.caret_color"));
         }
-        if host == AdmissionHost::UIKit {
+        if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) {
             assert!(expected.insert("prop.decorations".into()));
         }
         if apple || host == AdmissionHost::AndroidCanvas {

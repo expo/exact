@@ -697,6 +697,13 @@ impl SourceMap {
                 format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source, or target web, iOS, macOS or Android."),
             ));
         }
+        if let Some(span) = sites.input_decorations.filter(|_| target == "ios") {
+            errors.push(refusal(
+                "lower-decoration-field",
+                span,
+                "`ios` paints `decorations` in a plain `textarea`, not in an `input`. Use a `textarea`, or remove `decorations` to keep the plain field. The web and Android paint both.".into(),
+            ));
+        }
         for (tag, uses) in &sites.svg_filters {
             let mut uses = uses.iter().copied();
             let Some(span) = uses.next() else { continue };

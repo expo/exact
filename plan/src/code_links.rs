@@ -22,6 +22,8 @@ pub const FILE_SIZES: &str = "// file sizes\n";
 
 /// Shared arithmetic in a generated registry or an archive built before its registry.
 pub const FUNCTIONS: &str = ".with_functions()";
+/// The kinds of the release's own plan, which bound an update that can bring any expression.
+pub const KINDS: &str = ".with_kinds(";
 /// Archive marker for the arithmetic table and opcode.
 pub const FUNCTION_SUFFIX: &str = "+functions";
 

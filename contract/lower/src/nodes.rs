@@ -316,7 +316,13 @@ impl Lowerer<'_> {
             scope,
             (*span, *instance),
         )?;
-        decorations::check_field(tag, expanded)?;
+        if let (Some(decorations), Some(sites), "input") = (
+            decorations::check_field(tag, expanded)?,
+            &mut self.sites,
+            tag.as_str(),
+        ) {
+            sites.input_decorations.get_or_insert(decorations);
+        }
         let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
         if let Some(atoms) = atoms::check_field(tag, expanded)? {
             if let Some(sites) = &mut self.sites {

@@ -160,6 +160,8 @@ pub struct Sites {
     pub undrawn_atoms: Option<Span>,
     /// First node whose atoms no Android canvas draws: a `textarea`, or a `text` inside another.
     pub apple_atoms: Option<Span>,
+    /// First `input` with decorations, which iOS paints on a `textarea` alone.
+    pub input_decorations: Option<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
     /// First drop that needs a host with section-local row positions.
