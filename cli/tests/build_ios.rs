@@ -811,6 +811,9 @@ fn ios_destination(app_id: &str) -> serde_json::Value {
     })
 }
 
+#[cfg(unix)]
+#[path = "build_ios/app_drop.rs"]
+mod app_drop;
 #[path = "build_ios/archive.rs"]
 mod archive;
 
