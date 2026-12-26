@@ -295,7 +295,7 @@ pub fn plan_uses_window_commands(p: &Plan) -> bool {
 /// Host commands share one ordered drain (LLP 1258.001 D3).
 pub fn plan_uses_host_commands(p: &Plan) -> bool {
     exact_core_plan::any_command(p, |name, argc| {
-        matches!(name, "setScheme" | "setSelectionRange" | "removeAllRanges")
+        matches!(name, "setScheme" | "setMode" | "setSelectionRange" | "removeAllRanges")
             || field_command(name, argc)
             || window_command(name, argc)
     })

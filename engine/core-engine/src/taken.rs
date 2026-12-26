@@ -34,7 +34,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             && session.placements_moved(offer_end);
         #[cfg(not(exact_native))]
         let placing = false;
-        if !self.view.status.ready(session.core()) && !dialog_ready && !placing {
+        let theme_dirty = self.view.sites.theme_mode.dirty;
+        if !self.view.status.ready(session.core()) && !dialog_ready && !placing && !theme_dirty {
             #[cfg(test)]
             if self.tests.seed == Seed::BlockedWalk {
                 let _ = self.view.project::<EDITS>(&session.style_reader());

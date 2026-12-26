@@ -450,7 +450,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             name if exact_core_plan::frame_command(name, n) => true,
             #[cfg(all(exact_native, exact_mac_frames))]
             name if exact_core_plan::document_command(name, n) => !authored,
-            "setScheme" | "blur" => true,
+            "setScheme" | "setMode" | "blur" => true,
             // The test viewport handles field focus but cannot present a window or a selection.
             "focus" => n != 0 || !authored,
             "share" => NATIVE_SHARE,
@@ -546,6 +546,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         self.window.local_app_scheme = scheme;
                     }
                     SetScheme(scheme)
+                }
+                ("setMode", [axis, value, ..]) => {
+                    if let (Some(a), Some(v)) = (axis.as_str(), value.as_str()) {
+                        self.view.sites.theme_mode.set_mode(&self.plan, a, v);
+                    }
+                    continue;
                 }
                 ("focus", []) if appkit || cfg!(feature = "kept-window") => FocusWindow,
                 ("removeAllRanges", []) => RemoveAllRanges,
