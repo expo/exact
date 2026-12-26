@@ -315,6 +315,10 @@ pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
             && matches!(
                 (package, name),
                 (local::device::PACKAGE_ID, local::device::CHANGES)
+                    | (
+                        local::local_network::PACKAGE_ID,
+                        local::local_network::NEARBY
+                    )
                     | (local::media::PACKAGE_ID, local::media::LEVEL)
                     | (local::NOTIFICATIONS, local::PUSH_EVENTS)
             )
@@ -990,12 +994,16 @@ fn check_grant(
 ) {
     match grant {
         GrantSpec::Capability { name } => {
-            if !exact_module_schema::local::approves(manifest, name) {
+            if !local::approves(manifest, name) {
+                let line = match name.as_str() {
+                    local::local_network::GRANT => format!("{name} _example._tcp"),
+                    _ => name.clone(),
+                };
                 issues.named(
                     "manifest-grant-missing",
                     "/grants/-",
                     name,
-                    format!("Add `{name}` to grants."),
+                    format!("Add `{line}` to grants."),
                 );
             }
         }

@@ -23,6 +23,8 @@ pub struct Packages {
     pub apple_sign_in: bool,
     /// The domain whose passkeys the app may use.
     pub passkey_domain: Option<String>,
+    /// The Bonjour services that the app can search for.
+    service_types: BTreeSet<String>,
     /// Grants of iOS modules, some of which sign entitlements, each with the iCloud
     /// container that its line names.
     ios_grants: BTreeMap<String, Option<String>>,
@@ -298,6 +300,7 @@ fn resolve_packages(
             exact_pkg_contacts::schema,
             exact_pkg_device::schema,
             exact_pkg_local_auth::schema,
+            exact_pkg_local_network::schema,
             exact_pkg_location::schema,
             exact_pkg_passkeys::schema,
         );
@@ -345,6 +348,7 @@ fn resolve_packages(
         result.entitlements.extend(access.entitlements);
         result.live_activities |= access.live_activities;
         result.passkey_domain = result.passkey_domain.or(access.passkey_domain);
+        result.service_types.extend(access.service_types);
         result.callbacks.extend(access.schemes);
         let grants = access
             .names
@@ -821,10 +825,29 @@ impl Packages {
         opts.add_background_modes(self.background_modes.iter().cloned());
         opts.flags.extend(&self.flags);
         opts.live_activities |= self.live_activities;
+        self.list_service_types(&mut opts.info_keys);
         opts.authentication_schemes = self.callbacks.iter().cloned().collect();
         for scheme in self.url_schemes() {
             opts.add_url_scheme(&scheme);
         }
+    }
+
+    /// Adds the types that a package looks for to those that the app lists for its own modules.
+    pub fn list_service_types(&self, keys: &mut BTreeMap<String, serde_json::Value>) {
+        if self.service_types.is_empty() {
+            return;
+        }
+        let listed = keys.entry("NSBonjourServices".into()).or_default();
+        let own = listed.as_array().into_iter().flatten();
+        let own = own.filter_map(|ty| ty.as_str().map(str::to_owned));
+        *listed = self
+            .service_types
+            .iter()
+            .cloned()
+            .chain(own)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
     }
 
     pub fn has_hatches(&self) -> bool {

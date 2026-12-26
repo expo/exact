@@ -402,6 +402,7 @@ impl Loader<'_, '_> {
                             &exact_plan::page::PLATFORMS,
                         )
                     });
+                let manifest = self.sources.manifest.as_ref().map(|m| &m.json);
                 let finish =
                     |file: &mut File, normalized: Result<(), contract_syntax::SyntaxError>| {
                         normalized.map_err(|e| vec![e.into()])?;
@@ -409,7 +410,8 @@ impl Loader<'_, '_> {
                         if !escaped.is_empty() {
                             return Err(escaped.into_iter().map(CompileError::from).collect());
                         }
-                        crate::modules::desugar(file, &scopes)
+                        crate::modules::desugar(file, &scopes)?;
+                        crate::modules::service_types(file, manifest)
                     };
                 let normalized = contract_syntax::normalize_merged(&mut file);
                 finish(&mut file, normalized).map_err(|all| resolve(&self.sources, all))?;

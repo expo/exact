@@ -1615,6 +1615,7 @@ dependencies = [
  "exact-pkg-device",
  "exact-pkg-in-app-browser",
  "exact-pkg-local-auth",
+ "exact-pkg-local-network",
  "exact-pkg-location",
  "exact-pkg-media",
  "exact-pkg-notifications",
@@ -1915,6 +1916,7 @@ dependencies = [
  "exact-pkg-device",
  "exact-pkg-in-app-browser",
  "exact-pkg-local-auth",
+ "exact-pkg-local-network",
  "exact-pkg-location",
  "exact-pkg-media",
  "exact-pkg-notifications",
@@ -3400,6 +3402,7 @@ dependencies = [
  "exact-pkg-in-app-browser",
  "exact-pkg-keyboard",
  "exact-pkg-local-auth",
+ "exact-pkg-local-network",
  "exact-pkg-local-server",
  "exact-pkg-location",
  "exact-pkg-maps",
@@ -3640,6 +3643,13 @@ dependencies = [
  "exact-module-schema",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "exact-pkg-local-network"
+version = "0.1.0"
+dependencies = [
+ "exact-module-schema",
 ]
 
 [[package]]
