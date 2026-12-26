@@ -2,8 +2,10 @@ import MapKit
 
 #if os(macOS)
   private typealias Paint = NSColor
+  private typealias Picture = NSImage
 #else
   private typealias Paint = UIColor
+  private typealias Picture = UIImage
 #endif
 
 extension MapCenter {
@@ -55,10 +57,39 @@ extension MapMarker {
   }
 }
 
+/// An SF Symbol, or a file of the app. One pixel is one point, or a half or a third of one if the
+/// name ends in `@2x` or `@3x`.
+private func picture(_ name: String) -> Picture? {
+  if name.hasPrefix("symbol:sf/") {
+    let symbol = String(name.dropFirst("symbol:sf/".count))
+    #if os(macOS)
+      return NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+    #else
+      return UIImage(systemName: symbol)
+    #endif
+  }
+  guard name.hasPrefix("assets/"), !name.split(separator: "/").contains(".."),
+    let file = Bundle.main.resourceURL?.appendingPathComponent(name)
+  else { return nil }
+  #if os(macOS)
+    guard let image = NSImage(contentsOf: file), let pixels = image.representations.first else {
+      return nil
+    }
+    let stem = file.deletingPathExtension().lastPathComponent
+    let scale: CGFloat = stem.hasSuffix("@3x") ? 3 : stem.hasSuffix("@2x") ? 2 : 1
+    image.size = NSSize(
+      width: CGFloat(pixels.pixelsWide) / scale, height: CGFloat(pixels.pixelsHigh) / scale)
+    return image
+  #else
+    return UIImage(contentsOfFile: file.path)
+  #endif
+}
+
 private final class Pin: MKPointAnnotation {
   let id: String
+  var item: MapMarker
   init(_ item: MapMarker) {
-    id = item.id
+    (id, self.item) = (item.id, item)
     super.init()
     coordinate = item.coordinate.point
     title = item.caption
@@ -68,6 +99,7 @@ private final class Pin: MKPointAnnotation {
 final class MapSurface: MapCamera {
   private var paths: [String: (Path, MKOverlayPathRenderer)] = [:]
   private var pins: [String: Pin] = [:]
+  private var pictures: [String: Picture] = [:]
 
   override func apply(_ props: MapInstance.Props) throws {
     let areas = (props.polygons ?? []).map {
@@ -110,6 +142,12 @@ final class MapSurface: MapCamera {
       else {
         return try reject("markers", "Give each marker a unique ID and valid coordinates.")
       }
+      if let name = item.image, pictures[name] == nil {
+        guard let image = picture(name) else {
+          return try reject("markers", "Add \(name) to the app, or name an SF Symbol.")
+        }
+        pictures[name] = image
+      }
       markers[item.id] = pins[item.id] ?? Pin(item)
     }
 
@@ -137,6 +175,15 @@ final class MapSurface: MapCamera {
           pin.coordinate = item.coordinate.point
         }
         if pin.title != item.caption { pin.title = item.caption }
+        let old = pin.item
+        pin.item = item
+        if (old.image == nil) != (item.image == nil) {
+          // A pin and a picture are views of different classes.
+          map.removeAnnotation(pin)
+          map.addAnnotation(pin)
+        } else if old != item, let view = map.view(for: pin) {
+          show(item, in: view)
+        }
       }
     }
     pins = markers
@@ -149,11 +196,29 @@ final class MapSurface: MapCamera {
   }
 
   @objc func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
-    guard annotation is Pin else { return nil }
-    let view = MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: nil)
+    guard let pin = annotation as? Pin else { return nil }
+    let kind = pin.item.image == nil ? "pin" : "picture"
+    let old = mapView.dequeueReusableAnnotationView(withIdentifier: kind)
+    let make = pin.item.image == nil ? MKMarkerAnnotationView.self : MKAnnotationView.self
+    let view = old ?? make.init(annotation: pin, reuseIdentifier: kind)
+    view.annotation = pin
     view.displayPriority = .required
-    view.titleVisibility = .visible
+    (view as? MKMarkerAnnotationView)?.titleVisibility = .visible
+    show(pin.item, in: view)
     return view
+  }
+
+  private func show(_ item: MapMarker, in view: MKAnnotationView) {
+    if let image = item.image.flatMap({ pictures[$0] }) {
+      if view.image !== image { view.image = image }
+      view.centerOffset.y = item.anchor == .bottom ? -image.size.height / 2 : 0
+    }
+    let name = item.title ?? item.caption
+    #if os(macOS)
+      view.setAccessibilityLabel(name)
+    #else
+      view.accessibilityLabel = name
+    #endif
   }
 
   @objc func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {

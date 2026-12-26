@@ -32,6 +32,14 @@ fn field(name: &str, ty: TypeRef) -> FieldDecl {
     }
 }
 
+fn enumeration(name: &str, members: &[&str], doc: &str) -> EnumDecl {
+    EnumDecl {
+        name: name.into(),
+        members: members.iter().map(|&m| m.into()).collect(),
+        doc: doc.into(),
+    }
+}
+
 const TEXT: TypeRef = TypeRef::String { max_bytes: None };
 
 fn optional(name: &str, ty: TypeRef, doc: &str) -> FieldDecl {
@@ -140,7 +148,11 @@ pub fn projected(layers: bool) -> ModuleSchema {
                 doc: "Settled camera and visible bounds.".into(),
             },
         ],
-        enums: vec![],
+        enums: vec![enumeration(
+            "MapType",
+            &["standard", "muted", "satellite", "hybrid"],
+            "How the map looks.",
+        )],
         slices: vec![SliceDecl {
             name: "core".into(),
             link_unit: String::new(),
@@ -184,6 +196,11 @@ pub fn projected(layers: bool) -> ModuleSchema {
                     optional: true,
                     doc: "Space above the map’s bottom safe edge in CSS pixels.".into(),
                 },
+                optional(
+                    "mapType",
+                    named("MapType"),
+                    "The look on iOS and macOS. The default is `standard`.",
+                ),
             ],
             commands: vec![],
             events: vec![ViewEventDecl {
@@ -235,7 +252,12 @@ pub fn projected(layers: bool) -> ModuleSchema {
     marker.expect("maps interface").fields.extend([
         optional("title", TEXT, "The name for assistive technology. The default is the label."),
         optional("image", TEXT, "A PNG, JPEG or WebP file under assets/, or on iOS and macOS `symbol:sf/<name>`, in place of the pin and its label."),
-        optional("anchor", TEXT, "The part of the image at the coordinate: `center`, the default, or `bottom`."),
+        optional("anchor", named("MapAnchor"), "The part of the image at the coordinate. The default is `center`."),
     ]);
+    schema.enums.push(enumeration(
+        "MapAnchor",
+        &["center", "bottom"],
+        "A point of a marker image.",
+    ));
     schema
 }
