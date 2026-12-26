@@ -291,7 +291,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .update_host_facts(next.clone())
                 .map_err(|_| "host facts refused; check the observing resources")?;
             if changed {
-                self.view.status.changed(false);
+                self.publish_turn(false);
             }
         }
         self.host.facts = Some(Box::new(next));
@@ -372,7 +372,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let changed = if let Some(session) = self.session.as_mut() {
             let changed = session.set_window_page(page)?;
             if changed {
-                self.view.status.changed(false);
+                self.publish_turn(false);
             }
             changed
         } else {
@@ -488,6 +488,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         Some(out)
+    }
+
+    /// The directions of a scroll that `touch-action` leaves to the page when it starts on a
+    /// mounted canvas: 1 for left and right, plus 2 for up and down.
+    #[cfg(not(exact_core_no_std))]
+    pub fn surface_pans(&self, node: u32, generation: u32) -> Option<u32> {
+        let session = self.session.as_ref()?;
+        let slot = session.shown_target(&self.view.numbers, node, generation)?;
+        let bindings = self.plan.node(session.node_site(slot)?).bindings;
+        let action = bindings.iter().map(|id| self.plan.binding(id)).find(|b| {
+            b.kind == exact_plan::BindingKind::Style
+                && b.id == exact_core_plan::vocab::StyleId::TouchAction as u16
+        })?;
+        match exact_core_plan::literal_value(&self.plan, &action)?.as_str()? {
+            "auto" => Some(3),
+            "pan-x" => Some(1),
+            "pan-y" => Some(2),
+            _ => None,
+        }
     }
 
     /// Pops the oldest queued `postMessage(text, target)` command in FIFO order.

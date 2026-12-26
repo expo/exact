@@ -59,7 +59,7 @@ const val FIT_NONE = 3
 const val FIT_SCALE_DOWN = 4
 internal const val FIT_MASK = 7
 
-class SceneNode(var id: Int) : AtomNode() {
+class SceneNode(var id: Int) : LanguageNode() {
     var generation: Int = 0
     var kind: Int = KIND_BOX
     var role: Int = 0
@@ -226,6 +226,7 @@ class SceneNode(var id: Int) : AtomNode() {
         borderColorTop = 0; borderColorRight = 0; borderColorBottom = 0; borderColorLeft = 0
         radiusTL = 0f; radiusTR = 0f; radiusBR = 0f; radiusBL = 0f
         letterSpacing = 0f
+        if (TEXT_LANGUAGE) language = ""
         textColor = 0; fontSize = 0f; fontWeight = 400; fontFamily = 0; textFlags = 0; maxLines = 0; lineHeight = 0f
         textAlign = 0; opacity = 1f; objectFit = FIT_FILL
         clipEnabled = false; clipX = 0f; clipY = 0f; clipW = 0f; clipH = 0f

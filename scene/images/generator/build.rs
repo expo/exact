@@ -692,6 +692,7 @@ fn main() {
         "vectors",
         "vector_images",
         "sdui",
+        "text_language",
         "tier2_text",
     ] {
         println!("cargo:rustc-check-cfg=cfg(exact_{cfg})");
@@ -817,10 +818,13 @@ fn main() {
         !runtime.native && env::var_os(format!("CARGO_CFG_EXACT_{}", name.to_uppercase())).is_some()
     });
     runtime.filter(&mut table);
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android")
-        && env::var_os("CARGO_CFG_EXACT_SDUI").is_none()
-    {
-        omit(&mut table, &["tables"], "sdui");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        for feature in ["sdui", "text_language"] {
+            let cfg = format!("CARGO_CFG_EXACT_{}", feature.to_uppercase());
+            if env::var_os(cfg).is_none() {
+                omit(&mut table, &["tables"], feature);
+            }
+        }
     }
     if !runtime.native && env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_none() {
         table["uikit_styles"]["native"] = Value::Array(vec![]);
@@ -939,6 +943,8 @@ pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
     runtime.filter(&mut selected);
     #[cfg(all(target_os = "android", not(exact_sdui)))]
     omit(&mut selected, &["tables"], "sdui");
+    #[cfg(all(target_os = "android", not(exact_text_language)))]
+    omit(&mut selected, &["tables"], "text_language");
     runtime.reader_table(selected)
 }
 
@@ -1101,7 +1107,10 @@ fn generate(table: &Value, suffix: &str) {
     let mut literal = table.clone();
     let tables = literal["tables"].as_array_mut().unwrap();
     let all = tables.len();
-    tables.retain(|r| r["sparse_extension"] != true);
+    // A build that names its features keeps the languages without the colour roles.
+    let language = env::var_os("CARGO_CFG_EXACT_TEXT_LANGUAGE").is_some();
+    tables
+        .retain(|r| r["sparse_extension"] != true || (language && r["feature"] == "text_language"));
     literal["reserved_arrays"] = (all - tables.len()).into();
     generate_catalogue(&literal, suffix, false);
     if scene_colours() {

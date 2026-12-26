@@ -71,6 +71,7 @@ pub(crate) struct PublicationWork {
     /// Steps from an arm to the one around it.
     pub(crate) arm_visits: std::cell::Cell<usize>,
     pub(crate) reach_walks: std::cell::Cell<usize>,
+    pub(crate) argument_tables: std::cell::Cell<usize>,
     pub(crate) arm_emissions: std::cell::Cell<usize>,
     pub(crate) row_label_scans: std::cell::Cell<usize>,
     pub(crate) timer_guard_reads: std::cell::RefCell<std::collections::BTreeMap<String, usize>>,
@@ -308,6 +309,124 @@ fn seeded_record_two_emit_one_fails_the_handler_census() {
         "{refusal}"
     );
     println!("seed refused: {refusal}");
+}
+
+#[test]
+fn a_handler_that_no_page_shows_is_neither_planned_nor_missed() {
+    // A component body gives `Card` a button, and `Card` draws no content on the web.
+    let card = r#"type Page = { platform: string }
+component App:
+  view:
+    column:
+      Section(title="a")
+      Section(title="b")
+component Section:
+  props:
+    title: string
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      text title
+      Card(title="first"):
+        Card(title="second"):
+          button "Never" press=toggle
+component Card:
+  props:
+    title: string
+  slot
+  state count = 0
+  resource page = exactPage() as shape Page
+  action add:
+    count = count + 1
+  view:
+    column:
+      text title
+      button "Add" press=add
+      if page.platform == "ios":
+        children
+"#;
+    let arm = |arm: &str| {
+        format!(
+            r#"component App:
+  state count = 0
+  state pick: string? = none
+  action add:
+    count = count + 1
+  view:
+    column:
+      text `${{count}}`
+{arm}"#
+        )
+    };
+    let sources = [
+        card.to_owned(),
+        arm("      if false:\n        button \"Never\" press=add\n"),
+        arm("      match pick:\n        some(p):\n          button p press=add\n        none:\n          text \"None\"\n"),
+        arm("      match some(\"a\"):\n        some(p):\n          text p\n        none:\n          button \"Never\" press=add\n"),
+    ];
+    for source in &sources {
+        for development in [false, true] {
+            let (_temp, mut request) = crate::regressions_tests::fixture(source);
+            request.development = development;
+            let result = build(&request);
+            assert_eq!(result.exit_code, 0, "{source}\n{:?}", result.findings);
+        }
+    }
+}
+
+#[test]
+fn seeded_missing_handlers_are_named_by_place_and_event() {
+    let rows: String = (0..13)
+        .map(|i| format!("      button \"Row {i}\" press=add\n"))
+        .collect();
+    let source = format!(
+        r#"component App:
+  state count = 0
+  action add:
+    count = count + 1
+  action typed(value: string):
+    count = count + 1
+  view:
+    column:
+      input value="" input=typed aria-label="Name"
+{rows}      if count == 0:
+        button "Last" press=add
+"#
+    );
+    let (_temp, request) = crate::regressions_tests::fixture(&source);
+    let entry = request.app.join("app.contract");
+    let (compiled, map) = contract::compile_path_mapped(&entry).unwrap();
+    let mut plan = crate::plan::Plan::new(&compiled);
+    plan.places = Some((&map, &request.app));
+    let refusal = |plan: &crate::plan::Plan, recorded: &[u32]| {
+        let mut census = Census::default();
+        for id in recorded {
+            census.record(format!("handler {id}"), "script");
+        }
+        census.handler_count(plan, recorded.len()).unwrap_err()
+    };
+    let all: Vec<u32> = (0..15).collect();
+    assert_eq!(
+        refusal(&plan, &all[1..]),
+        "Handler census: 14 emitted, 14 recorded, 15 planned. \
+         Planned and not emitted: app/app.contract:9 `input` on `input`"
+    );
+    let many = refusal(&plan, &all[..3]);
+    assert!(
+        many.contains("app/app.contract:12 `press` on `button`, "),
+        "{many}"
+    );
+    assert!(many.ends_with(" and 2 more"), "{many}");
+    // This route takes the other arm of the condition around the last button.
+    plan.facts.route_arms = Some([(0, 1)].into()).into();
+    assert_eq!(
+        refusal(&plan, &all),
+        "Handler census: 15 emitted, 15 recorded, 14 planned. \
+         Emitted and not planned: app/app.contract:24 `press` on `button`"
+    );
+    println!("seed refused: {many}");
 }
 
 #[test]

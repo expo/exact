@@ -91,7 +91,7 @@ Check each package's entry for browser requirements.
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas and markers and read the visible bounds | `Map` with MapLibre GL JS |
-| [`@exact/media`](#exactmedia) | Record audio or video and take photos | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto` |
+| [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel` |
 | [`@exact/notifications`](#exactnotifications) | Local reminders and push notifications | `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `pushEvents` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported` |
@@ -106,8 +106,8 @@ Contract imports operations, result shapes, sets of names such as
 `barcode-scanner` view from `@exact/barcode-scanner`, the web `shader` surface
 from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` stream from `@exact/media`, the `networkChanges` stream from
-`@exact/device` and, on the web, the `pushEvents` stream from
-`@exact/notifications`.
+`@exact/device` and, on the web, the `playbackLevel` stream from
+`@exact/media` and the `pushEvents` stream from `@exact/notifications`.
 For other standard streams and views, such as `transferProgress` or
 `Viewfinder`, `exact check` reports
 `contract-module-stream-unsupported` or
@@ -1003,7 +1003,8 @@ records video with sound. The web records audio and takes photos.
 Standalone iOS, Android and macOS apps can use the two audio operations
 [where packages run](#where-packages-run). The same iOS apps can use the
 three video operations. All four hosts support the
-[`audioLevel` stream](#show-a-live-recording-level).
+[`audioLevel` stream](#show-a-live-recording-level). On the web,
+[`playbackLevel`](#show-the-level-of-a-playing-sound) follows a playing `audio`.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -1121,6 +1122,46 @@ component App:
         for peak, i in bars key=i:
           row width=6 height=max(2, peak * 60) background-color="AccentColor"
 ```
+
+#### Show the level of a playing sound
+
+On the web, `playbackLevel(id="…")` reads how loud an `audio` is at the
+moment that is heard, about every 60 ms. Silence is 0 and full scale is 1.
+Add `@exact/media` to `packages`. It needs no microphone and no grant.
+
+```contract
+use playbackLevel from "@exact/media"
+
+component App:
+  resource level = playbackLevel(id="note") as shape number
+  state paused = true
+  action toggle:
+    paused = !paused
+  action halted:
+    paused = true
+  view:
+    column gap=20:
+      audio "assets/note.m4a" id="note" paused=paused pause=halted ended=halted
+      button (paused ? "Play" : "Pause") press=toggle
+      row width=200 height=12:
+        row width=(200 * level) height=12 background-color="AccentColor"
+```
+
+The level includes the element's `volume` and `muted`, but not the volume
+of the device. It is 0 at a pause, at the end and while the sound waits for
+its file. A slow view gets the latest value. In a list, give the `audio` of
+each row its own `id`, such as `id=note.id`.
+
+When a sound starts to play, the page also reads its file for the level. Until
+it has the file, the level is 0. The resource fails, and the sound plays on, if
+
+- the file comes from another site that does not allow the page to read it
+  with [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS),
+- the sound is longer than 10 minutes, or
+- it is a live stream.
+
+After a failure, run `retry level` in an action, for example when it changes
+the `src`. Other hosts refuse `playbackLevel`.
 
 ### `@exact/notifications`
 

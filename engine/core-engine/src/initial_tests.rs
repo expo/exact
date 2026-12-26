@@ -375,6 +375,7 @@ fn ordered_range_replacement_resolves_the_newly_mounted_editor() {
                 generation: host.scene.item(id).unwrap().node.generation,
                 revision: host.scene.header.revision,
                 mode: RangeMode::None,
+                ticket: 0,
             }),
         ),
         HostCommand::ReplaceText(

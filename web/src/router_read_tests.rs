@@ -651,12 +651,87 @@ component App:
             false,
             col == 0,
             None,
+            &[],
             &mut attrs,
         );
         let column = format!(r#"data-route-col="{col}""#);
         assert!(attrs.contains(&column), "{attrs}");
         assert_eq!(attrs.contains("data-route-list"), list, "{attrs}");
     }
+}
+
+/// The columns of a document before its scripts run, by visit: the number, and whether it is a
+/// list or a list that a fold hides.
+fn cold_columns(home: &str, list: &str) -> Vec<(usize, bool, bool)> {
+    let source = r#"routes nav:
+  home "/" split width=320 minWidth=600 render=build:
+    list "/list" split width=280 minWidth=600 render=build:
+      detail "/list/detail" render=build
+  notfound render=build
+component App:
+  state closed = true
+  derive folded = "collapsed"
+  derive pane = closed ? "collapsed" : "none"
+  action turn:
+    closed = !closed
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" position="relative" width="100%" height=400:
+      button "Sidebar" press=turn
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          column navigationKey=`${visit.id}` navigationSplit=HOME position="absolute" inset=0:
+            text "Home"
+        if visit.name == "list":
+          column navigationKey=`${visit.id}` navigationSplit=LIST position="absolute" inset=0:
+            text "List"
+        if visit.name == "detail":
+          column navigationKey=`${visit.id}` position="absolute" inset=0:
+            text "Detail"
+"#
+    .replace("HOME", home)
+    .replace("LIST", list);
+    let (_temp, request) = fixture(&source);
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["list/detail/index.html"]).unwrap();
+    let asks = |file: &Vec<u8>| String::from_utf8_lossy(file).contains(",ask:");
+    assert!(site.files.values().any(asks), "{home} {list}");
+    let pane = |visit: usize| {
+        let (_, tag) = html
+            .split_once(&format!("data-exact-visit=\"{visit}\""))
+            .unwrap();
+        let tag = tag.split_once('>').unwrap().0;
+        let (_, column) = tag.split_once("data-route-col=\"").unwrap();
+        let fold = tag.contains("data-route-split-fold-hide");
+        (
+            column[..1].parse().unwrap(),
+            tag.contains("data-route-list"),
+            fold,
+        )
+    };
+    (0..3).map(pane).collect()
+}
+
+#[test]
+fn a_cold_document_counts_no_column_for_a_collapsed_pane() {
+    let (open, folded, closed) = ((0, true, false), (0, true, true), (0, false, false));
+    let detail = |column| (column, false, false);
+    assert_eq!(cold_columns("pane", "pane")[2], detail(0));
+    for collapsed in ["pane", "folded", r#""collapsed""#] {
+        // Beside an open list, the detail is the second column.
+        assert_eq!(
+            cold_columns(collapsed, r#""none""#),
+            [closed, open, detail(1)]
+        );
+        assert_eq!(
+            cold_columns(r#""none""#, collapsed),
+            [open, detail(1), detail(1)]
+        );
+    }
+    // With nothing collapsed there are three columns, and a fold hides the first.
+    assert_eq!(
+        cold_columns(r#""none""#, r#""280""#),
+        [folded, (1, true, false), detail(2)]
+    );
 }
 
 #[test]

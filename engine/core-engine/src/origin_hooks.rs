@@ -118,7 +118,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Only actions that read geometry need the current root-relative frames.
     pub(super) fn sync_geometry_frames(&mut self) {
         if let Some(session) = &mut self.session {
-            Self::refresh_frames(session, &mut self.view, &self.inspect, &self.admitted);
+            Self::refresh_frames(session, &mut self.view, &self.inspect);
         }
     }
 
@@ -126,11 +126,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session: &mut Session<DATA, SELECT>,
         view: &mut PublicationState<SELECT>,
         _inspect: &InspectionState,
-        admitted: &Admitted<DATA, SELECT>,
     ) {
         use exact_core::scene_delta::StringProperty;
         let epoch = session.core().scene_base().head;
-        let reads = session.layout_reads(admitted.layout_reads());
+        let reads = session.layout_reads();
         if !reads.any {
             return;
         }
@@ -152,8 +151,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let reader = session.reader();
         let mut geometry = exact_core_plan::Geometry::default();
-        #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
-        let measures = admitted.used().contains_key("stdlib.scrollMetrics");
         (geometry.frames, geometry.transformed) = tables.action_frames(|node| {
             let row = reader.get(reader.resolve(node.node)?)?;
             let name = row.properties.owned(StringProperty::Id).ok().flatten();
@@ -166,7 +163,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 [0.; 2]
             };
             #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
-            if let Some(id) = name.as_ref().filter(|_| measures) {
+            if let Some(id) = name.as_ref().filter(|_| reads.scrollers) {
                 // A later element with the same id replaces an earlier one, as in `frames`.
                 geometry.scrollers.remove(id);
                 let insets = view.scroll_insets.get(&row.id);

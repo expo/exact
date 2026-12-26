@@ -66,9 +66,10 @@ class MinContentTest {
     @Test
     fun aWordOfSeveralRunsStaysWhole() {
         val text = "unbelievable stuff"
-        val runs = ByteBuffer.allocate(3 * 18).order(ByteOrder.LITTLE_ENDIAN)
+        val runs = ByteBuffer.allocate(3 * 29).order(ByteOrder.LITTLE_ENDIAN)
         for ((end, weight) in listOf(2 to 400, 8 to 700, text.length to 400)) {
             runs.putInt(end).putFloat(16f).putShort(weight.toShort()).putShort(0).put(0).put(0).putFloat(0f)
+                .put(ByteArray(11))
         }
         val word = SpannableString("unbelievable").apply {
             setSpan(StyleSpan(Typeface.BOLD), 2, 8, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)

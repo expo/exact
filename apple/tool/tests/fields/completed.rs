@@ -1192,6 +1192,16 @@ fn app_actions_join_the_uikit_selection_menu() -> Result<()> {
 }
 
 #[test]
+#[ignore = "asks mounted UIKit editors for a selection"]
+fn a_selection_answers_the_action_that_asked_for_it() -> Result<()> {
+    run_editors(
+        "selection-answers",
+        include_str!("selection-answers.contract"),
+    )?
+    .delete()
+}
+
+#[test]
 #[ignore = "replaces text ranges in mounted UIKit editors"]
 fn a_text_range_ends_with_the_text_it_was_taken_from() -> Result<()> {
     run_editors("text-ranges", include_str!("text-ranges.contract"))?.delete()
