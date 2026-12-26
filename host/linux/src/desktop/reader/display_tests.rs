@@ -330,12 +330,13 @@ fn answer(mut stream: std::net::TcpStream, port: u16, seen: &Asked) {
         "/crowd" => ("/calm".into(), format!("http://localhost:{port}/inner")),
         _ => Default::default(),
     };
-    let race = r#"<script>let n = 0; if ("GOES") setInterval(() => {
-        if (n >= 100) return;
-        location = n % 20 ? "GOES" : "/go";
-        for (let i = 0; i < 10; i++) setTimeout(() => {
-            document.body.append(Object.assign(document.createElement("iframe"), { src: "FRAME?" + ++n, hidden: true }));
-        });
+    // The page then starts again, since a step gets out only now and then.
+    let race = r#"<script>let n = 0;
+    const add = () => document.body.append(Object.assign(document.createElement("iframe"), { src: "FRAME?" + ++n, hidden: true }));
+    const timer = "GOES" && setInterval(() => {
+        if (n >= 50) { clearInterval(timer); setTimeout(() => location.reload(), 150); return; }
+        location = n == 20 ? "/go" : "GOES";
+        for (let i = 0; i < 10; i++) setTimeout(add);
     }, 10)</script>"#;
     let next = if path == "/calm" { "/go" } else { "/next" };
     let race = race.replace("GOES", &goes).replace("FRAME", &frame);
@@ -408,14 +409,13 @@ fn seeded_a_web_page_stays_at_its_address_and_in_its_sandbox() {
         leaves.window.destroy();
 
         let races = Tab::new(shared.clone(), &format!("{home}/race"), "allow-scripts");
-        until("a page with many frames", || {
+        until("a page that starts again", || {
             races.loads();
             let asked = asked.lock().unwrap();
-            let frames = asked.iter().filter(|(at, _)| at.starts_with("/inner?"));
-            frames.count() >= 50
+            asked.iter().filter(|(at, _)| at == "/race").count() > 8
+                || asked.iter().any(|(at, _)| at == "/raced")
         })
         .await;
-        glib::timeout_future(Duration::from_millis(500)).await;
         assert!(!went("/raced"), "the other site had a request");
         assert_eq!(races.address(), format!("{home}/race"));
         races.window.destroy();
