@@ -788,18 +788,12 @@ fn only_apple_hosts_scroll_a_box_and_read_scrollers_and_ranges() {
         let page = missing(host, "scrollBy(0, 200)");
         assert!(page.contains_key("command.scrollBy.page"), "{page:?}");
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
-        for (key, line) in [
+        for (key, call) in [
             ("command.scrollBy", "scrollBy(\"feed\", 0, 200)"),
-            (
-                "stdlib.scrollMetrics",
-                "read = scrollMetrics(\"feed\") == none",
-            ),
-            (
-                "stdlib.rangeFrame",
-                "read = rangeFrame(\"feed\", 0, 1).unavailable",
-            ),
+            ("stdlib.scrollMetrics", "let m = scrollMetrics(\"feed\")"),
+            ("stdlib.rangeFrame", "let r = rangeFrame(\"feed\", 0, 1)"),
         ] {
-            let missing = missing(host, line);
+            let missing = missing(host, call);
             assert_eq!(missing.contains_key(key), !apple, "{missing:?}");
         }
     }

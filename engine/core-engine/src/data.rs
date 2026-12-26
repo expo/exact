@@ -28,6 +28,19 @@ impl Capability {
     }
 }
 
+/// The text of a committed clipboard command.
+pub(crate) fn clipboard_text<'a>(
+    plan: &exact_plan::Plan,
+    name: &str,
+    args: &'a [exact_plan::Value],
+) -> Option<&'a str> {
+    match (plan.module_named(name), args) {
+        (None, [value]) => value.as_str(),
+        (Some(_), [exact_plan::Value::Record(fields)]) if fields.len() == 1 => fields[0].as_str(),
+        _ => None,
+    }
+}
+
 /// Products without sources link no delivery, release or replay handlers: `DATA` gates each.
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
@@ -405,14 +418,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let plan = &self.plan;
             let copy = |name: &str| exact_core_plan::clipboard_command(plan, name);
             for (name, args) in session.drain_matching_commands(copy) {
-                let text = match (plan.module_named(&name), args.as_slice()) {
-                    (None, [value]) => value.as_str(),
-                    (Some(_), [exact_plan::Value::Record(fields)]) if fields.len() == 1 => {
-                        fields[0].as_str()
-                    }
-                    _ => None,
-                };
-                if let Some(text) = text {
+                if let Some(text) = clipboard_text(plan, &name, &args) {
                     write(text);
                 }
             }

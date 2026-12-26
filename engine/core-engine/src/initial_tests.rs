@@ -172,6 +172,42 @@ fn a_list_populated_and_revealed_in_one_turn_publishes_the_requested_row() {
 
 #[cfg(any(exact_host_appkit, target_os = "ios"))]
 #[test]
+fn a_reveal_starts_at_the_side_where_its_scroller_starts() {
+    use super::*;
+    use crate::failure_tests::{Host, Op};
+
+    let plan = contract::compile(
+        r#"component App
+  action reveal
+    scrollIntoView("card", inline="start")
+    scrollIntoView("card", inline="end")
+    scrollIntoView("card", inline="center")
+    scrollIntoView("other", inline="start")
+  view
+    column direction="rtl"
+      button "Reveal" press=reveal testId="reveal"
+      scroll width=100 height=40 overflow-x="auto"
+        row direction="ltr" id="card" width=300 height=40
+      scroll width=100 height=40 overflow-x="auto" direction="ltr"
+        row direction="rtl" id="other" width=300 height=40
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    host.apply(&Op::Press("reveal"));
+    let mut sides = Vec::new();
+    for command in host.engine.take_host_commands() {
+        if let HostCommand::Reveal(_, RevealPosition::Align { inline, .. }) = command {
+            sides.push(inline);
+        }
+    }
+    assert_eq!(sides, [2, 0, 1, 0]);
+}
+
+#[cfg(any(exact_host_appkit, target_os = "ios"))]
+#[test]
 fn select_text_targets_the_newly_presented_field_and_then_the_unchanged_field() {
     use super::*;
     use crate::failure_tests::{Host, Op};

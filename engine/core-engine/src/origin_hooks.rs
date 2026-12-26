@@ -246,6 +246,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             window.map_or(port.maximum, |(_, maximum)| maximum),
         ];
         let mut offset = travel;
+        // Such a scroller starts at its right end, and a browser counts down from there.
+        let left = style.scrolls_left() && Self::scrolls_across(&style, &port);
+        if left {
+            offset[0] = port.horizontal_maximum - offset[0];
+        }
         let mut content = [0.; 2];
         let mut client = [0.; 2];
         for axis in 0..2 {
@@ -265,11 +270,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 offset[axis] = end;
             }
         }
-        if style.direction == exact_core_plan::Direction::Rtl && offset[0] != 0. {
+        if left && offset[0] != 0. {
             offset[0] = -offset[0];
         }
         let ([x, y], [w, h], [cw, ch]) = (offset, content, client);
         Some([x, y, w, h, cw, ch])
+    }
+
+    /// Content that overflows on one side only cannot move along the other.
+    fn scrolls_across(
+        style: &exact_core::style_ir::ComputedStyle,
+        port: &exact_core::layout_seam::ScrollPort,
+    ) -> bool {
+        match (port.horizontal_maximum > 0., port.maximum > 0.) {
+            (across, down) if across != down => across,
+            _ => style.horizontal_scroll(),
+        }
     }
 
     /// How far a scroller's content has travelled across and down.
@@ -283,19 +299,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let offset = numbers.scroll_offset(id);
         let core = session.core();
-        let horizontal = offset != 0.
-            && core.scroll_port(id).is_some_and(|port| {
-                match (port.horizontal_maximum > 0., port.maximum > 0.) {
-                    // Content that overflows on one side only cannot move along the other.
-                    (across, down) if across != down => across,
-                    _ => core
-                        .computed_style(id)
-                        .is_some_and(|style| style.horizontal_scroll()),
-                }
-            });
-        match horizontal {
-            true => [offset, 0.],
-            false => [0., offset],
+        let Some((style, port)) = core.computed_style(id).zip(core.scroll_port(id)) else {
+            return [0., offset];
+        };
+        if !Self::scrolls_across(&style, &port) {
+            [0., offset]
+        } else if style.horizontal_scroll() && style.scrolls_left() {
+            // The children lie to the right of the left edge that a host scrolls from.
+            [port.horizontal_maximum - offset, 0.]
+        } else {
+            [offset, 0.]
         }
     }
 

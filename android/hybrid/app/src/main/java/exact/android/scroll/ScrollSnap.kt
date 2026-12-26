@@ -78,7 +78,8 @@ open class ScrollSnapHost : PullRefreshHost() {
         if (settling && owner === dragOwner && across == dragAcross) {
             val at = if (across) scroller.currX else scroller.currY
             val end = if (across) scroller.finalX else scroller.finalY
-            if (at != end && at == (offset * density).roundToInt()) dragFrom = end / density
+            val moved = if (across) node.glideX else 0f
+            if (at != end && at == ((offset - moved) * density).roundToInt()) dragFrom = end / density + moved
         }
         settling = false
         dragOwner = owner
