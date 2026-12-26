@@ -4769,6 +4769,7 @@ grow = [
   [1, "Protocol handlers and background audio of an app without a native module enter its release record"],
   [218, "The installable desktop-window module adds its Swift provider, its declaration and the accessor that gives a provider the window of the calling page."],
   [268, "An app can let a person choose contacts in the system's picker on iOS, Android and the web, and receives only the names, numbers and addresses that the person chose."],
+  [275, "The scanner's web view reads codes from the camera and carries its own decoder worker, which an app without the view does not load."],
 ]
 
 [[piece]]
