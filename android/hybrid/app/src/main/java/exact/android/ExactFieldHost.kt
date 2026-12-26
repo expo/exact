@@ -89,7 +89,7 @@ internal class ExactFieldHost(
     private val axManager = context.getSystemService(AccessibilityManager::class.java)
 
     init {
-        if (FIELD_MOTION) canvasView?.fieldHost = this
+        if (FIELD_MOTION || EXIT_MOTION) canvasView?.fieldHost = this
     }
 
     internal open class ExactEditText(context: Context) : InputEditText(context) {

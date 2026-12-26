@@ -1,10 +1,9 @@
 //! CSS keyframes on the engine that plays the canvas's transitions (LLP 1055 D5).
-use crate::gestures::HybridGestureSession;
 use exact_motion::animation::Keyframe;
 use exact_motion::{
-    Animation, Animations, Direction, Easing, FillMode, Keyframes, LinearStop, Property, Value,
+    Animation, Direction, Easing, FillMode, Keyframes, LinearStop, Property, Value,
 };
-use exact_scene::motion::{decode_base64_wire, WireAnim, WireEasing, WireStop};
+use exact_scene::motion::{WireAnim, WireEasing, WireStop};
 
 fn easing(wire: &WireEasing) -> Easing {
     match wire {
@@ -56,7 +55,7 @@ fn keyframe(stop: &WireStop) -> Keyframe {
     }
 }
 
-fn animation(wire: &WireAnim) -> Animation {
+pub(crate) fn animation(wire: &WireAnim) -> Animation {
     Animation {
         name: wire.name.clone(),
         duration: f64::from(wire.duration_ms) / 1000.,
@@ -73,14 +72,15 @@ fn animation(wire: &WireAnim) -> Animation {
     }
 }
 
-impl HybridGestureSession {
+#[cfg(any(test, exact_android_keyframes))]
+impl crate::gestures::HybridGestureSession {
     /// Play the entry list of an `EXKA` row, or stop at an empty one. An animation that was already
     /// playing under its name goes on. With animations off, a list that ends is over at once and an
     /// endless one never starts.
     pub fn play_keyframes(&mut self, node: u64, wire: &str, now: f64, still: bool) -> bool {
-        let mut list = Animations::NONE;
+        let mut list = exact_motion::Animations::NONE;
         if !wire.is_empty() {
-            let Ok(motion) = decode_base64_wire(wire) else {
+            let Ok(motion) = exact_scene::motion::decode_base64_wire(wire) else {
                 return false;
             };
             list.0.extend(motion.enter.iter().map(animation));
