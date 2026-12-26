@@ -60,19 +60,16 @@ fn seeded_macos_capture_entitlements_remain_independent_of_apple_sign_in() {
     let mut packages = super::local::Packages::default();
     for camera in [false, true] {
         for microphone in [false, true] {
-            packages.purposes.clear();
+            packages.entitlements.clear();
             let mut keys = String::new();
-            if camera {
-                packages
-                    .purposes
-                    .insert("NSCameraUsageDescription".into(), "Scan".into());
-                keys.push_str("<key>com.apple.security.device.camera</key><true/>");
-            }
-            if microphone {
-                packages
-                    .purposes
-                    .insert("NSMicrophoneUsageDescription".into(), "Record".into());
-                keys.push_str("<key>com.apple.security.device.audio-input</key><true/>");
+            for (granted, name) in [
+                (microphone, "com.apple.security.device.audio-input"),
+                (camera, "com.apple.security.device.camera"),
+            ] {
+                if granted {
+                    packages.entitlements.insert(name);
+                    keys += &format!("<key>{name}</key><true/>");
+                }
             }
             packages.apple_sign_in = false;
             assert_eq!(
