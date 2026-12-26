@@ -920,6 +920,7 @@ grow = [
   [4, "Deny a kept-secret write before reading its value. `exact:secrets` checked the size of a value, and recorded it for the disclosure check, before it knew whether the call may write."],
   [75, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
   [66, "Name the hosts that refuse sounds in `exact migrate`. `exact migrate` said that no host plays a declared `sound`."],
+  [5, "`exact check <host>` says when errors in the app kept it from asking the host."],
   [8, "Keep a query's panic in its call, and follow deletions and broken links in dev. Three gaps for an app that brings its own Rust:"],
   [4, "`exact check` refuses `--stdin-as` without `--stdin`, so an editor never gets a result for a saved file in place of its buffer."],
 ]
@@ -930,6 +931,9 @@ check = "cargo test -p exact-diag"
 seeded = "cargo test -p exact-diag --test fixtures seeded::seeded_"
 interface = "diag/src/lib.rs"
 ceiling = 903
+grow = [
+  [5, "Every printed finding starts its message with its code, so a reader who looks for one form misses none."],
+]
 
 [[piece]]
 path = "scene"
@@ -2170,6 +2174,7 @@ grow = [
   [1, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
   [18, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
   [2, "Index once what each element of a plan holds. Admission asks a selection group, a hidden box and a line that shrinks to its box what they hold."],
+  [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
 ]
 
 [[piece]]
@@ -2287,6 +2292,7 @@ grow = [
   [285, "The queue's static checks reported no piece over its ceiling."],
   [6, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
   [481, "Let a browser test move the page's clock, reload, and check state, sends, layout, names, focus and failures with the rules of the hostless driver"],
+  [27, "Let an app that calls an Exact package pass exact verify. `exact verify` stopped with `verify.incomplete` in an app that sends to an `@exact/` package, because no hostless model presents one."],
 ]
 
 [[piece]]
@@ -3366,8 +3372,9 @@ grow = [
   [10, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
   [9, "Compile only the plan validator that a product selects."],
   [27, "Index once what each element of a plan holds. Admission asks a selection group, a hidden box and a line that shrinks to its box what they hold."],
+  [21, "A test that cannot run without a host names a layout that a state changes, with its line."],
   [13, "Keep a query's panic in its call, and follow deletions and broken links in dev. Three gaps for an app that brings its own Rust:"],
-  [11, "The compiler and the terminal host decide by one rule whether two keyboard shortcuts are the same, whatever the order of the modifiers and the letter case."],
+  [89, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
 ]
 
 [[piece]]
@@ -6509,6 +6516,7 @@ grow = [
   [5, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
   [2, "A blurred inset shadow draws the same way on screen and in a picture, and its spread keeps the authored opacity."],
   [35, "A large paste into a macOS textarea is reported once, and AppKit's own edits have the names of a browser."],
+  [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
 ]
 
 [[piece]]
