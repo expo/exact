@@ -978,8 +978,6 @@ pub(crate) fn script(
         )?;
         crate::list_window::wire_recycling(&mut windows, plan, census, page.boot.rows)?;
         js.push_str(&windows);
-    } else if kinds.contains(&E::Intersect) {
-        js.push_str(include_str!("list-window-intersection.js"));
     }
     js = crate::leaf_updates::wire(plan, js)?;
     if census.mode_children {

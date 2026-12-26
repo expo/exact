@@ -180,6 +180,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "command.requestFullscreen" | "handlers.event.fullscreenchange" => "Remove this use from the native entry. Only the web can show an individual element full screen.",
         "command.exitFullscreen" => "Remove this call from this entry. Only the web and macOS support it.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
+        "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => "Only the web answers what is under a point. Put the handler on each element that can be under it, or compare the point with `frame(id)`.",
         "command.format" => FORMAT_REPAIR,
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.fit" => "Omit `text-fit`. `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"` cuts off a long line at its font size.",
@@ -696,6 +697,11 @@ fn span_to_range(
 
 #[test]
 fn select_repairs_distinguish_host_support_from_invalid_children() {
+    for name in ["elementFromPoint", "elementsFromPoint"] {
+        assert!(binding_repair(&format!("stdlib.{name}"))
+            .unwrap()
+            .contains("Only the web"));
+    }
     assert!(binding_repair("select.options")
         .unwrap()
         .contains("button for each choice"));

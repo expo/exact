@@ -126,6 +126,7 @@ fn sanitize_embed_body(
         ("document.addEventListener('", "__on(document,'"),
         ("r.addEventListener('", "__on(r,'"),
         ("routeSplitMedia.addEventListener('", "__on(routeSplitMedia,'"),
+        ("const domId=node.id", "const domId=__ownId(node.id)"),
         ("new ResizeObserver(", "new __RO("),
         ("new MutationObserver(", "new __MO("),
         ("new BroadcastChannel(", "new __BC("),
@@ -384,6 +385,11 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
     } else {
         "appendChild"
     };
+    // The id that the app wrote. `instPrefix` puts the instance before it.
+    let own_id = crate::control_emission::pick(
+        sanitized_body.contains("__ownId("),
+        "const __ownId=id=>!shadow&&id.startsWith(instId+'-')?id.slice(instId.length+1):id;\n  ",
+    );
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
     let mut out = format!(
@@ -400,7 +406,7 @@ export function mount(host,opts={{}}){{\n\
   const routeEmbedStorageKey=typeof storageKey==='string'?storageKey:'';\n\
   const instId='ex'+(++__exactInstSeq);\n\
   const instPrefix=id=>shadow?id:(id?instId+'-'+id:id);\n\
-  let container;\n\
+  {own_id}let container;\n\
   if(shadow){{\n\
     const sr=host.shadowRoot||host.attachShadow({{mode:'open'}});\n\
     sr.textContent='';\n\

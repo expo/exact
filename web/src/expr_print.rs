@@ -624,9 +624,12 @@ pub(super) fn call(
         }
     }
     let text = |i: usize| args.get(i)?.value.as_ref()?.as_str();
-    use Stdlib::{At, Concat, First, Flat, Range, Slice, SortBy, Split};
+    use Stdlib::{At, Concat, ElementsFromPoint, First, Flat, Range, Slice, SortBy, Split};
     let (disposition, helper) = call_form(f, |i| args[i].value.clone());
-    let list = matches!(f, Concat | Flat | Slice | Split | Range | SortBy);
+    let list = matches!(
+        f,
+        Concat | Flat | Slice | Split | Range | SortBy | ElementsFromPoint
+    );
     let (style_type, empty) = match f {
         First | At => (args[0].selected_type(), false),
         Flat | SortBy => (args[0].style_type, args[0].empty),
