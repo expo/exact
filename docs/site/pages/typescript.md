@@ -97,7 +97,7 @@ The page shows **3 words, longest: TypeScript**. Clear the field and select **Sa
 
 To run the same functions in ibex, [install the TypeScript tools](#check-your-code) for the import from `./text`. Add `app.test.contract` to the folder and run `target/debug/exact test words`.
 
-```contract app.test.contract
+```contract-test app.test.contract
 test "summary":
   clock settle
   expect text "summary" == "3 words, longest: TypeScript"
@@ -113,7 +113,7 @@ test "empty title":
 
 To update a total on the same tap that sends a write, derive the displayed value in Contract. Suppose each mark adds one to the total and the app sends one mark at a time.
 
-```contract
+```text
   resource total = loadTotal() as shape number else empty()
   mutation marked as shape bool refreshes total
   derive shownTotal = pending(marked) ? total + 1 : total

@@ -28,6 +28,8 @@ mod reader;
 
 #[path = "desktop/regions.rs"]
 mod regions;
+#[path = "desktop/script_requests.rs"]
+mod script_requests;
 #[path = "desktop/scroll.rs"]
 mod scroll;
 #[path = "desktop/transfers.rs"]
@@ -105,42 +107,6 @@ fn seeded_script_packages_verify_the_export_on_every_load() {
         changed.payload = Some(Payload::Script(bytes));
         assert!(script::decode(&encode(&changed, &plan).unwrap()).is_err());
     }
-}
-
-#[test]
-fn seeded_only_an_app_that_sends_gets_the_presenter_with_a_client() {
-    use exact_js_ibex_compile::{compile_bundle, BundleInput};
-    use exact_linux_api::{script, MotionWindow, Payload};
-    let (dir, plan) = app("web-fixture/data");
-    let sends = |name: &str| {
-        let source = format!(
-            "import {{ fetch }} from \"exact:http\";
-function {name}(word) {{ fetch(\"https://a.test/\" + word); return 6; }}
-export {{ {name} }};"
-        );
-        let range = source.rfind("export {").unwrap()..source.len();
-        let names = [(name.to_owned(), name.to_owned())];
-        let input = BundleInput::admit(&source, range.clone(), &names).unwrap();
-        let module = compile_bundle("app.bundle.mjs", &input.with_http(), Some(range)).unwrap();
-        module.with_fetch_grants(&["net.fetch https://a.test".into()])
-    };
-    script::describe(&dir, &plan, false, sends("other").bytes).unwrap_err();
-    let mut product = script::describe(&dir, &plan, false, sends("countLetters").bytes).unwrap();
-    let provider = product.provider(&plan);
-    assert_eq!(provider, Provider::ScriptHttp);
-    assert_eq!(provider.runner(), "exact-linux-script-http");
-    assert_eq!(provider.base(), Provider::Script);
-    let moving = Provider::MotionWindow(MotionWindow::ScriptHttp);
-    assert_eq!(moving.runner(), "exact-linux-script-http-motion");
-    assert_eq!(moving.base(), Provider::Script);
-    let package = encode(&product, &plan).unwrap();
-    script::decode_sending::<false>(&package, provider).unwrap();
-    assert!(script::decode_for(&package, Provider::Script).is_err());
-    product.payload = Some(Payload::Script(sends("other").bytes));
-    let changed = encode(&product, &plan).unwrap();
-    assert!(script::decode_sending::<false>(&changed, provider).is_err());
-    product.payload = Some(Payload::Script(Vec::new()));
-    assert_eq!(product.provider(&plan), Provider::Script);
 }
 
 fn boot(plan: exact_plan::Plan, size: (u32, u32)) -> exact_linux::Host {
