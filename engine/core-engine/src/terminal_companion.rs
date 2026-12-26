@@ -30,14 +30,23 @@ pub struct FieldPreferences {
     pub placeholder_colour: Option<[u32; 2]>,
 }
 
-fn preferences(row: &TextNode, colour: Option<[u32; 2]>) -> Option<Box<FieldPreferences>> {
+fn preferences(
+    row: &TextNode,
+    control: Option<&str>,
+    colour: Option<[u32; 2]>,
+) -> Option<Box<FieldPreferences>> {
     let prefs = FieldPreferences {
         autofocus: carried_bool(row, PropId::Autofocus),
         autocorrect: carried_str(row, PropId::Autocorrect),
         spellcheck: carried_str(row, PropId::Spellcheck).and_then(|v| v.parse().ok()),
         text_replacement: row.properties.flag(PropId::TextReplacement as u16),
         input_mode: carried_str(row, PropId::InputMode),
-        max_length: carried_int(row, PropId::Maxlength).and_then(|n| u32::try_from(n).ok()),
+        max_length: carried_int(row, PropId::Maxlength).and_then(|n| {
+            let bound = carried_str(row, PropId::Type);
+            let ty = bound.as_deref().or(control).unwrap_or("text");
+            let limit = exact_schema::control::text_maxlength(&ty.to_ascii_lowercase(), n)?;
+            u32::try_from(limit).ok()
+        }),
         capitalization: carried_str(row, PropId::Autocapitalize),
         completion: carried_str(row, PropId::Autocomplete),
         enter_key: carried_str(row, PropId::EnterKeyHint),
@@ -741,7 +750,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             };
             let frame = reader.host_frame(row);
             let paint = reader.paint(site.declaration, row, [frame[2], frame[3]]);
-            if preferences(row, paint.as_ref().and_then(|p| p.placeholder)) != prev.preferences
+            let control = self.view.sites.control(site);
+            let colour = paint.as_ref().and_then(|p| p.placeholder);
+            if preferences(row, control, colour) != prev.preferences
                 || carried::markdown_in(row.properties.carried().as_deref()) != prev.markup_markdown
                 || navigation(row) != prev.navigation
                 || carried_str(row, PropId::HeadTitle) != prev.head_title
@@ -1363,7 +1374,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             (meta.tint, meta.tint_role) = tint(row, paint.as_ref(), meta.image_source.as_deref());
             let colour = paint.as_ref().and_then(|p| p.placeholder);
             if carried || colour.is_some() {
-                meta.preferences = preferences(row, colour);
+                let control = site_info.and_then(|(_, site)| self.view.sites.control(site));
+                meta.preferences = preferences(row, control, colour);
             }
             if let Some(opacity) = paint.and_then(|p| p.opacity) {
                 meta.opacity = opacity;
