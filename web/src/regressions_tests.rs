@@ -1234,12 +1234,13 @@ component App:
 }
 
 #[test]
-fn translate_and_filter_transitions_print_as_css() {
+fn translate_filter_and_transform_transitions_print_as_css() {
     let html = crate::expr_tests::build(
         r#"component App:
   view:
     column translate="10px 0px" transition="translate 200ms ease":
       text "Hi" filter="blur(4px)" transition="filter 200ms ease"
+      box transform="skewX(-3deg) scaleY(1.06)" transition="transform 300ms ease"
 "#,
     )
     .unwrap();
@@ -1248,6 +1249,8 @@ fn translate_and_filter_transitions_print_as_css() {
         "transition:translate 0.2s ease 0s;",
         "filter:blur(4px);",
         "transition:filter 0.2s ease 0s;",
+        "transform:skewX(-3deg) scale(1, 1.06);",
+        "transition:transform 0.3s ease 0s;",
     ] {
         assert!(html.contains(css), "{css} missing from {html}");
     }

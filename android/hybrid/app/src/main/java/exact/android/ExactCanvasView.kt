@@ -816,7 +816,9 @@ class ExactCanvasView(
             } else {
                 val requestW = scene.keyboardMotion.imageWidth(node)?.times(density) ?: if (node.animatingLayout) node.width * density else wPx
                 val requestH = scene.keyboardMotion.imageHeight(node)?.times(density) ?: if (node.animatingLayout) node.height * density else hPx
-                val bmp = images.getOrFetch(node.imageUrl, ceil(requestW).toInt(), ceil(requestH).toInt(), node.objectFit)
+                val fit = if (IMAGE_BLUR) scene.imageFit(node, density) else node.objectFit
+                val ready = images.getOrFetch(node.imageUrl, ceil(requestW).toInt(), ceil(requestH).toInt(), fit)
+                val bmp = if (IMAGE_BLUR) scene.shownImage(node, ready) else ready
                 if (bmp != null) {
                     primitives.drawFittedBitmap(canvas, bmp, node, wPx, hPx, hasRadius)
                 }

@@ -77,7 +77,7 @@ exact-collection-door = { path = "../../engine/api/collections", optional = true
 getrandom = { version = "0.4", optional = true }
 exact-store-api = { path = "../../store/api", optional = true }
 exact-store-sqlite = { path = "../../store/sqlite", optional = true }
-webkit6 = { version = "=0.5.0", optional = true }
+libloading = { version = "0.8", optional = true }
 tempfile = { version = "3", optional = true }
 scraper = { version = "0.29", default-features = false, optional = true }
 exact-markdown = { path = "../../markdown", optional = true }
@@ -113,7 +113,7 @@ exact-data-actor-api = { path = "../../data/actor-api" }
 exact-vector = { path = "../../vector" }
 sha2 = "0.10"
 tempfile = "3"
-exact-linux-api = { path = "api", features = ["local-photos","account","script","query-clock","transfers","tray","collections"] }
+exact-linux-api = { path = "api", features = ["local-photos","account","script","query-clock","transfers","tray","collections","reader"] }
 contract = { path = "../../contract/cli" }
 png = "0.18"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "webp"]}
@@ -202,8 +202,9 @@ drag-source = ["exact-core-engine/typed-drag"]
 drag-trial = ["transfers"]
 glass-trial = ["desktop"]
 transfers = ["rustix/process", "dep:tempfile", "dep:scraper", "commands", "exact-linux-api/transfers", "drag-source"]
-reader-trial = ["desktop", "exact-core-engine/document-reader", "dep:tempfile", "dep:webkit6"]
-guest-trial = ["reader-trial", "dep:getrandom", "exact-linux-api/bundled-page"]
+# Pages in an `iframe`. WebKitGTK opens with the first one (LLP 1231.000 D20).
+reader = ["desktop", "exact-linux-api/reader", "exact-core-engine/document-reader", "dep:tempfile", "dep:libloading"]
+guest-trial = ["reader", "dep:getrandom", "exact-linux-api/bundled-page"]
 page-activities = ["vulkan-canvas", "guest-trial", "exact-linux-api/page-activities"]
 world-trial = ["desktop"]
 canvas-trial = ["query-clock", "exact-core-engine/canvas-draw"]
@@ -298,7 +299,7 @@ required-features = ["drag-trial"]
 [[example]]
 name = "gtk-reader"
 path = "trials/gtk/reader.rs"
-required-features = ["reader-trial"]
+required-features = ["reader"]
 
 [[example]]
 name = "gtk-showcase"

@@ -134,7 +134,7 @@ enum Running {
     Module(ModuleAsk),
     /// Answers on the session's thread.
     Inline(ModuleWorker, ModuleNotice),
-    /// The functions of an authored test, whose replies the session can hold.
+    /// The functions of `app.ts`, whose requests the session answers.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Script(crate::scripts::Scripts),
 }
@@ -736,21 +736,11 @@ impl crate::startup::SuiteBuild {
         faults: Option<&Faults>,
         mode: CompileMode,
     ) -> Result<Option<ModuleWorker>, String> {
-        let secrets = keeps_secrets(faults, mode);
-        Ok(match self.module(app, plan, map, secrets)? {
-            Module::Process => None,
-            Module::Fixed(answers) => Some(Box::new(move |_, source, args| {
-                let key = (source, args);
-                Some(match answers.get(&key) {
-                    Some(bytes) => Reply::Called(Ok(bytes.clone())),
-                    None => failed(&key.0, "Missing Rust answer for these arguments"),
-                })
-            })),
-            Module::TypeScript(bytes) => Some(script_worker(plan, bytes, faults, mode)?),
-        })
+        let module = self.module(app, plan, map, keeps_secrets(faults, mode))?;
+        answers(module, plan, faults, mode)
     }
 
-    /// Answer calls on the session's thread. An authored test also answers their requests.
+    /// Answer calls on the session's thread, which also answers their requests to a server.
     pub(super) fn carrier(
         &self,
         app: &Path,
@@ -760,17 +750,38 @@ impl crate::startup::SuiteBuild {
         mode: CompileMode,
         tell: Tell,
     ) -> Result<Option<Hostless>, String> {
+        let module = self.module(app, plan, map, keeps_secrets(faults, mode))?;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        if let (Some(_), CompileMode::Authored | CompileMode::Development) = (faults, mode) {
-            if let Module::TypeScript(bytes) = self.module(app, plan, map, true)? {
+        if matches!(mode, CompileMode::Authored | CompileMode::Development) {
+            if let Module::TypeScript(bytes) = module {
                 let script = script(plan, bytes, faults)?;
                 let run = |hear| Running::Script(crate::scripts::Scripts::new(script, hear));
                 return Ok(Some(inline_carrier(run, tell)));
             }
         }
-        let worker = self.worker(app, plan, map, faults, mode)?;
+        let worker = answers(module, plan, faults, mode)?;
         Ok(worker.map(|worker| inline_carrier(|hear| Running::Inline(worker, hear), tell)))
     }
+}
+
+/// What answers the calls of an app whose module is built, or `None` for a data process.
+fn answers(
+    module: Module,
+    plan: &exact_plan::Plan,
+    faults: Option<&Faults>,
+    mode: CompileMode,
+) -> Result<Option<ModuleWorker>, String> {
+    Ok(match module {
+        Module::Process => None,
+        Module::Fixed(answers) => Some(Box::new(move |_, source, args| {
+            let key = (source, args);
+            Some(match answers.get(&key) {
+                Some(bytes) => Reply::Called(Ok(bytes.clone())),
+                None => failed(&key.0, "Missing Rust answer for these arguments"),
+            })
+        })),
+        Module::TypeScript(bytes) => Some(script_worker(plan, bytes, faults, mode)?),
+    })
 }
 
 /// Whether an authored test or the verifier's walk runs the script, and so answers its HTTP
@@ -798,7 +809,7 @@ fn script_worker(
     }))
 }
 
-/// `faults` answers the module operations a function calls.
+/// A test's `faults` answer the module operations a function calls. Nothing else does.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn script(
     plan: &exact_plan::Plan,
@@ -813,12 +824,18 @@ fn script(
         );
         names.insert(key, plan.str(plan.source(m.source).name).to_owned());
     }
-    let local = faults.filter(|_| !names.is_empty()).cloned().map(|table| {
+    let table = faults.cloned();
+    let local = (!names.is_empty()).then(|| {
         Box::new(move |request: exact_js_ibex::LocalRequest| {
             let key = (request.package, request.operation);
             let name = names.get(&key).ok_or_else(|| {
                 CallFailure::new(CallFailureKind::UnknownSource, "undeclared local operation")
             })?;
+            let Some(table) = &table else {
+                let (package, operation) = key;
+                let why = format!("this session has no host whose `{package}` can answer `{operation}`; answer it in `exact test`, or run the app on a host");
+                return Err(CallFailure::new(CallFailureKind::Unavailable, why));
+            };
             table.lock().local_reply(name)
         }) as _
     });
@@ -847,7 +864,7 @@ pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
     loop {
         let mut moved = faults.is_some_and(|f| state.serve_fetches(f));
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        if let Some(faults) = faults {
+        {
             moved |= crate::scripts::run(state, carried, faults);
         }
         if let Some(faults) = faults {

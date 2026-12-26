@@ -115,6 +115,7 @@ object NativeViewHostTest {
         NativeViewHostLifecycleTest.runAll()
         NativeViewHardeningTest.runAll()
         NativeServiceTest.viewsAndCallsShareOneService()
+        exact.android.images.testImageLoadsAcrossAFailedNativeView()
         println("NativeViewHostTest: all suites passed")
     }
 

@@ -287,17 +287,18 @@ impl NodeCache {
         self.evict_epochs(epoch, core::cmp::Ordering::Less);
     }
 
-    /// A commit makes older epochs unreachable. A rollback makes epochs
-    /// newer than the restored one unreachable, even if more undo records follow.
-    #[inline(never)]
-    pub(crate) fn evict_epochs(&mut self, epoch: Epoch, order: core::cmp::Ordering) {
-        let live = |e: Epoch| e.cmp(&epoch) != order;
+    pub(crate) fn forget(&mut self, id: FragmentId) {
+        self.retain_layouts(|e| e.fragment != id);
+    }
+
+    /// Keeps the layouts and measurements that `keep` names.
+    fn retain_layouts(&mut self, keep: impl Fn(&CacheEntry) -> bool) {
         let keep = |e: &CacheEntry| {
-            if live(e.epoch) {
-                return true;
+            let kept = keep(e);
+            if !kept {
+                self.arena.release(e.fragment);
             }
-            self.arena.release(e.fragment);
-            false
+            kept
         };
         if let Some(over) = self.overflow.as_deref_mut() {
             let (layouts, measures) = over
@@ -318,6 +319,14 @@ impl NodeCache {
         } else {
             retain_slots(&mut self.layouts, &mut [], keep);
         }
+    }
+
+    /// A commit makes older epochs unreachable. A rollback makes epochs
+    /// newer than the restored one unreachable, even if more undo records follow.
+    #[inline(never)]
+    pub(crate) fn evict_epochs(&mut self, epoch: Epoch, order: core::cmp::Ordering) {
+        let live = |e: Epoch| e.cmp(&epoch) != order;
+        self.retain_layouts(|e| live(e.epoch));
         if let Some(cache) = self.intrinsics.as_deref_mut() {
             let keep = |e: &CompactIntrinsicEntry| live(e.key.epoch());
             let indefinite = match cache.overflow.as_deref_mut() {

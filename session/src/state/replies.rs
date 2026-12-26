@@ -9,6 +9,14 @@ pub(super) struct Deferred {
     replies: Vec<Pending>,
 }
 
+/// A request from `app.ts` that waits for `exact answer`.
+pub(super) struct Asking {
+    id: u64,
+    work: Seen,
+    /// Whether a command has reported it.
+    reported: bool,
+}
+
 enum Pending {
     Carrier(CapabilityInfo, Reply),
     Fixture(CapabilityInfo, Reply),
@@ -22,7 +30,15 @@ impl<E: Carries + crate::Resolved + crate::Provenance> crate::scripts::Door for 
         self.test_live(ticket)
     }
 
-    fn request(&mut self, work: Seen, id: u64, faults: &Faults) -> Option<Reply> {
+    fn request(&mut self, work: Seen, id: u64, faults: Option<&Faults>) -> Option<Reply> {
+        let Some(faults) = faults else {
+            self.asking = Some(Asking {
+                id,
+                work,
+                reported: false,
+            });
+            return None;
+        };
         let reply = faults.lock().send(&work);
         self.work.push(work.clone());
         let reply = match reply {
@@ -76,6 +92,17 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     }
 
     pub(super) fn land(&mut self, ticket: Ticket, held: E::Capability, reply: Reply) -> Verdict {
+        if matches!(reply, Reply::Response { .. } | Reply::Failed { .. }) {
+            let of_call = |asking: &mut Asking| asking.work.capability.ticket == ticket;
+            if let Some(Asking { id, work, .. }) = self.asking.take_if(of_call) {
+                self.released.push_back(Ready {
+                    capability: work.capability,
+                    reply,
+                    request: Some(id),
+                });
+                return Verdict::Accepted;
+            }
+        }
         if self.test_work.is_some() && self.test_live(ticket) {
             let work = &self.books.held[&ticket].1;
             if let Some(ready) = self.sends.replies(&work.target) {
@@ -215,18 +242,29 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.withheld.insert(ticket);
     }
 
-    /// Leave the calls that `app.ts` has not answered pending, and forget the held replies to
-    /// requests that no function waits for.
+    /// Leave the calls that `app.ts` has not answered pending, and forget the requests that no
+    /// function waits for, with their held replies.
     pub fn wait_for_scripts(&mut self, calls: BTreeSet<Ticket>, waits: impl Fn(u64) -> bool) {
-        self.withheld = calls;
+        self.waited.extend(&calls);
+        self.scripted = calls;
+        self.asking.take_if(|asking| !waits(asking.id));
         self.held_replies.retain_requests(waits);
+    }
+
+    /// The request that `app.ts` waits for, if no command has reported it yet.
+    pub(super) fn new_asking(&mut self) -> Option<Seen> {
+        let asking = self.asking.as_mut().filter(|asking| !asking.reported)?;
+        asking.reported = true;
+        Some(asking.work.clone())
     }
 
     /// Withheld calls wait for HTTP, so a replay reads them as outstanding too.
     pub(super) fn outstanding(&self) -> Vec<Seen> {
         let calls = self.withheld.intersection(&self.books.outstanding);
         let calls = calls.map(|ticket| self.books.held[ticket].1.clone());
-        self.books.outstanding().into_iter().chain(calls).collect()
+        let work = self.books.outstanding().into_iter();
+        let asking = self.asking.iter().map(|asking| asking.work.clone());
+        work.chain(calls).chain(asking).collect()
     }
 
     pub fn hold_browser(&mut self, ticket: Ticket) -> bool {
@@ -287,8 +325,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.released.pop_front()
     }
 
-    pub fn land_released(&mut self, ready: Ready, faults: &Faults) {
-        if let Err(why) = self.land_held(vec![ready]) {
+    pub fn land_released(&mut self, ready: Ready, faults: Option<&Faults>) {
+        if let (Err(why), Some(faults)) = (self.land_held(vec![ready]), faults) {
             faults.lock().error(why);
         }
     }
@@ -334,6 +372,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                     && !self.streams.contains_key(t)
                     && !self.browsers.contains(t)
                     && !self.withheld.contains(t)
+                    && !self.scripted.contains(t)
                     && !self.sends.holds(&self.books.held[t].1)
                     && !self.held_replies.holds(t)
             })

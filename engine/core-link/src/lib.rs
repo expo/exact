@@ -45,14 +45,15 @@ use links::{
 mod native;
 pub use native::{
     admit_appkit, admit_appkit_with_sites, admit_ios, admit_ios_account, admit_ios_with_sites,
-    android_presenter_refusals, app_clipboard_writer, check_android_commands,
+    android_presenter_refusals, android_target, app_clipboard_writer, check_android_commands,
     check_android_source_plan, clipboard_writer, each_uikit_style, emit, emit_android, emit_appkit,
     emit_appkit_development, emit_apple_with_sites, emit_images, emit_images_tier2,
     emit_module_development, emit_native, emit_native_with_colours, emit_tier2, emit_uikit,
     emit_uikit_development, enable_plan_updates, length_refusals, linked_styles, paint_refusal,
     refused_filter, uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, AppkitGaps,
     IosArchive, PaintGap, PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal,
-    ProductGaps, ANDROID_STYLES, COMPUTED, FILTER_VALUE, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
+    ProductGaps, ANDROID_FILTER_REPAIR, ANDROID_STYLES, COMPUTED, FILTER_VALUE,
+    UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod post_stream;
@@ -495,6 +496,10 @@ fn link_product<const EMIT: bool>(
     .unwrap_or_else(|| ("None".into(), false));
     if host == AdmissionHost::UIKit && !sites.paint.is_empty() {
         return Err(native::paint_refusal(p, &sites.paint).0);
+    }
+    let unread_filter = (sites.paint.iter()).any(|(_, site)| native::is_filter(p, site));
+    if android && unread_filter {
+        return Err(ANDROID_FILTER_REPAIR.into());
     }
     let mut data = "None".to_owned();
     if uses_data {

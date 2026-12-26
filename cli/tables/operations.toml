@@ -869,8 +869,8 @@ output = '{"type":"object","additionalProperties":false,"required":["checkpoint"
 verb = "requests"
 summary = "List the work the app released that is not yet answered."
 description = """
-Each request the session holds for an answer, by ticket. Nothing goes to a
-network; `exact answer` gives each its reply. Then each app call, settled or not."""
+Each request the session holds, by ticket; one from app.ts has its call's. None
+is sent: `exact answer` replies to each. Then each app call, settled or not."""
 handler = "exact_session::cli::requests"
 hosts = ["web", "ios"]
 engine = true

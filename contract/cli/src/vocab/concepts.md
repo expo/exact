@@ -1699,6 +1699,9 @@ component App
 - CSS's `backdrop-filter="blur(12px) saturate(1.8)"` blurs what is behind on the web, macOS
   and Linux; iOS draws a fixed light material for it, so a surface meant for iPhone says
   `backgroundMaterial`, which wins when both are written.
+- `filter="blur(8px)"` blurs what the element itself draws. For a photo, put it on the `image`:
+  the web, iOS and Android draw it there. Android takes `filter` nowhere else, and there it takes
+  one `blur()` of at most 64px.
 - A material's strength is the platform's: UIKit's blurs take no radius or intensity, so there
   is no "dark at 40%" ('s `intensity` holds a paused animation part way). To darken
   the blurred result, put the content in one child that fills the box and paints the colour,

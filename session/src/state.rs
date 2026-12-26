@@ -283,6 +283,13 @@ pub(crate) struct State<E: Engine> {
     stream_starts: (f64, u32),
     browsers: BTreeSet<Ticket>,
     withheld: BTreeSet<Ticket>,
+    /// Calls that `app.ts` has not answered.
+    scripted: BTreeSet<Ticket>,
+    /// Calls that were ever in `scripted`.
+    waited: BTreeSet<Ticket>,
+    asking: Option<replies::Asking>,
+    /// The session was rebuilt, so the functions of `app.ts` that run belong to its past.
+    pub(crate) restarted: bool,
     sends: crate::test_faults::DeferredSends,
     held_replies: crate::test_faults::DeferredReplies,
     /// Replies that a test released and the session has not delivered yet.
@@ -369,6 +376,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             stream_starts: (0., 0),
             browsers: BTreeSet::new(),
             withheld: BTreeSet::new(),
+            scripted: BTreeSet::new(),
+            waited: BTreeSet::new(),
+            asking: None,
+            restarted: false,
             sends: Default::default(),
             held_replies: Default::default(),
             released: Default::default(),
