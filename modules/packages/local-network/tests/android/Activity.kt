@@ -1,6 +1,7 @@
 package android.app
 
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 
 class Application {
@@ -16,8 +17,13 @@ class Application {
 }
 
 class Activity : Context() {
+    val isDestroyed = false
+    val isFinishing = false
     val watchers = mutableListOf<Application.ActivityLifecycleCallbacks>()
 
     fun registerActivityLifecycleCallbacks(watcher: Application.ActivityLifecycleCallbacks) { watchers.add(watcher) }
     fun unregisterActivityLifecycleCallbacks(watcher: Application.ActivityLifecycleCallbacks) { check(watchers.remove(watcher)) }
+    fun requestPermissions(names: Array<String>, code: Int): Unit = error("Unexpected request")
+    fun startActivityForResult(intent: Intent, code: Int): Unit = error("Unexpected activity")
+    fun finishActivity(code: Int): Unit = error("Unexpected activity")
 }

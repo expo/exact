@@ -125,6 +125,18 @@ fn slice_names(schema: &ModuleSchema, slice: &str) -> Vec<String> {
     names
 }
 
+/// The names a Swift file of `slice` declares, with the arguments of its streams.
+fn swift_slice_names(schema: &ModuleSchema, slice: &str) -> Vec<String> {
+    let streams = schema.streams.iter().filter(|s| s.slice == slice);
+    (streams.filter(|s| !s.args.is_empty()))
+        .map(|s| {
+            let prefix = pascal(&schema.package_id);
+            format!("{prefix}_{}StreamInput", upper_first(&s.name))
+        })
+        .chain(slice_names(schema, slice))
+        .collect()
+}
+
 /// The argument structs and trait a Rust file of `slice` declares.
 fn rust_slice_names(schema: &ModuleSchema, slice: &str) -> Vec<String> {
     let mut names: Vec<String> = (schema.operations.iter())
@@ -201,7 +213,12 @@ fn package_failures(schema: &ModuleSchema, files: &[GeneratedFile]) -> Vec<Strin
     for slice in &all {
         let p = format!("{dir}/{prefix}_{slice}.{ext}");
         if let Some(file) = by_path.get(p.as_str()) {
-            failures.extend(audit(file, &slice_names(schema, slice)));
+            let names = if is_swift {
+                swift_slice_names(schema, slice)
+            } else {
+                slice_names(schema, slice)
+            };
+            failures.extend(audit(file, &names));
         } else {
             failures.push(format!("{}: missing {p}", schema.package_id));
         }
@@ -219,7 +236,7 @@ fn single_slice_failures(schema: &ModuleSchema, slice: &str) -> Vec<String> {
         &with(slice_names(schema, slice)),
     );
     let swift = generate_swift6(schema, slice, "ExactModules").unwrap();
-    failures.extend(audit(&swift, &with(slice_names(schema, slice))));
+    failures.extend(audit(&swift, &with(swift_slice_names(schema, slice))));
     let rust = generate_rust(schema, slice).unwrap();
     failures.extend(audit(&rust, &with(rust_slice_names(schema, slice))));
     failures
