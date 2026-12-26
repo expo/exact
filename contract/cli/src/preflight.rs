@@ -708,7 +708,7 @@ impl ModuleRequirements {
         targets.iter().all(|target| {
             self.target_refusals.contains_key(*target)
                 || slice.target_refusals.contains_key(*target)
-                || crate::module_targets::clipboard_read_refusal(package, op_name, target).is_some()
+                || crate::module_targets::clipboard_call_refusal(package, op_name, target).is_some()
         })
     }
 
@@ -767,7 +767,7 @@ impl ModuleRequirements {
             }
             for (operation, call) in &package.operations {
                 let refusal =
-                    crate::module_targets::clipboard_read_refusal(name, operation, target);
+                    crate::module_targets::clipboard_call_refusal(name, operation, target);
                 let Some(remedy) = refusal else {
                     continue;
                 };

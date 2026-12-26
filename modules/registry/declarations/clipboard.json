@@ -30,9 +30,33 @@
       ],
       "name": "writeHtml",
       "options": {
+        "expiresIn": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          }
+        },
         "html": {
           "optional": false,
           "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        "sensitive": {
+          "optional": true,
+          "type": "option<bool>",
+          "wire": {
+            "kind": "bool"
+          }
+        },
+        "text": {
+          "optional": true,
+          "type": "option<string>",
           "wire": {
             "kind": "string",
             "max_bytes": null
@@ -79,6 +103,22 @@
       ],
       "name": "writeText",
       "options": {
+        "expiresIn": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          }
+        },
+        "sensitive": {
+          "optional": true,
+          "type": "option<bool>",
+          "wire": {
+            "kind": "bool"
+          }
+        },
         "text": {
           "optional": false,
           "type": "string",

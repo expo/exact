@@ -22,6 +22,8 @@ On **iOS, Android, macOS and Linux**, Contract can call
 - Standalone Android apps without collections, and Linux apps without
   collections or `app.ts`, can read the clipboard's text with
   [`readText`](#exactclipboard).
+- Standalone Android apps without collections can copy rich text with
+  [`writeHtml`](#exactclipboard) and mark a copy as sensitive.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation). On iOS, the app must
   also omit Canvas drawers and `worlds`.
@@ -138,7 +140,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
 | iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus` and `hasDefinition` |
-| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush` |
+| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush` and `writeHtml` |
 | macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `translate`, `translationStatus` and `hasDefinition` |
 
 An operation that needs a press runs only from a Contract action. Importing
@@ -148,8 +150,8 @@ Contract. On iOS,
 Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
 dismiss reminders there too. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
-`requestPermission: true` needs a press. `tapUrl`, `at` and `daily` are
-Contract options.
+`requestPermission: true` needs a press. `tapUrl`, `at`, `daily`,
+`sensitive` and `expiresIn` are Contract options.
 
 If a platform refuses one of a package's operations in `app.ts`, import the
 others by name. `exact check` refuses `const m = media` after
@@ -462,16 +464,18 @@ Android, Linux and the web support `readText`. On iOS and macOS, use the
 [`paste` event](BUILTINS.md#read-the-html-of-a-paste) of a text field to receive the text that a
 person pastes. On Windows, let a person paste into a text field.
 
-Only the web supports `writeHtml`. It sanitizes the HTML, writes it with a plain-text copy and
-returns the sanitized HTML. The HTML keeps `ruby`, `rt` and `rp` without
-their attributes. The plain text omits the contents of `rt` and `rp`, so
-`<ruby>日<rt>ひ</rt></ruby>` pastes as `日` into a plain-text field.
+Android and the web support `writeHtml`. It sanitizes the HTML, writes it with
+a plain-text copy and returns the sanitized HTML. The plain text is `text`, or
+the text of the HTML if you leave `text` out. The other hosts refuse
+`writeHtml` in `exact check`. The HTML keeps `ruby`, `rt` and `rp` without
+their attributes. The derived plain text omits the contents of `rt` and `rp`,
+so `<ruby>日<rt>ひ</rt></ruby>` pastes as `日` into a plain-text field.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `readText` | none | `ClipboardText` | `clipboard.read` |
-| `writeText` | `text: string` | none | `clipboard.write` |
-| `writeHtml` | `html: string` | `string` | `clipboard.write` |
+| `writeText` | `text: string`, `sensitive?: boolean`, `expiresIn?: number` | none | `clipboard.write` |
+| `writeHtml` | `html: string`, `text?: string`, `sensitive?: boolean`, `expiresIn?: number` | `string` | `clipboard.write` |
 | `writePng` | `png: bytes` | none | `clipboard.write` |
 
 `ClipboardText` is `{ text: string? }`, with no text when the clipboard
@@ -491,6 +495,39 @@ component App:
       button "Paste an address" press=paste
       text (failed(pasted) ? "Could not read the clipboard" : address)
 ```
+
+Send `writeHtml` to a mutation, so that the app learns whether the copy
+succeeded:
+
+```contract
+use writeHtml from "@exact/clipboard"
+
+component App:
+  mutation copied as shape string
+  action copy:
+    send copied = writeHtml(html="<b>Total</b> 42", text="Total 42")
+  view:
+    column:
+      button "Copy the total" press=copy
+      text (failed(copied) ? "Could not copy" : "")
+```
+
+Pass `sensitive=true` when a person copies a password or a code. From Android
+13 the system shows a preview of each copy, and [this
+mark](https://developer.android.com/develop/ui/views/touch-and-input/copy-paste#SensitiveContent)
+keeps the content out of it. Other apps can still read the text. The option
+has no effect on Android 12 and earlier, on Linux or on the web. iOS and macOS
+refuse it in `exact check`. To copy the same text there, choose a component
+file `by platform` that leaves the option out.
+
+`expiresIn` is a number of milliseconds after which the system removes the
+copy. No host supports it yet, so `exact check` refuses it on each. Android
+has no such setting: from Android 13, the system clears the clipboard by
+itself after about an hour.
+
+On Android, one copy can hold about 1 MB of text and HTML together, and half
+as many characters on Android 10. A larger `writeHtml` fails with the code
+`TooLarge`, and a larger `writeText` leaves the clipboard unchanged.
 
 A timer or a task at launch cannot read the clipboard: the call fails, and
 the system shows the person nothing. On Android and Linux the call also

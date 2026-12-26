@@ -454,6 +454,15 @@ fn reducer_reads_only_the_current_clipboard_item() {
         call("readText", BTreeMap::new()),
         Ok(json!({"text": "Fish & chips"}))
     );
+    let named = BTreeMap::from([
+        ("html".to_owned(), json!("<b>42</b>")),
+        ("text".to_owned(), json!("Total 42")),
+    ]);
+    assert_eq!(call("writeHtml", named), Ok(json!("<b>42</b>")));
+    assert_eq!(
+        call("readText", BTreeMap::new()),
+        Ok(json!({"text": "Total 42"}))
+    );
     assert_eq!(
         call(
             "writePng",

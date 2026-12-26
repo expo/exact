@@ -25,9 +25,15 @@ pub(crate) struct LocalCalls {
 }
 
 fn unavailable() -> Reply {
-    Reply::Called(Err(CallFailure::new(
+    failed(None)
+}
+
+/// The app reads `code` from the failure, or `error` without one.
+fn failed(code: Option<&str>) -> Reply {
+    Reply::Called(Err(CallFailure::with_source_code(
         CallFailureKind::Unavailable,
         "Android module operation failed",
+        code.map(str::to_owned),
     )))
 }
 
@@ -297,6 +303,16 @@ impl Session {
     /// Consume the ticket before delivering, including cancellation and decoding failures.
     /// An empty reply clears the call without running a handler: its presenting screen is gone.
     pub fn complete_local_call(&mut self, id: u64, bytes: Option<Vec<u8>>, now_ms: u64) -> bool {
+        self.answer_local_call(id, bytes.ok_or(None), now_ms)
+    }
+
+    /// The error is the code of the failure, if the call has one.
+    pub(crate) fn answer_local_call(
+        &mut self,
+        id: u64,
+        bytes: Result<Vec<u8>, Option<&str>>,
+        now_ms: u64,
+    ) -> bool {
         let Some(cap) = self.local_calls.active.remove(&id) else {
             return false;
         };
@@ -306,12 +322,12 @@ impl Session {
             return false;
         }
         #[cfg(feature = "app-modules")]
-        if bytes.as_ref().is_some_and(Vec::is_empty) {
+        if bytes.as_ref().is_ok_and(Vec::is_empty) {
             let verdict = self.engine.retire_module_call(&cap);
             self.pump_loader(now_ms);
             return verdict == Verdict::Accepted;
         }
-        let reply = bytes.map_or_else(unavailable, |b| Reply::Called(Ok(b)));
+        let reply = bytes.map_or_else(failed, |b| Reply::Called(Ok(b)));
         #[cfg(exact_app_http)]
         if self.complete_app_http(id, &reply) {
             return true;

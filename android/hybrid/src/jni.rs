@@ -1364,6 +1364,7 @@ session_jni!(Java_exact_android_LocalCalls_complete(
     env, session: &mut Session,
     id: JLong,
     reply: JByteArray,
+    too_large: JBoolean,
     now: JLong,
 ) -> JBoolean, fallback(0) {
     // Kotlin sends null for a call that failed.
@@ -1372,7 +1373,8 @@ session_jni!(Java_exact_android_LocalCalls_complete(
     } else {
         read_byte_array(env, reply)
     };
-    session.complete_local_call(id as u64, bytes, now as u64) as JBoolean
+    let failure = (too_large != 0).then_some("TooLarge");
+    session.answer_local_call(id as u64, bytes.ok_or(failure), now as u64) as JBoolean
 });
 
 #[cfg(all(exact_local_calls, not(exact_no_module_calls), feature = "app-modules"))]

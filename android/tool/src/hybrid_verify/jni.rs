@@ -130,6 +130,19 @@ pub(crate) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
             }
         }
     }
+    let html = exact_module_schema::local::writes_clipboard_html(plan);
+    let class = "exact.modules.exact_clipboard.ExactClipboardSanitizer";
+    let fix = if html { "add" } else { "remove" };
+    if dex.contains(class) != html {
+        return Err(format!("{fix} DEX class {class}"));
+    }
+    for method in ["sanitizeHtml", "plainText"] {
+        let symbol =
+            format!("Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_{method}");
+        if exports.contains(symbol.as_str()) != html {
+            return Err(format!("{fix} JNI export {symbol}"));
+        }
+    }
     Ok(())
 }
 

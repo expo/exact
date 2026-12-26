@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.TransactionTooLargeException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
@@ -17,6 +18,10 @@ import kotlin.coroutines.suspendCoroutine
 internal const val EXACT_LOCAL_CALLS = true
 internal typealias LocalCallSlot = LocalCalls
 internal fun localCallHost(context: Activity) = LocalCalls(context)
+
+/** The system wraps its own refusal of a transaction in a `RuntimeException`. */
+private fun tooLarge(failure: Throwable?) =
+    failure is TransactionTooLargeException || failure?.cause is TransactionTooLargeException
 
 /** Implemented by the generated, isolated Kotlin library. */
 interface ExactOperationEntry {
@@ -67,7 +72,7 @@ internal class LocalCalls(context: Activity) {
     private val deferred = ArrayList<(CommandTargets?) -> Unit>()
 
     private external fun take(handle: Long): ByteArray?
-    private external fun complete(handle: Long, id: Long, reply: ByteArray?, now: Long): Boolean
+    private external fun complete(handle: Long, id: Long, reply: ByteArray?, tooLarge: Boolean, now: Long): Boolean
 
     private external fun sample(handle: Long, id: Long, sequence: Long, bytes: ByteArray, now: Long): Int
 
@@ -300,7 +305,8 @@ internal class LocalCalls(context: Activity) {
                         if (retire(id, lease) && !worker.isShutdown && handle() == h) {
                             // An answer can already wait here when its screen goes.
                             val gone = lease.orphaned && lease.orphan != null
-                            complete(h, id, if (gone) ByteArray(0) else result.getOrNull(), now())
+                            val answer = if (gone) ByteArray(0) else result.getOrNull()
+                            complete(h, id, answer, tooLarge(result.exceptionOrNull()), now())
                             drain()
                         }
                     }

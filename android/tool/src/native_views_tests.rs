@@ -1323,6 +1323,8 @@ fn contacts_through_generated_calls() {
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn clipboard_through_generated_calls() {
     run_generated_calls("clipboard", "paste", "exact.android.ReadTextTestKt");
+    let doubles = ["android-write"];
+    run_with_doubles("clipboard", "copy", "exact.android.WriteTestKt", &doubles);
 }
 
 #[test]

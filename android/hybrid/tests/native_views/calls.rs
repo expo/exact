@@ -297,6 +297,7 @@ fn a_failed_call_reaches_the_app() {
             session: i64,
             id: i64,
             reply: *const c_void,
+            too_large: u8,
             now: i64,
         ) -> u8;
     }
@@ -311,19 +312,31 @@ fn a_failed_call_reaches_the_app() {
     let mut session = Session::boot(&plan.encode(), 77, viewport(), inset, FixedMeasure).unwrap();
     let mut mirror = Mirror::default();
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-    let open = mirror.by_test_id("open").unwrap();
-    assert!(session.press(mirror.revision, open, mirror.nodes[&open].generation, 10));
-    let frame = session.take_local_calls();
-    let ticket = i64::from_le_bytes(frame[4..12].try_into().unwrap());
-    let handle = &raw mut session as i64;
-    let none = null();
-    // SAFETY: the handle is a live session, and a null reply reads nothing from the environment.
-    let accepted =
-        unsafe { Java_exact_android_LocalCalls_complete(none, none, handle, ticket, none, 20) };
-    assert_eq!(accepted, 1);
-    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-    let problem = mirror.by_test_id("problem").unwrap();
-    assert_eq!(mirror.nodes[&problem].text, "error");
+    for (too_large, code, at) in [(0, "error", 10), (1, "TooLarge", 30)] {
+        let open = mirror.by_test_id("open").unwrap();
+        assert!(session.press(mirror.revision, open, mirror.nodes[&open].generation, at));
+        let frame = session.take_local_calls();
+        let ticket = i64::from_le_bytes(frame[4..12].try_into().unwrap());
+        let handle = &raw mut session as i64;
+        let none = null();
+        // SAFETY: the handle is a live session, and a null reply reads nothing from the
+        // environment.
+        let accepted = unsafe {
+            Java_exact_android_LocalCalls_complete(
+                none,
+                none,
+                handle,
+                ticket,
+                none,
+                too_large,
+                at as i64 + 1,
+            )
+        };
+        assert_eq!(accepted, 1);
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        let problem = mirror.by_test_id("problem").unwrap();
+        assert_eq!(mirror.nodes[&problem].text, code);
+    }
 }
 
 #[cfg(feature = "app-modules")]

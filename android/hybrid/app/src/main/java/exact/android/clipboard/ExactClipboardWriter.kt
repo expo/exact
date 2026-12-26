@@ -44,8 +44,8 @@ internal class ExactClipboardWriter(
                 if (ticket == issued && mount == lifecycle && mount and 1L == 1L && session == handle() &&
                     !activity.isDestroyed && !activity.isFinishing && activity.hasWindowFocus() && epoch == account()) {
                     val manager = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    writeClipboardText(manager, text)
-                    success = true
+                    success = writeClipboardText(manager, text)
+                    if (!success) android.util.Log.w("Exact", "Clipboard write refused: the text is too large")
                 }
             } catch (e: RuntimeException) {
                 android.util.Log.w("Exact", "Clipboard write refused by Android: ${e.javaClass.simpleName}")

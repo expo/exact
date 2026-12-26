@@ -103,8 +103,13 @@ impl SourceMap {
 
 type Location = (PathBuf, [u32; 3]);
 
+/// Where the app imports the source of this name.
+pub(crate) fn import(sources: &Sources, name: &str) -> Option<Span> {
+    Some(sources.imports.iter().find(|i| i.name == name)?.span)
+}
+
 fn module_use(sources: &Sources, name: &str) -> Option<Location> {
-    let at = sources.imports.iter().find(|i| i.name == name)?.span;
+    let at = import(sources, name)?;
     Some((sources.path(at).into(), [at.line, at.col, at.end_col]))
 }
 
@@ -312,14 +317,26 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
     ))
 }
 
-/// The remedy for `readText` on a host that only writes the clipboard.
-pub(crate) fn clipboard_read_refusal(
+/// The remedy for `readText` and `writeHtml` on a host that only writes plain text.
+pub(crate) fn clipboard_call_refusal(
     package: &str,
     operation: &str,
     target: &str,
 ) -> Option<String> {
-    if (package, operation) != (local::clipboard::PACKAGE_ID, local::clipboard::READ_TEXT) {
-        return None;
+    use local::clipboard::{PACKAGE_ID, READ_TEXT, WRITE_HTML};
+    match (package, operation) {
+        (PACKAGE_ID, READ_TEXT) => {}
+        (PACKAGE_ID, WRITE_HTML) => {
+            let instead = match target {
+                "ios" | "macos" | "linux" => "copy plain text with `writeText`",
+                "windows" => "copy plain text with `copyText`",
+                _ => return None,
+            };
+            return Some(format!(
+                "`writeHtml` from `@exact/clipboard` is not available on `{target}` yet. It works on Android and the web. On `{target}`, {instead}."
+            ));
+        }
+        _ => return None,
     }
     let instead = match target {
         "ios" | "macos" => "handle `paste` on a text `input` or `textarea`, whose event has the text that a person pastes",
@@ -329,6 +346,35 @@ pub(crate) fn clipboard_read_refusal(
     Some(format!(
         "`readText` from `@exact/clipboard` is not available on `{target}` yet. It works on Android, Linux and the web. On `{target}`, {instead}."
     ))
+}
+
+/// The options of the clipboard's writes that `target` cannot honor, with the name of the source
+/// whose call passes each.
+pub(crate) fn clipboard_option_refusals<'a>(
+    plan: &'a Plan,
+    target: &'a str,
+) -> impl Iterator<Item = (&'a str, String)> {
+    use local::clipboard::{EXPIRES_IN, PACKAGE_ID, SENSITIVE};
+    let writes = plan
+        .modules
+        .iter()
+        .filter(|row| local::provider_interface(plan.str(row.package)) == PACKAGE_ID);
+    writes.flat_map(move |row| {
+        let call = plan.str(row.declared);
+        let options = local::CLIPBOARD_OPTIONS.into_iter();
+        let passed = options.filter(|option| local::passes(plan.str(row.substitute), option));
+        passed.filter_map(move |option| {
+            let why = match (option, target) {
+                (EXPIRES_IN, "android") => "Android has no expiry to set. From Android 13 the system clears the clipboard by itself after about an hour".into(),
+                (EXPIRES_IN, "ios") => "Exact cannot set an expiry on iOS yet".into(),
+                (EXPIRES_IN, _) => format!("the clipboard of `{target}` has no expiry"),
+                (SENSITIVE, "ios" | "macos") => format!("Exact cannot mark a copy as sensitive on `{target}` yet. It works on Android. It has no effect on Linux, Windows and the web"),
+                _ => return None,
+            };
+            let name = plan.str(plan.source(row.source).name);
+            Some((name, format!("Remove `{option}` from `{call}` on `{target}`: {why}.")))
+        })
+    })
 }
 
 pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {
@@ -535,13 +581,16 @@ fn check_target_with(
         };
         errors.push(at_use(name, id, message));
     }
-    // This operation shares its slice with `writeText`, which these targets have.
+    // These operations share their slice with `writeText`, which these targets have.
     for row in &plan.modules {
         let package = local::provider_interface(plan.str(row.package));
-        if let Some(message) = clipboard_read_refusal(package, plan.str(row.declared), target) {
+        if let Some(message) = clipboard_call_refusal(package, plan.str(row.declared), target) {
             let name = plan.str(plan.source(row.source).name);
             errors.push(at_use(name, "contract-module-target-unsupported", message));
         }
+    }
+    for (name, message) in clipboard_option_refusals(plan, target) {
+        errors.push(at_use(name, "contract-module-target-unsupported", message));
     }
     errors.is_empty().then_some(()).ok_or(errors)
 }

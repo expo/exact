@@ -1008,18 +1008,19 @@ fn ios_style_findings_locate_only_refused_declarations() {
 
 #[test]
 fn module_refusals_locate_only_the_calls_that_contribute_to_each_key() {
-    let entry = r#"// A clipboard action for café notes.
-use writeHtml as style, writeHtml as copy, writeText from "@exact/clipboard"
+    let entry = r#"// The refused calls of a café’s notes.
+use unregisterSync as style, unregisterSync as copy from "@exact/background"
+use writeText from "@exact/clipboard"
 use status, Availability from "instrument"
 use CopyButton from "./copy.contract"
 component App:
   resource availability = status() as shape Availability
-  mutation styled as shape string
-  mutation copied as shape string
+  mutation styled as shape bool
+  mutation copied as shape bool
   action first:
-    send styled = style(html="first")
+    send styled = style(taskId="first")
   action save:
-    send copied = copy(html="entry")
+    send copied = copy(taskId="entry")
     writeText(text="allowed")
   view:
     column:
@@ -1028,11 +1029,11 @@ component App:
       CopyButton()
       CopyButton()
 "#;
-    let child = r#"use writeHtml from "@exact/clipboard"
+    let child = r#"use unregisterSync from "@exact/background"
 component CopyButton:
-  mutation copied as shape string
+  mutation copied as shape bool
   action save:
-    send copied = writeHtml(html="child")
+    send copied = unregisterSync(taskId="child")
   view:
     button "Copy child" press=save
 "#;
@@ -1042,7 +1043,7 @@ component CopyButton:
         ("package.json", br#"{"dependencies":{"instrument":"1.0.0"}}"#),
         ("node_modules/instrument/package.json", br#"{"name":"instrument","version":"1.0.0","exports":"./exact.json"}"#),
         ("node_modules/instrument/exact.json", br#"{"kind":"interface","name":"instrument","version":"1.0.0","shapes":{"Availability":{"label":"string"}},"names":[{"source":"status","answers":"Availability"}]}"#),
-        ("app.json", br#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/clipboard","instrument"],"grants":["clipboard.write"]}"#.as_slice()),
+        ("app.json", br#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/background","@exact/clipboard","instrument"],"grants":["background.sync","clipboard.write"],"permissions":{"android.permission.ACCESS_NETWORK_STATE":"Sync notes","android.permission.RECEIVE_BOOT_COMPLETED":"Sync notes"}}"#.as_slice()),
     ];
     let call = |file, source: &str, name: &str| {
         let start = source.find(&format!("{name}(")).unwrap();
@@ -1050,7 +1051,7 @@ component CopyButton:
     };
     let first = call("app.contract", entry, "style");
     let write = call("app.contract", entry, "copy");
-    let child_write = call("copy.contract", child, "writeHtml");
+    let child_write = call("copy.contract", child, "unregisterSync");
     let at = entry.find("resource availability").unwrap();
     let resource = ("app.contract", at, at + "resource".len());
     let sends = [first, write, child_write];

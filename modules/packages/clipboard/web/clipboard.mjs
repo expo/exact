@@ -344,6 +344,14 @@ export function createClipboardSession(env = globalThis) {
   const maxBytes = typeof env?.maxBytes === "number" ? env.maxBytes : MAX_CLIPBOARD_BYTES;
   let destroyed = false;
 
+  function bounded(text) {
+    const value = String(text);
+    if (new TextEncoder().encode(value).byteLength > maxBytes) {
+      throw makeError("PAYLOAD_TOO_LARGE", `clipboard text exceeds ${maxBytes} byte cap`);
+    }
+    return value;
+  }
+
   /** Refuses, or answers the clipboard to use: it is read only after admission. */
   function admit(operation, context, grant, needsActivation) {
     if (destroyed) throw makeError("SESSION_DESTROYED", `${PACKAGE_ID} session is destroyed`);
@@ -392,20 +400,19 @@ export function createClipboardSession(env = globalThis) {
 
     async writeText(text, context) {
       const clipboard = admit("writeText", context, "clipboard.write", false);
-      const value = String(text);
-      if (new TextEncoder().encode(value).byteLength > maxBytes) {
-        throw makeError("PAYLOAD_TOO_LARGE", `clipboard text exceeds ${maxBytes} byte cap`);
-      }
+      const value = bounded(text);
       if (typeof clipboard?.writeText !== "function") {
         throw makeError("UNAVAILABLE", "navigator.clipboard.writeText is unavailable");
       }
       await clipboard.writeText(value);
     },
 
-    async writeHtml(rawHtml, context) {
+    async writeHtml(rawHtml, context, text = null) {
       const clipboard = admit("writeHtml", context, "clipboard.write", false);
       const clean = sanitizeHtml(String(rawHtml), maxBytes);
-      await writeItem(clipboard, "writeHtml", { "text/html": clean, "text/plain": plainText(clean) });
+      await writeItem(clipboard, "writeHtml", {
+        "text/html": clean, "text/plain": text == null ? plainText(clean) : bounded(text),
+      });
       return clean;
     },
 
@@ -469,7 +476,7 @@ export function implementation(context, host = globalThis) {
   return {
     readText: () => answer(() => session.readText(callContext())),
     writeText: (args) => answer(() => session.writeText(args?.text, callContext())),
-    writeHtml: (args) => answer(() => session.writeHtml(args?.html, callContext())),
+    writeHtml: (args) => answer(() => session.writeHtml(args?.html, callContext(), args?.text)),
     writePng: (args) => answer(() => session.writePng(args?.png, callContext())),
     destroy: () => session.destroy(),
   };

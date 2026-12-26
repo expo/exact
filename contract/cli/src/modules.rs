@@ -15,7 +15,7 @@ use crate::CompileError;
 use contract_syntax::scope::{Kind, Scope};
 use contract_syntax::{Expr, Field, File, ModuleDecl, ModuleKind, ShapeDecl, Span, Stmt, TypeExpr};
 use exact_module_schema::local;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// What a call's literals are checked against: the canvases' surface names
 /// the file places, and its shapes, by name.
@@ -24,6 +24,8 @@ struct Known<'a> {
     surfaces: Vec<String>,
     shapes: HashMap<String, ShapeDecl>,
     field_defaults: contract_syntax::FieldDefaults,
+    /// The clipboard writes whose record is the text alone.
+    textual: HashSet<String>,
 }
 
 impl Known<'_> {
@@ -43,8 +45,13 @@ impl Known<'_> {
 }
 
 /// Rewrite every call of a module name in `file`, and declare the records
-/// the calls build. Every refusal in one run.
-pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<CompileError>> {
+/// the calls build. Every refusal in one run. `provider` says that the target
+/// links a provider for a clipboard write that passes an option.
+pub(crate) fn desugar(
+    file: &mut File,
+    scopes: &[Scope],
+    provider: bool,
+) -> Result<(), Vec<CompileError>> {
     if file.modules.is_empty() {
         return Ok(());
     }
@@ -53,12 +60,27 @@ pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<Compi
         .iter()
         .map(|m| (m.name.clone(), m.clone()))
         .collect();
-    for m in &file.modules {
-        file.shapes.extend(records(m));
-    }
     let mut errors = Vec::new();
     crate::shader::name_surfaces(file, &mut errors);
     declare(file, &modules, &mut errors);
+    // A host writes plain text itself, from a record of the text alone. The options go only to
+    // a provider: `module_targets::clipboard_option_refusals` admits the targets where they do
+    // nothing.
+    let mut textual = HashSet::new();
+    for m in &mut file.modules {
+        let writes = (m.package.as_str(), m.declared.as_str())
+            == (local::clipboard::PACKAGE_ID, local::clipboard::WRITE_TEXT);
+        let passes = |option| local::passes(&m.substitute, option);
+        if writes && !(provider && local::CLIPBOARD_OPTIONS.into_iter().any(passes)) {
+            m.options
+                .retain(|f| !local::CLIPBOARD_OPTIONS.contains(&f.name.as_str()));
+            m.substitute = local::without_clipboard_options(&m.substitute);
+            textual.insert(m.name.clone());
+        }
+    }
+    for m in &file.modules {
+        file.shapes.extend(records(m));
+    }
     let surfaces = Known {
         scopes,
         surfaces: surfaces(file),
@@ -72,6 +94,7 @@ pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<Compi
             .vnext()
             .map(|vn| vn.field_defaults.clone())
             .unwrap_or_default(),
+        textual,
     };
     crate::shape_schema::tool_inputs(file, &surfaces.shapes, &surfaces.field_defaults);
     for c in &mut file.components {
@@ -461,9 +484,11 @@ fn call(
             None => Expr::None(span),
         }
     };
+    let textual = known.textual.contains(&m.name);
     let mut fields: Vec<Expr> = m
         .options
         .iter()
+        .filter(|f| !textual || !local::CLIPBOARD_OPTIONS.contains(&f.name.as_str()))
         .map(|f| {
             let optional = matches!(f.ty, TypeExpr::Option(..));
             Expr::NamedArg(
@@ -804,11 +829,14 @@ fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut 
             let Expr::NamedArg(option, value, at) = arg else {
                 continue;
             };
-            // Target admission needs the presence of a destination or a time even when
-            // the application computes it at run time.
-            if m.package == local::NOTIFICATIONS
-                && (option == local::REMINDER_PATH
-                    || local::REMINDER_TIMES.contains(&option.as_str()))
+            // Target admission needs the presence of a destination, a time or a clipboard
+            // option even when the application computes it at run time.
+            let clipboard = m.package == local::clipboard::PACKAGE_ID
+                && local::CLIPBOARD_OPTIONS.contains(&option.as_str());
+            if clipboard
+                || m.package == local::NOTIFICATIONS
+                    && (option == local::REMINDER_PATH
+                        || local::REMINDER_TIMES.contains(&option.as_str()))
             {
                 found
                     .entry(m.name.clone())
@@ -1238,7 +1266,7 @@ mod tests {
                 call_stmt("alpha", "one"),
                 call_stmt("alpha", "two"),
             ];
-            let errors = desugar(&mut file, &[]).unwrap_err();
+            let errors = desugar(&mut file, &[], false).unwrap_err();
             let declared: Vec<&str> = errors
                 .iter()
                 .filter(|e| e.id == "contract-module-declared")

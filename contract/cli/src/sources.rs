@@ -405,6 +405,8 @@ impl Loader<'_, '_> {
                         )
                     });
                 let manifest = self.sources.manifest.as_ref().map(|m| &m.json);
+                let provider =
+                    !self.cx.authored_test && self.cx.page_target.as_deref() == Some("android");
                 let finish =
                     |file: &mut File, normalized: Result<(), contract_syntax::SyntaxError>| {
                         normalized.map_err(|e| vec![e.into()])?;
@@ -413,7 +415,7 @@ impl Loader<'_, '_> {
                             return Err(escaped.into_iter().map(CompileError::from).collect());
                         }
                         crate::share::name_sends(file, |span| self.shown(span.source_id as usize))?;
-                        crate::modules::desugar(file, &scopes)?;
+                        crate::modules::desugar(file, &scopes, provider)?;
                         crate::modules::service_types(file, manifest)
                     };
                 let normalized = contract_syntax::normalize_merged(&mut file);

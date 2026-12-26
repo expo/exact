@@ -66,7 +66,11 @@ const SPECS: &[BetaPackageSpec] = &[
             "swift/include/exact_clipboard.h",
             "swift/include/module.modulemap",
         ],
-        kotlin: &["android/ExactClipboard.kt", "android/ClipboardText.kt"],
+        kotlin: &[
+            "android/ExactClipboard.kt",
+            "android/ClipboardText.kt",
+            "android/Sanitizer.kt",
+        ],
         web: &["web/clipboard.mjs"],
         targets: &[Target::Ios, Target::Android, Target::Web],
         schema: exact_pkg_clipboard::schema,

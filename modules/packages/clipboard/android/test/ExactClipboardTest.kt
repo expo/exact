@@ -21,12 +21,14 @@ class ExactClipboardTest {
         val call = CallContext(1, 1, 1, 1, CallOrigin.USER_GESTURE, userActivation = true, foreground = true)
         val html = "<ruby>日<rp>(</rp><rt>ひ</rt><rp>)</rp></ruby>本"
         ExactClipboardSession(app).use { session ->
-            assertEquals(html, session.writeHtml(call, ExactClipboard_WriteHtmlArgs(html)))
+            assertEquals(html, session.writeHtml(call, ExactClipboard_WriteHtmlArgs(html, null, null, null)))
             val clip = requireNotNull(manager.primaryClip)
             assertEquals(1, clip.itemCount)
             assertEquals(html, clip.getItemAt(0).htmlText)
             assertEquals("日本", clip.getItemAt(0).text.toString())
             assertEquals("日本", session.readText(call, ExactClipboard_ReadTextArgs).text)
+            session.writeHtml(call, ExactClipboard_WriteHtmlArgs(html, "Japan", null, null))
+            assertEquals("Japan", requireNotNull(manager.primaryClip).getItemAt(0).text)
         }
     }
 }
