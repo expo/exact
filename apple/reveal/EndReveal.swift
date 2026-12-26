@@ -93,13 +93,20 @@ class EndRevealScroll: EndRevealScrollBase {
     pinnedAt = nil
   }
 
+  // No other offset follows, so this one is the last.
+  private func leaveScreen() {
+    guard link != nil else { return cancelEndReveal() }
+    cancelEndReveal()
+    delegate?.scrollViewDidEndScrollingAnimation?(self)
+  }
+
   override var isHidden: Bool {
-    didSet { if isHidden { cancelEndReveal() } }
+    didSet { if isHidden { leaveScreen() } }
   }
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
-    if window == nil { cancelEndReveal() }
+    if window == nil { leaveScreen() }
   }
 
   override var contentOffset: CGPoint {

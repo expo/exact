@@ -215,6 +215,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android resize requires --cfg exact_native --cfg exact_geometry_observers"
     } else if !(native && cfg!(exact_field_sizing)) && link::plan_uses_growing_textarea(plan) {
         "Android field-sizing=\"content\" requires --cfg exact_native --cfg exact_field_sizing"
+    } else if cfg!(target_os = "android")
+        && !cfg!(exact_vertical_input)
+        && link::plan_uses_vertical_input(plan)
+    {
+        "-exact-text-axis requires --cfg exact_vertical_input"
     } else if cfg!(debug_assertions)
         && !(native && cfg!(all(exact_scene_admission, exact_caret_color)))
         && link::binds_style(plan, &[StyleId::CaretColor])

@@ -319,7 +319,7 @@ component App:
     list listStyle="none" gap=8:
       for w in words key=w.id:
         column role="group" a11y-merge=true aria-details="history":
-          text w.word lang="ja"
+          text w.word
           text w.meaning
           if w.seen > 0:
             dl id="history" margin=0 font-size=13:

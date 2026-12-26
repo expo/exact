@@ -1282,7 +1282,11 @@ impl<'a> Resolver<'a> {
         }
     }
     fn attr(&mut self, a: &Attr) {
-        match (a.name.as_str(), &a.value) {
+        let (value, switch) = contract_syntax::switched_handler(&a.name, &a.value);
+        if let Some(switch) = switch {
+            self.expr(switch.condition);
+        }
+        match (a.name.as_str(), value) {
             ("id" | "testId", Expr::Str(..)) => {}
             ("font-family", Expr::Str(name, span)) => self.refer("font", name, *span, None, None),
             ("class", value) => self.class_expr(value),
@@ -1297,7 +1301,7 @@ impl<'a> Resolver<'a> {
                     self.expr(arg);
                 }
             }
-            _ => self.expr(&a.value),
+            _ => self.expr(value),
         }
     }
     fn class_expr(&mut self, expr: &Expr) {

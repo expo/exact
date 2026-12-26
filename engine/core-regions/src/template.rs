@@ -560,9 +560,8 @@ fn build_topology(
     let root = p.node(NodesId(span.parent));
     if root.arm.is_some()
         || root_kind(&root).is_none_or(|k| {
-            k == LayoutKind::Metadata
-                || !(k.accepts_child(LayoutKind::Container)
-                    || matches!(k, LayoutKind::Text | LayoutKind::AbsentText))
+            !(k.accepts_child(LayoutKind::Container)
+                || matches!(k, LayoutKind::Text | LayoutKind::AbsentText))
         })
     {
         return Err("regions.container");

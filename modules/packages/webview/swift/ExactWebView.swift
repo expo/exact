@@ -543,7 +543,7 @@ extension WKWebView {
 
   /// A single local document. The host resolves its declaration in the live session.
   @MainActor
-  final class ExactWebViewReader: NSView {
+  class ExactWebViewReader: NSView {
     nonisolated static func decode(_ source: String) -> String? {
       guard let comma = source.firstIndex(of: ",") else { return nil }
       let header = source[..<comma].lowercased()
@@ -577,7 +577,7 @@ extension WKWebView {
     private var width: Float = 0
     private var height: Float?
     private var gate: ExactWebViewNavigationGate?
-    private var content: WKWebView?
+    private(set) var content: WKWebView?
     private var events: LocalReaderEvents?
     private var refusal: NSTextField?
     private var again: (@MainActor () -> Void)?
@@ -587,6 +587,15 @@ extension WKWebView {
 
     /// Start the current document again.
     func reload() { again?() }
+
+    /// `FindReader` searches the document.
+    func openFind() {}
+
+    /// Whether the current document is still on its way into `content`.
+    var isLoading: Bool { current != nil && refusal == nil && content?.isLoading != false }
+
+    /// The height that a subclass takes above the document.
+    var header: CGFloat = 0 { didSet { needsLayout = true } }
 
     // A full engine queue can defer a height. Only retry the latest measurement
     // of the same document, even if its replacement has the same dimensions.
@@ -664,7 +673,8 @@ extension WKWebView {
 
     private func updateViewport(_ web: WKWebView) {
       guard window != nil, !bounds.isEmpty else { return }
-      let current = safeAreaInsets
+      var current = safeAreaInsets
+      if header > 0 { current.top = 0 }
       if #available(macOS 26.0, *) {
         let old = web.obscuredContentInsets
         if !NSEdgeInsetsEqual(old, current) {
@@ -690,7 +700,9 @@ extension WKWebView {
     override func layout() {
       super.layout()
       guard let content else { return }
-      if content.frame != bounds { content.frame = bounds }
+      var frame = bounds
+      if header > 0 { frame.size.height -= safeAreaInsets.top + header }
+      if content.frame != frame { content.frame = frame }
       updateViewport(content)
       if measureAfterLayout {
         measureAfterLayout = false
