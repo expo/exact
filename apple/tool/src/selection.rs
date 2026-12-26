@@ -933,9 +933,34 @@ pub fn accessibility(plan: &Plan) -> bool {
         || accessibility_rows(plan, None)
         || exact_core_plan::presentation::has_swipe_groups(plan)
         || exact_core_plan::access_actions(plan)
+        || exact_core_plan::access_details(plan)
+        || exact_core_plan::speak_as(plan)
         || separator_keys(plan)
         // Its reader leaves out a button that only a menu shows.
         || exact_core_plan::native_tables::plan_uses_menu_placement(plan, "only")
+}
+
+/// The Swift files for the actions and the details that elements offer and for `speak-as`.
+pub(crate) fn element_access(plan: &Plan, reloadable: bool) -> Vec<&'static str> {
+    let parts: [(fn(&Plan) -> bool, &[&str]); 3] = [
+        (
+            exact_core_plan::access_actions,
+            &["accessibility/AccessActions"],
+        ),
+        (
+            exact_core_plan::access_details,
+            &["accessibility/AccessDetails", "scene/SceneDetails"],
+        ),
+        (
+            exact_core_plan::speak_as,
+            &["accessibility/SpokenText", "scene/SceneSpeech"],
+        ),
+    ];
+    parts
+        .into_iter()
+        .filter(move |(used, _)| reloadable || used(plan))
+        .flat_map(|(_, files)| files.iter().copied())
+        .collect()
 }
 
 /// Whether an element says that the content it opens is shown.

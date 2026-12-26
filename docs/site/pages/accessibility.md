@@ -266,6 +266,61 @@ With VoiceOver on "Example sentence", "Listen" is in the Actions rotor on iOS an
 - Use the attribute on a `text`, a `button`, a `link` or an element with a widget role. Keep the button visible for everyone else.
 - Browsers are still adding support, so a web reader may have only the button. Linux and Windows refuse the attribute, and `exact check` names the line to change.
 
+### Keep details behind a short name
+
+A row in a vocabulary list should say "猫, Cat" and move on. When you last saw the word is worth hearing only when you ask. Write such facts as a `dl` and name it with `aria-details`:
+
+```contract
+type Word = { id: string, word: string, meaning: string, seen: number }
+
+component App:
+  state words: Word[2] = [
+    Word(id="cat", word="猫", meaning="Cat", seen=12),
+    Word(id="dog", word="犬", meaning="Dog", seen=0),
+  ]
+  view:
+    list listStyle="none" gap=8:
+      for w in words key=w.id:
+        column role="group" a11y-merge=true aria-details="history":
+          text w.word lang="ja"
+          text w.meaning
+          if w.seen > 0:
+            dl id="history" margin=0 font-size=13:
+              dt:
+                text "Seen"
+              dd margin=0:
+                text `${w.seen} times`
+```
+
+VoiceOver on iOS and macOS says "猫, Cat" and that there is more content. The person then hears "Seen, 12 times" from VoiceOver's More Content. "犬, Dog" has no more to hear.
+
+- With `a11y-merge=true` the row is one stop. The list inside it stays out of the name, and VoiceOver on iOS and macOS does not stop at it. On the web a reader finds the list in the page, right after the name.
+- You can also use `aria-details` on a `text`, a `button`, a `link` or an element with a widget role, and put the `dl` anywhere in the same component. In a `for`, put both in the same row. VoiceOver then reads the list in its own place too.
+- Each `dt` with the `dd` that follow it is one detail. The list has to be visible. With `display="none"`, or without the list, there is nothing to hear.
+- Put help that everyone needs in visible text. A short hint about what a control does is `aria-description`.
+- Add `aria-actions` to the same element for what the person can do there. Actions and details have separate places in VoiceOver.
+- Few browsers announce `aria-details`. On the web, set `"web_mounted_references": true` in `app.json` if the list is not always there. Android, Linux and Windows refuse the attribute, and `exact check` names the line to change.
+
+### Spell a word or read its punctuation
+
+`speak-as` is the CSS property of that name, written on a `text` or on a `text` inside one:
+
+```contract
+component App:
+  view:
+    column gap=12:
+      text "cat"
+      text "cat" speak-as="spell-out"
+      text:
+        text "Let’s eat, "
+        text "Grandma!" speak-as="literal-punctuation"
+```
+
+- VoiceOver on iOS and macOS reads the second line as c, a, t and says the exclamation mark in the third. The words on the screen, in copied text and in the name of the element stay the same.
+- `speak-as="normal"` reads a part as usual inside a `text` that is not. The value can change with state, such as `speak-as=(spelled ? "spell-out" : "normal")`.
+- The name of a button, a link or a box with `a11y-merge=true` keeps the way its texts are read.
+- The web writes the CSS property. Safari knows it and Chrome does not. Android, Linux and Windows refuse the attribute.
+
 ### Build a stepper
 
 A count between two buttons is three stops for a screen reader. Give the count `role="spinbutton"` to make it a control of its own that has a name, a value and arrow keys:

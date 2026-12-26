@@ -128,6 +128,8 @@ paths = [
     "apple/scene/PickedFiles.swift",
     "apple/scene/PickerValue.swift",
     "apple/scene/RevealResults.swift",
+    "apple/scene/SceneDetails.swift",
+    "apple/scene/SceneSpeech.swift",
     "apple/scene/SearchOptions.swift",
     "apple/selection/GlyphInks.swift",
     "apple/selection/GlyphLayout.swift",

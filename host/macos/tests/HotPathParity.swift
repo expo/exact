@@ -257,6 +257,11 @@ func isFormControlSceneKind(_ kind: UInt32) -> Bool { false }
 func macHeaderCovered(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func macTabRanksChanged(_ r: Revision, _ before: Snapshot) -> Bool { false }
 func macListStopsChanged(_ r: Revision, _ before: Snapshot) -> Bool { false }
+func macPaneHidden(_ e: ExactSceneEntry) -> Bool { false }
+func macPaneSuccessor(_ e: [ExactSceneEntry], _ v: Set<UInt32>, _ f: (UInt32) -> Bool) -> UInt32? {
+  nil
+}
+@MainActor func enterMacPage(_ h: SessionView, _ page: UInt32, _ target: UInt32) -> Bool { false }
 func restoreMacCovers(_ h: SessionView, _ s: Snapshot, _ r: Revision, _ i: inout [UInt32]) {}
 func refreshShownAuthority(_ s: UnsafeMutableRawPointer, _ snap: Snapshot) {}
 func syncAppDialogs(_ h: SessionView, _ s: Snapshot, _ r: Revision) {}

@@ -423,6 +423,14 @@ fn inline_controls_follow_their_words_across_reflow() -> Result<()> {
                 "actions [[], []] at step 2"
             ])
         );
+        let stale = read("keeps-first-spoken")?;
+        assert_eq!(
+            stale["failures"],
+            serde_json::json!([
+                r#"the card reads 猫, Cat with ["Seen: 12 times"] at step 1"#,
+                "the box reads <Say cat> at step 1"
+            ])
+        );
         let observe = include_str!("accessibility/InlineSnapshot.swift")
             .replace("BUNDLE_ID", &product.identifier);
         inline_observer::observe(&device.id, out.path(), &observe, "Inline")?;

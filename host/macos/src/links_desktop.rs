@@ -91,6 +91,34 @@ pub(crate) fn emit_access_actions(selected: &SelectedPlan, swift: &mut String) {
     ]);
 }
 
+/// VoiceOver's details of an element, and how it reads a text.
+pub(crate) fn emit_spoken_details(selected: &SelectedPlan, swift: &mut String) {
+    swift_sources!(swift; selected.access_details => [
+        include_str!("../../../apple/scene/SceneDetails.swift"),
+        include_str!("../swift/AccessDetails.swift")
+    ] else "struct MacAccessDetails { @inline(__always) func applied(_: SessionView, _: Revision) {} }\n");
+    if selected.speak_as {
+        use exact_scene::state::{HIDDEN, LITERALPUNCTUATION, SPEAKNORMAL, SPELLOUT};
+        writeln!(
+            swift,
+            "enum SpokenState {{
+  static let normal: UInt32 = {SPEAKNORMAL}
+  static let spellOut: UInt32 = {SPELLOUT}
+  static let literalPunctuation: UInt32 = {LITERALPUNCTUATION}
+  static let hidden: UInt32 = {HIDDEN}
+}}"
+        )
+        .unwrap();
+    }
+    swift_sources!(swift; selected.speak_as => [
+        include_str!("../../../apple/scene/SceneSpeech.swift"),
+        include_str!("../swift/SpokenText.swift")
+    ] else "struct MacSpokenText { @inline(__always) func applied(_: SessionView) {} }\n");
+    swift_sources!(swift; selected.speak_as && selected.text_selection && selected.native_hints => [
+        include_str!("../swift/SpokenParagraph.swift")
+    ]);
+}
+
 pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     swift_sources!(swift; selected.native_chain => [include_str!("../swift/SheetChain.swift")]
         else include_str!("../swift/PlainSheet.swift"));
@@ -175,10 +203,18 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
     }
     let prefix = selected.session_prefix();
     swift_sources!(swift; selected.workspace || !selected.route_dividers.is_empty() => [include_str!("../swift/Dividers.swift")]);
-    if !selected.route_dividers.is_empty() {
+    let pane_choice = selected.archive_plan.pane_choice;
+    if pane_choice || !selected.route_dividers.is_empty() {
         bindings! { header, swift, prefix;
             true, "int32_t", "set_split_width", "void *, uint32_t, uint32_t" => "private let macSetSplitWidth";
         }
+    }
+    swift_sources!(swift; pane_choice => [include_str!("../swift/PaneChoice.swift")]
+        else "@inline(__always) func macPaneHidden(_: ExactSceneEntry) -> Bool { false }
+@inline(__always) func macPaneSuccessor(_: [ExactSceneEntry], _: Set<UInt32>, _: (UInt32) -> Bool) -> UInt32? { nil }
+@inline(__always) func enterMacPage(_ host: SessionView, _ page: UInt32, _ target: UInt32) -> Bool { false }
+");
+    if !selected.route_dividers.is_empty() {
         swift.push_str("private let macRouteDividers: [UInt32: (CGFloat, CGFloat, CGFloat)] = [\n");
         for (route, width, min, max) in &selected.route_dividers {
             writeln!(swift, "  {route}: ({width}, {min}, {max}),").unwrap();

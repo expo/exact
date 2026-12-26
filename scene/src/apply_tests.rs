@@ -370,6 +370,7 @@ pub(super) fn populate_all_sides_for_node(
             .paragraph_links
             .insert(key, (ParagraphLinks::new(node), "0:1:https://example.org/".into()));
         sides.access_actions.insert(key, (AccessActions::new(node), node.to_string()));
+        sides.access_details.insert(key, (AccessDetails::new(node), format!("{node}:{node}")));
         sides.text_selections.insert(key, (TextSelection::new(node, 1), String::new()));
         let mut ramp = GradientRamp { count: 2, ..Default::default() };
         ramp.stops[0] = GradientStop::new(0., 0xff000000);

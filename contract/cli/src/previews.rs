@@ -532,8 +532,10 @@ fn build_preview_file(
     // Keep the previewed screen's router binding and split rules. The app's
     // shell, guards and other screens are outside this preview.
     if let Some(mut routes) = routes.filter(|_| {
-        !synth.fns.iter().any(|f| f.name == "splitCollapsed")
-            && contract_syntax::scope::calls(&mut synth).contains("splitCollapsed")
+        let calls = contract_syntax::scope::calls(&mut synth);
+        ["splitCollapsed", "paneHidden", "showPane", "hidePane"]
+            .iter()
+            .any(|name| calls.contains(*name) && !synth.fns.iter().any(|f| f.name == *name))
     }) {
         routes.fields.clear();
         for row in &mut routes.rows {

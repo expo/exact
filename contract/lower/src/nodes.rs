@@ -895,7 +895,10 @@ impl Lowerer<'_> {
                 continue;
             }
             let own;
-            let a = match disclosure::own(tag, a, self.cx.native_scene) {
+            let native = self.cx.native_scene;
+            let a = match disclosure::own(tag, a, native)
+                .or_else(|| crate::a11y_merge::details(a, native))
+            {
                 Some(None) => continue,
                 Some(Some(renamed)) => {
                     own = renamed;

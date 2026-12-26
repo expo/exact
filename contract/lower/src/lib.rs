@@ -717,10 +717,11 @@ fn lower_body<'a>(
         l.resources.push(id);
     }
     let interest = menu_rows::interest(&full_ex.root.view, &mut l.hint_ids)?;
-    let access_actions = access_actions::check(&full_ex.root.view, &mut l.hint_ids)?;
+    let references = access_actions::check(&full_ex.root.view, &mut l.hint_ids)?;
     if let Some(sites) = &mut l.sites {
         sites.interest = interest;
-        sites.access_actions = access_actions;
+        sites.access_actions = references.actions;
+        sites.access_details = references.details;
     }
     l.declare_module_sources(file, root_types, &full_ex.root.view)?;
     // A mutation is a slot of `option<T>`, `none` at boot, plus its row.
@@ -781,6 +782,7 @@ fn lower_body<'a>(
             None
         };
         l.local_write(a, ex.action_instances[i], &mut writes);
+        l.pane_writes(&a.body, &mut writes)?;
         writes.sort_unstable_by_key(|slot| slot.0);
         writes.dedup();
         let id = l.b.action(&a.name, &params_ref, &writes, placeholder);
