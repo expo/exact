@@ -110,6 +110,17 @@ fn map_reports_a_pan_and_a_camera_change_across_the_date_line() -> exact_apple_t
 }
 
 #[test]
+#[ignore = "answers Face ID prompts on an owned iOS simulator"]
+fn face_id_answers_reach_the_app() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "local-auth",
+        "../../../modules/packages/local-auth/tests/unlock/app.contract",
+        "testUnlock",
+        include_str!("../../../../modules/packages/local-auth/tests/unlock/Unlock.swift"),
+    )
+}
+
+#[test]
 fn seeded_map_registration_requires_a_placed_view_and_its_schema() {
     use exact_apple_tool::build::native_views::local;
     let dir = repo_root().join("modules/packages/maps/tests/places");
@@ -134,6 +145,7 @@ fn seeded_map_registration_requires_a_placed_view_and_its_schema() {
             exact_pkg_notifications::schema,
             exact_pkg_in_app_browser::schema,
             exact_pkg_device::schema,
+            exact_pkg_local_auth::schema,
             exact_pkg_location::schema,
             exact_pkg_passkeys::schema,
         ),

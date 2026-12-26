@@ -25,6 +25,10 @@ On **iOS, Android, macOS and Linux**, Contract can call
 - Standalone iOS, macOS and Android apps without collections can read the
   device's details and follow its network with [`@exact/device`](#exactdevice).
   On iOS, the app must also omit Canvas drawers and `worlds`.
+- Standalone iOS, macOS and Android apps without collections can ask for
+  Face ID, a fingerprint or the device passcode with
+  [`@exact/local-auth`](#exactlocal-auth). On iOS, the app must also omit
+  Canvas drawers and `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
   can also record video with sound through [`@exact/media`](#exactmedia)
   and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
@@ -112,12 +116,12 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate` and `translationStatus` |
-| Android | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal` and `cancelLocal` |
-| macOS | `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `translate` and `translationStatus` |
+| iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate` and `translationStatus` |
+| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal` and `cancelLocal` |
+| macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `translate` and `translationStatus` |
 
 An operation that needs a press runs only from a Contract action. Importing
-one, such as `openBrowser`, `readText` or `pickMedia`, reports
+one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Streams and views also stay in Contract. On iOS,
 Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
 dismiss reminders there too. On iOS and macOS, start an audio recording
@@ -513,15 +517,81 @@ Web only. Removes focus from a text field in the app.
 
 ### `@exact/local-auth`
 
-All six targets refuse the biometric and device passcode operations.
+Ask the person at the device for Face ID, a fingerprint or the device
+passcode on iOS, Android and macOS. The web, Linux and Windows refuse the
+package.
+
+Add `"@exact/local-auth"` to `packages` and `"local-auth"` to `grants` in
+`app.json`. Explain the request for each phone platform you ship. macOS needs
+no explanation there.
+
+```json
+{
+  "app": { "id": "com.example.wallet", "name": "Wallet" },
+  "packages": ["@exact/local-auth"],
+  "grants": ["local-auth"],
+  "apple": { "permissions": { "NSFaceIDUsageDescription": "Shows your recovery phrase." } },
+  "permissions": { "android.permission.USE_BIOMETRIC": "Shows your recovery phrase." }
+}
+```
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `canAuthenticate` | none | `LocalAuthCapabilities` | `local-auth` |
-| `authenticate` | `reason: string` | `bool` | `local-auth` |
+| `authenticate` | `reason: string` | `LocalAuthResult` | `local-auth` |
 
-`LocalAuthCapabilities` is `{ biometry: string, canProtectSecrets: bool }`,
-where `biometry` is `"none"`, `"weak-class2"` or `"strong-class3"`.
+Call `authenticate` from a press. The system shows `reason`, which can take up
+to 256 bytes. If the person cannot use biometry, the system offers the device
+passcode.
+
+```contract
+use authenticate, LocalAuthResult from "@exact/local-auth"
+component App:
+  mutation result as shape LocalAuthResult
+  derive status = match result { case some(r) => r.status, case none => "locked" }
+  action unlock:
+    send result = authenticate(reason="Show your recovery phrase")
+  view:
+    column:
+      button "Show recovery phrase" press=unlock
+      if status == "authenticated":
+        text "correct horse battery staple"
+      elif status == "unavailable":
+        text "Set a passcode on this device first."
+```
+
+`LocalAuthResult` is `{ status: string, method?: string }`. Every way the
+prompt can end is an answer, not an error.
+
+| `status` | Meaning |
+|---|---|
+| `"authenticated"` | The person passed. |
+| `"cancelled"` | The person or the system closed the prompt. |
+| `"locked-out"` | Too many attempts failed. The person must wait or unlock the device with its passcode. |
+| `"unavailable"` | The device has no passcode, or cannot ask now. |
+| `"failed"` | The attempt ended for another reason. |
+
+`method` is `"biometry"` or `"passcode"` on Android 11 and later. Other
+systems do not say which one the person used, so it is absent there. A call
+fails if the reason is blank, no press started it or a prompt is already open.
+On iOS and Android, a prompt closes when the screen with the pressed button
+goes away. The call then has no answer, so nothing unlocks.
+
+`LocalAuthCapabilities` is `{ available: bool, biometry: string }`.
+`available` is false on a device without a passcode. `biometry` is `"none"`,
+`"weak-class2"` or `"strong-class3"` and describes what the person has set up
+and lets this app use. Apple devices report `"strong-class3"`. On Android,
+`"weak-class2"` includes face unlock that Android does not trust with keys,
+and Android 10 reports it for all biometry. From Android 11, the prompt asks a
+person with only weak biometry for the passcode. Reading the capabilities
+shows nothing and needs no press.
+
+A pass shows that someone could unlock this device just now. It does not tell
+a server who they are, so keep your [sign-in](../docs/site/pages/sign-in.md).
+It does not encrypt anything either: code that skips the check can still read
+what the app stored. To protect a key, keep it in the Keychain or the Android
+Keystore under a rule that asks for the person on every read, from an
+[app-owned module](AUTHORING.md).
 
 ### `@exact/local-server`
 
