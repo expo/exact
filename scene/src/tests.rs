@@ -261,17 +261,20 @@ fn appkit_inherits_native_controls_and_adds_desktop_controls() {
     assert!(!Kind::Radio.presented(Host::Appkit));
     assert!(!Kind::WebView.presented(Host::Uikit));
     assert_eq!(Kind::WebView.presented(Host::Appkit), Kind::Video.presented(Host::Uikit));
-    assert!(Role::Dialog.presented(Host::Appkit) && !Role::Dialog.presented(Host::Uikit));
+    assert!(Role::Dialog.presented(Host::Appkit) && Role::Dialog.presented(Host::Uikit));
     assert!(Role::Listbox.presented(Host::Appkit));
-    assert!(!Role::Listbox.presented(Host::Uikit));
+    assert!(Role::Listbox.presented(Host::Uikit));
     assert!(Role::Listbox.contains().contains(&Role::Option));
     assert!(Role::Option.presented(Host::Appkit));
     assert!(Role::Menu.presented(Host::Appkit) && Role::Menu.presented(Host::Uikit));
     assert!(Role::Menuitem.presented(Host::Appkit) && Role::Menuitem.presented(Host::Uikit));
     assert!(Role::Toolbar.presented(Host::Appkit) && Role::Toolbar.presented(Host::Uikit));
     // Desktop landmarks and widgets AppKit presents and UIKit does not (Core-AAM 1.2's AX API).
-    for role in [Role::Navigation, Role::Complementary, Role::Search, Role::Tree] {
+    for role in [Role::Navigation, Role::Complementary, Role::Tree] {
         assert!(role.presented(Host::Appkit) && !role.presented(Host::Uikit), "{role:?}");
+    }
+    for role in [Role::Search, Role::Searchbox, Role::Grid, Role::Log] {
+        assert!(role.presented(Host::Uikit), "{role:?}");
     }
     // Tiers match UIKit 1:1 (preventing Rust/Swift drift).
     for kind in [Kind::Box, Kind::Text, Kind::Button, Kind::Checkbox, Kind::Switch, Kind::Range] {

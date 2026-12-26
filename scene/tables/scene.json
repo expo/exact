@@ -280,7 +280,13 @@
     },
     {
       "name": "dialog",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "element": false,
+        "container": "semanticGroup",
+        "modal": true,
+        "source": "A modal dialog container: UIAccessibilityContainerType.semanticGroup with accessibilityViewIsModal so background elements are not reachable"
+      },
       "appkit": "",
       "name_from": "author",
       "control": false
@@ -350,7 +356,12 @@
     },
     {
       "name": "grid",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "element": false,
+        "container": "dataTable",
+        "source": "https://developer.apple.com/documentation/uikit/uiaccessibilitycontainertype/datatable"
+      },
       "appkit": "",
       "name_from": "author",
       "control": false,
@@ -399,7 +410,12 @@
     },
     {
       "name": "listbox",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "element": false,
+        "container": "list",
+        "source": "https://developer.apple.com/documentation/uikit/uiaccessibilitycontainertype/list"
+      },
       "appkit": "",
       "name_from": "author",
       "control": false,
@@ -416,7 +432,15 @@
     },
     {
       "name": "log",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "swift_flag": "STATUS_ANNOUNCEMENTS",
+        "element": true,
+        "traits": [
+          "staticText"
+        ],
+        "source": "Polite live-region log, announced like status via UIAccessibility.Notification.announcement"
+      },
       "name_from": "author",
       "control": false
     },
@@ -626,14 +650,28 @@
     },
     {
       "name": "search",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "swift_flag": "LANDMARKS",
+        "element": false,
+        "container": "landmark",
+        "named": true,
+        "source": "https://developer.apple.com/documentation/uikit/uiaccessibilitycontainertype/landmark"
+      },
       "appkit": "",
       "name_from": "author",
       "control": false
     },
     {
       "name": "searchbox",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "element": true,
+        "traits": [
+          "searchField"
+        ],
+        "source": "https://developer.apple.com/documentation/uikit/uiaccessibilitytraits/searchfield"
+      },
       "appkit": "",
       "name_from": "author",
       "control": true
