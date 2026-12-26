@@ -741,7 +741,7 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `reload` | Load the page again at the launch URL, with the storage, date and viewport that the test has reached. Its replies are not held, even if `before data` was active. |
 | `tap "id"` | The center must be in the viewport and hit the control, its label or a decoration. A trusted click must reach the requested control. Hitting a nested control fails the tap and identifies that control. A covered, disabled, inert or hidden control fails. Exact does not scroll it into view: use `scroll` first. |
 | `type "id" "text"` | The field must receive the press, take focus and receive a trusted edit. Both the delivered value and the value read back from that field must match the entire string. Failures show the expected and actual values except for password fields. |
-| `type "id" key "Enter"` | A trusted Enter key press submits the focused single-line input. Give it a `submit` handler. Check the effect separately, for example with `expect tree missing "id"`. |
+| `type "id" key "Enter"` | A trusted Enter key press submits the focused single-line input. Give it a `submit` handler. Check the effect separately, for example with `expect tree missing "id"`. On any other element, Enter is a key like the rest and needs the focus there. |
 | Other `tap` forms, `scroll`, `pick`, other keys, `append`, `paste`, `copy`, `cut` | [Send the browser’s own pointer, keys, clipboard and files](#point-type-and-drag-in-a-browser). |
 | `burst` | Send the taps, edits and key presses of the block before the page gets any reply. |
 | `expect tree has "id"`, `expect tree missing "id"` | The target must be mounted or absent respectively. |
@@ -797,7 +797,7 @@ test "Attach a file" on web:
 - **The pointer stays where a step leaves it.** After `hover`, compare a [screenshot](../../@main/contract/reference/docs/contract-grammar.md#steps-that-need-a-host) to check the `:hover` style.
 - **A key goes to the element with the focus.** Press the element first, or name the page’s `main` when nothing has the focus. A key held with `for` or `down` doesn’t repeat.
 - **A drag uses one finger unless you add `mouse`.** Its times pass in the browser and on the page’s clock. A finger’s drag scrolls the page unless the element sets `touch-action`.
-- **Paths of files start at the test file’s directory.**
+- **Paths of files start at the test file’s directory** and can’t leave it.
 
 ## Walk the app with exact verify
 

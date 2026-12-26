@@ -1,6 +1,7 @@
 //! Steps that the page's helper sends as several browser events (LLP 1172.025.000 §1.7).
-use super::{Browser, Move, Problem, Requests};
+use super::{ask_clock, Browser, Clock, Move, Problem, Requests};
 use crate::hosts::journal::TestJournal;
+use crate::test_driver::fixture;
 use contract_syntax::{DragLeg, DragOffer, Step, TapForm};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -12,8 +13,8 @@ enum Event {
     Send(Value),
     /// Time passes for the person and on the page's clock.
     Wait(f64),
-    /// Time passes on the page's clock. The next move takes as long for the person.
-    Clock(f64),
+    /// The pointer moves for this long, for the person and on the page's clock.
+    Move(Value, f64),
 }
 
 pub(super) struct Gesture {
@@ -197,13 +198,12 @@ fn drag(step: &Step) -> Option<Result<Gesture, String>> {
         for (index, leg) in std::iter::once(&first).chain(path).enumerate() {
             let ms = leg.over.unwrap_or(0.);
             wait("over", ms)?;
-            events.push(Event::Clock(ms));
             let mut to_there = json!({"form":"move","target":target,"by":[leg.dx, leg.dy],"ms":ms});
             if let Some((to, at)) = to.as_ref().filter(|_| index == 0) {
                 to_there["to"] = json!(to);
                 to_there["at"] = json!(at);
             }
-            events.push(Event::Send(to_there));
+            events.push(Event::Move(to_there, ms));
             events.extend(leg.hold.map(|ms| wait("hold", ms)).transpose()?);
         }
         events.extend(one("up", target, json!({})).events);
@@ -217,10 +217,11 @@ fn drag(step: &Step) -> Option<Result<Gesture, String>> {
 
 /// Paths are relative to the test file, and the browser needs whole ones.
 fn files(paths: &[String], root: &Path) -> Result<Vec<String>, String> {
+    let root = root.canonicalize().map_err(|why| why.to_string())?;
     let read = |path: &String| {
-        let file = root.join(path);
-        let file = file.canonicalize().ok().filter(|file| file.is_file());
-        let file = file.ok_or(format!("there is no file {path:?} beside the test file"))?;
+        let file = fixture(&root, path).ok_or(format!(
+            "there is no file {path:?} in the test file's directory"
+        ))?;
         Ok(file.display().to_string())
     };
     paths.iter().map(read).collect()
@@ -260,7 +261,7 @@ impl Gesture {
             let reply = reply.map_err(|why| Problem::browser(&self.name, why))?;
             match reply["inputRefusal"].as_str() {
                 Some(why) => Err(Problem::Failed(why.into())),
-                None => Ok(()),
+                None => Ok(reply),
             }
         };
         for event in &self.events {
@@ -272,11 +273,24 @@ impl Gesture {
                         false => event.to_string(),
                     });
                 }
-                Event::Wait(ms) | Event::Clock(ms) => {
-                    if let Event::Wait(_) = event {
-                        ask(browser, &json!({"form":"wait","ms":ms}))?;
-                    }
+                Event::Wait(ms) => {
+                    ask(browser, &json!({"form":"wait","ms":ms}))?;
                     requests.clock(browser, journal, Move::By(*ms))?;
+                }
+                Event::Move(event, ms) => {
+                    let from = ask_clock(browser, json!("read"))?.now;
+                    let mut timed = event.clone();
+                    timed["from"] = json!(from);
+                    let clock = ask(browser, &timed)?["clock"].take();
+                    let clock: Clock = serde_json::from_value(clock)
+                        .map_err(|why| Problem::browser(&self.name, why.to_string()))?;
+                    journal.gestured(&event.to_string());
+                    journal.clocked(clock.now - from);
+                    // The page's clock stops where a timer sends a request. The rest follows here.
+                    // Otherwise the pointer lifts without a pause, as in a fling.
+                    if !clock.done {
+                        requests.advance(browser, journal, clock.now, from + ms)?;
+                    }
                 }
             }
         }

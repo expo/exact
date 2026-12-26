@@ -172,6 +172,36 @@ test "a missing node":
 
 #[test]
 #[ignore = "real browser pointer input"]
+fn seeded_web_into_finds_a_row_of_a_list_that_opens_later() {
+    let app = r#"component App:
+  state open = false
+  action show:
+    open = true
+  view:
+    column width=400:
+      button "Show" testId="show" press=show
+      if open:
+        list testId="feed" virtualized=true height=120 estimated-item-height=40:
+          for id in range(200).map(i => `row-${i}`) key=id:
+            row height=40:
+              text id testId=id
+"#;
+    let suite = r#"test "into":
+  tap "show"
+  tap "feed" into "row-150"
+  expect layout "row-150" bottom <= layout "feed" bottom
+"#;
+    check(
+        &[
+            ("app.json", MANIFEST.as_bytes()),
+            ("app.contract", app.as_bytes()),
+        ],
+        suite,
+    );
+}
+
+#[test]
+#[ignore = "real browser pointer input"]
 fn seeded_web_pointer_steps_hit_what_the_browser_hits() {
     let suite = r#"test "covered":
   tap "under" hover // wrong: "cover" is in front
@@ -232,6 +262,7 @@ fn seeded_web_keys_and_clipboard_reach_the_page() {
       input value=locked readonly=true aria-label="Locked" testId="locked"
       button "Press" press=pressed testId="press"
       button "Ask" press=ask testId="ask"
+      box testId="hold" width=80 height=30 gesture="long-press(duration=0.5)" longpress=ask
 "#;
     let module = r#"let copies = 0;
 document.addEventListener("copy", () => copies++);
@@ -239,6 +270,10 @@ document.addEventListener("cut", () => copies += 10);
 let since = Infinity;
 document.addEventListener("keydown", event => { since = event.timeStamp; }, true);
 document.addEventListener("keyup", event => { if (event.timeStamp - since > 190) copies += 100; }, true);
+const times = new Set<number>();
+document.addEventListener("pointermove", event => {
+  if (event.buttons && times.add(Date.now()).size === 5) copies += 1000;
+}, true);
 export const copyCount = (): number => copies;
 "#;
     let keys = r#"test "a key needs the focus":
@@ -249,6 +284,12 @@ test "keys":
   type "game" key "j"
   expect text "seen" == "down ArrowLeft ArrowLeft false;up ArrowLeft;down j KeyJ false;up j;"
   type "game" key "Jump" // wrong: DOM key name
+test "Enter outside a form":
+  type "game" key "Enter" // wrong: does not have the focus
+test "Enter on a box":
+  tap "game" at 5 5
+  type "game" key "Enter"
+  expect text "seen" == "down Enter Enter false;up Enter;"
 test "half a key":
   tap "game" at 5 5
   type "game" key "Shift" down
@@ -270,6 +311,11 @@ test "a key is held in real time":
   type "game" key "a" for 200
   tap "ask"
   expect text "size" == "1e+308 100"
+test "the clock moves with the pointer":
+  tap "ask"
+  tap "game" drag 40 0 mouse over 200
+  tap "ask"
+  expect text "size" == "1e+308 1000"
 "#;
     let edits = r#"test "append":
   type "draft" " and bread" append
@@ -291,6 +337,18 @@ test "copy":
   tap "ask"
   expect text "size" == "1e+308 1"
   expect text "draft" == "tea"
+test "a timer in a drag gets its reply":
+  type "draft" copy
+  tap "hold" drag 0 0 mouse over 700
+  expect text "size" == "1e+308 1001"
+test "copy read text":
+  tap "ask"
+  type "size" copy
+  tap "ask"
+  expect text "size" == "1e+308 1"
+test "paste at the end":
+  type "long" paste "!"
+  expect text "long" == "tea!"
 test "cut":
   tap "ask"
   type "draft" cut
@@ -420,6 +478,7 @@ fn seeded_web_drags_and_drops_reach_the_page() {
       column testId="inbox" width=200 height=40 dragenter=enter dragleave=leave drop=receive:
         text "Inbox"
       box testId="plain" width=200 height=20
+      box testId="inert" width=200 height=20 inert=true
       link "Home" href="https://example.com/" testId="link"
       button "Go" testId="go" press=held
 "#;
@@ -436,6 +495,9 @@ test "several moves":
 test "a press before the move":
   tap "long" drag 0 0 mouse press 600
   expect text "seen" == "held;"
+test "a slow move is no long press":
+  tap "long" drag 100 0 mouse over 700
+  expect text "seen" == ""
 "#;
     let rows = r#"test "a row to another":
   tap "c" drag to "row-a" at 16 2 mouse
@@ -470,6 +532,10 @@ test "a declined offer":
   tap "inbox" drop text "Soup" url "https://example.com/" item "x-exact/card" "42" refused
   tap "plain" drop file "a.txt" refused
   tap "inbox" drop file "a.txt" refused // wrong: took the offer
+test "a declined offer ends the drag before it":
+  tap "inbox" dragenter file "a.txt"
+  tap "inert" drop file "a.txt" refused
+  expect text "facts" == "false false"
 test "an offer nobody takes":
   tap "plain" drop file "a.txt" // wrong: does not take this offer
 "#;

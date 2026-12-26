@@ -64,17 +64,25 @@ test "fault"
   clock +5 real
 test "device" on ios
   back
+test "above"
+  pick "go" "../../../../../../../../../../etc/hosts"
+test "elsewhere"
+  tap "go" drop file "/etc/hosts"
 "#;
     let (out, _) = run(
         "exact test web screen.test.contract",
         &[("app.contract", b"broken"), ("screen.test.contract", suite)],
     );
     assert_eq!(out.exit_code, 1, "{out:?}");
-    assert_eq!(out.findings.len(), 3);
-    for (i, (line, reason)) in [(3, "tap"), (6, "clock"), (7, "ios")]
-        .into_iter()
-        .enumerate()
-    {
+    let refused = [
+        (3, "tap"),
+        (6, "clock"),
+        (7, "ios"),
+        (10, "../etc/hosts"),
+        (12, "/etc/hosts"),
+    ];
+    assert_eq!(out.findings.len(), refused.len());
+    for (i, (line, reason)) in refused.into_iter().enumerate() {
         let row = &out.result["tests"][i];
         let finding = &out.findings[i];
         assert_eq!(finding.id, "verify.incomplete");

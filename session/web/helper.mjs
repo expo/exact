@@ -600,6 +600,11 @@ async function typeText(text){
   }
   return secure;
 }
+async function runGesture(step){
+  gesture??=(await import('./gestures.mjs')).gestures(
+    {cdp,call,evaluate,surface,observe,traverse,inputBox,requireFocus,typeText,InputRefusal});
+  return gesture(step);
+}
 async function beginReplacement(name,edit,revision){
   if(replacement||awaitingEdit)throw Error('Settle the previous offer before reopening');
   if(name!=='reopen-a'&&name!=='reopen-b')throw Error('The replacement publication has no slot');
@@ -1016,6 +1021,11 @@ async function act(record,receipt){
     return {screenshot:data};
   }
   if(['press','type','enter'].includes(op))await gesture?.withdraw();
+  // Without a form to submit, Enter is a key like any other.
+  if(authored&&op==='enter'&&await evaluate(`(node=>!!node&&!(node.matches('input[data-submit]')&&node.form))(${surface}.node(${JSON.stringify(value)}))`)){
+    await runGesture({form:'key',target:value,key:'Enter'});
+    return {input:{verdict:(await evaluate(surface+'.frame()')).verdict,through:'platform'}};
+  }
   if(authored&&op==='enter'){
     await inputBox(op,value);
     await requireFocus(op,value);
@@ -1240,10 +1250,7 @@ try{
       }
       if(authored&&record.check){emit(await check(record.check));continue;}
       if(authored&&record.gesture){
-        gesture??=(await import('./gestures.mjs')).gestures(
-          {cdp,call,evaluate,surface,observe,traverse,inputBox,requireFocus,typeText,InputRefusal});
-        await gesture(record.gesture);
-        emit({done:true});
+        emit({done:true,clock:await runGesture(record.gesture)});
         continue;
       }
       if(authored&&record.clock){

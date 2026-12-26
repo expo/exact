@@ -123,12 +123,18 @@ export function gestures({cdp,call,evaluate,surface,observe,traverse,inputBox,re
     await call('Input.setInterceptDrags',{enabled:true});
     await mouse('mousePressed',point,{button:'left',buttons:1,clickCount:1});
   }
-  // A person's pointer passes the points between.
-  async function move(to,ms){
+  // A person's pointer passes the points between. The page's clock, now at `time`, moves with it until
+  // the test has a reply to give.
+  async function move(to,ms,time,fail){
     const from={x:held.x,y:held.y},start=performance.now(),count=Math.max(4,Math.ceil(ms/16));
+    let clock={done:true,fired:0};
     for(let n=1;n<=count;n++){
       const point={x:from.x+(to.x-from.x)*n/count,y:from.y+(to.y-from.y)*n/count};
       await sleep(start+ms*n/count-performance.now());
+      if(clock.done){
+        clock=await evaluate(`exactCase.advance({until:${time+ms*n/count},fired:${clock.fired}})`);
+        if(clock.refused)fail('the app refused a timer: '+clock.refused);
+      }
       if(held.data)await drag('dragOver',point,held.data);
       else if(held.mouse){
         await mouse('mouseMoved',point,{button:'left',buttons:1});
@@ -136,6 +142,7 @@ export function gestures({cdp,call,evaluate,surface,observe,traverse,inputBox,re
       }else await touch('touchMove',point);
       Object.assign(held,point);
     }
+    return clock;
   }
   async function up(){
     const {mouse:mouses,data,x,y}=held;
@@ -219,8 +226,9 @@ export function gestures({cdp,call,evaluate,surface,observe,traverse,inputBox,re
     if(form==='move'){
       const to=step.to===undefined?{x:held.x+step.by[0],y:held.y+step.by[1]}:await page(place,step);
       if(to.reason)fail(to.reason);
-      await move(to,step.ms);
-      return observe('gesture');
+      const clock=await move(to,step.ms,step.from,fail);
+      await observe('gesture');
+      return clock;
     }
     if(form==='up'){
       await evaluate(`(${watch})('pointerup',()=>true)`);
@@ -258,7 +266,10 @@ export function gestures({cdp,call,evaluate,surface,observe,traverse,inputBox,re
       fail('the row did not come into view');
     }
     const [type,perform]=forms[form],point=await page(begin,step,type);
-    if(point.disabled&&refused)return;
+    if(point.disabled&&refused){
+      await withdraw();
+      return;
+    }
     if(!('x' in point))fail(point.disabled??point.reason,point.missing);
     if(!step.offer&&step.mouse!==false)await mouse('mouseMoved',point);
     await perform(point,{...step,fail});
