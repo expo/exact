@@ -9484,7 +9484,6 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-module-target-unsupported`
 
 ```text
-Android cannot load `exact:http`. Use a Contract HTTP source instead.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
 On …, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action.
 On …, `…` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action.
