@@ -801,6 +801,7 @@ mod document;
 mod files;
 mod floor;
 mod geometry;
+mod guides;
 mod images;
 mod pages;
 mod panes;

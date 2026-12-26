@@ -718,7 +718,20 @@ impl<
                     });
                 }
             }
-            #[cfg(any(feature = "clipboard", feature = "copy-output"))]
+            let called = !calls.is_empty();
+            #[cfg(all(feature = "clipboard", feature = "clipboard-read"))]
+            if press && turn == 0 {
+                for (earlier, text) in self.engine.take_ordered_clipboard_writes(&mut calls) {
+                    for call in &earlier {
+                        self.ask(call, true);
+                    }
+                    self.calls.write_text(&text);
+                }
+            }
+            #[cfg(any(
+                all(feature = "clipboard", not(feature = "clipboard-read")),
+                feature = "copy-output"
+            ))]
             if press && turn == 0 {
                 self.engine.take_clipboard_writes(|text| {
                     #[cfg(feature = "copy-output")]
@@ -741,8 +754,7 @@ impl<
             // values once.
             let mail = self.take_mail(streams && turn == 0);
             self.deliveries += mail.len() as u64;
-            let quiet =
-                calls.is_empty() && work.is_empty() && commands.is_empty() && mail.is_empty();
+            let quiet = !called && work.is_empty() && commands.is_empty() && mail.is_empty();
             for arrived in mail {
                 match arrived {
                     #[cfg(feature = "loopback-stream")]
@@ -1173,6 +1185,12 @@ impl<
         self.sampling = crate::frame::Sampling::Nearest;
         self.pictures = Some(pictures);
         self.refresh();
+    }
+
+    /// The video moved to a native surface, or the decoder was replaced.
+    #[cfg(feature = "desktop-video")]
+    pub fn forget_picture(&mut self, source: &str) {
+        self.stale |= self.given.remove(source).is_some();
     }
 
     /// Ask the app for the picture of each image source the scene holds, and forget the

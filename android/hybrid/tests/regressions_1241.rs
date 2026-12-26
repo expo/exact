@@ -810,7 +810,7 @@ component App
     for needle in [
         "node.isFieldMultiline",
         "InputType.TYPE_TEXT_FLAG_MULTI_LINE",
-        "if (multiline) Gravity.TOP else Gravity.CENTER_VERTICAL",
+        "if (node.isFieldMultiline) Gravity.TOP else Gravity.CENTER_VERTICAL",
         "Gravity.START",
         "edit.isSingleLine = !multiline",
     ] {

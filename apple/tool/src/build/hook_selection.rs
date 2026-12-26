@@ -37,12 +37,14 @@ impl SwiftHooks {
         self.shortcuts = self.menu_commands || selection::shortcuts(plan);
         self.icon_rows = reloadable || selection::icon_rows(plan);
         self.undo_button = reloadable || selection::undo_button(plan);
+        self.pad_buttons = reloadable || selection::pad_buttons(plan);
         self.button_hints = reloadable || selection::control_hints(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
         self.in_app_abi = in_app_abi;
         self.in_app_styled = styled;
         self.route_split = !plan.route_splits.is_empty();
         self.modal_sheets = navigation && reloadable || sheets;
+        self.page_grounds = navigation && (reloadable || selection::page_fills(plan));
         self.route_splits = window_hooks::route_split_specs(plan);
         self.route_detents = window_hooks::route_detent_specs(plan);
         self.sheet_options = window_hooks::sheet_options(plan);

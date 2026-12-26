@@ -50,7 +50,14 @@ pub fn register(prefix: &str, files: &[String], header: &mut String, registry: &
     )
     .unwrap();
     writeln!(registry, "let takeSounds = {prefix}take_sounds").unwrap();
-    writeln!(registry, "let soundFiles: [String] = {files:?}").unwrap();
+    // The shared Mac development host reads the names beside the plan that it opens.
+    let bundled = r#"Bundle.main.url(forResource: "sounds", withExtension: "json")
+  .flatMap { try? JSONDecoder().decode([String].self, from: Data(contentsOf: $0)) } ?? []"#;
+    let files = match files {
+        [] => bundled.into(),
+        files => format!("{files:?}"),
+    };
+    writeln!(registry, "let soundFiles: [String] = {files}").unwrap();
 }
 
 #[cfg(test)]

@@ -271,6 +271,7 @@ extension SessionView {
     }
     restoreMacCovers(self, snapshot, revision, &inertRoots)
     let positions = ScrollPositionWrites(revision, snapshot)
+    let rests = SnapRests(self, snapshot, revision)
     captureAppListRows(self, revision)
     let covered = macosHasRouter ? snapshot.entries.map(\.node).filter(snapshot.inert) : []
     accessibilityRoots += try snapshot.apply(revision)
@@ -656,6 +657,7 @@ extension SessionView {
     syncMacTabs(self, snapshot, placementIds)
     syncMacWorkspace(self, snapshot, whole, touched, removed, revision)
     if macosHasScroll { for restore in readers { restore() } }
+    rests.restore(self, snapshot)
     positions.apply(self, revision, touched, mounted: newlyMountedIds)
     followAppNamedBoxes(self, snapshot)
     drainMacWorldCommands(self)
@@ -1126,7 +1128,7 @@ extension SessionView {
         let value = authored.flatMap {
           $0.state & macValuedMask != 0 ? Double($0.value) / 1_000_000 : nil
         }
-        progress.configureProgress(value)
+        progress.configureProgress(value, rtl: node.flags & SceneFlag.layoutRtl != 0)
         role = value == nil ? .busyIndicator : .progressIndicator
         subrole = nil
       }

@@ -165,6 +165,28 @@ fn ios_press_feedback_and_keyframes_app_compiles_with_motion_symbols() {
 }
 
 #[test]
+fn a_gesture_compiles_beside_a_scroll_timeline_with_and_without_a_drag_timeline() {
+    let source = r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    column:
+      scroll height=100 scroll-timeline="--feed y":
+        text "Row" animation="fade 1s linear both" animation-timeline="--feed" animation-range="0px 16px"
+      box gesture="swipe(right)" DRAG:
+        text "Card"
+"#;
+    for (name, drag) in [
+        ("swipe-beside-scroll", ""),
+        ("drag-beside-scroll", r#"-exact-drag-timeline="--card x""#),
+    ] {
+        let source = source.replace(" DRAG", format!(" {drag}").trim_end());
+        compile_contract(name, &source).unwrap_or_else(|error| panic!("{name}: {error}"));
+    }
+}
+
+#[test]
 fn ios_hello_compiles_without_motion_host_symbols() {
     let hello = repo_root().join("apps/hello/app.contract");
     build::compile_app_from(
@@ -219,6 +241,7 @@ fn ios_linked_products_verify_p9_motion_symbol_isolation() {
         "style.timeline_scope",
         "style.scroll_timeline_axis",
         "style.animation_range",
+        "style.drag_timeline",
     ] {
         assert!(
             !hello_bytes

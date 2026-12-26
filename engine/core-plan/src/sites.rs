@@ -564,13 +564,19 @@ fn system_gap(p: &Plan, computed: impl Fn(exact_plan::Code) -> bool) -> bool {
     })
 }
 
+/// Whether this is an `input` that wraps its value (LLP 1245.001 D4).
+pub fn vertical_input(plan: &Plan, node: &NodesRow) -> bool {
+    node_bindings(plan, node).any(|b| b.is_prop(PropId::TextAxis))
+}
+
 pub(super) fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
-    if !crate::native_tables::editor(plan, node, false) {
+    let textarea = crate::native_tables::editor(plan, node, false);
+    if !textarea && !vertical_input(plan, node) {
         return false;
     }
     let value = binding.direct_text(plan);
     if binding.id == StyleId::Resize as u16 {
-        return value == Some("none");
+        return textarea && value == Some("none");
     }
     match value {
         Some("fixed") => true,
@@ -919,6 +925,17 @@ pub fn scroll_drags(p: &Plan) -> bool {
     p.handlers
         .iter()
         .any(|h| matches!(h.event, Scrolldragstart | Scrolldragend))
+}
+
+/// Whether an `aria-keyshortcuts` can hold a string that `names` accepts. A computed one can be
+/// any string of the plan.
+pub fn names_shortcut(p: &Plan, names: impl Fn(&str) -> bool) -> bool {
+    (p.bindings.iter())
+        .filter(|b| b.is_prop(PropId::AccessibilityKeyShortcuts))
+        .any(|b| match crate::native_tables::literal_string(p, b.expr) {
+            Some(keys) => names(keys),
+            None => p.strings.iter().any(&names),
+        })
 }
 
 /// The canvases and boxes that take keys: each has `tabindex` and hears one of these events.

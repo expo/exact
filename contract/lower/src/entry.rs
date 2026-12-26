@@ -581,7 +581,8 @@ fn lower_expanded<'a>(
             cx.framing_census = census;
         }
     }
-    let (mut unnamed, described) = warnings::refusals_view(checked.file, full_ex);
+    let (mut unnamed, described) =
+        warnings::refusals_view(checked.file, full_ex, cx.shortcut_platform);
     let described = described.into_iter().filter(|(error, _)| {
         error.id != warnings::described::DIALOG
             || result.is_ok() && !cx.titled_alerts.contains(&error.span)
@@ -600,6 +601,10 @@ fn lower_expanded<'a>(
         extra_warnings.extend(described);
     }
     if let Some(out) = warned {
+        extra_warnings.extend(warnings::roles::unsupplied(
+            &full_ex.root.view,
+            cx.shortcut_platform,
+        ));
         if let Some(w) = crate::var_tokens::fallback_warning(&carried_fallbacks) {
             extra_warnings.push(w);
         }

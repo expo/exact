@@ -25,7 +25,7 @@ Following `LLP 1236` and `LLP 1239`, two owner-waived follow-ups close the remai
 ### D1. Session-scoped OS `GlyphRasterizer` bridge (`exact-game-os-text`)
 
 - Add zero-dependency `OsTextBridge` trait to `exact-game-host` (`game/host/src/text.rs`), forwarded through `HostedWorld::set_os_text_bridge` → `FrameOverlay::set_os_text_bridge`, and wired from `android/shell` (`Boot.os_text`) in `game/android/src/product.rs`.
-- Add `game/os-text` (`exact-game-os-text`), depending only on `exact-game-host` and `exact-gpu-painter` (zero root deps, zero external crates).
+- Add `game/os-text` (`exact-game-os-text`), depending only on `exact-game-host` and `exact-gpu-painter`. Its feature `surface` adds the glyphs of an app's own surface on Apple, with `exact-gpu-surface` and `objc2` (LLP 1009 D11).
   - **Apple (`apple_ffi.rs`):** Direct CoreFoundation/CoreText/CoreGraphics C FFI with RAII `OwnedCf` guards, session-local PostScript font interning, `kCTFontTraitColorGlyphs` detection (`AppleColorEmoji` → premultiplied `Rgba8`, outline glyphs → `DeviceGray` `Alpha8`), and `-framework CoreText -framework CoreGraphics -framework CoreFoundation` linked strictly for world builds in `apple/tool/src/build/world.rs`.
   - **Web:** The browser writes each shaped line or bitmap into an exclusive caller-owned buffer. The bridge reuses a session buffer for serial calls and allocates a temporary buffer when calls overlap. Both paths retry at most once, up to 256 KiB per packet.
   - The game unsafe inventory names the individual CoreText, CoreGraphics and WebAssembly bridge functions that cross the host boundary. Vector Swarm's custom WebAssembly session exports are listed individually.

@@ -163,8 +163,10 @@ pub(super) fn hooks(
     row_hooks.artwork = crate::projection::nodes::split_artwork(plan);
     row_hooks.layout_pan = events::layout_pan(plan);
     row_hooks.pan_start = events::pan_start(plan);
+    row_hooks.pan_switch = events::pan_switch(plan);
     row_hooks.fieldset = plan.session_fieldset(census);
     row_hooks.source_selection = events::selects_source(plan);
+    row_hooks.choices = events::chooses_several(plan);
     row_hooks.field_press = events::presses_field(plan);
     row_hooks.root_capture = events::root_capture(plan);
     row_hooks.bound_dialog = contract::binds_dialog(plan);

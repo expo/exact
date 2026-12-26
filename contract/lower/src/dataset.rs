@@ -387,16 +387,28 @@ fn gesture_refusal(tag: &str, a: &Attr) -> Option<LowerError> {
             span: a.span,
         });
     }
-    if let Expr::Str(text, _) = &a.value {
-        if let Err(e) = exact_motion::gesture::parse_gesture_dsl(text) {
-            return Some(LowerError {
-                id: "lower-gesture-spec",
-                message: format!("`gesture` declaration refused: {e}"),
-                span: a.span,
-            });
-        }
+    gesture_error(&a.value, false).map(|e| LowerError {
+        id: "lower-gesture-spec",
+        message: format!("`gesture` declaration refused: {e}"),
+        span: a.span,
+    })
+}
+
+/// The first refusal among the literals that a gesture is or chooses from. A choice can be an
+/// empty text, which is no gesture.
+fn gesture_error(value: &Expr, choice: bool) -> Option<exact_motion::gesture::GestureError> {
+    match value {
+        Expr::Str(text, _) if choice && text.is_empty() => None,
+        Expr::Str(text, _) => exact_motion::gesture::parse_gesture_dsl(text).err(),
+        Expr::Ternary(_, yes, no, _)
+        | Expr::Match {
+            some: yes,
+            none: no,
+            ..
+        } => gesture_error(yes, true).or_else(|| gesture_error(no, true)),
+        Expr::EnumMatch { arms, .. } => arms.iter().find_map(|arm| gesture_error(&arm.body, true)),
+        _ => None,
     }
-    None
 }
 
 /// CSS sizing of an embedded document (LLP 1241).
@@ -411,6 +423,25 @@ pub const BLOCK_HANDLES_KEY: &str = "exact-block-handles";
 pub const PAN_START: &str = "-exact-pan-start";
 /// Reserved dataset key for the start of a layout pan.
 pub const PAN_START_KEY: &str = "exact-pan-start";
+/// Reserved dataset key of a `pan` with a condition. It is `none` while the pan is off and
+/// absent while it is on.
+pub const PAN_KEY: &str = "exact-pan";
+
+/// The value of [`PAN_KEY`] for `pan=(drawing ? none : move)`.
+fn pan_switch(a: &Attr) -> Option<Attr> {
+    let switch = contract_syntax::switched_handler(&a.name, &a.value).1?;
+    let (off, on) = (Expr::Str("none".into(), a.span), Expr::None(a.span));
+    let (yes, no) = if switch.off { (off, on) } else { (on, off) };
+    Some(Attr {
+        value: Expr::Ternary(
+            Box::new(switch.condition.clone()),
+            yes.into(),
+            no.into(),
+            a.span,
+        ),
+        ..a.clone()
+    })
+}
 
 /// Reserved dataset keys carry literal browser declarations without adding layout nodes.
 pub const PAINT_PARTS: &[(&str, &str, &str)] = &[
@@ -643,6 +674,13 @@ impl Lowerer<'_> {
             }
         }
         let mut words: Vec<&Attr> = attrs.iter().filter(|a| word(&a.name).is_some()).collect();
+        let pan = attrs.iter().find(|a| a.name == "pan").and_then(pan_switch);
+        if let Some(a) = &pan {
+            if let Some(sites) = &mut self.sites {
+                sites.pan_switch.get_or_insert(a.span);
+            }
+            words.push(a);
+        }
         for a in attrs.iter().filter(|a| custom(tag, &a.name)) {
             match self.check_custom(a, scope) {
                 Err(error) => self.errors.push(error),
@@ -811,6 +849,10 @@ impl Lowerer<'_> {
         for a in attrs {
             if a.name == "gesture" {
                 keyed.insert("exact-gesture", a);
+                continue;
+            }
+            if a.name == "pan" {
+                keyed.insert(PAN_KEY, a);
                 continue;
             }
             if let Some(key) = part_key(&a.name) {

@@ -21,7 +21,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 // Load libraries, decode the plan and run layout and network work off the UI thread (LLP 1207 Q2).
-open class ExactActivity : AudioActivity() {
+open class ExactActivity : PlaybackLevelActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -722,6 +722,11 @@ open class ExactActivity : AudioActivity() {
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        // A shortcut presses its button before a game hears the key, as on every host.
+        if (SHORTCUTS && scene.pressShortcut(window, event, dialogHost, this::dispatchPressOnOwner)) {
+            onUserInteraction()
+            return true
+        }
         return worldHost.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
     }
 
@@ -775,10 +780,10 @@ open class ExactActivity : AudioActivity() {
         }
     }
 
-    /** Take the answers of workers and the sign-in state of other windows. */
+    /** Take the answers of workers, and a sign-out or a saved setting of other windows. */
     private fun wakeSession(h: Long): Boolean {
         val answered = APP_HTTP && wakeAppHttp(h, nowMs())
-        return (if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)) || answered
+        return (if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h, nowMs())) || answered
     }
 
     private fun syncAuthFenceAsync() {
@@ -1075,15 +1080,14 @@ open class ExactActivity : AudioActivity() {
         } catch (_: UnsatisfiedLinkError) {
             null
         }
-        if (isPrimaryWindow && !isRootedWindow) {
-            val kept = try {
-                Native.takeKept(h)
-            } catch (_: UnsatisfiedLinkError) {
-                null
-            }
-            if (kept != null && kept.isNotEmpty()) {
-                keptStore.writeAsync(windowSessionId, kept)
-            }
+        val kept = try {
+            Native.takeKept(h)
+        } catch (_: UnsatisfiedLinkError) {
+            null
+        }
+        // No bytes mean that a `reset` ended every kept answer, so any window writes them.
+        if (kept != null && (kept.isEmpty() || isPrimaryWindow && !isRootedWindow)) {
+            keptStore.writeAsync(windowSessionId, kept)
         }
         if (intents != null) {
             dispatchWindowIntents(this, intents, appHandle, isPrimaryWindow)
@@ -1361,6 +1365,11 @@ open class ExactActivity : AudioActivity() {
     private fun syncMedia() {
         if (EXACT_VIDEO_ENABLED && ::videoHost.isInitialized) videoHost.sync()
         if (WEB_FRAMES) scene.frames?.sync()
+    }
+
+    internal fun endComposition() {
+        if (::dialogHost.isInitialized) dialogHost.topFields()?.endComposition()
+        if (::fieldHost.isInitialized) fieldHost.endComposition()
     }
 
     /** Synchronize only live editable nodes, in `O(#editable * depth)` (`LLP 1246.000` D4). */

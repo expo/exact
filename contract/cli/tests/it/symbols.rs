@@ -1497,3 +1497,17 @@ fn resource_gate_each_mutation_refreshes_and_sequence_references_resolve() {
     assert_eq!(seq_ended.len(), 1, "{graph}");
     assert_eq!(target(&graph, seq_ended[0])["kind"], "action");
 }
+
+#[test]
+fn a_pan_with_a_condition_refers_to_its_action() {
+    let fixture = Fixture::new("pan-condition");
+    let source = "fn move(by: number) -> number = by\ncomponent App\n  state off = false\n  state n = move(1)\n  action move(by: number, dx: number, dy: number)\n    n = by * dx\n  view\n    column pan=(off ? none : move(n))\n      text `${n}`\n";
+    let graph = fixture.query(source);
+    let pan = line(source, "column pan");
+    let [action] = at_line(&graph, "move", pan)[..] else {
+        panic!("one reference to `move`: {graph}")
+    };
+    assert_eq!(target(&graph, action)["kind"], "action");
+    assert_eq!(at_line(&graph, "off", pan).len(), 1);
+    assert_eq!(at_line(&graph, "n", pan).len(), 1);
+}

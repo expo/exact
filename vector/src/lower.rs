@@ -17,8 +17,12 @@ use crate::{record::*, Catalogue};
 
 pub(crate) mod dashes;
 mod gradient;
+mod loops;
 mod modes;
 mod motion;
+
+pub use loops::SERIES_HINT;
+use loops::{inside, Tree};
 
 /// One `svg` lowered, with what the trial's checks need beside the record.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -42,6 +46,9 @@ pub struct Lowered {
     /// `pathLength` of each shape whose dashes follow a bound outline or offset. The host measures the outline.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub path_lengths: Vec<(u16, f32)>,
+    /// The shapes and groups inside loops.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Part>,
 }
 
 /// What the build refuses, by name, with its fix.
@@ -77,47 +84,6 @@ fn value<'a>(plan: &'a Plan, code: exact_plan::Code) -> Value<'a> {
         }
         _ => Value::Bound,
     }
-}
-
-/// Name the unresolved read without evaluating the condition beside the compiler.
-fn operand(plan: &Plan, code: exact_plan::Code) -> String {
-    use exact_plan::{bytecode::instructions_of, Operand};
-    for instruction in instructions_of(plan.read_code_at(code).0) {
-        let exact_plan::bytecode::Instruction { op, args, .. } = instruction.unwrap();
-        if matches!(op, Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound | Opcode::LoadParam) {
-            return format!("not a constant: {op:?}");
-        }
-        for (field, arg) in op.operands().iter().zip(args) {
-            let id = arg as u32;
-            let name = match field {
-                Operand::Idx("slots") => plan.slot(exact_plan::SlotsId(id)).name,
-                Operand::Idx("derives") => plan.derive(exact_plan::DerivesId(id)).name,
-                Operand::Idx("resources") => plan.resource(exact_plan::ResourcesId(id)).name,
-                _ => continue,
-            };
-            return format!("not a constant: {op:?} `{}`", plan.str(name));
-        }
-    }
-    "selection kept as a region (constancy unknown)".into()
-}
-
-const CONSTANT_CHILDREN: &str = "Choose SVG children with literal component arguments and constants.";
-pub const SERIES_HINT: &str = r##"Overlay one absolutely positioned SVG per series, keyed by a stable series ID.
-    column width=20 height=20 position="relative":
-      for s in series key=s.id:
-        svg position="absolute" inset=0 width=20 height=20 viewBox="0 0 20 20":
-          path d=s.d stroke="#127654" fill="none""##;
-
-fn independent_path(plan: &Plan, root: NodesRow, body: &[NodesRow]) -> bool {
-    use StyleId::{Height, OverflowX, OverflowY, Width};
-    let [path] = body else { return false };
-    path.node_type == NodeType::SvgPath as u8
-        && root.bindings.iter().chain(path.bindings.iter()).all(|id| {
-            let b = plan.binding(id);
-            b.kind != BindingKind::Style
-                || StyleId::from_bit(b.id.into())
-                    .is_some_and(|s| is_paint(s) || matches!(s, Width | Height | OverflowX | OverflowY))
-        })
 }
 
 /// Every binding of a node, sorted by id (last declaration wins).
@@ -302,6 +268,8 @@ struct Scratch<'a> {
     painted: Vec<(u16, u16)>,
     motions: Vec<Motion>,
     path_lengths: Vec<(u16, f32)>,
+    parts: Vec<Part>,
+    in_loop: bool,
     node_ids: Vec<Option<String>>,
     /// Dedupes rows by (site, what).
     rows: HashMap<(u32, u8), u16>,
@@ -312,9 +280,7 @@ struct Scratch<'a> {
 
 struct Lowering<'a, const META: bool> {
     plan: &'a Plan,
-    children: &'a [(u32, u32, u32)],
-    regions: &'a [(u32, &'a RegionsRow)],
-    svg_loops: &'a HashMap<ArmsId, Vec<NodesRow>>,
+    tree: &'a Tree<'a>,
     seed: Option<&'a dyn Fn(&str) -> String>,
     catalogue: Catalogue,
     scratch: Scratch<'a>,
@@ -339,51 +305,12 @@ pub(crate) fn lower_catalogue_inner<'a, const META: bool>(
     seed: Option<&'a dyn Fn(&str) -> String>,
     catalogue: Catalogue,
 ) -> (Vec<Lowered>, Vec<Refusal>) {
-    let is_svg_parent = |p: NodesId| {
-        NodeType::from_wire(plan.node(p).node_type).is_some_and(|t| t == NodeType::Svg || t.is_svg_element())
-    };
-    let (mut svg_roots, mut children, mut svg_loops) =
-        (Vec::new(), Vec::new(), HashMap::<ArmsId, Vec<NodesRow>>::new());
-    for (i, node) in plan.nodes.iter().enumerate() {
-        if node.node_type == NodeType::Svg as u8 {
-            svg_roots.push(i as u32);
-        }
-        if let Some(p) = node.parent {
-            if is_svg_parent(p) {
-                children.push((p.0, node.order, i as u32));
-            }
-        } else if let Some(arm) = node.arm.filter(|_| catalogue.binds_shapes()) {
-            let r = plan.region(plan.arm(arm).region);
-            if r.kind == RegionKind::Each && r.parent.is_some_and(|p| plan.node(p).node_type == NodeType::Svg as u8) {
-                svg_loops.entry(arm).or_default().push(node);
-            }
-        }
-    }
+    let (svg_roots, tree) = Tree::of(plan);
     if svg_roots.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    children.sort_unstable();
-    let mut regions = Vec::new();
-    for r in &plan.regions {
-        if let Some(p) = r.parent {
-            if is_svg_parent(p) {
-                regions.push((p.0, r));
-            }
-        } else if let Some(arm) = r.arm {
-            svg_loops.remove(&arm);
-        }
-    }
-    regions.sort_by_key(|&(p, _)| p);
     let (mut out, mut refusals) = (Vec::with_capacity(svg_roots.len()), Vec::new());
-    let mut l = Lowering::<META> {
-        plan,
-        children: &children,
-        regions: &regions,
-        svg_loops: &svg_loops,
-        seed,
-        catalogue,
-        scratch: Scratch::default(),
-    };
+    let mut l = Lowering::<META> { plan, tree: &tree, seed, catalogue, scratch: Scratch::default() };
     for i in svg_roots {
         l.scratch.refusals.clear();
         l.scratch.record = Record::default();
@@ -391,6 +318,7 @@ pub(crate) fn lower_catalogue_inner<'a, const META: bool>(
         l.scratch.motions.clear();
         l.scratch.rows.clear();
         l.scratch.path_lengths.clear();
+        l.scratch.parts.clear();
         (l.scratch.node_limit_refused, l.scratch.row_limit_refused) = (false, false);
         let (test_id, size) = l.root(i);
         let gradients = l.resolve_gradients();
@@ -399,7 +327,19 @@ pub(crate) fn lower_catalogue_inner<'a, const META: bool>(
             let (node_ids, record) = (std::mem::take(&mut l.scratch.node_ids), std::mem::take(&mut l.scratch.record));
             let motions = std::mem::take(&mut l.scratch.motions);
             let path_lengths = std::mem::take(&mut l.scratch.path_lengths);
-            out.push(Lowered { site: i, test_id, size, node_ids, record, clips, gradients, motions, path_lengths });
+            let parts = std::mem::take(&mut l.scratch.parts);
+            out.push(Lowered {
+                site: i,
+                test_id,
+                size,
+                node_ids,
+                record,
+                clips,
+                gradients,
+                motions,
+                path_lengths,
+                parts,
+            });
         } else {
             refusals.append(&mut l.scratch.refusals);
         }
@@ -433,33 +373,9 @@ const GEOMETRY: [StyleId; 9] = {
     [Cx, Cy, R, Rx, Ry, X, Y, Width, Height]
 };
 
-fn slice_by_site<T>(items: &[T], site: u32, key: impl Fn(&T) -> u32) -> &[T] {
-    let start = items.partition_point(|x| key(x) < site);
-    let len = items[start..].iter().take_while(|x| key(x) == site).count();
-    &items[start..start + len]
-}
-
 impl<'a, const META: bool> Lowering<'a, META> {
     fn refuse(&mut self, site: u32, what: impl Into<String>, fix: impl Into<String>) {
         self.scratch.refusals.push(Refusal { site, binding: None, what: what.into(), fix: fix.into() });
-    }
-
-    fn refuse_regions(&mut self, site: u32) {
-        let regions = slice_by_site(self.regions, site, |&(p, _)| p);
-        let plan = self.plan;
-        for &(_, r) in regions {
-            let what = match (r.kind, value(plan, r.key)) {
-                (RegionKind::When, Value::Str(diagnostic)) => diagnostic.to_owned(),
-                (RegionKind::Each, _) => "a `for` loop inside an SVG".to_owned(),
-                _ => format!("{:?} condition: {}", r.kind, operand(plan, r.subject)),
-            };
-            let body = self.svg_loops.get(&ArmsId(r.arms.start));
-            let series = r.kind == RegionKind::Each
-                && regions.len() == 1
-                && slice_by_site(self.children, site, |&(p, _, _)| p).is_empty()
-                && body.is_some_and(|nodes| independent_path(plan, plan.node(NodesId(site)), nodes));
-            self.refuse(site, what, if series { SERIES_HINT } else { CONSTANT_CHILDREN });
-        }
     }
 
     fn refuse_binding(&mut self, site: u32, kind: BindingKind, id: u16, what: impl Into<String>, fix: &str) {
@@ -561,19 +477,17 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 (None, _) => self.refuse(site, format!("style id {id}"), "Rebuild with this toolchain"),
             }
         }
-        self.refuse_regions(site);
+        self.refuse_regions(site, inside(site), self.catalogue.draws_loops());
         let mut inherited = self.paint(site, &b, &Inherited::default());
         let list = self.transitions(site, NodeType::Svg, false);
         inherited.motion = Self::paint_motion(&b, &list, [None; 2]);
         self.scratch.bindings_buf = b;
-        let kids = slice_by_site(self.children, site, |&(p, _, _)| p);
-        self.scratch.record.nodes.reserve(kids.len().min(u16::MAX as usize));
+        let kids = self.tree.nodes(site).len().min(u16::MAX as usize);
+        self.scratch.record.nodes.reserve(kids);
         if META {
-            self.scratch.node_ids.reserve(kids.len().min(u16::MAX as usize));
+            self.scratch.node_ids.reserve(kids);
         }
-        for &(_, _, child) in kids {
-            self.node(child, None, &inherited, None);
-        }
+        self.draw(site, inside(site), None, &inherited);
         (test_id, size.0.zip(size.1))
     }
 
@@ -650,6 +564,13 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let supported =
             matches!(ty, SvgGroup | SvgPath | SvgPolyline | SvgPolygon | SvgCircle | SvgLine | SvgRect | SvgEllipse);
         let gradient = matches!(ty, NodeType::SvgLinearGradient | NodeType::SvgRadialGradient);
+        if self.scratch.in_loop && (container || gradient) {
+            return self.refuse(
+                site,
+                format!("<{}> inside a loop", ty.svg_tag().unwrap()),
+                "Write the definition once, beside the loop",
+            );
+        }
         if gradient && clip.is_none() && self.catalogue == Catalogue::Uikit {
             return self.gradient(site, ty, inherited);
         }
@@ -664,7 +585,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 format!("Remove <{tag}>, or draw the icon as an image (refused: {})", REFUSED.join(", ")),
             );
         }
-        self.refuse_regions(site);
+        self.refuse_regions(site, inside(site), self.catalogue.draws_loops() && ty == SvgGroup);
         let mut b = std::mem::take(&mut self.scratch.bindings_buf);
         b.fill(plan, site);
         let mut reference = None;
@@ -813,6 +734,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
             // A unit circle preserves its centre even if the first radius is zero.
             lengths[GEOMETRY.iter().position(|&k| k == StyleId::R).unwrap()] = Some(1.0);
         }
+        let rows = self.scratch.record.rows.len();
         let mut paint = self.paint(site, &b, inherited);
         let list = self.transitions(site, ty, definition);
         paint.motion = Self::paint_motion(&b, &list, inherited.motion);
@@ -820,13 +742,14 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let dash_motion =
             if dash_offset { motion::timing(&list, exact_motion::Property::StrokeDashoffset) } else { None };
         self.scratch.bindings_buf = b;
-        let kids = slice_by_site(self.children, site, |&(p, _, _)| p);
         if container {
-            if ty == SvgDefs && kids.is_empty() {
+            let tree = self.tree;
+            let kids = tree.nodes(site);
+            if ty == SvgDefs && kids.len() == 0 {
                 return self.refuse(site, "an empty <defs>", "Remove the empty container");
             }
             let mut shapes = Vec::new();
-            for &(_, _, child) in kids {
+            for child in kids {
                 if ty != SvgDefs {
                     self.node(child, None, &paint, Some((ty, transform.unwrap_or(svg::IDENTITY), &mut shapes)));
                     continue;
@@ -914,6 +837,10 @@ impl<'a, const META: bool> Lowering<'a, META> {
         }
         if !visible {
             // A shape with no area renders nothing (SVG 2 §10), as in a browser.
+            if self.scratch.in_loop {
+                // No element of the scene supplies its paint while the list is empty.
+                self.scratch.record.rows.truncate(rows);
+            }
             return;
         }
         // The default mask region encloses the fill, but a wide stroke can extend beyond it.
@@ -960,18 +887,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let cut = self.catalogue.cuts_dashes() && dashed && !live && geometry.is_some() && ty != NodeType::SvgLine;
         let filled = paint.shape.fill != Paint::None;
         let split = gradient && clipped || (gradient || cut) && filled && paint.strokes();
-        let last = u16::MAX - if split { 2 } else { 0 };
-        let Some(index) = u16::try_from(self.scratch.record.nodes.len()).ok().filter(|&i| i < last) else {
-            if !self.scratch.node_limit_refused {
-                self.scratch.node_limit_refused = true;
-                self.refuse(
-                    site,
-                    format!("svg has more than {} nodes", u16::MAX),
-                    "Simplify the svg to at most 65,535 groups and shapes",
-                );
-            }
-            return;
-        };
+        let Some(index) = self.next_node(site, if split { 2 } else { 0 }) else { return };
         let stroked = index + if split { 1 + u16::from(filled) } else { 0 };
         self.scratch.path_lengths.extend(measured.filter(|_| dashed).map(|units| (stroked, units)));
         // The host sets a list and an offset before the outline, so one that moves is measured again with them.
@@ -1016,12 +932,25 @@ impl<'a, const META: bool> Lowering<'a, META> {
             } else {
                 self.shape_node(Node { parent, transform, opacity, shape: Some(shape) }, fill.or(stroke), moves);
             }
+            self.part(site, index);
         } else {
             self.scratch.record.nodes.push(Node { parent, transform, opacity, shape: None });
-            for &(_, _, child) in kids {
-                self.node(child, Some(index), &paint, None);
-            }
+            self.part(site, index);
+            self.draw(site, inside(site), Some(index), &paint);
         }
+    }
+
+    /// The place of the next node of the record, when `more` others fit after it.
+    fn next_node(&mut self, site: u32, more: u16) -> Option<u16> {
+        let next = u16::try_from(self.scratch.record.nodes.len()).ok().filter(|&i| i < u16::MAX - more);
+        if next.is_none() && !std::mem::replace(&mut self.scratch.node_limit_refused, true) {
+            self.refuse(
+                site,
+                format!("svg has more than {} nodes", u16::MAX),
+                "Simplify the svg to at most 65,535 groups and shapes",
+            );
+        }
+        next
     }
 
     fn shape_node(&mut self, node: Node, gradient: Option<u16>, moves: motion::PaintMotion) {

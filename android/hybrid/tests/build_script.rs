@@ -138,6 +138,61 @@ host_tool() {{ :; }}
 
 #[cfg(unix)]
 #[test]
+fn a_build_that_compiles_the_host_again_says_why() {
+    let script = include_str!("../build.sh");
+    let from = script.find("# Cargo compiles the host again").unwrap();
+    let to = from + script[from..].find("\nif [ \"$installed\" = 1 ]").unwrap();
+    let block = &script[from..to];
+    let done = script.lines().find(|l| l.contains(": > \"$compiled\""));
+    let done = done.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let build_as = |hosts: &str, flags: &str, links: &str| {
+        std::fs::write(dir.path().join("links.rs"), links).unwrap();
+        let probe = format!(
+            "set -eu; exec 3>&1; storage=$PWD stage=$PWD/stage links=links.rs installed=0 {hosts} \
+             profile=host-dev cargo_feature_flags= rustflags='{flags}'; mkdir -p stage\n\
+             {block}\n{done}\ncp \"$links\" core-links.rs"
+        );
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", &probe])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let build =
+        |flags: &str, links: &str| build_as("all_features=0 dev_host=0 has_tier2=1", flags, links);
+    let first = build("--cfg exact_native", "a");
+    assert!(first.contains("takes a few minutes") && !first.contains("last one"));
+    let feature = build("--cfg exact_native --cfg exact_motion", "a");
+    assert!(
+        feature.ends_with("only the last one has: motion\n"),
+        "{feature}"
+    );
+    assert_eq!(build("--cfg exact_native --cfg exact_motion", "a"), "");
+    let links = build("--cfg exact_native --cfg exact_motion", "b");
+    assert!(
+        links.starts_with("Compiling part of the Android host again"),
+        "{links}"
+    );
+    let own = "needs a host of its own";
+    let shaped = build_as(
+        "all_features=1 dev_host=0 has_tier2=1",
+        "--cfg exact_shaped",
+        "b",
+    );
+    assert!(shaped.contains(own) && !build("--cfg exact_plain", "b").contains(own));
+    let shared = build_as(
+        "all_features=1 dev_host=1 has_tier2=0",
+        "--cfg exact_every",
+        "b",
+    );
+    assert!(shared.contains("for development") && !shared.contains(own));
+}
+
+#[cfg(unix)]
+#[test]
 fn hybrid_link_keeps_the_version_script_path_in_one_argument() {
     let script = include_str!("../build.sh");
     let helper = &script[script.find("run_locked_cdylib_build() {").unwrap()..];
@@ -444,12 +499,15 @@ kotlinc=installed
 kotlin_compiler_jar=""
 args() {{ compile_kotlin "$1" -classpath 'library path' 'App file.kt'; }}
 common='<-jvm-target><17><-no-stdlib><-no-reflect><-classpath><library path><App file.kt>'
-test "$(args java)" = "<kotlinc>$common"
-test "$(args app_java)" = "<kotlinc>$common"
+unset JAVA_OPTS
+test "$(args java)" = "<kotlinc><-J-Xmx1G>$common"
+test "$(args app_java)" = "<kotlinc><-J-Xmx1G>$common"
+# An author's own options stay in force.
+test "$(JAVA_OPTS=-Xmx3G; args java)" = "<kotlinc>$common"
 # Bash runs a launcher that lacks the executable bit.
 launcher=$(mktemp)
 echo '[ -n "$BASH_VERSION" ] && printf "<%s>" kotlinc "$@"' > "$launcher"
-test "$(kotlinc=$launcher; args java)" = "<kotlinc>$common"
+test "$(kotlinc=$launcher; args java)" = "<kotlinc><-J-Xmx1G>$common"
 rm "$launcher"
 
 kotlin_compiler_jar='compiler path'
@@ -700,6 +758,18 @@ for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/
     host_product classes load
 done
 (JAVA_TOOL_OPTIONS=-Xmx256m miss untracked)
+KOTLINC="$root/kotlinc" host_product classes load
+printf session > "$stage/SoundSession.kt"
+printf '%s\0' "$root/Host.kt" "$stage/SoundSession.kt" > "$stage/kt-sources.list"
+miss generated-added
+host_product classes save
+mv "$stage" "$root/next stage"
+stage="$root/next stage"
+printf '%s\0' "$root/Host.kt" "$stage/SoundSession.kt" > "$stage/kt-sources.list"
+host_product classes load
+printf changed > "$stage/SoundSession.kt"
+miss generated-source
+printf '%s\0' "$root/Host.kt" > "$stage/kt-sources.list"
 touch World.java
 printf '%s\0' "$root/World.java" > "$stage/java-sources.list"
 miss java-added
@@ -708,6 +778,17 @@ host_product classes load
 printf changed > World.java
 miss java-source
 : > World.java
+for home in kotlin brew/libexec; do
+    mkdir -p "$home/bin" "$home/lib" brew/bin
+    touch "$home/bin/kotlinc" "$home/lib/kotlin-compiler.jar" brew/bin/kotlinc
+    kotlin_compiler_cp="" kotlinc="$root/${{home%/libexec}}/bin/kotlinc"
+    miss "$home"
+    host_product classes save
+    host_product classes load
+    printf changed > "$home/lib/kotlin-compiler.jar"
+    miss "compiler in $home"
+done
+host_product classes save
 printf damaged >> target/android/host.classes
 miss damaged
 printf changed > Host.kt
@@ -751,6 +832,7 @@ fn product_selection_requires_complete_metadata_and_a_fixed_plan() {
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 app_dir=$stage
+dev_host=0
 use_core=1
 has_delivery=0
 has_ibc=0
@@ -776,6 +858,7 @@ has_font_typography=0
 has_text_box=0
 has_text_decoration=0
 has_text_language=0
+has_scroll_clip=0
 has_atoms=0
 has_atom_press=0
 has_field_decorations=0
@@ -982,6 +1065,11 @@ echo "$f"
             "keyboard/KeyboardDismissal.kt",
         ),
         (
+            "ScrollClipStub.kt",
+            "has_scroll_clip",
+            "scroll/ScrollClip.kt",
+        ),
+        (
             "ScrollDragsStub.kt",
             "has_scroll_drags",
             "scroll/ScrollDrags.kt",
@@ -995,6 +1083,11 @@ echo "$f"
             "KeySurfaceStub.kt",
             "has_key_routes",
             "keyboard/KeySurface.kt",
+        ),
+        (
+            "ShortcutsStub.kt",
+            "has_key_shortcuts",
+            "keyboard/Shortcuts.kt",
         ),
         (
             "DisclosureStub.kt",
@@ -1300,4 +1393,42 @@ test ! -e app_assets
         .unwrap();
     std::fs::remove_dir_all(&root).unwrap();
     assert!(status.success());
+}
+
+#[cfg(unix)]
+#[test]
+fn only_a_development_host_has_features_that_the_plan_does_not_use() {
+    let build = include_str!("../build.sh");
+    let (_, take) = build.split_once("app_ibc=$has_ibc").unwrap();
+    let (take, _) = take
+        .split_once(". \"$root/android/hybrid/sounds.sh\"")
+        .unwrap();
+    let probe = format!(
+        r#"set -eu
+all_features=$1 profile=$2 has_tier2=$3 root=$4 installed=0 world_game= export_kit= sound_session=0
+for name in $(grep -o '^    has_[a-z_]*' "$root/android/hybrid/plan-features.sh"); do
+    [ $name = has_tier2 ] || eval "$name=0"
+done
+app_ibc=$has_ibc{take}
+set | sed -n 's/^\(has_[a-z_0-9]*\)=.*1.*/\1/p'"#
+    );
+    let taken = |all: &str, profile: &str, tier2: &str| {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", &probe, "sh", all, profile, tier2, root])
+            .output()
+            .unwrap();
+        assert!(output.stderr.is_empty(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let every = taken("1", "host-dev", "0");
+    let has = |feature: &str| every.lines().any(|line| line == feature);
+    for feature in ["has_haptics", "has_ibc", "has_keyboard", "has_transforms"] {
+        assert!(has(feature), "{feature} is missing: {every}");
+    }
+    // These change the manifest, which the plan alone decides.
+    assert!(!has("has_share") && !has("has_background_playback"));
+    assert_eq!(taken("0", "host-dev", "0"), "");
+    assert_eq!(taken("1", "release", "0"), "");
+    assert_eq!(taken("1", "host-dev", "1"), "has_tier2\n");
 }

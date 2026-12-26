@@ -552,16 +552,16 @@ fn check_handler(
     control: Option<&str>,
     view: &View<'_>,
 ) -> Result<(), AnalyzeError> {
-    let (name, args) = match value {
+    let (name, args) = match contract_syntax::switched_handler(attr, value).0 {
         Expr::Ident(n, _) => (n.as_str(), &[][..]),
         Expr::Call(n, args, _) => (n.as_str(), args.as_slice()),
         // A handler chosen by a condition is one action that chooses (LLP 1156.002 D8).
         Expr::Ternary(..) => {
-            return err(
-                "analyze-handler-shape",
-                format!("`{attr}=` needs an action name or `action(args)`, not a condition: write one action that chooses, `action pick {{ if cond {{ a() }} else {{ b() }} }}`, and `{attr}=pick`"),
-                span,
-            )
+            let mut message = format!("`{attr}=` needs an action name or `action(args)`, not a condition: write one action that chooses, `action pick {{ if cond {{ a() }} else {{ b() }} }}`, and `{attr}=pick`");
+            if attr == "pan" {
+                message.push_str(". To turn the pan off, write `pan=(cond ? none : a)`");
+            }
+            return err("analyze-handler-shape", message, span);
         }
         _ => {
             return err(
@@ -624,11 +624,11 @@ fn check_handler(
         if attr == "reorderdrop"
             && params[given..]
                 .get(..2)
-                .is_none_or(|p| p != [Ty::String, Ty::Option(Box::new(Ty::String))])
+                .is_none_or(|p| !Ty::reorder_drop(p))
         {
             return err(
                 "analyze-handler-type",
-                "`reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`",
+                "`reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`. To move all the rows that the list's `bind` selects, take their keys as `string[]` in place of the string",
                 span,
             );
         }

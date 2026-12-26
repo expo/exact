@@ -210,7 +210,9 @@ impl CoreLayoutDriver {
             LayoutKind::Text | LayoutKind::AbsentText | LayoutKind::ProgressBar => {
                 LeafSizing::BlockText
             }
-            LayoutKind::TextArea if style.content_sized_field() => LeafSizing::BlockText,
+            LayoutKind::Field | LayoutKind::TextArea if style.content_sized_field() => {
+                LeafSizing::BlockText
+            }
             LayoutKind::NativeView if position == Position::Absolute => LeafSizing::Intrinsic,
             LayoutKind::Image
             | LayoutKind::Svg
@@ -374,9 +376,11 @@ impl CoreLayoutDriver {
                 out.min_size[0] = Px(width.min(max).min(300.));
             }
         }
-        // No automatic minimum: a `textarea` scrolls and an `svg` clips.
-        let clips = kind == LayoutKind::TextArea
-            || kind == LayoutKind::Svg && !style.written(StylePropId::OVERFLOW_X);
+        // Admission passes content sizing only for an `input` that wraps its value.
+        let editor = kind == LayoutKind::TextArea
+            || kind == LayoutKind::Field && style.content_sized_field();
+        // No automatic minimum: an editor with lines scrolls and an `svg` clips.
+        let clips = editor || kind == LayoutKind::Svg && !style.written(StylePropId::OVERFLOW_X);
         for (axis, min) in out.min_size.iter_mut().enumerate() {
             if *min == LengthValue::Auto && (clips || axis == 0 && kind == LayoutKind::ProgressBar)
             {
@@ -407,7 +411,7 @@ impl CoreLayoutDriver {
         if kind == LayoutKind::TableCell {
             crate::table::apply_cell_padding(style, self.terminal_tables, &mut out);
         }
-        if self.math.is_some() && (out.is_scroll_container() || kind == LayoutKind::TextArea) {
+        if self.math.is_some() && (out.is_scroll_container() || editor) {
             if let Some((slot, _)) = self.math_slot {
                 self.record_padding(slot, limits);
             }

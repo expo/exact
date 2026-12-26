@@ -74,6 +74,11 @@ pub(super) trait Backend {
     fn take_asks(&mut self) -> Vec<(u32, crate::host::asks::Ask)> {
         Vec::new()
     }
+    /// The texts of `postMessage`, oldest first.
+    #[cfg(feature = "surfaces")]
+    fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
+        Vec::new()
+    }
     #[cfg(feature = "commands")]
     fn revoke(&mut self) -> Result<(), String> {
         Err("Guarded windows require a desktop session".into())
@@ -215,6 +220,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     fn take_asks(&mut self) -> Vec<(u32, crate::host::asks::Ask)> {
         self.take_asks()
     }
+    #[cfg(feature = "surfaces")]
+    fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
+        self.engine.take_surface_messages()
+    }
     #[cfg(feature = "commands")]
     fn revoke(&mut self) -> Result<(), String> {
         self.revoke_presentation()
@@ -310,6 +319,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 value.apply(&mut self.engine)?;
                 self.settle()
             }
+            #[cfg(feature = "surfaces")]
+            Action::Drawn(event) => {
+                event.apply(&mut self.engine)?;
+                self.settle()
+            }
             #[cfg(feature = "commands")]
             Action::Active(focused) => {
                 if self.engine.set_window_focus(focused) != exact_engine_api::Verdict::Accepted {
@@ -391,6 +405,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             #[cfg(feature = "commands")]
             Action::Control(t, edit) => {
                 self.engine.edit_control(t.node, edit)?;
+                self.settle()
+            }
+            #[cfg(feature = "commands")]
+            Action::Contact(t, contact) => {
+                self.engine.contact(t.node, &contact)?;
                 self.settle()
             }
             #[cfg(feature = "commands")]

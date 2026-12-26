@@ -28,7 +28,7 @@ sudo xcode-select -s /Applications/Xcode.app
 exact dev macos
 ```
 
-The first run can take a few minutes to compile a development host. Exact reuses a compatible host across apps. An app that needs more than that host has, such as `app.ts`, its own Swift or `wakelock`, takes a few minutes once to compile a host of its own. After that, edits to Contract or `app.ts` take seconds. Run `exact why macos/publication` in the app directory to see what the last build reused.
+The first run can take a few minutes to compile a development host. Exact reuses a compatible host across apps, and a first `app.ts`, `copyText` or sound compiles nothing. An app that needs more than that host has, such as its own Swift, `store.rs`, `wakelock` or `overflow-wrap="anywhere"`, takes a few minutes once to compile another host, and the command names what the shared one lacks. After that, edits to Contract or `app.ts` take seconds. Run `exact why macos/publication` in the app directory to see what the last build reused.
 
 The app opens in its own window and relaunches after each saved change. The keys from [Run the app](../start.md#run-the-app) work here too. Press `w` to serve the web build or `i` to add the iOS Simulator.
 
@@ -170,7 +170,7 @@ Write each `testId` as a literal, and use it once. `exact check macos` names a `
 exact build macos
 ```
 
-The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it. Pass `--out <dir>` to write it elsewhere. The compiled host is kept in `work` inside that directory, so keep the directory between builds. If you remove it, the next build takes minutes again. The app's icon is the largest PNG in `icons` of `app.json`, taking one with the `any` purpose first. macOS 26 and later round the corners of a full square. Earlier versions show the picture as drawn.
+The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it. It also carries features that the app does not use, so that a later edit compiles nothing. Measure the size of a `--release` build, and give others only that one. Pass `--out <dir>` to write it elsewhere. The compiled host is kept in `work` inside that directory, so keep the directory between builds. If you remove it, the next build takes minutes again. The app's icon is the largest PNG in `icons` of `app.json`, taking one with the `any` purpose first. macOS 26 and later round the corners of a full square. Earlier versions show the picture as drawn.
 
 To share the app, build a release signed with a Developer ID and notarize it:
 
@@ -321,7 +321,7 @@ A trace writes two files. `frames.gray` holds one picture after another, one byt
 
 Open the database once per login. Let the application delegate retain it, and give each window’s [Swift module](../../../@main/modules/AUTHORING.md#choose-the-public-interface) its own observation. Closing a window ends just that observation. Signing out ends all observations before releasing the database.
 
-This example simulates a login in an ordinary Mac app. Exact’s [built-in account collection](../sign-in.md#try-sign-in-on-macos) supports one window. No `app.ts` is needed.
+This example simulates a login in an ordinary Mac app. For records that Exact keeps itself, [share an account between windows](../windows.md#share-an-account-between-windows) instead. No `app.ts` is needed.
 
 ### Open one database
 
@@ -942,6 +942,20 @@ An `iframe` with a local HTML file or a `data:text/html` URL runs the scripts of
 
 `reload("board")` starts the document in the `iframe` with the `id` `board` again. Its `load` action runs again, and a `postMessage` after it in the same action goes to the new start.
 
+## Keep a folder for each kind of file
+
+Give an `input type="file"` an `id`. macOS then opens its panel in the folder and the view (icons, list or columns) that the person last used under this `id`, also after the app was quit.
+
+```contract
+component App:
+  view:
+    column gap=8:
+      input type="file" id="artwork" accept="image/png" aria-label="Choose artwork"
+      input type="file" id="vocabulary" accept=".txt" aria-label="Import vocabulary"
+```
+
+Inputs with the same `id` share a folder, also in different routes and windows. An input without an `id` opens in the folder that the app used last. `saveFile` keeps a folder in the same way under the `id` that is its first argument.
+
 ## Export a text file
 
 In a standalone Mac app, add `"fs.write doc:/"` to the `grants` array in `app.json`. Call `saveFile` with `text` in a button's press action.
@@ -961,7 +975,7 @@ component App:
 
 Use a single filename ending in `.txt`, `.md`, `.tsv` or `.json` and up to 64 KiB of UTF-8 text without nulls. The first save in a foreground press opens a save sheet. Choose a new file with the same extension. Existing files stay intact.
 
-Cancelling leaves the folder unchanged. A failed write shows an alert. The action receives no path or completion event, so keep the draft available for another attempt.
+Cancelling leaves the folder unchanged. A failed write shows an alert. The action receives no path or completion event, so keep the draft available for another attempt. To write a whole selection from one press, [export several files](#export-several-files).
 
 ## Export a prepared file
 
@@ -972,6 +986,120 @@ Use `self.context.present` to [show an `NSSavePanel` as a sheet](https://develop
 A response of `.OK` confirms only the destination. Copy the ZIP to `panel.url` off the main thread and wait for the write to finish before returning `true` and releasing the prepared file.
 
 Return `false` on `.cancel`. If the destination is missing or the write fails, throw an error so Contract sees `failed(copied)`. Keep the prepared ZIP in both cases so the user can retry.
+
+## Export several files
+
+A module can ask for one folder and write several files into it. It returns an outcome for each file, so a name that is taken stops only that file.
+
+```json app.json
+{
+  "app": { "id": "org.example.decks", "name": "Decks" },
+  "packages": ["local/export"]
+}
+```
+
+```text modules/export/module.contract
+type Output = { name: string, text: string }
+type ExportResult = { cancelled: bool, outcomes: string[] }
+
+module:
+  present exportFiles(files: Output[]) -> ExportResult
+```
+
+The outcomes are in the order of `files`. Each is `written`, `exists` or `failed`. Here the decks that were written leave the selection, and the others stay for another try in another folder. Cancelling keeps the whole selection.
+
+```contract app.contract
+use ExportResult, Output, exportFiles from "local/export"
+
+type Deck = { id: string, text: string, note: string }
+
+component App:
+  state decks: Deck[] = [
+    Deck(id="Spanish", text="hola\thello\n", note=""),
+    Deck(id="Japanese", text="猫\tcat\n", note=""),
+    Deck(id="Welsh", text="bore da\tgood morning\n", note=""),
+  ]
+  state selected: string[] = []
+  state sent: string[] = []
+  mutation result as shape ExportResult then finish
+  action choose(id: string, checked: bool):
+    selected = checked ? selected.append(id) : selected.filter(one => one != id)
+  action save:
+    let chosen = decks.filter(deck => selected.includes(deck.id))
+    sent = chosen.map(deck => deck.id)
+    send result = exportFiles(files=chosen.map(deck => Output(name=`${deck.id}.tsv`, text=deck.text)))
+  action finish(done: ExportResult):
+    if !done.cancelled:
+      let outcomes = done.outcomes
+      decks = decks.map(deck => sent.includes(deck.id) ? deck with { note: outcomes.at(sent.indexOf(deck.id)) ?? "" } : deck)
+      selected = sent.filter(id => outcomes.at(sent.indexOf(id)) != some("written"))
+  view:
+    column padding=24 gap=12:
+      for deck in decks key=deck.id:
+        row gap=8:
+          input type="checkbox" checked=selected.includes(deck.id) change=choose(deck.id) disabled=pending(result) aria-label=deck.id testId=deck.id
+          text deck.id
+          text deck.note testId=`${deck.id} note`
+      button "Export" press=save disabled=(selected.isEmpty() || pending(result)) testId="export"
+      if failed(result):
+        text "Export failed. Try again." role="alert"
+```
+
+An empty new file claims the name, so a file that is already there stays as it is, also when another app adds it at that moment. The text then replaces the empty file in one step.
+
+```swift modules/export/macos/Export.swift
+import AppKit
+import ExactAppModules
+import ExactModules
+
+final class ExportModule: ExactModule {
+  func exportFiles(
+    context: CallContext, args: LocalExport_ExportFilesArgs
+  ) async throws -> ExportResult {
+    let files = args.files
+    let names = files.map(\.name)
+    guard !files.isEmpty,
+      names.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") && !$0.contains("/") })
+    else {
+      throw ModuleCallError.invalidArgument(field: "files", detail: "Pass plain file names.")
+    }
+    let folder: URL? = try await self.context.present(context) { window, reply in
+      let panel = NSOpenPanel()
+      panel.canChooseFiles = false
+      panel.canChooseDirectories = true
+      panel.canCreateDirectories = true
+      panel.message = "Choose a folder for \(files.count) files."
+      panel.prompt = "Export"
+      panel.beginSheetModal(for: window) { response in
+        _ = reply.send(response == .OK ? panel.url : nil)
+      }
+      return { panel.cancel(nil) }
+    }
+    guard let folder else { return ExportResult(cancelled: true, outcomes: []) }
+    let outcomes = await Task.detached {
+      files.map { Self.write($0.text, to: folder.appending(path: $0.name)) }
+    }.value
+    return ExportResult(cancelled: false, outcomes: outcomes)
+  }
+
+  private nonisolated static func write(_ text: String, to file: URL) -> String {
+    do {
+      try Data().write(to: file, options: .withoutOverwriting)
+    } catch CocoaError.fileWriteFileExists {
+      return "exists"
+    } catch {
+      return "failed"
+    }
+    do {
+      try Data(text.utf8).write(to: file, options: .atomic)
+      return "written"
+    } catch {
+      try? FileManager.default.removeItem(at: file)
+      return "failed"
+    }
+  }
+}
+```
 
 ## Save a package from a Swift document writer
 
