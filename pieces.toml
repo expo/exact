@@ -695,6 +695,7 @@ grow = [
   [7, "Pass the arguments of a module stream on the web and Android. A page could ask a stream of its own module for a filtered list, as in `observeDeck(deck=\"birds\", search=query)`, only on iOS, macOS and Windows."],
   [13, "A build packages the files that `assets` in app.json lists for the app's own modules, and refuses a missing one."],
   [3, "A latest-value stream delivers while there are no display frames."],
+  [5, "Show the question of an alert that names it with `aria-label`, as the other platforms do."],
 ]
 
 [[piece]]

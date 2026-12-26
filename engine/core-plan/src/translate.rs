@@ -2,7 +2,6 @@ use crate::{
     binding_name, catalog,
     code::{self, Value},
     node_bindings,
-    paint::{PaintField, PaintValue},
     support::{Field, Lower},
     vocab::PropId,
     AdmissionHost, BindingKey, Declaration, Links, RegionLinks, StyleColumn, STYLE_MASK,
@@ -24,7 +23,7 @@ pub const UIKIT_GROUPED_ROW_INSET: i32 = 20;
 pub(super) enum Binding {
     Text(StrId),
     NoLayout,
-    Paint(PaintField, bool),
+    Paint,
     Style(StylePropId, StyleValue),
     Linked(StylePropId, StyleValue),
     Clear(StylePropId),
@@ -208,27 +207,20 @@ fn binding_in<const SELECT: u32>(
                 .styles
                 .and_then(|s| s.metric?(plan, binding, &value, links.style_column?))
                 .or_else(|| styles?(plan, binding, &value))?;
-            let field = match decl {
-                Declaration::Palette(_) => PaintField::SymbolPalette,
-                Declaration::Gradient(_) => PaintField::Gradient,
-                Declaration::Shadows(_) => PaintField::Shadows,
-                Declaration::Timeline(t) => t.field(),
-                Declaration::KeyframeAnims(list) if list.is_exit() => PaintField::ExitAnimation,
-                Declaration::KeyframeAnims(_) => PaintField::Animation,
+            Some(match decl {
+                Declaration::Palette(_)
+                | Declaration::Gradient(_)
+                | Declaration::Shadows(_)
+                | Declaration::Timeline(_)
+                | Declaration::KeyframeAnims(_)
+                | Declaration::Paint(_) => Binding::Paint,
                 #[cfg(not(exact_core_no_std))]
-                Declaration::Transition(_) => return Some(Binding::NoLayout),
+                Declaration::Transition(_) => Binding::NoLayout,
                 Declaration::EmptyShadow | Declaration::EmptyAnim(_) | Declaration::Clear => {
-                    return Some(Binding::NoLayout)
-                }
-                Declaration::Paint(op) => {
-                    return Some(Binding::Paint(
-                        op.field,
-                        matches!(op.value, PaintValue::Current),
-                    ))
+                    Binding::NoLayout
                 }
                 _ => return None,
-            };
-            Some(Binding::Paint(field, false))
+            })
         }
         (Lower::Style(id), _) if id.grid_template() && links.styles?.grid.is_none() => None,
         (Lower::Style(id), v) if SELECT & STYLE_MASK != 0 => {
@@ -460,7 +452,7 @@ pub(super) fn scene<'a, const SELECT: u32>(
                 })
                 .ok_or(key)?
             {
-                Binding::NoLayout | Binding::Paint(..) => {}
+                Binding::NoLayout | Binding::Paint => {}
                 Binding::Clear(property) => rules.retain(|r| r.property != property),
                 Binding::Text(s) => text = Some(s),
                 Binding::Style(property, value) | Binding::Linked(property, value) => {

@@ -264,6 +264,7 @@ impl SwiftHooks {
             (self.select_control, "select", "Select", system, Control),
             (self.switch_control, "switch", "Switch", Some(""), Control),
             (self.file_picker, "file", "FilePicker", None, Picker),
+            (self.color_well, "color", "ColorWell", None, Picker),
             (self.date_picker.day, "date", "DatePicker", None, Picker),
             (self.date_picker.time, "time", "TimePicker", None, Picker),
             (

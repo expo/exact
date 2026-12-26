@@ -203,7 +203,9 @@ pub(super) fn plan_refusals(
             if native.is_some_and(|kind| !kind.appkit_supported()) {
                 literal_string(plan, b.expr).map(|word| ("control", word))
             } else if node.node_type == NodeType::TextInput as u8 {
-                unsupported_field_type(plan, &b).map(|word| ("field", word))
+                unsupported_field_type(plan, &b)
+                    .filter(|word| *word != "color")
+                    .map(|word| ("field", word))
             } else {
                 None
             }

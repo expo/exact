@@ -138,7 +138,7 @@ fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
         &base[..base.find("\n}").unwrap() + 2],
         exact_scene::EXGL_SWIFT,
         include_str!("../../../apple/selection/GlyphLayout.swift"),
-        include_str!("../swift/GlyphText.swift"),
+        glyph_text(),
         "struct MacGlyphMark { var range: Range<Int>? { nil } }",
         include_str!("RowDrawing.swift"),
         include_str!("RowCacheIdle.swift"),
@@ -163,7 +163,7 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
         include_str!("../swift/Vectors.swift"),
         exact_scene::EXGL_SWIFT,
         include_str!("../../../apple/selection/GlyphLayout.swift"),
-        include_str!("../swift/GlyphText.swift"),
+        glyph_text(),
         include_str!("PaintFixture.swift"),
         include_str!("../../../apple/selection/ParagraphStorage.swift"),
         include_str!("../../../modules/apple-runtime/ExactAppModules.swift"),
@@ -305,6 +305,14 @@ fn appkit_frame_wakes_follow_the_active_display_link() {
             include_str!("FrameWindow.swift"),
         ]);
     }
+}
+
+/// `GlyphText.swift` without its private stand-ins for headings. `Text.swift` has the same two,
+/// and one file cannot hold both.
+#[cfg(target_os = "macos")]
+fn glyph_text() -> &'static str {
+    let source = include_str!("../swift/GlyphText.swift");
+    &source[..source.find("// An app with a heading").unwrap()]
 }
 
 #[cfg(target_os = "macos")]

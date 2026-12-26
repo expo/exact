@@ -201,6 +201,8 @@ component Notes:
         text "Deleted" role="status"
 ```
 
+The web draws the alert itself and shows the `aria-label` above the texts, unless the alert has a heading. Write the question once, as the `aria-label`, and it shows once on every platform. An alert gets a plain look in both themes. Once you style the `dialog`, its box and its buttons look as you write them.
+
 Other platforms show their own alert. Styles on the `dialog` and its buttons change nothing there, so you can keep them for the web. A person can always close it: when an `if` hides every button, the alert gets the system's OK, or a tap beside it closes it.
 
 Leave `press` off the Cancel button. A Cancel with a `press` counts as another action, and a dialog without a cancel is no longer an alert but a list of choices, described below.
@@ -289,7 +291,7 @@ On the web, press Enter or Down on Sort to open the menu at the first available 
 
 For an iOS page menu, give the menu an ID that nothing else on the page has. The ID is constant or contains fixed text. Mount the menu once, wherever its openers are mounted: beside them, elsewhere on the page or around all pages. Set `popovertarget` on each button that opens it and omit `popovertargetaction` and event handlers. An opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Give each item a `press` action or a [dialog to open](#open-a-dialog-from-a-menu), and a text label. You can put one `symbol:` image before the label, as in `image "symbol:star"`, and a second `text` after it as a subtitle. iOS refuses a menu whose image has a size, a color or `alt`.
 
-Divide items with `hr` or [titled sections](#title-and-group-an-ios-menu). An iOS page menu cannot open a submenu, so list those choices in a section of their own.
+Divide items with `hr` or [titled sections](#title-and-group-an-ios-menu). For more choices, [open a submenu](#open-a-submenu).
 
 You can repeat the items with `for`. To show a checkmark beside the current choice, set `role="menuitemradio"` and bind `aria-checked` on each item. Choose Second, then reopen the menu to see the checkmark move.
 
@@ -359,6 +361,30 @@ component App:
 - A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS, Linux and Android draw it on elements, and iOS draws it on routed `link` elements. On macOS a Control-click opens it as a right click does. On Linux the Menu key and Shift+F10 open it for the element that has the keyboard focus or the closest one around it.
 - A button can act on a tap and open a menu on a hold. Keep its `press` action and name the menu in `contextPopover`, without `contextmenu`: `button "Back" press=previous contextPopover="history"`. On iOS this works in a routed `header` and in the page, and on Android wherever the button is. On the web, macOS and Linux a right click opens the menu.
 - Write `modal` on a route to open a [sheet](navigation.md#sheets) on the web, iOS, macOS and Android. `contract vocab modal` shows one.
+
+### Open a submenu
+
+To open a second menu from an item, name that menu in the item's `popovertarget` and leave out `press` and `popovertargetaction`. Put the second menu beside the first or inside it. Its items hide the first menu, which closes both.
+
+```contract
+component Card:
+  state deck = "none"
+  action move(name: string):
+    deck = name
+  view:
+    column gap=8:
+      button "Actions" popovertarget="card-menu"
+      column id="card-menu" popover="auto" role="menu":
+        button popovertarget="deck-menu":
+          image "symbol:bookmark"
+          text "Move to deck"
+      column id="deck-menu" popover="auto" role="menu":
+        button "Core" press=move("core") popovertarget="card-menu" popovertargetaction="hide"
+        button "Travel" press=move("travel") popovertarget="card-menu" popovertargetaction="hide"
+      text `Deck: ${deck}`
+```
+
+Submenus work on the web, iOS, macOS and Linux. On iOS the item takes one text label after an optional `symbol:` image and no subtitle, and a submenu cannot open another. In a menu that a button of the page opened, an open submenu shows changes to its items, and closes when the item that opened it is disabled.
 
 ### Open a dialog from a menu
 
@@ -439,6 +465,30 @@ On Linux, a right click on selectable text runs the closest `contextmenu` action
 On iOS, a long press on selectable text opens the text selection menu. Keep `user-select="text"` and put **Save sentence** on a separate button. On any other element, a long press or the secondary button of a trackpad runs the nearest `contextmenu` action. It does not press a button under the finger. As in a browser, a long press gives `button` -1, `buttons` 0 and `pointerType` `"touch"`.
 
 On Android, a long press runs the closest `contextmenu` action, with the same numbers as on iOS, and opens the closest menu at the finger. It does not press a button under the finger. A scroll that begins first ends it. A right click does the same without the wait. Selectable text and an element with a `long-press(…)` gesture keep their own long press, and there only a right click opens the menu. TalkBack offers the long press under **Actions**, with the menu's `aria-label` as its name. A menu opened from TalkBack stands at the middle of the element. The Menu key and Shift+F10 open nothing, because buttons and rows cannot hold the keyboard focus on Android.
+
+### Add an action to the selection menu
+
+On iOS and macOS, `-exact-menu="selection"` adds a button to the menu that the system shows for selected text in a field. The button also stays in the page:
+
+```contract
+component App:
+  state word = "library"
+  state asked = ""
+  action ask(range: TextRange):
+    asked = `${range.start} to ${range.end}`
+  view:
+    column gap=8:
+      input id="word" bind=word aria-label="Word"
+      button "Look Up" aria-controls="word" -exact-menu="selection" press=ask
+      text asked
+```
+
+- Write the button directly after its `input` or `textarea`. Give the field a literal `id` and name it in the button's `aria-controls`. Several buttons can follow one field.
+- The menu offers the action for one unbroken selection while no input method is composing text. Choosing it does nothing if the text or the selection has changed since the menu opened.
+- The action can take the selection as a `TextRange`, with `start` and `end`, and [replace that text later](contract-grammar.md#replace-a-range-later). A press on the button in the page gives the field's current selection, which can be empty.
+- Search fields, password fields, an `input` with `multiple` and an `input` whose `type` is not a literal cannot have a selection action. Put an ordinary button beside them.
+
+The web, Android, Linux and Windows refuse `-exact-menu="selection"`, even inside an `if page.platform` branch. For an app that also runs there, put the field and its button in a component and import it `by platform`, as in `use WordField from "./word.contract" by platform`. Keep an ordinary button in `word.contract`, and add `-exact-menu="selection"` in `word.ios.contract` and `word.macos.contract`. [Use another file on one platform](contract.md#use-another-file-on-one-platform) explains these files.
 
 ### External links on macOS
 
@@ -677,9 +727,11 @@ component Slides:
 
 ### Pull to refresh
 
-On iOS, macOS and the web, set `refresh=reload` on a `list` or `scroll` to run `reload` when someone pulls down from the top and releases. Use a trackpad on macOS or a touch screen on the web. iOS and macOS 27 show the refresh control of the system. Set `refreshing` to `true` while the request runs and clear it on success or failure.
+On iOS, Android, macOS and the web, set `refresh=reload` on a `list` or `scroll` to run `reload` when someone pulls down from the top and releases. Use a trackpad on macOS or a touch screen on the web. iOS and macOS 27 show the refresh control of the system. Android shows its circular indicator, in the `accent-color`. Set `refreshing` to `true` while the request runs and clear it on success or failure.
 
-Android has no pull-to-refresh control. Both `exact check android` and `exact build android` reject either attribute, even `refreshing=false`. For a screen shared with Android, Linux or Windows, omit both attributes and use a button such as `button "Refresh" press=reload`.
+On Android the pull starts with one finger, when the list and any scroller inside it under the finger are at their top. TalkBack offers it as the "Refresh" action of the list.
+
+For a screen shared with Linux or Windows, omit both attributes and use a button such as `button "Refresh" press=reload`.
 
 ## Long and grouped lists
 
@@ -821,6 +873,33 @@ component Queue:
 - A `width` or `height` of the card includes its padding, as with `box-sizing="border-box"`.
 - `disabled=true` beside `delete` turns only Delete off.
 - The swipe clips the card. Its own `box-shadow` still shows, but the outer shadow of a state such as `:hover` does not.
+
+### Know when a row shows Delete
+
+On Android, `toggle` on a row or card with `delete` runs an action when Delete opens and again when it has closed. `newState` says which:
+
+```contract
+component App:
+  state items = ["Milk", "Eggs"]
+  state open = ""
+  action remove(item: string):
+    items = items.filter(i => i != item)
+  action swiped(item: string, event: ToggleEvent):
+    open = event.newState == "open" ? item : open == item ? "" : open
+  view:
+    list listStyle="inset-grouped" flex=1:
+      section:
+        for item in items key=item:
+          row delete=remove(item) toggle=swiped(item):
+            text item
+            if open != item:
+              image "symbol:mail" alt="Unread" width=18 height=18
+```
+
+- The action runs once the row rests, not while the finger moves it. A drag that opens nothing runs nothing.
+- A row that leaves while it is open says that it closed, so `open` does not keep the name of a row that is gone.
+- On Android a row stays open until the person drags it back, the app closes it or it leaves, so two rows can be open at once.
+- The other platforms refuse `toggle` on such a row in `exact check`.
 
 ### Lay out a row's title and value
 
@@ -1084,7 +1163,7 @@ With a handle focused, press Space to lift, use the arrows to move, then press E
 
 Declare the gesture on the element that handles it. For a left swipe, use `gesture="swipe(left)" swipeleft=remove`. Linux refuses `touch-action="pan-y"` but accepts this gesture. On Linux, `longpress` works as the first step of a hold and drag (`gesture="long-press(duration=0.35); pan; sequence(0, 1)"`), and `dblclick` works on a photo with `gesture="photo-transform(min-scale=0.6, max-scale=3.0); tap(taps=2); simultaneous(0, 1)"`.
 
-On macOS, `dblclick` needs no `gesture`. Each click runs `press` at once, so one click can select a card and a double-click can edit it:
+On macOS, `dblclick` needs no `gesture`. If the element has a `gesture` for another event, add `tap(taps=2)` to it. Each click runs `press` at once, so one click can select a card and a double-click can edit it:
 
 ```contract
 component App:
@@ -1100,7 +1179,7 @@ component App:
       text `Edits: ${edits}`
 ```
 
-A button, a box, a text, an image and an SVG can take `dblclick` there. `exact check` refuses it on every other element, such as a field, a list, a scroll view or a video. Menu, toolbar and status items do not send it.
+A button, a box, a text, an image and an SVG can take `dblclick` there. `exact check` refuses it on every other element, such as a field, a list, a scroll view or a video. Menu, toolbar and status items do not send it. macOS also refuses a `dblclick` action that takes a `TapEvent`. To read where the click was, take a `MouseEvent` in `press`. Its `detail` is 2 on the second click.
 
 See [Motion and gestures](motion.md#gestures) for the gesture clauses, their defaults and examples of drag handles.
 

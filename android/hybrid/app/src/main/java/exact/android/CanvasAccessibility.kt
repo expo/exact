@@ -891,6 +891,7 @@ internal class CanvasAccessibility(
                 if (scroll.available(node)) info.addAction(scroll.action)
             }
         }
+        if (PULL_REFRESH) scene.offerRefresh(info, node)
         if (ELEMENT_ACTIONS) scene.offerElementActions(info, node, view.renderRootOverride)
         if (node.isReorderHandle && !node.reorderHandleDisabled) addReorderActions(info, node)
         if (EXACT_VIDEO_CONTROLS_ENABLED && node.kind == KIND_VIDEO) {
@@ -1008,6 +1009,7 @@ internal class CanvasAccessibility(
                 return true
             }
         }
+        if (PULL_REFRESH && scene.refreshByAction(view, node, action)) return true
         if (ELEMENT_ACTIONS) {
             val button = scene.elementActionButton(node, action, view.renderRootOverride)
             if (button != null) {

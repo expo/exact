@@ -238,7 +238,7 @@ internal class ExactFieldHost(
             connection = next
             if (wasBatching) changed()
             if (FIELD_COMPOSITION && next != null && Build.VERSION.SDK_INT >= 33) {
-                return next.observeAttributes(::changed)
+                return next.observeAttributes(::composes, ::changed)
             }
             return next
         }
@@ -248,6 +248,10 @@ internal class ExactFieldHost(
             if (FIELD_LENGTH) finishLength()
             if (FIELD_COMPOSITION) binding?.sampleComposition()
             if (!inImeBatchEdit) onCompositionChanged?.invoke()
+        }
+
+        private fun composes() {
+            if (FIELD_COMPOSITION) binding?.beforeComposition()
         }
 
         private inner class FieldConnection(private val base: InputConnection) : InputConnectionWrapper(base, true) {
@@ -283,8 +287,10 @@ internal class ExactFieldHost(
             override fun finishComposingText() = super.finishComposingText().also { changed() }
             override fun commitText(text: CharSequence?, newCursorPosition: Int) =
                 super.commitText(text, newCursorPosition).also { changed() }
-            override fun setComposingText(text: CharSequence?, newCursorPosition: Int) =
-                super.setComposingText(text, newCursorPosition).also { changed() }
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                composes()
+                return super.setComposingText(text, newCursorPosition).also { changed() }
+            }
             override fun setComposingRegion(start: Int, end: Int) =
                 super.setComposingRegion(start, end).also { changed() }
             override fun deleteSurroundingText(beforeLength: Int, afterLength: Int) =
@@ -737,6 +743,7 @@ internal class ExactFieldHost(
             }
         }
         edit.onCompositionChanged = changed@{
+            if (FIELD_COMPOSITION) startComposition(binding)
             if (!isComposing(edit)) {
                 binding.deferredInputTypeHints?.let { deferred ->
                     binding.deferredInputTypeHints = null
@@ -1143,6 +1150,12 @@ internal class ExactFieldHost(
                 applyInputType(binding, hints)
             }
             applyImeAndAutofill(binding, hints)
+        }
+        // The keyboard need not end the composition of a field that the app locks.
+        if (FIELD_COMPOSITION && binding.started && (disabled || readonly || node.inert)) {
+            edit.clearComposingText()
+            binding.sampleComposition()
+            edit.onCompositionChanged?.invoke()
         }
     }
 

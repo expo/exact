@@ -9,6 +9,7 @@ use exact_apple_tool::swift_sources;
 use std::fmt::Write;
 
 pub(crate) const PICKER_VALUE: &str = include_str!("../../../apple/scene/PickerValue.swift");
+const COLOR_CHOICE: &str = include_str!("../../../apple/scene/ColorChoice.swift");
 
 pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
     swift.push_str("@MainActor struct MacEditorData {\n  let textExport = MacTextExport()\n");
@@ -653,6 +654,10 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
             selected.date_time_picker => [include_str!("../swift/MacDateTimePicker.swift")];
             selected.archive_plan.live_options => [include_str!("../swift/LiveOptions.swift")];
             selected.stepper => [include_str!("../swift/Stepper.swift")];
+            selected.archive_plan.color_well => [
+                COLOR_CHOICE,
+                include_str!("../swift/ColorWell.swift")
+            ];
         }
         swift_sources!(swift; selected.archive_plan.slider_neutral => [include_str!("../swift/SliderNeutral.swift")]
             else "@inline(__always) func fillMacSlider(_: NSSlider, _: ExactSceneFormControl?) {}\n");
@@ -671,6 +676,12 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
             (true, "switch", "SceneSwitchView", node),
             (true, "range", "SceneRangeView", node),
             (selected.stepper, "stepper", "SceneStepperView", node),
+            (
+                selected.archive_plan.color_well,
+                "color",
+                "SceneColorWellView",
+                node,
+            ),
             (selected.day_picker, "date", "", ""),
             (selected.time_picker, "time", "MacTimePicker", frame),
             (

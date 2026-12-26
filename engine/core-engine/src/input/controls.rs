@@ -181,10 +181,36 @@ pub(super) fn clipboard_html_event(
     ))
 }
 
-#[cfg(any(not(exact_core_product), exact_date_input))]
-fn valid_date_or_time(kind: Kind, text: &str, properties: Option<&Properties>) -> bool {
-    let carried = properties.and_then(|p| p.carried());
-    accepts_time(kind, text, |id| limit(kind, carried.as_deref()?, id))
+/// Whether a whole typed value is one choice of this control, as if a person had made it.
+#[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
+pub(super) fn settles_text(kind: Kind) -> bool {
+    matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal)
+        || (exact_core_plan::COLOR_WELLS && kind == Kind::Color)
+}
+
+/// `#rrggbb`, the value of a colour input.
+#[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
+fn simple_color(text: &str) -> bool {
+    text.strip_prefix('#').is_some_and(|hex| {
+        hex.len() == 6 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+#[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
+fn valid_settled_text(kind: Kind, text: &str, properties: Option<&Properties>) -> bool {
+    if exact_core_plan::COLOR_WELLS && kind == Kind::Color {
+        return simple_color(text);
+    }
+    #[cfg(any(not(exact_core_product), exact_date_input))]
+    return {
+        let carried = properties.and_then(|p| p.carried());
+        accepts_time(kind, text, |id| limit(kind, carried.as_deref()?, id))
+    };
+    #[cfg(not(any(not(exact_core_product), exact_date_input)))]
+    {
+        let _ = properties;
+        false
+    }
 }
 
 /// A `min` or `max` in its kind's unit, or the minutes between the times an Apple picker offers.
@@ -312,7 +338,7 @@ fn read_bound(kind: Kind, row: &exact_scene::FormControl, id: PropId) -> Option<
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    #[cfg(any(not(exact_core_product), exact_date_input))]
+    #[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
     fn control_events(&self, id: SlotId, commit: bool) -> (bool, bool) {
         use EventKind::{Change, Input};
         let session = self.session.as_ref().expect("mounted target");
@@ -322,7 +348,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Deliver `input` then `change` in one turn, preserving an accepted `input` commit if a
     /// trailing `change` refuses (so checkpoint reopen stays aligned with committed writes).
-    #[cfg(any(not(exact_core_product), exact_date_input))]
+    #[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
     fn deliver_input_then_change(
         &mut self,
         id: SlotId,
@@ -658,10 +684,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             && accepts_time(kind, text, |id| read_bound(kind, bounds, id))
     }
 
-    /// Deliver `Event::Text` to a date or time control, matching UIKit's `input` then
+    /// Deliver `Event::Text` to a date, time or colour control, matching UIKit's `input` then
     /// `change` order while enforcing canonical syntax, `min`/`max` bounds, and `readonly`.
-    #[cfg(any(not(exact_core_product), exact_date_input))]
-    pub(super) fn dispatch_date_or_time_text(
+    #[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
+    pub(super) fn dispatch_settled_text(
         &mut self,
         id: SlotId,
         kind: Kind,
@@ -672,12 +698,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_ref().expect("mounted target");
         let props = session.reader().get(id).map(|row| row.properties);
         let read_only = |p: &Properties| {
-            SELECT & exact_core_plan::CARRIED != 0 && p.flag(PropId::Editable as u16) == Some(false)
+            SELECT & exact_core_plan::CARRIED != 0
+                && kind != Kind::Color
+                && p.flag(PropId::Editable as u16) == Some(false)
         };
         if props.as_ref().is_some_and(read_only) {
             return Verdict::Dropped;
         }
-        if !valid_date_or_time(kind, text, props.as_ref()) {
+        if !valid_settled_text(kind, text, props.as_ref()) {
             // Earlier work can narrow the bounds after AppKit checks the displayed picker.
             // Drop the stale edit before calling a handler. A handler refusal stays fatal.
             #[cfg(exact_host_appkit)]
@@ -690,6 +718,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Kind::Date => {
                         "a date takes `YYYY-MM-DD` within its `min` and `max`, or nothing"
                     }
+                    Kind::Color => "a colour takes `#rrggbb` in lower case",
                     _ => "a time takes `HH:MM` within its `min` and `max`, or nothing",
                 });
                 self.log.refused.push((self.recorded(), reason));
@@ -707,7 +736,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             |_, props| {
                 !read_only(props)
                     && (!cfg!(feature = "form-controls")
-                        || valid_date_or_time(kind, text, Some(props)))
+                        || valid_settled_text(kind, text, Some(props)))
             },
             value,
             record,
