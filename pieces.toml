@@ -2201,6 +2201,7 @@ grow = [
   [15, "Sliders, steppers, switches and date inputs report what the person chose in iOS apps with an account."],
   [15, "Give the Apple host hooks and the last link step their own files. The files that most changes to the Apple build touch, `swift_hooks.rs` (1,413 lines) and `swift_link.rs` (1,431), were close to the 1,500 lines that a file may have."],
   [36, "A symbol in a Mac app, such as the chevron of a disclosure, points along the text in a section that runs right to left."],
+  [2, "A package view on iOS and macOS receives a prop that is one of several names."],
 ]
 
 [[piece]]
@@ -4771,6 +4772,7 @@ grow = [
   [1, "Protocol handlers and background audio of an app without a native module enter its release record"],
   [218, "The installable desktop-window module adds its Swift provider, its declaration and the accessor that gives a provider the window of the calling page."],
   [268, "An app can let a person choose contacts in the system's picker on iOS, Android and the web, and receives only the names, numbers and addresses that the person chose."],
+  [195, "Map markers can be pictures of the app, stand beside their place and give way to more important ones, on MapKit and on the web map."],
 ]
 
 [[piece]]
