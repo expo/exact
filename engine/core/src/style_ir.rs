@@ -931,6 +931,12 @@ impl ComputedStyle {
                 1 << (StylePropId::FONT_SIZE.0 - 1)
             } else {
                 0
+            }
+            | if cfg!(exact_host_appkit) {
+                // A push button wraps its title only where `white-space: normal` is written.
+                1 << (StylePropId::WHITE_SPACE.0 - 1)
+            } else {
+                0
             };
         (self.written & LAYOUT_WRITTEN) == (other.written & LAYOUT_WRITTEN)
             && self.limits == other.limits
