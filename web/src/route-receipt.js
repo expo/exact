@@ -6,7 +6,10 @@ if(published&&changed&&/*tabs{*//*tab-focus{*/!tabChanged&&traversing!==true&&/*
 /*}else{*//*}timed-commit*//*split-blur{*/if(prev?.[0]!==top[0])turn.waits=null;
 /*}else{*//*}split-blur*//*commit-blur{*/if(routeBlur.arrival){routeBlur.arrival=null;traversing=false;}
 else if(changed)routeBlur.restore=null;
-/*}else{*//*}commit-blur*/published=nav;}finally{publishing--;}
+/*}else{*//*}commit-blur*/published=nav;}finally{publishing--;}/*pane-close{*/
+  /* Once the parent is visible, it can receive a key before Back reaches browser history. */
+  const opener=returning&&paneOpeners.get(routeTop());
+  if(opener/*auth-fence{*/&&opener.gen===routeAuthGen/*}else{*//*}auth-fence*/&&!paneKeepsFocus())routeRestore({openerOnly:true},opener);/*}else{*//*}pane-close*/
 }
 /*route-delivery{*//*route-gates{*/function routeGates(){
   /*esm-sweep{*/$appPending=[];/*}else{*//*}esm-sweep*/
@@ -121,7 +124,7 @@ else if(changed)routeBlur.restore=null;
     /*commit-blur{*/if(historyEntry().key!==routeBlur.restore)return;
     /*}else{*//*}commit-blur*//*auth-fence{*/if(fenced)return;/*}else{*//*}auth-fence*//*}tx-split*/
   }
-  routeRestore(/*continuation{*//*route-scroll{*/undefined,previous===routeTop()/*}else{*//*}route-scroll*//*}else{*//*}continuation*/);
+  routeRestore(/*pane-close{*/{keepFocus:active&&request&&routeSplits[routeTop()[1]]&&paneKeepsFocus()},/*}else{*//*}pane-close*//*continuation{*//*route-scroll{*/undefined,previous===routeTop()/*}else{*//*}route-scroll*//*}else{*//*}continuation*/);
 });
 addEventListener('pageshow',({persisted})=>{
   if(persisted){record=null;/*startup{*/if(adoption)return;/*}else{*//*}startup*//*native-pop{*/pending=null;requests.clear();/*owner-kept{*//*}else{*//*recent-push{*/recentPush=null;/*}else{*//*}recent-push*//*}owner-kept*//*}else{*//*}native-pop*//*auth-fence{*/routeFencePoll();/*}else{*//*}auth-fence*//*route-scroll{*/routeScrollRestore(true);/*}else{*//*}route-scroll*/}

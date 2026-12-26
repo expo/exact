@@ -1152,6 +1152,11 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "redo", redo);
     let source = select_template(&source, "saved-router", redo && ops.saved);
     let source = select_template(&source, "stamp-skip", !slots.is_empty());
+    let source = select_template(
+        &source,
+        "pane-close",
+        native && !plan.route_splits.is_empty(),
+    );
     let source = select_template(&source, "native-pop", native);
     let source = select_template(&source, "stack-prefix", native);
     // Boot opens an empty stack. Later live writes on a single stack preserve its root.

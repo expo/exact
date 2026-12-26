@@ -289,6 +289,7 @@ final class SplitHost {
   private func removeNav(forKey k: UInt64) {
     guard let nav = columnNavs.removeValue(forKey: k) else { return }
     let host = columnContainer(nav)
+    nav.setViewControllers([], animated: false)
     host.willMove(toParent: nil)
     host.view.removeFromSuperview()
     host.removeFromParent()

@@ -420,3 +420,39 @@ component App:
         }
     }
 }
+
+#[test]
+fn mutation_assignments_only_conflict_with_sends_to_the_same_slot() {
+    let source = r#"source save() -> string:
+  url "https://requests.example/save"
+  method "POST"
+component App:
+  state more = true
+  mutation first as shape string
+  mutation second as shape string
+  action submit:
+    first = none
+    if more:
+      send second = save()
+    else:
+      clear()
+  action clear:
+    second = none
+  view:
+    button "Submit" press=submit
+"#;
+    let manifest = include_str!("../../apps/web-fixture/sources/app.json");
+    for development in [false, true] {
+        let (_, result) = crate::tests::build_app(manifest, source, development);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        for conflict in [
+            source.replace("first = none", "second = none"),
+            source.replace("      clear()\n", "      clear()\n    clear()\n"),
+        ] {
+            let (_, result) = crate::tests::build_app(manifest, &conflict, development);
+            assert!(result.findings.iter().any(|d| d
+                .message
+                .contains("cannot send and assign the same mutation (`second`)")));
+        }
+    }
+}

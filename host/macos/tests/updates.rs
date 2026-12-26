@@ -47,7 +47,20 @@ fn seeded_worker_and_window_lifetimes_are_bounded() {
     let (missing, load) = read.split_once('}').unwrap();
     assert!(missing.contains("launchParts.stop()") && missing.contains("exit(EXIT_FAILURE)"));
     assert!(load.contains("loadMacLaunchPlan("));
-    assert!(setup.contains("backgroundColor = .windowBackgroundColor"));
+    // The launch window installs its backing color before it gets a content view.
+    let (args, _) = window.split_once(')').unwrap();
+    let init = include_str!("../swift/Window.swift")
+        .split_once("convenience init(")
+        .unwrap()
+        .1;
+    let (signature, body) = init.split_once(") {").unwrap();
+    for label in ["title:", "contentRect:", "style:", "named:"] {
+        assert!(args.contains(label) && signature.contains(label), "{label}");
+    }
+    let (body, _) = body.split_once("\n  }").unwrap();
+    assert!(body
+        .lines()
+        .any(|l| l == "    backgroundColor = .windowBackgroundColor"));
     assert!(!include_str!("../src/calls.rs").contains("Bundle.main.url(forResource: \"app\""));
 }
 

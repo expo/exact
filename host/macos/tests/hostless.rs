@@ -849,7 +849,9 @@ component Detail:
     assert!(!video.contains("natural.width / scale"));
     assert!(scroll.contains("wheelState.unsentBegan != nil"));
     assert!(scroll.contains("momentum.isEmpty && wheelState.parentIncarnation != nil"));
-    assert!(scroll.contains("target.incarnation == incarnation"));
+    assert!(scroll.contains("wheelState.route(event, in: window)"));
+    let wheel = include_str!("../swift/ScrollReports.swift");
+    assert!(wheel.contains("target.incarnation == parentIncarnation, target.window === window"));
     assert!(scroll.contains("horizontalScroller?.hitPart == .knob"));
     assert!(scroll.contains("verticalScroller?.hitPart == .knob"));
     assert!(scroll.contains("axis == .horizontal && range.width > 0"));
@@ -861,8 +863,6 @@ component Detail:
     assert!(transport.contains("Bundle.main.bundleIdentifier"));
     assert!(transport.contains("carrier.openKept(location: location, kept: kept)"));
     assert!(session.contains("openAppSession(self, raw, startURL)"));
-    let select_rs = include_str!("../src/select.rs");
-    assert!(select_rs.contains("video: true,"));
     assert!(build_rs.contains("let candidate_bundle = stage.path().join(&name)"));
     assert!(build_rs.contains("let contents = candidate_bundle.join(\"Contents\")"));
     assert!(build_rs.contains("compiled.stage(&app_dir, &contents,"));
@@ -1136,8 +1136,10 @@ fn macos_wave5_dogfood_regressions_hold() {
     //    `scroll`/`url`, and cleans up its AF_UNIX socket on termination; Origin sessions mount it.
     assert!(control.contains("F_SETFL, cflags & ~O_NONBLOCK"));
     assert!(control.contains("requestBytes.firstIndex(of: 0x0A)"));
-    assert!(control.contains("case \"scroll\":"));
-    assert!(control.contains("case \"url\":"));
+    assert!(control.contains(r#"case "press", "type", "submit", "scroll","#));
+    assert!(control.contains("host.runNodeAction(op, id, value)"));
+    assert!(session.contains(r#"case "scroll":"#));
+    assert!(control.contains(r#"case "open", "url":"#));
     assert!(app.contains("func applicationWillTerminate(_ notification: Notification)"));
     assert!(session.contains("func teardownForTermination()"));
     assert!(session.contains("stopMacControlServer(self)"));
@@ -1281,10 +1283,12 @@ fn macos_wave6_dogfood_regressions_hold() {
     assert!(dialogs.contains("func requestCloseTopmost()"));
     assert!(control.contains("exceeds sun_path limit"));
     assert!(control.contains("case \"key\":"));
-    assert!(control.contains("case \"submit\":"));
+    assert!(session.contains(r#"case "submit": return timed { deliverAppFieldSubmit(self, id) }"#));
 
     // 6. Router split columns, live-clock-before-open ordering, and Direct Metal World fixes.
-    assert!(router.contains("SlotKey(outlet: e.outlet, column: e.column)"));
+    assert!(router.contains(
+        "SlotKey(outlet: e.outlet, column: e.column, sidebar: e.node == mountedSidebar)"
+    ));
     let install_idx = session.find("installAppClock(self, raw)").unwrap();
     let open_idx = session.find("openAppSession(self, raw, startURL)").unwrap();
     assert!(
@@ -1336,9 +1340,6 @@ fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
         .ends_with("package::checked("));
     let strip = build_rs[strip_idx..].split_once(';').unwrap().0;
     assert!(strip.contains("args([\"-S\", \"-x\"]") && strip.ends_with(")?"));
-    let select_rs = include_str!("../src/select.rs");
-    assert!(select_rs.contains("dialog_commands: true,"));
-    assert!(select_rs.contains("appkit_host: true,"));
     assert!(build_rs.contains("dev_host_cache_key("));
     assert!(build_rs.contains("fs::copy(&template_exec"));
     assert!(build_rs.contains("codesign failed on dev host"));

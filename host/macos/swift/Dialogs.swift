@@ -291,11 +291,26 @@ final class MacDialogHost {
       mouseValue.hasPrefix("menu:") || inv.map({ snapshot.role($0.target) == .menu }) == true,
       let menus = host.menuHostStorage as? MacMenuHost
     {
-      _ = menus.postMenuEvent(snapshot, target, 0, mouseValue) { [weak self] _, current in
-        guard let self, let inv,
-          let live: ExactSceneInvocation = current.row(buttonId, .invocation),
-          live.target == inv.target, live.command == inv.command,
-          current.node(inv.target)?.generation == targetGeneration
+      // A chosen menu item retires with the menu. A popover it opens
+      // belongs to the original invoker, which must still be mounted.
+      let anchor: ExactSceneTarget? = {
+        guard mouseValue.hasPrefix("menu:"), let inv, inv.command == 4 || inv.command == 6,
+          snapshot.role(inv.target) != .menu, let panel = stack.last?.node,
+          snapshot.role(panel) == .menu, let source = popoverSource(panel)
+        else { return nil }
+        return snapshot.dialogTarget(source)
+      }()
+      _ = menus.postMenuEvent(snapshot, target, 0, mouseValue, anchor: anchor) {
+        [weak self] _, current in
+        guard let self, let inv, current.node(inv.target)?.generation == targetGeneration else {
+          return
+        }
+        if let anchor {
+          self.invoke(inv.command, inv.target, anchor.node)
+          return
+        }
+        guard let live: ExactSceneInvocation = current.row(buttonId, .invocation),
+          live.target == inv.target, live.command == inv.command
         else { return }
         // Menu tracking dismisses the exact opening that held the choice.
         if inv.target == partOwner && mouseValue.hasPrefix("menu:") { return }

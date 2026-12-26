@@ -53,15 +53,22 @@ pub enum DialogTarget {
 use slot::{PagedColumn, SlotAllocator};
 use vm::{MiniPlan, OpcodeTable, PlanLoader, VmBudget};
 
+/// Mounted pane properties. A pane may override either property independently.
+#[derive(Default, Debug, Clone)]
+pub struct PaneStyle {
+    pub split: Option<Text>,
+    pub presentation: Option<Text>,
+}
+
 /// Mounted and staged navigation-split sites inspected pre-flush (`LLP 1212.003` D1).
 #[derive(Default, Debug, Clone)]
 pub struct SplitSites {
     /// `(slot, visit_id)` for every mounted or staged node with a numeric `NavigationKey`.
     pub keyed: Vec<(SlotId, u64)>,
-    pub presentations: alloc::collections::BTreeMap<SlotId, Text>,
+    /// Styles of keyed panes in visit order.
+    pub styles: alloc::collections::BTreeMap<u64, PaneStyle>,
     /// Every mounted or staged node carrying `navigationSplit="placeholder"`.
     pub placeholders: Vec<SlotId>,
-    pub collapsed: alloc::collections::BTreeSet<SlotId>,
     /// Every mounted or staged node carrying `NavigationBack`.
     pub outlets: Vec<SlotId>,
 }

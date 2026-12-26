@@ -4,9 +4,10 @@ use exact_scene::{Entry, Presentation, Rows};
 #[derive(Default)]
 pub(super) struct Entries {
     pub rows: Rows<Entry>,
-    pub expanded: Option<alloc::rc::Rc<[exact_route::SplitSpec]>>,
+    pub requests: Option<alloc::rc::Rc<exact_route::PaneRequests>>,
     #[cfg(all(exact_native, exact_host_appkit))]
     pub history: Option<Box<crate::input::wheel::History>>,
+    folded_sidebar: bool,
     inspector: Option<Inspector>,
     undimmed: Vec<(u64, exact_core::SlotId)>,
     #[cfg(exact_host_appkit)]
@@ -64,7 +65,7 @@ fn inspected_pair(
     let base = entries.rows.get(&detail.id)?.0;
     let panel = entries.rows.get(&info.id)?.0;
     (base.modal_group == 0
-        && base.column > 0
+        && (base.column > 0 || entries.folded_sidebar)
         && (panel.presentation == Presentation::Sheet as u32
             || panel.presentation == Presentation::Inspector as u32)
         && plan
@@ -227,10 +228,9 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
     let router = routes.router(value).expect("validated router");
     let url = routes.spelled(value, |router| spelled(plan, router))??;
     let mut entries = Entries {
-        expanded: session.expanded_splits().cloned(),
+        requests: session.pane_requests().cloned(),
         ..Entries::default()
     };
-    let splits = entries.expanded.as_deref().unwrap_or(routes.splits());
     #[cfg(all(exact_native, exact_host_appkit))]
     if plan
         .handlers
@@ -245,14 +245,7 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
         .routes
         .iter()
         .position(|r| r.tab && r.name == router.tab);
-    let projected = exact_route::project_stacks_with_presentation_requests(
-        &routes.table,
-        &router,
-        routes.presentations(),
-        splits,
-        geom,
-        |visit| session.presentation_request(visit),
-    );
+    let projected = routes.project(&router, geom, entries.requests.as_deref());
     #[cfg(exact_native)]
     let mut modal_group_counts: alloc::collections::BTreeMap<u32, u32> =
         alloc::collections::BTreeMap::new();
@@ -275,6 +268,19 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
         );
         #[cfg(exact_native)]
         {
+            // Keep a docked inspector when this tab's sidebar folds in a regular Mac window.
+            if cfg!(exact_host_appkit)
+                && geom.width_px >= 720
+                && modal_group == 0
+                && item.presented_stack != 0
+                && item.presented_stack == item.route
+            {
+                entries.folded_sidebar = item.split_width.is_none()
+                    && routes
+                        .splits()
+                        .iter()
+                        .any(|s| selected == Some(s.route) && s.is_open(geom));
+            }
             if selected.is_some() {
                 row.presented_stack = item.presented_stack;
                 row.order = if item.presented_stack != 0 {
@@ -312,7 +318,6 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
             let active = exact_route::active_split_layout(
                 &router,
                 &projected,
-                splits,
                 geom,
                 outlet_x,
                 outlet_w,
@@ -441,6 +446,12 @@ where
     /// Route writes require a URL for the top entry. If the table cannot
     /// spell it here, keep the last URL and entries together so the host
     /// only sees URLs supplied by the table.
+    pub(super) fn panes_changed(&self) -> bool {
+        ROUTES
+            && self.session.as_ref().and_then(|s| s.pane_requests())
+                != self.view.entries.requests.as_ref()
+    }
+
     pub(super) fn reproject(&mut self, geom: exact_route::ViewportGeometry) {
         if !ROUTES {
             return;

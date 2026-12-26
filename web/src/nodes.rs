@@ -352,6 +352,16 @@ pub(crate) fn input_attributes(
     } else if tag == "exact-preview" && plan.node(id).node_type == NodeType::WebView as u8 {
         emit("data-exact-preview", "");
     }
+    if plan.router.is_some()
+        && plan
+            .facts
+            .scroll_sites
+            .get_or_init(|| crate::route_scroll::scroll_kinds(plan))
+            .binary_search(&(id.0 as usize))
+            .is_ok()
+    {
+        emit("data-exact-scroll", "");
+    }
     crate::height_drag::attributes(plan, id, |name, target| emit(name, &target.to_string()));
     // A press-only text run has no native anchor. Keep authored keys in charge.
     if tag == "span" {

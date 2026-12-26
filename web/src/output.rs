@@ -150,10 +150,27 @@ pub(crate) fn cache_session(
             use base64::Engine;
             let integrity = base64::engine::general_purpose::STANDARD.encode(hash);
             let path = crate::sanitize::escape_inline_script(&file);
-            // A rollback can remove this session between the document and script requests.
-            // Retry a fresh navigation once, and only on an asset load error.
+            // A rollback can drop the script between these two requests.
+            // Reload once. If the same script still fails, replace the loading screen.
             format!(
-                r#"<script>{{const fail=e=>{{if(e.target?.getAttribute?.('src')==='/{path}'&&performance.getEntriesByType('navigation')[0]?.type==='navigate')location.reload()}};addEventListener('error',fail,true);document.addEventListener('DOMContentLoaded',()=>removeEventListener('error',fail,true),{{once:true}});document.currentScript.remove()}}</script><script src="/{file}" integrity="sha256-{integrity}"></script>"#
+                "<script>{{const fail=e=>{{\
+                if(e.target?.getAttribute?.('src')!=='/{path}')return;\
+                if(performance.getEntriesByType('navigation')[0]?.type==='navigate')return location.reload();\
+                const message=document.createElement('main');\
+                message.style.cssText='max-width:28rem;margin:auto;padding:1rem';\
+                message.setAttribute('role','alert');\
+                message.innerHTML='<h1>This page couldn’t open</h1>\
+                <p>Check your connection, then reload this page.</p>\
+                <button type=\"button\">Reload</button>\
+                <p>If that fails, copy your work from the open tabs for this app. \
+                Closing those tabs may erase unsaved changes. Then close them and open this link again.</p>';\
+                message.querySelector('button').onclick=()=>location.reload();\
+                document.body.replaceChildren(message);\
+                document.body._viewportReveal?.();\
+                }};addEventListener('error',fail,true);\
+                document.addEventListener('DOMContentLoaded',()=>removeEventListener('error',fail,true),{{once:true}});\
+                document.currentScript.remove()}}</script>\
+                <script src=\"/{file}\" integrity=\"sha256-{integrity}\"></script>"
             )
         } else {
             format!(r#"<script src="/{file}"></script>"#)

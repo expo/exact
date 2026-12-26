@@ -857,101 +857,89 @@ impl crate::Turn<'_> {
     /// `flush_layout()` so per-column width constraints apply in one layout turn
     /// (`LLP 1212.003` D1, `P1`).
     pub fn split_sites(&self, split_prop: u16, presentation: u16) -> crate::SplitSites {
-        use crate::{journal::Write, SlotId};
-        use alloc::collections::{BTreeMap, BTreeSet};
-        use columns::Value as ColValue;
-        let mut keyed = BTreeMap::<SlotId, u64>::new();
-        let mut presentations = BTreeMap::new();
-        let mut placeholders = BTreeSet::<SlotId>::new();
-        let mut collapsed = BTreeSet::new();
-        let mut outlets = BTreeSet::<SlotId>::new();
+        use crate::journal::Write;
+        use crate::SplitSites;
+        use alloc::collections::BTreeMap;
+        use columns::Value;
+
+        #[derive(Default)]
+        struct Site {
+            visit: Option<u64>,
+            outlet: bool,
+            split: Option<Text>,
+            presentation: Option<Text>,
+        }
+        let text = |value: Option<&Value>| match value {
+            Some(Value::Str(word)) => Some(word.clone()),
+            _ => None,
+        };
+        let mut sites = BTreeMap::new();
         self.session.scene.reader.for_each_node(|node| {
-            if let Some(Ok(visit)) = node
-                .properties
-                .with_string(StringProperty::NavigationKey, str::parse::<u64>)
+            let props = &node.properties;
+            let word = |id| text(props.carried()?.get(id));
+            let site = Site {
+                visit: props
+                    .with_string(StringProperty::NavigationKey, str::parse)
+                    .and_then(Result::ok),
+                outlet: props.has_string(StringProperty::NavigationBack),
+                split: word(split_prop),
+                presentation: word(presentation),
+            };
+            if site.visit.is_some()
+                || site.outlet
+                || site.split.is_some()
+                || site.presentation.is_some()
             {
-                keyed.insert(node.id, visit);
-            }
-            if node.properties.has_string(StringProperty::NavigationBack) {
-                outlets.insert(node.id);
-            }
-            if let Some(set) = node.properties.carried() {
-                if matches!(set.get(split_prop), Some(ColValue::Str(t)) if *t == "placeholder") {
-                    placeholders.insert(node.id);
-                } else if matches!(set.get(split_prop), Some(ColValue::Str(t)) if *t == "collapsed")
-                {
-                    collapsed.insert(node.id);
-                }
-                if let Some(ColValue::Str(text)) = set.get(presentation) {
-                    presentations.insert(node.id, text.clone());
-                }
+                sites.insert(node.id, site);
             }
             true
         });
         for write in &self.session.scratch.writes {
             match write {
                 Write::Remove(id) => {
-                    keyed.remove(id);
-                    presentations.remove(id);
-                    placeholders.remove(id);
-                    collapsed.remove(id);
-                    outlets.remove(id);
+                    sites.remove(id);
                 }
-                Write::Property(id, PropertyWrite::String(StringProperty::NavigationKey, text)) => {
-                    match text
-                        .as_ref()
-                        .and_then(|t| t.with_str(|s| s.parse::<u64>().ok()))
-                    {
-                        Some(visit) => {
-                            keyed.insert(*id, visit);
-                        }
-                        None => {
-                            keyed.remove(id);
-                        }
+                Write::Property(id, PropertyWrite::String(prop, word)) => match prop {
+                    StringProperty::NavigationKey => {
+                        sites.entry(*id).or_default().visit =
+                            word.as_ref().and_then(|w| w.with_str(|s| s.parse().ok()))
                     }
-                }
-                Write::Property(
-                    id,
-                    PropertyWrite::String(StringProperty::NavigationBack, text),
-                ) => {
-                    if text.is_some() {
-                        outlets.insert(*id);
-                    } else {
-                        outlets.remove(id);
+                    StringProperty::NavigationBack => {
+                        sites.entry(*id).or_default().outlet = word.is_some()
                     }
-                }
+                    _ => {}
+                },
                 Write::Property(id, PropertyWrite::Section(change)) => {
                     if let Some((col, value)) = change.column() {
                         if col == presentation {
-                            if let Some(ColValue::Str(text)) = value {
-                                presentations.insert(*id, text.clone());
-                            } else {
-                                presentations.remove(id);
-                            }
+                            sites.entry(*id).or_default().presentation = text(value);
                         } else if col == split_prop {
-                            if matches!(value, Some(ColValue::Str(t)) if *t == "collapsed") {
-                                collapsed.insert(*id);
-                            } else {
-                                collapsed.remove(id);
-                            }
-                            if matches!(value, Some(ColValue::Str(t)) if *t == "placeholder") {
-                                placeholders.insert(*id);
-                            } else {
-                                placeholders.remove(id);
-                            }
+                            sites.entry(*id).or_default().split = text(value);
                         }
                     }
                 }
                 _ => {}
             }
         }
-        crate::SplitSites {
-            keyed: keyed.into_iter().collect(),
-            presentations,
-            placeholders: placeholders.into_iter().collect(),
-            collapsed,
-            outlets: outlets.into_iter().collect(),
+        let mut result = SplitSites::default();
+        for (slot, site) in sites {
+            if site.outlet {
+                result.outlets.push(slot);
+            }
+            if site.split.as_ref().is_some_and(|s| *s == "placeholder") {
+                result.placeholders.push(slot);
+            }
+            if let Some(visit) = site.visit {
+                result.keyed.push((slot, visit));
+                if site.presentation.is_some() {
+                    result.styles.entry(visit).or_default().presentation = site.presentation;
+                }
+                if site.split.is_some() {
+                    result.styles.entry(visit).or_default().split = site.split;
+                }
+            }
         }
+        result
     }
 
     /// Resolve the first matching ID in document order before checking its role.

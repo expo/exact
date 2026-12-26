@@ -512,6 +512,10 @@ fn a_keyed_reveal_requires_a_possible_virtualized_target() {
     }
     lower_all_with_design(&source("\"feed\"", "scroll id=\"feed\" height=100"), None).unwrap();
     lower_all_with_design(&source("\"feed\", 3", list), None).unwrap();
+    lower_all_with_design(&source("`fe${\"ed\"}`, 3", list), None).unwrap();
+    let file = contract_syntax::parse(&source("0, 3", list)).unwrap();
+    let error = contract_types::check(&file, contract_lower::tags::style).err();
+    assert_eq!(error.map(|e| e.id), Some("type-scroll-into-view"));
     let errors = lower_all_with_design(&source("\"feed\", 3, row=1", list), None).unwrap_err();
     assert_eq!(errors[0].id, "type-scroll-into-view");
 }

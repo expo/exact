@@ -187,6 +187,8 @@ pub struct Labels {
     pub grid: Grid,
     /// An embedded editor paints its own text, placeholder and selection.
     pub owns_edit: fn(&View<'_>, u32) -> bool,
+    /// Optional native selection fills for light and dark frames.
+    pub selection_fills: [Option<u32>; 2],
     pub(super) shown: Grid,
     measure: Measurer,
     layouts: VecDeque<(Box<str>, Shape, IDWriteTextLayout)>,
@@ -203,6 +205,7 @@ impl Labels {
             Ok(Self {
                 grid: Grid::ONE,
                 owns_edit: |_, _| false,
+                selection_fills: [None; 2],
                 shown: Grid::ONE,
                 measure: Measurer::new()?,
                 layouts: VecDeque::new(),
@@ -498,6 +501,10 @@ fn blend(pixel: &mut u32, bgra: &[u8], opacity: u32) {
 }
 
 impl Native for Labels {
+    fn selection_fill(&self, dark: bool) -> Option<u32> {
+        self.selection_fills[dark as usize]
+    }
+
     fn focus(&self, frame: &mut Frame, rect: Rect, radii: Radii, clip: Clip, palette: Palette) {
         let scale = self.grid.scale().1;
         let width = |dips: f32| [((dips * scale).round() as i32).max(1); 4];

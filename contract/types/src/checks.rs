@@ -812,10 +812,10 @@ fn into_view_args(
         }
         return into_view_options(args, scope, shapes, USAGE);
     };
-    if !matches!(list, Expr::Str(..)) {
+    if !infer(list, scope, shapes)?.is_string() {
         return err(
             "type-scroll-into-view",
-            format!("the list is named by its literal `id`: {USAGE}"),
+            format!("the list is named by its `id`, a string: {USAGE}"),
             list.span(),
         );
     }

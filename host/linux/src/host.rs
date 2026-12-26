@@ -9,9 +9,9 @@
 use crate::answer::{Answer, HttpAnswer, Mail, Mailbox, Typed};
 use crate::font;
 use crate::frame::{Frame, Picture, Rect};
-use crate::keys::{Held, Key, Keys, chord_matches};
-use crate::paint::{Control, Effect, Painted, Scroller, View, field_value, paint_with};
-use crate::remote::{Direction, nearest};
+use crate::keys::{chord_matches, Held, Key, Keys};
+use crate::paint::{field_value, paint_with, Control, Effect, Painted, Scroller, View};
+use crate::remote::{nearest, Direction};
 use exact_core_engine::{Capability, CoreEngine, DataPath, HostInputs, TerminalCompanion};
 pub use exact_core_engine::{ExactApp, TerminalNodeMeta};
 use exact_core_plan::{Links, StyleColumn};
@@ -20,7 +20,7 @@ use exact_engine_api::{
     ScrollPosition, Verdict, Viewport,
 };
 use exact_plan::{Plan, Value};
-use exact_scene::{ClipRect, Kind, Snapshot, flag};
+use exact_scene::{flag, ClipRect, Kind, Snapshot};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -355,8 +355,14 @@ impl<C: Calls, H: Http> Host<C, H> {
     }
 }
 
-impl<C: Calls, H: Http, const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    Host<C, H, DATA, EDITS, ROUTES, SELECT>
+impl<
+        C: Calls,
+        H: Http,
+        const DATA: bool,
+        const EDITS: bool,
+        const ROUTES: bool,
+        const SELECT: u32,
+    > Host<C, H, DATA, EDITS, ROUTES, SELECT>
 where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
@@ -382,22 +388,10 @@ where
         links: Links,
         platform: Box<dyn exact_scene::text::StyledPlatform>,
     ) -> Result<Self, String> {
-        let mut host = Self::open_measured(plan, url, calls, http, size, links, platform)?;
+        let mut host =
+            Self::start_measured(plan, (1, url, |_| {}), calls, http, size, links, platform)?;
         host.settle()?;
         Ok(host)
-    }
-
-    /// A world supplies its first public record before taking the initial revision.
-    pub(crate) fn open_measured(
-        plan: Plan,
-        url: &str,
-        calls: C,
-        http: H,
-        size: (u32, u32),
-        links: Links,
-        platform: Box<dyn exact_scene::text::StyledPlatform>,
-    ) -> Result<Self, String> {
-        Self::start_measured(plan, (1, url, |_| {}), calls, http, size, links, platform)
     }
 
     pub fn snapshot(&self) -> &Snapshot {
@@ -672,7 +666,7 @@ where
             if self.native_aim.is_none() {
                 for (&node, offset) in &mut self.scroll {
                     if let Some(top) = self.engine.display_list_offset(node) {
-                        *offset = top as f32;
+                        offset[1] = top as f32;
                     }
                 }
             }
@@ -900,23 +894,16 @@ where
                 } if [x, y, scale].iter().all(|&a| (a as f32).is_finite()) && scale as f32 > 0. => {
                     (
                         Event::Transformrelease,
-                        &[
-                            Number(x),
-                            Number(y),
-                            Number(scale),
-                            Number(vx),
-                            Number(vy),
-                            Number(vscale),
-                        ],
+                        &[x, y, scale, vx, vy, vscale].map(Number),
                     )
                 }
                 LongPress => (Event::Longpress, &[]),
-                PanRelease { vx, vy } => (Event::Panrelease, &[Number(vx), Number(vy)]),
+                PanRelease { vx, vy } => (Event::Panrelease, &[vx, vy].map(Number)),
                 HeightRelease { height, velocity } => {
-                    (Event::Heightrelease, &[Number(height), Number(velocity)])
+                    (Event::Heightrelease, &[height, velocity].map(Number))
                 }
                 DetentRelease { target, velocity } if (target as f32).is_finite() => {
-                    (Event::Detentrelease, &[Number(target), Number(velocity)])
+                    (Event::Detentrelease, &[target, velocity].map(Number))
                 }
                 _ => return Ok(()),
             };

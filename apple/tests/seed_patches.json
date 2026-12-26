@@ -324,8 +324,8 @@
         "hidden-reachable"
       ],
       "infrastructure": false,
-      "find": "        view.accessibilityElementsHidden =\n          (inert() ?? chromeReadoutInert(self, id, snapshot) ?? snapshot.inert(id))\n          || hidesAccess(state)\n      #endif\n",
-      "replace": "        view.accessibilityElementsHidden =\n          (inert() ?? chromeReadoutInert(self, id, snapshot) ?? snapshot.inert(id))\n          || (hidesAccess(state) && !seeded(\"hidden-reachable\"))\n      #endif\n"
+      "find": "hidesAccess(state)\n          || (covered",
+      "replace": "(hidesAccess(state) && !seeded(\"hidden-reachable\"))\n          || (covered"
     },
     {
       "file": "Accessibility.swift",
@@ -462,8 +462,8 @@
         "hidden-reachable"
       ],
       "infrastructure": false,
-      "find": "          guard let view = views[id] else { return true }\n          let hidden =\n            (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))\n            || concealed(Int64(id))\n          if view.accessibilityElementsHidden != hidden {\n",
-      "replace": "          guard let view = views[id] else { return true }\n          let hidden =\n            (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))\n            || (!seeded(\"hidden-reachable\") && concealed(Int64(id)))\n          if view.accessibilityElementsHidden != hidden {\n"
+      "find": "concealed(Int64(id))\n            || (covered",
+      "replace": "(concealed(Int64(id)) && !seeded(\"hidden-reachable\"))\n            || (covered"
     },
     {
       "file": "Accessibility.swift",

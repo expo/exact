@@ -10,7 +10,13 @@
     return state?.scope===routeScope&&state.router?.stack.at(-1)[0]===id;
   });
 }/*}else{*//*}native-pop*/
-function routeCommit(){publishing++;try{/*commit-blur{*//*}else{*/if(publishing>1)return;/*}commit-blur*/
+/*pane-close{*/
+const paneOpeners=new WeakMap();
+function paneKeepsFocus(){
+  const a=r.getRootNode().activeElement;
+  return !!a&&!a.matches('body,:root')&&routeVisible(a);
+}
+/*}else{*//*}pane-close*/function routeCommit(){/*pane-close{*/let returning;/*}else{*//*}pane-close*/publishing++;try{/*commit-blur{*//*}else{*/if(publishing>1)return;/*}commit-blur*/
   /*saved-router{*/if(published&&nav.next<published.next){const next=published.next;nav=/*tabs{*/routeShape({tabs:nav.tabs,tab:nav.tab,next})/*}else{*/{...nav,next}/*}tabs*/;}/*}else{*//*}saved-router*/
   /*commit-blur{*/if(publishing>1)return;/*}else{*//*}commit-blur*/
   if(published&&/*field-blur{*/(/*}else{*//*}field-blur*/published.stack.at(-1)!==routeTop()&&(traversing===true||nav.stack.length<published.stack.length/*tabs{*/&&nav.tab===published.tab/*}else{*//*}tabs*/)/*route.blur*/
@@ -18,7 +24,7 @@ function routeCommit(){publishing++;try{/*commit-blur{*//*}else{*/if(publishing>
   /*field-blur{*/routePaint();/*}else{*//*}field-blur*/
   const old=published?.stack||[],now=nav.stack,top=now.at(-1),prev=old.at(-1),url=top[2]/*continuation{*//*}else{*//*route-scroll{*/,place=published||current()!==fresh/*}else{*//*}route-scroll*//*}continuation*/;
   const /*tabs{*/tabChanged=published?.tab!==nav.tab,/*}else{*//*}tabs*/changed=/*tabs{*/tabChanged||/*}else{*//*}tabs*/prev?.[0]!==top[0]||prev?.[2]!==url/*stack-hash{*/||prev?.[5]!==top[5]/*}else{*//*}stack-hash*/;
-  /*native-pop{*/const target=!traversing&&/*tabs{*/!tabChanged&&/*}else{*//*}tabs*/changed&&now.length<old.length&&/*local-fence{*/!routeFenceNext&&/*}else{*//*}local-fence*/(pending||routeTarget(top));
+  /*native-pop{*//*pane-close{*/returning/*}else{*/const target/*}pane-close*/=!traversing&&/*tabs{*/!tabChanged&&/*}else{*//*}tabs*/changed&&now.length<old.length/*local-fence{*/&&!routeFenceNext/*}else{*//*}local-fence*//*pane-close{*/;const target=returning/*}else{*//*}pane-close*/&&(pending||routeTarget(top));
   if(target||pending&&!traversing&&!changed&&prev===top){
     if(!pending)routePop(target);
   }else /*}else{*//*}native-pop*/{/*continuation{*/

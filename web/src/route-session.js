@@ -209,6 +209,7 @@ function writeRecord(fields/*retry-stamp{*/,arrived/*}else{*//*}retry-stamp*//*c
   const arrival=routeBlur.arrival,before=nav;
   if(arrival?.retry)return;/*}else{*//*}commit-blur*/
   /*embed{*/const a=doc.activeElement;if(!a||!r.contains(a))return;/*}else{*/const a=document.activeElement;/*}embed*/
+  /*split-decl{*/if(routeSplitPanes.some(n=>n.contains(a)&&nav.stack.some(([id])=>id===routeSplitVisit(n,routeSplitNodes.get(n)))))return;/*}else{*//*}split-decl*/
   routeBlur.field=a;
   try{/*split-blur{*/
     const retry=routeBlur.retry;

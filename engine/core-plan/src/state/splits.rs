@@ -13,8 +13,7 @@ use alloc::vec::Vec;
 use exact_core::style_ir::{Display, StyleOperand, StylePropId, StyleValue};
 use exact_core::{CoreFault, SlotId, Turn};
 use exact_core_eval::routes::{
-    active_split_layout, project_stacks_with_presentation_requests, ColumnRect, SplitSpec,
-    StackPresentation, ViewportGeometry,
+    active_split_layout, ColumnRect, PaneRequest, PaneRequests, StackPresentation, ViewportGeometry,
 };
 use exact_plan::{Plan, Value};
 
@@ -186,8 +185,7 @@ impl SavedPane {
 #[derive(Clone, Default)]
 pub(super) struct PaneStyleState {
     pub(super) saved: BTreeMap<SlotId, SavedPane>,
-    expanded: Option<alloc::rc::Rc<[SplitSpec]>>,
-    pub(super) requests: Option<BTreeMap<u64, StackPresentation>>,
+    pub(super) requests: Option<alloc::rc::Rc<PaneRequests>>,
     pub(super) modal_bounds: BTreeMap<u32, (i32, i32)>,
 }
 
@@ -203,20 +201,8 @@ impl PaneStyleState {
 }
 
 impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
-    pub fn expanded_splits(&self) -> Option<&alloc::rc::Rc<[SplitSpec]>> {
-        self.state
-            .as_ref()
-            .and_then(|s| s.split_saved_styles.expanded.as_ref())
-    }
-
-    pub fn presentation_request(&self, visit: u64) -> Option<StackPresentation> {
-        self.state
-            .as_ref()?
-            .split_saved_styles
-            .requests
-            .as_ref()?
-            .get(&visit)
-            .copied()
+    pub fn pane_requests(&self) -> Option<&alloc::rc::Rc<PaneRequests>> {
+        self.state.as_ref()?.split_saved_styles.requests.as_ref()
     }
 
     fn ignored_edges(&self, slot: SlotId) -> u8 {
@@ -651,55 +637,24 @@ pub(super) fn route_columns(
         PropId::NavigationSplit as u16,
         PropId::NavigationPresentation as u16,
     );
-    if let Some(map) = requests {
-        map.clear();
-        for &(slot, visit) in &sites.keyed {
-            if let Some(text) = sites.presentations.get(&slot) {
-                if let Some(request) = text.with_str(|s| match s {
-                    "modal" => Some(StackPresentation::Sheet),
-                    "push" => Some(StackPresentation::Push),
-                    "fullscreen" => Some(StackPresentation::FullScreen),
-                    _ => None,
-                }) {
-                    map.insert(visit, request);
-                }
-            }
+    if let Some(saved) = requests {
+        let staged = || sites.styles.iter().filter_map(|(&visit, style)| {
+            let presentation = style.presentation.as_ref().and_then(|word| word.with_str(|s| match s {
+                "modal" => Some(StackPresentation::Sheet),
+                "push" => Some(StackPresentation::Push),
+                "fullscreen" => Some(StackPresentation::FullScreen),
+                _ => None,
+            }));
+            let collapsed = style.split.as_ref().is_some_and(|word| *word == "collapsed");
+            let width = style.split.as_ref().and_then(|word| word.with_str(|s| s.parse().ok()));
+            let request = PaneRequest { presentation, collapsed, width };
+            (request != PaneRequest::default()).then_some((visit, request))
+        });
+        if !saved.iter().copied().eq(staged()) {
+            *saved = staged().collect();
         }
     }
-    let expanded = &mut state.split_saved_styles.expanded;
-    let specs = routes.splits();
-    if sites.collapsed.is_empty() {
-        *expanded = None;
-    } else {
-        // Only the selected stack can collapse a split in this outlet.
-        let mut names = alloc::collections::BTreeSet::new();
-        if let Some(tab) = router.tabs.iter().find(|t| t.name == router.tab) {
-            for &(slot, visit) in &sites.keyed {
-                if sites.collapsed.contains(&slot) {
-                    if let Some(v) = tab.stack.iter().find(|v| v.id == visit) {
-                        names.insert(v.name.as_str());
-                    }
-                }
-            }
-        }
-        let visible = || {
-            specs.iter().copied().filter(|s| {
-                !names.contains(routes.table.routes[s.route].name.as_str())
-            })
-        };
-        if !visible().eq(expanded.as_deref().unwrap_or(specs).iter().copied()) {
-            *expanded = Some(visible().collect::<Vec<_>>().into());
-        }
-    }
-    let splits = expanded.as_deref().unwrap_or(specs);
-    let projected = project_stacks_with_presentation_requests(
-        &routes.table,
-        &router,
-        routes.presentations(),
-        splits,
-        geom,
-        |visit| requests.as_ref()?.get(&visit).copied(),
-    );
+    let projected = routes.project(&router, geom, requests.as_deref());
     // An outlet can unmount while its modal group is still on the stack.
     let modal_bounds = &mut state.split_saved_styles.modal_bounds;
     let wire_group = |group: u64| u32::try_from(group.saturating_add(1)).unwrap_or(u32::MAX);
@@ -793,7 +748,6 @@ pub(super) fn route_columns(
         let active = active_split_layout(
             &router,
             &projected,
-            splits,
             geom,
             outlet_x,
             outlet_w,

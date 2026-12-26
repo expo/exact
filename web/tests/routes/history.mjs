@@ -392,21 +392,19 @@ export function historyTests({test,tab,afterAll}){
  }
  acceptance('scroll',scroll);
  async function retainedList(p){
-  const list=p=>p.evaluate("[...document.querySelectorAll('[data-testid=list-scroller]')].find(n=>!n.closest('[inert]')).scrollTop");
-  await p.evaluate(`window.retainedList=document.querySelector('[data-testid=list-scroller]');retainedList.scrollTop=550;
+  const list=`(id=>${active})('list-scroller')`;
+  await p.evaluate(`window.retainedList=${list};retainedList.scrollTop=550;
     window.listWrites=0;const d=Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop');
     Object.defineProperty(retainedList,'scrollTop',{get(){return d.get.call(this)},set(y){listWrites++;d.set.call(this,y)}});`);
   await click(p,'tab-search');
   assert.deepEqual(await p.evaluate('[retainedList.isConnected,retainedList.scrollTop]'),[true,550],'the list stays mounted while covered');
   await click(p,'tab-home');
-  assert.deepEqual([await list(p),await p.evaluate('listWrites')],[550,0],'selecting a mounted visit keeps its list at its offset with zero writes');
+  assert.deepEqual(await p.evaluate(`[${list}.scrollTop,listWrites]`),[550,0],'selecting a mounted visit keeps its list at its offset with zero writes');
   await traverse(p,-1);
   assert.equal((await read(p)).tab,'search','Back selects the second tab');
   await traverse(p,1);
-  assert.deepEqual([(await read(p)).tab,await list(p)],['home',550],'Forward restores the first tab entry and list');
+  assert.deepEqual([(await read(p)).tab,await p.evaluate(list+'.scrollTop')],['home',550],'Forward restores the first tab entry and list');
  }
- acceptance('mounted-list-dev',retainedList);
- acceptance('mounted-list-release',retainedList,'release');
  async function retainedSupersession(p){
   await p.evaluate("document.querySelector('[data-testid=scroller]').scrollTop=230");
   await click(p,'tab-search');
@@ -421,8 +419,6 @@ export function historyTests({test,tab,afterAll}){
   assert.deepEqual([(await read(p)).tab, (await offsets(p)).list, await p.evaluate('searchWrites')],
     ['search',550,0],'late content does not restart the previous entry restore after a retained selection');
  }
- acceptance('mounted-supersession-dev',retainedSupersession);
- acceptance('mounted-supersession-release',retainedSupersession,'release');
  async function windowScroll(p){
   await p.evaluate('scrollTo(90,420)');await click(p,'push-product');assert.deepEqual(await p.evaluate('[scrollX,scrollY]'),[0,0],'a new navigation starts the document at the top');
   await p.evaluate('scrollTo(40,310)');await traverse(p,-1);assert.deepEqual(await p.evaluate('[scrollX,scrollY]'),[90,420],'native window Back keeps its entry offset');await traverse(p,1);assert.deepEqual(await p.evaluate('[scrollX,scrollY]'),[40,310],'native window Forward keeps its entry offset');await p.reload();await settle(p);assert.deepEqual(await p.evaluate('[scrollX,scrollY]'),[40,310],'native window reload keeps its entry offset');
@@ -450,10 +446,14 @@ export function historyTests({test,tab,afterAll}){
   assert.equal((await offsets(p)).own[1],input?0:230,input?'late content respects '+input:'restore once later content has its extent');
  };
  const lateScroll=lateScrollAfter();
- acceptance('late-scroll',lateScroll);
- acceptance('late-scroll-release',lateScroll,'release');
- for(const input of ['pointerdown','keydown'])for(const mode of ['dev','release'])
-  acceptance('late-scroll yields to '+input+'/'+mode,lateScrollAfter(input),mode);
+ for(const mode of ['dev','release']){
+  acceptance('mounted-list-'+mode,retainedList,mode);
+  acceptance('mounted-list-after-push-'+mode,async p=>{await click(p,'push-product');await retainedList(p)},mode);
+  acceptance('mounted-supersession-'+mode,retainedSupersession,mode);
+  acceptance(mode==='dev'?'late-scroll':'late-scroll-release',lateScroll,mode);
+  for(const input of ['pointerdown','keydown'])
+   acceptance('late-scroll yields to '+input+'/'+mode,lateScrollAfter(input),mode);
+ }
  test('routed history scroll restoration rejects lost offsets and late stale restores',async()=>{
   await assert.rejects(()=>run(lateScroll,s=>once(s,'function routeScrollRestore(restore,task){','function routeScrollRestore(restore,task){return;')),
    e=>e.code==='ERR_ASSERTION'&&e.message.split('\n',1)[0]==='restore once later content has its extent');

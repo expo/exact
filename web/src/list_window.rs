@@ -9,29 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[path = "list_window_lazy.rs"]
 mod lazy;
 
-#[derive(Clone, Copy)]
-pub(crate) struct Window {
-    pub pitch: f64,
-    pub port: Option<f64>,
-    pub document: bool,
-    pub measured: bool,
-    padded: bool,
-    pub pins: bool,
-    keep: Option<exact_plan::Code>,
-    estimate: Option<exact_plan::Code>,
-    pub end: bool,
-    pub start: bool,
-    pub scroll: bool,
-    pub fragments: bool,
-    patch_items: bool,
-    fragment_children: bool,
-    pub edge_margin: bool,
-    margin: Option<EdgeMargin>,
-    pub lazy: bool,
-    pub recycle: bool,
-    pub item_only_key: bool,
-    pub row_root: usize,
-}
+mod facts;
+pub(crate) use facts::{Selection, Window};
 
 impl Window {
     pub fn cold_count(self, count: usize) -> usize {
@@ -503,64 +482,6 @@ pub(crate) fn unwindowed_reach(plan: &Plan) -> bool {
     })
 }
 
-// Each flag records whether any selected window needs the feature.
-// Keep the per-window predicate and the cross-document union together.
-macro_rules! window_flags {
-    ($window:ident, $($vis:vis $field:ident => $value:expr,)+) => {
-        #[derive(Default, Clone, Copy)]
-        pub(crate) struct Selection {
-            $($vis $field: bool,)+
-            pub reach: bool,
-            pub margin: Option<EdgeMargin>,
-            pub page_items_indexed: Option<bool>,
-            pub lazy: bool,
-            pub recycle: bool,
-        }
-
-        impl Selection {
-            fn include_flags(&mut self, $window: Window) {
-                $(self.$field |= $value;)+
-            }
-
-            pub(crate) fn merge_from(&mut self, other: &Self) {
-                $(self.$field |= other.$field;)+
-                self.reach |= other.reach;
-                self.margin = self.margin.or(other.margin);
-                self.page_items_indexed = self.page_items_indexed.or(other.page_items_indexed);
-                self.lazy |= other.lazy;
-                self.recycle |= other.recycle;
-            }
-        }
-    };
-}
-
-window_flags! {
-    window,
-    document => window.document,
-    element => !window.document,
-    proven => !window.measured,
-    estimated => window.measured,
-    measured_document => window.measured && window.document,
-    measured_element => window.measured && !window.document,
-    padded => window.padded,
-    pins => window.pins,
-    keep => window.keep.is_some(),
-    resize_pitch => window.estimate.is_some(),
-    unpinned => !window.pins,
-    pub measured_reach => (window.start || window.end) && window.measured,
-    pub measured_end => window.end && window.measured,
-    start => window.start,
-    end => window.end,
-    pub scroll => window.scroll,
-    pub(crate) fragments => window.fragments,
-    pub(crate) patch_items => window.patch_items,
-    literal_items => !window.patch_items,
-    fragment_children => window.fragment_children,
-    pub edge_margin => window.edge_margin,
-    no_edge_margin => !window.edge_margin,
-    no_recycle => !window.recycle,
-}
-
 impl Selection {
     // A split template paints with the opening document's patcher on every route.
     pub(crate) fn include_siblings(&mut self, opening: &Plan, session: &Plan) {
@@ -607,14 +528,6 @@ impl Selection {
     pub(crate) fn include_lazy(&mut self, window: Window) {
         self.lazy |= window.lazy;
         self.recycle |= window.recycle;
-    }
-
-    pub(crate) fn estimated(self) -> bool {
-        self.estimated
-    }
-
-    pub(crate) fn enabled(self) -> bool {
-        self.proven || self.estimated
     }
 }
 

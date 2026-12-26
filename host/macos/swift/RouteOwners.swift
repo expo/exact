@@ -151,7 +151,7 @@ final class AppRoutePane: NSView {
   var onLayout: (() -> Void)?
 
   var anchorsTrailing = false
-  var originalMask: NSView.AutoresizingMask?
+  var originalMask: (NSView.AutoresizingMask, Bool)?
   var dialog = false
   var splitOwner: ExactContentOwnerId?
   weak var split: NSSplitView?

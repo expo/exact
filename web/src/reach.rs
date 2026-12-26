@@ -95,29 +95,29 @@ pub(crate) fn admit(plan: &Plan, site: usize) -> Result<(), String> {
 }
 
 pub(crate) fn runtime(
-    window_rows: bool,
+    windows: &crate::list_window::Selection,
     contained: bool,
     retire: bool,
-    (measured, measured_end): (bool, bool),
     start: bool,
-    margin: bool,
-    uniform: Option<EdgeMargin>,
 ) -> String {
-    let start_only = matches!(uniform, Some(EdgeMargin::StartOnly(_)));
-    let uniform = uniform.and_then(EdgeMargin::uniform).filter(|_| !contained);
+    let start_only = matches!(windows.margin, Some(EdgeMargin::StartOnly(_)));
+    let uniform = windows
+        .margin
+        .and_then(EdgeMargin::uniform)
+        .filter(|_| !contained);
     let state = if start_only { "window" } else { "w" };
     let queue = if start_only { "queue" } else { "q" };
     let second = if start_only { "neighbor" } else { "second" };
     let end_only = if start { "!start&&" } else { "" };
-    let window_only = window_rows && !contained;
+    let window_only = windows.reach && !contained;
     let window_ref = if window_only { "w" } else { "w?" };
-    let finish = optional(measured_end, || {
+    let finish = optional(windows.measured_end, || {
         // A reached rail can wait for the tail measurement or its queued publication.
         format!("if({end_only}{window_ref}.a&&(!armed||!(within||near&&(w.frame||!b)||w.scrolling)))w.a=null;")
     });
     // The real tail supplies the box even when the observation supplies the forward bound.
     let live = "b.top<top+port+after";
-    let forward = if measured_end {
+    let forward = if windows.measured_end {
         format!("({live}||near&&w.total>near)")
     } else {
         live.into()
@@ -135,10 +135,13 @@ pub(crate) fn runtime(
         format!("{state}.next.at(-1)?.key")
     };
     // An unmounted edge needs no port rectangle, even in a fixed-height list.
-    let ready = pick(measured_end || (window_rows && !start_only), "b&&");
+    let ready = pick(
+        windows.measured_end || (windows.reach && !start_only),
+        "b&&",
+    );
     let ordinary = "n.getBoundingClientRect().top+n.clientTop";
     let origin = format!("{ready}({state}.port===n?{ordinary}:0)");
-    let (init, geometry, owns, bounds, top, listen) = match (window_rows, contained) {
+    let (init, geometry, owns, bounds, top, listen) = match (windows.reach, contained) {
         (false, _) => (
             String::new(), "last=n.lastElementChild,len=n.children.length,port=n.clientHeight".into(),
             String::new(), "last.getBoundingClientRect()".into(), format!("{ready}{ordinary}"),
@@ -160,15 +163,15 @@ pub(crate) fn runtime(
     let margin_read = if let Some(uniform) = uniform {
         let [before, after] = uniform.expressions("port");
         format!("before={before},after={after},")
-    } else if margin {
+    } else if windows.edge_margin {
         "[before,after]=listEdgeMargins(n,port),".into()
     } else {
         MARGIN.into()
     };
-    let settled = optional(measured && !measured_end, || {
+    let settled = optional(windows.measured_reach && !windows.measured_end, || {
         format!("if({state}?.measured&&!{state}.measured(last))return;")
     });
-    let bounds = if measured_end {
+    let bounds = if windows.measured_end {
         format!("{window_ref}.measured?.(last)===false?0:{bounds}")
     } else {
         bounds
@@ -181,7 +184,7 @@ pub(crate) fn runtime(
     let rearm = if start_only {
         format!("if(!len||end&&{owns}(end!==last||len>size&&(!start||{second}!=={state}.next[1]?.key)))armed=true;end=last;size=len;if(start){second}={state}.next[1]?.key;")
     } else {
-        match (window_rows, contained, start) {
+        match (windows.reach, contained, start) {
             (false, _, _) => dom_page.into(),
             (true, false, false) => window_page.into(),
             (true, true, false) => format!("if(w){{{window_page}}}else{{{dom_page}}}"),
@@ -208,7 +211,7 @@ pub(crate) fn runtime(
     } else {
         "n._edgeQueue();".into()
     };
-    let nonempty = match (window_rows, contained) {
+    let nonempty = match (windows.reach, contained) {
         (false, _) => ready.into(),
         (true, false) => format!("{ready}b.bottom>b.top&&"),
         (true, true) => format!("{ready}(!{state}||b.bottom>b.top)&&"),
@@ -228,17 +231,17 @@ pub(crate) fn runtime(
             ("settled", &settled),
             ("bounds", &bounds),
             ("margin", &margin_read),
-            ("approached", &optional(measured_end, || format!("near={end_only}{window_ref}.near?.(port,after,true),"))),
+            ("approached", &optional(windows.measured_end, || format!("near={end_only}{window_ref}.near?.(port,after,true),"))),
             ("nonempty", &nonempty),
             ("forward-bound", &forward),
-            ("rearm-on-exit", &if !window_rows {
+            ("rearm-on-exit", &if !windows.reach {
                 "if(!within)armed=true;".into()
             } else if start_only {
                 if contained { "if(!window&&!within)armed=true;".into() } else { String::new() }
             } else {
                 // An absent pin can show an exit. Forward travel can lose a
                 // pin while the real tail catches up with the approached rail.
-                if measured_end {
+                if windows.measured_end {
                     format!("if({end_only}!within&&(b!==0||!w.slots.has(len-1))&&({window_ref}.scrolling!==1||b?.bottom<=top-before))armed=true;")
                 } else {
                     format!("if({end_only}!within)armed=true;")
@@ -250,7 +253,7 @@ pub(crate) fn runtime(
         ],
     )
     .expect("the edge template has one geometry and port origin");
-    if margin && uniform.is_none() {
+    if windows.edge_margin && uniform.is_none() {
         format!(
             r#"function listEdgeMargins(n,port){{const [a,b=a]=(n.dataset.exactMargin||'100%').trim().split(/\s+/),px=s=>parseFloat(s)*(s.endsWith('%')?port/100:1);return [px(a),px(b)];}}{source}"#
         )

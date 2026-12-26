@@ -586,13 +586,10 @@ fn runtime_for(
     }
     if has(Attachment::Edge) {
         let edge = reach::runtime(
-            hooks.window_reach,
+            &hooks.list_windows,
             hooks.contained_reach,
             retire,
-            hooks.window_measured_reach,
             kinds.contains(&EventKind::Reachstart),
-            hooks.window_margin.0,
-            hooks.window_margin.1,
         );
         out = edge + &out;
         out.push_str(if multi {
@@ -696,8 +693,12 @@ fn runtime_for(
     }
     if has(Attachment::Frame) {
         out.push_str("if(row.event[1]==='Frame'){");
-        out.push_if(hooks.window_scroll, "const state=windowLists.get(n);if(state?.scrollRecord){state.reportScroll=run;return;}");
-        out.push_str("let pending=false;n.addEventListener('scroll',()=>{if(pending)return;pending=true;requestAnimationFrame(()=>{pending=false;run({target:n,stopPropagation(){}})})},{passive:true});return;}");
+        out.push_if(hooks.list_windows.scroll, "const state=windowLists.get(n);if(state?.scrollRecord){state.reportScroll=run;return;}");
+        out.extend([
+            "let pending=false;n.addEventListener('scroll',()=>{if(pending)return;pending=true;",
+            hooks.schedule_scroll,
+            "(()=>{pending=false;run({target:n,stopPropagation(){}})})},{passive:true});return;}",
+        ]);
     }
     out.push_if(
         pointers,

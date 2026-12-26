@@ -907,23 +907,19 @@ pub(crate) fn script(
         crate::viewport_list::enabled(plan) && !row_hooks.retire.is_empty(),
         || std::mem::replace(&mut row_hooks.retire, "viewportRetire(node);".into()),
     );
+    if offsets && platform {
+        row_hooks.schedule_scroll =
+            "(platformFrame!==null&&n._offsets?queueMicrotask:requestAnimationFrame)";
+    }
     if offsets {
         row_hooks
             .attrs
             .insert_str(0, "if(name==='scrollLeft'||name==='scrollTop')continue;");
         row_hooks.record.push_str("scrollOffsets(node,row.attrs);");
     }
-    row_hooks.window_rows = census.list_windows.enabled();
-    row_hooks.window_items = census.list_windows.patch_items;
-    row_hooks.window_reach = census.list_windows.reach;
-    row_hooks.window_measured_reach = (
-        census.list_windows.measured_reach,
-        census.list_windows.measured_end,
-    );
-    row_hooks.window_scroll = census.list_windows.scroll;
-    row_hooks.window_margin = (census.list_windows.edge_margin, census.list_windows.margin);
+    row_hooks.list_windows = census.list_windows;
     row_hooks.contained_reach =
-        !row_hooks.window_reach || crate::list_window::unwindowed_reach(plan);
+        !row_hooks.list_windows.reach || crate::list_window::unwindowed_reach(plan);
     controls.select_inputs(plan, &mut row_hooks);
     row_hooks.retain_events = crate::viewport_list::retain_events(plan)
         && !(development && crate::window_mode::bare(plan).is_some());
@@ -1112,7 +1108,12 @@ pub(crate) fn script(
         && row_hooks.mount.is_empty()
         && row_hooks.record.is_empty()
         && kinds.iter().all(|k| *k == E::Press);
-    let mixed = routed && no_requests && !cold && !split && !mode_sheet && !row_hooks.window_rows;
+    let mixed = routed
+        && no_requests
+        && !cold
+        && !split
+        && !mode_sheet
+        && !row_hooks.list_windows.enabled();
     if ordered || mixed && plain && !cold_patch && plan.facts.view_each.get() {
         dom = crate::resource::range_rows::ordered_dom(plan, &mut js, dom, plain)?;
     }
@@ -1352,7 +1353,9 @@ pub(crate) fn script(
     let view_code = shapes.runtime(reached.len(), detached || module_url) + &view_functions;
     if let Some(readers) = f.input_readers.borrow().as_ref() {
         for (body, id) in readers {
-            definitions.push_str(&format!("function $inputs{id}(items,indices){{return [{body}]}}"));
+            definitions.push_str(&format!(
+                "function $inputs{id}(items,indices){{return [{body}]}}"
+            ));
         }
     }
     let view_start = shape_start + definitions.len();

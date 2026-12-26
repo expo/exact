@@ -973,7 +973,7 @@ fn single_line_controlled_input_links_caret_preserving_writer() {
         "controlled single-line <input> must use writeTextarea: {html}"
     );
     assert!(
-        html.contains("/^(text|search|url|tel|password)$/.test(n.type)"),
+        html.contains("n.selectionStart==null"),
         "writeTextarea must guard selection APIs to selectable input types"
     );
 }

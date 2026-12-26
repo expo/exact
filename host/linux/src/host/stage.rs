@@ -9,8 +9,14 @@ pub(super) enum Aim {
     Row(Vec<Value>, Option<(u32, u32)>),
 }
 
-impl<C: Calls, H: Http, const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    Host<C, H, DATA, EDITS, ROUTES, SELECT>
+impl<
+        C: Calls,
+        H: Http,
+        const DATA: bool,
+        const EDITS: bool,
+        const ROUTES: bool,
+        const SELECT: u32,
+    > Host<C, H, DATA, EDITS, ROUTES, SELECT>
 where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
@@ -336,26 +342,6 @@ where
     }
 
     /// Register this session with the app before opening its URL.
-    pub fn boot_window(
-        app: &Arc<ExactApp>,
-        id: u64,
-        url: &str,
-        backends: (C, H),
-        size: (u32, u32),
-        links: Links,
-        wake: impl Fn() + Send + Sync + 'static,
-    ) -> Result<Self, String> {
-        Self::boot_window_measured(
-            app,
-            (id, url),
-            backends,
-            size,
-            links,
-            wake,
-            Box::new(font::Measurer),
-        )
-    }
-
     pub fn boot_window_measured(
         app: &Arc<ExactApp>,
         (id, url): (u64, &str),
@@ -500,19 +486,11 @@ where
     }
 
     /// A platform that returns true for a node draws its face over the frame.
-    pub fn stage_with(&self, native: impl FnMut(u32, Kind, Rect) -> bool) -> Painted {
-        self.stage_in(Vec::new(), native)
+    pub fn stage_with(&self, mut native: impl FnMut(u32, Kind, Rect) -> bool) -> Painted {
+        self.stage_native(Vec::new(), &mut native, |_| Effect::default())
     }
 
     /// Paint into retired storage. The displayed pixels and input targets stay live.
-    pub fn stage_in(
-        &self,
-        pixels: Vec<u32>,
-        mut native: impl FnMut(u32, Kind, Rect) -> bool,
-    ) -> Painted {
-        self.stage_native(pixels, &mut native, |_| Effect::default())
-    }
-
     pub fn stage_native(
         &self,
         pixels: Vec<u32>,
@@ -543,11 +521,6 @@ where
         )
     }
 
-    /// The presenter must draw the returned batch over the base frame, including on expose.
-    pub fn stage_quads(&self, pixels: Vec<u32>, quads: &mut Vec<crate::paint::Quad>) -> Painted {
-        self.stage_effects(pixels, quads, |_| Effect::default())
-    }
-
     /// Only for a presenter that samples the offsets on every committed turn.
     pub fn project_positions(&mut self) -> Option<()> {
         self.engine.project_positions()
@@ -555,16 +528,6 @@ where
 
     pub fn presentation_offsets(&self) -> Option<(u64, &[(u32, i16, i16)])> {
         self.engine.presentation_offsets()
-    }
-
-    /// Paint a sample of this snapshot, including its input targets, without a layout edit.
-    pub fn stage_effects(
-        &self,
-        pixels: Vec<u32>,
-        quads: &mut Vec<crate::paint::Quad>,
-        effect: impl Fn(u32) -> Effect,
-    ) -> Painted {
-        self.stage_layers::<false>(pixels, quads, effect)
     }
 
     /// Draw without native controls or per-frame effects. Only a presented
@@ -585,6 +548,7 @@ where
         )
     }
 
+    /// Draw the batch over the base frame, including on expose.
     /// With a hardware clear, a nonempty batch carries only the dimensions
     /// of its base. An empty batch always carries the complete CPU image.
     pub fn stage_layers<const HARDWARE: bool>(

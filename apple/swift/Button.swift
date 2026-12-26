@@ -2,6 +2,24 @@ import UIKit
 
 final class SceneButton: SceneButtonBase {
   weak var host: SessionView?
+  #if FIELD_KEYS
+    override func contextMenuInteraction(
+      _ interaction: UIContextMenuInteraction,
+      willDisplayMenuFor configuration: UIContextMenuConfiguration,
+      animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+      super.contextMenuInteraction(
+        interaction, willDisplayMenuFor: configuration, animator: animator)
+      (window as? KeyWindow)?.buttonMenu = interaction
+    }
+    override func contextMenuInteraction(
+      _ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration,
+      animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+      if let keys = window as? KeyWindow, keys.buttonMenu === interaction { keys.buttonMenu = nil }
+      super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
+    }
+  #endif
   var slop = UIEdgeInsets.zero
   #if IMAGES
     var symbolImage: UIImage?

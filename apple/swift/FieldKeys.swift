@@ -2,6 +2,7 @@ import UIKit
 
 // Observe one hardware press before UIKit edits, including presses for alert-owned fields.
 final class KeyWindow: UIWindow {
+  weak var buttonMenu: UIContextMenuInteraction?
   weak var editing: UIView?
 
   override func sendEvent(_ event: UIEvent) {
@@ -12,6 +13,15 @@ final class KeyWindow: UIWindow {
       guard let key = press.key else { continue }
       switch press.phase {
       case .began, .changed:
+        // Let the active system menu handle keys before the field underneath it.
+        if let menu = buttonMenu, menu.view?.window === self {
+          if key.keyCode == .keyboardEscape
+            || key.charactersIgnoringModifiers == UIKeyCommand.inputEscape
+          {
+            menu.dismissMenu()
+          }
+          continue
+        }
         route(key, from: press.responder, on: screen)
       case .ended, .cancelled:
         // A shortcut may present a controller or change focus before key-up.
@@ -105,7 +115,12 @@ private func keyboardPayload(_ key: UIKey, repeated: Bool, composing: Bool) -> S
     (UIKeyModifierFlags.shift, "Shift+"), (.control, "Control+"),
     (.alternate, "Alt+"), (.command, "Meta+"),
   ].compactMap { modifiers.contains($0.0) ? $0.1 : nil }.joined()
-  let (name, code) = keyboardNames(Int(key.keyCode.rawValue))
+  // UIKit can send Command-period as Escape on the period key without the Command flag.
+  let cancel =
+    key.keyCode == .keyboardPeriod && key.charactersIgnoringModifiers == UIKeyCommand.inputEscape
+    && modifiers.intersection([.shift, .control, .alternate]).isEmpty
+  let (name, code) = keyboardNames(
+    Int((cancel ? UIKeyboardHIDUsage.keyboardEscape : key.keyCode).rawValue))
   let typed =
     modifiers.intersection([.command, .control]).isEmpty && !key.characters.isEmpty
     ? key.characters : key.charactersIgnoringModifiers

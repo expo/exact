@@ -1213,7 +1213,7 @@ export function scrollOwnershipTests({test, afterAll}) {
     };
     test(label('retained-work-' + rows, 'chromium', mode), () => checkRetained(), 30_000);
     if (mode === 'release') {
-      const omitColdMount = source => once(source, 'routeScrollAdd(node);if(row.keep)', 'if(row.keep)');
+      const omitColdMount = source => once(source, 'routeScrollAdd(node,row.attrs);if(row.keep)', 'if(row.keep)');
       test(label('seed-retained-mount-' + rows, 'chromium', mode), () => seededFailure(
         () => checkRetained(omitColdMount), retainedOffset, [rows,0,0,true], [rows,320,320,true]), 30_000);
     }

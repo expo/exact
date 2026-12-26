@@ -36,6 +36,7 @@ impl Reader {
 
 impl Hooks {
     pub(super) fn text_writer_script(&self) -> String {
+        // Keep the selected words across a write. Collapse a replaced range at a character boundary.
         pick(self.text_writer, include_str!("textarea.js"))
             .lines()
             .map(str::trim_start)

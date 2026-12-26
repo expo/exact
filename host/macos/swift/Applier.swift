@@ -395,11 +395,22 @@ extension SessionView {
       }
       if !preTriggers.isEmpty { markScrollAncestors(preTriggers) }
     }
+    // A sheet can cover or uncover a retained page by changing only the route entries.
+    var pages: [(UInt32, Bool)] = []
+    if !whole
+      && (!revision.entries.isEmpty
+        || revision.removals.contains(where: { $0.table == SceneTable.entry.rawValue }))
+    {
+      pages = snapshot.entries.map { ($0.node, snapshot.inert($0.node)) }
+    }
     restoreMacCovers(self, snapshot, revision, &inertRoots)
     let positions = ScrollPositionWrites(revision, snapshot)
     accessibilityRoots += try snapshot.apply(revision)
     // A delta can leave rows from any earlier revision in the snapshot.
     snapshot.seenTables = (whole ? 0 : snapshot.seenTables) | revision.tableMask
+    for (id, wasInert) in pages where snapshot.node(id) != nil && snapshot.inert(id) != wasInert {
+      inertRoots.append(id)
+    }
     fades.retire(self, snapshot, removed, whole) { appRowRecycleContainsOld(recyclePlan, $0) }
     let changedRoots = routeRoots.update(self, snapshot, revision)
     refreshShownAuthority(session!, snapshot)

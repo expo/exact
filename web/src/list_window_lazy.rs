@@ -110,7 +110,7 @@ pub(super) fn parts(
     (scoped, qualified_keys, scoped_ids): (bool, bool, bool),
 ) -> Result<LazyParts, String> {
     let dev = when(development);
-    let measured = when(selection.estimated());
+    let measured = when(selection.estimated);
     let lazy = when(selection.lazy);
     let recycle = when(selection.recycle);
     let discover = when(!development && selection.lazy);

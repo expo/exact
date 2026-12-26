@@ -284,13 +284,6 @@ fn project_stacks_small_and_large_route_tables_preserve_last_duplicate_and_split
         }],
         next: 3,
     };
-    let (small_proj, small_allocs, _, _) = allocations::measure(|| {
-        project_stacks_for_viewport(&table, &small_router, &[], &splits, wide)
-    });
-    assert_eq!(small_proj.len(), 2);
-    assert_eq!(small_proj[1].route, 49);
-    assert_eq!(small_proj[1].column, 1);
-
     let nested = [
         splits[0],
         SplitSpec {
@@ -299,24 +292,22 @@ fn project_stacks_small_and_large_route_tables_preserve_last_duplicate_and_split
             min_width: 960,
         },
     ];
-    let filled = exact_route::active_split_layout(
-        &small_router,
-        &small_proj,
-        &nested,
-        wide,
-        0,
-        1024,
-        false,
-        false,
-    );
+    let (small_proj, small_allocs, _, _) = allocations::measure(|| {
+        project_stacks_for_viewport(&table, &small_router, &[], &nested, wide)
+    });
+    assert_eq!(small_proj.len(), 2);
+    assert_eq!(small_proj[1].route, 49);
+    assert_eq!(small_proj[1].column, 1);
+
+    let filled =
+        exact_route::active_split_layout(&small_router, &small_proj, wide, 0, 1024, false, false);
     assert_eq!(filled.columns.len(), 2);
     assert_eq!(filled.columns[1].width_px, 744);
     assert_eq!(filled.placeholder, None);
 
     small_router.tabs[0].stack.pop();
     let root = project_stacks_for_viewport(&table, &small_router, &[], &splits, wide);
-    let layout =
-        exact_route::active_split_layout(&small_router, &root, &splits, wide, 0, 1024, false, true);
+    let layout = exact_route::active_split_layout(&small_router, &root, wide, 0, 1024, false, true);
     assert_eq!(layout.placeholder, Some((1, 1)));
     assert_eq!(layout.columns[0].width_px, 280);
     assert_eq!(layout.columns[1].width_px, 744);
