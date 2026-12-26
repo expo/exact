@@ -18,7 +18,7 @@ final class Engine {
 
   func receive(_ id: UInt64, _ kind: UInt32, _ status: UInt16, _ text: String) {
     guard kind == 1 else {
-      heard[id, default: []].append("\(names[Int(kind)]) \(status)")
+      heard[id, default: []].append("\(names[Int(kind)]) \(kind == 4 ? text : "\(status)")")
       return
     }
     largest = max(largest, text.utf8.count)
@@ -57,6 +57,7 @@ for (at, path) in ["two", "beat", "moved", "flood", "held", "late"].enumerated()
   let request = "\(origin)/\(path)\0X-Token\0t-\(path)\0Accept\0text/event-stream\0"
   engine.commands.append((0, UInt64(at + 1), 600, path == "late" ? 500 : 0, request))
 }
+engine.commands.append((0, 7, 600, 0, "\(CommandLine.arguments[2])\0Accept\0text/event-stream\0"))
 drainEventStreams(view)
 RunLoop.main.run(until: Date(timeIntervalSinceNow: 3.5))
 closeEventStreams(view)

@@ -316,7 +316,7 @@ impl Manifest {
         let Some(streams) = self.json["event_streams"].as_object() else {
             return Ok(String::new());
         };
-        if !standalone {
+        if !standalone || self.draws_in_rust() || self.json.get("auth").is_some() {
             return Err("event_streams needs a standalone app with no canvas, world, collection, sign-in or host pack. Remove those from this target, or read a separate source that answers once.".into());
         }
         let rows = streams.iter().map(|(name, options)| {

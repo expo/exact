@@ -27,6 +27,7 @@ private final class EventStreams: NSObject {
   private var observer: CFRunLoopObserver?
   private var connections: [UInt64: EventStream] = [:]
   private let client: URLSession
+  private let started = ContinuousClock.now
 
   init(_ view: SessionView) {
     self.view = view
@@ -74,7 +75,8 @@ private final class EventStreams: NSObject {
         .map { String(decoding: $0, as: UTF8.self) }
       let stream = EventStream(self, id, .milliseconds(Int(idle)))
       connections[id] = stream
-      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(wait))) {
+      // The wall clock also counts while the device sleeps.
+      DispatchQueue.main.asyncAfter(wallDeadline: .now() + .milliseconds(Int(wait))) {
         [weak self, weak stream] in
         guard let self, let stream else { return }
         stream.open(self.client, parts)
@@ -96,7 +98,7 @@ private final class EventStreams: NSObject {
   /// The engine answers through `poll`, which waits for the input already in the queue.
   func send(_ id: UInt64, _ kind: EventStream.Input, _ status: Int, _ bytes: Data) {
     guard let session = view?.session else { return }
-    let now = ProcessInfo.processInfo.systemUptime * 1000
+    let now = (.now - started) / .milliseconds(1)
     let ran = bytes.withUnsafeBytes {
       sendEventStream(
         session, id, kind.rawValue, UInt16(clamping: status),
@@ -130,8 +132,10 @@ private final class EventStream: NSObject, URLSessionDataDelegate {
   }
 
   func open(_ client: URLSession, _ parts: [String]) {
-    guard let url = URL(string: parts[0]) else {
-      owner?.end(id, .failed, "The address is not a URL")
+    guard let url = URL(string: parts[0]),
+      ["https", "http"].contains(url.scheme?.lowercased() ?? "")
+    else {
+      owner?.end(id, .failed, "The address is not an HTTP URL")
       return
     }
     // The engine names the idle limit. Foundation's own would end a quiet stream.
@@ -186,8 +190,12 @@ private final class EventStream: NSObject, URLSessionDataDelegate {
     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
   ) {
     heard = .now
+    guard let http = response as? HTTPURLResponse else {
+      completionHandler(.cancel)
+      owner?.end(id, .failed, "The answer is not HTTP")
+      return
+    }
     completionHandler(.allow)
-    guard let http = response as? HTTPURLResponse else { return }
     let type = http.value(forHTTPHeaderField: "Content-Type") ?? ""
     owner?.send(id, .open, http.statusCode, Data(type.utf8))
   }

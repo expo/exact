@@ -39,7 +39,11 @@ struct Stream {
 
 impl Stream {
     fn new(reconnect: bool) -> Self {
-        let mut host = booted(&contract::compile(APP).unwrap());
+        Self::of(APP, reconnect)
+    }
+
+    fn of(app: &str, reconnect: bool) -> Self {
+        let mut host = booted(&contract::compile(app).unwrap());
         let rows = format!("event record opened closed 60000 {}", u8::from(reconnect));
         host.engine.declare_event_streams(&rows);
         let mut stream = Self {
@@ -256,5 +260,44 @@ fn a_closed_gate_or_a_refresh_cancels_the_wait() {
         );
         assert_eq!(commands.len(), if action == "again" { 2 } else { 1 });
         stream.holds("", 0., "none");
+    }
+}
+
+#[test]
+fn a_changed_argument_opens_a_new_connection_even_when_the_request_reads_the_same() {
+    // Nothing in the request names the token.
+    let app = (APP.replace("edits() -> Edit", "edits(id: string, token: number) -> Edit"))
+        .replace("/edits\"", "/edits/{id}\"")
+        .replace("edits() when", "edits(id) with token when")
+        .replace("state live", "state id = \"a\"\n  state token = 1\n  state live")
+        .replace(
+            "  action again:",
+            "  action renew:\n    token = token + 1\n  action move:\n    id = \"b\"\n  action peek:\n    why = event.text\n  action again:",
+        )
+        .replace(
+            "      text log",
+            "      button \"Renew\" press=renew testId=\"renew\"\n      button \"Move\" press=move testId=\"move\"\n      button \"Peek\" press=peek testId=\"peek\"\n      text log",
+        );
+    let mut stream = Stream::of(&app, false);
+    // `with` says who asks, so the last event stays. Another subject clears it.
+    for (action, text) in [("renew", "one"), ("renew", "one"), ("move", "")] {
+        stream.open();
+        stream.input(StreamInput::Bytes(b"data: {\"text\":\"one\"}\n\n"));
+        let old = stream.id;
+        assert_eq!(stream.commands(), [StreamCommand::Read(old)]);
+        stream.press(action);
+        let commands = stream.commands();
+        let [StreamCommand::Stop(stopped), StreamCommand::Start { id, wait_ms: 0, .. }] =
+            commands[..]
+        else {
+            panic!("{action}: {commands:?}");
+        };
+        assert_eq!(stopped, old);
+        stream.press("peek");
+        assert_eq!(stream.slot("why"), Value::str(text), "{action}");
+        // The old connection says nothing more, and the app sees no end.
+        stream.input(StreamInput::Bytes(b"data: {\"text\":\"late\"}\n\n"));
+        assert_eq!(stream.slot("ends"), Value::Number(0.));
+        stream.id = id;
     }
 }

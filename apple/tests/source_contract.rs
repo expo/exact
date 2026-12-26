@@ -205,6 +205,7 @@ fn swift_files_are_formatted() {
         "shadow",
         "system-bars",
         "motion",
+        "streams",
         "list-placement",
         "list-selection",
         "tabs",

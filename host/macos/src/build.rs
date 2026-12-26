@@ -770,7 +770,7 @@ fn build_compiled(
     selected.archive_plan.app_upload = exact_apple_tool::build::app_upload(ibc.as_deref());
     selected.archive_plan.data_actor = manifest.data_actor();
     selected.archive_plan.event_streams =
-        manifest.native_streams(plan, !use_pack && origin.is_none() && !selected.worlds)?;
+        manifest.native_streams(plan, !use_pack && origin.is_none())?;
     if config.store {
         selected.archive_plan.mac_store = Some(app_dir.join("store.rs"));
         selected.archive_plan.mac_store_package =

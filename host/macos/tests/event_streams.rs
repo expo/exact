@@ -129,7 +129,13 @@ mod reader {
                 std::thread::spawn(move || answer(stream, &visits));
             }
         });
-        let output = Command::new(binary).arg(origin).output().unwrap();
+        let file = dir.path().join("events");
+        std::fs::write(&file, "data: 1\n\n").unwrap();
+        let output = Command::new(binary)
+            .arg(origin)
+            .arg(format!("file://{}", file.display()))
+            .output()
+            .unwrap();
         assert!(output.status.success(), "{output:?}");
         std::thread::sleep(Duration::from_millis(300));
         (
@@ -145,6 +151,7 @@ mod reader {
 4 open 200, closed 0 248890
 5 open 200 18
 6 open 200, idle 0 18
+7 failed The address is not an HTTP URL 0
 two [\"data: 1\", \"data: 2\"]
 in order true
 largest 1024
@@ -172,5 +179,11 @@ largest 1024
         ] {
             assert_ne!(read(change).0, READ, "{seed}");
         }
+        // Without the check of the address, the answer still ends the stream.
+        let (text, _) = read((r#"["https", "http"]"#, r#"["file", "http"]"#));
+        assert!(
+            text.contains("7 failed The answer is not HTTP 0\n"),
+            "{text}"
+        );
     }
 }

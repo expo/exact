@@ -316,10 +316,8 @@ pub(super) fn plan_refusals(
             out.push(keyed("command.copyText", message));
         }
     }
-    let streams = contract::Manifest::read(app_dir).and_then(|m| {
-        let standalone = !is_origin && !crate::build::app_has_worlds(app_dir)?;
-        m.native_streams(plan, standalone)
-    });
+    let streams =
+        contract::Manifest::read(app_dir).and_then(|m| m.native_streams(plan, !is_origin));
     if let Err(message) = streams {
         out.push(keyed("event_streams", message));
     }
