@@ -442,13 +442,13 @@ internal object ImageEventsTest {
 
             val blue = 0xff0078e6.toInt()
             val orange = 0xffee700f.toInt()
-            fun reply(color: Int, policy: String): HttpReply {
-                val image = BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB)
-                image.setRGB(0, 0, color)
+            fun reply(image: BufferedImage, policy: String): HttpReply {
                 val bytes = java.io.ByteArrayOutputStream()
                 ImageIO.write(image, "png", bytes)
                 return HttpReply(200, listOf("Cache-Control" to policy), bytes.toByteArray())
             }
+            fun reply(color: Int, policy: String) =
+                reply(BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB).also { it.setRGB(0, 0, color) }, policy)
             fun redisplay(mode: String, policy: String, expected: Int) {
                 val url = "https://example.invalid/$mode.png"
                 fun current() = store.getOrFetch(url, 32, 32)?.getPixel(0, 0)

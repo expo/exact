@@ -1,4 +1,4 @@
-@file:Suppress("UNUSED_PARAMETER", "NOTHING_TO_INLINE")
+@file:Suppress("UNUSED_PARAMETER")
 package exact.android
 
 import android.graphics.Bitmap
@@ -9,6 +9,6 @@ typealias ImageBlurHost = BorderHost
 
 internal fun SceneState.removeImageBlur(node: SceneNode) {}
 internal fun SceneState.readImageBlur(node: SceneNode, buf: ByteBuffer) {}
-internal inline fun SceneState.imageFit(node: SceneNode, density: Float) = node.objectFit
-internal inline fun SceneState.shownImage(node: SceneNode, ready: Bitmap?) = ready
+internal fun SceneState.imageFit(node: SceneNode, density: Float) = node.objectFit
+internal fun SceneState.shownImage(node: SceneNode, ready: Bitmap?) = ready
 internal fun Bitmap.blurred(boxW: Int, boxH: Int, blurredFit: Int) = this
