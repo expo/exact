@@ -117,11 +117,11 @@ impl Editor {
         let text = if let Some(text) = commit {
             let text = text.split(['\r', '\n']).next().unwrap_or_default();
             let kept = [&self.value[..start], &self.value[end..]];
-            let fits = exact_core_engine::fit_field(self.limit, kept, text);
-            if fits.is_empty() && !text.is_empty() && start == end {
+            let added = !text.is_empty() && start == end;
+            let text = exact_core_engine::fit_field(self.limit, kept, text);
+            if added && text.is_empty() {
                 return false;
             }
-            let text = fits;
             self.cursor = start + text.len();
             self.anchor = self.cursor;
             text

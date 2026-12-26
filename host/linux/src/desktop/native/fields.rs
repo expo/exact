@@ -16,10 +16,6 @@ pub(super) fn field_state(field: &impl IsA<gtk4::Accessible>, c: &Control) -> bo
     !read_only
 }
 
-pub(in crate::desktop) fn maxlength(c: &Control) -> Option<u32> {
-    c.meta.preferences.as_ref()?.max_length
-}
-
 pub(super) fn field_hints(
     meta: &exact_core_engine::TerminalNodeMeta,
 ) -> (InputPurpose, InputHints) {
@@ -157,9 +153,14 @@ impl FieldEdit {
 
     /// The start of `text` to insert instead when `maxlength` has no room for all of it.
     /// `applying` marks a write by the app and a step of the history, which stay whole.
-    pub(super) fn cut(&self, value: &str, text: &str, applying: &Cell<bool>) -> Option<usize> {
-        let limit = self.limit.get().filter(|_| !applying.get());
-        let fits = exact_core_engine::fit_field(limit, [value, ""], text).len();
+    pub(super) fn cut(
+        &self,
+        value: impl FnOnce() -> glib::GString,
+        text: &str,
+        applying: &Cell<bool>,
+    ) -> Option<usize> {
+        let limit = self.limit.get().filter(|_| !applying.get())?;
+        let fits = exact_core_engine::fit_field(Some(limit), [&value(), ""], text).len();
         (fits < text.len()).then_some(fits)
     }
 

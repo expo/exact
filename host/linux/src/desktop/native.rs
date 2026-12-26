@@ -456,7 +456,7 @@ mod roles;
 mod rows;
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
-pub(super) use fields::{editor, maxlength, Editors};
+pub(super) use fields::{editor, Editors};
 use fields::{field_hints, field_state, FieldEdit};
 use pressable::Pressable;
 pub(super) use pressable::{plain_caption, solid};
@@ -587,8 +587,8 @@ impl Native {
                 let (weak, writes) = (Rc::downgrade(editor), applying.clone());
                 field.buffer().connect_insert_text(move |b, at, text| {
                     let Some(edit) = weak.upgrade() else { return };
-                    let (start, end) = b.bounds();
-                    let Some(fits) = edit.cut(&b.text(&start, &end, true), text, &writes) else {
+                    let value = || b.text(&b.start_iter(), &b.end_iter(), true);
+                    let Some(fits) = edit.cut(value, text, &writes) else {
                         return;
                     };
                     b.stop_signal_emission_by_name("insert-text");
@@ -620,7 +620,7 @@ impl Native {
                 let (weak, writes) = (Rc::downgrade(editor), applying.clone());
                 text.connect_insert_text(move |field, text, at| {
                     let Some(edit) = weak.upgrade() else { return };
-                    let Some(fits) = edit.cut(&field.text(), text, &writes) else {
+                    let Some(fits) = edit.cut(|| field.text(), text, &writes) else {
                         return;
                     };
                     field.stop_signal_emission_by_name("insert-text");
@@ -981,7 +981,7 @@ impl Native {
             field.set_input_purpose(purpose);
             field.set_input_hints(hints);
             let edit = self.edit.as_ref().unwrap();
-            edit.limit.set(maxlength(c));
+            edit.limit.set(c.meta.maxlength());
             edit.advance.set(
                 c.meta
                     .preferences
@@ -1026,7 +1026,7 @@ impl Native {
             field.set_input_hints(hints);
             field.update_property(&[Property::Label(name), Property::MultiLine(true)]);
             let edit = self.edit.as_ref().unwrap();
-            edit.limit.set(maxlength(c));
+            edit.limit.set(c.meta.maxlength());
             hints::apply(field, c, edit);
             let buffer = field.buffer();
             let differs = || {

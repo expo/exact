@@ -309,6 +309,11 @@ pub struct DesktopCommand<K> {
 }
 
 impl TerminalNodeMeta {
+    /// The field's `maxlength` in UTF-16 units.
+    pub fn maxlength(&self) -> Option<u32> {
+        self.preferences.as_ref()?.max_length
+    }
+
     /// An opaque box omitted from a sparse display.
     pub fn plain() -> Self {
         Self {

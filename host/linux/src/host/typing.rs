@@ -531,8 +531,7 @@ impl<
     /// the app set can still be shortened (LLP 1172.015). A text the field already has
     /// sends no input.
     pub(super) fn type_within_limit(&mut self, field: u32, old: &str, mut text: String) {
-        let meta = self.companion.node(field);
-        let limit = meta.and_then(|m| m.preferences.as_ref()?.max_length);
+        let limit = self.companion.node(field).and_then(|m| m.maxlength());
         let same = |(a, b): (char, char)| (a == b).then_some(a.len_utf8());
         let start: usize = old.chars().zip(text.chars()).map_while(same).sum();
         let (was, now) = (old[start..].chars().rev(), text[start..].chars().rev());
