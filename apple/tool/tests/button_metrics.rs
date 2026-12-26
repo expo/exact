@@ -1,8 +1,9 @@
 #![cfg(target_os = "macos")]
 
-use exact_apple_tool::simulator::{simctl, Simulator};
+use exact_apple_tool::simulator::{simctl_output, Simulator};
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
 #[test]
 #[ignore = "requires an iOS 26 simulator and an Apple build slot"]
@@ -65,9 +66,16 @@ fn button_metrics_match_independent_controls_before_mount() {
             owned.id.clone()
         }
     };
-    let result = simctl(&["spawn", &id, binary.to_str().unwrap()]).unwrap();
-    println!("{result}");
-    assert!(result.contains("BUTTON_METRICS_PASSED 18432"), "{result}");
+    // The 18,432 comparisons need about 20 s of processor time in a simulator that has just started.
+    let command = ["spawn", &id, binary.to_str().unwrap()];
+    let result = simctl_output(&command, Duration::from_secs(180)).unwrap();
+    let text = String::from_utf8_lossy(&result.stdout);
+    println!("{text}");
+    assert!(
+        result.status.success() && text.contains("BUTTON_METRICS_PASSED 18432"),
+        "{text}\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
 }
 
 #[test]

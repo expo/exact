@@ -1,5 +1,6 @@
 //! App-owned, single-slice module interfaces (LLP 1172.008.003 D1–D3).
 use super::*;
+use exact_plan_analysis::device::ICLOUD_GRANTS;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,7 +26,7 @@ mod apple;
 pub use apple::{
     apple_access, apple_provider, check_ios_background, icloud_container, ios_background_audio,
     ios_calls_requested, ios_entitlements, requests_background_audio, signs_entitlements,
-    AppleAccess, AppleAccessError, AppleProvider, CLOUDKIT, LAUNCH,
+    AppleAccess, AppleAccessError, AppleProvider, LAUNCH,
 };
 mod info_keys;
 pub use info_keys::info_keys;
@@ -68,6 +69,8 @@ struct Interface {
     push_line: Option<u32>,
 }
 
+#[path = "../../packages/dictionary/src/schema.rs"]
+pub mod dictionary;
 #[path = "../../packages/maps/src/schema.rs"]
 pub mod maps;
 #[path = "../../packages/barcode-scanner/src/schema.rs"]
@@ -200,10 +203,11 @@ pub fn permits_temporary_files(manifest: &Value, name: &str) -> bool {
         .any(|line| !line.contains('\n') && GrantSet::parse(line).is_ok_and(|g| g.permits(&access)))
 }
 
-/// Whether the app grants this capability. The CloudKit line can name a container.
+/// Whether the app grants this capability. An iCloud line can name a container.
 pub fn approves(manifest: &Value, name: &str) -> bool {
     grant_lines(manifest).any(|line| {
-        line == name || (name == apple::CLOUDKIT && line.split_whitespace().next() == Some(name))
+        line == name
+            || (ICLOUD_GRANTS.contains(&name) && line.split_whitespace().next() == Some(name))
     })
 }
 
@@ -474,9 +478,16 @@ fn add_sources(
         let mut keyed = schema.streams.iter().filter(|st| !st.args.is_empty());
         let keyed = keyed.find(|_| matches!(target, Target::Linux | Target::Tvos));
         let files = if let Some(st) = keyed {
+            let remedy = match target {
+                Target::Linux => {
+                    "Linux has no streams, so declare a keyed `read` and refresh its resource"
+                }
+                _ => "Replace it with a parameterless revision stream and a keyed `read`",
+            };
             refusal = Some(format!(
-                "`{}` cannot take stream arguments on {}. Replace it with a parameterless revision stream and a keyed `read`.",
-                st.name, target.as_str()
+                "`{}` cannot take stream arguments on {}. {remedy}.",
+                st.name,
+                target.as_str()
             ));
             vec![]
         } else if targets.contains(&target) {
@@ -916,6 +927,7 @@ pub fn provider_interface(id: &str) -> &str {
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
             | location::PACKAGE_ID
+            | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
             | scanner::PACKAGE_ID
             | translation::PACKAGE_ID),
@@ -940,6 +952,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
             | location::PACKAGE_ID
+            | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
             | scanner::PACKAGE_ID
             | translation::PACKAGE_ID => Some((name, id)),
@@ -965,42 +978,72 @@ pub fn standalone_ios_refusals(
 }
 
 pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
-    let ios = target == "ios";
     for m in &mut file.modules {
-        let Some((slice, _)) = m
-            .request
-            .strip_prefix("schema:")
-            .and_then(|s| s.split_once(':'))
-        else {
-            continue;
-        };
-        let linked = match (m.package.as_str(), slice, m.declared.as_str()) {
-            (media::PACKAGE_ID, media::VIDEO, name) => ios && media::VIDEO_CALLS.contains(&name),
-            (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
-            | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
-            | (device::PACKAGE_ID, device::CORE, _)
-            | (local_auth::PACKAGE_ID, local_auth::CORE, _)
-            | (passkeys::PACKAGE_ID, _, _) => {
-                matches!(target, "ios" | "macos" | "android")
-            }
-            (contacts::PACKAGE_ID, contacts::CORE, contacts::SELECT)
-            | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
-                matches!(target, "ios" | "android")
-            }
-            (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
-            (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "web"),
-            (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
-            (NOTIFICATIONS, "local", SCHEDULE) => {
-                matches!(target, "ios" | "macos" | "android" | "linux")
-            }
-            (NOTIFICATIONS, "dismiss", CANCEL) => matches!(target, "android" | "linux"),
-            (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
-            _ => false,
-        };
-        if linked {
+        let slice = request_slice(&m.request);
+        if slice.is_some_and(|slice| links_call(&m.package, slice, &m.declared, target)) {
             m.package.insert_str(0, "local/");
         }
     }
+}
+
+/// The slice that a package call's `schema:<slice>:<digest>` request names.
+pub fn request_slice(request: &str) -> Option<&str> {
+    let (slice, _) = request.strip_prefix("schema:")?.split_once(':')?;
+    Some(slice)
+}
+
+/// Whether the target's host links a provider for this call of a standard package.
+pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> bool {
+    match (package, slice, declared) {
+        (media::PACKAGE_ID, media::VIDEO, name) => {
+            target == "ios" && media::VIDEO_CALLS.contains(&name)
+        }
+        (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
+        | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
+        | (device::PACKAGE_ID, device::CORE, _)
+        | (local_auth::PACKAGE_ID, local_auth::CORE, _)
+        | (passkeys::PACKAGE_ID, _, _) => {
+            matches!(target, "ios" | "macos" | "android")
+        }
+        (contacts::PACKAGE_ID, contacts::CORE, contacts::SELECT)
+        | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
+            matches!(target, "ios" | "android")
+        }
+        (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
+        (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "web"),
+        (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
+            matches!(target, "ios" | "macos")
+        }
+        (NOTIFICATIONS, "local", SCHEDULE) => {
+            matches!(target, "ios" | "macos" | "android" | "linux")
+        }
+        (NOTIFICATIONS, "dismiss", CANCEL) => matches!(target, "android" | "linux"),
+        (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
+        _ => false,
+    }
+}
+
+/// Completes the interface of a toolchain package that only the Apple hosts provide.
+fn apple_only(schema: &mut ModuleSchema, (binding, min_os): (&str, Option<&str>), elsewhere: &str) {
+    schema.kind = ModuleKind::FirstParty;
+    schema.version = env!("CARGO_PKG_VERSION").into();
+    let provider = &mut schema.providers[0];
+    provider.default_for_targets = vec![Target::Ios, Target::Macos];
+    provider.targets = Target::ALL
+        .into_iter()
+        .map(|target| {
+            let supported = provider.default_for_targets.contains(&target);
+            TargetSupport {
+                target,
+                supported,
+                min_os: min_os.filter(|_| supported).map(str::to_owned),
+                binding: supported.then(|| binding.into()),
+                refusal_reason: (!supported).then(|| elsewhere.into()),
+                predicates: vec![],
+                receipt_class: ReceiptClass::Unattended,
+            }
+        })
+        .collect();
 }
 
 pub fn browser_provider(
@@ -1042,6 +1085,16 @@ pub fn device_provider(
         schema,
         &[(device::CORE, device::CALLS)],
         include_bytes!("../../registry/declarations/device.json"),
+    )
+}
+
+pub fn dictionary_provider(plan: &exact_plan::Plan, id: &str) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        dictionary::schema(),
+        &[(dictionary::CORE, dictionary::CALLS)],
+        include_bytes!("../../registry/declarations/dictionary.json"),
     )
 }
 

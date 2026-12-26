@@ -403,6 +403,8 @@ pub struct Site {
     #[cfg(exact_native)]
     pub selection_change: bool,
     #[cfg(exact_native)]
+    pub composition_start: bool,
+    #[cfg(exact_native)]
     pub composition_end: bool,
     #[cfg(exact_native)]
     pub paste: bool,
@@ -474,6 +476,10 @@ impl Site {
             #[cfg(exact_native)]
             selection_change: node.node_type == NodeType::TextInput as u8
                 && handles(p, &node, EventKind::Selectionchange),
+            #[cfg(exact_native)]
+            composition_start: cfg!(any(not(exact_core_product), exact_composition))
+                && node.node_type == NodeType::TextInput as u8
+                && handles(p, &node, EventKind::Compositionstart),
             #[cfg(exact_native)]
             composition_end: cfg!(any(not(exact_core_product), exact_composition))
                 && node.node_type == NodeType::TextInput as u8
@@ -866,6 +872,24 @@ pub fn keyboard_dismissal(p: &Plan) -> bool {
         && p.bindings
             .iter()
             .any(|b| b.is_prop(PropId::KeyboardDismissMode))
+}
+
+/// The canvases and boxes that take keys: each has `tabindex` and `keydown`.
+pub fn key_surfaces(p: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
+    crate::native_tables::listeners(p, EventKind::Key)
+        .map(|(_, node)| node)
+        .filter(|node| {
+            [NodeType::View as u8, NodeType::Canvas as u8].contains(&node.node_type)
+                && node_bindings(p, node).any(|b| b.is_prop(PropId::TabIndex))
+        })
+}
+
+/// Whether a canvas that takes keys can open the software keyboard.
+pub fn canvas_keyboard(p: &Plan) -> bool {
+    key_surfaces(p).any(|node| {
+        node.node_type == NodeType::Canvas as u8
+            && node_bindings(p, &node).any(|b| b.is_prop(PropId::InputMode))
+    })
 }
 
 pub fn range_input(p: &Plan, node: &NodesRow) -> bool {

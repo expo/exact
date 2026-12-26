@@ -1265,8 +1265,32 @@ mod cursor_tests;
 #[cfg(all(test, exact_native))]
 mod material_tests;
 
-#[cfg(exact_advisory)]
-pub(super) fn control_hint(
+/// The title of an element. AppKit also takes the description, which follows it after a NUL.
+#[cfg(any(
+    all(exact_native, not(exact_advisory)),
+    all(exact_advisory, exact_host_appkit)
+))]
+pub(super) fn advisory(
+    _: exact_scene::Kind,
+    _: u32,
+    set: Option<&dyn Set>,
+) -> Result<Option<String>, exact_core::CoreFault> {
+    let text = |id| -> Result<_, exact_core::CoreFault> {
+        let text = set.and_then(|s| column_text(s, id));
+        let text = text.map(|t| t.try_string()).transpose()?;
+        Ok(text.filter(|t| !t.is_empty()))
+    };
+    let title = text(PropId::Title)?;
+    #[cfg(exact_advisory)]
+    if let Some(hint) = text(PropId::AccessibilityHint)? {
+        return Ok(Some(title.unwrap_or_default() + "\0" + &hint));
+    }
+    Ok(title)
+}
+
+/// The description of an element. UIKit shows no title.
+#[cfg(all(exact_advisory, not(exact_host_appkit)))]
+pub(super) fn advisory(
     kind: exact_scene::Kind,
     role: u32,
     set: Option<&dyn Set>,

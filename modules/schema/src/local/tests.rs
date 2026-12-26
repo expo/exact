@@ -509,7 +509,8 @@ fn seeded_streams_take_arguments_except_on_linux_and_tvos() {
     let api = crate::codegen::generate_windows(&board).unwrap();
     let opens = "fn presses(&mut self, context: &Context, args: PressesArgs, sender: Sender<f64>) -> Result<(), String>;";
     assert!(api.contains(opens), "{api}");
-    assert!(crate::codegen::generate_linux(&board).is_err());
+    let error = crate::codegen::generate_linux(&board).unwrap_err();
+    assert!(error.contains("refuses `stream presses` of local/board"));
     let error = crate::codegen::generate_windows(&declare("  value ready: bool\n").unwrap());
     assert!(error.unwrap_err().contains("`latest-value` stream"));
     let error =

@@ -215,6 +215,35 @@ component App:
     ] {
         assert_eq!(signed[format!("com.apple.developer.icloud-{key}")], value);
     }
+    // A second grant adds to the lists that both sign.
+    manifest["grants"] = serde_json::json!([
+        "device.cloudkit iCloud.org.example.shared",
+        "device.icloud-documents iCloud.org.example.books"
+    ]);
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  requires device.cloudkit\n  requires device.icloud-documents\n  async read() -> string\n",
+    )
+    .unwrap();
+    let product: serde_json::Value =
+        serde_json::from_slice(&fs::read(run().unwrap().product_path).unwrap()).unwrap();
+    let signed = &product["signing_inputs"]["entitlements"];
+    let (books, shared) = ("iCloud.org.example.books", "iCloud.org.example.shared");
+    for (key, value) in [
+        (
+            "icloud-services",
+            serde_json::json!(["CloudDocuments", "CloudKit"]),
+        ),
+        (
+            "icloud-container-identifiers",
+            serde_json::json!([books, shared]),
+        ),
+        ("icloud-container-environment", "Development".into()),
+        ("ubiquity-container-identifiers", serde_json::json!([books])),
+    ] {
+        assert_eq!(signed[format!("com.apple.developer.{key}")], value);
+    }
     fs::create_dir(app.path().join("worlds")).unwrap();
     let ipa = fs::read(&path).unwrap();
     assert!(run().is_err());

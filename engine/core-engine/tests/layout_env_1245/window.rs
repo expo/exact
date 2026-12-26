@@ -4,6 +4,8 @@ use exact_engine_api::{InsetViewport, WindowInsets};
 #[path = "chain.rs"]
 mod chain;
 pub(super) use chain::CHAIN;
+#[path = "languages.rs"]
+mod languages;
 
 fn insets(top: f32) -> SafeAreaInsets {
     SafeAreaInsets {

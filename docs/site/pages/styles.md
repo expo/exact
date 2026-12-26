@@ -697,6 +697,21 @@ A flex item with `width="max-content"` can shrink. Set `min-width="max-content"`
 
 For `height`, `min-height` and `max-height`, all three keywords use the content height after wrapping at the chosen width. A scroller sized by one of them, in `height` or `max-height`, can still grow as tall as its contents. Give it a limit such as `max-height=400` to make longer content scroll.
 
+### Center a box in a wide window
+
+Give the box a `max-width` and two automatic margins. This works in a `scroll`, a `view`, a `row` and a `column`:
+
+```contract
+component App:
+  view:
+    scroll height="100%":
+      column max-width=860 margin-left="auto" margin-right="auto" padding=16 gap=8:
+        text "Overview" role="heading"
+        text "Recent activity"
+```
+
+`align-self="center"` centers a child of a `column` or a grid. A `scroll` and a `view` are `display: block`, where [CSS gives `align-self` no effect](https://www.w3.org/TR/css-align-3/#align-self-property), so the box stays at the start. `exact check` warns about that with `lower-align-self-on-block`.
+
 ## Calculated sizes, padding and offsets
 
 On iOS, macOS and Android, use one changing number followed by `px` in a `calc()`, `min()` or `max()` template. This works for width, height, their minimum and maximum values, padding and the four offsets. You can pass the result through a component prop or return it from a helper.

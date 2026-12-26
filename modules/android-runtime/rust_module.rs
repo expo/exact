@@ -1,6 +1,7 @@
 //! The calls from `RustModule.kt` to an app's Rust provider (LLP 1172.008.003 D3). The build
 //! compiles this file into the provider's own crate, whose lock belongs to the app, so it uses
 //! only `std`.
+#![allow(unexpected_cfgs)] // `exact_streams`, as in `module.rs`.
 use super::module::{Context, Fields, Json, Module, Service};
 use std::{
     any::Any,
@@ -26,6 +27,8 @@ const GET_DIRECT_BUFFER_ADDRESS: usize = 230;
 struct Provider<P> {
     module: Module<P>,
     data_dir: PathBuf,
+    #[cfg(exact_streams)]
+    lines: super::native_stream::Lines,
 }
 
 pub unsafe fn open<P: Service + Default>(env: Env, folder: Object) -> i64 {
@@ -33,6 +36,8 @@ pub unsafe fn open<P: Service + Default>(env: Env, folder: Object) -> i64 {
     let provider = Provider {
         module: Module::<P>::default(),
         data_dir: folder.into(),
+        #[cfg(exact_streams)]
+        lines: Default::default(),
     };
     Box::into_raw(Box::new(provider)) as i64
 }
@@ -52,6 +57,8 @@ pub unsafe fn invoke<P: Service + Default>(
     let operation = String::from_utf8_lossy(&operation);
     let arguments = unsafe { bytes(env, arguments) };
     let context = Context::new(&provider.data_dir, unsafe { flag(env, cancelled) });
+    #[cfg(exact_streams)]
+    let (context, arguments) = unsafe { provider.lines.start(context, &arguments) };
     let fields = Reader(&arguments).fields(names(&operation));
     let result = provider.module.call(&context, &operation, fields);
     if let Some(panic) = provider.module.panic.take() {
@@ -72,6 +79,8 @@ pub unsafe fn cancel(env: Env, cancelled: Object) {
 
 pub unsafe fn free<P>(provider: i64) {
     let provider = unsafe { Box::from_raw(provider as *mut Provider<P>) };
+    #[cfg(exact_streams)]
+    provider.lines.close();
     if let Err(panic) = catch_unwind(AssertUnwindSafe(|| drop(provider))) {
         log("drop", &*panic);
     }
@@ -120,7 +129,7 @@ unsafe fn bytes(env: Env, array: Object) -> Vec<u8> {
 }
 
 /// Null, with a Java exception, if there is no room for the array.
-unsafe fn array(env: Env, bytes: &[u8]) -> Object {
+pub(super) unsafe fn array(env: Env, bytes: &[u8]) -> Object {
     unsafe {
         let new = *(*env).add(NEW_BYTE_ARRAY);
         let new: extern "system" fn(Env, i32) -> Object = transmute(new);
@@ -182,7 +191,7 @@ impl Reader<'_> {
 }
 
 /// Writes the plan's encoding of a value. An infinite number and NaN have none.
-fn write(value: &Json, out: &mut Vec<u8>) -> Option<()> {
+pub(super) fn write(value: &Json, out: &mut Vec<u8>) -> Option<()> {
     let count = |out: &mut Vec<u8>, tag: u8, count: usize| {
         out.push(tag);
         out.extend((count as u32).to_le_bytes());

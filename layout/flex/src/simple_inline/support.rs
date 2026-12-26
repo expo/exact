@@ -2,6 +2,7 @@
 //! CSS §9.7 distribution, read-only intrinsic probing, and simple `position: absolute`
 //! child placement.
 use super::abs::abs_child_is_simple;
+use super::images::{image_child_is_simple, measure_item_image};
 use crate::alignment::cross_offset;
 use crate::distribution::{factor, PhaseShares};
 use crate::geometry::*;
@@ -285,10 +286,13 @@ pub(super) struct SimpleLine {
     pub(super) extras: i64,
     pub(super) hyp_sum: i64,
     pub(super) grow_total: f64,
-    pub(super) grow_clamped: bool,
+    /// How many growing items a limit can hold, an item that its content widened counted again.
+    pub(super) grow_clamped: u32,
     pub(super) any_shrink: bool,
     /// Whether an item has `tried`.
     pub(super) unmeasured: bool,
+    /// Whether a height that the line gets later can give an image another width.
+    pub(super) reads_height: bool,
     pub(super) auto_main_margins: usize,
     pub(super) cross: U,
     /// Where the items that share a baseline have it.
@@ -318,7 +322,21 @@ pub(super) fn leaf_widths(
             return Some((min_w.unwrap_or(ZERO), max_w, h, b));
         }
     }
-    measure_leaf_cached(tree, it.node, src, env, [None, known_b], memos)
+    measure_item_leaf(tree, it.node, src, env, [None, known_b], memos)
+}
+
+/// [`measure_leaf_cached`] for an item, which can be an image with an automatic size.
+#[inline(always)]
+pub(super) fn measure_item_leaf(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    src: &dyn MeasureLeaf,
+    env: EnvRevision,
+    known: [Option<U>; 2],
+    memos: &mut Pages<LeafMemo>,
+) -> Option<(U, U, U, Option<U>)> {
+    measure_leaf_cached(tree, node, src, env, known, memos)
+        .or_else(|| measure_item_image(tree.style(node), src, known))
 }
 
 /// The content-based minimum of an item whose min-content border box is `border`, without
@@ -337,7 +355,7 @@ pub(super) fn fill_minimum(
     memos: &mut Pages<LeafMemo>,
 ) -> Option<U> {
     let src = tree.leaf_source(it.node).flatten()?;
-    let (min_w, _, _, _) = measure_leaf_cached(tree, it.node, src.as_ref(), env, [None; 2], memos)?;
+    let (min_w, _, _, _) = measure_item_leaf(tree, it.node, src.as_ref(), env, [None; 2], memos)?;
     it.set_min_deferred(false);
     it.nat_min_w = min_w;
     Some(min_w)
@@ -672,6 +690,7 @@ pub(super) struct ContainerMetrics {
     pub(super) abs_count: usize,
     /// Whether the width of a box in it can depend on a height.
     pub(super) reads_height: bool,
+    pub(super) has_image: bool,
 }
 
 impl ContainerMetrics {
@@ -802,8 +821,8 @@ fn read_stands(
     let s = ctx.tree.style(node);
     if axis == 0 {
         // An edit takes answers from earlier runs, which need no proof without a column that
-        // its given width can break or fit.
-        !cold.answers_generally() && !holds_wrapping_column(ctx.tree, ctx.arena, node)
+        // its given width can break or fit, or an image or a ratio that can follow it.
+        !cold.answers_generally() && ctx.tree.hints(node).intrinsic_depends_on_block == 0
             || crate::item::natural_width_item(ctx.tree, ctx.arena, node, s)
     } else {
         (m.a == 1 && !m.c_definite[1] && wraps_as_column(s))
@@ -880,7 +899,7 @@ pub(super) fn block_has_only_abs_children(tree: &dyn LayoutTree, kids: &[NodeKey
         })
 }
 
-#[inline]
+#[inline(always)]
 fn nested_child_unsolvable(
     tree: &dyn LayoutTree,
     a: usize,
@@ -897,7 +916,24 @@ fn nested_child_unsolvable(
         && !(cs.display == Display::Block && block_has_only_abs_children(tree, kids))
 }
 
-#[inline]
+/// Whether the fast path can lay out a child, which can be out of flow.
+#[inline(always)]
+fn item_is_simple(
+    tree: &dyn LayoutTree,
+    parent: &BoxStyle,
+    a: usize,
+    ch: NodeKey,
+    info: &NodeInfo<'_>,
+    allowed: u8,
+) -> bool {
+    if info.style.position == Position::Absolute {
+        parent.position != Position::Static && abs_child_is_simple(tree, ch, info, allowed)
+    } else {
+        !parent.uses_ratio() && child_is_simple(tree, parent, a, ch, info, allowed)
+    }
+}
+
+#[inline(always)]
 fn child_is_simple(
     tree: &dyn LayoutTree,
     parent: &BoxStyle,
@@ -1141,7 +1177,7 @@ pub(super) fn validate_flex_children(
     kids: &[NodeKey],
     allowed: u8,
     again: bool,
-) -> Option<(Option<NodeKey>, usize, usize, bool, bool)> {
+) -> Option<(Option<NodeKey>, usize, usize, bool, bool, bool)> {
     let gen = tree.natural_gen().filter(|_| again);
     let known = gen.and_then(|gen| arena.natural_flag(node, gen, SIMPLE_CHILDREN_SLOT));
     let keep = |simple| {
@@ -1157,6 +1193,7 @@ pub(super) fn validate_flex_children(
     let mut visible_kids = 0usize;
     let mut abs_count = 0usize;
     let mut has_container = false;
+    let mut has_image = false;
     let mut any_explicit_flex_basis = false;
     for &ch in kids {
         let cinfo = tree.node_info(ch);
@@ -1165,17 +1202,16 @@ pub(super) fn validate_flex_children(
             continue;
         }
         let absolute = cs.position == Position::Absolute;
-        let simple = || {
-            if absolute {
-                s.position != Position::Static && abs_child_is_simple(tree, ch, &cinfo, allowed)
-            } else {
-                !s.uses_ratio() && child_is_simple(tree, s, a, ch, &cinfo, allowed)
+        debug_assert!(
+            known.is_none() || item_is_simple(tree, s, a, ch, &cinfo, allowed),
+            "a wrong mark"
+        );
+        if known.is_none() && !item_is_simple(tree, s, a, ch, &cinfo, allowed) {
+            if absolute || !image_child_is_simple(tree, s, a, ch, &cinfo, allowed) {
+                keep(false);
+                return None;
             }
-        };
-        debug_assert!(known.is_none() || simple(), "a wrong mark");
-        if known.is_none() && !simple() {
-            keep(false);
-            return None;
+            has_image = true;
         }
         if absolute {
             abs_count += 1;
@@ -1189,12 +1225,16 @@ pub(super) fn validate_flex_children(
             sole_flex = (flex_count == 1).then_some(ch);
         }
     }
-    keep(true);
+    // Without a mark, each check finds the image again.
+    if !has_image {
+        keep(true);
+    }
     Some((
         sole_flex,
         visible_kids,
         abs_count,
         has_container,
+        has_image,
         any_explicit_flex_basis,
     ))
 }

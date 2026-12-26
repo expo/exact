@@ -48,11 +48,9 @@ fn sent_state(n: &Node) -> (u32, bool) {
 
 impl Session {
     fn scroll_feedback(&self, id: u32) -> (f32, f32, bool) {
-        if let Some((lo, hi)) = self.quiet_interval(id) {
-            return (lo, hi, false);
-        }
         let across = self.engine().reports_scroll_x(id);
-        (f32::INFINITY, f32::NEG_INFINITY, across)
+        let (lo, hi) = (self.quiet_interval(id)).unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
+        (lo, hi, across)
     }
 
     pub(crate) fn encode_delta_with_ids(

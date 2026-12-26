@@ -204,8 +204,9 @@ test('wheel actions preserve units and only a mounted, zoomed editor asks before
 const picture = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 /** Publishes the app for release and for development, and checks the page of each.
- * In Chromium the check must refuse the release page with each seeded fault. */
-async function published(contract, check, implementation, seeds = [], {module = 'modules/web/index.mjs', init, grants = []} = {}) {
+ * In Chromium the check must refuse the release page with each seeded fault.
+ * `host` is a page that embeds the release build. */
+async function published(contract, check, implementation, seeds = [], {module = 'modules/web/index.mjs', init, grants = [], host} = {}) {
   const app = mkdtempSync(join(tmpdir(), 'exact-field-events-'));
   let owned;
   try {
@@ -220,7 +221,7 @@ async function published(contract, check, implementation, seeds = [], {module = 
     writeFileSync(join(app, 'app.contract'), contract);
     writeFileSync(join(app, 'a.pdf'), 'x');
     owned = await suiteBrowser(engine);
-    const sites = await Promise.all([[], ['--dev']].map(async flags => {
+    const sites = await Promise.all((host ? [['--embed']] : [[], ['--dev']]).map(async flags => {
       const site = join(app, `site${flags}`);
       const build = Bun.spawn([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, ...flags],
         {stdout: 'pipe', stderr: 'pipe'});
@@ -229,6 +230,7 @@ async function published(contract, check, implementation, seeds = [], {module = 
       return site;
     }));
     // The pages share one clipboard, so they take turns.
+    const entry = host ? '/index.js' : '/index.html';
     const visit = async (site, seed) => {
       const context = await owned.newContext(
         engine === 'chromium' ? {permissions: ['clipboard-read', 'clipboard-write']} : {});
@@ -238,9 +240,11 @@ async function published(contract, check, implementation, seeds = [], {module = 
       if (init) await page.addInitScript(init);
       await page.route('https://app.test/**', route => {
         const {pathname} = new URL(route.request().url());
-        const path = join(site, pathname === '/' ? 'index.html' : pathname);
-        if (!seed || pathname !== '/') return route.fulfill({path});
-        return route.fulfill({contentType: 'text/html', body: replaceOnce(readFileSync(path, 'utf8'), ...seed)});
+        if (host && pathname === '/') return route.fulfill({contentType: 'text/html', body: host});
+        const name = pathname === '/' ? '/index.html' : pathname, path = join(site, name);
+        if (!seed || name !== entry) return route.fulfill({path});
+        const contentType = host ? 'text/javascript' : 'text/html';
+        return route.fulfill({contentType, body: replaceOnce(readFileSync(path, 'utf8'), ...seed)});
       });
       try {
         await page.goto('https://app.test/');
@@ -250,7 +254,7 @@ async function published(contract, check, implementation, seeds = [], {module = 
     };
     for (const site of sites) await visit(site);
     for (const seed of engine === 'chromium' ? seeds : []) {
-      expect(readFileSync(join(sites[0], 'index.html'), 'utf8').split(seed[0]), seed[0]).toHaveLength(2);
+      expect(readFileSync(join(sites[0], entry), 'utf8').split(seed[0]), seed[0]).toHaveLength(2);
       expect(await visit(sites[0], seed).then(() => 'accepted', () => 'refused'), seed[0]).toBe('refused');
     }
   } finally {
@@ -363,7 +367,7 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     log = log + "-" + zone
     over = false
   action receive(zone: string, e: DragEvent):
-    log = log + "!" + zone + e.files.join(",")
+    log = log + "!" + zone + e.files.map(f => f.path + " " + f.type + " " + f.size.toString()).join(",")
   action clear:
     log = ""
   view:
@@ -419,7 +423,7 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     await drag('dragOver', 'edge', 5, 5);
     await drag('dragOver', 'child', 5, 5);
     await drag('drop', 'child', 5, 5);
-    await logged(String.raw`\+outer\+inner@\S+F0-outer!innerpicked:a\.pdf`);
+    await logged(String.raw`\+outer\+inner@\S+F0-outer!innerpicked:a\.pdf application/pdf \d+`);
     const text = {items: [{mimeType: 'text/plain', data: 'words'}], files: []};
     await drag('dragEnter', 'child', 5, 5, text);
     await drag('dragOver', 'inner', 12, 150, text);
@@ -433,6 +437,165 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     ['drops ? path : []', 'path'],
     ["if (!e.dataTransfer?.types.includes('Files')) return;", ''],
   ]);
+}, 60000);
+
+const named = `export const implementation = () => ({
+  pickFiles: files => Array.from(files, f => ({path: 'picked:' + f.name, name: f.name, type: f.type, size: f.size, width: 7})),
+});`;
+
+test('a drop target takes what its list names, and the page keeps the other files', async () => {
+  await published(`fn told(files: Picked[]) -> string = files.map(f => f.path + "|" + f.name + "|" + f.type + "|" + f.size.toString() + "|" + (f.width ?? 0).toString() + "|" + (f.height ?? 0).toString()).join(",")
+
+component App:
+  state log = ""
+  action note(what: string):
+    log = log + what + ";"
+  action picked(files: Picked[]):
+    log = log + told(files)
+  action got(zone: string, e: DragEvent):
+    log = log + "!" + zone + " " + told(e.files) + e.items.map(i => i.index.toString() + i.type + "=" + i.data).join(",")
+  action clear:
+    log = ""
+  view:
+    column gap=8:
+      column testId="outer" padding=12 dropAccept=" Image/*, .CSV" dragenter=note("+outer") dragleave=note("-outer") drop=got("outer"):
+        text "Pictures and tables" testId="edge"
+        column testId="inner" dropAccept="application/pdf" dragenter=note("+inner") dragleave=note("-inner") drop=got("inner"):
+          text "Documents"
+      column testId="words" dropAccept="text/plain, text/uri-list" dragenter=note("+words") dragleave=note("-words") drop=got("words"):
+        text "Words"
+        input aria-label="Name"
+        column testId="any" drop=got("any"):
+          text "Any file"
+      column testId="both" dropAccept="text/plain,.txt" drop=got("both"):
+        text "Words and files"
+      text "Beside" testId="beside"
+      input type="file" aria-label="Upload" change=picked
+      text log testId="log"
+      button "Clear" press=clear
+`, async page => {
+    const png = ['a.PNG', 'image/png'], csv = ['a.CSV', ''], pdf = ['a.pdf', 'application/pdf'], txt = ['a.txt', 'text/plain'];
+    // Whether the page takes the drag, and what the cursor says.
+    const drag = (type, target, files, texts = {}) => page.locator(target).evaluate((node, [type, files, texts]) => {
+      const dataTransfer = new DataTransfer();
+      for (const [name, type] of files) dataTransfer.items.add(new File(['abc'], name, {type}));
+      for (const [type, text] of Object.entries(texts)) dataTransfer.setData(type, text);
+      // A made transfer keeps no effect that a page sets.
+      Object.defineProperty(dataTransfer, 'dropEffect', {value: 'copy', writable: true});
+      const event = new DragEvent(type, {bubbles: true, cancelable: true, composed: true, dataTransfer});
+      node.dispatchEvent(event);
+      return [event.defaultPrevented, dataTransfer.dropEffect];
+    }, [type, files, texts]);
+    const id = name => `[data-testid=${name}]`;
+    const heard = async (target, ...offer) => {
+      const [, over] = [await drag('dragenter', target, ...offer), await drag('dragover', target, ...offer)];
+      const drop = await drag('drop', target, ...offer);
+      await page.waitForTimeout(30);
+      const log = await page.getByTestId('log').textContent();
+      await page.getByRole('button', {name: 'Clear'}).click();
+      return [over.join(), drop.join(), log];
+    };
+    const taken = 'true,copy', refused = 'true,none', left = 'false,copy';
+    const record = (name, type) => `picked:${name}|${name}|${type}|3|7|0`;
+    expect(await heard(id('edge'), [png])).toEqual([taken, taken, `+outer;!outer ${record(...png)}`]);
+    expect(await heard(id('edge'), [png, csv])).toEqual(
+      [taken, taken, `+outer;!outer ${record(...png)},${record(...csv)}`]);
+    // The browser tells no name during a drag, so an ending can only be checked at the drop.
+    expect(await heard(id('edge'), [png, pdf])).toEqual([taken, refused, '+outer;-outer;']);
+    // Nor does it know the type of every file.
+    expect(await heard(id('inner'), [['notes', '']])).toEqual([taken, refused, '+outer;+inner;-inner;-outer;']);
+    expect(await heard(id('inner'), [pdf, png])).toEqual([refused, refused, '']);
+    // The nearest target decides, and its refusal does not reach the one around it.
+    expect(await heard(id('inner'), [png])).toEqual([refused, refused, '']);
+    expect(await heard(id('inner'), [pdf])).toEqual([taken, taken, `+outer;+inner;-outer;!inner ${record(...pdf)}`]);
+    // A target around it hears nothing of a drag that it does not take itself.
+    expect(await heard(id('any'), [pdf])).toEqual([taken, taken, `!any ${record(...pdf)}`]);
+    const link = {'text/plain': 'Exact', 'text/uri-list': 'https://exact.example/'};
+    expect(await heard(id('words'), [], link)).toEqual(
+      [taken, taken, '+words;!words 0text/plain=Exact,1text/uri-list=https://exact.example/']);
+    expect(await heard(id('words'), [txt])).toEqual([refused, refused, '']);
+    expect(await heard(id('both'), [txt])).toEqual([taken, taken, `!both ${record(...txt)}`]);
+    expect(await heard(id('both'), [], {'text/plain': 'Exact'})).toEqual([taken, taken, '!both 0text/plain=Exact']);
+    expect(await heard(id('edge'), [], {'text/plain': 'Exact'})).toEqual([left, left, '']);
+    // A field keeps text, and the browser puts the file into the file input.
+    expect(await heard('[aria-label=Name]', [], {'text/plain': 'Exact'})).toEqual([left, left, '']);
+    expect(await heard('[aria-label=Name]', [txt])).toEqual([refused, refused, '']);
+    expect(await heard('[aria-label=Upload]', [png])).toEqual([left, left, '']);
+    expect(await heard(id('beside'), [png])).toEqual([refused, refused, '']);
+    expect(await heard('html', [png])).toEqual([refused, refused, '']);
+    expect(await heard('html', [], {'text/plain': 'Exact'})).toEqual([left, left, '']);
+    await page.getByLabel('Upload').setInputFiles({name: png[0], mimeType: png[1], buffer: Buffer.from('abc')});
+    await page.getByTestId('log').filter({hasText: 'picked:'}).waitFor();
+    expect(await page.getByTestId('log').textContent()).toBe(record(...png));
+  }, named, [
+    ['drops ??= fits;', 'drops ||= fits;'],
+    ['if (fits) path.push(n);', 'path.push(n);'],
+    ['if (taker && !dropFits(e, taker)) taker = null;', ''],
+    ['(e._drop??=n)===n&&', ''],
+    [' || !drop && !type', ''],
+    ["(e.target.closest ? e.target : e.target.parentElement).closest('input,textarea,[contenteditable]') ? [] :", ''],
+    ['.filter(token => !dropTexts.includes(token))', ''],
+    ["e.composedPath()[0].closest?.('input[type=file]')", 'false'],
+    ["e.dataTransfer.dropEffect = 'none';", ''],
+  ]);
+}, 60000);
+
+test('an embedded app leaves the files that are dropped outside it to its page', async () => {
+  await published(`component App:
+  state got = false
+  action take:
+    got = true
+  view:
+    column:
+      column testId="zone" drop=take:
+        text "Zone"
+      text (got ? "Taken" : "Empty") testId="beside"
+`, async page => {
+    const cancelled = selector => page.locator(selector).evaluate(node => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(['abc'], 'a.png', {type: 'image/png'}));
+      const event = new DragEvent('drop', {bubbles: true, cancelable: true, composed: true, dataTransfer});
+      node.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    await page.getByText('Empty').waitFor();
+    expect(await cancelled('[data-testid=beside]')).toBe(true);
+    expect(await cancelled('#page')).toBe(false);
+    expect(await cancelled('[data-testid=zone]')).toBe(true);
+    await page.getByText('Taken').waitFor();
+  }, null, [['(r === document.body ? window : r)', 'window']], {host: `<p id=page>Page</p><div id=app></div>
+    <script type=module>import {mount} from "/index.js"; mount(document.getElementById("app"), {});</script>`});
+}, 60000);
+
+test('a file dropped where no target takes it leaves the page open', async () => {
+  await published(`component App:
+  state log = "none"
+  action got(e: DragEvent):
+    log = e.files.map(f => f.name).join(",")
+  view:
+    column gap=8:
+      column testId="tables" height=60 dropAccept=".csv" drop=got:
+        text "Tables"
+      text "Beside" testId="beside"
+      text log testId="log"
+`, async (page, app) => {
+    const client = await page.context().newCDPSession(page);
+    const drop = async (id, name) => {
+      const {x, y} = await page.getByTestId(id).boundingBox();
+      writeFileSync(join(app, name), 'x');
+      const data = {items: [], files: [join(app, name)], dragOperationsMask: 1};
+      for (const type of ['dragEnter', 'dragOver', 'drop'])
+        await client.send('Input.dispatchDragEvent', {type, x: x + 5, y: y + 5, data});
+      await page.waitForTimeout(100);
+    };
+    for (const [id, name] of [['beside', 'a.png'], ['tables', 'a.png'], ['beside', 'a.csv']]) {
+      await drop(id, name);
+      expect([page.context().pages().length, page.url(), await page.getByTestId('log').textContent()])
+        .toEqual([1, 'https://app.test/', 'none']);
+    }
+    await drop('tables', 'a.csv');
+    await page.getByText('a.csv').waitFor();
+  }, named, [["for (const type of ['dragover', 'drop']) ", 'for (const type of []) ']]);
 }, 60000);
 
 test('a drop that the app cannot take leaves its target', async () => {

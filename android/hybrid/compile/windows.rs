@@ -21,6 +21,7 @@ pub(crate) struct Features {
     disclosures: bool,
     keyboard: bool,
     keyboard_dismissal: bool,
+    key_routes: bool,
     tap_positions: bool,
     images: bool,
     image_sizes: bool,
@@ -92,6 +93,8 @@ impl Features {
             plan.reads_mouse_record()
                 .then_some("--cfg=exact_press_detail"),
         );
+        let swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
+        flags.extend(swipe_toggles.then_some("--cfg=exact_swipe_toggles"));
         let localized = plan.locale.is_some();
         if localized {
             flags.extend(["--cfg=exact_localized", "--cfg=exact_wall_clock"]);
@@ -112,12 +115,15 @@ impl Features {
         flags.extend(sizing_titles.then_some("--cfg=exact_sizing_titles"));
         let keyboard_dismissal = exact_core_plan::keyboard_dismissal(plan);
         flags.extend(keyboard_dismissal.then_some("--cfg=exact_keyboard_dismissal"));
+        let key_routes = exact_core_plan::routes_keys(plan);
+        flags.extend(key_routes.then_some("--cfg=exact_key_routes"));
         Self {
             localized,
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
             keyboard,
             keyboard_dismissal,
+            key_routes,
             field_scheme: scheme && keyboard,
             caret,
             disclosures: exact_core_plan::disclosures(plan),
@@ -171,6 +177,9 @@ impl Features {
         if self.set_scheme {
             map.push_str(" Java_exact_android_SchemeNative_take;");
         }
+        if self.key_routes {
+            map.push_str(" Java_exact_android_KeyNative_send;");
+        }
         if self.colours {
             map.push_str(" Java_exact_android_DynamicPaletteNative_*;");
         }
@@ -210,6 +219,7 @@ impl Features {
             (self.scroll_snap, "scroll", "ScrollSnap"),
             (self.rounded_clips, "scroll", "RoundedClips"),
             (self.child_order, "order", "ChildOrder"),
+            (self.keyboard, "order", "NodeViews"),
             (self.select, "pickers", "SelectMenu"),
             (self.border_patterns, "paint", "BorderPattern"),
             (self.box_shadows, "paint", "BoxShadow"),
@@ -244,6 +254,7 @@ impl Features {
             (self.text_selection, "text", "TextSelection"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),
+            (self.key_routes, "keyboard", "KeySurface"),
             (self.tap_positions, "gestures", "TapPositions"),
             (self.field_length, "fields", "FieldLength"),
             (self.field_scheme, "fields", "FieldScheme"),

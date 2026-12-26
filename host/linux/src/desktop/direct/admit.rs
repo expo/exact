@@ -64,6 +64,9 @@ pub(super) fn supports(p: &Plan) -> bool {
         && !p.has_timeouts()
         && p.keyframes.is_empty()
         && !entry::may_show_dialog(p)
+        && !exact_core_plan::any_command(p, |name, _| {
+            matches!(name, "requestFullscreen" | "exitFullscreen")
+        })
         && p.nodes.iter().all(|n| node(p, n))
 }
 

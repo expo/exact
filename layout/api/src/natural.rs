@@ -626,10 +626,10 @@ pub fn breaks_at_content_height(
     tree.hints(node).intrinsic_depends_on_block != 0 && arena.known(tree, node, 7, find)
 }
 
-/// Whether the height of `node`, once definite, can widen a box with a ratio in it. Rows, grids
-/// and columns pass their height on, a column only to its rows and grids. A block passes on none.
-/// With `laid_out`, in the layout of `node`, where a grid's width can be given. `arena` keeps the
-/// answers.
+/// Whether the height of `node`, once definite, can widen a box with a ratio in it, or give a grid
+/// more rows and so fewer columns. Rows, grids and columns pass their height on, a column only to
+/// its rows and grids. A block passes on none. With `laid_out`, in the layout of `node`, where a
+/// grid's width can be given. `arena` keeps the answers.
 pub fn stretches_a_ratio(
     tree: &dyn LayoutTree,
     arena: &FragmentArena,
@@ -655,6 +655,10 @@ pub fn stretches_a_ratio(
         if parent.is_some_and(|p| p.display == Display::Flex && p.flex_direction.is_column()) {
             return false;
         }
+    }
+    // As many rows as fill a height stand above each other in fewer columns.
+    if !flex && s.grid_container.auto_repeat[1].is_some() {
+        return true;
     }
     let column = flex && s.flex_direction.is_column();
     // An item keeps a width of its own, unless its flex basis or a minimum that follows its ratio
@@ -698,20 +702,34 @@ pub fn stands_at_content_height(
 
 /// Whether an item can be shorter in its layout than while its content width is found, which
 /// counts percentages as nothing. A minimum of its own can widen it. As in Chromium, an item
-/// whose own width is a percentage also counts where a box inside that gets less than its
-/// content width, by a percentage or a flex basis, can make another taller. A margin of a negative
-/// percentage takes from the height too.
+/// whose own width or maximum width is a percentage also counts where a box inside that gets less
+/// than its content width, by a percentage or a flex basis, can make another taller, or itself by
+/// a percentage padding. So does every item that is lower by a ratio where it gets less than its
+/// content width. A margin of a negative percentage takes from the height too.
 pub fn percentages_shorten_items(tree: &dyn LayoutTree, items: &[NodeKey]) -> bool {
     /// `found`: a box that can get less than its content width, and one whose height follows.
     fn squeezes(tree: &dyn LayoutTree, kids: &[NodeKey], found: &mut [bool; 2]) -> bool {
+        let calc = tree.calc_table();
         kids.iter().any(|&ch| {
             let info = tree.node_info(ch);
             let s = info.style;
             let plain = matches!(s.display, Display::Block | Display::Flex | Display::None);
             found[0] |= s.flex_basis != LengthValue::Auto || info_may_read_basis(&info, 0);
             found[1] |= info.has_leaf || info.has_text || !plain || s.flex_wrap != FlexWrap::Nowrap;
+            let edges = [s.padding[0], s.padding[2], s.margin[0], s.margin[2]];
+            found[1] |= edges.iter().any(|edge| edge.reads_basis(calc));
             *found == [true; 2] || squeezes(tree, info.children, found)
         })
+    }
+    /// Whether `node` is or holds an image or a box with a ratio.
+    fn holds_a_ratio(tree: &dyn LayoutTree, node: NodeKey) -> bool {
+        let info = tree.node_info(node);
+        let s = info.style;
+        let mut kids = info.children.iter();
+        s.display != Display::None
+            && (s.aspect_ratio.is_some()
+                || s.leaf_sizing.is_replaced()
+                || kids.any(|&ch| holds_a_ratio(tree, ch)))
     }
     let calc = tree.calc_table();
     items.len() > 1
@@ -724,9 +742,11 @@ pub fn percentages_shorten_items(tree: &dyn LayoutTree, items: &[NodeKey]) -> bo
             };
             s.margin.iter().any(shortens)
                 || s.min_size[0].reads_basis(calc)
-                // A text that shrinks to its box is lower in a narrower one.
-                || info.has_leaf && s.max_size[0].reads_basis(calc)
-                || s.size[0].reads_basis(calc)
+                // The hint includes every ratio, and every image but one with a width in pixels.
+                || (info.hints.intrinsic_depends_on_block != 0 || info_may_read_basis(&info, 0))
+                    && holds_a_ratio(tree, item)
+                // A text that shrinks to its box is lower at a smaller width.
+                || (s.size[0].reads_basis(calc) || s.max_size[0].reads_basis(calc))
                     && (info.has_leaf || squeezes(tree, info.children, &mut [false; 2]))
         })
 }

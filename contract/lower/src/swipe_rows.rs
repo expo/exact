@@ -60,6 +60,11 @@ pub(super) fn closes_on_press(attrs: &[Attr]) -> bool {
         .any(|a| edge(a) && !a.written && !matches!(&a.value, Expr::Str(id, _) if id == ACTION))
 }
 
+/// Whether the build made this scroll the swipe of a row, whose actions open and close.
+pub(super) fn opens(attrs: &[Attr]) -> bool {
+    attrs.iter().any(|a| edge(a) && !a.written)
+}
+
 /// Put the first action at the outside of each group. Both hosts can then
 /// use the same child indices even when the layout direction changes.
 pub(super) fn actions(
@@ -206,11 +211,13 @@ fn suffixed(id: &Expr) -> Expr {
 }
 
 /// A row that says `delete=`, read: the row without it, the name the
-/// scroll's `swipeContent` gives it, and its Delete button.
+/// scroll's `swipeContent` gives it, its Delete button, and the `toggle` that
+/// hears the button shown and hidden.
 struct Parts {
     content: Node,
     name: Expr,
     action: Node,
+    toggle: Option<Attr>,
 }
 
 /// `node`'s parts when it says `delete=`. `sheet` makes a structural row
@@ -231,11 +238,13 @@ fn parts(node: &Node, sheet: &dyn Fn(Attr) -> Attr) -> Option<Parts> {
     let delete = last(attrs, "delete")?;
     let at = delete.span;
     let disabled = last(attrs, "disabled");
-    let mut own: Vec<Attr> = attrs
-        .iter()
-        .filter(|a| a.name != "delete" && a.name != "disabled")
-        .cloned()
-        .collect();
+    // A `details` and a popover keep the `toggle` of their own.
+    let toggle =
+        last(attrs, "toggle").filter(|_| tag != "details" && last(attrs, "popover").is_none());
+    let taken = |a: &Attr| {
+        matches!(a.name.as_str(), "delete" | "disabled") || a.name == "toggle" && toggle.is_some()
+    };
+    let mut own: Vec<Attr> = attrs.iter().filter(|a| !taken(a)).cloned().collect();
     let name = match last(attrs, "id") {
         Some(id) => id.value,
         None => {
@@ -298,6 +307,7 @@ fn parts(node: &Node, sheet: &dyn Fn(Attr) -> Attr) -> Option<Parts> {
         content,
         name,
         action,
+        toggle,
     })
 }
 
@@ -313,6 +323,7 @@ fn scroll(parts: Parts, rows: Vec<Attr>, trailing: &str, span: Span, instance: u
         s("swipeTrailing", trailing, span),
         s("scrollbar-width", "none", span),
     ]);
+    attrs.extend(parts.toggle);
     Node::Element {
         tag: "scroll".into(),
         positional: Vec::new(),

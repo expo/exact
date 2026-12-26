@@ -8,9 +8,6 @@ internal const val SPINBUTTONS = true
 
 private const val FLAG_FIELD_KEY = 1 shl 14
 
-/** `NativeEvent::Key` */
-private const val KEY = 6
-
 /** Where AndroidX reads the state description before API 30. */
 private const val STATE_DESCRIPTION =
     "androidx.view.accessibility.AccessibilityNodeInfoCompat.STATE_DESCRIPTION_KEY"

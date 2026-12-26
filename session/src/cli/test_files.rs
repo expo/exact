@@ -155,8 +155,8 @@ impl Builds {
             }
         } else {
             if let Some(platform) = self.platform {
-                let root = test_driver::entry(&file.app);
-                let left_out = contract::undeclared_host(root.parent().unwrap_or(&root), platform);
+                let entry = test_driver::entry(&file.app);
+                let left_out = contract::undeclared_host(&entry, platform);
                 findings.extend(left_out.map(|why| Diagnostic {
                     severity: exact_diag::Severity::Warning,
                     lost: None,
@@ -301,6 +301,7 @@ pub(super) fn run_tests(
         return outcome(rows, text, findings);
     }
     let (mut rows, mut lines, mut findings) = (Vec::new(), Vec::new(), Vec::new());
+    let several = platforms.len() > 1;
     for platform in platforms {
         let (mut ran, text, found) = run_on(request, build, web, Some(platform));
         for row in &mut ran {
@@ -312,6 +313,9 @@ pub(super) fn run_tests(
             finding.message = format!("{platform}: {}", finding.message);
             finding
         }));
+    }
+    if several {
+        lose_only_its_tests(&rows, &mut findings);
     }
     outcome(rows, lines.join("\n"), findings)
 }
@@ -370,25 +374,35 @@ fn run_on(
         count.iter().for_each(|count| all.add(count));
         lines.push((name, count));
     }
-    if lines.len() > 1 && !rows.is_empty() {
-        let nothing = |finding: &&mut Diagnostic| finding.lost.as_deref() == Some("Nothing ran.");
-        for finding in findings.iter_mut().filter(nothing) {
-            finding.lost = Some("Its tests did not run.".into());
-        }
+    if lines.len() > 1 {
+        lose_only_its_tests(&rows, &mut findings);
     }
     (rows, summary(&lines, &all), findings)
 }
 
+/// A refusal says that nothing ran, but another file or platform did.
+fn lose_only_its_tests(rows: &[Value], findings: &mut [Diagnostic]) {
+    if rows.iter().all(|row| row.get("unknown").is_some()) {
+        return;
+    }
+    let nothing = |finding: &&mut Diagnostic| finding.lost.as_deref() == Some("Nothing ran.");
+    for finding in findings.iter_mut().filter(nothing) {
+        finding.lost = Some("Its tests did not run.".into());
+    }
+}
+
 /// The sum, after one line for each file when there are several.
 fn summary(lines: &[(PathBuf, Option<Count>)], all: &Count) -> String {
-    if lines.len() == 1 {
-        return all.summary();
+    let said = |count: &Option<Count>| {
+        let count = count.as_ref().map(Count::summary);
+        count.unwrap_or_else(|| "did not run".into())
+    };
+    if let [(_, count)] = lines {
+        return said(count);
     }
     let mut text = String::new();
     for (name, count) in lines {
-        let count = count.as_ref().map(Count::summary);
-        let count = count.as_deref().unwrap_or("did not run");
-        text.push_str(&format!("{}: {count}\n", name.display()));
+        text.push_str(&format!("{}: {}\n", name.display(), said(count)));
     }
     text.push_str(&all.summary());
     match lines.iter().filter(|(_, count)| count.is_none()).count() {
