@@ -29,7 +29,8 @@ import UIKit
     }
   }
 
-  /// A finger on a word and on an element reaches the reader, which reads the words alone.
+  /// A finger on a word and on an element reaches the reader, which reads the words alone. A word
+  /// joiner stands for each sign of the padding, so that offsets into the text stay equal.
   private func select(_ words: String) {
     let text = label("selected")
     for x in [CGFloat(4), 42] {
@@ -44,7 +45,7 @@ import UIKit
     _ = (reader as? UITextInteractionDelegate)?.interactionShouldBegin?(
       UITextInteraction(for: .nonEditable), at: CGPoint(x: 4, y: 8))
     let read = reader.textRange(from: reader.beginningOfDocument, to: reader.endOfDocument)
-      .flatMap(reader.text)
+      .flatMap(reader.text)?.replacingOccurrences(of: "\u{2060}", with: "")
     if read != words { failures.append("\(words): the system reads \(read ?? "nothing")") }
   }
 
