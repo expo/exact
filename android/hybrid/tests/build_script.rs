@@ -875,7 +875,7 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data rou
 
 #[cfg(unix)]
 #[test]
-fn gesture_keyboard_and_tap_position_sources_follow_their_own_flags() {
+fn gesture_keyboard_disclosure_and_tap_position_sources_follow_their_own_flags() {
     let script = include_str!("../build.sh");
     let (_, choices) = script.split_once("case \"$base\" in").unwrap();
     let choices = choices.split_once("esac").unwrap().0;
@@ -907,6 +907,11 @@ echo "$f"
             "KeyboardDismissalStub.kt",
             "has_keyboard_dismissal",
             "keyboard/KeyboardDismissal.kt",
+        ),
+        (
+            "DisclosureStub.kt",
+            "has_disclosures",
+            "fields/Disclosure.kt",
         ),
         (
             "RouteSheetsStub.kt",
