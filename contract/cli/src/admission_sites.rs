@@ -360,6 +360,15 @@ pub(crate) fn check_saved_host_support(
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
+    // `readable` leaves nothing in a plan that draws ordinary margins for it.
+    for (word, metric) in [
+        ("compact", "-exact-grouped-compact-"),
+        ("strong", "-exact-grouped-heading-"),
+    ] {
+        if plan.strings.iter().any(|s| s.starts_with(metric)) {
+            errors.extend(list_look_error(target, word, Span::default()));
+        }
+    }
     if target != "web" && crate::has_mounted_reorder(plan) {
         errors.push(crate::collection::grid_refusal(target, Span::default()).into());
     }
@@ -398,6 +407,22 @@ fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
         message: format!("`-exact-system` is the distance that SwiftUI puts between views, and `{target}` has none. Write a number or a token of the app's design: `gap=\"space.sm\" padding=\"space.md\"`."),
         span,
     }.into())
+}
+
+/// A look of a grouped list that the platform has and Exact does not draw there.
+fn list_look_error(target: &str, word: &str, span: Span) -> Option<CompileError> {
+    let (look, remedy) = match (word, target) {
+        ("compact", "ios") => ("the `compact` spacing of a `listStyle`", "Remove `compact`. For less space now, set `margin-top` and `margin-bottom` on the sections."),
+        ("readable", "ios") => ("the `readable` margins of a `listStyle`", "Remove `readable`. For those margins now, pad each row and header by the `readableContentGuide` of `exactGeometry`."),
+        ("strong", "ios" | "macos") => ("the prominent heading of a section, a `strong` in its `header`,", "Write a `text` there. For a larger one now, set `font-size=\"-exact-title3\"` on the `header`."),
+        _ => return None,
+    };
+    let error = contract_lower::LowerError {
+        id: "lower-grouped-list",
+        message: format!("`{target}` does not draw {look} yet. {remedy}"),
+        span,
+    };
+    Some(error.into())
 }
 
 fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
@@ -491,6 +516,9 @@ impl SourceMap {
             .filter(|_| !crate::module_targets::can_select_rows(target))
         {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
+        }
+        for (word, &span) in &sites.list_looks {
+            errors.extend(list_look_error(target, word, span));
         }
         for only in &crate::module_targets::APPLE_ONLY {
             errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));

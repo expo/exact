@@ -1,6 +1,62 @@
 //! The list chooses its sheet once, after class expansion (LLP 1245.000 S3).
 
-use super::{err, m, mv, n, s, style, Attr, Expr, LowerError, Span, StyleId};
+use super::{err, is, looks, m, metric, mv, n, s, Attr, Expr, LowerError, Node, Span, StyleId};
+
+/// `listStyle`'s styles (LLP 1084 D2), UIKit's three list appearances.
+const STYLES: [&str; 3] = ["inset-grouped", "grouped", "plain"];
+
+/// What `listStyle` asks for: a style and the words after it.
+#[derive(Clone, Copy)]
+pub(crate) struct Look {
+    pub style: &'static str,
+    /// Less space between the sections, with the space beside a label as it is.
+    pub compact: bool,
+    /// Rows that keep to the readable width of their pane, where the platform has one.
+    pub readable: bool,
+}
+
+pub(super) fn look(written: &str, span: Span) -> Result<Look, LowerError> {
+    let refuse = |message: String| err("lower-grouped-list", message, span);
+    let mut words = written.split_ascii_whitespace();
+    let first = words.next().unwrap_or_default();
+    let Some(style) = STYLES.into_iter().find(|style| *style == first) else {
+        return refuse(format!(
+            "`listStyle=\"{written}\"` is not a list style; styles: {}, or `none` for rows of your own drawing",
+            STYLES.join(", ")
+        ));
+    };
+    let mut look = Look {
+        style,
+        compact: false,
+        readable: false,
+    };
+    for word in words {
+        let (asked, fits, remedy) = match word {
+            "compact" => (
+                &mut look.compact,
+                style != "plain",
+                "`compact` brings the sections of an `inset-grouped` or `grouped` list closer together, and a `plain` list has no space between them",
+            ),
+            "readable" => (
+                &mut look.readable,
+                style == "plain",
+                "`readable` keeps the rows of a `plain` list to the readable width, and a card has margins of its own",
+            ),
+            _ => {
+                return refuse(format!(
+                    "`{word}` in `listStyle=\"{written}\"` is not a list style's word: write `compact` after `inset-grouped` or `grouped`, or `readable` after `plain`"
+                ))
+            }
+        };
+        if !fits {
+            return refuse(format!("{remedy}: write `listStyle=\"{style}\"`"));
+        }
+        if std::mem::replace(asked, true) {
+            return refuse(format!("write `{word}` once in `listStyle=\"{written}\"`"));
+        }
+    }
+    Ok(look)
+}
 
 // UIKit leaves space after the final footer, outside the section margins.
 // An omitted class value takes the same metric as a list without a class.
@@ -13,14 +69,15 @@ pub(crate) const CARD_INSET: &str = "cardInset";
 
 #[derive(Clone, Copy)]
 pub(crate) struct Sheet {
-    pub style: &'static str,
+    pub look: Look,
     inset: Option<(f64, Span)>,
     /// Its host gives every section the same margins, and none collapses.
     pub(super) windowed: bool,
 }
 
 pub(crate) fn sheet(tag: &str, attrs: &[Attr]) -> Result<Option<Sheet>, LowerError> {
-    let style = style(tag, attrs)?;
+    let look = looks(tag, attrs)?;
+    let style = look.map(|look| look.style);
     let windowed = crate::collection::is_virtual_list(tag, attrs);
     let mut inset = None;
     if let Some(a) = attrs.iter().rev().find(|a| a.name == CARD_INSET) {
@@ -32,8 +89,8 @@ pub(crate) fn sheet(tag: &str, attrs: &[Attr]) -> Result<Option<Sheet>, LowerErr
             );
         }
         if matches!(&a.value, Expr::Str(value, _) if value == "automatic") {
-            return Ok(style.map(|style| Sheet {
-                style,
+            return Ok(look.map(|look| Sheet {
+                look,
                 inset: None,
                 windowed,
             }));
@@ -49,14 +106,66 @@ pub(crate) fn sheet(tag: &str, attrs: &[Attr]) -> Result<Option<Sheet>, LowerErr
         };
         inset = Some((value, a.span));
     }
-    Ok(style.map(|style| Sheet {
-        style,
-        inset: inset.filter(|_| style == "inset-grouped"),
+    Ok(look.map(|look| Sheet {
+        look,
+        inset: inset.filter(|_| look.style == "inset-grouped"),
         windowed,
     }))
 }
 
+impl Look {
+    /// The style and its words, for `exact inspect`. `None` for a style alone.
+    pub(crate) fn variant(self) -> Option<&'static str> {
+        match self.style {
+            "inset-grouped" if self.compact => Some("inset-grouped compact"),
+            "grouped" if self.compact => Some("grouped compact"),
+            _ => self.readable.then_some("plain readable"),
+        }
+    }
+
+    /// Where the list first uses what a host can lack: a word of its `listStyle`, or the `strong`
+    /// of a prominent heading.
+    pub(crate) fn uses(
+        self,
+        attrs: &[Attr],
+        sections: &[Node],
+    ) -> [(&'static str, Option<Span>); 3] {
+        let written = attrs.iter().rev().find(|a| a.name == "listStyle");
+        let written = written.map(|a| a.span);
+        let font = metric("heading-font");
+        let strong = Node::walk(sections).find_map(|node| match node {
+            Node::Element {
+                attrs, children, ..
+            } if is(node, "header")
+                && (attrs.iter()).any(|a| matches!(&a.value, Expr::Str(v, _) if *v == font)) =>
+            {
+                children.first().map(Node::span)
+            }
+            _ => None,
+        });
+        [
+            ("compact", written.filter(|_| self.compact)),
+            ("readable", written.filter(|_| self.readable)),
+            ("strong", strong),
+        ]
+    }
+}
+
 impl Sheet {
+    /// The metric for a section's margin on a side without a label.
+    pub(super) fn gap(self, side: &'static str) -> &'static str {
+        match side {
+            "section-top" if self.look.compact => "compact-section-top",
+            "section-bottom" if self.look.compact => "compact-section-bottom",
+            _ => side,
+        }
+    }
+
+    /// Whether a label is a prominent heading. A plain list has none.
+    pub(super) fn heads(self, label: &[Node]) -> bool {
+        self.look.style != "plain" && matches!(label, [only] if is(only, "strong"))
+    }
+
     pub(super) fn margin(self, side: &str, edge: &str, span: Span) -> Attr {
         match self.inset {
             Some((amount, source)) => n(side, amount, source),
@@ -69,7 +178,7 @@ impl Sheet {
             let value = exact_kernel_style::style::metrics::grouped_label(amount);
             return s(side, &value, source);
         }
-        let edge = match self.style {
+        let edge = match self.look.style {
             "inset-grouped" => "label-inset",
             "grouped" => "label-inset-edge",
             _ => "label-inset-plain",

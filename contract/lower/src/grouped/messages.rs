@@ -87,7 +87,7 @@ pub(super) fn label(tag: &str, children: &[Node], span: Span) -> (String, Span) 
 
 fn shape(tag: &str, children: &[Node]) -> String {
     if tag == "header" && !matches!(children, [Node::When { .. }]) {
-        return "Put one `text` or a `column` of text labels in the section header. A label in the column can be a `row` of one `text` and its images.".into();
+        return "Put one `text`, one `strong` for a prominent heading, or a `column` of text labels in the section header. A label in the column can be a `row` of one `text` and its images.".into();
     }
     match children {
         [chain] => match texts_chosen(chain) {
@@ -132,7 +132,7 @@ pub(super) fn text_label(tag: &str, children: &[Node]) -> bool {
                     .all(|label| is(label, "text") || pictured(label));
         }
     }
-    matches!(children, [only] if is(only, "text") || !partial(children) && fold(only).is_ok())
+    matches!(children, [only] if is(only, "text") || tag == "header" && is(only, "strong") || !partial(children) && fold(only).is_ok())
 }
 
 /// The two arms of an `if` or a `match`.

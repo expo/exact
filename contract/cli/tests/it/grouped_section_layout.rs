@@ -345,3 +345,119 @@ fn a_component_can_require_the_title_and_value_layout() {
     let plain = contract::compile(&src("column\n      column", "text name")).unwrap_err();
     assert!(plain.message.contains("grouped `listStyle`"), "{plain}");
 }
+
+/// The three-day history of a dictionary, one row a day.
+fn history(style: &str, title: &str) -> String {
+    app(
+        "",
+        &format!(
+            "list listStyle=\"{style}\" flex=1\n  section\n    header\n      {title}\n    row\n      text \"Word\"\n  for day in [\"Yesterday\", \"Monday\"] key=day\n    section\n      header\n        text day\n      row\n        text \"Word\""
+        ),
+    )
+}
+
+#[test]
+fn a_list_style_takes_the_words_that_fit_it() {
+    let text = "text \"Today\"";
+    for style in [
+        "inset-grouped compact",
+        "grouped compact",
+        "plain readable",
+        " grouped  compact ",
+    ] {
+        contract::compile(&history(style, text)).unwrap_or_else(|e| panic!("{style}: {e}"));
+    }
+    for (style, remedy) in [
+        ("compact", "is not a list style; styles: inset-grouped"),
+        (
+            "compact grouped",
+            "is not a list style; styles: inset-grouped",
+        ),
+        ("none compact", "is not a list style; styles: inset-grouped"),
+        ("plain compact", "write `listStyle=\"plain\"`"),
+        (
+            "inset-grouped readable",
+            "write `listStyle=\"inset-grouped\"`",
+        ),
+        ("grouped compact compact", "write `compact` once"),
+        (
+            "grouped tight",
+            "write `compact` after `inset-grouped` or `grouped`",
+        ),
+    ] {
+        let error = contract::compile(&history(style, text)).unwrap_err();
+        assert_eq!(error.id, "lower-grouped-list", "{style}: {error}");
+        assert!(error.message.contains(remedy), "{style}: {error}");
+    }
+}
+
+/// The hosts read the style by itself, so a word changes no host's own list code.
+#[test]
+fn a_plan_names_the_style_without_its_words() {
+    let plan = contract::compile(&history("inset-grouped compact", "strong \"Today\"")).unwrap();
+    let strings: Vec<_> = plan.strings.iter().collect();
+    assert!(strings.contains(&"inset-grouped"), "{strings:?}");
+    assert!(!strings.contains(&"inset-grouped compact"), "{strings:?}");
+}
+
+#[test]
+fn a_host_that_lacks_a_list_look_refuses_it_by_name() {
+    let path = std::path::Path::new("app.contract");
+    let text = "text \"Today\"";
+    let strong = "strong \"Today\"";
+    for (style, title, word, line, refused) in [
+        ("inset-grouped", text, "", 0, &[][..]),
+        ("inset-grouped compact", text, "`compact`", 5, &["ios"]),
+        ("plain readable", text, "`readable`", 5, &["ios"]),
+        ("grouped", strong, "`strong`", 8, &["ios", "macos"]),
+        // The ordinary heading of a plain list needs nothing of its host.
+        ("plain", strong, "", 0, &[]),
+    ] {
+        let source = history(style, title);
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        let saved = exact_plan::Plan::decode(&plan.encode()).unwrap();
+        for target in ["ios", "macos", "android", "linux", "windows", "web"] {
+            for map in [Some(&map), None] {
+                let plan = if map.is_some() { &plan } else { &saved };
+                let checked = contract::check_plan_target(plan, target, map, path);
+                let case = format!("{style}, {title} on {target}, mapped {}", map.is_some());
+                // Ordinary margins leave no trace in a plan without its sources.
+                if !refused.contains(&target) || map.is_none() && word == "`readable`" {
+                    checked.unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                    continue;
+                }
+                let errors = checked
+                    .err()
+                    .unwrap_or_else(|| panic!("{case} is admitted"));
+                let [error] = errors.as_slice() else {
+                    panic!("{case}: {errors:?}")
+                };
+                assert!(error.message.contains(word), "{case}: {error}");
+                assert!(
+                    error.message.contains(&format!("`{target}`")),
+                    "{case}: {error}"
+                );
+                if map.is_some() {
+                    assert_eq!(error.span.line, line, "{case}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_prominent_heading_is_one_strong_in_a_header() {
+    contract::compile(&history("grouped", "strong (on ? \"Today\" : \"Now\")")).unwrap();
+    for (title, footer) in [
+        ("strong \"Today\"\n      strong \"Again\"", false),
+        ("strong \"Today\"", true),
+    ] {
+        let mut source = history("grouped", title);
+        if footer {
+            source = source.replacen("header\n", "footer\n", 1);
+        }
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "lower-grouped-list", "{title}: {error}");
+        assert!(footer || error.message.contains("one `strong`"), "{error}");
+    }
+}
