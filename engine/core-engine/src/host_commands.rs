@@ -93,6 +93,8 @@ pub enum HostCommand<Id = u32, Target = u32> {
     FloatVideo(Option<Id>),
     /// The authored URL. The host checks it, since only the host knows its schemes.
     OpenUrl(String),
+    /// The focus interval of the press, then the file's name, a NUL and the command's `id`, and
+    /// the text.
     #[cfg(exact_mac_text_export)]
     TextExport(u32, Box<(String, String)>),
 }
@@ -318,8 +320,7 @@ fn text_export(args: &[Value]) -> Option<Box<(String, String)>> {
     let [id, Value::Option(None), name, text] = args else {
         return None;
     };
-    id.as_str()?;
-    let (name, text) = (name.as_str()?, text.as_str()?);
+    let (id, name, text) = (id.as_str()?, name.as_str()?, text.as_str()?);
     let (stem, ext) = name.rsplit_once('.')?;
     if name.len() > 255
         || stem.trim().is_empty()
@@ -335,7 +336,7 @@ fn text_export(args: &[Value]) -> Option<Box<(String, String)>> {
     {
         return None;
     }
-    Some(Box::new((name.to_owned(), text.to_owned())))
+    Some(Box::new(([name, id].join("\0"), text.to_owned())))
 }
 
 fn share(args: &[Value], origin: Option<u32>) -> Option<Box<ShareRequest<String>>> {
