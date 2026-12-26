@@ -722,6 +722,25 @@ fn only_web_and_apple_hosts_stack_the_two_texts_of_a_native_button() {
     ] {
         assert_eq!(check(button), (false, [0; 6]), "{button}");
     }
+    // What the hosts would stack in another way is no native button's face.
+    for (direction, second, refused) in [
+        (
+            "(next == \"\" ? \"column\" : \"column-reverse\")",
+            "",
+            "`flex-direction` is `row` or `column`",
+        ),
+        (
+            "\"column\"",
+            " display=\"none\"",
+            "`text` takes no `display`",
+        ),
+    ] {
+        let source = format!(
+            "component App:\n  state next = \"10 minutes\"\n  action grade:\n    next = \"\"\n  view:\n    button press=grade buttonStyle=\"bordered\" flex-direction={direction}:\n      text \"Good\"\n      text next{second}\n"
+        );
+        let error = contract::compile(&source).unwrap_err().to_string();
+        assert!(error.contains(refused), "{error}");
+    }
     let menu = "    column:\n      button \"More\" popovertarget=\"more\"\n      column id=\"more\" popover=\"auto\" role=\"menu\":\n        button press=grade flex-direction=\"column\":\n          text \"Good\"\n          text next\n";
     assert_eq!(
         check(&menu.replace(" role=\"menu\"", "")),

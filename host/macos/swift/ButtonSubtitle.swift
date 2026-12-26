@@ -61,7 +61,7 @@ private final class MacStackCell: NSButtonCell {
     let size = title.size()
     if size.height > frame.height, title.string.contains(macLineBreak) {
       // Such a frame is also only as wide as the first line. Widen it from the edge it is at.
-      let wider = min(size.width.rounded(.up), view.bounds.width - 12) - frame.width
+      let wider = max(0, min(size.width.rounded(.up), view.bounds.width - 12) - frame.width)
       let part: CGFloat = alignment == .left ? 0 : alignment == .right ? 1 : 0.5
       frame.origin.x -= wider * part
       frame.size.width += wider

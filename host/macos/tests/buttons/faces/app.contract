@@ -61,6 +61,10 @@ component App:
           image "symbol:sf/star.fill"
           text "Good"
           text next
+        button testId="below" press=grade buttonStyle="bordered" flex-direction="column":
+          text "Good"
+          text next
+          image "symbol:sf/star.fill"
         button testId="short" press=grade buttonStyle="bordered" height=30 flex-direction="column":
           text "Good"
           text next

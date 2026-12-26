@@ -4,8 +4,8 @@ use super::*;
 pub(in super::super) fn seed(name: &str) -> Option<(&'static str, &'static str)> {
     match name {
         "FacesUntinted" => Some((
-            "if let (light, dark) = macButtonAccent(snapshot, id) {",
-            "if let (light, dark) = macButtonAccent(snapshot, id), light == dark {",
+            "let pair = macButtonAccent(snapshot, id).map { [$0.light, $0.dark] }",
+            "let pair: [UInt32]? = nil",
         )),
         "FacesOneFont" => Some(("if id == texts[1] {", "if id == 0 {")),
         _ => None,

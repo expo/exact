@@ -154,6 +154,20 @@ extension ExactMacAppDelegate {
         (0..<pixels.pixelsWide).contains { pixels.colorAt(x: $0, y: y)!.alphaComponent > 0.5 }
       }.count
     }
+    /// Where a face has its star, as a part of the height. It is wider than any part of a letter.
+    func symbolRow(_ name: String) -> Double {
+      let pixels = NSBitmapImageRep(cgImage: face(name).layer!.contents as! CGImage)
+      func run(_ y: Int) -> Int {
+        var (best, now) = (0, 0)
+        for x in 0..<pixels.pixelsWide {
+          now = pixels.colorAt(x: x, y: y)!.alphaComponent > 0.8 ? now + 1 : 0
+          best = max(best, now)
+        }
+        return best
+      }
+      let widest = (0..<pixels.pixelsHigh).max { run($0) < run($1) }!
+      return Double(widest) / Double(pixels.pixelsHigh)
+    }
     func checkStacks(_ next: String, dark: Bool) {
       let accent = colour(dark ? 0x7fe0a8 : 0x0b6b3a)
       check("plain", title: lines(next, regular, footnote))
@@ -177,22 +191,10 @@ extension ExactMacAppDelegate {
       // Both lines show where the author leaves less room than AppKit wants.
       expect(control("short").bounds.height == 30 && ink("short", 0.65, 1) > 6, "short")
       expect(control("narrow").bounds.width == 70 && ink("narrow", 0.55, 1) > 6, "narrow")
-      // The star is above the texts, and wider than any part of a letter.
-      let star = NSBitmapImageRep(cgImage: face("symbol").layer!.contents as! CGImage)
-      let widest = (0..<star.pixelsHigh).max { a, b in
-        func run(_ y: Int) -> Int {
-          var (best, now) = (0, 0)
-          for x in 0..<star.pixelsWide {
-            now = star.colorAt(x: x, y: y)!.alphaComponent > 0.8 ? now + 1 : 0
-            best = max(best, now)
-          }
-          return best
-        }
-        return run(a) < run(b)
-      }!
-      expect(widest < star.pixelsHigh / 2, "the symbol is at \(widest) of \(star.pixelsHigh)")
+      expect(symbolRow("symbol") < 0.5, "the symbol is at \(symbolRow("symbol"))")
+      expect(symbolRow("below") > 0.5, "the symbol below is at \(symbolRow("below"))")
       expect(control("row").bounds.height < control("plain").bounds.height)
-      for name in ["plain", "stacked", "symbol", "row"] {
+      for name in ["plain", "stacked", "symbol", "below", "row"] {
         let button = control(name)
         expect(button.accessibilityLabel() == "Good \(next)")
         expect(button.accessibilityRole() == .button && button.isAccessibilityElement())
