@@ -19,6 +19,7 @@ plan_answers \
     --has-composition-end \
     --has-date-picker \
     --has-dialogs \
+    --has-disclosures \
     --has-field-commands \
     --has-field-sizing \
     --has-font-typography \
@@ -98,6 +99,7 @@ read -r \
     has_composition \
     has_date_picker \
     has_dialogs \
+    has_disclosures \
     has_field_commands \
     has_field_sizing \
     has_font_typography \

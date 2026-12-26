@@ -108,6 +108,7 @@ internal class NativeButtons(private val canvas: ExactCanvasView, private val sc
                 // Under a sheet, which has a window of its own, the focus waits for the sheet to close.
                 face.isFocusable = !node.inert || !active
             } else {
+                if (DISCLOSURES && face.isFocused) faces[scene.openerOf(id)?.id]?.requestFocus()
                 faces.remove(id)
                 scene.markEnclosingRowDirty(id)
                 canvas.removeViewInLayout(face)
