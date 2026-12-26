@@ -4746,6 +4746,7 @@ grow = [
   [5, "An app that sets an Info.plist key without a native module gets a release record, so an update cannot change the key unnoticed"],
   [6, "A Mac app that writes reminders signs the calendars entitlement, which also covers reminders"],
   [1, "Protocol handlers and background audio of an app without a native module enter its release record"],
+  [218, "The installable desktop-window module adds its Swift provider, its declaration and the accessor that gives a provider the window of the calling page."],
 ]
 
 [[piece]]
