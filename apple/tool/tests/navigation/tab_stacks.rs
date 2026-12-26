@@ -165,6 +165,16 @@ struct TabTitleMain {
     snap.itemRows[4]?.flags = 0
     session.syncTabBarHost()
     verify("text added", "Account", title: "Account")
+    let kept = tbc.viewControllers
+    for name in ["Account of Sam", "Account of Kim"] {
+      snap.names[4] = name
+      session.syncTabBarHost()
+      verify("labelled", name, title: "Account")
+    }
+    check(tbc.viewControllers == kept, "a label replaced the pages")
+    snap.names[4] = nil
+    session.syncTabBarHost()
+    verify("label removed", "Account", title: "Account")
     snap.itemRows[4]?.flags = 1 << 3
     session.syncTabBarHost()
     verify("text removed", "Account")
@@ -240,6 +250,11 @@ struct TabTitleMain {
     loader.loads.last!.done(.success(photo))
     old.done(.failure(URLError(.cancelled)))
     verify("loaded", "Your profile", title: "Me")
+    (snap.names[4], snap.contents[4]) = (nil, "Me3")
+    session.syncTabBarHost()
+    verify("unlabelled", "Me", title: "Me")
+    snap.names[4] = "Your profile"
+    session.syncTabBarHost()
     check(cornerAlpha(1) == 0, "round avatar needs a clear corner")
     loader.cached = photo
     snap.sideTexts.texts[3] = "4:Home23:https://example.org/new0:"
@@ -398,9 +413,21 @@ fn an_untitled_tab_shows_its_icon_and_speaks_its_label() {
         ),
         (
             "keeps-spoken-label",
-            "if prev.title != spec.title {",
+            "if prev.label != spec.label {",
             "if false {",
             "updated: accessibility label was 'Profile'",
+        ),
+        (
+            "speaks-title",
+            "label: label.isEmpty ? title : label",
+            "label: title",
+            "labelled: accessibility label was 'Account'",
+        ),
+        (
+            "speaks-badge",
+            "authored == nil ? \"\" : snapshot.name(cid)",
+            "snapshot.name(cid)",
+            "unlabelled: accessibility label was 'Me3'",
         ),
     ];
     let seeded: Vec<_> = seeds

@@ -10,6 +10,8 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     let node: UInt32
     let generation: UInt32
     let title: String
+    /// The authored label where it is not the title.
+    let spoken: String?
     let symbol: String
     let badge: String
     let flags: UInt32
@@ -95,9 +97,12 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
 
   private func tab(_ row: ExactSceneTabBarItem, _ snapshot: Snapshot) -> Tab {
     let (title, symbol, badge) = decodeLenPrefixed3(snapshot.sideText(row.node, .tabbaritem))
+    let authored: ExactSceneLabel? = snapshot.row(row.node, .label)
+    let label = authored == nil ? "" : snapshot.name(row.node)
     return Tab(
       node: row.node, generation: snapshot.node(row.node)?.generation ?? 0, title: title,
-      symbol: symbol, badge: badge, flags: row.flags, identifier: host.testIds[row.node])
+      spoken: label.isEmpty || label == title ? nil : label, symbol: symbol, badge: badge,
+      flags: row.flags, identifier: host.testIds[row.node])
   }
 
   // A click on the shown tab proposes no row. It presses the tab here, which returns the tab to
@@ -174,9 +179,15 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     row.autoresizingMask = [.width, .height]
     cell.addSubview(row)
     (cell.textField, cell.imageView) = (title, image)
+    // The symbol stands beside its name.
+    image.cell?.setAccessibilityElement(false)
     if tab.disabled {
       title.textColor = .disabledControlTextColor
       image.contentTintColor = .disabledControlTextColor
+    }
+    if let spoken = tab.spoken {
+      cell.setAccessibilityLabel(spoken)
+      title.cell?.setAccessibilityElement(false)
     }
     cell.setAccessibilityIdentifier(tab.identifier)
     return cell
@@ -211,10 +222,16 @@ private final class MacTabList: NSOutlineView {
 }
 
 @MainActor func syncMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {
-  let bar = SceneTable.tabbar.rawValue
+  let (bar, label) = (SceneTable.tabbar.rawValue, SceneTable.label.rawValue)
+  let isTab = { (id: UInt32) in
+    (snapshot.row(id, .tabbaritem) as ExactSceneTabBarItem?) != nil
+  }
   guard
     revision.header.whole != 0 || !revision.tab_bars.isEmpty || !revision.tab_bar_items.isEmpty
-      || revision.removals.contains(where: { $0.table == bar })
+      || revision.labels.contains(where: { isTab($0.node) })
+      || revision.removals.contains(where: {
+        $0.table == bar || $0.table == label && isTab(UInt32(truncatingIfNeeded: $0.key))
+      })
   else { return }
   (host.window?.contentViewController as? MacTabSidebar)?.sync(snapshot)
 }

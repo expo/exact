@@ -154,9 +154,27 @@ extension ExactMacAppDelegate {
       }
       return labels(list.view(atColumn: 0, row: 1, makeIfNecessary: true)!)
     }
+    // Accessibility says the label of a tab in place of its title.
+    func spoken() -> [[String]] {
+      func words(_ element: Any) -> [String] {
+        guard let element = element as? NSObject else { return [] }
+        let own = [NSAccessibility.Attribute.description, .value].compactMap {
+          element.accessibilityAttributeValue($0) as? String
+        }
+        let inside = element.accessibilityAttributeValue(.children) as? [Any] ?? []
+        return own.filter { !$0.isEmpty } + inside.flatMap(words)
+      }
+      return (list.accessibilityAttributeValue(.rows) as? [Any] ?? []).map(words)
+    }
+    expect(spoken() == [["Library"], ["Cards to review", "3"], ["Archive"]], "\(spoken())")
     expect(badge() == ["Review", "3"], "\(badge())")
     test.press("clear")
     expect(badge() == ["Review"], "\(badge())")
+
+    expect(spoken() == [["Library"], ["Cards to review"], ["Archive"]], "\(spoken())")
+    test.press("rename")
+    expect(spoken() == [["Library"], ["Cards due today"], ["Archive"]], "\(spoken())")
+    expect(badge() == ["Review"] && list.selectedRow == 0, "a spoken name changed \(badge())")
 
     // The segments of the page stay there.
     func segments(_ view: NSView) -> [NSSegmentedControl] {
