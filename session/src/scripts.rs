@@ -115,11 +115,11 @@ impl Script {
             let answers = local.clone().map(|local| Box::new(move |r| local(r)) as _);
             let secrets = Some(Arc::new(secrets) as _);
             let carrier = HostlessCarrier::open(&plan, bytecode, http, answers, secrets);
-            let opening = carrier.and_then(|carrier| Ok((carrier, Actor::new()?)));
-            let (mut carrier, mut actor) = match opening {
-                Ok(opening) => opening,
+            let mut carrier = match carrier {
+                Ok(carrier) => carrier,
                 Err(why) => return drop(opened.send(Err(why))),
             };
+            let mut actor = None;
             let _ = opened.send(Ok(()));
             for command in received {
                 let _ = step.send(match command {
@@ -129,6 +129,7 @@ impl Script {
                         args,
                     } => Step::Replied(carrier.reply((&target, kind), &source, &args)),
                     Command::Actor(input) => {
+                        let actor = actor.get_or_insert_with(Actor::new);
                         Step::Turned(actor.run(carrier.app(), input, local.as_deref()))
                     }
                 });
@@ -396,10 +397,16 @@ impl Scripts {
 
     /// Reset the actor when navigation was reset.
     fn follow_navigation(&mut self, epoch: u64, faults: Option<&Faults>) {
-        if std::mem::replace(&mut self.actor.epoch, epoch) != epoch {
-            self.end_actor(faults);
-            self.queue.push_front(Job::Actor(None, Input::Reset));
+        let same = std::mem::replace(&mut self.actor.epoch, epoch) == epoch;
+        if !same && !self.actor.sources.is_empty() {
+            self.reset_actor(faults);
         }
+    }
+
+    /// The calls asked after this run on the new module.
+    fn reset_actor(&mut self, faults: Option<&Faults>) {
+        self.end_actor(faults);
+        self.queue.push_front(Job::Actor(None, Input::Reset));
     }
 
     /// Drop the requests of the actor, and fail the calls it has not started.
@@ -424,7 +431,10 @@ impl Scripts {
         door: &mut dyn Door,
         faults: Option<&Faults>,
     ) {
-        let fetched = matches!(input, Input::Fetched(_));
+        let (fetched, reset) = (
+            matches!(input, Input::Fetched(_)),
+            matches!(input, Input::Reset),
+        );
         let from = caller.as_ref().filter(|_| fetched).map(Call::ticket);
         let turn = self.script.turn(input);
         for (key, reply) in turn.replies {
@@ -441,13 +451,13 @@ impl Scripts {
                 faults.lock().called("dataActor".into(), &Err(failure));
             }
         }
-        if turn.ended {
+        if turn.ended && !reset {
             self.end_actor(faults);
         }
         if let (Some(fetch), Some(caller)) = (turn.fetch, caller) {
             match Exchange::start(fetch) {
                 Ok(exchange) => self.exchange(caller, exchange, door, faults),
-                Err(_) => self.queue.push_front(Job::Actor(None, Input::Reset)),
+                Err(_) => self.reset_actor(faults),
             }
         }
     }
@@ -473,10 +483,11 @@ impl Scripts {
                         }
                     }
                 }
-                Err(ended) => {
-                    let input = ended.map_or(Input::Reset, Input::Fetched);
-                    return self.queue.push_back(Job::Actor(Some(caller), input));
+                Err(Some(reply)) => {
+                    let job = Job::Actor(Some(caller), Input::Fetched(reply));
+                    return self.queue.push_back(job);
                 }
+                Err(None) => return self.reset_actor(faults),
             }
         }
     }

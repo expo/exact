@@ -17,6 +17,8 @@ component App:
   mutation guest as shape string then signOut
   action add:
     send saved = addNote("Milk")
+  action spill:
+    send saved = addNote("Salt")
   action login:
     send token = session("a")
   action join:
@@ -33,6 +35,7 @@ component App:
   view:
     column:
       button("Add", press=add, testId="add")
+      button("Spill", press=spill, testId="spill")
       button("Login", press=login, testId="login")
       button("Join", press=join, testId="join")
       button("Load", press=load, testId="load")
@@ -54,7 +57,10 @@ const SCRIPT: &str = r#"import { fetch } from "exact:http";
 const url = "https://api.example.test";
 const store = [];
 let refresh, count = 0;
-function addNote(text) { return store.push(text); }
+function addNote(text) {
+  if (text === "Salt") Promise.reject(new Error("nobody waits"));
+  return store.push(text);
+}
 function notes() { return store.join(", "); }
 async function rotate() {
   const reply = await fetch(url + "/session", { method: "POST" });
@@ -71,14 +77,18 @@ async function plainly() {
 export { addNote, notes, session, plainly };
 "#;
 
-fn passes(tests: &str, count: usize) {
-    let rows = reported_of(&[
+fn run(tests: &str) -> Vec<(String, usize, Vec<String>)> {
+    reported_of(&[
         ("app.json", MANIFEST),
         ("app.contract", APP),
         ("app.ts", SCRIPT),
         ("grants.txt", "net.fetch https://api.example.test"),
         ("app.test.contract", tests),
-    ]);
+    ])
+}
+
+fn passes(tests: &str, count: usize) {
+    let rows = run(tests);
     assert_eq!(rows.len(), count, "{rows:?}");
     for row in &rows {
         assert!(row.2.is_empty(), "{row:?}");
@@ -194,8 +204,18 @@ test "sent with the reset":
   expect state token == "a200/2"
   tap "change"
   expect state token == "c200/1"
+test "sent with the reset while another function waits":
+  answer fetch "https://api.example.test/" with 200 "ok"
+  defer fetch "https://api.example.test/plain"
+  tap "add"
+  tap "load"
+  tap "change"
+  release fetch "https://api.example.test/plain"
+  expect state token == "c200/1"
+  tap "add"
+  expect state list == "Milk"
 "#,
-        4,
+        5,
     );
 }
 
@@ -230,4 +250,17 @@ test "the other reply first":
 "#,
         2,
     );
+}
+
+#[test]
+fn a_missing_request_names_an_error_that_belongs_to_no_call() {
+    let rows = run(r#"test "a rejection":
+  tap "spill"
+  expect state list == "Salt"
+  expect fetch "https://api.example.test/" times == 1
+"#);
+    let [failure] = rows[0].2.as_slice() else {
+        panic!("{rows:?}");
+    };
+    assert!(failure.contains("nobody waits"), "{failure}");
 }

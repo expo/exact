@@ -39,15 +39,15 @@ pub(super) struct Actor {
 }
 
 impl Actor {
-    pub fn new() -> Result<Self, String> {
+    pub fn new() -> Self {
         let config = EngineConfig::default();
         let vm = IbexActorRuntime::new(config, 0, ExecutionMode::StatefulActor, []);
-        let mut vm = vm.map_err(|e| e.to_string())?;
+        let mut vm = vm.expect("the default configuration opens");
         vm.enable_http();
-        Ok(Self {
+        Self {
             vm,
             calls: BTreeMap::new(),
-        })
+        }
     }
 
     /// `local` answers a module operation at once.
