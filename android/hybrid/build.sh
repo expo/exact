@@ -345,6 +345,10 @@ has_local_calls=0
 if [ -f "$nv_stage/src/calls.kt" ]; then
     has_local_calls=1
 fi
+has_audio_level=0
+if [ -f "$nv_stage/src/PlaybackLevel.kt" ]; then
+    has_audio_level=1
+fi
 has_native_views=0
 if [ -f "$nv_stage/src/nv_entry.kt" ]; then
     has_native_views=1
@@ -444,6 +448,9 @@ if [ "$has_text_language" = 1 ]; then
     has_font_typography=1
     rustflags="--cfg exact_text_language $rustflags"
 fi
+if [ "$has_scroll_clip" = 1 ]; then
+    rustflags="--cfg exact_scroll_clip $rustflags"
+fi
 # A pill stands among styled runs, and its icon can be a picture that only the running app names.
 if [ "$has_atoms" = 1 ]; then
     has_images=1
@@ -492,6 +499,7 @@ for option in \
     "$has_audio:--cfg exact_audio" \
     "$has_player_events:--cfg exact_audio_reports" \
     "$has_media_seek:--cfg exact_media_seek" \
+    "$has_audio_level:--cfg exact_audio_level" \
     "$has_field_commands:--cfg exact_field_commands" \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_invokers:--cfg exact_invokers" \
@@ -721,7 +729,7 @@ fi
 if [ "$has_colour_roles" != "1" ]; then
     link_cfg="$link_cfg --cfg exact_no_scene_colours"
 fi
-selection="${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_scene_admission}-${has_colour_roles}-${has_text_language}-${has_placement}"
+selection="${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_scene_admission}-${has_colour_roles}-${has_text_language}-${has_scroll_clip}-${has_placement}"
 if [ "$has_open_url" = 1 ]; then
     link_cfg="$link_cfg --cfg exact_android_open_url"
     selection="$selection-url"
@@ -925,6 +933,7 @@ for f in "$host_dir"/*.kt; do
         PressFeedbackStub.kt) [ "$has_press" = 0 ] || f="$host_dir/press/PressFeedback.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
         TextDecorationStub.kt) [ "$has_text_decoration" = 0 ] || f="$host_dir/text/TextDecoration.kt" ;;
+        ScrollClipStub.kt) [ "$has_scroll_clip" = 0 ] || f="$host_dir/scroll/ScrollClip.kt" ;;
         TextLanguageStub.kt) [ "$has_text_language" = 0 ] || f="$host_dir/text/TextLanguage.kt" ;;
         TextSelectionStub.kt) [ "$has_text_selection" = 0 ] || f="$host_dir/text/TextSelection.kt" ;;
         WheelScrollStub.kt)
@@ -1052,6 +1061,7 @@ for f in "$host_dir"/*.kt; do
         "$has_audio:ExactAudioHostStub.kt" \
         "$has_player_events:media/PlayerReports.kt" \
         "$has_media_seek:media/MediaSeek.kt" \
+        "$has_audio_level:audio/PlaybackLevel.kt" \
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
         "$has_local_calls:ExactLocalCallsStub.kt" \
@@ -1212,7 +1222,7 @@ compile_host() {
         mkdir -p "$nv_stage/api/exact/android" "$nv_stage/api/META-INF"
         for cls in \
             ExactActivityResult ExactOperationEntry ExactPromptSlot ExactModule ExactModuleEntry ExactModuleContext ExactTicket ExactFrameTick \
-            ExactNativeEvents ExactNativeInstance ExactNativeFactory ExactNativeApiKt; do
+            ExactNativeEvents ExactNativeInstance ExactNativeFactory ExactNativeApiKt ExactPlaybackLevels; do
             for cf in "$stage/classes/exact/android/${cls}.class" "$stage/classes/exact/android/${cls}"'$'*.class; do
                 if [ -f "$cf" ]; then
                     cp "$cf" "$nv_stage/api/exact/android/"
@@ -1243,10 +1253,10 @@ compile_host() {
             PopoverAnchorStubKt.class PopoverStubKt.class RouteSheetsStubKt.class RouteZoomStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
             InlineControlsStubKt.class OpenUrlStubKt.class ExactGradientsStubKt.class AtomsStubKt.class \
             ExactBackdropBlurStubKt.class CanvasEffectsKt.class SceneOverflowStubKt.class \
-            TextBoxStubKt.class TextSelectionStubKt.class TextDecorationStubKt.class TextDecorationKt.class TextLanguageStubKt.class CaretStubKt.class \
+            TextBoxStubKt.class TextSelectionStubKt.class TextDecorationStubKt.class TextDecorationKt.class TextLanguageStubKt.class ScrollClipStubKt.class CaretStubKt.class \
             TapPositionsStubKt.class ExactPickerHostStubKt.class CompositionStubKt.class DisclosureStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
             SelectMenuStubKt.class TimePickerStubKt.class \
-            ExactLocalCallsStubKt.class ExactAudioHostStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class PreferredLanguagesStubKt.class \
+            ExactLocalCallsStubKt.class ExactAudioHostStubKt.class PlaybackLevelStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class PreferredLanguagesStubKt.class \
             RustSourcesStubKt.class AppHttpStubKt.class AppUploadStubKt.class AppDownloadStubKt.class \
             ExactPageStubKt.class PlayerReportsStubKt.class MediaSeekStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class KeyboardDismissalStubKt.class KeySurfaceStubKt.class ShortcutsStubKt.class \
             ProgressStubKt.class TogglesStubKt.class SliderStubKt.class SpinbuttonStubKt.class AppSchemeStubKt.class \
