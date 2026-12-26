@@ -18,6 +18,9 @@ extension ExactMacAppDelegate {
       class_getClassMethod(NSPasteboard.self, #selector(NSPasteboard.fixtureBoard))!)
     let board = NSPasteboard(name: .init(fixtureBoardName))
     defer { board.releaseGlobally() }
+    func require(_ held: Bool, _ why: String) {
+      if !held { fatalError(why) }
+    }
     func label(_ id: String) -> String? {
       guard let node = host.testIds.first(where: { $0.value == id })?.key else { return nil }
       return host.snapshot?.text(node)
@@ -25,7 +28,7 @@ extension ExactMacAppDelegate {
     func until(_ expected: String) {
       let deadline = Date().addingTimeInterval(15)
       while label("status") != expected {
-        precondition(Date() < deadline, "\(label("status") ?? "nil") is not \(expected)")
+        require(Date() < deadline, "\(label("status") ?? "nil") is not \(expected)")
         _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
     }
@@ -38,17 +41,20 @@ extension ExactMacAppDelegate {
           return item
         })
     }
+    // The host installs a window's menu commands when the window becomes key.
+    window.becomeKey()
     func openFromClipboard() {
-      let menus = NSApp.mainMenu!.items.compactMap(\.submenu)
-      let menu = menus.first { $0.indexOfItem(withTitle: "Paste") >= 0 && $0.title == "File" }!
-      menu.update()
-      menu.performActionForItem(at: menu.indexOfItem(withTitle: "Paste"))
+      let file = NSApp.mainMenu!.items.first { $0.submenu?.title == "File" }?.submenu
+      guard let file, let paste = file.items.firstIndex(where: { $0.title == "Paste" }) else {
+        fatalError("The File menu has no Paste command")
+      }
+      file.performActionForItem(at: paste)
     }
     until("Ready")
     func fields(_ view: NSView) -> Bool {
       view is NSTextField || view is NSTextView || view.subviews.contains(where: fields)
     }
-    precondition(!fields(window.contentView!), "the page has a text field")
+    require(!fields(window.contentView!), "the page has a text field")
 
     let copy = Process()
     copy.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
@@ -63,14 +69,15 @@ extension ExactMacAppDelegate {
     ]
     try! copy.run()
     copy.waitUntilExit()
-    precondition(copy.terminationStatus == 0)
+    require(copy.terminationStatus == 0, "the other process did not copy")
     openFromClipboard()
     until("https://example.org/film?t=9")
 
     let reads = NSPasteboard.reads
-    precondition(host.performAccessiblePress(host.testIds.first { $0.value == "later" }!.key))
+    require(
+      host.performAccessiblePress(host.testIds.first { $0.value == "later" }!.key), "no timer")
     until("Refused")
-    precondition(NSPasteboard.reads == reads, "a timer read the clipboard")
+    require(NSPasteboard.reads == reads, "a timer read the clipboard")
 
     let limit = 1 << 20
     let accepted = String(repeating: "é", count: limit / 2)

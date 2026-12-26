@@ -30,8 +30,8 @@ private func firstText() throws -> String? {
     var texts: [String] = []
     var denied = false
     for item in NSPasteboard.general.pasteboardItems ?? [] {
-      // Some apps offer a web address only as a URL. A file has a type of its own.
-      guard let type = item.availableType(from: [.string, .URL]) else { continue }
+      // Some apps offer a web address only as a URL. `availableType` would also take a file's URL.
+      guard let type = [.string, .URL].first(where: item.types.contains) else { continue }
       if let text = item.string(forType: type) { texts.append(text) } else { denied = true }
     }
   #else
