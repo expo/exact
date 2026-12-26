@@ -812,8 +812,13 @@ fn lint_components(
                                         errors.push(e);
                                         continue;
                                     }
+                                    // A named child takes it as a row of its own.
+                                    let child = contract_syntax::state::child_of(&a.name);
                                     row = contract_syntax::Attr {
-                                        name: crate::states::checked_as(state, name),
+                                        name: match child {
+                                            Some(_) => written.name,
+                                            None => crate::states::checked_as(state, name),
+                                        },
                                         ..written
                                     };
                                     &row

@@ -1265,7 +1265,8 @@ component App
   write it inside as `text "Your presets" id="mine"` and name it with `aria-labelledby="mine"`
   in place of `aria-label`: the native menus take that text as the title, not as a row.
 - A button that acts on a tap and shows a menu on a hold keeps its `press` and names the menu
-  in `contextPopover`, without `contextmenu`. iOS takes it in a `header` and in the page.
+  in `contextPopover`, without `contextmenu`. iOS takes it in a `header` and in the page, and
+  Android anywhere.
 - iOS puts the first row nearest the finger, so a menu opening upward from near the bottom
   of the screen shows its rows last first. `menuOrder="fixed"` on the trigger keeps them as
   written; `"priority"` always puts the first row nearest the finger.
@@ -1700,6 +1701,9 @@ component App
 - CSS's `backdrop-filter="blur(12px) saturate(1.8)"` blurs what is behind on the web, macOS
   and Linux; iOS draws a fixed light material for it, so a surface meant for iPhone says
   `backgroundMaterial`, which wins when both are written.
+- `filter="blur(8px)"` blurs what the element itself draws. For a photo, put it on the `image`:
+  the web, iOS and Android draw it there. Android takes `filter` nowhere else, and there it takes
+  one `blur()` of at most 64px.
 - A material's strength is the platform's: UIKit's blurs take no radius or intensity, so there
   is no "dark at 40%" ('s `intensity` holds a paused animation part way). To darken
   the blurred result, put the content in one child that fills the box and paints the colour,

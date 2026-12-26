@@ -115,7 +115,7 @@ const LENGTHS: &[[f32; BODY_COUNT]] = &["
             "title3" => (22, 28),
             "headline" | "body" | "callout" => (16, 24),
             "subheadline" => (14, 20),
-            "footnote" | "caption1" => (12, 16),
+            "footnote" | "caption1" | "list-footer" => (12, 16),
             "caption2" => (11, 16),
             name => panic!("missing Material type for {name}"),
         };

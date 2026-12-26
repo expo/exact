@@ -17,6 +17,7 @@ plan_answers \
     --has-color-scheme \
     --has-colour-roles \
     --has-composition-end \
+    --has-context-menus \
     --has-date-picker \
     --has-dialogs \
     --has-field-commands \
@@ -29,6 +30,7 @@ plan_answers \
     --has-head \
     --has-hit-slop \
     --has-hrefs \
+    --has-image-blur \
     --has-image-events \
     --has-image-sizes \
     --has-images \
@@ -96,6 +98,7 @@ read -r \
     has_color_scheme \
     has_colour_roles \
     has_composition \
+    has_context \
     has_date_picker \
     has_dialogs \
     has_field_commands \
@@ -108,6 +111,7 @@ read -r \
     has_head \
     has_hit_slop \
     has_hrefs \
+    has_image_blur \
     has_image_events \
     has_image_sizes \
     has_images \

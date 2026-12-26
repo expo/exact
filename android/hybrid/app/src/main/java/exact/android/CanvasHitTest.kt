@@ -22,6 +22,7 @@ internal class CanvasHitResult(
     val gestures = ArrayList<Int>(4)
     var fieldId: Int = 0
     var textId = 0
+    var contextId = 0
     var nativeViewId: Int = 0
     var videoTap: VideoTouch? = null
     var hitAny: Boolean = false
@@ -59,6 +60,7 @@ internal class CanvasHitResult(
     // The hit unwinds from child to parent. An outer policy cannot revoke an inner pan.
     fun include(node: SceneNode) {
         if (TOGGLES) meet(node)
+        if (CONTEXT_MENUS && contextId == 0 && node.asksContext) contextId = node.id
         val touch = if (CANVAS_SCROLL && wheel) 0 else node.motion?.touch ?: 0
         axes = axes and when (touch) {
             1 -> 0
@@ -348,7 +350,7 @@ private fun hitTestNode(
     val pressable = (node.isPressable || SLIDERS && node.kind == KIND_RANGE) && !node.isDisabled
     if (!node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
         node.bgColor == 0 && (!EXACT_GRADIENTS_ENABLED || !scene.gradients.isPainted(node.id)) &&
-        !pressable && node.hitPolicy == 0 && !(TOGGLES && node.isToggleLabel)) return false
+        !pressable && node.hitPolicy == 0 && !(TOGGLES && node.isToggleLabel) && !(CONTEXT_MENUS && node.asksContext)) return false
     if ((WEB_FRAMES || (EXACT_NATIVE_VIEWS_ENABLED && nativeViewsEnabled)) &&
         !node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
         !pressable && node.hitPolicy == 0 &&

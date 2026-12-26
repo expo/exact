@@ -852,6 +852,10 @@ internal class CanvasAccessibility(
                     info.addAction(AccessibilityAction.ACTION_EXPAND)
             }
         }
+        if (CONTEXT_MENUS && node.asksContext && !node.isPointerNone) {
+            info.isLongClickable = true
+            info.addAction(AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, scene.contextName(node)))
+        }
         if (info.isScrollable) {
             for (scroll in Scroll.entries) {
                 if (scroll.available(node)) info.addAction(scroll.action)
@@ -967,6 +971,7 @@ internal class CanvasAccessibility(
             }
         }
         if (actionable(virtualViewId) == null) return false
+        if (CONTEXT_MENUS && action == AccessibilityNodeInfo.ACTION_LONG_CLICK) return view.askContext(node)
         if (SLIDERS && node.kind == KIND_RANGE) return scene.adjustSlider(view, node, action, arguments)
         val expAction = expandCollapseActionOf(node)
         if (action == AccessibilityNodeInfo.ACTION_CLICK || (expAction != 0 && action == expAction)) {
@@ -1095,6 +1100,7 @@ internal class CanvasAccessibility(
                 node.isPressable ||
                 node.isScrollable ||
                 node.isReorderHandle ||
+                CONTEXT_MENUS && node.asksContext ||
                 node.kind == KIND_TEXT ||
                 node.role == ROLE_IMAGE ||
                 isSemanticRole(node.role) ||

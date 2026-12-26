@@ -15,7 +15,8 @@ pub use children::{ChildAnswers, ChildResume, CompletedChildren, SavedChildren};
 pub(crate) use deferred::Deferred;
 mod observe;
 pub(crate) use observe::{
-    parent_summary_eq, Caller, Held, IntrinsicAnswer, Missed, ObservedEntry, ObservedNode,
+    parent_summary_eq, within, Caller, Held, IntrinsicAnswer, Missed, ObservedEntry, ObservedNode,
+    Reads,
 };
 mod pending;
 mod revalidate;
