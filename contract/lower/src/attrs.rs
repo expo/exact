@@ -334,7 +334,15 @@ impl Lowerer<'_> {
             }
             _ => {}
         }
-        let Some(mut target) = tags::attr_valued(&a.name, &a.value) else {
+        let heading = tag == "optgroup" && a.name == "label";
+        let known = if heading {
+            Some(tags::AttrTarget::Prop(
+                exact_kernel_style::PropId::AccessibilityLabel,
+            ))
+        } else {
+            tags::attr_valued(&a.name, &a.value)
+        };
+        let Some(mut target) = known else {
             return Err(lint::unknown_attr(tag, a));
         };
         // A reset that writes no row (`tags::attr_valued`).
@@ -690,6 +698,11 @@ impl Lowerer<'_> {
                 if prop == PropId::AccessibilityDefaultFocus {
                     if let Some(sites) = &mut self.sites {
                         sites.default_focus.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::Lang {
+                    if let Some(sites) = &mut self.sites {
+                        sites.text_language.get_or_insert(a.span);
                     }
                 }
                 if prop == PropId::NeutralValue {

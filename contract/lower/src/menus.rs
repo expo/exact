@@ -15,7 +15,7 @@ pub(crate) fn menu_placement(tag: &str, attr: &Attr) -> Result<Attr, LowerError>
     let invalid = || {
         err(
             "lower-menu-placement",
-            "`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon` and `separator`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status` or `selection` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`",
+            "`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon` and `separator`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`",
             attr.span,
         )
     };
@@ -27,7 +27,7 @@ pub(crate) fn menu_placement(tag: &str, attr: &Attr) -> Result<Attr, LowerError>
     if !(link || tag == "button") || rest.is_empty() {
         return invalid();
     }
-    if !link && (rest == "status" || value == "selection") {
+    if !link && (rest == "status" || contract_syntax::selection_menu(value)) {
         return Ok(attr.clone());
     }
     let mut destination = None;
@@ -532,6 +532,32 @@ pub(crate) fn implied_closedby(
         written: crate::IMPLIED,
     });
     Some(attrs)
+}
+
+/// With `only` the menu item takes the button's place, and the page draws none (LLP 1253.001 D1).
+pub(crate) fn menu_only(
+    tag: &str,
+    attrs: &[Attr],
+    span: Span,
+) -> Result<Option<Vec<Attr>>, LowerError> {
+    if tag != "button" || literal(attrs, "-exact-menu") != Some("selection only") {
+        return Ok(None);
+    }
+    if let Some(display) = attrs.iter().find(|a| a.name == "display") {
+        return err(
+            "lower-menu-placement",
+            "a button with `-exact-menu=\"selection only\"` has no box, so `display` has no effect. Remove it, and put the button inside `if` to take the action away",
+            display.span,
+        );
+    }
+    let mut attrs = attrs.to_vec();
+    attrs.push(Attr {
+        name: "display".into(),
+        value: Expr::Str("none".into(), span),
+        span,
+        written: crate::IMPLIED,
+    });
+    Ok(Some(attrs))
 }
 
 /// The most of `rows` that can show at once: rows on different arms of one

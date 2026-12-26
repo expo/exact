@@ -384,9 +384,11 @@ pub fn expand_selective_sites(
         .filter(|c| compiled.contains(&c.name))
         .map(|c| (c.name.as_str(), c))
         .collect();
+    let discarded = use_node::discarded_slots(file);
     for c in called.components.iter_mut().skip(1) {
         if compiled.contains(&c.name) {
             calls::hygiene(&mut c.actions, &records);
+            drop_undrawn_fills(&mut c.view, &discarded);
             ascribe_use_args(&mut c.view, file, &declarations);
         }
     }
@@ -396,6 +398,18 @@ pub fn expand_selective_sites(
     errors.extend(body_errors);
     errors.extend(root_errors);
     (expanded, called.components, errors)
+}
+
+/// A kept body can stay as written. A call in it to a component that draws no `children` needs no
+/// fill, as in the expanded root: no host would mount the fill's nodes or its handlers.
+fn drop_undrawn_fills(nodes: &mut [Node], discarded: &BTreeSet<String>) {
+    let mut stack: Vec<&mut Node> = nodes.iter_mut().collect();
+    while let Some(node) = stack.pop() {
+        match node {
+            Node::Use { name, children, .. } if discarded.contains(name) => children.clear(),
+            _ => stack.extend(node.child_lists_mut().flatten()),
+        }
+    }
 }
 
 fn ascribe_use_args(nodes: &mut [Node], file: &File, declarations: &BTreeMap<&str, &Component>) {

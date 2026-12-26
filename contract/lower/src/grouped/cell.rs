@@ -6,7 +6,7 @@ use super::{accessory, hidden, symbol};
 use contract_syntax::{Expr, Node};
 
 /// A row's shown parts between a leading symbol and a trailing accessory.
-fn texts(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> Vec<Node> {
+pub(super) fn texts(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> Vec<Node> {
     // What the kernel reads at a row's ends, or a condition between it and
     // nothing (a checkmark shown by an `if`).
     fn either(node: &Node, part: &dyn Fn(&Node) -> bool) -> bool {
@@ -58,7 +58,10 @@ pub(super) fn text_stack(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> 
 
 /// Whether to apply the sheet's standard label defaults.
 pub(super) fn standard(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> bool {
-    lines(&texts(cx, children)) || text_stack(cx, children)
+    let parts = texts(cx, children);
+    lines(&parts)
+        || matches!(parts.as_slice(), [only] if super::pair::marked(only))
+        || text_stack(cx, children)
 }
 
 /// Where and how a row's author lays it out in another way than the sheet does.
@@ -121,6 +124,9 @@ pub(crate) fn value_row(
         return Err(own);
     }
     let parts = texts(Some(cx), children);
+    if matches!(parts.as_slice(), [only] if super::pair::marked(only)) {
+        return Ok("the `dl` declares the title and value");
+    }
     let pair = |part: &Node| -> Option<Vec<Node>> {
         match part {
             Node::Element {
@@ -162,7 +168,7 @@ pub(crate) fn value_row(
         if !text {
             return Err((
                 child.span(),
-                "a value-row needs its title and value as direct text children",
+                "a value-row needs its title and value as direct text children or as the `dt` and `dd` of one `dl`",
             ));
         }
         count += 1;

@@ -806,6 +806,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     for (index, node) in plan.nodes.iter().enumerate() {
         report.node(NodesId(index as u32), &node, &leaf);
     }
+    for id in exact_core_plan::option_groups(plan) {
+        report.refuse(
+            "Windows does not support headings in a select (select.optgroup). Put the options directly in the select.".into(),
+            Some(AdmissionSite::Node(id)),
+        );
+    }
     for id in exact_core_plan::select_mounts(plan).collect::<BTreeSet<_>>() {
         report.refuse(
             "Windows does not support changing options in a select (select.options). Use fixed options or put a button for each choice in a column.".into(),
@@ -828,6 +834,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     "Windows does not support `toggle` on a row with swipe actions. Only Android reports it. Use explicit action buttons.".into()
                 } else if handler.event == EventKind::Compositionstart {
                     "Windows does not deliver `compositionstart` yet. Use `input`, which also runs while an input method composes.".into()
+                } else if matches!(handler.event, EventKind::Scrolldragstart | EventKind::Scrolldragend) {
+                    format!("Windows does not deliver the event {:?} yet. Nothing on Windows reports a finger on a list. To load more rows, use `reachend` on a virtualized `list`.", handler.event)
                 } else {
                     format!("Windows does not deliver the event {:?} yet.", handler.event)
                 },
@@ -878,7 +886,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 None,
             );
         }
-        if !COMMANDS.contains(&(name, arity)) {
+        if let Some(action) = exact_plan::command_result(name) {
+            report.refuse(
+                format!("Windows does not run `{action}` when a command names it in `then=` yet."),
+                None,
+            );
+        } else if !COMMANDS.contains(&(name, arity)) {
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
                 true => format!("Windows does not run `{name}` with these arguments yet."),

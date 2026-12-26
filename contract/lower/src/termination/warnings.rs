@@ -443,7 +443,7 @@ fn reread_note(plan: &Plan, site: Site, steps: u64, derives: &HashMap<DerivesId,
 fn suggestions(remedies: super::Remedies, rows: Option<u64>) -> Vec<&'static str> {
     macro_rules! split {
         ($end:literal) => {
-            concat!(" `split` can make a piece of each character, so give its text an end, for example `text.slice(0, ", $end, ").split(separator)`.")
+            concat!(" `split` and `graphemes` can make a piece of each character, so give the text an end, for example `text.slice(0, ", $end, ").split(separator)`.")
         };
     }
     [

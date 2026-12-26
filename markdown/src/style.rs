@@ -273,6 +273,7 @@ fn scan_content(
                 out,
                 need_constructs,
                 need_construct_href,
+                true,
             );
         }
     } else {
@@ -283,6 +284,7 @@ fn scan_content(
             out,
             need_constructs,
             need_construct_href,
+            block.cell,
         );
     }
 }
@@ -312,14 +314,19 @@ pub(crate) fn analyze_with(source: &str, reveal: Option<B>, atoms: &Atoms) -> An
     )
 }
 
-pub(crate) fn analyze_for_pieces(source: &str, atoms: &Atoms) -> Analysis {
+/// `cell` says that `source` is the text of one table cell.
+pub(crate) fn analyze_for_pieces(source: &str, atoms: &Atoms, cell: bool) -> Analysis {
     let has_atoms = !atoms.is_empty();
+    let mut blocks = block::scan(source);
+    for block in &mut blocks {
+        block.cell = cell;
+    }
     analyze(
         source,
         &(0..source.len()),
         None,
         atoms,
-        block::scan(source),
+        blocks,
         has_atoms,
         has_atoms,
     )
@@ -450,12 +457,13 @@ fn analyze(
             match block.kind {
                 BlockKind::Fence | BlockKind::Code | BlockKind::Rule => {}
                 // A figure is one link or image span over its caption, or over
-                // the bare URL; the syntax around a caption hides as usual.
+                // the bare URL; the syntax around a caption hides as usual. A
+                // table draws no figure, so its cell's URL is an ordinary link.
                 BlockKind::Embed | BlockKind::Image | BlockKind::Video => {
                     let range = block.content[0].clone();
                     let text = &source[range.clone()];
                     match crate::segment::figure(text) {
-                        Some(("", target, false)) => out.marks.push(Mark {
+                        Some(("", target, false)) if !block.cell => out.marks.push(Mark {
                             range,
                             flags: LINK,
                             href: Some(inline::Href::Owned(target.to_string())),

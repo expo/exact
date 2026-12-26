@@ -414,6 +414,7 @@ impl Selected {
         sources.swift(self.observed, "swift/LaunchMark");
         if self.is_tier2() {
             sources.push(root().join("apple/selection/GlyphLayout.swift"));
+            sources.push(root().join("apple/selection/GlyphInks.swift"));
             sources.push(root().join("apple/swift/GlyphTextView.swift"));
             sources.swift(self.has_tier2_stress_lab(), "tests/swift/Tier2StressLab");
         }
@@ -527,7 +528,7 @@ impl Selected {
             || self.is_dynamic_core()
             || hooks.resident
             || hooks.delivery != swift_hooks::DeliveryHooks::None;
-        self.config.uikit.worker_haptics = hooks.worker_engine && needed;
+        self.config.worker_haptics = hooks.worker_engine && needed;
         needed
     }
 

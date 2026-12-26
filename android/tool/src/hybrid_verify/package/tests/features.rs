@@ -32,6 +32,29 @@ fn only_translucent_glass_selects_the_backdrop_renderer() {
 }
 
 #[test]
+fn only_a_drag_listener_selects_the_drag_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (event, drags) in [
+        ("scrollend", false),
+        ("scrolldragstart", true),
+        ("scrolldragend", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component Hello:\n  state moves = 0\n  action moved:\n    moves = moves + 1\n  view:\n    scroll height=80 {event}=moved:\n      text \"Hello\"\n"
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("scroll/ScrollDrags.kt"), drags, "{event}");
+        assert_eq!(has("ScrollDragsStub.kt"), !drags, "{event}");
+        let flag = "--cfg=exact_scroll_drags";
+        assert_eq!(features.link_flags.contains(&flag), drags, "{event}");
+    }
+}
+
+#[test]
 fn only_a_text_with_faces_selects_the_pills() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -192,6 +215,31 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
         assert_eq!(has("TextSelection.kt"), selects, "{body}");
         assert_eq!(has("TextSelectionStub.kt"), !selects, "{body}");
     }
+}
+
+#[test]
+fn a_language_selects_its_scene_row_and_the_paint_that_reads_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (body, selected) in [(r#"text "骨" lang="ja""#, true), (r#"text "骨""#, false)] {
+        let features = Features::for_plan(&hello_plan(dir.path(), body));
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        for (flag, with) in [
+            ("--cfg=exact_text_language", selected),
+            ("--cfg=exact_typography", selected),
+            // A language brings no colour roles, which this build could not draw.
+            ("--cfg=exact_no_scene_colours", true),
+        ] {
+            assert_eq!(features.link_flags.contains(&flag), with, "{body} {flag}");
+        }
+        for name in ["TextLanguage", "Paragraph"] {
+            let has = |file: String| sources.iter().any(|p| p.ends_with(&file));
+            assert_eq!(has(format!("{name}.kt")), selected, "{body} {name}");
+            assert_eq!(has(format!("{name}Stub.kt")), !selected, "{body} {name}");
+        }
+    }
+    // The scene calls a function of this file, so its class belongs in the package.
+    assert!(!compile_only_classes(&root).any(|name| name == "TextLanguageKt"));
 }
 
 #[test]

@@ -411,7 +411,6 @@ book! {
     }
 
     /// The value went back to its placeholder, so the arguments it answered are not `current`.
-    #[cfg(any(not(exact_core_product), exact_event_streams))]
     fn forget_answer(&mut self, index: usize) {
         self.resources[index].held.answered = None;
     }

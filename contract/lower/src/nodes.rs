@@ -464,6 +464,8 @@ impl Lowerer<'_> {
         let authored_children = children;
         let children: &[Node] = face.as_deref().unwrap_or(authored_children.as_slice());
         controls::check_nesting(tag, parent_tag, *span)?;
+        // As written: the refusal of a `class` names it, not the rows it expands to.
+        controls::check_optgroup(tag, attrs, *span)?;
         search::check_results(tag, parent_tag, expanded)?;
         search::check_placement(tag, self.in_header, expanded)?;
         search::check_scopes(tag, self.in_header, expanded)?;
@@ -484,6 +486,8 @@ impl Lowerer<'_> {
         let children: &[Node] = parted.as_deref().unwrap_or(children);
         let closedby = menus::implied_closedby(tag, expanded, *span, alert);
         let expanded = closedby.as_deref().unwrap_or(expanded);
+        let menu_only = menus::menu_only(tag, expanded, *span)?;
+        let expanded = menu_only.as_deref().unwrap_or(expanded);
         let sheet = scroll_bounds::sheet_column(tag, expanded, children, *span);
         let expanded = sheet.as_deref().unwrap_or(expanded);
         let numeric = controls::range_attrs(tag, control, expanded);

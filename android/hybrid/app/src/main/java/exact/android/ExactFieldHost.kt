@@ -466,6 +466,7 @@ internal class ExactFieldHost(
                 binding.view.pendingWindowFocus = null
                 if (FIELD_COMPOSITION) binding.resetComposition()
                 binding.generation = node.generation
+                binding.view.id = View.generateViewId()
                 binding.isInvalid = node.isAxInvalid
                 binding.expandedState = CanvasAccessibility.expandedStateOf(node)
                 binding.pendingTextPosts = 0
@@ -621,6 +622,11 @@ internal class ExactFieldHost(
 
     private fun createBinding(id: Int, node: SceneNode, axHidden: Boolean): FieldBinding {
         val edit = GrowingEditText(context).apply {
+            // Gboard keeps one undo history for all fields that share an id, so without one
+            // Ctrl+Z writes the text of another field. Android would save the text of a view
+            // with an id, which the engine keeps already.
+            this.id = View.generateViewId()
+            isSaveEnabled = false
             this.axHidden = axHidden
             accessibilityDelegate = object : View.AccessibilityDelegate() {
                 private fun isAxSuppressed(host: View): Boolean {

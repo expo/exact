@@ -132,7 +132,7 @@ fn container(tag: &str) -> bool {
 /// The rows a node is drawn with: its `class`'s style rows, then its own,
 /// which win by coming last. `None` when the class is a choice or names no
 /// style the file declares, which the walk cannot see through.
-pub(super) fn rows<'a>(attrs: &'a [Attr], styles: &'a [StyleDecl]) -> Option<Vec<&'a Attr>> {
+pub(crate) fn rows<'a>(attrs: &'a [Attr], styles: &'a [StyleDecl]) -> Option<Vec<&'a Attr>> {
     match resolve_attrs(attrs, &StyleIndex::Slice(styles))? {
         ResolvedAttrs::Plain(attrs) => Some(attrs.iter().collect()),
         ResolvedAttrs::Merged(rows) => Some(rows),

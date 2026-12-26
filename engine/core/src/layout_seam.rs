@@ -410,7 +410,12 @@ const _: () = {
     } + if cfg!(exact_inline_atoms) { 8 } else { 0 }
         + if cfg!(exact_run_room) { 8 } else { 0 };
     assert!(core::mem::size_of::<LayoutRow>() <= layout);
-    assert!(core::mem::size_of::<Extended>() <= 120);
+    let extended = if crate::style_ir::TEXT_LANGUAGE {
+        132
+    } else {
+        120
+    };
+    assert!(core::mem::size_of::<Extended>() <= extended);
 };
 /// A box before its first style: what a mount is given.
 pub(crate) struct Unstyled {
@@ -571,14 +576,15 @@ impl LayoutSeam {
         let row = self.rows.get(id)?;
         let style = row.style.get();
         Some((
-            row.output_with_style(&style),
+            self.row_output(row, &style),
             row.extended_with_style(&style, borders, self.body),
         ))
     }
     pub fn output(&self, id: SlotId) -> Option<LayoutOutput> {
         #[cfg(test)]
         self.output_reads.set(self.output_reads.get() + 1);
-        self.rows.get(id).map(LayoutRow::output)
+        let row = self.rows.get(id)?;
+        Some(self.row_output(row, &row.style.get()))
     }
     pub(super) fn extended_with(
         &self,
@@ -1043,6 +1049,11 @@ impl LayoutSeam {
             drop(borrowed);
             let new = shared.map_or_else(|| self.shared(fresh.unwrap(), None, retained, j), Ok)?;
             self.edit(id, j)?.style = new;
+            #[cfg(exact_text_fit)]
+            if relayout && self.row(id)?.shrunk != 0 {
+                // The share by which its runs shrink depends on the paragraph's own size too.
+                Self::touch_runs(&mut self.rows, j, id)?;
+            }
             self.needs_flush |= relayout;
             self.sync_paragraph_runs(id, None, j, driver)?;
         }
@@ -1091,8 +1102,8 @@ impl LayoutSeam {
             r.content_baseline = points(delta.first_line).to_bits();
         }
         #[cfg(exact_text_fit)]
-        {
-            r.shrunk = delta.shrunk;
+        if core::mem::replace(&mut r.shrunk, delta.shrunk) != delta.shrunk {
+            Self::touch_runs(rows, j, delta.id)?;
         }
         Ok(())
     }

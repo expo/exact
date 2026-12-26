@@ -138,7 +138,9 @@ pub(crate) fn sign(
     }
     check_host_plan(&app, &manifest)?;
     let lock = fs::File::open(dir.join("targets.pk8"))?;
-    lock.try_lock()?;
+    // Another release can be signing. A process that starts meanwhile can also hold a copy
+    // of a closed lock until it runs its own program.
+    lock.lock()?;
     let sequence = dir.join("sequence");
     if seq <= fs::read_to_string(&sequence)?.parse::<u64>()? {
         return Err("choose a sequence above the last signed release".into());

@@ -121,3 +121,42 @@ fn a_reveal_that_names_an_action_is_refused() {
         );
     }
 }
+
+#[test]
+fn an_action_that_names_itself_for_a_selection_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().canonicalize().unwrap().join("selection-then");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        include_str!("../../apps/hello/app.json"),
+    )
+    .unwrap();
+    for (retry, exit_code) in [("", 0), (", then=again", 1)] {
+        let source = format!(
+            r#"component App
+  state last = ""
+  action again(outcome: string, start: number, end: number)
+    last = outcome
+    setSelectionRange("draft", 0, 1{retry})
+  action pick
+    setSelectionRange("draft", 1, 2, then=again)
+  view
+    column
+      input id="draft" aria-label="Draft" value="abc"
+      button "Pick" press=pick
+      text last
+"#
+        );
+        std::fs::write(app.join("app.contract"), source).unwrap();
+        let result = build(&Build {
+            app: app.clone(),
+            out: temp.path().join(format!("site-{exit_code}")),
+            development: false,
+            fragment: None,
+        });
+        assert_eq!(result.exit_code, exit_code, "{:?}", result.findings);
+        let refused = |f: &exact_diag::Diagnostic| f.message.contains("the same call again");
+        assert_eq!(result.findings.iter().any(refused), exit_code != 0);
+    }
+}

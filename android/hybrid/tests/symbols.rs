@@ -13,8 +13,6 @@ use exact_core_plan::StyleColumn;
 #[cfg(exact_dynamic_colours)]
 use exact_engine_api::SafeAreaInsets;
 use exact_engine_api::{Engine, Measurement, Metrics, StyledPlatform, Viewport};
-#[cfg(exact_dynamic_colours)]
-use exact_scene::Kind;
 use exact_scene::{ImageSource, Snapshot};
 use std::path::Path;
 
@@ -53,7 +51,8 @@ fn plant_life_symbols_and_forma_icons_encode_to_tinted_android_vectors() {
     scene.apply(&delta);
     let mut tints = Vec::new();
     for (id, image) in &scene.nodes {
-        if image.kind != Kind::Image as u8 {
+        // `KIND_IMAGE` in Scene.kt. The delta has its own numbers, not those of the scene.
+        if image.kind != 6 {
             continue;
         }
         let url = &image.image_url;

@@ -15,6 +15,13 @@ struct ScrollOutcome {
     scrollend: Option<(u32, bool)>,
 }
 
+/// The axis of a scroll action. `left` marks content that continues to the left of its start.
+#[derive(Clone, Copy)]
+enum Along {
+    Column,
+    Row { left: bool },
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
@@ -62,6 +69,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (session, id) = self.mounted_node(node)?;
         let (kind, _) = self.view.sites.site(session.core(), id)?;
         if kind != Kind::Scroll || session.handler(id, EventKind::Scroll).is_some() {
+            return None;
+        }
+        // An action can ask for the position in the middle of a gesture.
+        if self.reads_scroll_metrics() {
             return None;
         }
         if const { SELECT & WINDOWS != 0 } && session.window_position(id).is_some() {
@@ -488,12 +499,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let mut at = apply(offset, maximum)?;
                 #[cfg(exact_native)]
                 let reported = at;
-                // A window with no scroll listeners may be reporting a prefetch hint.
+                // A window that nobody reads may be reporting a prefetch hint.
                 let native = native_maximum
                     .filter(|_| {
                         (const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 })
                             && (session.handler(id, Scroll).is_some()
                                 || session.handler(id, Scrollend).is_some())
+                            || self.reads_scroll_metrics()
                     })
                     .map(|maximum| ScrollPosition {
                         offset: at.clamp(0., maximum),
@@ -579,7 +591,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     session.observe_native_offset(id, shown.offset);
                     self.view.forget_frames();
                 }
-                let dispatched = self.scroll_action(id, offset, shown, drawn, false, writes)?;
+                let dispatched =
+                    self.scroll_action(id, offset, shown, drawn, Along::Column, writes)?;
                 return Ok(Some(outcome(position, shown.offset != offset, dispatched)));
             }
         }
@@ -600,32 +613,29 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 port.maximum
             }
         } else {
-            let (origin, client, side) = if horizontal {
-                (port.left, port.width, 1)
+            let (client, side) = if horizontal {
+                (port.width, 1)
             } else {
-                (port.top, port.height, 2)
+                (port.height, 2)
             };
             let padding = match style.padding[side] {
                 exact_core::style_ir::StyleValue::Length(units) => f64::from(units) / 64.,
                 _ => 0.,
             };
-            let order = session.reader().child_order(id);
-            let mut extent = 0.0_f64;
-            for child in (0..order.len()).filter_map(|i| core.layout_output(order.get(i)?)) {
-                let r = child.rect;
-                let edge = if horizontal {
-                    r.x + r.width
-                } else {
-                    r.y + r.height
-                };
-                extent = extent.max(f64::from(edge) / 64. - f64::from(origin));
-            }
+            let extent = Self::children_end(session, id, &port, horizontal);
             (extent + padding - f64::from(client)).max(0.)
         };
+        // Hosts count from the left edge of the content. The engine keeps the distance from the
+        // start, which is the right edge where the content continues to the left.
+        let left = horizontal && style.scrolls_left();
         drop(style);
+        let flip = |at: f64| if left { maximum - at } else { at };
         let previous = self.view.numbers.reported_scroll_offset(id);
-        let next = apply(previous.max(0.), maximum)?;
-        let offset = next.clamp(0.0, maximum);
+        let next = apply(flip(previous.max(0.)), maximum)?;
+        let ends = matches!(motion, ScrollMotion::Start | ScrollMotion::End);
+        let next = if ends { flip(next) } else { next };
+        let shown = next.clamp(0.0, maximum);
+        let offset = flip(shown);
         let reported = if const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 }
             && native_maximum.is_some()
             && !horizontal
@@ -644,12 +654,44 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             offset: reported,
             maximum,
         };
-        let prior_action = self.scroll_action(id, previous, observed, 0., horizontal, writes)?;
+        let axis = if horizontal {
+            Along::Row { left }
+        } else {
+            Along::Column
+        };
+        let prior_action = self.scroll_action(id, previous, observed, 0., axis, writes)?;
+        let position = ScrollPosition {
+            offset: shown,
+            maximum,
+        };
         Ok(Some(outcome(
-            ScrollPosition { offset, maximum },
+            position,
             previous.max(0.) != offset,
             prior_action,
         )))
+    }
+
+    /// Where the children of a scroller end, from the start of its port.
+    pub(crate) fn children_end(
+        session: &exact_core_plan::Session<DATA, SELECT>,
+        id: SlotId,
+        port: &exact_core::layout_seam::ScrollPort,
+        horizontal: bool,
+    ) -> f64 {
+        let core = session.core();
+        let origin = if horizontal { port.left } else { port.top };
+        let order = session.reader().child_order(id);
+        let mut extent = 0.0_f64;
+        for child in (0..order.len()).filter_map(|i| core.layout_output(order.get(i)?)) {
+            let r = child.rect;
+            let edge = if horizontal {
+                r.x + r.width
+            } else {
+                r.y + r.height
+            };
+            extent = extent.max(f64::from(edge) / 64. - f64::from(origin));
+        }
+        extent
     }
 
     fn scroll_action(
@@ -659,7 +701,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         position: ScrollPosition,
         // The displacement a translating host draws beyond its offset.
         drawn: f64,
-        horizontal: bool,
+        axis: Along,
         writes: &mut Vec<Write>,
     ) -> Result<bool, Verdict> {
         if const { SELECT & exact_core_plan::SCROLL_ACTIONS == 0 } || previous == position.offset {
@@ -669,10 +711,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(handler) = session.handler_row(id, Scroll) else {
             return Ok(false);
         };
-        let (left, top) = if horizontal {
-            (position.offset, 0.)
-        } else {
-            (0., position.offset)
+        let horizontal = !matches!(axis, Along::Column);
+        let (left, top) = match axis {
+            // CSSOM View counts down from 0 where the content continues to the left.
+            Along::Row { left: true } => (0. - position.offset, 0.),
+            Along::Row { left: false } => (position.offset, 0.),
+            Along::Column => (0., position.offset),
         };
         let (x, y) = (Value::Number(left), Value::Number(top));
         // Contract accepts the two offsets and an optional trailing ScrollEvent.

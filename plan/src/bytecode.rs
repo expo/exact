@@ -304,6 +304,7 @@ fn dependencies<'a, const INPUTS: bool>(
 /// Assemble the canonical page identity or name the invalid input field (LLP 1262).
 /// Lowered bodies resolve shadowing and inline calls. Each reactive read contributes
 /// its value once, in first-use order, including a derive read as a single value.
+/// A gate that closes clears the pages itself, so its reads are checked and not kept.
 pub fn page_query_key(
     plan: &Plan,
     resource: crate::ResourcesId,
@@ -373,7 +374,7 @@ pub(crate) fn page_query_key_in(
                     | FailedMoreResource | FailureMoreResource => {}
                     _ => continue,
                 }
-                if direct && seen.insert((step.op as u8, index)) {
+                if direct && field != "gate" && seen.insert((step.op as u8, index)) {
                     seen_total += 1;
                     key.op(step.op, &[Arg::Idx(index)]);
                 }
@@ -395,13 +396,14 @@ fn page_call_allowed(function: Stdlib, direct: bool) -> bool {
         Map | Filter => false,
         Join | Concat | Slice | Includes | IndexOf | Split | Sum | Range | Flat | SortBy
         | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase
-        | CanonicalLocale | ToUpperCase | T | ToFixed | FormatNumber | FormatDecimal
-        | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth
-        | Params | SearchParam | Trim | First | At | FormatDate | FormatDateRange
-        | FormatDuration | RelativeTime | StartsWith | EndsWith | ParseNumber | Ceil | Round
-        | CalendarDiff | CalendarAdd | UtcOffsetAt | TimestampAt | Open | Push | Replace | Back
-        | Select | Go | Reset | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2
-        | Exp | Log | Pow | FirstGraphemes | Fragment => true,
+        | ToUpperCase | T | ToFixed | FormatNumber | FormatDecimal | FormatTime | Length
+        | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam
+        | Trim | First | At | FormatDate | FormatDateRange | FormatDuration | RelativeTime
+        | StartsWith | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd
+        | UtcOffsetAt | TimestampAt | Open | Push | Replace | Back | Select | Go | Reset
+        | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow
+        | FirstGraphemes | CanonicalLocale | Normalize | FoldAccents | Graphemes
+        | IsIdeographic | Fragment => true,
     }
 }
 
@@ -411,7 +413,7 @@ fn page_call_allowed(function: Stdlib, direct: bool) -> bool {
 pub const fn stdlib_list_stepped(function: Stdlib) -> bool {
     use Stdlib::*;
     match function {
-        Join | Concat | Slice | Includes | IndexOf | Split | Sum | Range | Flat => true,
+        Join | Concat | Slice | Includes | IndexOf | Split | Sum | Range | Flat | Graphemes => true,
         SortBy | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml
         | ToLowerCase | ToUpperCase | T | ToFixed | FormatNumber | FormatDecimal | Map | Filter
         | Frame | RangeFrame | Measure | ElementFromPoint | ElementsFromPoint
@@ -421,7 +423,8 @@ pub const fn stdlib_list_stepped(function: Stdlib) -> bool {
         | FormatDateRange | FormatDuration | RelativeTime | StartsWith | EndsWith | ParseNumber
         | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt | TimestampAt
         | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow
-        | CanonicalLocale | LangOf | FirstGraphemes | Fragment => false,
+        | FirstGraphemes | CanonicalLocale | LangOf | Normalize | FoldAccents | IsIdeographic
+        | Fragment => false,
     }
 }
 
@@ -432,7 +435,7 @@ pub const fn stdlib_checks_string_extent(function: Stdlib) -> bool {
     use Stdlib::*;
     match function {
         EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase
-        | ToUpperCase | T => true,
+        | ToUpperCase | Normalize | FoldAccents | T => true,
         Join | Concat | Slice | Includes | IndexOf | Split | Sum | Range | Flat | SortBy
         | ToFixed | FormatNumber | FormatDecimal | Map | Filter | Frame | RangeFrame | Measure
         | ElementFromPoint | ElementsFromPoint | QuerySelectorAll | ScrollMetrics | Open | Push
@@ -441,8 +444,8 @@ pub const fn stdlib_checks_string_extent(function: Stdlib) -> bool {
         | SearchParam | Trim | First | At | FormatDate | FormatDateRange | FormatDuration
         | RelativeTime | StartsWith | EndsWith | ParseNumber | Ceil | Round | CalendarDiff
         | CalendarAdd | UtcOffsetAt | TimestampAt | FormatShortcut | FormatDay | Sin | Cos
-        | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | CanonicalLocale | LangOf | FirstGraphemes
-        | Fragment => false,
+        | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes | CanonicalLocale | LangOf
+        | Graphemes | IsIdeographic | Fragment => false,
     }
 }
 
@@ -460,7 +463,8 @@ pub const fn stdlib_returns_option(function: Stdlib) -> bool {
         | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam
         | Trim | FormatDate | FormatDateRange | FormatDuration | RelativeTime | StartsWith
         | EndsWith | Ceil | Round | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt
-        | Atan2 | Exp | Log | Pow | CanonicalLocale | LangOf | FirstGraphemes | Fragment => false,
+        | Atan2 | Exp | Log | Pow | FirstGraphemes | CanonicalLocale | LangOf | Normalize
+        | FoldAccents | Graphemes | IsIdeographic | Fragment => false,
     }
 }
 

@@ -632,6 +632,12 @@ impl Collecting {
         self.engine.lend_uncaptured_clock(sample)
     }
 
+    /// Let actions ask the host where a field draws a range of its text.
+    #[cfg(any(exact_range_frames, not(exact_core_product)))]
+    pub fn read_ranges(&mut self, reader: exact_core_plan::RangeReader) {
+        self.engine.read_ranges(reader);
+    }
+
     /// Settle every timer due by `cutoff_ms` on the live clock independently of its current
     /// reading, preserving the first refusal, then publish what its turns left owed.
     pub fn clock_to(&mut self, cutoff_ms: f64) -> Verdict {
