@@ -5053,3 +5053,38 @@ component App:
     details open=expanded:
       summary "Note"
       text "Bread"
+== syntax-commit-text-range
+component App:
+  state saved: TextRange? = none
+  mutation result as shape RangeResult
+  action insert:
+    match saved:
+      some(range):
+        send result = commitTextRange(range, "Buy milk")
+      none:
+        saved = none
+  view:
+    button "Insert" press=insert
+---
+== type-text-range
+component App:
+  state saved: TextRange? = none
+  mutation result as shape RangeResult
+  action insert:
+    match saved:
+      some(range):
+        send result = commitTextRange(range=range, replacement="Buy milk")
+      none:
+        saved = none
+  view:
+    button "Insert" press=insert
+---
+== lower-text-range
+component App:
+  state code = ""
+  state saved: TextRange? = none
+  action remember(range: TextRange):
+    saved = some(range)
+  view:
+    input type="password" bind=code selectionchange=remember aria-label="Code"
+---

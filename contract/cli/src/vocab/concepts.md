@@ -1537,12 +1537,12 @@ component App
 
 - `applied`: the text is in the field. `current`: a check found the range unchanged.
 - `stale`: the range has ended, and nothing changed. `composing`: an input method has marked text in
-  the field. `readonly`: the field takes no edit. `invalid`: the offsets split a character.
+  the field. `readonly`: the field refuses the edit. `invalid`: the offsets split a character.
 - A range ends with any edit, also one that puts the same text back, with a composition, Undo, a
   write by the app that changes the text, and when the field is removed. Losing the focus, moving
   the selection and changing other state leave it valid.
-- Two records with the same text look alike to the field. Give each record its own field, so that
-  the other record ends the range: a keyed row, or a component with `key=card.id`.
+- Two records with the same text look alike to the field. Give each record a field of its own, so
+  that the other record ends the range: `for card in [current] key=card.id`, with the field in it.
 - A password field gives no range. Other hosts refuse the type with `lower-text-range`.
 
 ## ::placeholder: a text field's placeholder colour

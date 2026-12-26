@@ -488,7 +488,6 @@ extension SessionView: UITextFieldDelegate {
   // RangeCommits.swift supplies the TextInputView overload when the plan selects it.
   @inline(__always) private func editorChanged<T>(_: T) {}
   @objc func edit(_ field: UITextField) {
-    editorChanged(field)
     textInputDidEdit(field)
   }
   func textInputDidEdit(_ input: TextInputView) {

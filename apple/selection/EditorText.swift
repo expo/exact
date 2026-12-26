@@ -78,12 +78,15 @@ struct RangeCommit {
     return edit.normalized(singleLine: singleLine)
   }
 
-  /// The answer after `edit` ran on `source`. The app can have answered the edit with other text.
+  /// The answer after `edit` ran on `source`. An editor with a length limit can refuse the edit, and
+  /// the app can have answered it with other text.
   func applied(_ edit: TextReplacement, _ source: String, _ now: String, _ name: [UInt32]?)
     -> String
   {
     let expected = (source as NSString).replacingCharacters(in: range, with: edit.text)
-    guard let name, now.utf8.elementsEqual(expected.utf8) else { return "applied" }
+    guard let name, now.utf8.elementsEqual(expected.utf8) else {
+      return now.utf8.elementsEqual(source.utf8) ? "readonly" : "applied"
+    }
     let inserted = NSRange(location: range.location, length: edit.text.utf16.count)
     return "applied \(Self.words(inserted, name))"
   }

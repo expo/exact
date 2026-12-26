@@ -71,6 +71,7 @@ fn a_selection_and_a_selection_action_give_a_range_that_a_commit_takes_back() {
 fn a_range_comes_only_from_the_host_and_goes_only_to_a_commit() {
     let send = "commitTextRange(range=range, replacement=some(reading))";
     let field = r#"textarea id="word" bind=word aria-label="Word" selectionchange=remember"#;
+    let mut wrong = Vec::new();
     for (from, to, line, says) in [
         (
             send,
@@ -111,8 +112,8 @@ fn a_range_comes_only_from_the_host_and_goes_only_to_a_commit() {
         // A press outside a selection menu and an edit have no range to give.
         (r#" -exact-menu="selection""#, "", 24, "MouseEvent"),
         (
-            "selectionchange=remember",
-            "input=remember",
+            field,
+            r#"textarea id="word" value=word aria-label="Word" input=remember"#,
             23,
             "InputEvent",
         ),
@@ -126,9 +127,11 @@ fn a_range_comes_only_from_the_host_and_goes_only_to_a_commit() {
         let source = APP.replacen(from, to, 1);
         assert_ne!(source, APP, "{from}");
         let (_, at, message) = refused(&source, "ios");
-        assert_eq!(at, line, "{to}: {message}");
-        assert!(message.contains(says), "{to}: {message}");
+        if at != line || !message.contains(says) {
+            wrong.push(format!("{to}: line {at}, {message}"));
+        }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
     let other = APP.replace("shape RangeResult", "shape Answer");
     let (_, line, message) = refused(&(other + "type Answer = { status: string }\n"), "ios");
     assert_eq!(line, 18, "{message}");

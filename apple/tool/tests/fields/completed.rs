@@ -1186,7 +1186,7 @@ fn run_editors(suite: &str, fixture: &str) -> Result<Simulator> {
 #[test]
 #[ignore = "opens the selection menus of mounted UIKit editors"]
 fn app_actions_join_the_uikit_selection_menu() -> Result<()> {
-    let device = run_editors("selection-menu", include_str!("selection-menu.contract"))?;
+    let mut device = run_editors("selection-menu", include_str!("selection-menu.contract"))?;
     super::run_field_xctest(&device, "testSelectionMenu")?;
     device.delete()
 }
