@@ -266,7 +266,7 @@ fn a_status_button_takes_no_room_only_where_the_host_shows_it_elsewhere() {
         let boxes: Vec<_> = nodes
             .filter_map(|n| Some((n.text, n.layout?.rect)))
             .collect();
-        let next = boxes.iter().find(|(text, _)| text == "Next").unwrap().1.y;
+        let next = boxes.iter().find(|(text, _)| *text == "Next").unwrap().1.y;
         let kept = boxes
             .iter()
             .any(|(_, r)| (r.width, r.height) == (30 * 64, 30 * 64));

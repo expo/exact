@@ -247,6 +247,9 @@ impl Hints {
         }
         let shown = self.popover.is_visible();
         self.popover.popdown();
+        // A surface that closes before its first frame keeps its size for the next hint, and GTK
+        // closes a popover whose surface is too small.
+        WidgetExt::unrealize(&self.popover);
         shown
     }
 

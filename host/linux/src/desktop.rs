@@ -990,7 +990,7 @@ async fn session(
     let channels = worker::Channels {
         opening: None,
         open_web: Box::new(|url| {
-            glib::idle_add_once(move || entry::launch(&url, None));
+            glib::idle_add_once(move || entry::launch(&url));
         }),
         scale: window.scale_factor(),
         whole: false,

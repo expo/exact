@@ -1,8 +1,5 @@
-use super::{dynamic_images, DYNAMIC};
-use exact_core_plan::{native_tables::NativeTables, ColumnLink, Links, StyleColumn};
-
-/// The columns of [`DYNAMIC`] for a host that shows status items outside its windows.
-pub const STATUS_COLUMNS: &ColumnLink = &DYNAMIC.columns.unwrap().with_status_items();
+use super::{dynamic_images, STATUS_COLUMNS};
+use exact_core_plan::{native_tables::NativeTables, Links, StyleColumn};
 
 /// [`dynamic_images`] for a desktop host that also reports each image's failure and
 /// whose scroller reads scroll margins and padding. It shows status items outside its windows.

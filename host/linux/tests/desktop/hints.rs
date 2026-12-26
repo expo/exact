@@ -409,6 +409,24 @@ fn the_keyboard_opens_a_hint_and_escape_closes_it() {
         });
         desk.input(&["key", "shift+Tab"]).await;
         desk.expect("back", Some("About One")).await;
+        // A hint that closes before its first frame does not close the next one, which is wider.
+        let (_, popover) = desk.hint().unwrap();
+        let closed = Rc::new(Cell::new(false));
+        let closing = closed.clone();
+        let early = popover.connect_map(move |popover| {
+            let (popover, closing) = (popover.clone(), closing.clone());
+            glib::idle_add_local_full(glib::Priority::HIGH, move || {
+                popover.popdown();
+                closing.set(true);
+                glib::ControlFlow::Break
+            });
+        });
+        desk.input(&["key", "Tab"]).await;
+        desk.until("the early close", || closed.get()).await;
+        popover.disconnect(early);
+        desk.input(&["key", "shift+Tab"]).await;
+        desk.expect("after the early close", Some("About One"))
+            .await;
         desk.input(&["key", "Tab"]).await;
         desk.expect("Tab again", Some("About Two")).await;
         desk.input(&["key", "Escape"]).await;

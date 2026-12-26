@@ -463,7 +463,6 @@ pub const TAB_COLUMNS: ColumnLink = ColumnLink {
     ..COLUMNS
 };
 
-#[cfg(not(exact_core_product))]
 impl ColumnLink {
     /// This link for a host that shows a button with `-exact-menu="status"` outside each of its
     /// windows.
@@ -475,7 +474,6 @@ impl ColumnLink {
     }
 }
 
-#[cfg(not(exact_core_product))]
 fn publish_status(
     store: &'static Link,
     turn: &mut exact_core::Turn<'_>,

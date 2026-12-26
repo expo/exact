@@ -189,22 +189,3 @@ fn seeded_a_window_without_an_accessibility_bus_opens_late_and_announces() {
     super::super::window("Late".into(), options, start).unwrap();
     assert!(done.get());
 }
-
-#[gtk4::test]
-#[ignore = "requires a GTK display"]
-fn seeded_a_window_can_close_while_it_opens_a_link() {
-    let context = glib::MainContext::default();
-    let window = Window::new();
-    window.present();
-    context.block_on(async {
-        while !window.is_mapped() {
-            glib::timeout_future(Duration::from_millis(20)).await;
-        }
-        // No program takes this scheme, so nothing opens.
-        entry::launch("x-exact-test:", Some(&window));
-        native::destroy(&window).await;
-        drop(window);
-        // GTK handles the display's answer about the window before this low priority.
-        glib::timeout_future_with_priority(glib::Priority::LOW, Duration::ZERO).await;
-    });
-}
