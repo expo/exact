@@ -920,6 +920,7 @@ grow = [
   [4, "Deny a kept-secret write before reading its value. `exact:secrets` checked the size of a value, and recorded it for the disclosure check, before it knew whether the call may write."],
   [75, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
   [66, "Name the hosts that refuse sounds in `exact migrate`. `exact migrate` said that no host plays a declared `sound`."],
+  [5, "`exact check <host>` says when errors in the app kept it from asking the host."],
   [8, "Keep a query's panic in its call, and follow deletions and broken links in dev. Three gaps for an app that brings its own Rust:"],
   [4, "`exact check` refuses `--stdin-as` without `--stdin`, so an editor never gets a result for a saved file in place of its buffer."],
 ]
@@ -930,6 +931,9 @@ check = "cargo test -p exact-diag"
 seeded = "cargo test -p exact-diag --test fixtures seeded::seeded_"
 interface = "diag/src/lib.rs"
 ceiling = 903
+grow = [
+  [5, "Every printed finding starts its message with its code, so a reader who looks for one form misses none."],
+]
 
 [[piece]]
 path = "scene"
