@@ -93,6 +93,7 @@ internal class SharedElements {
 
     /** Forget the flights that have ended or whose element no longer shows its name. */
     fun prune(scene: SceneState) {
+        if (flights.isEmpty()) return
         flights.keys.retainAll { id ->
             holders[names[id].orEmpty()]?.id == id && scene.nodeById(id)?.animatingLayout == true
         }
