@@ -7,6 +7,43 @@ use super::*;
 /// Layout rounds equal tiles and rows apart by less than one logical pixel.
 const ROUNDING: f64 = 1.0;
 
+/// How far an item moves to make room. Only a build with tiles has a sideways part.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Shift {
+    #[cfg(all(feature = "tiles", any(not(exact_core_product), exact_tile_reorder)))]
+    pub(super) x: f64,
+    pub(super) y: f64,
+}
+
+impl Shift {
+    pub(super) fn new(x: f64, y: f64) -> Self {
+        #[cfg(not(all(feature = "tiles", any(not(exact_core_product), exact_tile_reorder))))]
+        let _ = x;
+        Self {
+            #[cfg(all(feature = "tiles", any(not(exact_core_product), exact_tile_reorder)))]
+            x,
+            y,
+        }
+    }
+
+    pub(super) fn x(self) -> f64 {
+        #[cfg(all(feature = "tiles", any(not(exact_core_product), exact_tile_reorder)))]
+        return self.x;
+        #[cfg(not(all(feature = "tiles", any(not(exact_core_product), exact_tile_reorder))))]
+        0.0
+    }
+}
+
+/// The list `node` when it is a grid. A build without tiles does not look.
+pub(super) fn grid(lists: &BTreeMap<u64, ReorderListDesc>, node: u64) -> Option<&ReorderListDesc> {
+    let tiles = cfg!(all(
+        feature = "tiles",
+        any(not(exact_core_product), exact_tile_reorder)
+    ));
+    let list = tiles.then(|| lists.get(&node)).flatten();
+    list.filter(|list| list.is_grid())
+}
+
 impl ReorderListDesc {
     fn tiles(&self) -> &[[f64; 2]] {
         #[cfg(all(feature = "tiles", any(not(exact_core_product), exact_tile_reorder)))]
@@ -86,7 +123,7 @@ impl ReorderListDesc {
     }
 
     /// How far each other tile moves when `held` goes in front of `before`.
-    pub(super) fn make_room(&self, held: &str, before: Option<&str>) -> BTreeMap<u64, [f64; 2]> {
+    pub(super) fn make_room(&self, held: &str, before: Option<&str>) -> BTreeMap<u64, Shift> {
         let Some((from, to)) = self.place(held, before) else {
             return BTreeMap::new();
         };
@@ -98,8 +135,9 @@ impl ReorderListDesc {
             } else {
                 return None;
             };
-            let ([x, y, ..], [nx, ny, ..]) = (self.slot_rect(i), self.slot_rect(next));
-            Some((self.slots[i].row_node, [nx - x, ny - y]))
+            let (here, there) = (self.slot_rect(i), self.slot_rect(next));
+            let shift = Shift::new(there[0] - here[0], there[1] - here[1]);
+            Some((self.slots[i].row_node, shift))
         };
         (0..self.slots.len()).filter_map(moved).collect()
     }

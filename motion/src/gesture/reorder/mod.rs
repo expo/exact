@@ -456,7 +456,7 @@ pub struct ReorderSession {
     armed: Option<ArmedState>,
     active: Option<ActiveDrag>,
     /// Mounted sibling row nodes currently holding non-zero displacement in `Engine`.
-    displaced_targets: BTreeMap<u64, [f64; 2]>,
+    displaced_targets: BTreeMap<u64, tiles::Shift>,
     /// Synthetic `Engine` sibling keys created during the current session (cleaned on idle/unmount).
     seeded_siblings: BTreeSet<u64>,
 }
@@ -833,7 +833,7 @@ impl ReorderSession {
                     }
                     let dx = root_x - armed.grab[0];
                     let dy = root_y - armed.grab[1];
-                    let tiles = self.lists[&armed.origin_list_node].is_grid();
+                    let tiles = tiles::grid(&self.lists, armed.origin_list_node).is_some();
                     let activate = if armed.group.is_some() || tiles {
                         dx.hypot(dy) >= slop
                     } else {
@@ -904,8 +904,7 @@ impl ReorderSession {
                         return (false, out);
                     }
                     drag.pointer = [root_x, root_y];
-                    let tiles = (self.lists.get(&drag.origin_list_node))
-                        .is_some_and(ReorderListDesc::is_grid);
+                    let tiles = tiles::grid(&self.lists, drag.origin_list_node).is_some();
                     drag.dx = if drag.group.is_some() || tiles {
                         root_x - drag.grab[0]
                     } else {
