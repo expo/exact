@@ -11,24 +11,24 @@ internal const val SCROLL_SNAP = true
 private const val FLICK_SPEED = 250f
 
 open class ScrollSnapHost : PullRefreshHost() {
-    private class Port(
+    internal class Port(
         val axes: Int, val mandatory: Boolean, val top: Float, val right: Float, val bottom: Float, val left: Float,
     )
 
-    private class Area(
+    internal class Area(
         val xAlign: Int, val yAlign: Int, val stop: Boolean, val x: Float, val y: Float, val width: Float, val height: Float,
     )
 
     /** The areas at which a scroller rests, or 0 on an axis where it rests at none. */
     private class Rest(val generation: Int, var x: Int, var y: Int)
 
-    private val ports = HashMap<Int, Port>()
+    internal val snapPorts = HashMap<Int, Port>()
     private val rests = HashMap<Int, Rest>()
     // Scrollers that moved with their stop, until the canvas that shows them reports the offset.
     private val kept = LinkedHashMap<Int, ScrollOwner>()
     // A node can change its nearest scroller without changing its id.
     private val owners = HashMap<Int, Int>()
-    private val groups = HashMap<Int, MutableMap<Int, Area>>()
+    internal val snapAreas = HashMap<Int, MutableMap<Int, Area>>()
     private var dragOwner: Any? = null
     private var dragAcross = false
     private var settling = false
@@ -45,17 +45,17 @@ open class ScrollSnapHost : PullRefreshHost() {
         private set
 
     internal fun clearSnap() {
-        ports.clear()
+        snapPorts.clear()
         owners.clear()
-        groups.clear()
+        snapAreas.clear()
     }
 
     internal fun removeSnap(id: Int) {
-        ports.remove(id)
+        snapPorts.remove(id)
         val owner = owners.remove(id) ?: return
-        val group = groups.getValue(owner)
+        val group = snapAreas.getValue(owner)
         group.remove(id)
-        if (group.isEmpty()) groups.remove(owner)
+        if (group.isEmpty()) snapAreas.remove(owner)
     }
 
     internal fun readSnap(id: Int, geometry: Int, buf: ByteBuffer) {
@@ -66,7 +66,7 @@ open class ScrollSnapHost : PullRefreshHost() {
             check(axes in 1..3 && mandatory in 0..1)
             val port = Port(axes, mandatory != 0, buf.float, buf.float, buf.float, buf.float)
             check(port.top.isFinite() && port.right.isFinite() && port.bottom.isFinite() && port.left.isFinite())
-            ports[id] = port
+            snapPorts[id] = port
         }
         if (geometry and 64 != 0) {
             val owner = buf.int
@@ -78,7 +78,7 @@ open class ScrollSnapHost : PullRefreshHost() {
             check(area.x.isFinite() && area.y.isFinite() && area.width.isFinite() && area.height.isFinite())
             check(area.width >= 0f && area.height >= 0f)
             owners[id] = owner
-            groups.getOrPut(owner) { HashMap() }[id] = area
+            snapAreas.getOrPut(owner) { HashMap() }[id] = area
         }
     }
 
@@ -132,12 +132,12 @@ open class ScrollSnapHost : PullRefreshHost() {
         else -> node.scrollY
     }
 
-    private fun Port.leading(across: Boolean) = if (across) left else top
-    private fun Port.length(node: SceneNode, across: Boolean) =
+    internal fun Port.leading(across: Boolean) = if (across) left else top
+    internal fun Port.length(node: SceneNode, across: Boolean) =
         if (across) node.shownWidth - left - right else node.shownHeight - top - bottom
 
     /** The offset where an area rests, before the range limits it, or NaN. */
-    private fun Port.stop(area: Area, across: Boolean, length: Float, near: Float): Float {
+    internal fun Port.stop(area: Area, across: Boolean, length: Float, near: Float): Float {
         val start = (if (across) area.x else area.y) - leading(across)
         val excess = (if (across) area.width else area.height) - length
         val align = if (across) area.xAlign else area.yAlign
@@ -155,7 +155,7 @@ open class ScrollSnapHost : PullRefreshHost() {
     // nearest counts.
     private fun Port.resting(node: SceneNode, across: Boolean): Int {
         val length = length(node, across)
-        val group = groups[node.id]
+        val group = snapAreas[node.id]
         if (group == null || axes and (if (across) 1 else 2) == 0 || length <= 0f) return 0
         val at = offset(node, across)
         val maximum = if (across) node.maxScrollX else node.maxScrollY
@@ -176,7 +176,7 @@ open class ScrollSnapHost : PullRefreshHost() {
     /** Before a revision, notes the stop at which each scroller rests. */
     internal fun holdStops(nodes: Map<Int, SceneNode>, renewed: IntArray) {
         rests.clear()
-        for ((id, port) in ports) {
+        for ((id, port) in snapPorts) {
             val node = nodes[id] ?: continue
             if (id in renewed) continue
             val x = port.resting(node, true)
@@ -192,14 +192,14 @@ open class ScrollSnapHost : PullRefreshHost() {
     internal fun keepStops(nodes: Map<Int, SceneNode>, placed: (SceneNode) -> Boolean, moved: (SceneNode) -> Unit) {
         for ((id, rest) in rests) {
             val node = nodes[id]?.takeIf { it.generation == rest.generation } ?: continue
-            val port = ports[id] ?: continue
+            val port = snapPorts[id] ?: continue
             fun place(across: Boolean, area: Int): Float {
                 val at = if (across) node.scrollX else node.scrollY
                 val length = port.length(node, across)
                 if (area == 0 || length <= 0f || port.axes and (if (across) 1 else 2) == 0) return at
                 val from = offset(node, across)
                 val maximum = if (across) node.maxScrollX else node.maxScrollY
-                val stop = groups[id]?.get(area)?.let { port.stop(it, across, length, from) } ?: Float.NaN
+                val stop = snapAreas[id]?.get(area)?.let { port.stop(it, across, length, from) } ?: Float.NaN
                 val shift = when {
                     !stop.isNaN() -> stop.coerceIn(0f, maximum) - from
                     port.mandatory -> nearestStop(node, across, from) - from
@@ -238,8 +238,8 @@ open class ScrollSnapHost : PullRefreshHost() {
 
     /** `speed` is the speed of the offset at the release, in points a second. */
     internal fun snapTarget(node: SceneNode, across: Boolean, projected: Float, speed: Float = 0f, free: Boolean = false): Float {
-        val port = ports[node.id] ?: return projected
-        val group = groups[node.id] ?: return projected
+        val port = snapPorts[node.id] ?: return projected
+        val group = snapAreas[node.id] ?: return projected
         val axis = if (across) 1 else 2
         if (port.axes and axis == 0) return projected
         val length = port.length(node, across)

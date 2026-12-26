@@ -701,7 +701,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     exact_plan::EventKind::Scrolldragstart
                     | exact_plan::EventKind::Scrolldragend => drags = true,
                     exact_plan::EventKind::Scroll => listeners |= exact_scene::flag::SCROLLCHANGES,
-                    exact_plan::EventKind::Scrollend => {
+                    exact_plan::EventKind::Scrollend | exact_plan::EventKind::Scrollsnapchange => {
                         listeners |= exact_scene::flag::SCROLLCOMPLETION
                     }
                     #[cfg(any(not(exact_core_product), exact_swipe_toggles))]

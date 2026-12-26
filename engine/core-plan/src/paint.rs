@@ -1256,6 +1256,22 @@ impl core::ops::Deref for Reader<'_> {
         self.core
     }
 }
+/// The key of the innermost loop row around `id`, a number as its decimal text.
+pub fn loop_key(core: &exact_core::CoreSession, id: SlotId) -> Option<&str> {
+    let exact_core::keyed::Scalar::Utf8(path) = core.repeated_row(id)?.key(0)? else {
+        return None;
+    };
+    let rows = exact_core_regions::template::occurrences(path).filter_map(|identity| {
+        match identity.split_once(':')? {
+            ("s" | "n" | "b", key) => Some(key),
+            // A repeated key is numbered: `d1:s:Harbor`.
+            (tag, typed) if tag.starts_with('d') => Some(typed.split_once(':')?.1),
+            _ => None,
+        }
+    });
+    rows.last()
+}
+
 impl<'a> Reader<'a> {
     pub fn has_canvas_colour_scopes(&self) -> bool {
         self.paint.is_some_and(|paint| paint.scoped)

@@ -249,6 +249,17 @@ fn a_drag_of_a_list_is_refused_with_what_windows_has() {
 }
 
 #[test]
+fn a_snap_change_is_refused_with_what_windows_has() {
+    let why = refused(&plan(
+        "component App:\n  state stops = 0\n  action settled:\n    stops = stops + 1\n  view:\n    scroll height=80 scrollsnapchange=settled:\n      text \"Hello\"\n",
+    ));
+    assert!(
+        why.contains("`scrollsnapchange`") && why.contains("button"),
+        "{why}"
+    );
+}
+
+#[test]
 fn seeded_an_iframe_shows_a_passive_document_of_the_app() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("terms.html"), "<p>Terms").unwrap();

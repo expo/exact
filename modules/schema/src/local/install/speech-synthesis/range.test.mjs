@@ -9,7 +9,7 @@ async function readAlong(seed) {
     SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
     speechSynthesis: {
       speak(u) { current = u; },
-      cancel() { cancels++; current.onerror(); },
+      cancel() { cancels++; current.onerror({error: "interrupted"}); },
     },
   });
   reader.cancelSpeech();
@@ -62,4 +62,63 @@ test("only the speaking utterance can move or clear a UTF-16 mark", async () => 
   await readAlong();
   await assert.rejects(readAlong("code point offset"), {code: "ERR_ASSERTION"});
   await assert.rejects(readAlong("wrong completion"), {code: "ERR_ASSERTION"});
+});
+
+async function endEach(seed) {
+  const spoken = [];
+  const reader = implementation({}, {
+    SpeechSynthesisUtterance: class { constructor(text) { this.text = text; this.rate = 1; } },
+    speechSynthesis: {
+      speak(u) {
+        if (u.text === "refused") throw Error("no voice");
+        spoken.push(u);
+      },
+      cancel() {},
+    },
+  });
+  const say = rate => ({...reader.speak({text: "明日は雨です", lang: "ja-JP", rate}), u: spoken.at(-1)});
+  const end = ({id}) => reader.speechSynthesisEnd({utterance: id});
+
+  const first = say(0.6);
+  assert.equal(first.u.rate, 0.6);
+  if (seed !== "no start") first.u.onstart();
+  const replaced = end(first);
+  const second = say(null);
+  assert.equal(second.u.rate, 1);
+  assert.deepEqual(await replaced, {utterance: first.id, error: "interrupted"});
+  (seed === "late end" ? second : first).u.onerror({error: "interrupted"});
+  first.u.onend();
+  const both = Promise.all([end(second), end(second)]);
+  second.u.onstart();
+  second.u.onend();
+  second.u.onerror({error: "synthesis-failed"});
+  const finished = {utterance: second.id, error: null};
+  assert.deepEqual(await both, [finished, finished]);
+  assert.deepEqual(await end(second), finished);
+  assert.deepEqual(await end(first), {utterance: first.id, error: "interrupted"});
+
+  const failed = say(1);
+  failed.u.onerror({error: seed === "other error" ? "canceled" : "network"});
+  assert.equal((await end(failed)).error, "network");
+  const waiting = say(1);
+  reader.cancelSpeech();
+  assert.equal((await end(waiting)).error, "canceled");
+  assert.throws(() => reader.speak({text: "refused", lang: "ja-JP"}), /no voice/);
+  assert.equal((await end({id: String(Number(waiting.id) + 1)})).error, "synthesis-failed");
+  for (const rate of [0, 0.09, 10.1, NaN]) assert.throws(() => say(rate), /0\.1 to 10/);
+  assert.throws(() => reader.speechSynthesisEnd({utterance: "unknown"}), /last utterances/);
+  const last = say(10);
+  for (let i = 0; i < 32; i++) say(1);
+  assert.equal((await end(last)).error, "canceled");
+  say(1);
+  assert.throws(() => end(last), /last utterances/);
+  const open = end({id: String(Number(last.id) + 33)});
+  reader.destroy();
+  assert.equal((await open).error, "canceled");
+}
+
+test("each utterance answers once how it ended", async () => {
+  await endEach();
+  for (const seed of ["no start", "late end", "other error"])
+    await assert.rejects(endEach(seed), {code: "ERR_ASSERTION"}, seed);
 });

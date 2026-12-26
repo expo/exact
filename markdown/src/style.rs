@@ -144,6 +144,8 @@ pub(crate) struct Analysis {
     pub footnotes: Vec<(String, Vec<B>, Option<B>)>,
     /// The inline atoms, sorted (LLP 1045.000 D1).
     pub atoms: Vec<atoms::Found>,
+    /// (character reference, what it reads as), sorted; one can lie in an atom.
+    pub references: Vec<(B, char)>,
 }
 
 fn touches(reveal: &Option<B>, construct: &B) -> bool {
@@ -463,11 +465,15 @@ fn analyze(
                     let range = block.content[0].clone();
                     let text = &source[range.clone()];
                     match crate::segment::figure(text) {
-                        Some(("", target, false)) if !block.cell => out.marks.push(Mark {
-                            range,
-                            flags: LINK,
-                            href: Some(inline::Href::Owned(target.to_string())),
-                        }),
+                        Some(("", target, false))
+                            if !block.cell && !text.trim_start().starts_with('<') =>
+                        {
+                            out.marks.push(Mark {
+                                range,
+                                flags: LINK,
+                                href: Some(inline::Href::Owned(target.to_string())),
+                            })
+                        }
                         _ => scan_content(
                             source,
                             block,
@@ -503,6 +509,7 @@ fn analyze(
                 }
                 let inside = |r: &B| in_atom(&found, r);
                 out.hidden.retain(|(m, _)| !inside(m));
+                out.references.retain(|(r, _)| !inside(r));
                 out.footnotes.retain(|(r, _)| !inside(r));
                 out.marks
                     .retain(|m| m.flags & MARKER == 0 || !inside(&m.range));
@@ -523,6 +530,7 @@ fn analyze(
                 analysis.hidden.push(marker);
             }
         }
+        analysis.references.append(&mut out.references);
         for (range, label) in out.footnotes.drain(..) {
             if revealed {
                 out.marks.push(Mark {
@@ -615,6 +623,8 @@ fn styled(source: &str, offsets: &Offsets, analysis: Analysis, atoms: &Atoms) ->
         constructs,
         footnotes,
         atoms: found_atoms,
+        // An editor shows a reference as written.
+        references: _,
     } = analysis;
     // A link's label is scanned before the link, so an image in it comes first.
     let mut links = Vec::new();

@@ -165,6 +165,29 @@ component App:
 }
 
 #[test]
+fn interactive_ios_admits_a_sound_and_a_session_does_not() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::create_dir(dir.join("assets")).unwrap();
+    let write = |file: &str, bytes: &[u8]| fs::write(dir.join(file), bytes).unwrap();
+    write(
+        "app.json",
+        br#"{"app":{"id":"org.example.pad","name":"Pad"}}"#,
+    );
+    write(
+        "assets/tick.wav",
+        include_bytes!("../../../../semantics/corpus/actions/assets/tick.wav"),
+    );
+    write(
+        "app.contract",
+        b"sound \"assets/tick.wav\"\ncomponent App:\n  action hit:\n    playSound(\"assets/tick.wav\")\n  view:\n    button \"Hit\" press=hit\n",
+    );
+    let preview = Resident::preflight_interactive(DEV_SESSION, dir).unwrap();
+    assert!(matches!(preview.host, InteractiveHost::Resident));
+    assert!(ios_error(dir).contains("Omit the sounds"));
+}
+
+#[test]
 fn dev_repeats_the_check_for_a_construct_the_host_lacks() {
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();

@@ -1385,3 +1385,32 @@ component App:
             .contains("services.registerPickedFiles"));
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn exact_build_compiles_in_the_folder_of_the_app_for_every_output() {
+    use super::{build_artifacts, MacosBuildOptions, ReleaseOptions, DEFAULT_OUT};
+    let app = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| fs::write(app.path().join(name), text).unwrap();
+    write("app.contract", "component App:\n  view:\n    text \"Hi\"\n");
+    write("app.json", r#"{"app":{"id":"dev.example.hi","name":"Hi"}}"#);
+    // The build refuses this file after it has chosen where to compile.
+    write("delivery.json", "{}");
+    let options = MacosBuildOptions {
+        release: true,
+        unsigned: true,
+        out_dir: Some(out.path().into()),
+        ..Default::default()
+    };
+    let caches = app.path().join(DEFAULT_OUT).join("work/.mac-build.lock");
+    for shares_caches in [false, true] {
+        let release = ReleaseOptions {
+            shares_caches,
+            ..Default::default()
+        };
+        assert!(build_artifacts(app.path(), &options, &release).is_err());
+        assert_eq!(caches.exists(), shares_caches);
+    }
+    assert!(out.path().join("work/.mac-build.lock").exists());
+}
