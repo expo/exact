@@ -120,10 +120,21 @@ fn the_extension_lays_out_what_the_check_admits() {
     let probe = work.join("Probe");
     args.push(main.display().to_string());
     args.push(session(true).unwrap().display().to_string());
-    args.extend(["-o".into(), probe.display().to_string()]);
+    args.extend(strings(&["-emit-executable", "-o"]));
+    args.push(probe.display().to_string());
     crate::run_swift(&args, &work).unwrap();
     let simulator = crate::simulator::Simulator::named_for_automation("widgets").unwrap();
     let output = simulator.run_probe(&probe).unwrap();
     let drawn = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(drawn, "", "{output:?}");
+    let expected = "\
+0,0 160x220 ground ffffffff border 2.0
+10,10 140x28 Kettle 22/400 112233ff heading
+10,40 140x23 Seen 20/700 112233ff
+10,65 140x12 Decoration 10/0 112233ff hidden
+10,79 60x36 One two three four five six 10/0 112233ff
+10,117 0x24
+10,117 20x24 One two 10/0 112233ff
+148,2 10x10 ground ffff border 0.0
+";
+    assert_eq!(drawn, expected, "{output:?}");
 }

@@ -104,7 +104,7 @@ fn module(
 
     let mut args = strings(&["--sdk", sdk_name]);
     args.extend(swift_link::optimized_module(NAME, "6", sdk, triple));
-    args.extend(["-emit-executable".into(), "-I".into()]);
+    args.push("-I".into());
     args.push(work.display().to_string());
     args.push("-import-objc-header".into());
     args.push(root().join("apple/include/Session.h").display().to_string());
@@ -162,12 +162,11 @@ pub(super) fn package(
     let work = ctx.out.join("widgets");
     let triple = ctx.triple.replace(ctx.minimum_os, minimum_os);
     let mut args = module(&work, &entries, ctx.sdk_name, ctx.sdk, &triple)?;
-    args.push("-application-extension".into());
     args.push(session(ctx.options.simulator)?.display().to_string());
     let executable = extension.join(NAME);
     args.extend(strings(&["-Xlinker", "-dead_strip", "-o"]));
     args.push(executable.display().to_string());
-    let sections = swift_link::entitle_simulator(
+    let sections = swift_link::link_extension(
         &mut args,
         &extension,
         ctx.options.simulator,

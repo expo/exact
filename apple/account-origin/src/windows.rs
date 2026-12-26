@@ -158,6 +158,10 @@ impl Mounts {
         self.windows.remove(&id);
     }
 
+    pub(crate) fn ids(&self) -> Vec<u64> {
+        self.windows.keys().copied().collect()
+    }
+
     pub(crate) fn mount(&self, id: u64) -> u64 {
         self.windows.get(&id).map_or(0, |(_, mount)| mount.id)
     }

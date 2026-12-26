@@ -199,8 +199,6 @@ pub(super) fn link_arguments(
     source_paths(&mut args, ctx.swift_cache_root, ctx.sdk);
     collect(ctx, &mut args, "widget");
     args.extend(strings(&[
-        "-application-extension",
-        "-emit-executable",
         &intent(ctx).display().to_string(),
         &root()
             .join("apple/widgets/Widgets.swift")
@@ -209,7 +207,7 @@ pub(super) fn link_arguments(
         "-o",
         &executable.display().to_string(),
     ]));
-    let sections = swift_link::entitle_simulator(
+    let sections = swift_link::link_extension(
         &mut args,
         &bundle,
         ctx.options.simulator,
