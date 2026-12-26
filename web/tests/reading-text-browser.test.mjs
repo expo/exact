@@ -1,4 +1,4 @@
-import {afterAll, beforeAll, describe, expect, test} from 'bun:test';
+import {afterAll, beforeAll, beforeEach, describe, expect, test} from 'bun:test';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -12,7 +12,9 @@ component App:
   state shown: string[] = []
   state picked: string[4] = []
   state width = 340
-  state broken = false
+  state marked: string[] = []
+  state color: option<string> = none
+  state refused = ""
   derive sentence = [
     ReadingRun(id="tomorrow", base="明日", reading=some("あした"), spans=[]),
     ReadingRun(id="topic", base="は", reading=none, spans=[]),
@@ -29,24 +31,42 @@ component App:
     ReadingRun(id="eat", base="食", reading=some("た"), spans=[]),
     ReadingRun(id="eats", base="べる。", reading=none, spans=[]),
   ]
-  derive emoji = [ReadingRun(id="tea", base="🍵茶", reading=some("ちゃ"), spans=[ReadingSpan(id="half", start=1, end=3)])]
+  derive repeated = [
+    ReadingRun(id="here", base="ここ", reading=none, spans=[ReadingSpan(id="twice", start=0, end=2)]),
+  ]
+  derive tea = [ReadingRun(id="tea", base="🍵茶", reading=some("ちゃ"), spans=(
+    refused == "cut" ? [ReadingSpan(id="half", start=1, end=3)]
+    : refused == "overlap" ? [ReadingSpan(id="all", start=0, end=3), ReadingSpan(id="leaf", start=2, end=3)]
+    : refused == "inverted" ? [ReadingSpan(id="back", start=3, end=2)]
+    : []
+  ))]
   action reveal:
     shown = ["tomorrow", "tokyo", "today", "will", "hear", "eat"]
   action narrow:
     width = 90
   action open(id: string):
     picked = picked.concat([id])
-  action break:
-    broken = true
+  action mark(ids: string[]):
+    marked = ids
+  action paint:
+    color = some("rgb(0, 128, 0)")
+  action refuse(what: string):
+    refused = what
   view:
     column width=width font-size=20:
-      reading-text testId="sentence" runs=sentence revealed=shown scale=0.45 activated=open width="100%" min-height=1
-      reading-text testId="more" runs=more revealed=shown width="100%" min-height=1
-      if broken:
-        reading-text testId="emoji" runs=emoji revealed=shown activated=open width="100%" min-height=1
+      reading-text testId="sentence" runs=sentence revealed=shown highlighted=marked highlightColor=color scale=0.45 activated=open width="100%" min-height=1
+      reading-text testId="more" runs=more revealed=shown highlighted=marked highlightColor=color width="100%" min-height=1
+      reading-text testId="repeated" runs=repeated revealed=[] highlighted=[] activated=open width="100%" min-height=1
+      if refused != "":
+        reading-text runs=tea revealed=[] scale=(refused == "scale" ? 1.5 : 0.5) highlightColor=(refused == "color" ? some("loud") : none) width="100%" min-height=1
       button "Reveal" press=reveal
       button "Narrow" press=narrow
-      button "Break" press=break
+      button "Mark span" press=mark(["capital"])
+      button "Mark runs" press=mark(["capital", "tokyo", "today", "will", "nobody"])
+      button "Paint" press=paint
+      button "Unmark" press=mark([])
+      for what in ["cut", "overlap", "inverted", "scale", "color"] key=what:
+        button ("Refuse " + what) press=refuse(what)
       text picked.join(" ") testId="picked"
 `;
 
@@ -71,7 +91,7 @@ const layout = page => page.evaluate(() => {
       for (const {left, right, top, bottom} of range.getClientRects()) {
         // A font's ascent and descent reach past the em square that holds a character.
         const middle = (top + bottom) / 2;
-        found.push({left, right, top: middle - size / 2, bottom: middle + size / 2});
+        found.push({text: texts.currentNode.data, left, right, top: middle - size / 2, bottom: middle + size / 2});
       }
     }
     return found;
@@ -95,38 +115,133 @@ describe(engine, () => {
   const errors = [];
   beforeAll(async () => {
     browser = await suiteBrowser(engine);
-    page = await publishedPage(root, join(root, 'site-' + engine), browser);
+    page = await publishedPage(root, join(root, 'site-' + engine), {newPage: () => browser.newPage({hasTouch: true})});
+    // Below the test's own limit, which ends the browser for the tests after it.
+    page.setDefaultTimeout(4000);
     page.on('console', async message => {
       // Firefox gives an error's text only as its value.
       if (message.type() === 'error') for (const value of message.args()) errors.push(await value.evaluate(error => String(error)));
     });
-    await page.locator('rt').nth(5).waitFor({state: 'attached'});
   }, 60000);
+  beforeEach(async () => {
+    await page.setViewportSize({width: 400, height: 700});
+    await page.goto('https://app.test/');
+    await page.locator('rt').nth(5).waitFor({state: 'attached'});
+  });
   afterAll(() => browser?.close());
-  const picked = text => page.getByTestId('picked').and(page.getByText(text, {exact: true})).waitFor();
 
-  test('a reveal keeps the lines, the selection and the scroll position', async () => {
-    await page.setViewportSize({width: 400, height: 120});
-    await page.getByText('Narrow').click();
+  const picked = text => page.getByTestId('picked').and(page.getByText(text, {exact: true})).waitFor();
+  const part = name => page.getByRole('button', {name, exact: true});
+  // A click from script leaves the selection and the scroll position alone.
+  const press = name => part(name).evaluate(button => button.click());
+  const narrow = async () => {
+    await press('Narrow');
     await page.waitForFunction(() => document.querySelector('p:has(> ruby)').getBoundingClientRect().width === 90);
+  };
+  const reveal = async () => {
+    await press('Reveal');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('rt')).visibility === 'visible');
+  };
+  /** Selects from the first sentence into the second, scrolls, and keeps a node to compare later. */
+  const select = async () => {
+    await page.setViewportSize({width: 400, height: 120});
     await page.evaluate(() => {
-      const [first, second] = document.querySelectorAll('p:has(> ruby)');
-      window.kept = first.querySelector('ruby');
-      getSelection().setBaseAndExtent(kept.firstChild, 1, second.querySelector('ruby').firstChild, 1);
+      const [first, second] = [...document.querySelectorAll('ruby > span')].filter(base => /明日|今日/.test(base.textContent));
+      window.kept = first;
+      getSelection().setBaseAndExtent(first.firstChild, 1, second.firstChild, 1);
       scrollTo(0, 40);
     });
+  };
+  const drag = async (from, to) => {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, {steps: 8});
+    await page.mouse.up();
+  };
+
+  test('a reveal keeps the lines, the selection and the scroll position', async () => {
+    await narrow();
+    await select();
     const hidden = await layout(page);
     expect(hidden.scroll).toBe(40);
     expect(hidden.bases.length).toBeGreaterThan(8);
     expect(await page.getByTestId('sentence').ariaSnapshot()).not.toContain('とうきょう');
-    await page.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent === 'Reveal').click());
-    await page.waitForFunction(() => getComputedStyle(document.querySelector('rt')).visibility === 'visible');
+    await reveal();
     expect(await layout(page)).toEqual(hidden);
-    expect(await page.evaluate(() => kept === document.querySelector('ruby'))).toBe(true);
+    expect(await page.evaluate(() => kept === document.querySelector('ruby > span'))).toBe(true);
     expect(await page.getByTestId('sentence').ariaSnapshot()).toContain('とうきょう');
   });
 
+  test('a highlight paints bases alone and keeps the lines, the selection and the scroll position', async () => {
+    await narrow();
+    await reveal();
+    await select();
+    const before = await layout(page);
+    const spoken = await page.getByTestId('sentence').ariaSnapshot();
+    const colors = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('p:has(> ruby) span')]
+      .map(node => [node.textContent, getComputedStyle(node).backgroundImage.match(/gradient\((.*?\)) /)?.[1]])
+      .filter(([, color]) => color)));
+    for (const [button, bases] of [['Mark span', ['京']], ['Mark runs', ['京', '東京', '今日', '志']], ['Paint', ['京', '東京', '今日', '志']], ['Unmark', []]]) {
+      await press(button);
+      const green = button === 'Paint';
+      await until(async () => {
+        const now = await colors();
+        return Object.keys(now).sort().join() === [...bases].sort().join() && Object.values(now).every(color => (color === 'rgb(0, 128, 0)') === green);
+      }, button);
+      if (!green) for (const color of Object.values(await colors())) expect(color).toMatch(/[,/] 0\.25\)$/);
+      expect(await layout(page)).toEqual(before);
+      expect(await page.getByTestId('sentence').ariaSnapshot()).toBe(spoken);
+      expect(await page.evaluate(() => kept === document.querySelector('ruby > span'))).toBe(true);
+    }
+  });
+
+  test('a highlight fills the em boxes of its base and no other pixel', async () => {
+    await narrow();
+    await reveal();
+    const {bases, readings} = await layout(page);
+    const named = bases.filter(base => ['東', '京', '今日', '志'].includes(base.text));
+    const plain = await page.screenshot({clip: {x: 0, y: 0, width: 400, height: 400}});
+    await press('Paint');
+    await press('Mark runs');
+    await page.waitForFunction(() => [...document.querySelectorAll('ruby > span')].some(base => getComputedStyle(base).backgroundImage !== 'none'));
+    const marked = await page.screenshot({clip: {x: 0, y: 0, width: 400, height: 400}});
+    /** The box around each connected area of changed pixels. */
+    const areas = await page.evaluate(async images => {
+      const [a, b] = await Promise.all(images.map(async data => {
+        const image = await createImageBitmap(await (await fetch('data:image/png;base64,' + data)).blob());
+        const pen = new OffscreenCanvas(image.width, image.height).getContext('2d');
+        pen.drawImage(image, 0, 0);
+        return pen.getImageData(0, 0, image.width, image.height);
+      }));
+      const changed = new Set(), found = [];
+      for (let i = 0; i < a.data.length; i += 4) if ([0, 1, 2].some(c => a.data[i + c] !== b.data[i + c])) changed.add(i / 4);
+      for (const first of changed) {
+        const box = {left: Infinity, right: 0, top: Infinity, bottom: 0}, next = [first];
+        changed.delete(first);
+        while (next.length) {
+          const at = next.pop(), x = at % a.width, y = Math.floor(at / a.width);
+          Object.assign(box, {left: Math.min(box.left, x), right: Math.max(box.right, x + 1), top: Math.min(box.top, y), bottom: Math.max(box.bottom, y + 1)});
+          for (const near of [at - 1, at + 1, at - a.width, at + a.width]) if (changed.delete(near)) next.push(near);
+        }
+        found.push(box);
+      }
+      return found;
+    }, [plain.toString('base64'), marked.toString('base64')]);
+    for (const base of named) expect(areas.some(area => overlap(area, base)), JSON.stringify(base)).toBe(true);
+    for (const area of areas) {
+      const inside = named.filter(base => overlap(area, base));
+      expect(inside.length, JSON.stringify(area)).toBeGreaterThan(0);
+      for (const [edge, want] of [
+        ['left', Math.min(...inside.map(base => base.left))], ['right', Math.max(...inside.map(base => base.right))],
+        ['top', Math.min(...inside.map(base => base.top))], ['bottom', Math.max(...inside.map(base => base.bottom))],
+      ]) expect(Math.abs(area[edge] - want), edge + JSON.stringify([area, inside])).toBeLessThanOrEqual(1);
+      for (const reading of readings) expect(overlap(area, reading), JSON.stringify([area, reading])).toBe(false);
+    }
+  });
+
   test('a reading stays clear of its neighbors and of the line above', async () => {
+    await narrow();
+    await reveal();
     const {bases, readings} = await layout(page);
     expect(readings.length).toBeGreaterThanOrEqual(6);
     for (const [i, reading] of readings.entries()) {
@@ -139,13 +254,11 @@ describe(engine, () => {
   });
 
   test('a click or a key sends the span, and a drag across it copies the base text once', async () => {
-    await page.setViewportSize({width: 400, height: 600});
-    const capital = page.getByRole('button', {name: '京', exact: true});
     // The person can have the sentence selected.
     await page.getByTestId('sentence').evaluate(node => getSelection().selectAllChildren(node));
-    await capital.click();
+    await part('京').click();
     await picked('capital');
-    await page.getByRole('button', {name: '東', exact: true}).press('Enter');
+    await part('東').press('Enter');
     await picked('capital east');
 
     const [from, to] = await page.evaluate(() => {
@@ -156,13 +269,10 @@ describe(engine, () => {
         const box = [...range.getClientRects()].at(end ? -1 : 0);
         return [end ? box.right - 1 : box.left + 1, (box.top + box.bottom) / 2];
       };
-      return [at(line.firstChild.firstChild, false), at(line.lastChild.lastChild, true)];
+      return [at(line.firstChild.firstChild, false), at(line.lastChild, true)];
     });
     await page.evaluate(() => getSelection().removeAllRanges());
-    await page.mouse.move(...from);
-    await page.mouse.down();
-    await page.mouse.move(...to, {steps: 8});
-    await page.mouse.up();
+    await drag(from, to);
     await page.keyboard.press('ControlOrMeta+c');
     await page.evaluate(() => document.body.append(document.createElement('textarea')));
     await page.locator('textarea').focus();
@@ -171,21 +281,55 @@ describe(engine, () => {
     await page.locator('textarea').evaluate(field => field.remove());
 
     // A drag inside one span ends in a click on it.
-    const box = await capital.boundingBox();
-    await page.mouse.move(box.x + 3, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width - 3, box.y + box.height / 2, {steps: 4});
-    await page.mouse.up();
+    const box = await part('京').boundingBox();
+    const middle = box.y + box.height / 2;
+    await drag([box.x + 3, middle], [box.x + box.width - 3, middle]);
     expect(await page.evaluate(() => getSelection().toString())).toBe('京');
     await page.evaluate(() => getSelection().removeAllRanges());
-    await page.getByRole('button', {name: '東', exact: true}).press(' ');
+    await part('東').press(' ');
     await picked('capital east east');
   });
 
-  test('a span that cuts a character is refused by name', async () => {
-    await page.getByText('Break').click();
-    await page.getByText('View unavailable. Retry').waitFor();
-    await until(() => errors.length, 'error');
-    expect(errors.join('\n')).toContain('Span "half" of run "tea" covers 1 to 3');
+  test('a drag over the second of two equal characters selects it and sends nothing', async () => {
+    const box = await part('ここ').boundingBox();
+    const middle = box.y + box.height / 2;
+    await part('ここ').evaluate(node => getSelection().setBaseAndExtent(node.firstChild, 0, node.firstChild, 1));
+    // From the end, because a press beside the selected character would drag that one away.
+    await drag([box.x + box.width - 2, middle], [box.x + box.width / 2 + 2, middle]);
+    expect(await page.evaluate(() => [getSelection().toString(), getSelection().getRangeAt(0).startOffset])).toEqual(['こ', 1]);
+    await part('京').press('Enter');
+    await picked('capital');
   });
+
+  test('a tap sends the span', async () => {
+    await part('京').tap();
+    await picked('capital');
+  });
+
+  // Headless Chromium selects no text by touch, so this holds only that the press is no click.
+  test.if(engine === 'chromium')('a long press sends nothing', async () => {
+    const box = await part('京').boundingBox();
+    const touch = await page.context().newCDPSession(page);
+    await touch.send('Input.synthesizeTapGesture', {
+      x: box.x + box.width / 2, y: box.y + box.height / 2, duration: 1000, gestureSourceType: 'touch',
+    });
+    await part('東').press('Enter');
+    await picked('east');
+  });
+
+  for (const [what, message] of [
+    ['cut', 'Span "half" of run "tea" covers 1 to 3'],
+    ['overlap', 'Span "leaf" of run "tea" covers 2 to 3'],
+    ['inverted', 'Span "back" of run "tea" covers 3 to 2'],
+    ['scale', 'Give scale a number above 0 and up to 1'],
+    ['color', 'Give highlightColor a CSS color'],
+  ]) {
+    test(`a view is refused by name: ${what}`, async () => {
+      errors.length = 0;
+      await press('Refuse ' + what);
+      await page.getByText('View unavailable. Retry').waitFor();
+      await until(() => errors.length, 'error');
+      expect(errors.join('\n')).toContain(message);
+    });
+  }
 });
