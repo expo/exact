@@ -104,7 +104,8 @@ internal open class MapCamera(protected val context: Context, events: ExactNativ
     /** The library can draw lines and areas. */
     protected open fun styled(style: Style) {}
 
-    open fun touched(event: MotionEvent) {}
+    /** Whether the event presses a marker. */
+    open fun touched(event: MotionEvent) = false
 
     final override fun setProps(props: Map<String, String>) {
         val center: Place
@@ -296,8 +297,10 @@ internal class Frame(context: Context, private val owner: MapCamera) :
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         // A finger that starts on the map moves the map, not the page around it.
         if (event.actionMasked == MotionEvent.ACTION_DOWN) parent?.requestDisallowInterceptTouchEvent(true)
-        owner.touched(event)
-        return super.dispatchTouchEvent(event)
+        val action = event.action
+        // The map had the start of the touch, which can become a pan. A press takes it back.
+        if (owner.touched(event)) event.action = MotionEvent.ACTION_CANCEL
+        return super.dispatchTouchEvent(event).also { event.action = action }
     }
 
     /** How far the system's bars and the display's cutout reach over each edge of the view. */

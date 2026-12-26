@@ -3,11 +3,15 @@ package android.view
 import android.content.Context
 import android.graphics.Insets
 import android.graphics.drawable.Drawable
+import android.os.SystemClock
 
-class MotionEvent(val actionMasked: Int, val x: Float, val y: Float) {
+class MotionEvent(var action: Int, val x: Float, val y: Float) {
+    val actionMasked get() = action
+
     companion object {
         const val ACTION_DOWN = 0
         const val ACTION_UP = 1
+        const val ACTION_CANCEL = 3
     }
 }
 
@@ -84,6 +88,7 @@ open class View(val context: Context) {
     var contentDescription: CharSequence? = null
     var layoutParams: ViewGroup.LayoutParams? = null
     open val parent: ViewParent? = Window.parent
+    var group: ViewGroup? = null
     val viewTreeObserver = Window.observer
     val rootView get() = Window.root
     val rootWindowInsets get() = Window.insets
@@ -109,6 +114,7 @@ open class View(val context: Context) {
     protected open fun onDetachedFromWindow() = Unit
     open fun onVisibilityAggregated(visible: Boolean) = Unit
 
+    fun bringToFront() { group!!.children.run { remove(this@View); add(this@View) } }
     fun attach() = onAttachedToWindow()
     fun detach() = onDetachedFromWindow()
 }
@@ -122,21 +128,36 @@ open class ViewGroup(context: Context) : View(context) {
     }
 
     val children = mutableListOf<View>()
-    fun addView(view: View) { children.add(view) }
+    fun addView(view: View) { view.group = this; children.add(view) }
     fun addView(view: View, at: Int, params: LayoutParams) { view.layoutParams = params; children.add(at, view) }
     fun removeView(view: View) { children.remove(view) }
     fun removeAllViews() = children.clear()
+    override fun dispatchTouchEvent(event: MotionEvent) =
+        children.asReversed().any { it.dispatchTouchEvent(event) } || onTouchEvent(event)
 }
 
+/** Like Android's, it takes a listener of this class for double taps too, and then the second tap is no single one. */
 class GestureDetector(context: Context, private val listener: SimpleOnGestureListener) {
-    open class SimpleOnGestureListener { open fun onSingleTapUp(event: MotionEvent) = false }
+    interface OnDoubleTapListener
+    open class SimpleOnGestureListener : OnDoubleTapListener { open fun onSingleTapUp(event: MotionEvent) = false }
 
-    private var down: MotionEvent? = null
+    private var down: Pair<Float, Float>? = null
+    private var doubles: OnDoubleTapListener? = listener
+    private var lastUp = -1000L
+    private var second = false
+    fun setOnDoubleTapListener(listener: OnDoubleTapListener?) { doubles = listener }
     fun setIsLongpressEnabled(enabled: Boolean) = check(!enabled)
     fun onTouchEvent(event: MotionEvent): Boolean {
         val from = down
-        down = event.takeIf { it.actionMasked == MotionEvent.ACTION_DOWN }
-        if (from == null || down != null) return false
-        return kotlin.math.abs(event.x - from.x) + kotlin.math.abs(event.y - from.y) < 16 && listener.onSingleTapUp(event)
+        val now = SystemClock.uptimeMillis()
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            down = event.x to event.y
+            second = doubles != null && now - lastUp < 300
+            return false
+        }
+        down = null
+        lastUp = now
+        if (from == null || second) return false
+        return kotlin.math.abs(event.x - from.first) + kotlin.math.abs(event.y - from.second) < 16 && listener.onSingleTapUp(event)
     }
 }

@@ -691,7 +691,7 @@ pub fn stage_hybrid(
                 write(dir, name, &*source)?;
                 sources += 1;
             }
-            let (schema, _) = maps::record(plan);
+            let schema = local::maps::projected(local::maps::has_layers(plan));
             (schema, maps::KOTLIN_PACKAGE.into(), Vec::new())
         } else {
             if ext != id {

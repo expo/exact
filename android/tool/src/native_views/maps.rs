@@ -65,8 +65,9 @@ pub(super) fn style(config: &serde_json::Value, app: &Path) -> Result<String> {
     {
         return Ok(url.into());
     }
-    let bundled = url.starts_with("assets/") && app.join(url).is_file();
-    reject_if!(!bundled => "`styleUrl` of {ID} is {url:?}. On Android, write the whole https:// address of the style, or a file under assets/.");
+    let plain = url.split('/').all(|part| !matches!(part, "" | "." | ".."));
+    let bundled = plain && url.starts_with("assets/") && app.join(url).is_file();
+    reject_if!(!bundled => "`styleUrl` of {ID} is {url:?}. On Android, write the whole https:// address of the style, or a file under assets/ without `..` in its path.");
     let mut listed = config["assets"].as_array().into_iter().flatten();
     let packed = listed.any(|name| {
         name.as_str()
@@ -77,14 +78,15 @@ pub(super) fn style(config: &serde_json::Value, app: &Path) -> Result<String> {
     Ok(format!("asset://app_{url}"))
 }
 
-/// The package's row in the release record, with the digest of its sources and library.
-pub(super) fn record(plan: &exact_plan::Plan) -> (ModuleSchema, BTreeMap<String, String>) {
+/// The package's row in the release record, with the digest of its sources, library and style address.
+pub(super) fn record(plan: &exact_plan::Plan, style: &str) -> (ModuleSchema, BTreeMap<String, String>) {
     let layers = local::maps::has_layers(plan);
     let mut hash = Sha256::new();
     let sources = SOURCES.iter().filter(|(name, _)| layers || *name != LAYERS);
     for (_, text) in sources.chain(&PROJECT).chain(&REVIEWED) {
         hash.update(Sha256::digest(text));
     }
+    hash.update(Sha256::digest(style));
     let digest = format!("{:x}", hash.finalize());
     (local::maps::projected(layers), [(ID.into(), digest)].into())
 }

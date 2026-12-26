@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.PointF
 import android.os.Bundle
 import android.os.Handler
+import android.view.MotionEvent
 import android.widget.FrameLayout
 import kotlin.math.PI
 import kotlin.math.ln
@@ -33,6 +34,7 @@ class MapView(context: Context, val options: MapLibreMapOptions) : FrameLayout(c
     val calls = mutableListOf<String>()
     val map = MapLibreMap(this)
     val moves = mutableListOf<() -> Unit>()
+    val touches = mutableListOf<Int>()
     val failures = mutableListOf<OnDidFailLoadingMapListener>()
     val styles = mutableListOf<OnDidFinishLoadingStyleListener>()
     var ready: OnMapReadyCallback? = null
@@ -47,6 +49,7 @@ class MapView(context: Context, val options: MapLibreMapOptions) : FrameLayout(c
         all.add(this)
     }
 
+    override fun onTouchEvent(event: MotionEvent) = touches.add(event.action)
     fun onCreate(state: Bundle?) { calls += "create" }
     fun onStart() { calls += "start" }
     fun onResume() { calls += "resume" }
@@ -141,6 +144,7 @@ class Style {
 
     val sources = mutableListOf<Source>()
     val layers = mutableListOf<Layer>()
+    fun getSource(id: String) = sources.find { it.id == id }
     fun addSource(source: Source) { check(sources.none { it.id == source.id }); sources += source }
     fun addLayer(layer: Layer) {
         check(layers.none { it.id == layer.id } && sources.any { it.id == layer.sourceId })

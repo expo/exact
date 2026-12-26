@@ -16,6 +16,8 @@ private fun element(value: Any?): JsonElement = when (value) {
     else -> JsonNull.INSTANCE
 }
 
+class JSONException(message: String) : Exception(message)
+
 class JSONObject(val json: JsonObject) {
     companion object { @JvmField val NULL = Any() }
 
@@ -27,8 +29,8 @@ class JSONObject(val json: JsonObject) {
     fun has(name: String) = json.has(name)
     fun isNull(name: String) = json[name]?.isJsonNull != false
     fun getString(name: String): String = json[name].asString
-    fun getDouble(name: String) = json[name].asDouble
-    fun optDouble(name: String) = json[name]?.asDouble ?: Double.NaN
+    fun getDouble(name: String) = optDouble(name).also { if (it.isNaN()) throw JSONException("$name is not a number") }
+    fun optDouble(name: String) = if (isNull(name)) Double.NaN else json[name].asDouble
     fun getJSONObject(name: String) = JSONObject(json.getAsJsonObject(name))
     fun getJSONArray(name: String) = JSONArray(json.getAsJsonArray(name))
 }

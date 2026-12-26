@@ -81,7 +81,8 @@ private class Test(val map: ExactNativeInstance) {
         Window.draw()
     }
 
-    fun tap(x: Float, y: Float, to: Float = x) {
+    fun tap(x: Float, y: Float, to: Float = x, pause: Long = 1000) {
+        SystemClock.now += pause
         frame.dispatchTouchEvent(MotionEvent(MotionEvent.ACTION_DOWN, x, y))
         frame.dispatchTouchEvent(MotionEvent(MotionEvent.ACTION_UP, to, y))
     }
@@ -209,12 +210,16 @@ private fun paths(test: Test) {
     test.props(more = mapOf("polylines" to "[${line("metro", 1, "$a,$c")}]"))
     check(order() == listOf("exact-line-metro") && style.sources.size == 1) { "a removed path stayed" }
     check((style.sources.single() as GeoJsonSource).writes == 1) { "new points did not arrive" }
-    for (wrong in listOf(line("", 0), line("x", 0, a), line("x", 0, "$a,$a"), line("x", 0).replace("#d42e12", "red"),
+    val endless = line("x", 0).replace("\"zIndex\":0", "\"zIndex\":null")
+    for (wrong in listOf("$endless,${line("y", 1)}", endless, line("", 0), line("x", 0, a), line("x", 0, "$a,$a"), line("x", 0).replace("#d42e12", "red"),
         line("x", 0).replace("\"width\":4", "\"width\":0"), line("x", 0) + "," + line("x", 1))) {
         test.props(more = mapOf("polylines" to "[$wrong]"))
         said("unavailable")
         check(order() == listOf("exact-line-metro")) { "an invalid path changed the map" }
     }
+    val next = Style()
+    repeat(2) { library.load(next) }
+    check(next.layers.map { it.id } == listOf("exact-line-metro")) { "a new style lost the paths" }
 }
 
 private fun markers(test: Test) {
@@ -235,16 +240,29 @@ private fun markers(test: Test) {
 
     val double = "@2x.png"
     val picture = ""","image":"assets/shop$double","anchor":"bottom","title":"Shop, open""""
-    show(marker("shop", home, "$picture,\"offsetX\":30"), marker("flat", home))
+    show(marker("flat", home), marker("shop", home, "$picture,\"offsetX\":30"))
     val shop = test.pin("Shop, open")
     check(shop.measuredWidth == 80 && shop.measuredHeight == 120) { "the picture has the wrong size" }
     check(shop.translationX == 420f && shop.translationY == 166f) { "the picture does not stand on its place" }
     check(shop.text == "") { "the picture has the label" }
     check(test.pin("flat") === flat) { "the marker is a new view" }
-    show(marker("shop", home, picture.replace("shop", "on")), marker("flat", home))
+    show(marker("flat", home), marker("shop", home, picture.replace("shop", "on")))
     check(test.pin("Shop, open") === shop) { "a new picture made a new view" }
     test.tap(400f, 270f)
     check(said("markerpress") == "shop") { "the lower marker took the tap" }
+    show(marker("shop", home, picture), marker("flat", home))
+    check(test.pins == listOf(shop, flat)) { "the markers are drawn in an old order" }
+    val touches = test.library.touches.also { it.clear() }
+    test.tap(400f, 270f)
+    test.tap(400f, 270f, pause = 100)
+    check(sent.size == 2) { "a quick press was lost" }
+    check(sent.all { it.getJSONArray("args").getString(0) == "flat" }) { "the markers take taps in an old order" }
+    sent.clear()
+    val press = listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL)
+    check(touches == press + press) { "a press on a marker reached the map: $touches" }
+    touches.clear()
+    test.tap(700f, 100f)
+    check(touches == listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) { "a tap beside the markers missed the map" }
 
     show(marker("shop", home, "$picture,\"collisionPriority\":1"), marker("flat", home))
     check(shop.visibility == View.INVISIBLE && flat.visibility == View.VISIBLE) { "two markers stand on each other" }
@@ -262,7 +280,8 @@ private fun markers(test: Test) {
     Handler.run()
     region()
     for (wrong in listOf(marker("x", home, ""","image":"assets/none.png""""), marker("x", home, ""","image":"symbol:sf/map""""),
-        marker("x", home, ""","collisionPriority":1000"""), marker("x", place(0.0, 181.0)), marker("x", home) + "," + marker("x", a))) {
+        marker("x", home, ""","collisionPriority":1000"""), marker("x", home, ""","collisionPriority":null"""),
+        marker("x", home, ""","offsetX":null"""), marker("x", home, ""","offsetY":null"""), marker("x", place(0.0, 181.0)), marker("x", home) + "," + marker("x", a))) {
         show(wrong)
         said("unavailable")
         check(test.pins.size == 2) { "an invalid marker changed the map" }

@@ -35,7 +35,8 @@ private fun Map<String, String>.records(name: String) = this[name]?.let(::JSONAr
 
 private fun JSONObject.text(name: String) = if (isNull(name)) null else getString(name)
 
-private fun JSONObject.number(name: String) = if (isNull(name)) null else getDouble(name)
+/** NaN for a number that is not finite, which arrives as `null`. */
+private fun JSONObject.number(name: String) = if (has(name)) optDouble(name) else null
 
 /** `#rrggbb` or `#rrggbbaa`. */
 private fun color(hex: String): Int? {
@@ -84,10 +85,16 @@ internal class MapSurface(context: Context, events: ExactNativeEvents) : MapCame
     private val taps = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onSingleTapUp(event: MotionEvent): Boolean =
             pins.values.lastOrNull { it.covers(event.x, event.y) }?.performClick() ?: false
-    }).apply { setIsLongpressEnabled(false) }
+    }).apply {
+        setIsLongpressEnabled(false)
+        // Otherwise a second quick press is a double tap and presses nothing.
+        setOnDoubleTapListener(null)
+    }
 
     override fun layers(props: Map<String, String>): () -> Unit {
-        val ordered = (props.records("polygons") + props.records("polylines")).sortedBy { it.getDouble("zIndex") }.map(::path)
+        val overlays = props.records("polygons") + props.records("polylines")
+        require(overlays.all { it.optDouble("zIndex").isFinite() }) { "Use a finite zIndex." }
+        val ordered = overlays.sortedBy { it.getDouble("zIndex") }.map(::path)
         require(ordered.distinctBy { it.key }.size == ordered.size) { "Use unique, nonempty overlay IDs." }
         val markers = props.records("markers").map(::marker)
         require(markers.distinctBy { it.id }.size == markers.size) { "Give each marker a unique ID and valid coordinates." }
@@ -118,7 +125,11 @@ internal class MapSurface(context: Context, events: ExactNativeEvents) : MapCame
         val at = placeOf(json.getJSONObject("coordinate"))
         require(id.isNotBlank() && at.valid) { "Give each marker a unique ID and valid coordinates." }
         val priority = json.number("collisionPriority")
-        require(priority == null || priority in 0.0..999.0) { "Use a collisionPriority from 0 to 999." }
+        val offsetX = json.number("offsetX") ?: 0.0
+        val offsetY = json.number("offsetY") ?: 0.0
+        require((priority == null || priority in 0.0..999.0) && offsetX.isFinite() && offsetY.isFinite()) {
+            "Use a collisionPriority from 0 to 999 and finite offsets."
+        }
         val image = json.text("image")
         if (image != null && image !in pictures) {
             pictures[image] = requireNotNull(picture(image)) { "Add $image to the app. On Android a marker image is a file under assets/." }
@@ -126,8 +137,7 @@ internal class MapSurface(context: Context, events: ExactNativeEvents) : MapCame
         val label = json.getString("label").trim().ifEmpty { id }
         return Marker(
             id, at, label, json.text("title")?.trim().orEmpty().ifEmpty { label }, image,
-            json.text("anchor") == "bottom", json.number("offsetX") ?: 0.0, json.number("offsetY") ?: 0.0,
-            priority ?: Double.POSITIVE_INFINITY,
+            json.text("anchor") == "bottom", offsetX, offsetY, priority ?: Double.POSITIVE_INFINITY,
         )
     }
 
@@ -145,6 +155,8 @@ internal class MapSurface(context: Context, events: ExactNativeEvents) : MapCame
 
     /** Puts the paths into the style, each on top of the one before it. */
     override fun styled(style: Style) {
+        // A new style starts with nothing drawn.
+        drawn.values.removeAll { style.getSource(it.path.key) == null }
         val next = paths.associateBy { it.key }
         drawn.values.filter { it.path.key !in next }.forEach {
             it.layers.forEach(style::removeLayer)
@@ -187,11 +199,22 @@ internal class MapSurface(context: Context, events: ExactNativeEvents) : MapCame
             pin.marker = marker
             if (old != marker) pin.draw(old)
         }
+        // A later marker is drawn over an earlier one and takes its taps.
+        if (pins.keys.toList() != markers.map { it.id }) for (marker in markers) {
+            val pin = pins.remove(marker.id)!!
+            pins[marker.id] = pin
+            pin.bringToFront()
+        }
         arrange()
     }
 
-    override fun touched(event: MotionEvent) {
-        taps.onTouchEvent(event)
+    override fun touched(event: MotionEvent) = taps.onTouchEvent(event)
+
+    override fun destroy() {
+        super.destroy()
+        pins.clear()
+        drawn.clear()
+        pictures.clear()
     }
 
     override fun moved() {

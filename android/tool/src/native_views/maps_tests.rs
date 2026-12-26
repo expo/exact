@@ -2,6 +2,7 @@
 
 use super::{android_plan, set_link_inputs, stage_package, tools};
 use crate::native_views::{check_manifests, push, stage_android_native_views};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -37,6 +38,7 @@ fn app(parent: &Path, source: &str, style: &str, assets: &str) -> PathBuf {
 
 #[test]
 fn a_map_needs_a_style_that_an_installed_app_can_read() {
+    let mut records = BTreeSet::new();
     for (style, assets, expected) in [
         (STYLE, "[]", None),
         ("assets/style.json", r#"["assets/style.json"]"#, None),
@@ -54,6 +56,11 @@ fn a_map_needs_a_style_that_an_installed_app_can_read() {
             r#"["assets"]"#,
             Some("the whole https:// address"),
         ),
+        (
+            "assets/../app.json",
+            r#"["assets"]"#,
+            Some("without `..` in its path"),
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let app = app(dir.path(), "camera.contract", style, assets);
@@ -62,6 +69,7 @@ fn a_map_needs_a_style_that_an_installed_app_can_read() {
         let checked = check_manifests(&plan, &app, 29);
         let Some(expected) = expected else {
             checked.unwrap();
+            records.insert(push::record(&app, &plan).unwrap());
             continue;
         };
         let staged = stage_android_native_views(&plan, &app, &dir.path().join("out")).map(drop);
@@ -69,6 +77,7 @@ fn a_map_needs_a_style_that_an_installed_app_can_read() {
             assert!(error.contains(expected), "{style}: {error}");
         }
     }
+    assert_eq!(records.len(), 2, "the record leaves the style out");
 }
 
 /// Each edit removes one rule of the view. The test refuses it with the message.
@@ -262,7 +271,7 @@ const SEEDS: &[(&str, &str, &str, &str)] = &[
     (
         "MapLayers.kt",
         "taps.onTouchEvent(event)",
-        "",
+        "false",
         "no single markerpress arrived",
     ),
     (
@@ -300,6 +309,54 @@ const SEEDS: &[(&str, &str, &str, &str)] = &[
         "view.postOnAnimation {",
         "if (false) {",
         "the marker did not follow the map",
+    ),
+    (
+        "MapLayers.kt",
+        "require(overlays.all { it.optDouble(\"zIndex\").isFinite() }) { \"Use a finite zIndex.\" }",
+        "",
+        "JSONException",
+    ),
+    (
+        "MapLayers.kt",
+        "if (has(name)) optDouble(name) else null",
+        "if (isNull(name)) null else getDouble(name)",
+        "no single unavailable arrived",
+    ),
+    (
+        "MapLayers.kt",
+        " && offsetX.isFinite() && offsetY.isFinite()",
+        "",
+        "no single unavailable arrived",
+    ),
+    (
+        "MapLayers.kt",
+        "drawn.values.removeAll { style.getSource(it.path.key) == null }",
+        "",
+        "a new style lost the paths",
+    ),
+    (
+        "MapLayers.kt",
+        "pin.bringToFront()",
+        "",
+        "the markers are drawn in an old order",
+    ),
+    (
+        "MapLayers.kt",
+        "pins.remove(marker.id)!!",
+        "pins.getValue(marker.id)",
+        "the markers take taps in an old order",
+    ),
+    (
+        "MapLayers.kt",
+        "setOnDoubleTapListener(null)",
+        "",
+        "a quick press was lost",
+    ),
+    (
+        "MapProvider.kt",
+        "if (owner.touched(event)) event.action = MotionEvent.ACTION_CANCEL",
+        "owner.touched(event)",
+        "a press on a marker reached the map",
     ),
 ];
 

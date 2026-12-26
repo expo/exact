@@ -61,7 +61,8 @@ pub(crate) fn record(app: &Path, plan: &exact_plan::Plan) -> Result<Option<Vec<u
         linked.push(scanner::record(plan)?);
     }
     if maps::used(plan) {
-        linked.push(maps::record(plan));
+        let style = maps::style(&crate::hybrid_verify::app_config(app)?, app)?;
+        linked.push(maps::record(plan, &style));
     }
     let record = local::release_record(app, plan, Target::Android, linked)?;
     let bytes = record.map(|record| serde_json::to_vec_pretty(&record));
