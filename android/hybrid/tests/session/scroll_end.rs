@@ -19,6 +19,19 @@ const PAGER: &str = r#"component App:
               text `Page ${i + 1}`
 "#;
 
+/// The canvas follows a row only along the axis it was told to.
+#[test]
+fn a_pager_that_hears_only_scrollend_reports_along_its_own_axis() {
+    let plan = contract::compile(&PAGER.replace(" scroll=moved", "")).unwrap();
+    let viewport = exact_engine_api::DEFAULT_VIEWPORT;
+    let insets = SafeAreaInsets::default();
+    let mut session = Session::boot(&plan.encode(), 1, viewport, insets, FixedMeasure).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let node = &scene.nodes[&scene.by_test_id("pager").unwrap()];
+    assert!(node.autofocus && node.reports_scroll_x);
+}
+
 #[test]
 fn a_pager_at_rest_runs_scrollend_once_with_the_last_offset() {
     let plan = contract::compile(PAGER).unwrap();

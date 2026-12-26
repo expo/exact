@@ -51,7 +51,7 @@ impl Library {
             return Ok(None);
         }
         let slug = local::slug(&schema.package_id)?;
-        let api = codegen::generate_rust_provider(schema).map_err(|error| {
+        let api = codegen::generate_rust_provider(schema, target).map_err(|error| {
             let own = match target {
                 Target::Windows => codegen::generate_windows(schema),
                 _ => codegen::generate_linux(schema),

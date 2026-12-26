@@ -53,13 +53,15 @@ Omit credentials, query strings and fragments from the URL.
   bundles the file when it builds a native app from source. The prebuilt
   development host used by `exact build ios` refuses it. The build adds
   what the app's plan needs to the bundled file's `linked_capabilities`,
-  under `host.ios.v1` (see [Sign an iOS update](#sign-an-ios-update)). Do
-  not declare these names yourself.
+  under `host.ios.v1` and `exact.module.v1` (see
+  [Sign an iOS update](#sign-an-ios-update)). Do not declare these names
+  yourself.
 - On macOS, build from source without a host pack, collections or bundled
   HTML pages to include the validated file. The build adds the host
   features it linked to the bundled file's `linked_capabilities`, under
-  `host.macos.v1` (see [Sign a Mac update](#sign-a-mac-update)). Do not
-  declare these names yourself.
+  `host.macos.v1` and `exact.module.v1` (see
+  [Sign a Mac update](#sign-a-mac-update)). Do not declare these names
+  yourself.
 - Static web builds validate and bundle the file unless you build a
   fragment. The generated page stages updates and displays the embedded build.
 - Linux reads `delivery.json` only when `host.linux.updates` is set in
@@ -203,8 +205,14 @@ parts of the manifest from the files at the top of the built app:
 
 `vectors.bin` holds the app's drawings. A plan names a drawing by its place
 in the app, so an element added above an `svg` changes the numbers, and each
-plan needs the file from its own build. `linked_capabilities` can hold
-these names:
+plan needs the file from its own build.
+
+`linked_capabilities` has names that start with `exact.module.v1.` for
+native modules the build links (such as a `local/` module or `@exact/maps`)
+and for [the `app.json` settings the build
+records](#values-that-an-update-cannot-change).
+
+The list can also hold these names, which start with `host.ios.v1.`:
 
 - `host.ios.v1.vectors`, for an app with an `svg` or an icon drawn from a
   template. The installed app then refuses every update without a
@@ -240,8 +248,10 @@ A Mac executable runs only the host features its build linked. Build the
 candidate from source with the same `delivery.json`, then copy
 `linked_capabilities` from the candidate's bundled
 `Contents/Resources/delivery.json` into the manifest unchanged. The list
-names the features the candidate's plan selected and the digests of the
-candidate's `plan.bin` and `vectors.bin`. Copy every entry of the
+names the features the candidate's plan selected, the digests of the
+candidate's `plan.bin` and `vectors.bin`, and `exact.module.v1.` names for
+linked native modules and [recorded `app.json`
+settings](#values-that-an-update-cannot-change). Copy every entry of the
 candidate's `Contents/Resources/delivery-assets.json` into the manifest's
 `assets`: `plan.bin`, the drawings in `vectors.bin`, and `app.ibc` if the
 app has it. The installed app loads the files of one release together.
@@ -265,14 +275,14 @@ installed app still checks other engine tables, such as expressions and
 properties, when it opens the plan, and returns to the last good release
 after two failed launches. An app with its own `font-family` lists names
 the digest of its font table, so it refuses an update with another one. The
-check does not cover other [values that the build writes into the
-app](#values-that-an-update-cannot-change). A Mac app whose build recorded
-no features refuses every update that lists them, and one that keeps its
-drawings in the app refuses an update with drawings (`capability
-host.macos.v1.vectors-file`). Give both a new executable. A candidate built
-with [`host.macos.updates`](#let-updates-use-new-expressions) lists
-`host.macos.v1.core.any_expression`, so build it without the setting for an
-installed app that lacks it.
+check does not cover the route and canvas [values that the build writes
+into the app without checking](#values-that-an-update-cannot-change). A Mac
+app whose build recorded no features refuses every update that lists them,
+and one that keeps its drawings in the app refuses an update with drawings
+(`capability host.macos.v1.vectors-file`). Give both a new executable. A
+candidate built with [`host.macos.updates`](#let-updates-use-new-expressions)
+lists `host.macos.v1.core.any_expression`, so build it without the setting
+for an installed app that lacks it.
 
 ### Sign an Android update
 
@@ -335,6 +345,20 @@ route or element, and the installed app does not check them:
 Ship a new binary for an update that changes one of these, adds or removes a
 route above a route that has one, or adds or removes an element above such a
 `canvas`.
+
+An iOS or Mac build also records these `app.json` settings in
+`linked_capabilities` under `exact.module.v1.`, even for an app without a
+native module:
+
+- the keys in `host.ios.infoPlist` for iOS, or `host.macos.infoPlist` for
+  macOS
+- each `protocol_handlers` entry, unless its scheme is `http` or `https` or it
+  sets `distribution_only: true`
+- on iOS, `"audio"` in `host.ios.backgroundModes`
+
+The installed app refuses an update whose list has a setting that its own
+build did not record. An update can keep or drop a recorded setting. To add or
+change one, ship a new binary.
 
 ## Check one pair of updates
 

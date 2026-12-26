@@ -109,6 +109,11 @@ pub(crate) const CONTROL: &str = if AUDIT {
     "e.target.type==='checkbox'?e.target.checked:e.target.type==='range'?Number(e.target.value):e.target.value"
 };
 
+/// Ends a composition where the browser sends no `compositionend`. Only a field that hears
+/// the start tells the app.
+pub(crate) const LOST_END: &str =
+    "if(n._starts)n._composition?.end({data:'',stopPropagation(){}});else n._composition=null";
+
 pub(crate) fn owned(template: &str) -> Cow<'_, str> {
     if !AUDIT {
         return template.into();
@@ -170,6 +175,7 @@ row_hooks! {
     paste_outside: bool = false,
     paste_html: bool = false,
     drag_record: bool = false,
+    drop_tokens: crate::events::drops::DropTokens = Default::default(),
     hover_record: bool = false,
     /// Delivers the document's early media events, where no log of early presses does.
     early_media: String = String::new(),

@@ -141,6 +141,8 @@ fn reorder_drop_validates_payload_single_and_cross_list_in_core_engine() {
 }
 
 #[test]
+// AppKit reorders no grouped list.
+#[cfg(not(exact_host_appkit))]
 fn a_grouped_section_of_records_reorders_by_the_records_key() {
     let source = include_str!("../../../../contract/tests/fixtures/section-reorder.contract")
         .replace(
@@ -159,6 +161,8 @@ fn a_grouped_section_of_records_reorders_by_the_records_key() {
 }
 
 #[test]
+// AppKit reorders no grouped list.
+#[cfg(not(exact_host_appkit))]
 fn rows_without_a_grip_stay_beside_the_rows_of_a_grouped_section() {
     let source = include_str!("../../../../contract/tests/fixtures/section-reorder.contract")
         .replace("list id=\"items\"", "list id=\"items\" testId=\"items\"");

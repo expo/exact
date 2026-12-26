@@ -183,7 +183,8 @@ fn share_files(value: &Expr, t: &Ty) -> Result<(), TypeError> {
         return err(
             "type-share-argument",
             format!(
-                "`files=` is a list of strings, `app:/` paths and `\"#id\"` entries, not `{t}`"
+                "`files=` is a list of strings, `app:/` paths and `\"#id\"` entries, not `{t}`{}",
+                crate::ids::mismatch_hint(&Ty::List(Box::new(Ty::String)), t)
             ),
             value.span(),
         );

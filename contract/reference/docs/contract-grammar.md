@@ -86,10 +86,10 @@ others are called as functions.
 | `encodeURIComponent(text)` | String | `encodeURIComponent("a b&c")` is `"a%20b%26c"` |
 | `encodeRouteSegment(text)` | String; routing's checked segment encoding | `encodeRouteSegment("a b")` is `"a%20b"` |
 | `open(router, location)` | Router | `top(open(nav, "/item/7")).name` is `"item"` |
-| `push(router, location)` | Router; same top URL does not add a visit | `depth(push(nav, "/item/7"))` is `2` |
+| `push(router, location)` | Router; same top URL does not add a visit. On every host but the web, `push(nav, path(...), result=action)` names the action that receives a value from `back(nav, result=value)`. It must be the only statement in its action. See [Move between screens](../../../docs/site/pages/contract.md#move-between-screens). | `depth(push(nav, "/item/7"))` is `2` |
 | `replace(router, location)` | Router. Changes the top location. A different route, path parameter or query value marked `identity` creates a new visit. At the root, a different route is refused and the router stays unchanged. On the web a new visit resets positions. In the same visit and tab the router leaves scrolling alone. If the app reads `fragment(entry)`, a new fragment can request a jump. See [Move between screens](../../../docs/site/pages/contract.md#move-between-screens) for filters and welcome screens. | `top(replace(push(nav, "/item/7"), "/item/8")).url` is `"/item/8"` |
 | `reset(router, location)` | Router; replaces the whole active stack with the canonical chain for `location` | `depth(reset(push(nav, "/item/7"), "/"))` is `1` |
-| `back(router)` | Router | `depth(back(push(nav, "/item/7")))` is `1` |
+| `back(router)` | Router. On every host but the web, `back(nav, result=value)` returns a value to the screen that pushed this one with `result=`. It must be the only statement in its action. | `depth(back(push(nav, "/item/7")))` is `1` |
 | `select(router, tabName)` | Router | `nav = select(nav, "search")`, in an action, shows the `search` tab |
 | `go(router, location)` | Router; the top, a pop to it on the selected stack, another tab whose top it is, or else a push onto the selected stack, whatever tab declares its route (into the route's declared tab: `open`) | `top(go(nav, "/item/7")).name` is `"item"` |
 | `stack(router)` | `Entry[]` | `stack(push(nav, "/item/7")).length` is `2` |
@@ -511,8 +511,12 @@ first available table among `de-AT`, `de` and the base table. In a native app
 the switch takes effect when the action commits, and the app keeps the tag where it
 keeps persisted root state, so the first frame of the next launch is in that
 language. An app that cannot save persisted state keeps the choice for the session.
-A web page saves the tag when local storage is available
-and switches when the table is ready. Use `setLocale("")` to follow the system or browser language again.
+
+A web page switches when the table is ready. When browser storage is available,
+the page saves the tag, and a tab keeps its language when it reloads, whatever
+other tabs choose. A new tab normally starts in the language last chosen in the
+app. A new window that `openWindow` can reuse starts in the language of the tab
+that opened it. Use `setLocale("")` to follow the system or browser language again.
 
 The compiler prepares locale data for `formatTime`, `formatDate`, `formatDateRange`,
 `formatDuration`, `formatDay`, `formatNumber` and `relativeTime` (ICU 78.1, CLDR 48). The runtime limits above still apply.

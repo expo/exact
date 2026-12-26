@@ -945,7 +945,10 @@ component App:
         ("action=\"hide\"", "action=\"show\""),
         ("press=save ", ""),
         ("button popovertarget=", "button press=save popovertarget="),
-        ("text trip", "text trip\n                    text \"Other\""),
+        (
+            "text trip",
+            "text trip\n                    text \"Other\"\n                    text \"More\"",
+        ),
     ] {
         let (dir, plan) = compile_ios_plan(&source.replace(from, to));
         assert!(
