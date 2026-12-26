@@ -62,7 +62,7 @@ pub enum Face {
 }
 
 impl Placed {
-    #[cfg(feature = "tray")]
+    #[cfg(all(feature = "tray", feature = "origin"))]
     pub(crate) fn status(&self) -> &[Status] {
         &self.status
     }
