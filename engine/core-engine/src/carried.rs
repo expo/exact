@@ -832,10 +832,11 @@ pub(super) fn press_feedback_row(
         flags |= press_flag::HAS_OPACITY;
         opacity = mul.clamp(0.0, 1.0);
     }
-    if let Some(s) = paint
-        .press_scale
-        .filter(|v| exact_core_plan::paint::press_scale_active(*v))
-    {
+    // A child's scale replaces its own, so 1 can be a change.
+    if let Some(s) = paint.press_scale.filter(|v| {
+        exact_core_plan::paint::press_scale_active(*v)
+            || paint.press_owner.is_some() && v.is_finite()
+    }) {
         flags |= press_flag::HAS_SCALE;
         scale = s;
     }

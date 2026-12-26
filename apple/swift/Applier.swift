@@ -681,6 +681,14 @@ final class SessionView: UIView {
       }
     #endif
     refreshImages()
+    #if NAVIGATION
+      // UIKit keeps a bar's old height at a new text size. The page would then lie under the taller
+      // bar of the next transition, and UIKit lays the two out against each other forever.
+      for nav in Array(navigation.values) + modals.navigation.values {
+        nav.navigationBar.setNeedsLayout()
+        nav.view.setNeedsLayout()
+      }
+    #endif
     #if NAV_CHROME
       refreshChromeBadges(self, nil, nil)
       if previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {

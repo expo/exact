@@ -15,14 +15,16 @@ struct ReaderPolicy {
     }
     let blank = URL(string: "about:blank")!
     let external = URL(string: "https://example.invalid")!
-    let gate = ExactWebViewNavigationGate(localPolicy: { true }, height: { _ in })
-    let network = await gate.decision(external, .other, mainFrame: true)
-    let link = await gate.decision(blank, .linkActivated, mainFrame: true)
-    let nested = await gate.decision(blank, .other, mainFrame: false)
-    precondition(network == .cancel && link == .cancel && nested == .cancel)
-    let once = await gate.decision(blank, .other, mainFrame: true)
-    let twice = await gate.decision(blank, .other, mainFrame: true)
-    precondition(once == .allow && twice == .cancel)
+    for document in [blank, URL(string: "exact:document")!] {
+      let gate = ExactWebViewNavigationGate(localPolicy: { true }, height: { _ in })
+      let network = await gate.decision(external, .other, mainFrame: true)
+      let link = await gate.decision(document, .linkActivated, mainFrame: true)
+      let nested = await gate.decision(document, .other, mainFrame: false)
+      precondition(network == .cancel && link == .cancel && nested == .cancel)
+      let once = await gate.decision(document, .other, mainFrame: true)
+      let twice = await gate.decision(document, .other, mainFrame: true)
+      precondition(once == .allow && twice == .cancel)
+    }
     let stale = ExactWebViewNavigationGate(localPolicy: { false }, height: { _ in })
     let denied = await stale.decision(blank, .other, mainFrame: true)
     precondition(denied == .cancel)

@@ -464,7 +464,7 @@ impl SourceMap {
             .map(|id| self.sources.paths()[id].as_path())
     }
 
-    /// Checked argument types of a surface call in this compilation's plan.
+    /// Checked argument types of a surface call in this compilation's plan, for a host's build.
     pub fn surface_signature(
         &self,
         surface: exact_plan::SurfacesId,

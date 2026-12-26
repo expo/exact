@@ -138,6 +138,7 @@ extension SceneTextView {
 
 func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int? { nil }
 func macRetainsFocus(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
+func focusMacList(_ row: SceneControlView) {}
 func forwardBoxWheelToScrollOwner(_ view: NSView, _ event: NSEvent) -> Bool { false }
 func removeAppMaterialFromBox(_ view: SceneBoxView) {}
 func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? { nil }

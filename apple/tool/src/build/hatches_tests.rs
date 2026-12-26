@@ -50,7 +50,7 @@ fn hatch_only_products_select_exact_hatches_and_revert_when_unprovided() {
         .iter()
         .any(|s| s.ends_with("native-views/HatchHost.swift")));
     let base_archive = base.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
-    assert!(!base_archive.hatches);
+    assert!(!base_archive.uikit.hatches);
     let base_args = core_archive_recipe("out", &base_archive, Some("links.rs")).unwrap();
     assert!(!base_args.iter().any(|a| a.contains("exact_hatches")));
     let (base_header, base_swift) = base.scene_headers(false, false, false, false, false);
@@ -86,7 +86,7 @@ fn hatch_only_products_select_exact_hatches_and_revert_when_unprovided() {
         .iter()
         .any(|s| s.ends_with("native-views/HatchHost.swift")));
     let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
-    assert!(archive.hatches);
+    assert!(archive.uikit.hatches);
     assert!(core_archive_recipe("out", &archive, None).is_err());
     let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
     assert!(args.iter().any(|a| a.contains("exact_hatches")));
@@ -196,7 +196,7 @@ fn hatch_with_select_uses_production_selector_and_non_standalone_products_agree_
         "hatch+select must bypass SessionArchive"
     );
     let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
-    assert!(archive.hatches);
+    assert!(archive.uikit.hatches);
     let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
     assert!(args.iter().any(|a| a.contains("exact_hatches")));
     let (header, swift) = own.scene_headers(false, false, true, true, false);
@@ -538,6 +538,7 @@ component App:
     assert!(own.is_core());
     assert!(
         own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true)
+            .uikit
             .hatches
     );
     let (header, swift) = own.scene_headers(false, false, true, false, false);

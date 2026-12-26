@@ -40,7 +40,7 @@ fn operations(plan: &Plan) -> String {
     let names: BTreeMap<_, _> = (plan.modules.iter())
         .map(|row| {
             let source = plan.sources[row.source.0 as usize].name;
-            let operation = [plan.str(row.extension), plan.str(row.declared)].join(" ");
+            let operation = [crate::modules::row_name(plan, row), plan.str(row.declared)].join(" ");
             (operation, plan.str(source))
         })
         .collect();

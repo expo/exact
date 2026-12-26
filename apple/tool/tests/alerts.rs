@@ -374,6 +374,34 @@ fn a_tap_beside_an_action_sheet_runs_close() -> Result<()> {
 }
 
 #[test]
+#[ignore = "presses the buttons of alerts through XCTest"]
+fn every_alert_has_a_button_that_closes_it() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "apple-alerts",
+        &root().join("apple/tool/tests/alerts/outside.contract"),
+    )?;
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut device =
+        Simulator::named_for_automation(&format!("alert-closable-{}", std::process::id()))?;
+    let result = device.install(&product).and_then(|()| {
+        observer::observe(
+            &device.id,
+            tmp.path(),
+            &include_str!("alerts/Closable.swift").replace("BUNDLE_ID", &product.identifier),
+            "Closable",
+        )
+    });
+    let deleted = device.delete();
+    result?;
+    deleted
+}
+
+#[test]
 #[ignore = "answers a module's screen through XCTest after a press that opens or closes a dialog"]
 fn a_question_is_in_front_of_the_dialogs_of_its_press() -> Result<()> {
     let tmp = tempfile::tempdir_in(root().join("target")).map_err(|e| e.to_string())?;

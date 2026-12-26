@@ -91,7 +91,7 @@ fn a_check_for_a_host_says_when_errors_kept_it_from_asking_the_host() {
     .unwrap();
     let check = |attribute: &str| {
         let source = format!(
-            "component App:\n  view:\n    column:\n      image \"/a.png\"\n      text \"A\"{attribute}\n"
+            "component App:\n  view:\n    column:\n      iframe src=\"https://a.example/\" partition=\"persist:a\"\n      text \"A\"{attribute}\n"
         );
         std::fs::write(app.join("app.contract"), source).unwrap();
         let args = ["check", "web", "app.contract"].map(str::to_string);
@@ -104,7 +104,7 @@ fn a_check_for_a_host_says_when_errors_kept_it_from_asking_the_host() {
     assert!(blocked.text.contains(note), "{}", blocked.text);
     assert_eq!(asked.findings.len(), 1, "{:?}", asked.findings);
     assert!(
-        asked.findings[0].message.contains("alt"),
+        asked.findings[0].message.contains("partition"),
         "{:?}",
         asked.findings
     );

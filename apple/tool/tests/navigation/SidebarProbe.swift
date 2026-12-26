@@ -20,6 +20,7 @@ struct SidebarProbe {
     session.snapshot = snap
     var tabs: [(node: UInt32, title: String)] = [(3, "Library"), (4, "Review"), (5, "Stats")]
     var adaptive: UInt32 = 1
+    var inert: UInt32 = 0
     func show(_ selected: UInt32) {
       let nodes = tabs.map(\.node)
       snap.all = [1, 10, 2] + nodes
@@ -29,7 +30,8 @@ struct SidebarProbe {
       for (index, tab) in tabs.enumerated() {
         snap.parents[tab.node] = 2
         snap.itemRows[tab.node] = ExactSceneTabBarItem(
-          node: tab.node, bar: 2, ordinal: UInt32(index), flags: tab.node == selected ? 1 : 0)
+          node: tab.node, bar: 2, ordinal: UInt32(index),
+          flags: (tab.node == selected ? 1 : 0) | (tab.node == inert ? 16 : 0))
         snap.sideTexts.texts[UInt64(tab.node)] = "\(tab.title.utf8.count):\(tab.title)4:star0:"
       }
       snap.tabBarRow = ExactSceneTabBar(
@@ -92,21 +94,65 @@ struct SidebarProbe {
     kept("another order")
     check(bar.tabs.first === second && bar.tabs[1] === first, "the order did not change")
 
+    // An inert tab keeps its place and its stack. Only what UIKit draws for it is hidden, also
+    // after another tab takes its place.
+    func hidden() -> [String] {
+      window.layoutIfNeeded()
+      return bar.tabs.filter { tab in
+        var rest = TabBarHost.attached(to: session)!.shownChrome()
+        while let view = rest.popLast() {
+          let off = view.accessibilityElementsHidden && !view.isUserInteractionEnabled
+          if off, tab.frame(in: view)?.integral == view.bounds.integral { return true }
+          rest += view.subviews
+        }
+        return false
+      }.map(\.title)
+    }
+    inert = 5
+    show(4)
+    session.syncTabBarHost()
+    kept("an inert tab")
+    check(hidden() == ["Stats"], "an inert Stats hides \(hidden())")
+    let namesake = UIButton(frame: CGRect(x: 0, y: 200, width: 44, height: 44))
+    namesake.accessibilityLabel = "Stats"
+    bar.view.addSubview(namesake)
+    _ = TabBarHost.attached(to: session)!.accessibleChrome()
+    check(
+      namesake.isUserInteractionEnabled && !namesake.accessibilityElementsHidden,
+      "a button with the name of an inert tab is hidden")
+    namesake.removeFromSuperview()
+    tabs.swapAt(1, 2)
+    show(4)
+    session.syncTabBarHost()
+    check(hidden() == ["Stats"], "an inert Stats in another place hides \(hidden())")
+    inert = 0
+    show(4)
+    session.syncTabBarHost()
+    kept("a tab that is not inert any more")
+    check(hidden().isEmpty, "\(hidden()) stays hidden")
+    tabs.swapAt(1, 2)
+
     // A person's bar and sidebar, and a window that gets narrow and wide.
     for hidden in [false, true, false] {
       bar.sidebar.isHidden = hidden
       kept("the sidebar")
     }
+    inert = 5
     for width in [UIUserInterfaceSizeClass.compact, .regular] {
+      show(4)
       owner.traitOverrides.horizontalSizeClass = width
       window.layoutIfNeeded()
       session.syncTabBarHost()
       kept("another width")
+      check(hidden() == ["Stats"], "an inert Stats in another bar hides \(hidden())")
     }
 
     // A tab opens for the first time in the revision that moves it and adds a tab beside it.
     tabs = [(7, "Notes"), (5, "Stats"), (4, "Review"), (3, "Decks"), (6, "Extra")]
+    inert = 6
     let stats = open(5, visit: 3)
+    check(hidden() == ["Extra"], "an inert new tab hides \(hidden())")
+    inert = 0
     check(
       stats !== review && stats !== library && library.parent === slots[0]
         && review.parent === slots[1] && review.viewControllers.count == 1,

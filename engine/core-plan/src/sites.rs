@@ -3,7 +3,8 @@ use crate::vocab::{NodeType, PropId, StyleId};
 use alloc::vec::Vec;
 use exact_core::layout_seam::LayoutKind;
 use exact_plan::{
-    ArmsId, BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId,
+    ArmsId, BindingKind, BindingsId, BindingsRow, EventKind, LooksRow, NodesId, NodesRow, Opcode,
+    Plan, StrId,
 };
 
 mod buttons;
@@ -40,6 +41,32 @@ impl BindingKey for BindingsRow {
     fn direct_text<'p>(&self, p: &'p Plan) -> Option<&'p str> {
         crate::direct(&p.code_at(self.expr), Opcode::Str).map(|id| p.str(StrId(id)))
     }
+}
+
+/// The look that a node takes while a control around it is pressed (LLP 1121 D8). A host shows
+/// one press on a node, and `exact check` refuses a second.
+pub fn pressed_look(p: &Plan, node: NodesId) -> Option<&LooksRow> {
+    let first = p.looks.partition_point(|look| look.node < node);
+    let mut looks = p.looks[first..].iter().take_while(|l| l.node == node);
+    looks.find(|look| look.held() == 3)
+}
+
+/// A row of a pressed look as the press paint that a node's own `:active` lowers to.
+pub fn pressed_row(mut b: BindingsRow) -> Option<BindingsRow> {
+    b.id = match b.style_id()? {
+        StyleId::BackgroundColor => StyleId::PressBackgroundColor,
+        StyleId::Opacity => StyleId::PressOpacityTo,
+        StyleId::Scale => StyleId::PressScale,
+        _ => return None,
+    } as u16;
+    Some(b)
+}
+
+/// The rows of every pressed look, each as [`pressed_row`] gives it.
+pub fn pressed_rows(p: &Plan) -> impl Iterator<Item = (BindingsId, BindingsRow)> + '_ {
+    let looks = p.looks.iter().filter(|look| look.held() == 3);
+    let rows = looks.flat_map(|look| look.bindings.iter());
+    rows.filter_map(|id| Some((id, pressed_row(p.binding(id))?)))
 }
 
 /// Parents that can gain children outside the direct node table.
@@ -785,18 +812,21 @@ pub fn hosts_spinbutton(p: &Plan, node: &NodesRow) -> bool {
             .any(|b| b.is_prop(PropId::TabIndex) || b.is_prop(PropId::Focusable))
 }
 
+/// Whether `node` can be a spinbutton that the app draws itself.
+pub fn is_own_spinbutton(p: &Plan, node: &NodesRow) -> bool {
+    hosts_spinbutton(p, node)
+        && node_bindings(p, node)
+            .filter(|b| b.is_prop(PropId::AccessibilityRole))
+            .any(|b| {
+                let mut named = false;
+                let closed = crate::closed_words(p, &b, |role| named |= role == "spinbutton");
+                named || !closed
+            })
+}
+
 /// Whether the plan can mount a spinbutton that the app draws itself.
 pub fn own_spinbutton(p: &Plan) -> bool {
-    p.nodes.iter().any(|n| {
-        hosts_spinbutton(p, &n)
-            && node_bindings(p, &n)
-                .filter(|b| b.is_prop(PropId::AccessibilityRole))
-                .any(|b| {
-                    let mut named = false;
-                    let closed = crate::closed_words(p, &b, |role| named |= role == "spinbutton");
-                    named || !closed
-                })
-    })
+    p.nodes.iter().any(|node| is_own_spinbutton(p, &node))
 }
 
 pub fn needs_slider_text(p: &Plan) -> bool {

@@ -75,12 +75,14 @@ pub struct EventField {
 }
 
 /// Where every row the map describes came from, in plan order.
-#[derive(Debug, Clone)]
+#[derive(Default, Debug, Clone)]
 pub struct Sites {
     pub(crate) capture_omissions: bool,
     pub(crate) capture_uses: bool,
     /// Checked argument types keyed by the plan's surface row index.
     pub surface_signatures: Option<std::collections::BTreeMap<u32, Vec<crate::SurfaceType>>>,
+    /// Whether a surface call whose argument types are unknown is refused.
+    pub(crate) needs_signatures: bool,
     /// Declaration choices, compiled separately from the release plan.
     pub selections: Vec<crate::Selection>,
     /// The development evaluator's plan, absent when no choice needs it.
@@ -559,6 +561,10 @@ impl Sites {
                 .map(|(_, component)| component.to_string());
             site
         };
+        let for_host = matches!(
+            capture,
+            CaptureSites::Admission | CaptureSites::Publication { .. }
+        );
         Sites {
             capture_omissions: matches!(
                 capture,
@@ -568,13 +574,9 @@ impl Sites {
                     | CaptureSites::Publication { omissions: true }
             ),
             capture_uses: capture != CaptureSites::Verification,
-            surface_signatures: matches!(capture, CaptureSites::Publication { .. })
-                .then(Default::default),
-            binding_spans: matches!(
-                capture,
-                CaptureSites::Admission | CaptureSites::Publication { .. }
-            )
-            .then(|| BindingSpans {
+            surface_signatures: for_host.then(Default::default),
+            needs_signatures: capture != CaptureSites::Admission,
+            binding_spans: for_host.then(|| BindingSpans {
                 literal_props: capture == CaptureSites::Admission,
                 ..Default::default()
             }),
@@ -586,63 +588,15 @@ impl Sites {
             } else {
                 Box::default()
             },
-            grid_reorder: Default::default(),
-            event_fields: Default::default(),
-            expansions: Default::default(),
-            current_action: None,
-            focus_stores: Default::default(),
-            reads_saved_focus: false,
-            alert_checkboxes: Default::default(),
-            list_action: None,
-            list_selection: None,
-            dialog_bind: None,
-            split_read: None,
-            form_width: None,
-            share_files: Default::default(),
-            pressed_children: Vec::new(),
-            atoms: None,
-            undrawn_atoms: None,
-            apple_atoms: None,
-            backdrop: None,
-            section_reorder: None,
-            textarea_dismissal: None,
-            default_focus: None,
-            neutral_value: None,
-            stepper: None,
-            svg_filters: Default::default(),
-            return_default: None,
-            button_role: None,
-            button_subtitles: Default::default(),
-            scale_pair: None,
-            transform: None,
-            system_spacing: None,
-            block_handles: None,
-            frame_sizing: Default::default(),
-            interest: None,
-            access_actions: None,
             translations: (capture == CaptureSites::Admission).then(Default::default),
             commands: matches!(
                 capture,
                 CaptureSites::Admission | CaptureSites::Publication { .. }
             )
             .then(Default::default),
-            selections: Vec::new(),
-            selection_program: None,
-            unpruned: None,
-            attribute_arms: Vec::new(),
-            arm_program: Vec::new(),
-            pending: Vec::new(),
-            #[cfg(test)]
-            authored_attribute_entries: 0,
             extents: file.names.extents.clone(),
             instances: ex.instances.clone(),
-            component_uses: Vec::new(),
-            regions: Vec::new(),
-            region_spans: Vec::new(),
             region_tags: ex.region_instances.clone(),
-            nodes: Vec::new(),
-            scroll_boxes: Vec::new(),
-            writes: Vec::new(),
             timers: root.tasks.iter().map(|task| task.span).collect(),
             sequences: root
                 .sequences
@@ -685,6 +639,7 @@ impl Sites {
                 .zip(&ex.action_instances)
                 .map(|(a, i)| declared(&a.name, a.span, *i))
                 .collect(),
+            ..Self::default()
         }
     }
 }

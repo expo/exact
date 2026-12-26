@@ -365,15 +365,14 @@ fn native_webview_trace_parity_partition_isolation_sign_out_and_web_admin_refusa
         None
     );
     // Settling the holder runs the first queued call exactly once.
-    let elsewhere = host_real
-        .settle_through_door(
-            &mut door_real,
-            &mut coords_real,
-            &grants,
-            held_ctx.request_id,
-            &Ok(Json::Null),
-        )
-        .unwrap();
+    let (accepted, elsewhere) = host_real.settle_through_door(
+        &mut door_real,
+        &mut coords_real,
+        &grants,
+        held_ctx.request_id,
+        &Ok(Json::Null),
+    );
+    accepted.unwrap();
     assert!(elsewhere.is_empty());
     assert_eq!(host_real.take_resumed(), vec![(queued_id, Ok(Json::Null))]);
     assert!(host_real.take_resumed().is_empty());
@@ -675,12 +674,33 @@ fn a_waiter_cancelled_or_destroyed_after_its_lease_is_granted_frees_the_lease() 
     door.deliver_reply(&mut coords, third, &Ok(Json::Null))
         .unwrap();
 
+    // A refused holder still passes the grant to the other host.
+    use exact_module_schema::{PredicateOp, PredicateTerm, ResponsePredicate};
+    door.register_response_predicates(
+        PACKAGE_ID,
+        vec![ResponsePredicate {
+            name: "partition".into(),
+            operation: "deletePartition".into(),
+            lhs: PredicateTerm::RequestField {
+                field: "partitionId".into(),
+            },
+            op: PredicateOp::Ne,
+            rhs: PredicateTerm::StrLit {
+                value: "holder-4".into(),
+            },
+            admission: true,
+        }],
+    );
     let (holder, _) = admit(&mut door, &mut coords, "holder-4");
-    queue(&mut first, &mut door, &mut coords, "destroyed-4");
+    let waiter = queue(&mut first, &mut door, &mut coords, "destroyed-4");
     let successor = queue(&mut second, &mut door, &mut coords, "successor-4");
-    let woken = door
-        .deliver_reply(&mut coords, holder, &Ok(Json::Null))
-        .unwrap();
+    let (result, woken) =
+        second.settle_through_door(&mut door, &mut coords, &grants, holder, &Ok(Json::Null));
+    assert!(matches!(
+        result,
+        Err(exact_module_door::DoorError::ProtocolViolation { .. })
+    ));
+    assert_eq!(ids(&woken), [waiter]);
     let elsewhere = first.destroy_through_door(&mut door, &mut coords);
     assert_eq!(ids(&elsewhere), vec![successor]);
     assert!(first

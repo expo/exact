@@ -1191,6 +1191,7 @@ func runProbe() {{
   checkExitSnapshots(session, snap, exitWire, exitBgWire)
   {axis_scale_checks}
   checkContrastBackground(session, snap, r4ElapsedOpBgWire)
+  checkNamedChild(session, snap)
 
 {timeline_checks}
   // Clean detach releases host and removes all active ghosts.
@@ -1249,6 +1250,10 @@ MainActor.assumeIsolated {{ runProbe() }}
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/motion_ios/ContrastBackground.swift"
+            ),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/motion_ios/NamedChild.swift"
             ),
             repo_root()
                 .join("apple/motion/KeyframeTracks.swift")
