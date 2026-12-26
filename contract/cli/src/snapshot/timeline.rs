@@ -118,7 +118,7 @@ mod tests {
 
     #[test]
     fn a_value_names_the_resources_that_it_reads_through_others() {
-        let source = "type Props = { title: string, tone: enum<\"calm\", \"loud\"> }\ntype Entry = { date: number, props: Props }\ntype Time = { epochAtZero: number }\ncomponent App\n  resource clock = exactTime() as shape Time\n  resource zone = names(clock.epochAtZero) as shape Time\n  resource other = exactTime() as shape Time\n  state title = \"Tea\"\n  derive hour = zone.epochAtZero + 1\n  derive next = [Entry(date=hour, props=Props(title=title, tone=\"calm\"))]\n  view\n    text \"{hour} {other.epochAtZero}\"\ncomponent Card\n  props\n    title: string\n    tone: enum<\"calm\", \"loud\">\n  view\n    text \"{title}{tone}\"\n";
+        let source = "type Props = { title: string, tone: enum<\"calm\", \"loud\"> }\ntype Entry = { date: number, props: Props }\ntype Time = { epochAtZero: number }\ncomponent App\n  resource clock = exactTime() as shape Time\n  resource zone = exactFetch(`https://example.com/${clock.epochAtZero}`) as shape Time\n  resource other = exactTime() as shape Time\n  state title = \"Tea\"\n  derive hour = zone.epochAtZero + 1\n  derive next = [Entry(date=hour, props=Props(title=title, tone=\"calm\"))]\n  view\n    text \"{hour} {other.epochAtZero}\"\ncomponent Card\n  props\n    title: string\n    tone: enum<\"calm\", \"loud\">\n  view\n    text \"{title}{tone}\"\n";
         let manifest = serde_json::json!({
             "app": {"id": "example.card", "name": "Card"},
             "widgets": [{"kind": "card", "families": ["systemSmall"], "component": "Card",
