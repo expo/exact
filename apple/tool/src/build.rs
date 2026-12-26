@@ -483,6 +483,7 @@ fn build_at(
             || owner.route_bar
             || search
             || selection::uikit_navigation_chrome(&plan)
+            || selection::headers::presented(&plan)
             || hooks.native_tab_bar
             || (owner.enabled && owner.insets.routed);
         sources.swift(hooks.hrefs, "controls/LinkFeedbackControl");
@@ -643,10 +644,6 @@ fn build_at(
             || hooks.needs_native_hints(&plan)
             || own.config.hatches
             || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
-        // The native engine takes each header out of its page, and an observer selects it too.
-        flags.nav_chrome |=
-            (native_hints || own.config.geometry_observers) && selection::headers::presented(&plan);
-        native_hints |= flags.nav_chrome;
         sources.swift(flags.nav_chrome, "swift/Chrome");
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.shortcut_rows = !native_hints && shortcuts;

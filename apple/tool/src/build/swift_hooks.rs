@@ -753,7 +753,7 @@ struct HistoryPop {
                 self.appearance, "reorderPaintLayer(_ id: UInt32) -> CALayer?" => self.paint_layer(), "nil";
             }
             swift_sources! { out;
-                self.row_recycle => ["  @MainActor func reorderEnqueueScroll(_ scroll: UIScrollView, interactive: Bool) { enqueueReorderAutoScroll(scroll, interactive: interactive) }\n"]
+                self.row_recycle => ["  @MainActor func reorderEnqueueScroll(_ scroll: UIScrollView, interactive: Bool) { enqueueAutoScroll(scroll, interactive: interactive) }\n"]
                     else "  @inline(__always) func reorderEnqueueScroll(_ scroll: UIScrollView, interactive: Bool) {}\n";
                 self.gesture_commits => [r#"  @MainActor var gestureCommit: ((UInt64, UInt32, String) -> Void)? {
     { [weak self] node, wire, payload in self?.dispatchGestureCommit(node, wire, payload) }

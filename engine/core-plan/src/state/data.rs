@@ -297,6 +297,9 @@ pub(super) struct Staging<'a> {
     pub candidate: Candidate<Value>,
     pub affected: BTreeSet<usize>,
     pub questions: BTreeMap<usize, Question>,
+    /// See [`visits::Edits::opened`].
+    #[cfg(exact_list_selection)]
+    pub opened: Vec<Context<Value>>,
 }
 
 impl Staging<'_> {
@@ -314,6 +317,18 @@ impl Staging<'_> {
             &mut self.affected,
             exact_core_eval::equivalent,
         )
+    }
+
+    /// Ask again for each visit's resources that read one of these slots.
+    pub(super) fn ask_visits(&mut self, edited: impl Fn(u32) -> bool) -> Result<(), CoreFault> {
+        for input in &self.plan.visit_inputs {
+            if !input.initial_only && edited(input.slot.0) {
+                let data = self.state.data.as_ref().ok_or(CoreFault::InvalidPlan)?;
+                let resource = input.resource.0 as usize;
+                self.affected.insert(data.binding(resource));
+            }
+        }
+        Ok(())
     }
 
     pub fn mutations<const SELECT: u32>(
