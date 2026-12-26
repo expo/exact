@@ -183,7 +183,7 @@ column:
     text("Failed")
 ```
 ### a dated record
-Log an `"iso"` day key. `formatDay` says Today/Yesterday, `time.utcOffset` is now's: a stored time takes `time.timeZone` in its place. Pin `epoch` and `time-zone` in tests.
+Log an `"iso"` day key. `formatDay` says Today/Yesterday, `time.utcOffset` is now's: a stored time takes `time.timeZone` instead. Tests pin `epoch` and `time-zone`.
 ```contract
 state days = []
 resource time = exactTime()
