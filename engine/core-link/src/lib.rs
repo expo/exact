@@ -50,7 +50,8 @@ pub use native::{
     emit_uikit_development, enable_plan_updates, length_refusals, linked_styles, paint_refusal,
     refused_filter, uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, AppkitGaps,
     IosArchive, PaintGap, PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal,
-    ProductGaps, ANDROID_STYLES, COMPUTED, FILTER_VALUE, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
+    ProductGaps, ANDROID_FILTER_REPAIR, ANDROID_STYLES, COMPUTED, FILTER_VALUE,
+    UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod post_stream;
@@ -475,6 +476,10 @@ fn link_product<const EMIT: bool>(
     .unwrap_or_else(|| ("None".into(), false));
     if host == AdmissionHost::UIKit && !sites.paint.is_empty() {
         return Err(native::paint_refusal(p, &sites.paint).0);
+    }
+    let unread_filter = (sites.paint.iter()).any(|(_, site)| native::is_filter(p, site));
+    if android && unread_filter {
+        return Err(ANDROID_FILTER_REPAIR.into());
     }
     let mut data = "None".to_owned();
     if uses_data {
@@ -1378,7 +1383,9 @@ fn style_entries<const EMIT: bool>(
             (_, true, _) => format!("bound_with::<{selection}>()"),
             (_, false, _) => format!("fixed_with::<{selection}>()"),
         };
-        if let Some(choices) = filters {
+        if host == AdmissionHost::AndroidCanvas && filters.is_some() {
+            unit.push_str(".picture_filters()");
+        } else if let Some(choices) = filters {
             write!(
                 unit,
                 ".filter_checks::<{components}, {choices}, {indirect_filter}>()"

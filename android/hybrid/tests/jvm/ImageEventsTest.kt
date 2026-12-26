@@ -127,6 +127,7 @@ internal object ImageEventsTest {
                 transparentParent: Boolean = false,
                 renewed: Int? = null,
                 width: Float = 32f,
+                height: Float = 32f,
                 fit: Int = FIT_FILL,
                 blurs: Map<Int, Float> = emptyMap(),
             ) {
@@ -140,7 +141,7 @@ internal object ImageEventsTest {
                 for ((id, url) in nodes) {
                     buf.putInt(id).put((MASK_GEOM or MASK_META_STR).toByte())
                     buf.putInt(generation).put(KIND_IMAGE.toByte()).put(0).putInt(0).putInt(0)
-                    buf.putFloat(0f).putFloat(0f).putFloat(width).putFloat(32f).put(0)
+                    buf.putFloat(0f).putFloat(0f).putFloat(width).putFloat(height).put(0)
                     val source = url.toByteArray()
                     buf.putInt(0).putInt(0).putInt(source.size).put(source).putInt(0)
                     blurs[id]?.let { buf.put(0x22).putFloat(it) }
@@ -634,6 +635,19 @@ internal object ImageEventsTest {
             node.imageUrl = "assets/good.png"
             check(scene.shownImage(node, null) == null)
             node.imageUrl = twice
+
+            // A blurred image without a width still loads, as its file may give it one.
+            show(good, width = 0f, fit = FIT_CONTAIN, blurs = mapOf(1 to 4f))
+            drain()
+            expect("${scene.revision}/1/1/$IMAGE_LOAD")
+
+            // A large box decodes no more pixels for a blurred image than for a sharp one.
+            ImageIO.write(BufferedImage(2200, 2200, BufferedImage.TYPE_INT_RGB), "png", File(assets, "large.png"))
+            show(1 to "assets/large.png", width = 2100f, height = 2100f, blurs = mapOf(1 to 1f))
+            drain()
+            expect("${scene.revision}/1/1/$IMAGE_LOAD")
+            val large = store.getOrFetch("assets/large.png", 2100, 2100, scene.imageFit(scene.nodes.getValue(1), 1f))
+            check(large?.width == 2048 && large.height == 2048) { "${large?.width} by ${large?.height}" }
 
             // Too little memory is a failed image. A method missing from the framework is not.
             show(1 to "assets/too-large.png")

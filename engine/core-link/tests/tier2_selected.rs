@@ -1303,6 +1303,22 @@ component App:
 }
 
 #[test]
+fn an_android_product_blurs_pictures_by_written_values() {
+    let emit = |filter: &str| {
+        let source = format!(
+            "component App:\n  state on = true\n  state size = 4\n  view:\n    image \"a.png\" alt=\"A\" filter={filter}\n"
+        );
+        exact_core_link::emit_android(&contract::compile(&source).unwrap())
+    };
+    let product = emit(r#"(on ? "none" : "blur(4px)")"#).unwrap();
+    assert!(product.contains(".picture_filters()") && !product.contains(".filter_checks"));
+    assert_eq!(
+        emit("`blur(${size}px)`").unwrap_err(),
+        exact_core_link::ANDROID_FILTER_REPAIR
+    );
+}
+
+#[test]
 fn android_selects_each_paint_record_independently() {
     let path = std::env::temp_dir().join(format!("exact-paint-{}.plan", std::process::id()));
     for (style, flags) in [

@@ -24,6 +24,7 @@ public class Bitmap {
 
     /** Each pixel blends the four around its centre, so half the size averages all of them. */
     public static Bitmap createScaledBitmap(Bitmap from, int width, int height, boolean filter) {
+        if (width <= 0 || height <= 0) throw new IllegalArgumentException("width and height must be > 0");
         if (from.width == width && from.height == height) return from;
         var to = new Bitmap(width, height);
         for (int i = 0; i < to.pixels.length; i++) {

@@ -15,8 +15,6 @@ pub(super) mod overlays;
 
 const CANVAS_ROTATION: &str =
     "On a view, text, image or button with no children, rotate around the z axis. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
-const ANDROID_FILTER: &str =
-    "Android supports `filter` only on an `image`, as one `blur()` from 0px to 64px. An image of a symbol takes no filter. Move the blur to an image or omit `filter`.";
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets. A modal route declares its heights as `detents=\"medium large\"`.";
 
@@ -778,10 +776,12 @@ fn check_report(
                     (_, "android", "value.style.rotate" | "value.style.rotate_axis") => {
                         Some(CANVAS_ROTATION.into())
                     }
-                    (_, "android", "value.style.filter") => Some(ANDROID_FILTER.into()),
+                    (_, "android", "value.style.filter") => {
+                        Some(exact_core_link::ANDROID_FILTER_REPAIR.into())
+                    }
                     (_, "android", "style-binding.computed") => {
                         exact_core_link::uikit_filter_repair(&plan, count, remaining?)
-                            .map(|_| ANDROID_FILTER.into())
+                            .map(|_| exact_core_link::ANDROID_FILTER_REPAIR.into())
                     }
                     (_, "android", "prop.navigationDetent") => Some(ANDROID_DETENT.into()),
                     _ => exact_macos::format_refusal_guidance(k).1,

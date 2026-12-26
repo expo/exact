@@ -26,12 +26,13 @@ open class ImageBlurHost : BorderHost() {
     }
 
     internal fun SceneState.readImageBlur(node: SceneNode, buf: ByteBuffer) {
-        val before = radii[node]
+        var radius = 0f
         if (buf.get(buf.position()).toInt() == 0x22) {
             buf.get()
-            radii[node] = buf.float
-        } else radii.remove(node)
-        if (radii[node] != before) markEnclosingRowDirty(node.id)
+            radius = buf.float
+        }
+        val before = if (radius > 0f) radii.put(node, radius) else radii.remove(node)
+        if (radius != (before ?: 0f)) markEnclosingRowDirty(node.id)
     }
 
     /** The `object-fit` of [node], and above its [FIT_BITS] bits the blur in sixteenths of a pixel. */
@@ -84,7 +85,7 @@ internal fun Bitmap.blurred(boxW: Int, boxH: Int, blurredFit: Int): Bitmap {
     return if (fit == FIT_FILL || fit == FIT_COVER) image else image.shrunk(fullW, fullH)
 }
 
-private fun reduced(length: Int, sigma: Float) = ceil(length / maxOf(1f, sigma / 5)).toInt()
+private fun reduced(length: Int, sigma: Float) = (length / maxOf(1f, sigma / 5)).roundToInt().coerceAtLeast(1)
 
 /** Blur [lines] of [length] pixels in place. The pixels of a line are [step] bytes apart, and the lines [pitch]. */
 private fun blurLines(bytes: ByteArray, sigma: Float, reduced: Boolean, length: Int, step: Int, lines: Int, pitch: Int) {

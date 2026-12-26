@@ -159,10 +159,12 @@ pub fn emit_apple_with_sites(
         .map(|(src, _, mask)| (src, mask))
 }
 
-const fn android_unit<const ROWS: u32>(base: super::StyleUnit) -> super::StyleUnit {
+const fn android_unit<const ROWS: u32, const PREVIEW: bool>(
+    base: super::StyleUnit,
+) -> super::StyleUnit {
     super::StyleUnit {
         parse: super::style::android,
-        paint: Some(&const { super::links::loader_paint::<ROWS, true>().picture_filters() }),
+        paint: Some(&const { super::links::loader_paint::<ROWS, PREVIEW>().picture_filters() }),
         ..base
     }
 }
@@ -171,7 +173,7 @@ pub const ANDROID_STYLES: super::Links = {
     use super::{dynamic, Links, BOUND_ROWS};
     const BASE: Links = dynamic(StyleColumn::Web);
     Links {
-        styles: Some(&const { android_unit::<BOUND_ROWS>(*BASE.styles.unwrap()) }),
+        styles: Some(&const { android_unit::<BOUND_ROWS, true>(*BASE.styles.unwrap()) }),
         ..BASE
     }
 };
@@ -181,7 +183,7 @@ pub const fn android_target() -> super::Links {
     use super::{dynamic_images, links::IMAGE_ROWS, Links};
     const BASE: Links = dynamic_images(StyleColumn::Web);
     Links {
-        styles: Some(&const { android_unit::<IMAGE_ROWS>(*BASE.styles.unwrap()) }),
+        styles: Some(&const { android_unit::<IMAGE_ROWS, false>(*BASE.styles.unwrap()) }),
         ..BASE
     }
 }
@@ -727,16 +729,17 @@ pub struct ProductGaps {
 // The census counts each call. One Send site can locate several calls of the same module.
 type Reports = BTreeMap<String, (usize, BTreeSet<AdmissionSite>)>;
 
+pub(super) fn is_filter(plan: &Plan, site: &AdmissionSite) -> bool {
+    site.binding(plan)
+        .is_some_and(|b| b.is_style(StyleId::Filter))
+}
+
 pub fn refused_filter<'a>(
     plan: &Plan,
     sites: impl Fn(&str) -> Option<&'a BTreeSet<AdmissionSite>>,
 ) -> bool {
     sites(FILTER_VALUE).is_some()
-        || sites(COMPUTED).is_some_and(|group| {
-            group
-                .iter()
-                .any(|s| s.binding(plan).is_some_and(|b| b.is_style(StyleId::Filter)))
-        })
+        || sites(COMPUTED).is_some_and(|group| group.iter().any(|s| is_filter(plan, s)))
 }
 
 impl ProductGaps {
@@ -761,6 +764,7 @@ impl ProductGaps {
 }
 
 pub const UIKIT_PAINT_REPAIR: &str = r#"Choose supported literal values in every branch. For example, use color-scheme=(scheme == "dark" ? "dark" : "light")."#;
+pub const ANDROID_FILTER_REPAIR: &str = "Android supports `filter` only on an `image`, as one `blur()` from 0px to 64px, written out or chosen between written values. An image of a symbol takes no filter. Move the blur to an image or omit `filter`.";
 pub const UIKIT_FILTER_REPAIR: &str = r#"UIKit supports one drop-shadow() or one blur() between 0px and 64px. To combine them or stack shadows, put the shadow on an element around it. Use a string in scope, as in filter=(query.trim().isEmpty() ? "none" : "blur(4px)")."#;
 
 /// A grouped diagnostic can suggest a blur only if it covers filters alone.

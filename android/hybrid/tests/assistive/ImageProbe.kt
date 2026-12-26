@@ -49,4 +49,7 @@ internal fun checkImageBlur() {
         }
         check(Color.alpha(shown.getPixel(0, 0)) == 255) { "The blur left the edge of the box translucent at fit $fit" }
     }
+    // Drawing a cover takes the proportions of the picture from the reduced one.
+    val cover = Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888).blurred(100, 80, FIT_COVER or (21 * 16 shl 3))
+    check(abs(cover.width * 200 - cover.height * 300) <= 150) { "A cover of 3 by 2 became ${cover.width} by ${cover.height}" }
 }
