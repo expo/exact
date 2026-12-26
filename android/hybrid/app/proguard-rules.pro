@@ -16,6 +16,7 @@
 -keep class exact.android.ChildOrder
 -keep class exact.android.ShareKt
 -keep class exact.android.MaterialBackdrop
+-keep class exact.android.BoundShapes
 -keep class exact.android.GestureController$StyleSlot
 -keep class exact.android.ProgressKt
 -keep class exact.android.TogglesKt

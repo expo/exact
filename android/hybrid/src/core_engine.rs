@@ -97,6 +97,16 @@ pub(crate) fn boot_with_plan(
     Ok((engine, input.plan().clone()))
 }
 
+#[cfg(all(exact_vectors, not(exact_core_product)))]
+fn binds_unlinked_shapes(plan: &Plan) -> bool {
+    !cfg!(exact_bound_shapes) && exact_vector::lower::binds_shapes(plan)
+}
+
+#[cfg(not(any(exact_vectors, exact_core_product)))]
+fn binds_unlinked_shapes(_plan: &Plan) -> bool {
+    false
+}
+
 // Product links handle admission. Check the same presenters for dynamic plans.
 #[cfg(not(exact_core_product))]
 fn check_presenters(plan: &Plan) -> Result<(), String> {
@@ -167,6 +177,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android dialogs require --cfg exact_native --cfg exact_dialogs"
     } else if !cfg!(exact_vectors) && link::plan_uses_vectors(plan) {
         "inline SVG requires --cfg exact_vectors on Android"
+    } else if binds_unlinked_shapes(plan) {
+        "a bound SVG shape requires --cfg exact_bound_shapes on Android"
     } else if !(native && cfg!(exact_layout_motion)) && presentation::uses_layout_motion(plan) {
         "Android layout transitions require the layout motion presenter"
     } else if !(native && cfg!(exact_transforms)) && link::plan_uses_android_transforms(plan) {

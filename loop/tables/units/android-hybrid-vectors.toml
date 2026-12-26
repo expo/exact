@@ -1,4 +1,9 @@
-check = "env RUSTFLAGS='--cfg exact_native --cfg exact_android_canvas --cfg exact_typography --cfg exact_vectors' cargo test -p exact-android --test vectors"
+check = '''
+set -e
+export RUSTFLAGS='--cfg exact_native --cfg exact_android_canvas --cfg exact_typography --cfg exact_vectors'
+cargo test -p exact-android --test vectors
+RUSTFLAGS="$RUSTFLAGS --cfg exact_bound_shapes --cfg exact_bound_path" cargo test -p exact-android --test vectors
+'''
 gate = false
 package = "exact-android"
 paths = [
@@ -11,4 +16,4 @@ paths = [
     "scene/images/generator",
     "scene/tables/scene.json",
 ]
-reason = "Check Android vector symbols and link roles in a native build without bitmap support."
+reason = "Check Android vector symbols and link roles in a native build without bitmap support, and shapes that follow data with and without their selection."

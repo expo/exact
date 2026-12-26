@@ -176,6 +176,22 @@ pub fn has_bound_path(plan: &Plan, site: u32) -> bool {
     })
 }
 
+/// Whether a drawing binds an outline, which its host reads from the scene.
+pub fn binds_outlines(plan: &Plan) -> bool {
+    (0..plan.nodes.len() as u32).any(|site| has_bound_path(plan, site))
+}
+
+/// Whether a drawing binds anything of a shape besides its paint.
+pub fn binds_shapes(plan: &Plan) -> bool {
+    use StyleId::{StrokeOpacity, StrokeWidth, R};
+    let scalar = |b: &exact_plan::BindingsRow| {
+        b.kind == BindingKind::Style
+            && matches!(StyleId::from_bit(b.id.into()), Some(R | StrokeWidth | StrokeOpacity))
+            && matches!(value(plan, b.expr), Value::Bound)
+    };
+    plan.bindings.iter().any(|b| scalar(&b)) || binds_outlines(plan)
+}
+
 /// Parse exactly one path with the catalogue parser. Invalid or over-budget
 /// data clears this outline, leaving its siblings and paint bindings intact.
 pub fn path_wire(d: &str) -> Option<Vec<u8>> {
