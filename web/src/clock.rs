@@ -189,12 +189,8 @@ pub(crate) fn wire(
         release.push_str(&format!("if({slot}!==null)T[{i}].d={slot};"));
     }
     let intervals = plan.timers.indices().any(|i| computed_interval(plan, i));
-    // `clock-instances.js` passes each delay of an instance through `clockDelay`.
-    let computed = plan
-        .timers
-        .iter()
-        .enumerate()
-        .any(|(i, t)| t.interval_ms == 0 && !t.frame && !t.change && (t.once || i >= root));
+    let delayed = |t: &exact_plan::TimersRow| t.interval_ms == 0 && t.once && !t.frame && !t.change;
+    let computed = plan.timers.iter().any(delayed);
     if instances {
         release.insert_str(0, "clockApply(clockStaged);clockStaged=null;");
     }
@@ -246,6 +242,12 @@ pub(crate) fn wire(
         if own().any(|t| t.keyed) {
             rows.patch("JSON.stringify(k)", "clockKey(k)")?;
             rows.push_str("function clockKey(k){if(typeof k[0]==='number'&&!Number.isFinite(k[0]))throw Error('NonFiniteKey: use a finite number for the key of a task');return JSON.stringify(k);}");
+        }
+        // An interval checks its own value, so rows without a computed `after` omit `clockDelay`.
+        if (plan.timers.indices().skip(root)).any(|i| computed_interval(plan, i))
+            && !own().any(delayed)
+        {
+            rows.patch("clockDelay(row.dv())", "row.dv()")?;
         }
         // The root's change tasks run first. Give the changes of one commit the same time.
         if own().any(|t| t.change) && plan.timers.iter().take(root).any(|t| t.change) {

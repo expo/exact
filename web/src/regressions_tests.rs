@@ -673,7 +673,27 @@ component App:
 fn only_computed_delays_publish_the_interval_check() {
     let source = include_str!("../../semantics/corpus/timers/reconnect.contract");
     let every = source.replace("after(delayMs / divisor", "every(delayMs / divisor");
+    let row = r#"component App:
+  view:
+    column:
+      for row in ["a"] key=row:
+        Poller(pace=1000)
+component Poller(pace: number):
+  state seen = 0
+  action tick:
+    seen = seen + 1
+  task poller key=pace:
+    every(pace, tick)
+  view:
+    text seen.toString()
+"#;
+    let both = row.replace(
+        "  view:\n    text",
+        "  task once key=pace:\n    after(pace, tick)\n  view:\n    text",
+    );
     for (app, delay, interval) in [
+        (row.to_owned(), false, true),
+        (both, true, true),
         (source.to_owned(), true, false),
         (every, false, true),
         (source.replace("delayMs / divisor", "250"), false, false),
