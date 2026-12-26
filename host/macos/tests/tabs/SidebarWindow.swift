@@ -11,6 +11,8 @@ extension ExactMacAppDelegate {
     class_replaceMethod(
       ExactWindow.self, #selector(getter: NSWindow.isKeyWindow), imp_implementationWithBlock(key),
       "B@:")
+    // On a dark desktop the symbol of a selected row has the colour of the others.
+    window.appearance = NSAppearance(named: .aqua)
     window.orderFrontRegardless()
     let full = window.contentLayoutRect.width
     window.layoutIfNeeded()
@@ -94,9 +96,46 @@ extension ExactMacAppDelegate {
       }
       return labels(list.view(atColumn: 0, row: 1, makeIfNecessary: true)!)
     }
+    // Accessibility says the label of a tab in place of its title.
+    func spoken() -> [[String]] {
+      func words(_ element: Any) -> [String] {
+        guard let element = element as? NSObject else { return [] }
+        let own = [NSAccessibility.Attribute.description, .value].compactMap {
+          element.accessibilityAttributeValue($0) as? String
+        }
+        let inside = element.accessibilityAttributeValue(.children) as? [Any] ?? []
+        return own.filter { !$0.isEmpty } + inside.flatMap(words)
+      }
+      return (list.accessibilityAttributeValue(.rows) as? [Any] ?? []).map(words)
+    }
+    expect(spoken() == [["Library"], ["Cards to review", "3"], ["Archive"]], "\(spoken())")
     expect(badge() == ["Review", "3"], "\(badge())")
     test.press("clear")
     expect(badge() == ["Review"], "\(badge())")
+
+    expect(spoken() == [["Library"], ["Cards to review"], ["Archive"]], "\(spoken())")
+    test.press("rename")
+    expect(spoken() == [["Library"], ["Cards due today"], ["Archive"]], "\(spoken())")
+    expect(badge() == ["Review"] && list.selectedRow == 0, "a spoken name changed \(badge())")
+
+    // An inert tab stays in the list, where neither accessibility nor an arrow key stops at it.
+    expect(window.makeFirstResponder(list), "the list takes no focus")
+    test.press("block")
+    expect(spoken() == [["Library"], ["Archive"]], "an inert tab: \(spoken())")
+    expect(list.accessibilityChildren()?.count == 3, "\(list.accessibilityChildren() ?? [])")
+    expect(list.numberOfRows == 3 && badge() == ["Review"], "an inert tab went")
+    test.down()
+    test.shows(2, "archive", narrow, "down past an inert tab")
+    test.up()
+    test.shows(0, "library", narrow, "up past an inert tab")
+    test.press("block")
+    expect(spoken().count == 3, "\(spoken())")
+    test.press("mute")
+    expect(
+      spoken().isEmpty && !list.isAccessibilityElement() && window.firstResponder !== list,
+      "an inert list says \(spoken()) and has the focus")
+    test.press("mute")
+    expect(spoken().count == 3 && list.isAccessibilityElement(), "\(spoken())")
 
     // The segments of the page stay there.
     func segments(_ view: NSView) -> [NSSegmentedControl] {

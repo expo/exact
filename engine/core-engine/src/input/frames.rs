@@ -38,12 +38,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         value: &str,
         writes: &mut Vec<Write>,
     ) -> Option<Verdict> {
-        if !matches!(kind, NativeEvent::Navigate | NativeEvent::IntrinsicSize) {
-            return None;
-        }
-        let session = self.view.scene.session();
-        let (slot, resource) = self.webview_target(session, target)?;
         if kind == NativeEvent::IntrinsicSize {
+            let session = self.view.scene.session();
+            let (_, resource) = self.webview_target(session, target)?;
             let Some((width, height, source)) = fit(value) else {
                 return Some(Verdict::AppRefused);
             };
@@ -55,7 +52,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Verdict::Dropped
             });
         }
-        let Some((event, source, record)) = report(value) else {
+        let read = match kind {
+            NativeEvent::Navigate => report,
+            NativeEvent::Message => message,
+            _ => return None,
+        };
+        let session = self.view.scene.session();
+        let (slot, _) = self.webview_target(session, target)?;
+        let Some((event, source, record)) = read(value) else {
             return Some(Verdict::AppRefused);
         };
         let listens = |s: &Session<DATA, SELECT>| s.handler(slot, event).is_some();
@@ -75,6 +79,15 @@ fn fit(value: &str) -> Option<(f32, f32, &str)> {
     let (width, rest) = value.split_once('\n')?;
     let (height, source) = rest.split_once('\n')?;
     Some((width.parse().ok()?, height.parse().ok()?, source))
+}
+
+/// The id of the message, the origin that the platform gives, the declared source and the text.
+#[cfg(all(exact_native, exact_android_frames))]
+fn message(value: &str) -> Option<(EventKind, &str, Value)> {
+    let mut lines = value.splitn(4, '\n');
+    let [id, origin, source, data] = core::array::from_fn(|_| lines.next());
+    let record = [data?, origin?, id?].map(Value::str).to_vec();
+    Some((EventKind::Message, source?, Value::record(record)))
 }
 
 /// Eight lines: the row of `FRAME_EVENTS`, the state bits, the address, the destination, the

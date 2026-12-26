@@ -211,6 +211,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("rowspan", "`th` or `td`, a whole number from 0 (the rest of its row group) to 65534"),
     ("scope", "`th`: \"col\" or \"row\""),
     ("partition", "`iframe`"),
+    ("messageOrigins", "`iframe`"),
     ("zoom", "`iframe`"),
     ("currententrychange", "`iframe`"),
     ("navigatesuccess", "`iframe`"),

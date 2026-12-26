@@ -1410,6 +1410,7 @@ final class CanvasHandoffTest {
         selections();
         FrameDocumentTest.mount(new CanvasHandoffTest(false).canvas);
         new FrameFitTest(new CanvasHandoffTest(false)).run();
+        FrameTabsTest.mount(new CanvasHandoffTest(false).canvas);
         new CanvasHandoffTest().sheetPress();
         var focused = new CanvasHandoffTest(false);
         focused.expect(!focused.canvas.getDefaultFocusHighlightEnabled(), "a focused canvas darkens the page");
