@@ -396,6 +396,9 @@ ${editor?`      textarea aria-label="Draft" markup="markdown" bind=body
         expect(quote,id+' '+part).toBe(from+'/'+to+' '+written);
         expect(copied.replace('\u00a0',' ')).toBe(part.replace('\u00a0',' '));
       }
+      // Half of the character that a reference draws has no source.
+      const wave=shown.indexOf('🌊')+lf;
+      expect((await select(id,wave+1,wave+2))[0],id).toBe('0/0 ');
     }
     // A reader without source ranges makes one link of a label.
     const link=page.getByTestId('page').locator('a');

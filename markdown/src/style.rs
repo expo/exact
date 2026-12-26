@@ -465,11 +465,15 @@ fn analyze(
                     let range = block.content[0].clone();
                     let text = &source[range.clone()];
                     match crate::segment::figure(text) {
-                        Some(("", target, false)) if !block.cell => out.marks.push(Mark {
-                            range,
-                            flags: LINK,
-                            href: Some(inline::Href::Owned(target.to_string())),
-                        }),
+                        Some(("", target, false))
+                            if !block.cell && !text.trim_start().starts_with('<') =>
+                        {
+                            out.marks.push(Mark {
+                                range,
+                                flags: LINK,
+                                href: Some(inline::Href::Owned(target.to_string())),
+                            })
+                        }
                         _ => scan_content(
                             source,
                             block,
@@ -505,6 +509,7 @@ fn analyze(
                 }
                 let inside = |r: &B| in_atom(&found, r);
                 out.hidden.retain(|(m, _)| !inside(m));
+                out.references.retain(|(r, _)| !inside(r));
                 out.footnotes.retain(|(r, _)| !inside(r));
                 out.marks
                     .retain(|m| m.flags & MARKER == 0 || !inside(&m.range));

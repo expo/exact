@@ -1125,7 +1125,7 @@ impl Scanner<'_> {
         }
     }
 
-    /// Trims the punctuation and character references at the end of a URL (GFM §6.9).
+    /// Trims the punctuation and named character references at the end of a URL (GFM §6.9).
     fn trim(&self, lo: usize, mut end: usize, all: bool) -> usize {
         let d = |c: &(usize, char)| isize::from(c.1 == ')') - isize::from(c.1 == '(');
         let mut parens = usize::MAX;

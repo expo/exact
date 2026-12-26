@@ -127,6 +127,7 @@ fn a_figure_reads_the_references_of_its_address() {
         };
         assert_eq!(Some(found), embed(url).as_ref());
     }
+    assert_eq!(drawn(&format!("<{escaped}>")), url);
     let alt = pieces(r"see ![Q&amp;A \&lt;](p.png)");
     assert_eq!(spoken(&alt), r"see Q&A \&lt;");
 }
@@ -179,6 +180,14 @@ fn cells_read_references_and_an_atom_keeps_its_label() {
     let atom = runs.iter().find(|p| p.atom.is_some()).unwrap();
     assert_eq!(atom.text, "Q&amp;A &lt;");
     assert_eq!(style_with(source, None, &atoms).atoms.len(), 1);
+    // An atom that starts with a reference takes the whole of it.
+    let atoms = Atoms::parse(
+        r#"[{"name":"key","prefix":"&"}]"#,
+        r#"[{"source":"&lt;x","label":"Left"}]"#,
+    );
+    let source = "press &lt;x now";
+    assert_eq!(spoken(&pieces_with(source, &atoms)), "press Left now");
+    assert_eq!(plain_with(source, &atoms), "press Left now");
 }
 
 #[test]
