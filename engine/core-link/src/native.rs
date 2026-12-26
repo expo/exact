@@ -325,6 +325,7 @@ pub fn enable_plan_updates(links: &mut String) {
         LOCALE_CHOICE,
         FULL_DATES,
         FILE_SIZES,
+        ACCENT_ROLES,
         THEME_MODES,
     ] {
         if !links.contains(marker) {

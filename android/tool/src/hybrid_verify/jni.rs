@@ -90,6 +90,12 @@ pub(super) fn bridges(
             &["play"],
         ),
         ("KeyframesStubKt", false, &[]),
+        (
+            "ExitNative",
+            exact_core_link::plan_uses_exits(plan),
+            &["play", "sample", "end"],
+        ),
+        ("ExitMotionStubKt", false, &[]),
         ("PlacementNative", placement, &["scale", "answer", "scroll"]),
         ("SettingsNative", settings, &["createApp"]),
         ("LocalCalls", calls, &["take", "complete", "sample"]),

@@ -539,7 +539,7 @@ fn open_and_baked_button_families_preserve_explicit_inheritance() {
 }
 
 #[test]
-fn android_links_press_feedback_and_only_the_keyframes_it_plays() {
+fn android_links_press_feedback_and_the_keyframes_it_plays() {
     for (fixture, refusal, linked) in [
         (
             r#"button "Press" press=reload -exact-press-opacity=0.5"#,
@@ -562,7 +562,7 @@ fn android_links_press_feedback_and_only_the_keyframes_it_plays() {
         (
             r#"text "Exit" -exact-exit-animation="breathe 1s""#,
             "Table::KeyframeAnim",
-            false,
+            true,
         ),
     ] {
         let plan = feedback_plan(fixture);
