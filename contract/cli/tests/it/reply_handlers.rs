@@ -43,7 +43,7 @@ component App:
   mutation other as shape Kind parallel then landed
   action save:
     send saved = store()
-    send again = store()
+    send again = store_again()
     send other = store()
   action landed(reply):
     log = reply == "saved" ? "yes" : ""
