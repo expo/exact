@@ -208,9 +208,10 @@ selection_flags! {
         mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         mac_paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),
-        field_length: true,
+        field_length: true from selection::field_length(plan),
         popover_side: true from selection::mac_popover_side(plan),
         text_popover: true from selection::text_popover(plan),
+        popover_anchor: true from selection::mac_popover_anchor(plan),
         background_layers: true from exact_core_link::plan_uses_background_layers(plan),
         mac_split_resize: false,
         mac_replacements: false,
@@ -537,6 +538,10 @@ impl SelectedPlan {
 
     pub(crate) fn has_window_registry(&self) -> bool {
         self.nav_chrome || self.material || self.router || self.multi_window || self.workspace
+    }
+
+    pub(crate) fn toolbar_menus(&self) -> bool {
+        self.context_menus && self.native_hints && self.has_window_registry()
     }
 
     pub(crate) fn has_menu_host(&self) -> bool {

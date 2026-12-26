@@ -157,7 +157,7 @@ pub fn provider_ids(plan: &exact_plan::Plan) -> impl Iterator<Item = &str> {
 }
 
 pub const PUSH_REQUIREMENT: &str = "requires notifications.push";
-pub const PUSH_REFUSAL: &str = "Push registration events for app-owned modules are deferred to 1.0. Remove `requires notifications.push` from the module. On iOS, call `subscribePush()` from `@exact/notifications` for one registration result.";
+pub const PUSH_REFUSAL: &str = "Push registration events for app-owned modules are deferred to 1.0. Remove `requires notifications.push` from the module. On iOS and Android, call `subscribePush()` from `@exact/notifications` for one registration result.";
 
 pub fn refuses_local_push(target: &str) -> bool {
     matches!(target, "ios" | "macos" | "android")
@@ -457,10 +457,9 @@ fn add_sources(
         let mut refusal = None;
         // A declaration lists every host. Preserve a broken adapter's
         // diagnostic there until the corresponding target is selected.
-        // The adapters of iOS, macOS and Windows read them.
+        // The adapters of Linux and tvOS do not read them.
         let mut keyed = schema.streams.iter().filter(|st| !st.args.is_empty());
-        let keyed =
-            keyed.find(|_| !matches!(target, Target::Ios | Target::Macos | Target::Windows));
+        let keyed = keyed.find(|_| matches!(target, Target::Linux | Target::Tvos));
         let files = if let Some(st) = keyed {
             refusal = Some(format!(
                 "`{}` cannot take stream arguments on {}. Replace it with a parameterless revision stream and a keyed `read`.",
@@ -882,7 +881,7 @@ pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
 
 pub const SCHEDULE: &str = "scheduleLocal";
 const CANCEL: &str = "cancelLocal";
-const SUBSCRIBE: &str = "subscribePush";
+pub const SUBSCRIBE: &str = "subscribePush";
 const UNSUBSCRIBE: &str = "unsubscribePush";
 
 /// A scoped name after `local/` is reserved for a linked provider.
@@ -973,7 +972,7 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
                 matches!(target, "ios" | "macos" | "android" | "linux")
             }
             (NOTIFICATIONS, "dismiss", CANCEL) => matches!(target, "android" | "linux"),
-            (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
+            (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
             _ => false,
         };
         if linked {
@@ -1061,7 +1060,11 @@ pub fn reminder_provider(
         plan,
         id,
         schema,
-        &[("local", &[SCHEDULE]), ("dismiss", &[CANCEL])],
+        &[
+            ("local", &[SCHEDULE]),
+            ("dismiss", &[CANCEL]),
+            ("push", &[SUBSCRIBE, UNSUBSCRIBE]),
+        ],
         include_bytes!("../../registry/declarations/notifications.json"),
     )
 }
