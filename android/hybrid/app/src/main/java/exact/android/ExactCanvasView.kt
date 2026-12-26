@@ -1275,9 +1275,10 @@ class ExactCanvasView(
 
     fun syncAccessibilityTrackingBeforeDelta() = ax.syncTrackingBeforeDelta()
 
+    /** `active` is false under any dialog. A popover leaves the surface under it to accessibility services. */
     fun onSurfaceActivityChanged(active: Boolean) {
         if (LAYOUT_PANS && !active) gestures.cancelLayoutPan(downHit, drain = true)
-        ax.onSurfaceActivityChanged(active)
+        ax.onSurfaceActivityChanged(isAnnouncementSurfaceActive())
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {

@@ -56,6 +56,7 @@ fn styled(pieces: Vec<exact_markdown::Piece>, style: &ComputedStyle) -> Vec<Owne
                 overflow_wrap: typography.overflow_wrap,
                 decorations: decorations | if piece.strike { 2 } else { 0 },
                 color_rgba: 0,
+                ..Default::default()
             }
         })
         .collect()

@@ -74,7 +74,6 @@ func routeInitialDetent(_: SessionView, _ route: UInt32)
 
 func sheetKeyboardDepth(_: SessionView, _: CGRect, in _: UIView?) -> CGFloat { 0 }
 final class SessionView: UIView {
-  var contentRect: CGRect { bounds }
   var viewport: CGSize { bounds.size }
   var reportedColumns: [CGRect] = []
   var splitSpecs: [UInt32: (width: CGFloat, min: CGFloat, max: CGFloat)] = [:]

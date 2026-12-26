@@ -162,6 +162,8 @@ than the beta still needs that reason answered.
 
 - **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back camera in its page and receive the codes in the picture on iOS and the web, with Android and macOS to follow. Decoding a still image, and the text and face detectors of `@exact/vision`, stay out.
 
+- **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web, with iOS, macOS, Android and the desktops to follow. Textures as inputs, several passes and compute stay out.
+
 - **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
 
 - **`@exact/passkeys`** (LLP 1133.011, requested 2026-12-25). An app can register a passkey, sign in with it and derive a secret on iOS, macOS, Android 14 and the web. Conditional sign-in, security keys on Apple's systems, `largeBlob` and earlier Android stay out.
@@ -237,10 +239,12 @@ than the beta still needs that reason answered.
   LLP 1266.003 D2). Granted on 2026-12-19 under the owner's delegation,
   pending ratification before shipment. The modules and Apple builders
   admit the paired grants for the port of a shipped track recorder under
-  When In Use authorization. Always access, background starts and relaunch
-  remain deferred. Recording on a locked physical iPhone is unverified.
-  Withhold the support announcement until D7 passes and revert the waiver
-  at beta exit if that evidence is missing.
+  When In Use authorization. The owner waiver of 2026-12-23 releases
+  relaunch: a provider granted `app.launch` may rejoin a recording that
+  the user started. Always access and background starts remain deferred.
+  Recording on a locked physical iPhone is unverified. Withhold the
+  support announcement until D7 passes and revert the waiver at beta
+  exit if that evidence is missing.
 
 - **Web sign-out continuation** (LLP 1172.009 E5). The panel granted a
   beta waiver under the owner's delegation on 2026-12-20, pending
@@ -265,17 +269,12 @@ than the beta still needs that reason answered.
   content units, translucent masks, repeated gradients and focal points
   remain outside this subset.
 
-- **Computed one-shot delays** (LLP 1172.013 E11, LLP 1217.000 D4).
-  The 2026-12-18 beta waiver covers `after(expr, action)` on a task with
-  `when` or `key=` for the C1 client’s reconnect backoff. Native and static
-  web sessions read the delay once per arm. Mount tasks, repeating intervals
-  and scheduling options keep their literal rules.
-
 - **Mutation failure handlers** (LLP 1217.000 D4, LLP 1172.013 E11), granted 2026-12-18 under the owner's delegation, pending ratification.
-  The waiver covers `on failed(e)` on mutations. Answers keep `then`.
+  The waiver covers `on failed(e)` on mutations.
   The owner waiver of 2026-12-23 also releases `key=` on parallel sends,
-  `pending(m, key)`, the optional second parameter in `on failed(e, key)` and
-  `then` on parallel mutations, whose action takes the reply and that key.
+  `pending(m, key)`, the optional second parameter in `on failed(e, key)`, the
+  answer as a parameter of the `then` action, and `then` on parallel mutations,
+  whose action takes the reply and that key.
   Cancellation arms and sending the same mutation from its handler remain deferred.
 
 - **Standalone calendar labels** (LLP 1172.011 E1). The owner waiver of

@@ -215,6 +215,7 @@ pub(super) fn text_sources(
     let mut cache = Default::default();
     let mounts = Mounts::new(plan, &mut cache);
     let pressed = exact_core_plan::atom_press(plan);
+    let rooms = reloadable || exact_core_plan::pads_runs(plan);
     if typography {
         let markdown = reloadable || selection::markdown_labels(plan);
         let trim = reloadable || plan.bindings.iter().any(|b| b.is_style(TextBoxTrim));
@@ -225,6 +226,11 @@ pub(super) fn text_sources(
             sources.group("fonts", &["AtomPill", "AtomText"]);
             sources.push(root().join(ATOM_PRESS[usize::from(pressed)]));
         }
+        sources.swift(rooms, "fonts/RunRoom");
+        sources.swift(
+            rooms || exact_core_plan::atom_faces(plan),
+            "fonts/ShownWords",
+        );
         sources.swift(
             reloadable || needs_ink_edges(plan, &mounts),
             "fonts/LineHeight",
@@ -415,6 +421,7 @@ pub(super) fn select_opt_in_hosts(
     };
     sources.swift(hooks.control_label, "controls/ControlLabel");
     sources.swift(hooks.radio_segments, "controls/RadioSegments");
+    sources.swift(hooks.radio_segments, "controls/RepeatTap");
     sources.swift(hooks.native_views, "native-views/NativeViewHost");
     sources.swift(hooks.hatches, "native-views/HatchHost");
     sources.swift(hooks.select_control, "swift/Select");

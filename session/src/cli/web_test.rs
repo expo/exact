@@ -1053,15 +1053,26 @@ fn standalone(entry: &Path, source: &str, dir: &Path) -> Result<(), String> {
             );
         }
     }
-    let overlay = [(root.join("app.contract"), text)];
-    let files = crate::authored::Sources::read_contracts(root, &overlay, |e| e.to_string())?;
-    for (_, path, text) in files.contracts() {
-        if let Ok(relative) = path.strip_prefix(root) {
+    // A build checks each web file against the file it replaces, which the graph names as
+    // consulted, beside every file it looked for and did not find.
+    let entry = root.join("app.contract");
+    let mut session = contract::CompileSession::for_target(Some("web"));
+    session.set_contract_overlay(&entry, text.as_str());
+    let graph = session.source_graph(&entry);
+    if let Some(error) = graph.errors.first() {
+        return Err(error.to_string());
+    }
+    let sources = graph.sources.iter().map(|source| &source.path);
+    for path in sources.chain(&graph.consulted) {
+        let contract = path.extension().is_some_and(|e| e == "contract") && path.is_file();
+        if let (Ok(relative), true) = (path.strip_prefix(root), contract) {
             let to = dir.join(relative);
             fs::create_dir_all(to.parent().unwrap()).map_err(io)?;
-            fs::write(to, text.ok_or("expected UTF-8 Contract source")?).map_err(io)?;
+            fs::copy(path, to).map_err(io)?;
         }
     }
+    fs::create_dir_all(dir).map_err(io)?;
+    fs::write(dir.join("app.contract"), text).map_err(io)?;
     fs::write(
         dir.join("app.json"),
         r#"{"name":"Test","app":{"id":"test.component","name":"Test"}}"#,

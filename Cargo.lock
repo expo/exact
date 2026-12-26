@@ -4121,6 +4121,7 @@ dependencies = [
  "exact-engine-slice",
  "exact-filesystem",
  "exact-forma",
+ "exact-gpu-bake",
  "exact-js-ts-build",
  "exact-kernel-style",
  "exact-location",

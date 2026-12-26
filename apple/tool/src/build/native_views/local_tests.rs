@@ -1272,6 +1272,21 @@ fn seeded_ios_location_follows_the_selected_recorder() {
     assert!(recorder.providers[0]
         .bindings
         .contains("case \"start\":\n    guard context.userActivation && context.foreground"));
+    let registry = |packages: &Packages| {
+        let mut out = String::new();
+        packages.emit_registration(&mut out, Composition::Embedded);
+        out
+    };
+    let launch = "host.module(LocalRecorderProvider()) { LocalRecorderLaunch(module) }";
+    assert!(registry(&recorder).contains(launch));
+    assert!(recorder.providers[0].bindings.contains("?.launch()"));
+    assert!(!recorder.can_reuse_host());
+    let hooked = |packages: &Packages| {
+        let mut out = Vec::new();
+        packages.add_host_sources("iphoneos", &mut out);
+        out.iter().any(|path| path.ends_with("ModuleLaunch.swift"))
+    };
+    assert!(hooked(&recorder));
 
     let map = app.join("modules/map");
     fs::create_dir_all(map.join("ios")).unwrap();
@@ -1327,6 +1342,9 @@ fn seeded_ios_location_follows_the_selected_recorder() {
     assert_eq!(plist(&remaining, &manifest), render_info_plist(&expected));
     assert_eq!(remaining.providers.len(), 1);
     assert_eq!(remaining.providers[0].module, "LocalMap");
+    assert!(!registry(&remaining).contains("launchAppModules"));
+    assert!(!hooked(&remaining));
+    assert!(remaining.can_reuse_host());
     let release = |p: &Packages| {
         serde_json::from_slice::<local::Release>(p.receipt.as_ref().unwrap()).unwrap()
     };

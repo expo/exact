@@ -315,3 +315,33 @@ fn timers_sharing_a_gate_reuse_its_read_set() {
         "{one} allocations for one gate, {many} for 32"
     );
 }
+
+#[test]
+fn a_live_interval_restarts_from_the_turn_that_changes_its_key() {
+    let compiled = contract::compile(
+        r#"component App:
+  state pace = 1000
+  action poll:
+    pace = pace == 1000 ? 5000 : pace
+  task poller key=pace:
+    every(pace, poll)
+  view:
+    text pace.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::decode(&compiled.encode()).unwrap();
+    let mut session =
+        boot_linked::<true, { u32::MAX }>(&plan, 1, Constraints::new(320, 240), "/", 0.0, DYNAMIC)
+            .unwrap();
+    // The first beat runs late, at 1300, and slows the poller.
+    session.advance(1300.0).unwrap();
+    session.run_due_at(true, 1300.0).unwrap();
+    assert_eq!(session.due(), Some((6300.0, crate::Due::Timer(0))));
+    session.reschedule_live_due(crate::Due::Timer(0), 1000.0, 1300.0, 1300.0);
+    assert_eq!(session.due(), Some((6300.0, crate::Due::Timer(0))));
+    // Later beats keep the phase of the new interval.
+    session.advance(6400.0).unwrap();
+    session.run_due_at(true, 6400.0).unwrap();
+    assert_eq!(session.due(), Some((11300.0, crate::Due::Timer(0))));
+}
