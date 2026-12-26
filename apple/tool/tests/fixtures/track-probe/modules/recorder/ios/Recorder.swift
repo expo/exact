@@ -8,7 +8,12 @@ final class RecorderModule: ExactModule {
 
   /// Rejoin a recording that was in progress when the process ended.
   func launch() {
-    if UserDefaults.standard.bool(forKey: Track.recording) { track.record() }
+    guard UserDefaults.standard.bool(forKey: Track.recording) else { return }
+    if track.manager.authorizationStatus == .authorizedWhenInUse {
+      track.record()
+    } else {
+      track.stop()
+    }
   }
 
   func start(context call: CallContext, args: LocalRecorder_StartArgs) async throws -> String {

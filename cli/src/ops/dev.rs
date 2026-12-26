@@ -773,7 +773,8 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
         .filter(|(_, request)| request.flag("plan"))
         .map(|(op, request)| (op.handler)(&request).result)
         .unwrap_or(Value::Null);
-    let can_link = plan["module_link"] == true || plan["state"] == "prepared";
+    let standalone = plan["state"] == "prepared";
+    let can_link = plan["module_link"] == true || standalone;
     let mut guidance = String::from("The prebuilt iOS development host cannot load this provider.");
     let diagnostic = |message| {
         Diagnostic::new(ids::DEV_REFUSED, message)
@@ -805,7 +806,7 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
     guidance.push_str(
         " With Xcode and one booted simulator, run these commands in order from the app directory.",
     );
-    if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none() {
+    if !standalone && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none() {
         guidance.push_str(&format!(
             " For a source checkout, add `{} <simulator-pack-directory>` to the build command.",
             option("host-pack")
