@@ -213,9 +213,20 @@ fn the_password_sheet_answers_once_and_names_its_service() {
         find(window.upcast_ref(), &mut found);
         found
     }
-    let settle = || {
+    // Activating the default button shows the press before it clicks, so the loop runs until
+    // the answer arrives.
+    let answered = |answers: mpsc::Receiver<_>| {
         let context = glib::MainContext::default();
-        while context.iteration(false) {}
+        let ended = Rc::new(Cell::new(false));
+        let end = ended.clone();
+        glib::timeout_add_local_once(Duration::from_secs(5), move || end.set(true));
+        loop {
+            if let Ok(answer) = answers.try_recv() {
+                return answer;
+            }
+            assert!(!ended.get(), "the sheet did not answer");
+            context.iteration(true);
+        }
     };
 
     let (sheet, _, answers) = open();
@@ -237,9 +248,10 @@ fn the_password_sheet_answers_once_and_names_its_service() {
     assert!(!submit.is_sensitive());
     secret.set_text("open sesame");
     assert!(submit.is_sensitive());
-    user.emit_activate();
-    settle();
-    let answer = answers.recv_timeout(Duration::from_secs(5)).unwrap();
+    // The Return key activates the text inside the entry.
+    let text = user.delegate().and_downcast::<gtk4::Text>().unwrap();
+    text.emit_activate();
+    let answer = answered(answers);
     let Ok(Proof::Password(typed)) = answer else {
         panic!("{answer:?}")
     };
@@ -261,8 +273,7 @@ fn the_password_sheet_answers_once_and_names_its_service() {
             1 => sheet.close(),
             _ => cancel.cancel(),
         }
-        settle();
-        let answer = answers.recv_timeout(Duration::from_secs(5)).unwrap();
+        let answer = answered(answers);
         assert!(matches!(answer, Err(AuthError::AccessDenied)), "{answer:?}");
         assert!(!sheet.is_visible());
     }
@@ -1031,7 +1042,7 @@ fn seeded_retry_only_opens_the_refused_partition_after_release() {
         };
         (input, pages, join)
     };
-    let (owner, mut first, running) = launch(Arc::new(north), false);
+    let (owner, mut first, running) = launch(Arc::new(|step, _| north(step)), false);
     let sign_in = page(&mut first);
     owner.send(Action::Presented(sign_in.receipt.id)).unwrap();
     owner
@@ -1042,7 +1053,7 @@ fn seeded_retry_only_opens_the_refused_partition_after_release() {
     let detail = open_first(&owner, &mut first, &list);
     owner.send(Action::Presented(detail.receipt.id)).unwrap();
 
-    let no_login: Authorize = Arc::new(|_| panic!("repeated browser login"));
+    let no_login: Authorize = Arc::new(|_, _| panic!("repeated browser login"));
     let (_input, _pages, development) = launch(no_login.clone(), true);
     assert!(development().unwrap_err().contains("cannot open"));
 
