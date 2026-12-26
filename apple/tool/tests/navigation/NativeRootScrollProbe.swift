@@ -76,6 +76,7 @@ func exact_session_run(_ session: UnsafeMutableRawPointer) -> Bool { true }
 
 final class Snapshot {
   var raw: UnsafeMutableRawPointer? = nil
+  let header = (revision: UInt64(1), generation: UInt32(1))
   var entries: [ExactSceneEntry] = []
   var chromes: [UInt32: ExactSceneChrome] = [:]
   var nodes: [UInt32: ExactSceneNode] = [:]
