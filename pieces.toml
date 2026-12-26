@@ -3429,6 +3429,7 @@ grow = [
   [10, "Send a command to the element on the open screen when covered screens repeat its id, and name a reveal that finds none."],
   [50, "A declared sound repeats without a gap until it is stopped or its page is left, on the web, iOS, macOS and Android."],
   [776, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
+  [2, "A symbol in a Mac app, such as the chevron of a disclosure, points along the text in a section that runs right to left."],
 ]
 
 [[piece]]
