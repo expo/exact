@@ -529,6 +529,7 @@ fi
 # Requests of `app.ts` share the queue of the calls to app-owned modules.
 if [ "$has_local_calls$has_app_http" != 00 ]; then
     rustflags="--cfg exact_local_calls $rustflags"
+    [ "$has_local_calls" = 1 ] || rustflags="--cfg exact_no_module_calls $rustflags"
 fi
 if [ "$has_app_http" = 1 ]; then
     rustflags="--cfg exact_app_http $rustflags"
