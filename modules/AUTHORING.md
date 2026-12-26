@@ -1397,7 +1397,7 @@ module:
 
 | Policy | When the page has not taken the values before |
 |---|---|
-| `lossless(32)` | `send` waits while 32 values wait. |
+| `lossless(32)` | `send` waits while 32 values wait. On Android one more can be on its way to the page. |
 | `loss-tolerant(32)` | The oldest of 32 waiting values gives way. |
 | `latest-value` | Only the newest value waits. The page takes one for each frame at most. |
 
@@ -1481,6 +1481,25 @@ happened. The stream ends when the last `Sender` is dropped, also by a panic in
 its thread, and the resource keeps the last value. A stream has failed if it
 ends without a value, if its function returns an `Err`, or if it sends an
 infinite number or NaN.
+
+Android 15 and later
+[close the sockets](https://developer.android.com/about/versions/15/behavior-changes-all#background-network-access)
+of an app some seconds after it leaves the screen, and the stream above then
+stays silent. Open it only while the page shows, so that it connects again when
+the user returns:
+
+```contract
+use messages, Message from "local/room"
+
+type Page = { visibilityState: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  resource message = messages(room="birds") when page.visibilityState == "visible" as shape Message else empty()
+  view:
+    if current(message):
+      text `${message.number}: ${message.text}`
+```
 
 ### Approve Android library declarations
 

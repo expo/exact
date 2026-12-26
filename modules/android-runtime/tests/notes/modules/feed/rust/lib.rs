@@ -82,8 +82,13 @@ impl Provider {
             _ => {}
         }
         let (go, held) = channel();
-        let held = (how == "hold").then_some(held);
+        let mut held = Some(held);
         self.go = Some(go);
+        if how == "late" {
+            let held = held.take();
+            sender.on_close(move || drop(held.map(|go| go.recv())));
+        }
+        let held = held.filter(|_| how == "hold");
         let folder = context.data_dir()?.to_owned();
         fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
         if how == "keep" {
@@ -99,7 +104,7 @@ impl Provider {
             send(&counts, &sender, values, held);
             match &*how {
                 "panic" => panic!("a provider's thread"),
-                "stay" => {
+                "stay" | "late" => {
                     let _ = wait.recv();
                     let refused = sender.closed() && sender.send(value(0.0)).is_err();
                     let _ = fs::write(folder.join("ended"), refused.to_string());

@@ -1015,6 +1015,19 @@ pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
     Ok(out)
 }
 
+/// A stream's `Sender` stands beside the types of the module.
+fn refuse_sender(schema: &ModuleSchema) -> Result<(), String> {
+    let types = schema.shapes.iter().map(|shape| &shape.name);
+    let mut types = types.chain(schema.enums.iter().map(|e| &e.name));
+    if types.any(|name| name == "Sender") {
+        return Err(format!(
+            "Rename the type `Sender` of {}. A stream in Rust has a `Sender` of its own",
+            schema.package_id
+        ));
+    }
+    Ok(())
+}
+
 /// Emit the bindings of a Windows package (LLP 1271.008).
 pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
     const HOST: &str = "Windows";
@@ -1035,6 +1048,7 @@ pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
             ));
         }
     }
+    refuse_sender(schema)?;
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str(
         "pub use exact_windows_app::modules::{app_window, hold_shape, shaped, windows_sys, Context, Sender};\n",
@@ -1081,12 +1095,8 @@ pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<S
     if operations.is_empty() {
         return Err(format!("{id} needs an operation in Rust"));
     }
-    let types = schema.shapes.iter().map(|shape| &shape.name);
-    let mut types = types.chain(schema.enums.iter().map(|e| &e.name));
-    if !streams.is_empty() && types.any(|name| name == "Sender") {
-        return Err(format!(
-            "Rename the type `Sender` of {id}. A stream in Rust has a `Sender` of its own"
-        ));
+    if !streams.is_empty() {
+        refuse_sender(schema)?;
     }
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str("pub use super::module::Context;\n");
