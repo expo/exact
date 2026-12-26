@@ -722,7 +722,10 @@ impl Lowerer<'_> {
                 use values::PropSyntax;
                 if matches!(
                     prop,
-                    PropId::SmartQuotes | PropId::SmartDashes | PropId::TextReplacement
+                    PropId::SmartQuotes
+                        | PropId::SmartDashes
+                        | PropId::TextReplacement
+                        | PropId::WritingSuggestions
                 ) && control != Some("field")
                     && tag != "textarea"
                 {

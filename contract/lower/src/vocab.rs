@@ -185,6 +185,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
         "`text`, plain text `input`, `textarea` or a web `column` with `data-markdown-source`",
     ),
     ("beforeinput", "plain text `input` or `textarea`"),
+    ("compositionstart", "plain text `input` or `textarea`"),
     ("compositionend", "plain text `input` or `textarea`"),
     ("name", "`input type=\"radio\"` or `iframe`"),
     ("markup", "`text` or `textarea`"),

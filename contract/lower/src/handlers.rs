@@ -62,7 +62,7 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
-        if (matches!(event, "beforeinput" | "compositionend")
+        if (matches!(event, "beforeinput" | "compositionstart" | "compositionend")
             || event == "selectionchange" && matches!(tag, "input" | "textarea"))
             && !contract_syntax::edits_text(control)
         {

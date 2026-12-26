@@ -2464,8 +2464,8 @@
         [
           "editor_events",
           "u32",
-          [0, 7],
-          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1) or a paste (bit 2), independently."
+          [0, 15],
+          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently."
         ],
         [
           "content_sizing",
@@ -6478,6 +6478,10 @@
     [
       "range-commit",
       63
+    ],
+    [
+      "composition-start",
+      64
     ]
   ],
   "geometry_events": [
