@@ -81,7 +81,7 @@ Android centers a popover in its own window and leaves the page undimmed. With a
 
 A `manual` popover stays open on an outside tap or Back. Give it a button with `popovertarget` and `popovertargetaction="hide"`. An explicit `closedby` overrides these defaults. Use `any` for both ways to dismiss, `closerequest` for Back alone or `none` for neither.
 
-Opening an `auto` or `hint` popover does not by itself close an unrelated popover on Android. Accessibility services cannot reach the page behind an open popover.
+Opening an `auto` or `hint` popover does not by itself close an unrelated popover on Android.
 
 If a `dialog` has a `popover` attribute, `showModal()` and `command="show-modal"` still open it as a modal dialog. The page dims and receives no touches until the dialog closes.
 

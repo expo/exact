@@ -50,6 +50,10 @@ internal object DialogNative {
     ): Boolean
 }
 
+/** A popover leaves the surfaces below it in reach, down to a modal dialog. The page is zero. */
+internal fun isUnderPopoversOnly(order: List<Int>, node: Int, isPopover: (Int) -> Boolean): Boolean =
+    (node == 0 || node in order) && order.takeLastWhile { it != node }.all(isPopover)
+
 /**
  * Alerts and action sheets use [AlertDialog] with a list when the actions exceed its
  * button slots. Sheets and popovers each have a [Dialog] with their own [ExactCanvasView]
@@ -242,13 +246,21 @@ internal class ExactDialogHost(
         return topId == nodeId
     }
 
+    /** Whether accessibility services reach a dialog, or the page for zero. */
+    internal fun isExposed(nodeId: Int): Boolean {
+        if (if (nodeId == 0) !hasOpenDialog() else isTopmostDialog(nodeId)) return true
+        // A modal that is closing still covers what is under it.
+        if (!POPOVERS || presented.values.any { !it.spec.popover && it.spec.node !in openOrder }) return false
+        return isUnderPopoversOnly(openOrder, nodeId) { specs[it]?.popover == true }
+    }
+
     fun onActivityActiveChanged(active: Boolean) {
         activityActive = active
         notifySheetSurfaceActivity()
     }
 
     fun syncAccessibilityTrackingBeforeDelta() {
-        topCanvas()?.syncAccessibilityTrackingBeforeDelta()
+        for ((id, held) in presented) if (isExposed(id)) held.sheetCanvas?.syncAccessibilityTrackingBeforeDelta()
     }
 
     private fun notifySheetSurfaceActivity() {
@@ -902,6 +914,9 @@ internal class ExactDialogHost(
         val isOwnSurfaceActive: () -> Boolean = {
             activityActive && recordRef.let { it != null && presented[it.spec.node] === it && isTopmostDialog(it.spec.node) }
         }
+        val isOwnSurfaceExposed: () -> Boolean = {
+            activityActive && recordRef.let { it != null && presented[it.spec.node] === it && isExposed(it.spec.node) }
+        }
         val recreatedSameSheet = preserved != null && !preserved.wasAlert && preserved.generation == spec.generation
         var sheetNativeViews: NativeViewHostSlot? = null
         sheetCanvas = ExactCanvasView(
@@ -930,7 +945,7 @@ internal class ExactDialogHost(
             } else {
                 enableImmediateLiveAnnouncements()
             }
-            isAnnouncementSurfaceActive = isOwnSurfaceActive
+            isAnnouncementSurfaceActive = isOwnSurfaceExposed
         }
         sheetFields = onCreateSheetFieldHost(card.content, sheetCanvas, isOwnSurfaceActive)
 
