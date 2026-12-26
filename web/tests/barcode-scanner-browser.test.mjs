@@ -346,7 +346,8 @@ test.each(engines)('%s: the decoder names every format and gives its printed tex
 }, 90000);
 
 test('a detector of the browser that knows the formats needs no decoder', async () => {
-  const cornerPoints = [{x: 400, y: 100}, {x: 600, y: 100}, {x: 600, y: 200}, {x: 400, y: 200}];
+  // In view whichever way the phone is held.
+  const cornerPoints = [{x: 540, y: 310}, {x: 740, y: 310}, {x: 740, y: 410}, {x: 540, y: 410}];
   const detector = {takes: 0, formats: ['qr_code', 'ean_13'], codes: [{rawValue: '0036000291452', format: 'ean_13', cornerPoints}, {rawValue: 'A', format: 'qr_code', cornerPoints}]};
   const {page, press, read, codes, show} = await open('chromium', {detector});
   await press('Scan');
@@ -362,7 +363,8 @@ test('a detector of the browser that knows the formats needs no decoder', async 
   expect(loaded()).toEqual([]);
   // The phone turns while a picture is read: its corners say nothing about the new picture.
   await press('Scan');
-  await page.evaluate(() => { camera.detector.takes = 1000; });
+  await page.waitForFunction(() => !document.querySelector('video').srcObject);
+  await page.evaluate(() => { camera.detector.takes = 1000; camera.reading = false; });
   await press('Scan');
   await page.waitForFunction(() => camera.reading);
   await page.evaluate(() => camera.turn());
@@ -405,9 +407,17 @@ test('a camera that cannot run gives a reason and a sentence to show', async () 
   await pause(500);
   expect(page.workers()).toHaveLength(0);
   // The worker fails before the first picture, then while one waits, and then for want of its second file.
-  for (const [file, holds] of [['decoder.mjs', 0], ['decoder.mjs', 1000], ['zxing_reader.wasm', 0]]) {
+  await page.evaluate(() => {
+    const copy = createImageBitmap;
+    globalThis.createImageBitmap = async video => {
+      await new Promise(done => setTimeout(done, camera.copying));
+      return copy(video);
+    };
+  });
+  for (const [file, holds, copying] of [['decoder.mjs', 0, 1000], ['decoder.mjs', 1000, 0], ['zxing_reader.wasm', 0, 0]]) {
     lost = file;
     hold = holds;
+    await page.evaluate(copying => { camera.copying = copying; }, copying);
     await press('Scan');
     await until(0);
     await page.waitForFunction(() => document.querySelector('[data-testid=refused]').textContent === '');
