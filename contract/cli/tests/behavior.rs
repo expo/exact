@@ -279,8 +279,8 @@ component App:
         assert!(errors[0].message.contains(why), "{host}: {errors:?}");
     }
     let refused = |source: &str| {
-        let error = contract::compile_path_source_mapped(path, source).unwrap_err();
-        error.message
+        let compiled = contract::compile_path_source_mapped(path, source);
+        compiled.err().expect("a refusal").message
     };
     let negative = refused(&source.replace("count=3", "count=-1"));
     assert!(negative.contains("count"), "{negative}");
