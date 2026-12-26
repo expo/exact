@@ -37,6 +37,9 @@ struct SizedText {
     whole: Option<TypographicLeaf>,
 }
 
+/// The text at the size that fits a room, or `None` where it fits at its own size.
+type Smaller = Option<Rc<SizedText>>;
+
 /// A text drawn at the largest size that fits its box, down to a limit.
 /// Its parent sizes the box by the text at its own size.
 struct FittingLeaf {
@@ -44,9 +47,8 @@ struct FittingLeaf {
     start: FontStart,
     /// The limit, in 1/64 px.
     least: i32,
-    /// The last room the text was too large for, and the text at the size that fits it: first
-    /// for a width alone, then for a width and a height.
-    shrunk: RefCell<[Option<(Room, Rc<SizedText>)>; 2]>,
+    /// The answers for the last width alone, and for the last width and height.
+    shrunk: RefCell<[Option<(Room, Smaller)>; 2]>,
 }
 
 impl TypographicLeaf {
@@ -112,7 +114,8 @@ impl SizedText {
         Ok(widest.raw() <= line_offer(width))
     }
 
-    /// Whether the lines, broken at `width`, fit the line count and the room.
+    /// Whether the lines, broken at `width`, fit the line count and the room. The box is as high as
+    /// the lines that its whole width shows.
     fn lines_fit(&self, width: i32, room: Room) -> Result<bool, LeafFailure> {
         let all = self.whole.as_ref().unwrap_or(&self.drawn);
         let lines = lines_at(all, width)?;
@@ -147,15 +150,14 @@ impl FittingLeaf {
         Rc::new(SizedText::new(own.base.at(font), own.typography, runs))
     }
 
-    /// The smaller text to draw in this room, or `None` where the text fits at its own size.
-    fn shrunk(&self, room: Room) -> Result<Option<Rc<SizedText>>, LeafFailure> {
+    fn shrunk(&self, room: Room) -> Result<Smaller, LeafFailure> {
         let own = &self.own.drawn.base;
         let wraps = own.font.white_space() != 1;
         let room = [room[0], if wraps { room[1] } else { ANY }];
         let kept = usize::from(room[1] != ANY);
         if let Some((at, text)) = &self.shrunk.borrow()[kept] {
             if *at == room {
-                return Ok(Some(text.clone()));
+                return Ok(text.clone());
             }
         }
         // A terminal cell has one size.
@@ -169,17 +171,18 @@ impl FittingLeaf {
         } else {
             self.shrunk_line(size, room[0])?
         };
-        if let Some(text) = &text {
-            self.shrunk.borrow_mut()[kept] = Some((room, text.clone()));
-        }
+        self.shrunk.borrow_mut()[kept] = Some((room, text.clone()));
         Ok(text)
     }
 
     /// Halving finds a size that fits while the next one does not. For a limit of half of 32 px,
     /// that is 11 sizes. Each takes one measurement of the text and another with its `line-clamp`,
     /// and one more where the longest word is too wide at the authored size.
-    fn shrunk_lines(&self, own: i32, room: Room) -> Result<Option<Rc<SizedText>>, LeafFailure> {
+    fn shrunk_lines(&self, own: i32, room: Room) -> Result<Smaller, LeafFailure> {
         let width = room[0];
+        // A line at its own size may use the extra unit of `line_offer`. One at a smaller size
+        // stays inside the box, so a host never breaks it again where it draws the text.
+        let inside = (width - 1).max(0);
         // The width alone gives a size that the height can only make smaller.
         let wide = match room[1] {
             ANY => None,
@@ -187,7 +190,7 @@ impl FittingLeaf {
         };
         let words = self.own.words_fit(width)?;
         let mut over = match &wide {
-            Some(text) if text.lines_fit(width - 1, room)? => return Ok(wide),
+            Some(text) if text.lines_fit(inside, room)? => return Ok(wide),
             Some(text) => text.drawn.units(),
             None if words && self.own.lines_fit(width, room)? => return Ok(None),
             None => own,
@@ -195,10 +198,8 @@ impl FittingLeaf {
         if self.least >= over {
             return Ok(wide);
         }
-        // A line at its own size may use the extra unit of `line_offer`. One at a smaller size
-        // stays inside the box, so a host never breaks it again where it draws the text.
         let fits = |text: &SizedText| {
-            Ok((words || text.words_fit(width - 1)?) && text.lines_fit(width - 1, room)?)
+            Ok((words || text.words_fit(inside)?) && text.lines_fit(inside, room)?)
         };
         let mut best = self.resized(self.least);
         if fits(&best)? {
@@ -214,7 +215,7 @@ impl FittingLeaf {
         Ok(Some(best))
     }
 
-    fn shrunk_line(&self, own: i32, width: i32) -> Result<Option<Rc<SizedText>>, LeafFailure> {
+    fn shrunk_line(&self, own: i32, width: i32) -> Result<Smaller, LeafFailure> {
         let mut over = (own, self.own.drawn.line_width()?);
         if over.1 <= line_offer(width) || self.least >= over.0 {
             return Ok(None);
@@ -296,7 +297,9 @@ pub(crate) fn settled(driver: &CoreLayoutDriver, meta: &NodeMeta) -> Option<[i32
     // The leaf keeps the text it measured in this box.
     driver.asked.shrunk.set([0; 2]);
     driver.asked.height.set(Some(height.raw()));
-    leaf.measure([Some(width), None]).ok()?;
+    let measured = leaf.measure([Some(width), None]);
+    driver.asked.height.set(None);
+    measured.ok()?;
     let shrunk = driver.asked.shrunk.take();
     Some(match shrunk {
         [0, _] => [0, leaf.first_line()],

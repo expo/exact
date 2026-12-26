@@ -1044,6 +1044,11 @@ impl LayoutSeam {
             drop(borrowed);
             let new = shared.map_or_else(|| self.shared(fresh.unwrap(), None, retained, j), Ok)?;
             self.edit(id, j)?.style = new;
+            #[cfg(exact_text_fit)]
+            if relayout && self.row(id)?.shrunk != 0 {
+                // The share by which its runs shrink depends on the paragraph's own size too.
+                Self::touch_runs(&mut self.rows, j, id)?;
+            }
             self.needs_flush |= relayout;
             self.sync_paragraph_runs(id, None, j, driver)?;
         }

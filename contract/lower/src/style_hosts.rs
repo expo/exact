@@ -181,10 +181,8 @@ pub(crate) fn wrapped_text_fit(
     let mut stack: Vec<(&Node, bool)> = view.iter().rev().map(|n| (n, true)).collect();
     while let Some((node, mut wraps)) = stack.pop() {
         if let Node::Element { tag, attrs, .. } = node {
-            // A `class` that is a choice stays unknown.
-            let Some(rows) = crate::warnings::rows(attrs, styles) else {
-                continue;
-            };
+            // The styles of a `class` that is a choice stay unknown.
+            let rows = crate::warnings::rows(attrs, styles).unwrap_or_default();
             if let Some(value) = word(&rows, "white-space") {
                 wraps =
                     matches!(value, Some(Expr::Str(v, _)) if !matches!(v.trim(), "nowrap" | "pre"));

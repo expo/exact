@@ -209,7 +209,7 @@ A text that is still too large at the limit is cut off there. The `text` element
 
 The host measures a text that wraps 15 to 35 times to find its size, and again only when one of these changes. In a virtualized list, that happens for the rows near the screen.
 
-For a web app, choose a `font-size` that fits a text that wraps. `exact check web` names the first text that would be cut off.
+For a web app, choose a `font-size` that fits a text that wraps. `exact check web` names the first such text with a `line-clamp`, a `height` or a `max-height`.
 
 ### Fit a corner to the box around it
 

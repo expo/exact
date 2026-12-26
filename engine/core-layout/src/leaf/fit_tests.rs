@@ -201,6 +201,7 @@ fn a_line_takes_the_size_of_each_width_that_a_resize_gives_it() {
 /// A host that breaks `text` into lines of whole characters. Each is half its size wide and each
 /// line is as high as its size.
 fn lines(r: &TextRequest<'_>) -> [f32; 3] {
+    assert!(r.width >= 0., "a box of {} px", r.width);
     let em = r.size / 2.;
     let line = |width: f32| (width / em + 0.001) as usize;
     let words = || r.text.split(' ').map(str::len);
@@ -280,6 +281,7 @@ fn a_text_that_wraps_shrinks_to_its_lines_its_height_and_its_longest_word() {
         ("two lines", words, [80, 0], clamp(2), 1137, 2 * 1137),
         // One line of 19 characters needs a size below the limit, which cuts the text.
         ("limit", words, [80, 0], clamp(1), 640, 640),
+        ("no width", words, [0, 0], clamp(1), 640, 640),
         (
             "no limit to the lines",
             words,

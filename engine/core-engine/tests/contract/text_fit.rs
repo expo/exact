@@ -405,6 +405,35 @@ fn a_text_that_wraps_follows_its_words_its_box_and_its_runs() {
 }
 
 #[test]
+fn a_run_follows_the_share_when_its_paragraph_keeps_the_size_it_shrank_to() {
+    let (mut engine, mut scene) = open_ios(
+        r#"component App:
+  state big = false
+  action size:
+    big = !big
+  view:
+    column align-items="start":
+      button "Size" press=size testId="size"
+      text testId="all" width=20 line-clamp=1 font-size=(big ? 40 : 20) text-fit=(big ? "shrink 25%" : "shrink 50%"):
+        text "abcdef"
+        text "gh" testId="own" font-size=20
+"#,
+    )
+    .unwrap();
+    for own in [10., 5., 10.] {
+        let sizes = ["all", "own"].map(|id| {
+            let node = find(&mut engine, id).unwrap();
+            scene.row::<Font>(node).unwrap().0.size
+        });
+        assert_eq!(sizes, [10., own]);
+        let node = find(&mut engine, "size").unwrap();
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        present(&mut engine, &mut scene);
+    }
+}
+
+#[test]
 fn ios_refuses_text_fit_where_a_size_cannot_follow() {
     for (text, admitted) in [
         (r#"text "A" text-fit="shrink 50%""#, true),
