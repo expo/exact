@@ -410,6 +410,7 @@ routes nav:
     item "/i/:id: uint" ?flag: bool = false & offset: int = 0 & sort: Sort = Top & q: string = "" Item window=reuse
       when ok else redirect home
     page "/p/:slug" render=build pages=["intro"] Page
+    cached "/cached/:slug" render=cached pages=["intro"] Page
   redirect "/old/:id: uint" -> item status=301
 component App
   state ok = true

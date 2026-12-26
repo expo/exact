@@ -437,6 +437,27 @@ fn seeded_a_status_item_leaves_with_the_account_and_returns() {
     });
 }
 
+#[test]
+fn seeded_an_account_app_asks_for_the_full_screen() {
+    let source = fixture::NOTES
+        .replacen(
+            "column gap=8:",
+            "column gap=8:\n      button \"Fill\" press=fill",
+            1,
+        )
+        .replacen(
+            "  view:",
+            "  action fill:\n    requestFullscreen()\n  view:",
+            1,
+        );
+    signed_in(&source, |input, pages, list, _, _| {
+        input
+            .send(Action::Press(target(&list, "Fill").unwrap()))
+            .unwrap();
+        wait_for(input, pages, |f| f.fill == Some(true));
+    });
+}
+
 /// A stale frame, an altered option and a retired account must each fail independently.
 #[cfg(feature = "commands")]
 #[test]

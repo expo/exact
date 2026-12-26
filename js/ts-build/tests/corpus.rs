@@ -624,9 +624,19 @@ fn data_actor_requires_a_fetch_grant() {
     let actor = ["session".into()];
     let bytes = compile(source, &actor).unwrap();
     assert!(bytes.ends_with(b"net.fetch https://api.example.test"));
+    // `self` is a page's own origin. A native app has none, so the build leaves the line out.
+    let both = source.replace("net.fetch https", "net.fetch self\\nnet.fetch https");
+    assert_ne!(both, source);
+    let bytes = compile(&both, &actor).unwrap();
+    assert!(bytes.ends_with(b"net.fetch https://api.example.test"));
+    assert!(!bytes.windows(14).any(|part| part == b"net.fetch self"));
     let missing = compile(source, &["session".into(), "load".into()]).unwrap_err();
     assert!(missing.contains("app.ts to own `load`"), "{missing}");
-    for grant in ["", "net.fetch https://api.example.test/path"] {
+    for grant in [
+        "",
+        "net.fetch https://api.example.test/path",
+        "net.fetch self",
+    ] {
         let source = source.replace("net.fetch https://api.example.test", grant);
         for (actor, who) in [(&actor[..], "dataActor"), (&[], "app.ts")] {
             let message = compile(&source, actor).unwrap_err();

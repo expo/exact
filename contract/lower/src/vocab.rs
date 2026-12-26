@@ -102,6 +102,12 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
         note: "On web and macOS, drag the current block by its handle or open the handle menu to move it up or down. On iOS and macOS, VoiceOver and the menu of the text offer both moves. Off by default.",
     },
     CompileAttr {
+        name: crate::dataset::PAN_START,
+        accepts: r#""auto", or a side (left, right, top, bottom, inline-start, inline-end) and a positive length in px such as "inline-start 20px"; a literal or a choice between literals"#,
+        only: "an element with `pan` and no `gesture` on web",
+        note: "The pan starts only if the finger or mouse lands inside the element's box, within that distance of that side. A drag that starts elsewhere calls none of its handlers and is left to a `pan` around the element. A pan that has started continues anywhere. With auto, the default, it can start at any point.",
+    },
+    CompileAttr {
         name: crate::dataset::FRAME_SIZING,
         accepts: r#"a literal "auto" or "content-height""#,
         only: "an `iframe` on web",

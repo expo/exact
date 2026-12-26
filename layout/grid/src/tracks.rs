@@ -12,6 +12,12 @@ pub(crate) fn add_fr_weight(sum: i128, weight: i128) -> i128 {
     (sum as f32 + weight as f32) as i128
 }
 
+/// Whether a flexible track's `base` size is more than its share of `space`, as Chromium finds
+/// it: at an exact tie the binary32 products decide.
+pub(crate) fn exceeds_fr_share(base: i64, weight: i128, space: i64, sum: i128) -> bool {
+    base as f32 * sum as f32 > space as f32 * weight as f32
+}
+
 #[derive(Default)]
 pub(crate) struct FrRemainder(f32);
 

@@ -4341,7 +4341,7 @@
           "u32",
           [
             0,
-            15
+            65535
           ]
         ]
       ],
@@ -4351,7 +4351,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "flags": "bit 0 has_opacity (multiply), bit 1 opacity_absolute (press_opacity_to), bit 2 has_scale, bit 3 has_bg"
+        "flags": "bit 0 has_opacity (multiply), bit 1 opacity_absolute (press_opacity_to), bit 2 has_scale, bit 3 has_bg, from bit 4 the number of nodes above this one up to the control whose press this is (0 is the node itself). For such a control the scale replaces the node's own"
       }
     },
     {

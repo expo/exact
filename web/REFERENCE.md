@@ -383,8 +383,10 @@ The feed uses unseeded list resources with an empty placeholder, scalar
 record fields and constant string arguments. A press can pass scalar arguments
 to an action that assigns a value or refreshes a resource. You can match
 `failure(feed)` inside a keyed loop or put the loop inside a match arm.
-Show the failure's `code` and the list's `length`. The build refuses the
-host-specific failure message and a whole list interpolated as text.
+Show the failure's `code` and the list's `length`. The feed has no mutation,
+`pages` or event stream, so the build refuses the failure's `message`. See
+[when a page can show the message](../docs/site/pages/contract.md#limit-how-long-a-request-may-take).
+The build also refuses a whole list interpolated as text.
 The build omits unused state, actions and sources.
 
 The page keeps at most the last 64 entries of each diagnostic list.
@@ -496,6 +498,10 @@ It uses uppercase hex for every byte except `/`. If that spelling differs from
 the canonical path, the static host redirects to the canonical path with HTTP
 308. For example, `/%61%20%62/%78` redirects to `/a%20b/x`. A route declared
 as `/%2B` needs no redirect.
+
+If all pages are children of one route and have fixed addresses, `routes.json`
+lists only the declared redirects. The static host finds the pages by their
+files. A page comes before a redirect with a parameter.
 
 The static host preserves the query when it matches a redirect in `routes.json`.
 Whether it decodes the path first depends on the redirect source.

@@ -60,6 +60,15 @@ pub(super) trait Backend {
     fn take_ask(&mut self) -> Option<tray::Ask> {
         None
     }
+    /// Whether the app asked for the full screen or for its window back. A game and a drawing
+    /// admit neither command.
+    fn take_screen(&mut self) -> Option<bool> {
+        None
+    }
+    /// Tell the app whether its window fills the display. Only the app of a [`Host`] can read it.
+    fn follow_screen(&mut self, _full: bool) -> Result<(), String> {
+        Ok(())
+    }
     /// What actions asked of the page in an `iframe`, by its node.
     #[cfg(feature = "reader")]
     fn take_asks(&mut self) -> Vec<(u32, crate::host::asks::Ask)> {
@@ -195,6 +204,12 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
         } else {
             tray::Ask::Hide
         })
+    }
+    fn take_screen(&mut self) -> Option<bool> {
+        self.take_screen()
+    }
+    fn follow_screen(&mut self, full: bool) -> Result<(), String> {
+        self.follow_screen(full)
     }
     #[cfg(feature = "reader")]
     fn take_asks(&mut self) -> Vec<(u32, crate::host::asks::Ask)> {

@@ -482,6 +482,12 @@ fn build_window_fixture(
         links = root.join("Links.swift");
         fs::write(&links, source).unwrap();
     }
+    if let Some((right, wrong)) = buttons::faces::seed(name) {
+        let source = fs::read_to_string(&links).unwrap();
+        assert!(source.contains(right), "{name} seeds nothing");
+        links = root.join("Links.swift");
+        fs::write(&links, source.replace(right, wrong)).unwrap();
+    }
     if name == "TextExport" {
         links = export::isolated_panel(&links, &root);
     }
@@ -555,6 +561,8 @@ fn build_window_fixture(
         ),
         (selected.archive_plan.images, "Images"),
         (selected.tier2, "GlyphText"),
+        (selected.definitions, "Definitions"),
+        (selected.definitions && selected.tier2, "GlyphDefinitions"),
         (selected.character_ranges, "CharacterRange"),
         (selected.vectors, "Vectors"),
         (selected.custom_fonts, "Fonts"),
@@ -618,6 +626,7 @@ fn build_window_fixture(
         "ListFileDrop" | "Paste" | "PasteDirect" => Some("-lLocalReader"),
         "Activation" => Some("-lLocalAsker"),
         "Streams" => Some("-lLocalDeck"),
+        "Definitions" => Some("-lExactDictionary"),
         _ => None,
     } {
         compile
@@ -672,17 +681,25 @@ fn build_window_fixture(
     home
 }
 
+fn launch_window<'a>(
+    root: &Path,
+    name: &str,
+    args: impl IntoIterator<Item = &'a str>,
+) -> std::process::Output {
+    let executable = root.join(format!("{name}.app/Contents/MacOS/{name}"));
+    Command::new(executable)
+        .args(args)
+        .current_dir(root)
+        .env("HOME", root)
+        .env("CFFIXED_USER_HOME", root)
+        .env("TMPDIR", root)
+        .output()
+        .unwrap()
+}
+
 fn run_window<'a>(home: &tempfile::TempDir, name: &str, args: impl IntoIterator<Item = &'a str>) {
     let root = home.path().canonicalize().unwrap();
-    let executable = root.join(format!("{name}.app/Contents/MacOS/{name}"));
-    let result = Command::new(executable)
-        .args(args)
-        .current_dir(&root)
-        .env("HOME", &root)
-        .env("CFFIXED_USER_HOME", &root)
-        .env("TMPDIR", &root)
-        .output()
-        .unwrap();
+    let result = launch_window(&root, name, args);
     let stderr = String::from_utf8_lossy(&result.stderr);
     if name == "ListProtocol" && result.status.success() {
         assert!(stderr.contains("CommitRefused"), "{stderr}");

@@ -772,3 +772,48 @@ fn a_column_placed_again_stays_declined_for_its_styles() {
         "{work:?}"
     );
 }
+
+/// A float stands beside a text after it, though the box between them, or the one around the
+/// float, is no float.
+#[test]
+fn a_float_further_up_still_narrows_an_edited_text() {
+    let mut float = sized(px(10.), px(10.));
+    float.float = FloatSide::Right;
+    let float = || node(float.clone(), vec![]);
+    let row = |height| node(sized(LengthValue::Auto, px(height)), vec![]);
+    let mut higher = style(Display::Block);
+    higher.padding[2] = px(2.);
+    higher.leaf_sizing = LeafSizing::BlockText;
+    for (last, at) in [
+        (vec![float(), row(9.)], 16),
+        (vec![node(style(Display::Block), vec![float()])], 16),
+        (
+            vec![node(style(Display::Block), vec![float()]), row(9.)],
+            17,
+        ),
+    ] {
+        let mut rows = vec![row(0.); 13];
+        rows.extend(last);
+        rows.push(text(style(Display::Block), 9));
+        rows.push(row(5.));
+        let page = node(style(Display::Block), rows);
+        assert_fresh(page, &[Edit::Text(at, 7), Edit::Style(at, higher.clone())]);
+    }
+}
+
+/// A word wider than an item keeps the item at its own width, though the line is narrower.
+/// With shorter words the item shrinks to the line.
+#[test]
+fn an_edit_shrinks_an_item_that_a_long_word_held_wider_than_its_line() {
+    let mut narrow = flex(FlexDirection::Row);
+    (narrow.flex_wrap, narrow.size[0]) = (FlexWrap::Wrap, px(40.));
+    narrow.padding[1] = px(60.);
+    let mut items: Vec<_> = (0..20)
+        .map(|_| node(style(Display::Block), vec![]))
+        .collect();
+    let words = text(style(Display::Block), 1);
+    items[5] = node(sized(px(90.), LengthValue::Auto), vec![words]);
+    let [word, _] = wrapping_columns::UNBROKEN;
+    let edits = [2, word, 2, word, 1].map(|n| Edit::Text(8, n));
+    assert_fresh(block(vec![node(narrow, items)]), &edits);
+}

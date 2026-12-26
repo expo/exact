@@ -54,6 +54,7 @@ pub mod reader;
 #[cfg(feature = "showcase")]
 pub mod regions;
 mod reorder;
+mod screen;
 mod scroll;
 mod text;
 #[cfg(feature = "tray")]
@@ -1195,12 +1196,21 @@ async fn session(
             continue;
         }
         // The worker needs its viewport before it can accept preference changes.
-        if matches!(&event, Either::Right((Some(Ok(_)), _))) {
+        if let Either::Right((Some(Ok(frame)), _)) = &event {
             #[cfg(feature = "notifications")]
             if let Some(receiver) = reminders.take() {
                 listener = Some(receiver.listen(&window, state.input.clone()));
             }
-            observer.get_or_init(|| appearance::Watch::start(&window, &state.input, system));
+            let (_, screen) = observer.get_or_init(|| {
+                let watch = appearance::Watch::start(&window, &state.input, system);
+                let editors = state.editors.clone();
+                let screen = screen::Screen::follow(&window, editors, state.input.clone());
+                (watch, screen)
+            });
+            if let Some(full) = frame.fill {
+                screen.fill(full);
+                continue;
+            }
         }
         match event {
             Either::Left((reason, _)) => break reason.unwrap_or(Ok(())),

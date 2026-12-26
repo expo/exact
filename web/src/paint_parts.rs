@@ -66,7 +66,9 @@ pub(crate) fn part_rule(plan: &Plan, name: &str, value: &str) -> Result<(), Stri
     }
     if matches!(
         property,
-        contract_lower::dataset::FRAME_SIZING | contract_lower::dataset::BLOCK_HANDLES
+        contract_lower::dataset::FRAME_SIZING
+            | contract_lower::dataset::BLOCK_HANDLES
+            | contract_lower::dataset::PAN_START
     ) {
         // The preview head includes the rules for frames first mounted on another route.
         return Ok(());
