@@ -2034,6 +2034,10 @@ component App:
       button "Share Link" press=shareLink
 ```
 
+On the web, `send outcome = share(url=link)` with `mutation outcome as shape string`
+gives the app `"handoff"` or `"cancelled"`, and `failed(outcome)` is true when the
+sheet did not open or its share failed. The other hosts refuse it.
+
 A browser can lack a share sheet. Show the button where the `canShare` field
 of `exactPage()` is true, and a `copyText` button elsewhere. When a host
 refuses a share, nothing opens and its log says why. Closing the sheet is
@@ -2126,10 +2130,10 @@ Contract has no camera tag. A camera is a view of a package.
 
 - For a live picture on iOS, macOS and the web, run `exact module install camera`. It adds
   `requestCamera()` and the view `camera-preview` as `local/camera`.
-- To read a QR code or barcode from the live picture on iOS and the web, list
+- To read a QR code or barcode from the live picture on iOS, Android and the web, list
   `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`. `facing="user"`
   scans with the front camera.
-- To read one on more hosts, copy `modules/camera` from
+- To read one on macOS and Linux too, copy `modules/camera` from
   `apps/stocktake`. It works on iOS, macOS, Android, the web and Linux, and also needs the
   libraries that the README there names.
 - To read codes from the bytes of a picture on iOS and macOS, run
@@ -2474,7 +2478,7 @@ component NotFoundPage:
 
 More: web/AUTHORING.md (`docs/recipes/website.md`)
 
-## aria: describe a composite widget on the web
+## aria: describe a composite widget
 names: aria-multiselectable, aria-readonly, aria-posinset, aria-setsize, aria-rowcount, aria-colcount, aria-rowindex, aria-colindex, aria-roledescription
 
 Give an item its position and the full size even when only a few items are mounted.
@@ -2490,7 +2494,7 @@ component App:
 - `aria-multiselectable` and `aria-readonly` take `bool` or `bool?`. Use `readonly` on text, number, date and time inputs and on `textarea`. Checkboxes, switches and ranges take `aria-readonly`.
 - `aria-posinset`, `aria-rowindex` and `aria-colindex` start at 1. `aria-setsize`, `aria-rowcount` and `aria-colcount` start at 0 or take `-1` for an unknown total. All six take whole numbers up to 2147483647.
 - `aria-roledescription` takes a nonempty string on an element with a role, such as `role="region" aria-roledescription="carousel"`.
-- `none` omits the attribute. The web keeps `false`. Your app supplies the keys and actions. These attributes are silent on iOS, macOS and Android where the role is supported. Linux and Windows refuse them.
+- `none` omits the attribute. The web keeps `false`. Your app supplies the keys and actions. Android passes them to the screen reader, except `aria-readonly`. Linux passes them on, except the row and column numbers. They are silent on iOS and macOS where the role is supported. `exact check` warns about each silent one. Windows refuses them.
 
 ## aria-actions: offer a button's press on another element
 names: accessibilityActions, accessibilityCustomActions
@@ -2510,5 +2514,26 @@ component App:
 ```
 
 - The value is one or more literal ids, separated by spaces. Each belongs to a `button` with `press` in the same component and, in a `for`, in the same row.
-- Use it on a `text`, a `button`, a `link` or an element with a widget role.
+- Use it on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role.
 - VoiceOver on iOS and macOS and TalkBack on Android offer the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it. Linux and Windows refuse it.
+
+## aria-details: more to hear on demand
+names: accessibilityCustomContent
+
+Keep a row's name short and offer the rest when a screen reader's user asks.
+
+```contract
+component App:
+  view:
+    column role="group" a11y-merge=true aria-details="history":
+      text "Cat"
+      dl id="history":
+        dt:
+          text "Seen"
+        dd:
+          text "12 times"
+```
+
+- The value is one or more literal ids of `dl` elements in the same component and, in a `for`, in the same row.
+- Use it on a box with `role="group" a11y-merge=true`, a `text`, a `button`, a `link` or an element with a widget role. A list inside a merged box stays out of its name.
+- VoiceOver on iOS and macOS has each term and its description under More Content. The web writes the attribute. Android, Linux and Windows refuse it.

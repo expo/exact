@@ -473,7 +473,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 let scene = surface.view.snapshot;
                 let (rows, vectors) = surface
                     .media
-                    .map(|(r, v)| (r.as_slice(), v.as_slice()))
+                    .map(|m| (m.images.as_slice(), m.drawings.as_slice()))
                     .unwrap_or_default();
                 // One item stands for the app, whatever its number of windows.
                 #[cfg(all(feature = "tray", feature = "commands"))]

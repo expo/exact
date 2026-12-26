@@ -109,15 +109,16 @@ scroll: scrollTop navigationScroll keyboardDismissMode; on scroll scrollend
 dialog: closedby; on cancel close
 
 parts: use X from "exact:content"; an option is none or some(…)
-SummaryCard(label="Streak", value="12", detail="days in a row", progress=some(0.4), symbol=some("symbol:star"))
+SummaryCard(label="Streak", value="12", detail="days", progress=some(0.4), symbol=some("symbol:star"))
 StatBar(label="Protein", value="82 g", fraction=0.7, tint=none)
 RingProgress(label="Steps", value="6,200", fraction=0.62, tint=none)
 DoneMark(caption="Mon", done=true)
 EmptyState(symbol="symbol:sparkles", title="No habits yet", message="Add one to start a streak.")
 RowText(title="Oat milk", detail="2 in stock", value=some("$3.50"))
 Badge(label="Requested", tint=some("#fdf1d8"), ink=some("#8a5800"))
+Count(value=3)
 RoundButton(label="Start", tint=some("-exact-system-green"), press=toggle, disabled=false, testId="start")
-AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="answer-paris")
+AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="paris")
 
 test steps (app.test.contract; contract/reference/docs/contract-grammar.md)
 expect refusal "saved"
@@ -143,7 +144,7 @@ ops: exact <verb> [web|ios] (target = test ID)
   record [ios] [<span> --frames start|stop] (live iOS frames or hostless turns)
   no host: checkpoint · verify [--depth <n>] [--states <n>]
 
-how (snippets compile)
+how
 a second screen, a sheet: Bind Cancel to `navigationBack` (`pattern list-detail`).
   routes nav:
     home "/":
@@ -250,6 +251,6 @@ component App:
 - `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
 - `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
 - Not in Contract: abs sort reduce contains padStart parseInt.
-idioms (vocab): scroll snap rich-text loading plural choice select screen notfound modal confirm date persist form guard swipe task mutation resource source match for if let fn shape props inject derive action stepper native-stepper color-picker gradients menu search keyboard menubar icon-menu selection-menu text-range ::placeholder glass bar-buttons haptics status-bar toast titlebar share use members camera svg env safe-area var media css cache rtl data pages aria aria-actions
+idioms (vocab): scroll snap rich-text loading plural choice select screen notfound modal confirm date persist form guard swipe task mutation resource source match for if let fn shape props inject derive action stepper native-stepper color-picker gradients menu search keyboard menubar icon-menu selection-menu text-range ::placeholder glass bar-buttons haptics status-bar toast titlebar share use members camera svg env safe-area var media css cache rtl data pages aria aria-actions aria-details
 symbol roles: back close compose add microphone send search copy select-text more delete forward home person messages notifications settings repeat activity bookmark document select reorder list cart sort filter heart reply share ellipsis photo play pause skip-back-15 skip-forward-15 skip-back-30 skip-forward-30 speaker speaker-mute moon pin link checkmark forward-chevron at hashtag follow sign-out quote feeds calendar book layers lock people stop circle alert minus-circle pencil waveform info camera star minus chart sparkles refresh menu adjust chooser download install open-app download-pending package mail emoji translate bag phone smartphone article radio history; with <role>-fill: bookmark select heart home notifications person play pause stop star alert info bag
 ````

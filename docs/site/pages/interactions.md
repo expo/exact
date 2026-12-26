@@ -127,7 +127,11 @@ component Keys:
 
 Write `aria-keyshortcuts="Mod+K"` for Command+K on macOS, iOS and iPadOS and Control+K elsewhere. Use spaces to offer alternatives, as in `"Mod+K /"`. The other modifiers are `Control`, `Alt`, `Shift` and `Meta`. Keep `Control` and `Meta` out of a chord that uses `Mod`.
 
-On macOS, Linux and Windows, a chord that types a character without Command or Control, such as `D` or `/`, does not press its button while a text field has the focus.
+On macOS, Linux, Windows and Android, a chord that types a character without Command or Control, such as `D` or `/`, does not press its button while a text field has the focus.
+
+On iPhone and iPad, an arrow, Space or Return presses its button before the page scrolls. While a person edits a text field, these keys go to the field.
+
+On iPhone and iPad, a button with `aria-keyshortcuts="Mod+Z"` is also the page's action for Shake to Undo. A shake shows the system's Undo alert with the button's label as its title, and Undo in the alert presses the button. A button with `Mod+Shift+Z` adds Redo to that alert. No alert appears while both buttons are disabled, or when the person has turned off Shake to Undo in Settings. While a person edits a text field, a shake offers to undo the typing instead. In the menu bar of an iPad, Edit > Undo and Edit > Redo show these labels and press these buttons.
 
 On macOS, such a chord also does not press its button in these cases:
 
@@ -135,6 +139,16 @@ On macOS, such a chord also does not press its button in these cases:
 - The button is in a closed popover or dialog and has no `-exact-menu`.
 
 On macOS, a chord with Command or Control, such as `Mod+D`, can still press a button in a closed popover.
+
+On Android, the shortcuts work with a hardware keyboard:
+
+- A text field that has the focus keeps the keys that edit it, such as the arrows, Ctrl+A and Ctrl+Z. A `canvas` or `view` with `keydown` that has the focus hears every key first.
+- A button does not hear its shortcut while it is disabled, `inert`, in a closed dialog, or on a page that another page or a modal dialog covers.
+- If an open popover and the page behind it use the same shortcut, the button in the popover hears it.
+- Escape closes an open popover before it presses a button behind it. A popover with `popover="manual"` leaves Escape to the page.
+- Holding the keys presses the button once.
+- The buttons of an `alertdialog` belong to Android and do not hear shortcuts.
+- `Meta` in a chord is Ctrl. Android keeps the keyboard's own Meta key, and Meta+/ shows a list of the app's shortcuts with the buttons' labels.
 
 A browser ignores the chord until `app.json` has `"web_shortcuts": {}`. `exact check web` warns when it is missing. `formatShortcut(chord)` shows the same chord in a menu or tooltip, also while the shortcut is off.
 
@@ -144,7 +158,36 @@ button "Open" aria-keyshortcuts="Mod+Shift+O" title=formatShortcut("Mod+Shift+O"
 
 The label reads `⇧⌘O` on macOS, iOS and iPadOS and `Ctrl+Shift+O` on Windows, Linux and Android. Pass one chord at a time. An invalid chord or a list gives `""`. On the web the published HTML leaves the label empty until the page starts and reads the reader’s platform. Set a `min-width` on a visible label to reserve its space.
 
-[Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts) lists the options of `web_shortcuts`, such as a chord that works while a person types. Apple hosts, Linux, Windows and [terminal apps](platforms/terminal.md#add-keyboard-shortcuts) support button shortcuts. The Windows check refuses a shortcut if every chord in it uses `Meta`, `F10`, or `Alt` without an arrow key. Include a chord that Windows sends to the app, as in `aria-keyshortcuts="Mod+S"`. Android does not dispatch these shortcuts.
+[Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts) lists the options of `web_shortcuts`, such as a chord that works while a person types. Apple hosts, Android, Linux, Windows and [terminal apps](platforms/terminal.md#add-keyboard-shortcuts) support button shortcuts. The Windows check refuses a shortcut if every chord in it uses `Meta`, `F10`, or `Alt` without an arrow key. Include a chord that Windows sends to the app, as in `aria-keyshortcuts="Mod+S"`.
+
+### Press a button with a game controller
+
+On the web, iOS, iPadOS and macOS, `aria-keyshortcuts` can also name the buttons of a game controller:
+
+```contract
+component Card:
+  state good = 0
+  state again = 0
+  action pass:
+    good = good + 1
+  action fail:
+    again = again + 1
+  view:
+    row gap=8:
+      button "Again" aria-keyshortcuts="1 GamepadX GamepadDPadLeft" press=fail
+      button "Good" aria-keyshortcuts="3 GamepadA GamepadDPadRight" press=pass
+      text `${good} good, ${again} again`
+```
+
+A controller button presses the page's button once, when it goes down. It does nothing while the button is disabled, while a dialog without the button is open, or while a person edits a text field.
+
+- The face buttons are `GamepadA`, `GamepadB`, `GamepadX` and `GamepadY`, named as on an Xbox controller. The others are `GamepadDPadUp`, `GamepadDPadDown`, `GamepadDPadLeft`, `GamepadDPadRight`, `GamepadLeftShoulder`, `GamepadRightShoulder`, `GamepadLeftTrigger`, `GamepadRightTrigger`, `GamepadLeftThumbstick`, `GamepadRightThumbstick`, `GamepadMenu` and `GamepadView`. The thumbstick names mean a click on the stick.
+- A name takes no modifier. If the value is computed, write each name in full in the source.
+- On iOS and macOS, a small controller without sticks or triggers works with the buttons that it has. A controller in its keyboard mode sends keys, so name those keys.
+- On the web, set `"web_shortcuts": {}` in `app.json`, as for a key. Write a key first, because a [tooltip that shows shortcuts](../../@main/web/INTERACTIONS.md#show-a-tooltip) shows the first one. A browser reports a controller after its first press on the page, and only a controller with the standard layout works.
+- A world in a `canvas` hears the controller as well.
+- `exact check` refuses these names for Android, Linux, Windows and terminal apps when they stand in the attribute itself. A computed value does nothing there. Put the button in a file [for one platform](contract.md#use-another-file-on-one-platform).
+- `formatShortcut` gives `""` for a controller button. An app cannot read the sticks or learn that a controller was connected.
 
 ### Type into a canvas
 
@@ -177,6 +220,7 @@ A canvas does not show text while a person composes it, as in Japanese or Chines
 - On iOS, the canvas takes the focus only when the app's Rust data crate (`data/Cargo.toml`) draws it. The canvas of a game, or of a type under `surfaces` in `app.json`, passes `exact check ios`, but a tap or `focus("id")` does not give it the focus.
 - On the web, a phone opens its keyboard only for a field. `exact check web` warns about a canvas that asks for it. A hardware keyboard works.
 - On iOS and Android, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. On iOS, it must not have a `press` or `role="separator"`. It never opens the software keyboard, so it takes no `inputmode`.
+- On iOS, a `canvas` or `view` with `tabindex=0` takes the focus with a `keyup` action alone too.
 - On Android, Tab and Shift+Tab call `keydown` and then move the focus to the next text field or Material button, unless the action calls `preventDefault()`. A terminal that uses Tab needs that call. To reach another `canvas` or box with Tab, call `focus("id")` in the action. The arrow keys never move the focus away.
 - On Android, Back closes the software keyboard first and does not call `keydown`. The volume keys and other system keys do not call it either, and Android keeps every chord with Meta for itself. In a canvas that a game draws, the game gets each key first and `keydown` hears the ones that the game does not take.
 
@@ -231,6 +275,22 @@ component Share:
 If no button is titled Cancel, as here, iOS and macOS add the system's own. It runs the dialog's `cancel` action and then `close`. On iOS, a tap outside the sheet does the same. On macOS, Escape presses the added button. If a button is titled Cancel and has a `press`, a tap outside or Escape runs that `press`. The `cancel` action cannot keep the sheet open with `preventDefault()`, because the system has already closed it.
 
 If you add an action while this sheet is open, iOS shows the sheet again with the new action before its Cancel.
+
+On macOS, `-exact-severity="critical"` on the `dialog` adds the caution symbol to the alert. Keep it for an unexpected loss of data, such as quitting after a save that failed. A Delete that the person chose needs none, and `destructive=true` on its button is enough. iOS has no such symbol and shows the alert as usual. The other hosts refuse the word.
+
+```contract
+component Quit:
+  state left = false
+  action leave:
+    left = true
+  view:
+    column:
+      button "Quit" command="show-modal" commandfor="lost"
+      dialog id="lost" role="alertdialog" -exact-severity="critical" aria-label="Quit without saving?":
+        text "The last save failed. Your changes since then are only in this window."
+        button "Quit" press=leave destructive=true commandfor="lost" command="close"
+        button "Cancel" commandfor="lost" command="close"
+```
 
 On iOS, the actions of an open alert follow your state. A change of `disabled` and a new action at the end appear in place. If you rename, move or remove an action, iOS shows the alert again with the new actions. In an alert with an input that would close the keyboard, so there the old actions stay and the error log says why. Close such an alert before you change its actions.
 
@@ -491,7 +551,15 @@ component App:
 - The action can take the selection as a `TextRange`, with `start` and `end`, and [replace that text later](contract-grammar.md#replace-a-range-later). A press on the button in the page gives the field's current selection, which can be empty.
 - Search fields, password fields, an `input` with `multiple` and an `input` whose `type` is not a literal cannot have a selection action. Put an ordinary button beside them.
 
-The web, Android, Linux and Windows refuse `-exact-menu="selection"`, even inside an `if page.platform` branch. For an app that also runs there, put the field and its button in a component and import it `by platform`, as in `use WordField from "./word.contract" by platform`. Keep an ordinary button in `word.contract`, and add `-exact-menu="selection"` in `word.ios.contract` and `word.macos.contract`. [Use another file on one platform](contract.md#use-another-file-on-one-platform) explains these files.
+To show the action in that menu alone, write `selection only`, as in `button "Look Up" aria-controls="word" -exact-menu="selection only" press=ask`:
+
+- The page has no button and no gap for it. Tab and VoiceOver do not find one there.
+- A shortcut in the button's `aria-keyshortcuts` still runs the action.
+- The button cannot take `display`. To make the action unavailable, set `disabled`, which dims it in the menu. An `if` around the button alone is refused, because the field has to come directly before it. Put both in the `if`.
+
+With `-exact-menu="selection"`, a button that `display="none"` hides is not in the menu either.
+
+The web, Android, Linux and Windows refuse both values, except in a branch that a build for them leaves out, such as `if page.platform == "ios":` with `page` from `exactPage()`. They refuse an action that takes a `TextRange` even then. For an app that also runs there, put the field and its button in a component and import it `by platform`, as in `use WordField from "./word.contract" by platform`. Keep an ordinary button in `word.contract`, and add `-exact-menu="selection"` in `word.ios.contract` and `word.macos.contract`. [Use another file on one platform](contract.md#use-another-file-on-one-platform) explains these files.
 
 ### External links on macOS
 
@@ -1061,6 +1129,67 @@ a footer (`lower-grouped-list`), unless the section sets a fixed
 `margin-bottom` of its own, such as `margin-bottom=16`. Otherwise, give the
 footer a `text` for every case, or remove `virtualized`.
 
+### Show a count on a link
+
+`Count` shows how many things wait behind a `link` in a grouped list, such as unread notes. Write it directly in the `link`, after the title. The row puts the number at its far edge, before the chevron that a link with one title gets by itself:
+
+```contract
+use Count from "exact:content"
+
+routes nav:
+  home "/" render=build
+  notes "/notes" render=build
+  tasks "/tasks" render=build
+
+component App:
+  state unread = 128
+  state open = 0
+  view:
+    main:
+      list listStyle="inset-grouped":
+        section:
+          link href="/notes":
+            text "Notes"
+            Count(value=unread)
+          link href="/tasks":
+            text "Tasks"
+            Count(value=open)
+```
+
+- `Count` works on the web and on Android. `exact check` refuses it on iOS, macOS, Linux and Windows. There, write the number as a `text` and add the chevron, as in the example below.
+- `Count` can stand in an `if` or a `match` whose other arm is empty or has a `Count` too.
+- Zero takes no space and is not spoken.
+- In a narrow list the title is cut with an ellipsis and the number keeps every digit.
+- The accessible name of the link is the title and the number. An `aria-label` on the link replaces both.
+- To show a zero, or a label in a colour of your own, use [`Badge`](controls.md#content-helpers).
+
+An app for every platform chooses by `page.platform`:
+
+```contract
+use Count from "exact:content"
+
+type Page = { platform: string }
+
+routes nav:
+  home "/" render=build
+  notes "/notes" render=build
+
+component App:
+  resource page = exactPage() as shape Page
+  state unread = 128
+  view:
+    list listStyle="inset-grouped":
+      section:
+        link href="/notes":
+          text "Notes"
+          if page.platform == "web" || page.platform == "android":
+            Count(value=unread)
+          else:
+            if unread > 0:
+              text `${unread}`
+            image "symbol:forward-chevron" alt=""
+```
+
 ### Confirm before removing a row
 
 On the web, bind one `dialog` to an optional item. Put it beside the container of repeated rows so removing a row keeps the dialog mounted. Setting `pending = some(id)` opens the dialog. Its title and its close action read the same ID even if the selection changes.
@@ -1120,6 +1249,33 @@ component Meal:
 
 Write a nonnegative number literal. With `cardInset=8`, the card starts 24 points from the panel edge. Headers and footers add the platform’s row inset to the card inset on each side. Padding on a header or footer overrides that side’s default. The list still respects safe areas. The `"grouped"` style keeps its platform margins.
 
+### Compact sections and prominent headings
+
+Write a word after the style in `listStyle` to change the space of the whole list. Put a `strong` in a section's `header` to make that heading stand out from the others:
+
+```contract
+component Stats:
+  view:
+    list listStyle="inset-grouped compact" flex=1:
+      section:
+        header:
+          strong "This week"
+        row:
+          text "Pages"
+          text "42"
+      section:
+        header:
+          text "Data source"
+        row:
+          text "Library"
+```
+
+- `compact` goes after `inset-grouped` or `grouped`. It leaves less space between sections. The space above the first card, the space around a header or footer and the height of the rows stay as they are. A `margin-top` or `margin-bottom` of your own on a section wins. macOS has no compact spacing, so the list keeps its ordinary spacing there.
+- `readable` goes after `plain`. It asks for the platform's readable margins on a wide screen. The web, Android, Linux, Windows and macOS have none, so the list keeps its ordinary margins there.
+- A `strong` heading has a larger type style and the color of a label. It follows the text size and keeps the alignment of the list. In a `plain` list it has the size and color of an ordinary header.
+
+iOS refuses `compact`, `readable` and the `strong` heading for now, and macOS refuses the `strong` heading. `exact check` names the word and what to write there.
+
 ## Drag and drop
 
 A `link` with `draggable=true` and a `dataTransfer` is a drag source. An element with `dropAccept` and a `drop` action is a drop target. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android accepts both but does not start a drag yet. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
@@ -1177,6 +1333,23 @@ In an app with a target for files, a file that is dropped anywhere else does not
 To reorder rows in a virtualized list, use a stable string key for each row. Give each row a grip with `reorderFor` naming the list, `touch-action="none"` and an accessible name. In the list’s `reorderdrop` action, move the first key before the second key, or to the end if the second key is `none`.
 
 The web, iOS, Android, Linux and macOS support reordering within a list. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
+
+On iOS and macOS, a grip can move all the selected rows of a virtualized list. Bind the selection with `bind`, and take the keys as `string[]` in the action:
+
+```text
+action move(keys: string[], before: string?):
+  let rest = rows.filter(row => !keys.includes(row))
+  let at = match before { case some(row) => rest.indexOf(row), case none => rest.length }
+  rows = rest.slice(0, at).concat(keys).concat(rest.slice(at, rest.length))
+
+list id="rows" virtualized=true bind=selected reorderdrop=move height=400:
+  for row in rows key=row:
+    row height=44:
+      box reorderFor="rows" width=44 height=44 touch-action="none" aria-label=`Move ${row}`
+      text row
+```
+
+The grip of a selected row lifts the selection, also the rows that are scrolled out of view, and one gap shows the room they take. The grip of another row moves that row alone. The action runs once for each drop. `keys` holds the moved rows in the order of the list, and `before` is a row that stays, or `none` for the end. The keyboard and VoiceOver moves carry the selection too. The rows of one drop come from one list, and a list whose action takes `string` accepts one row at a time.
 
 On iOS and the web, a `grouped` or `inset-grouped` settings list can reorder one section. Give that section a loop over distinct strings, with the string itself as the key, or over records, with a distinct string field such as `item.id` as the key. Each section can start with a text header.
 

@@ -4,7 +4,7 @@
 #[cfg(exact_native)]
 use crate::delta::rgba_to_argb;
 #[cfg(exact_select_control)]
-use exact_core_engine::forms::Choices;
+use exact_core_engine::forms::{Choice, Choices};
 use exact_scene::Snapshot;
 
 /// Bit shift / mask layout for the packed `FieldHints` trait word emitted inside
@@ -149,11 +149,47 @@ pub(crate) fn changed_select(scene: &Snapshot, id: u32, bit: u8) -> Option<u32> 
     }
 }
 
-/// The title of a select's chosen option.
+/// A select's options and the one it names, which is none while no option has the bound value
+/// (<https://html.spec.whatwg.org/multipage/form-elements.html#dom-select-value>).
+#[cfg(exact_select_control)]
+pub(crate) fn choices(scene: &Snapshot, id: u32) -> Option<Choices> {
+    let mut choices = Choices::read(scene, id)?;
+    if let Some((_, value)) = scene.row::<exact_scene::Text>(id) {
+        let bound = |&i: &usize| choices.options[i].value == *value;
+        choices.selected = choices.selected.filter(bound);
+    }
+    Some(choices)
+}
+
+/// The title of a select's chosen option, empty when it has none.
 #[cfg(exact_select_control)]
 pub(crate) fn chosen_title(scene: &Snapshot, id: u32) -> Option<String> {
-    let mut choices = Choices::read(scene, id)?;
-    Some(choices.options.swap_remove(choices.selected?).title)
+    let mut choices = choices(scene, id)?;
+    let title = |i| choices.options.swap_remove(i).title;
+    Some(choices.selected.map(title).unwrap_or_default())
+}
+
+/// Names an option's place in the scene to its menu.
+#[cfg(exact_select_control)]
+fn option_row(option: &Choice) -> i64 {
+    (u64::from(option.generation) << 32 | u64::from(option.node)) as i64
+}
+
+/// The option that a menu showed as `row NUL title NUL value`, if it is still offered. The options
+/// can change while the menu is open. An option that has both texts is the one shown, and so is
+/// the option in that row if one text changed.
+#[cfg(exact_select_control)]
+pub(crate) fn shown_option<'a>(choices: &'a Choices, shown: &str) -> Option<&'a Choice> {
+    let mut parts = shown.splitn(3, '\0');
+    let row: i64 = parts.next()?.parse().ok()?;
+    let (title, value) = (parts.next()?, parts.next()?);
+    let mut offered = choices.options.iter().filter(|c| c.enabled);
+    offered
+        .clone()
+        .find(|c| c.title == title && c.value == value)
+        .or_else(|| {
+            offered.find(|c| option_row(c) == row && (c.title == title || c.value == value))
+        })
 }
 
 #[cfg(all(exact_native, exact_date_input))]
@@ -227,8 +263,8 @@ fn caret_color(
 
 /// Encode the optional self-framing `FieldHints` tail inside `MASK_META_STR`:
 /// - Tag 0 carries no hints. Tag 2 carries minimum and maximum epoch days (i32::MIN if absent).
-/// - Tag 8 carries a select's chosen index, or -1, then a title, a value and an enabled byte for
-///   each option.
+/// - Tag 8 carries a select's chosen index, or -1, then a row, a title, a value and an enabled byte
+///   for each option.
 /// - Tag 12 carries whether a time has a date, its minimum and maximum (i64::MIN if absent) in
 ///   minutes since midnight or 1970-01-01T00:00, and its step in minutes, with 0 for no step.
 /// - Tag 10 carries a slider's value, minimum, maximum and step, with 0 for no step.
@@ -250,12 +286,13 @@ pub fn encode_field_hints(
     #[cfg(exact_native)]
     {
         #[cfg(exact_select_control)]
-        if let Some(choices) = Choices::read(snapshot, node) {
+        if let Some(choices) = choices(snapshot, node) {
             buf.push(8);
             let chosen = choices.selected.map_or(-1, |i| i as i32);
             buf.extend_from_slice(&chosen.to_le_bytes());
             buf.extend_from_slice(&(choices.options.len() as u32).to_le_bytes());
             for option in &choices.options {
+                buf.extend_from_slice(&option_row(option).to_le_bytes());
                 crate::delta::push_str(buf, &option.title);
                 crate::delta::push_str(buf, &option.value);
                 buf.push(u8::from(option.enabled));

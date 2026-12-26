@@ -105,6 +105,7 @@ export const sections: NavSection[] = [
           'use-one-module-in-several-apps': 'Link one module folder from each app of an npm workspace, and reload every app that uses it after a change.',
           'install-a-device-module': 'Add the ready-made camera, contacts, reminders, scanner, speech or storage provider, with the grants and Apple purpose keys each one needs.',
           'highlight-the-spoken-text': 'Use the UTF-16 range reported by the voice to highlight the text being read aloud and clear the highlight when speech stops.',
+          'put-readings-above-a-sentence': 'Show furigana or pinyin over a Japanese or Chinese sentence on the web, reveal the readings word by word and act on a press of one part.',
           'port-a-label-scanner': 'Read the text in a label photo on an iPhone, iPad or Mac with the scanner module, and tune recognition for serial numbers or prose.',
           'keep-files-between-launches': "Write durable and cached files from app.ts, separate each account's files on iOS and import the files an Exact 2 app left behind.",
           'send-a-batch-to-supabase-on-android': 'Keep a guest login, notes and photos in Supabase without passing either token to TypeScript.',
@@ -487,7 +488,7 @@ export const sections: NavSection[] = [
         route: 'twoFinger',
         path: '/docs/learn/two-finger-input',
         source: '@main/game/guide/TWO-FINGER.md',
-        description: 'Let a game world on iOS read two contacts in one view, so one thumb steers while the other jumps.',
+        description: 'Let a game read every finger on Android and the web, or two on iOS, so one thumb steers while the other jumps.',
       },
       {
         route: 'gamesWeb',

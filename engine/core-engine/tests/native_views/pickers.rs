@@ -188,7 +188,13 @@ fn a_color_well_publishes_its_value_and_delivers_each_event() {
     let text = |scene: &Snapshot, id| scene.row::<exact_scene::Text>(id).unwrap().1.clone();
     let node = scene.item(tint).unwrap().node;
     assert_eq!(node.kind, Kind::Color as u32);
-    assert_eq!((node.width, node.height), (36., 36.));
+    // An `NSColorWell` is 48 by 24 points.
+    let size = if cfg!(exact_host_appkit) {
+        (48., 24.)
+    } else {
+        (36., 36.)
+    };
+    assert_eq!((node.width, node.height), size);
     assert_eq!(text(&scene, tint), "#336699");
     assert_eq!(scene.name(tint).as_deref(), Some("Tint"));
     for (kind, value) in [

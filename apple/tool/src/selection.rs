@@ -382,6 +382,31 @@ pub(crate) fn shortcuts(plan: &Plan) -> bool {
     native_property(plan, &[PropId::AccessibilityKeyShortcuts])
 }
 
+/// Whether a button can name a button of a game controller.
+pub fn pad_buttons(plan: &Plan) -> bool {
+    exact_core_plan::names_shortcut(plan, exact_stdlib::shortcut::names_gamepad)
+}
+
+/// Whether a button can name Command-Z, with or without Shift. A computed value can name it later.
+pub(crate) fn undo_button(plan: &Plan) -> bool {
+    let undoes = |chord: &str| {
+        let parts: Vec<_> = chord.split('+').map(str::to_ascii_lowercase).collect();
+        let command = |part: &String| matches!(part.as_str(), "meta" | "command" | "cmd");
+        parts.split_last().is_some_and(|(key, held)| {
+            key == "z"
+                && held.iter().any(command)
+                && held.iter().all(|p| command(p) || p == "shift")
+        })
+    };
+    plan.nodes.iter().any(|node| {
+        node_bindings(plan, &node).any(|b| {
+            b.is_prop(PropId::AccessibilityKeyShortcuts)
+                && literal_string(plan, b.expr)
+                    .is_none_or(|keys| keys.split_whitespace().any(undoes))
+        })
+    })
+}
+
 pub(crate) fn control_hints(plan: &Plan) -> bool {
     use exact_scene_images::Kind::{Button, Field, Image, NativeView, Pressable, Switch};
     plan.nodes.iter().any(|n| {
@@ -933,9 +958,34 @@ pub fn accessibility(plan: &Plan) -> bool {
         || accessibility_rows(plan, None)
         || exact_core_plan::presentation::has_swipe_groups(plan)
         || exact_core_plan::access_actions(plan)
+        || exact_core_plan::access_details(plan)
+        || exact_core_plan::speak_as(plan)
         || separator_keys(plan)
         // Its reader leaves out a button that only a menu shows.
         || exact_core_plan::native_tables::plan_uses_menu_placement(plan, "only")
+}
+
+/// The Swift files for the actions and the details that elements offer and for `speak-as`.
+pub(crate) fn element_access(plan: &Plan, reloadable: bool) -> Vec<&'static str> {
+    let parts: [(fn(&Plan) -> bool, &[&str]); 3] = [
+        (
+            exact_core_plan::access_actions,
+            &["accessibility/AccessActions"],
+        ),
+        (
+            exact_core_plan::access_details,
+            &["accessibility/AccessDetails", "scene/SceneDetails"],
+        ),
+        (
+            exact_core_plan::speak_as,
+            &["accessibility/SpokenText", "scene/SceneSpeech"],
+        ),
+    ];
+    parts
+        .into_iter()
+        .filter(move |(used, _)| reloadable || used(plan))
+        .flat_map(|(_, files)| files.iter().copied())
+        .collect()
 }
 
 /// Whether an element says that the content it opens is shown.

@@ -172,7 +172,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
             crate::vocab::PropId::NavigationHistory as u16,
             K::Str,
         )),
-        "prop.decorations" if FIELD_PAINT && host == crate::AdmissionHost::UIKit => {
+        "prop.decorations" if FIELD_PAINT && (canvas || host == crate::AdmissionHost::UIKit) => {
             Some(Column(crate::vocab::PropId::Decorations as u16, K::Str))
         }
         #[cfg(any(not(exact_core_product), exact_inline_atoms))]
@@ -219,8 +219,6 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         {
             None
         }
-        #[cfg(any(not(exact_core_product), exact_vectors))]
-        "style.transform" if !apple_canvas => None,
         "style.field_sizing" if !apple_canvas => None,
         "style.scroll_behavior" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_native))]
@@ -229,6 +227,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         | "style.timeline_scope"
         | "style.scroll_timeline_name"
         | "style.scroll_timeline_axis"
+        | "style.drag_timeline"
             if !uikit =>
         {
             None

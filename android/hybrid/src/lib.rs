@@ -39,6 +39,8 @@ pub mod dialogs;
 ))]
 pub mod dynamic_colours;
 pub mod entries_delta;
+#[cfg(all(exact_native, exact_field_decorations))]
+mod field_decorations;
 pub mod fields;
 pub mod flight;
 #[cfg(all(exact_native, exact_android_frames))]
@@ -50,6 +52,8 @@ pub mod http;
 #[cfg(any(target_os = "android", exact_android_open_url))]
 mod jni;
 mod jni_measure;
+#[cfg(any(test, exact_android_keyframes))]
+mod keyframes;
 #[cfg(any(test, exact_layout_motion))]
 mod layout_motion;
 #[cfg(exact_local_calls)]
@@ -65,8 +69,12 @@ mod placement;
 pub mod player;
 #[cfg(all(exact_native, exact_dialogs))]
 mod route_sheets;
+#[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+mod schemed_rows;
 #[cfg(exact_media_seek)]
 mod seeks;
+#[cfg(all(exact_native, any(exact_android_shortcuts, not(target_os = "android"))))]
+mod shortcuts;
 #[cfg(all(exact_native, exact_geometry_observers))]
 mod sizes;
 #[cfg(any(exact_sounds, not(target_os = "android")))]
@@ -296,7 +304,9 @@ pub struct Session {
     #[cfg(all(exact_native, exact_gradients))]
     pub(crate) gradient_schemes: BTreeMap<u32, bool>,
     #[cfg(all(exact_native, exact_inline_atoms))]
-    pub(crate) atom_schemes: BTreeMap<u32, bool>,
+    pub(crate) atom_schemes: schemed_rows::Schemes,
+    #[cfg(all(exact_native, exact_field_decorations))]
+    pub(crate) decoration_schemes: schemed_rows::Schemes,
     #[cfg(all(exact_native, exact_backdrop_blur))]
     pub(crate) sent_backdrops: Vec<(u32, f32)>,
     #[cfg(all(exact_native, exact_hrefs))]
@@ -630,6 +640,8 @@ impl Session {
             gradient_schemes: BTreeMap::new(),
             #[cfg(all(exact_native, exact_inline_atoms))]
             atom_schemes: BTreeMap::new(),
+            #[cfg(all(exact_native, exact_field_decorations))]
+            decoration_schemes: BTreeMap::new(),
             #[cfg(all(exact_native, exact_backdrop_blur))]
             sent_backdrops: Vec::new(),
             #[cfg(all(exact_native, exact_hrefs))]
@@ -957,7 +969,10 @@ impl Session {
         {
             #[cfg(exact_select_control)]
             if let Some(choices) = exact_core_engine::forms::Choices::read(&self.snapshot, node) {
-                return self.choose(node, choices, &value, now_ms);
+                let Some(choice) = crate::fields::shown_option(&choices, &value) else {
+                    return false;
+                };
+                return self.edit_control(now_ms, |engine| engine.choose(node, choice));
             }
             let input = exact_engine_api::ShownInput::text(node, value, secure_at_capture);
             let accepted = self.run_displayed(revision, generation, input, now_ms, false);
@@ -975,24 +990,6 @@ impl Session {
             self.pump_loader(now_ms);
             matches!(v, Verdict::Accepted | Verdict::Idle | Verdict::Dropped)
         }
-    }
-
-    /// Choose the option that the menu showed as `title NUL value`, if it is still offered.
-    #[cfg(all(exact_native, exact_select_control))]
-    fn choose(
-        &mut self,
-        node: u32,
-        choices: exact_core_engine::forms::Choices,
-        shown: &str,
-        now_ms: u64,
-    ) -> bool {
-        let same = |c: &&exact_core_engine::forms::Choice| {
-            c.enabled && shown.split_once('\0') == Some((c.title.as_str(), c.value.as_str()))
-        };
-        let Some(choice) = choices.options.iter().find(same) else {
-            return false;
-        };
-        self.edit_control(now_ms, |engine| engine.choose(node, choice))
     }
 
     /// Run a control's `input` and then its `change`. False if nothing listens.

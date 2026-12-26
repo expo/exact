@@ -1114,6 +1114,49 @@ preview "Nested" (width=667):
     }
 }
 
+/// Only the Apple hosts hide a pane. The others name what the app wrote and where.
+#[test]
+fn a_pane_choice_is_refused_by_name_where_no_host_hides_it() {
+    let path = std::path::Path::new("app.contract");
+    // These apps do not also ask `splitCollapsed`, which Android refuses.
+    let base = SPLIT_READER.replace("splitCollapsed(nav, \"item\")", "true");
+    let home = "splitCollapsed(nav, \"home\")";
+    let act = |call: &str| {
+        base.replace(home, "true").replace(
+            "component Leaf:\n",
+            &format!("component Leaf:\n  action pick:\n    {call}(\"home\")\n"),
+        )
+    };
+    let read = base.replace(home, "paneHidden(nav, \"home\")");
+    for (name, source) in [
+        ("showPane", act("showPane")),
+        ("hidePane", act("hidePane")),
+        ("paneHidden", read),
+    ] {
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        for target in ["ios", "macos"] {
+            contract::check_plan_target(&plan, target, Some(&map), path).unwrap();
+        }
+        let line = 1 + source.lines().position(|l| l.contains(name)).unwrap();
+        for target in ["android", "linux", "windows", "web"] {
+            for (sources, called) in [(Some(&map), format!("`{name}`")), (None, name.into())] {
+                let errors = contract::check_plan_target(&plan, target, sources, path);
+                let errors = errors.unwrap_err();
+                let error = errors
+                    .iter()
+                    .find(|e| e.message.contains("cannot hide a split's pane"))
+                    .unwrap_or_else(|| panic!("{target}: {errors:?}"));
+                assert_eq!(error.id, "route-split-target");
+                assert!(error.message.contains(&called), "{}", error.message);
+                assert!(error.message.contains(&format!("`{target}`")));
+                let reads = error.message.contains("`splitCollapsed` tells");
+                assert_eq!(reads, target != "android", "{}", error.message);
+                assert!(sources.is_none() || error.span.line as usize == line);
+            }
+        }
+    }
+}
+
 #[test]
 fn split_reader_records_are_private_to_the_plan() {
     let source = SPLIT_READER.replace(

@@ -111,7 +111,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Let actions ask the host where a field draws a range of its text.
     #[cfg(any(exact_range_frames, not(exact_core_product)))]
     pub fn read_ranges(&mut self, reader: exact_core_plan::RangeReader) {
-        self.view.ranges = Some(reader);
+        self.view.measured.get_or_insert_default().ranges = Some(reader);
         self.view.forget_frames();
     }
 
@@ -166,7 +166,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if let Some(id) = name.as_ref().filter(|_| reads.scrollers) {
                 // A later element with the same id replaces an earlier one, as in `frames`.
                 geometry.scrollers.remove(id);
-                let insets = view.scroll_insets.get(&row.id);
+                let measured = view.measured.as_ref();
+                let insets = measured.and_then(|m| m.insets.get(&row.id));
                 let insets = insets.filter(|(generation, _)| *generation == node.generation);
                 let insets = insets.map_or([0.; 4], |(_, edges)| *edges);
                 if let Some(numbers) = Self::scroll_metrics(session, row.id, travel, insets) {
@@ -186,7 +187,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         });
         #[cfg(any(exact_range_frames, not(exact_core_product)))]
         {
-            geometry.ranges.clone_from(&view.ranges);
+            geometry.ranges = view.measured.as_ref().and_then(|m| m.ranges.clone());
         }
         session.set_action_geometry(geometry);
         view.frame_epoch = view.last.as_ref().map(|_| epoch);

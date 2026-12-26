@@ -59,6 +59,8 @@ pub fn prebuild_resident() -> Result<()> {
 include!("build/archive_recipes.rs");
 
 pub mod account_origin;
+mod action;
+use action::BuildAction;
 mod admission;
 mod ahap;
 pub mod appkit;
@@ -73,7 +75,7 @@ pub mod native_views;
 mod sdui;
 mod surface;
 pub use surface::{
-    calls as surface_calls, canvas_refusals, drawn_selector, has_drawer, hears_surfaces,
+    canvas_refusals, drawn_selector, given as given_to_surfaces, has_drawer, hears_surfaces,
     swift_hooks as surface_swift_hooks,
 };
 mod world;
@@ -119,6 +121,7 @@ pub use http_links::{
     app_download, app_http, app_upload, APP_DOWNLOAD_HEADER, APP_DOWNLOAD_STUB, APP_HTTP_HEADER,
     APP_HTTP_STUB, APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
 };
+mod activities;
 mod page;
 mod products;
 pub mod range_frames;
@@ -167,40 +170,6 @@ pub mod streams;
 mod system_colours;
 mod vectors;
 pub mod wakelock;
-
-enum BuildAction<'a> {
-    Compile,
-    Link,
-    LinkWithLaunchAudit(&'a Path),
-    /// Link the product with a session archive of its own (LLP 1190 C8).
-    LinkOwn(core_product::Own),
-    LinkPath {
-        core: bool,
-        out: Option<&'a Path>,
-    },
-    LinkSimulatorApp,
-    ModuleHost(&'a Path),
-    /// Link that product again, with the host's launch mark compiled in.
-    LinkObserved(core_product::Own),
-    LinkOrigin,
-    LinkOriginProbe(origin_product::Probe<'a>),
-    #[cfg(test)]
-    OriginLinkSeed {
-        origin: bool,
-        out: &'a Path,
-        edit: &'a origin_product_tests::LinkEdit<'a>,
-    },
-    /// Report the Swift that a build would compile, and stop there.
-    #[cfg(test)]
-    ListSwift(&'a BuildAction<'a>, &'a mut prebuilt_reader_tests::Linked),
-    LinkImageFieldProbe,
-    LinkScrollOnlyAutomationSeed,
-    RecordSwift {
-        selection: &'a mut String,
-        archive: Option<&'a Path>,
-    },
-    PrepareAndLink(fn(bool) -> Result<PathBuf>),
-}
 
 fn build_fix(platform: &str) -> [&str; 7] {
     let tool = "exact-apple-tool";
@@ -428,10 +397,10 @@ fn build_at(
         BuildAction::LinkWithLaunchAudit(source) => Some(source),
         _ => None,
     };
-    let calls = compiled
+    let given = compiled
         .as_ref()
         .map_or_else(Default::default, |((plan, map), ..)| {
-            surface_calls(plan, map)
+            given_to_surfaces(plan, map)
         });
     let hooks = if let Some(((plan, map), bytes, vector_data)) = compiled {
         let vectors = vector_data.is_some();
@@ -472,6 +441,9 @@ fn build_at(
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
         sources.swift(own.config.button_subtitles, "glass/ButtonSubtitle");
+        let spinner = enabled(exact_core_plan::button_spinner);
+        sources.swift(spinner, "glass/ButtonSpinner");
+        sources.swift(spinner, "scene/SpinnerWords");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.appearance_acceptance, "tool/tests/appearance/Checks");
@@ -737,8 +709,13 @@ fn build_at(
         flags.routed_paint = navigation && (reloadable || plan_paints);
         typography |= canvas;
         let text_styles = hooks.field || typography || selection::text_styles(&plan);
-        (hooks.inline_controls, hooks.text_controls) =
-            swift_link::text_sources(&mut sources, text_styles, typography, &plan, reloadable);
+        (hooks.inline_controls, hooks.text_controls) = swift_link::text_sources(
+            &mut sources,
+            text_styles,
+            typography,
+            &plan,
+            reloadable.then_some(&hooks),
+        );
         let request_catalogue = is_resident || {
             let links = selection::required_links(&bytes)?;
             links.requests.is_some() || links.transport.is_some()
@@ -910,6 +887,15 @@ fn build_at(
             || session_archive.is_some_and(|archive| archive.page)
             || canvas_config.is_some_and(|canvas| canvas.page);
         own.emit_page(page, worker_engine, &mut header, &mut registry);
+        let activities = session_archive.is_some_and(|archive| archive.activities)
+            || canvas_config.is_some_and(|canvas| canvas.activities);
+        own.emit_activities(
+            activities,
+            worker_engine,
+            app_dir,
+            &manifest,
+            (&mut header, &mut registry),
+        )?;
         if hooks.field && own.config.range_frames {
             let prefix = origin.as_ref().map(origin::Origin::view_prefix);
             let prefix = prefix
@@ -945,12 +931,8 @@ fn build_at(
                     worker: worker_engine,
                 },
             );
-            if hooks.resizable_split() {
-                let prefix = CapturedInputs::session_prefix(Some(selected), false);
-                header +=
-                    &format!("int32_t {prefix}set_split_width(void *, uint32_t, uint32_t);\n");
-                registry +=
-                    &format!("let exact_session_set_split_width = {prefix}set_split_width\n");
+            if hooks.resizable_split() || hooks.hides_panes() {
+                selected.emit_split_width(&mut header, &mut registry);
             }
             if placement {
                 list_placement::emit(selected, companion, &mut header, &mut registry);
@@ -1166,8 +1148,7 @@ fn build_at(
             sources.push(root().join("apple/accessibility/Accessibility.swift"));
             let default_focus = enabled(exact_core_plan::default_focus);
             sources.swift(default_focus, "accessibility/DefaultFocus");
-            let access_actions = enabled(exact_core_plan::access_actions);
-            sources.swift(access_actions, "accessibility/AccessActions");
+            sources.group("", &selection::element_access(&plan, reloadable));
             if hooks.accessibility_acceptance {
                 sources.group("tool/tests/accessibility", &["Checks", "Reference", "Tree"]);
             }
@@ -1456,7 +1437,7 @@ fn build_at(
             probe,
             selected_inputs,
             app_worlds: &app_worlds,
-            surface_calls: &calls,
+            given: &given,
             two_contacts: !contact_surfaces.is_empty(),
             delivery_json: delivery_json.as_deref(),
             auth: auth.as_deref(),

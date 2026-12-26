@@ -69,6 +69,19 @@ function styledEditor(){
   if(n.contentEditable!=='plaintext-only'||!globalThis.WebAssembly)return document.createElement('textarea');
   n.setAttribute('role','textbox');n.setAttribute('aria-multiline','true');
   let value='',runs=[],start=0,end=0,back=false,last,focused,identity,composing,before,typing,queued=false;
+  // The lines that `n` shows, or null when its children are something else, and the elements of
+  // those that the browser has edited since they were drawn.
+  let drawn=null;
+  const edited=new Set();
+  const edits=new MutationObserver(noteEdits);
+  edits.observe(n,{childList:true,characterData:true,subtree:true});
+  function noteEdits(records){
+    for(let {target} of records){
+      if(target===n)drawn=null;
+      while(target&&target.parentNode!==n)target=target.parentNode;
+      edited.add(target);
+    }
+  }
   const undo=[],redo=[];
   function forget(){undo.length=redo.length=0;before=typing=null}
   function closed(){return !n.isConnected||n._retired||n.readOnly||n.disabled}
@@ -77,7 +90,7 @@ function styledEditor(){
     function point(offset){
       for(const [i,j,text,,node] of runs){
         if(n._lines&&offset===j&&text.endsWith('\n'))continue;
-        if(node.hidden&&offset<=j)return [node.parentNode,0];
+        if(offset<=j&&node.hidden)return [node.parentNode,0];
         // The gap after a marker belongs before the caret.
         const mark=n._lines&&offset===j&&!node.nextSibling&&node.closest('[data-exact-marker]');
         if(mark){
@@ -99,8 +112,12 @@ function styledEditor(){
     const r=range(start,end),s=document.getSelection();
     if(!s)return;
     const a=[r.startContainer,r.startOffset],b=[r.endContainer,r.endOffset];
-    s.setBaseAndExtent(...(back?b:a),...(back?a:b));
-    last=[s.anchorNode,s.anchorOffset,s.focusNode,s.focusOffset];
+    const points=()=>[s.anchorNode,s.anchorOffset,s.focusNode,s.focusOffset];
+    const to=back?[...b,...a]:[...a,...b];
+    last=points();
+    if(to.every((v,i)=>v===last[i]))return;
+    s.setBaseAndExtent(...to);
+    last=points();
   }
   function notify(){
     if(queued)return;
@@ -160,60 +177,93 @@ function styledEditor(){
 /*}else{*//*}atoms*/  function draw(){
     runs=/*atoms{*/n._atoms?tokenRuns(n):/*}else{*//*}atoms*/editorRuns(n);/*atoms{*/
     if(n._atoms)normalizeTokens();/*}else{*//*}atoms*/
-    const nodes=runs.map(run=>{
-      const span=document.createElement('span');
-      span.style.cssText=run[3];
-      span.append(document.createTextNode(run[2]));
-/*atoms{*/      if(run[5])drawAtom(span,run);
-/*}else{*//*}atoms*/      return run[4]=span;
-    });
-    if(n._lines)n.replaceChildren(...drawLines(nodes));
+    noteEdits(edits.takeRecords());
+    if(n._lines)drawLines();
     else{
+      const nodes=runs.map(drawRun);
       if(value.endsWith('\n'))nodes.push(document.createElement('br'));
       n.replaceChildren(...nodes);
+      drawn=null;
     }
+    edits.takeRecords();edited.clear();
     restore();notify();
   }
-  function drawLines(nodes){
+  function drawRun(run){
+    const span=document.createElement('span');
+    span.style.cssText=run[3];
+    span.append(document.createTextNode(run[2]));
+/*atoms{*/    if(run[5])drawAtom(span,run);
+/*}else{*//*}atoms*/    return run[4]=span;
+  }
+  // Replace only the lines between the first and the last that look different. A line is compared
+  // as it is drawn, so a line that changes its look because of another one is replaced too.
+  function drawLines(){
     let k=0;
-    return n._lines.map(([end,kind,quote,level,text])=>{
-      const block=document.createElement('div');
-      if(kind)block.setAttribute('data-exact-line',kind);
-      for(const [name,value] of [['quote',quote],['level',level]])if(value){
-        block.setAttribute('data-exact-'+name,value);
-        block.style.setProperty('--exact-'+name,value);
-      }
-      let mark;
-      for(;runs[k]?.[0]<end;k++){
-        if(level&&runs[k][0]<text){
-          if(!mark){
-            mark=document.createElement('span');
-            mark.setAttribute('data-exact-marker','');
-            block.append(mark);
-          }
-          mark.append(nodes[k]);
-        }else{
-          // A caret cannot always enter a line that has only its line break.
-          if(block.lastChild===(mark??null)&&runs[k][2]==='\n'){
-            block.append(document.createElement('br'));
-            nodes[k].hidden=true;
-          }
-          block.append(nodes[k]);
-        }
-      }
-      if(block.lastChild===(mark??null))block.append(document.createElement('br'));
-      return block;
+    const lines=n._lines.map(([end,kind,quote,level,text])=>{
+      const from=k;
+      let marks=0;
+      for(;runs[k]?.[0]<end;k++)if(level&&runs[k][0]<text)marks++;
+      return {look:[kind,quote,level,marks],runs:runs.slice(from,k)};
     });
+    const old=drawn??[],most=Math.min(old.length,lines.length);
+    let head=0,tail=0;
+    while(head<most&&keepLine(old[head],lines[head]))head++;
+    while(tail<most-head&&keepLine(old.at(-1-tail),lines.at(-1-tail)))tail++;
+    const fresh=lines.slice(head,lines.length-tail).map(drawLine);
+    if(head+tail){
+      for(const line of old.slice(head,old.length-tail))line.block.remove();
+      if(tail)lines.at(-tail).block.before(...fresh);
+      else n.append(...fresh);
+    }else n.replaceChildren(...fresh);
+    drawn=lines;
+  }
+  // Give the line the elements of the one it repeats.
+  function keepLine(old,line){
+    if(edited.has(old.block)||old.runs.length!==line.runs.length||old.look.some((v,i)=>v!==line.look[i])||
+       old.runs.some((run,i)=>run[2]!==line.runs[i][2]||run[3]!==line.runs[i][3]/*atoms{*/||!sameAtom(run,line.runs[i])/*}else{*//*}atoms*/))return false;
+    line.block=old.block;
+    for(const [i,run] of line.runs.entries()){
+      run[4]=old.runs[i][4];/*atoms{*/
+      if(run[5])placeAtom(run[4],run);/*}else{*//*}atoms*/
+    }
+    return true;
+  }
+  function drawLine(line){
+    const {look:[kind,quote,level,marks],runs}=line;
+    const block=line.block=document.createElement('div');
+    if(kind)block.setAttribute('data-exact-line',kind);
+    for(const [name,value] of [['quote',quote],['level',level]])if(value){
+      block.setAttribute('data-exact-'+name,value);
+      block.style.setProperty('--exact-'+name,value);
+    }
+    let mark=null;
+    if(marks){
+      mark=document.createElement('span');
+      mark.setAttribute('data-exact-marker','');
+      mark.append(...runs.slice(0,marks).map(drawRun));
+      block.append(mark);
+    }
+    for(const run of runs.slice(marks)){
+      const node=drawRun(run);
+      // A caret cannot always enter a line that has only its line break.
+      if(block.lastChild===mark&&run[2]==='\n'){
+        block.append(document.createElement('br'));
+        node.hidden=true;
+      }
+      block.append(node);
+    }
+    if(block.lastChild===mark)block.append(document.createElement('br'));
+    return block;
   }
   function input(type,data=null){
-    n.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:type,data}));
+    n.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:type,data/*task{*/,isComposing:!!composing/*}else{*//*}task*/}));
   }
   // A saved draft may already exceed the limit. Let each edit shorten it.
   function overLimit(text){
     const max=n.maxLength;
     return max>=0&&text.length>max&&text.length>=value.length;
   }
-  function write(text,a,b,type,data,prior=snapshot()){
+  function write(text,a,b,type,data,prior=snapshot()/*task{*/,box/*}else{*//*}task*/){
     if(closed()||overLimit(text))return false;
     const now=performance.now(),simple=type==='insertText'&&data?.length===1&&prior[1]===prior[2];
     if(!simple||!typing||typing.pos!==prior[1]||now-typing.at>1000){
@@ -224,7 +274,7 @@ function styledEditor(){
     typing=simple?{pos:b,at:now}:null;
     redo.length=0;
     value=text;start=a;end=b;back=false;
-    draw();return true;
+    /*task{*/if(!box)/*}else{*//*}task*/draw();return true;
   }
   // Expand deletions of complete labels to include their hidden syntax.
   // For partial labels crossing a boundary keep the surviving opener or closer.
@@ -261,7 +311,47 @@ function styledEditor(){
 /*}else{*//*}beforeinput*/    read();
     if(splice(start,end,data,type))input(type,data);
   }
-  function history(reverse){
+/*task{*/  // The box of a task under the pointer, or beside it before the words of its first line.
+  function boxAt(e){
+    const line=e.target.closest('[data-exact-line=task],[data-exact-line=done]');
+    const run=line&&runs.find(([,,text,,node])=>/^[☐☑]$/.test(text)&&line.contains(node)&&
+      // A composition can replace the sign.
+      node.lastChild?.data?.includes(text));
+    if(!run||closed())return;
+    const marker=run[4].parentNode;
+    // Words of a second row can stand below the box.
+    if(e.target!==line&&!marker.contains(e.target))return;
+    const mark=marker.getBoundingClientRect(),{top}=line.getBoundingClientRect();
+    const {direction,paddingTop}=getComputedStyle(line),first=top+line.clientTop+parseFloat(paddingTop);
+    // As tall as the first line, and at least 24px where the item is.
+    if(e.clientY<Math.max(top+24,mark.top+mark.bottom-first)&&
+      (direction==='rtl'?e.clientX>mark.left:e.clientX<mark.right))return run;
+  }
+  // The source keeps its length, so the box alone is drawn anew. The caret, a selection and a
+  // composition stay in their nodes.
+  function tick(run){
+    read();
+    const type='insertReplacementText',at=run[0]+1,data=run[2]==='☐'?'x':' ';
+/*beforeinput{*/    // The action can replace the value or lock the field.
+    if(!propose(type,data)||!runs.includes(run))return;
+/*}else{*//*}beforeinput*/    const text=value.slice(0,at)+data+value.slice(at+1),prior=snapshot();
+    if(!write(text,start,end,type,data,prior,true))return;
+    back=prior[3];
+    // A word composed at the start of the line stands before the sign in the same node.
+    const node=run[4].lastChild,sign=data==='x'?'☑':'☐';
+    node.replaceData(node.data.lastIndexOf(run[2]),1,sign);
+    run[2]=sign;
+    run[4].closest('[data-exact-line]').setAttribute('data-exact-line',data==='x'?'done':'task');
+    if(composing){
+      composing[0]=text;
+      if(composing.pending)composing.pending=replace(composing[1],composing[2],composing.data??'');
+    }
+    // Without the focus no blur follows to report the change. The action can move the focus.
+    const away=document.activeElement!==n;
+    restore();notify();input(type,data);
+    if(away&&value!==prior[0])n.dispatchEvent(new Event('change',{bubbles:true}));
+  }
+/*}else{*//*}task*/  function history(reverse){
     if(closed()||composing)return;
     const state=(reverse?undo:redo).pop();
     if(!state)return;
@@ -337,7 +427,32 @@ function styledEditor(){
     e.clipboardData.setData('text/plain',value.slice(start,end));
     if(type==='cut'&&/*beforeinput{*/propose('deleteByCut')&&/*}else{*//*}beforeinput*/splice(start,end,'','deleteByCut'))input('deleteByCut');
   });
-/*}else{*//*}atoms*/  n.addEventListener('paste',e=>{
+/*}else{*//*}atoms*//*task{*/  let pressed,touch;
+  // In a focused field iOS moves the caret for a tap whatever becomes of its mousedown.
+  n.addEventListener('touchstart',e=>{
+    touch=document.activeElement===n&&e.cancelable&&!e.defaultPrevented&&!e.touches[1]&&boxAt(e.touches[0])&&e.touches[0];
+    if(touch)e.preventDefault();
+  },{passive:false});
+  n.addEventListener('touchend',e=>{
+    const [{target,clientX,clientY}]=e.changedTouches;
+    // A swipe is no press.
+    pressed=touch&&Math.hypot(clientX-touch.clientX,clientY-touch.clientY)<10;
+    touch=null;
+    // No click follows a canceled touch.
+    if(pressed)target.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1,clientX,clientY}));
+  });
+  n.addEventListener('mousedown',e=>{
+    pressed=!e.button&&!e.defaultPrevented&&boxAt(e);
+    // The focus and the caret stay where they are.
+    if(pressed)e.preventDefault();
+  });
+  n.addEventListener('click',e=>{
+    // A click without a pointer has no detail and no place.
+    const run=pressed&&e.detail&&boxAt(e);
+    pressed=null;
+    if(run)tick(run);
+  });
+/*}else{*//*}task*/  n.addEventListener('paste',e=>{
     if(e.defaultPrevented||composing||!e.clipboardData)return;
     e.preventDefault();insert(e.clipboardData.getData('text/plain').replace(/\r\n?/g,'\n'),'insertFromPaste');
   });
@@ -403,7 +518,9 @@ function styledEditor(){
   // cancelable beforeinput. Map only the changed visible text to source.
   n.addEventListener('input',e=>{
     if(composing){
-      if(e.isComposing){
+/*task{*/      // A press on a box does not end the composition.
+      if(!e.isTrusted&&e.inputType==='insertReplacementText')return;
+/*}else{*//*}task*/      if(e.isComposing){
         composing.data=e.data;
         composing.pending=replace(composing[1],composing[2],e.data??'');
         return;

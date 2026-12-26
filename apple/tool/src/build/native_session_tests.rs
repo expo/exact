@@ -115,7 +115,7 @@ fn only_a_plan_with_room_between_lines_links_it() {
     for (height, linked) in [("1.5", false), ("\"-exact-gap(4px)\"", true)] {
         let plan = plan(&format!("text \"One\" line-height={height}"));
         let mut sources = Vec::new();
-        super::super::swift_link::text_sources(&mut sources, true, true, &plan, false);
+        super::super::swift_link::text_sources(&mut sources, true, true, &plan, None);
         for files in [
             sources,
             host_without("").emit(&plan).unwrap().required_sources,

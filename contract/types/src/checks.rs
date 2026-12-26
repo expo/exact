@@ -582,7 +582,10 @@ pub(super) fn check_command(
             Some(owner) if owner != component => format!(
                 "`{name}` is an action of `{owner}`, not in `{component}`'s scope; pass it as an `action` prop or `provide` it"
             ),
-            None if matches!(name, "showNotification" | "closeNotification" | "setAppBadge" | "clearAppBadge") => format!(
+            None if matches!(name, "setAppBadge" | "clearAppBadge") => format!(
+                "`{name}` is an operation of a package; add `use {name} from \"@exact/notifications\"`"
+            ),
+            None if matches!(name, "showNotification" | "closeNotification") => format!(
                 "`{name}` is not a built-in host command; Exact's `@exact/notifications` package provides `scheduleLocal`, `subscribePush`, and `unsubscribePush` (`modules/registry/declarations/notifications.json`)"
             ),
             _ => format!(
@@ -637,6 +640,18 @@ pub(super) fn check_command(
     }
     if name == "openWindow" {
         return super::routes::check_open_window(args, scope, shapes, span);
+    }
+    if matches!(name, "showPane" | "hidePane") {
+        let [route] = args else {
+            return err(
+                "type-argument",
+                format!(
+                    "{name} takes the literal name of a declared split, as in {name}(\"home\")"
+                ),
+                span,
+            );
+        };
+        return super::calls::split_name(route, name, shapes);
     }
     if name == "hideWindow" && !args.is_empty() {
         return err(

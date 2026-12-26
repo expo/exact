@@ -1083,6 +1083,19 @@ fn selectable_paragraph_selects_native_text_alone_and_in_mixed_apps() {
 }
 
 #[test]
+fn element_details_select_the_tables_that_hold_them() {
+    let source = "component App:\n  view:\n    column:\n      text \"Cat\" aria-details=\"history\"\n      dl id=\"history\":\n        dt:\n          text \"Seen\"\n        dd:\n          text \"Twice\"\n";
+    for (source, selected) in [
+        (source.to_owned(), true),
+        (source.replace(" aria-details=\"history\"", ""), false),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(crate::selection::native_hints(&plan), selected, "{source}");
+        assert_eq!(crate::selection::accessibility(&plan), selected);
+    }
+}
+
+#[test]
 fn uikit_text_box_trim_selects_typography_only_for_native_paragraphs() {
     let plan = contract::compile(
         r#"component App:

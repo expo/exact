@@ -189,6 +189,17 @@ impl HybridGestureSession {
             && self.observe_value(node, property, Value::four(x, y, z, w))
     }
 
+    #[cfg(any(test, exact_android_keyframes))]
+    pub(crate) fn set_animations(
+        &mut self,
+        node: u64,
+        list: &exact_motion::Animations,
+        now: f64,
+    ) -> bool {
+        (now <= self.engine.now() || self.engine.advance(now).is_ok())
+            && self.engine.set_animations(node, list).is_ok()
+    }
+
     /// Queries the scroll arbitration bitmask for `(gesture_id, scroller_axes)`.
     pub fn scroll_arbitration(&self, gesture_id: u32, scroller_axes: u32) -> u32 {
         let axes = match scroller_axes {
@@ -290,7 +301,10 @@ impl HybridGestureSession {
             let _ = self.engine.advance(now_s);
             let _ = self.engine.frame();
         }
+        #[cfg(not(any(test, exact_android_keyframes)))]
         let value = |property| self.engine.value(node, property);
+        #[cfg(any(test, exact_android_keyframes))]
+        let value = |property| self.engine.sampled_value(node, property);
         let tr = value(Property::Translate).unwrap_or(Value::ZERO);
         // A gesture sets only the first factor.
         let [scale, scale_y] = value(Property::Scale).map_or([1.0; 2], |v| [v.x, v.y]);
@@ -302,6 +316,14 @@ impl HybridGestureSession {
         let active = STYLE_PROPERTIES
             .iter()
             .any(|p| self.engine.is_active(node, *p));
+        #[cfg(any(test, exact_android_keyframes))]
+        let active = active || {
+            let (now, plays) = (self.engine.now(), self.engine.animation_plays(node));
+            plays.iter().any(|play| {
+                play.hold.is_none()
+                    && exact_motion::AnimationPlay::local(play, now) < play.animation.end_time()
+            })
+        };
         (
             [
                 tr.x, tr.y, scale, rotation, opacity, height, tr.z, tr.w, scale_y,
@@ -722,6 +744,7 @@ fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<Reorde
                 key,
                 y,
                 height,
+                selected: false,
             });
         }
         slots.sort_by_key(|s| s.logical_index);
@@ -739,6 +762,7 @@ fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<Reorde
             content_extent,
             total_count,
             slots,
+            several: false,
         });
     }
     let handle_count = read_u32(&mut off)? as usize;
