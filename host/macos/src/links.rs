@@ -218,6 +218,34 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         } else {
             area
         };
+        let area = if selected.archive_plan.field_length {
+            writeln!(swift, "typealias MacLimitedBase = {area}").unwrap();
+            swift.push_str(include_str!("../swift/FieldLength.swift"));
+            swift.push_str(if selected.markdown_editor {
+                r#"/// The UTF-16 units of the source, in which a picture is Markdown.
+@MainActor func sourceUnits(_ text: NSAttributedString) -> Int {
+  var units = text.length
+  text.enumerateAttribute(.attachment, in: NSRange(0..<units)) { value, _, _ in
+    if let image = value as? MacInlineImage { units += image.units - 1 }
+  }
+  return units
+}
+"#
+            } else {
+                "@inline(__always) func sourceUnits(_ text: NSAttributedString) -> Int { text.length }\n"
+            });
+            swift.push_str(&asks_before_edits("SceneTextField"));
+            swift.push_str(&asks_before_edits("SceneSecureTextField"));
+            "MacLimitedArea"
+        } else {
+            swift.push_str(
+                "@inline(__always) func fittingText(_: any MacTextDraft, _ text: String, _: String, _: NSRange) -> String { text }\n\
+                 @inline(__always) func fitsLength(_: SceneTextAreaView, _: NSAttributedString, _: NSRange) -> Bool { true }\n\
+                 @inline(__always) func cutCommittedLine(_: any MacSingleLine) {}\n\
+                 @MainActor @inline(__always) func insertAppText(_ editor: NSTextView, _ text: String, _ range: NSRange) { editor.insertText(text, replacementRange: range) }\n",
+            );
+            area
+        };
         if selected.archive_plan.mac_paste {
             swift.push_str(&format!("typealias MacPasteBase = {area}\n"));
             swift.push_str(include_str!("../swift/FieldPaste.swift"));
@@ -902,6 +930,19 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
     swift_sources! { swift;
         selected.recipient_fields => ["final class SceneRecipientCell: NSTokenFieldCell, MacInsetCell {", EDITOR, GEOMETRY];
     }
+}
+
+/// AppKit asks a field, as the delegate of its shared editor, before each edit.
+pub(crate) fn asks_before_edits(field: &str) -> String {
+    format!(
+        r#"extension {field} {{
+  @objc(textView:shouldChangeTextInRange:replacementString:)
+  func textView(_ view: NSTextView, shouldChangeTextIn range: NSRange, replacementString text: String?) -> Bool {{
+    text.map {{ admitsEdit(range, $0, in: view) }} ?? true
+  }}
+}}
+"#
+    )
 }
 
 fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
