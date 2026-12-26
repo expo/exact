@@ -6,20 +6,32 @@ const SEEK: &str = r#"component App:
   state saved = 2
   state inputs = 0
   state changes = 0
+  state trail = ""
+  state left = 0
   action preview(n: number):
     page = n
     inputs = inputs + 1
   action commit(n: number):
     saved = n
     changes = changes + 1
+    trail = trail + "saved "
+  action begin(e: PointerEvent):
+    trail = trail + (e.buttons == 1 && e.pointerType == "mouse" ? "begin " : "? ")
+    left = e.clientX - e.offsetX
+  action finish(e: PointerEvent):
+    trail = trail + (e.buttons == 0 ? "finish " : "? ")
+  action cancel:
+    trail = trail + "cancel "
+    page = saved
   action back:
     page = 1
   view:
     column width=300 height=200:
-      input type="range" min=1 max=5 value=page input=preview change=commit disabled=(page == 5) aria-label="Page" width=300 height=40
+      input type="range" min=1 max=5 value=page pointerdown=begin pointerup=finish pointercancel=cancel input=preview change=commit disabled=(page == 5) aria-label="Page" margin-left=20 width=260 height=40
       button press=back "Back"
       text `Page ${page}, saved ${saved}`
       text `${inputs} inputs, ${changes} changes`
+      text `Heard ${trail}from ${left}`
 "#;
 
 fn slider(root: &Widget) -> Option<gtk4::Scale> {
@@ -47,11 +59,13 @@ async fn point(hand: &Hand, page: f64, then: &[&str]) {
 
 async fn use_slider() {
     let hand = Hand::opened("Page 2, saved 2").await;
-    // A drag that comes back to its value commits nothing.
+    // A drag that comes back to its value ends without a change.
     point(&hand, 2., &["mousedown", "1"]).await;
+    hand.shows("Heard begin from 20").await;
     point(&hand, 4., &[]).await;
     hand.shows("Page 4, saved 2").await;
     point(&hand, 2., &["mouseup", "1"]).await;
+    hand.shows("Heard begin finish from 20").await;
     hand.shows("Page 2, saved 2").await;
     hand.shows("2 inputs, 0 changes").await;
     // Any other drag commits once, without another input. A step within one stop is no input.
@@ -60,24 +74,30 @@ async fn use_slider() {
     point(&hand, 4.2, &["mouseup", "1"]).await;
     hand.shows("Page 4, saved 4").await;
     hand.shows("3 inputs, 1 changes").await;
-    // A key moves and commits at once.
+    hand.shows("Heard begin finish begin finish saved from 20")
+        .await;
+    // A key moves and commits at once, and is no press.
     hand.key("Left").await;
     hand.shows("Page 3, saved 3").await;
     hand.shows("4 inputs, 2 changes").await;
-    // Page 5 disables the slider under the pointer, which ends the drag.
+    // Page 5 disables the slider under the pointer, which cancels the drag.
     point(&hand, 3., &["mousedown", "1"]).await;
     point(&hand, 5., &[]).await;
-    hand.shows("Page 5, saved 3").await;
+    let ends = "Heard begin finish begin finish saved saved begin cancel from 20";
+    hand.shows(ends).await;
+    hand.shows("Page 3, saved 3").await;
     point(&hand, 5., &["mouseup", "1"]).await;
     hand.click("1", "Back").await;
     hand.shows("Page 1, saved 3").await;
+    hand.shows(ends).await;
     hand.shows("5 inputs, 2 changes").await;
+    assert_eq!(slider(hand.0.upcast_ref()).unwrap().value(), 1.);
     hand.0.close();
 }
 
 #[test]
 #[ignore = "requires an isolated X11 display with xdotool"]
-fn a_slider_commits_a_drag_only_at_another_value_in_a_real_window() {
-    let name = "forms::tests::a_slider_commits_a_drag_only_at_another_value_in_a_real_window";
+fn a_slider_tells_a_drag_and_commits_another_value_in_a_real_window() {
+    let name = "forms::tests::a_slider_tells_a_drag_and_commits_another_value_in_a_real_window";
     in_window(name, contract::compile(SEEK).unwrap(), use_slider());
 }

@@ -501,7 +501,7 @@ component App:
       text `Page ${saved}`
 ```
 
-`pointerup` comes before `change`. `pointercancel` comes instead of `pointerup` when the system takes the pointer, and no `change` follows. A key sends `input` and `change` and no pointer event. Only the web accepts all three events. For the other hosts, show the preview while `page != saved`.
+`pointerup` comes before `change`. `pointercancel` comes instead of `pointerup` when the system takes the pointer, and no `change` follows. A key sends `input` and `change` and no pointer event. The web and Linux accept all three events. On Linux, a slider that the app disables or hides during a drag also sends `pointercancel`. For the other hosts, show the preview while `page != saved`.
 
 `appearance="-exact-stepper"` draws a range as the platform's stepper on iOS and macOS: two buttons that move the value by `step` and repeat while held. The bounds, the value and the events are the slider's: the action hears `input` for each step and `change` once, when the button is let go. The stepper shows no number, so write it in the text beside. `contract vocab native-stepper` has an example. `contract vocab stepper` shows plus and minus buttons for every host.
 

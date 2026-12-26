@@ -179,6 +179,7 @@ impl Select {
 }
 
 use exact_core_engine::forms::{ControlEdit, FormState};
+use exact_engine_api::{Contact, ContactEdge, PointerType};
 
 pub(super) fn input(
     kind: Kind,
@@ -254,10 +255,13 @@ struct Drag {
     holder: Holder,
     from: f64,
     offered: f64,
+    /// Where the pointer was last, for a pointer that the app hears.
+    contact: Option<Contact>,
 }
 
 /// A slider moves between the values that the range can hold. A drag sends `input` as it reaches
-/// each one, and `change` once if it ends at another value.
+/// each one, and `change` once if it ends at another value. The app hears the start and the end of
+/// a press of the primary button or a finger, and no pointer event for a key.
 pub(super) struct Slide {
     pub widget: gtk4::Scale,
     shown: Cell<Option<FormState>>,
@@ -324,9 +328,13 @@ impl Slide {
                 return glib::Propagation::Proceed;
             };
             match event.event_type() {
-                ButtonPress | TouchBegin => slide.press(holder(event)),
-                ButtonRelease | TouchEnd if slide.held_by(holder(event)) => slide.release(),
-                TouchCancel if slide.held_by(holder(event)) => lose(true),
+                ButtonPress | TouchBegin => slide.press(event),
+                MotionNotify | TouchUpdate => slide.follow(event),
+                ButtonRelease | TouchEnd if slide.held_by(event) => {
+                    slide.follow(event);
+                    slide.release();
+                }
+                TouchCancel if slide.held_by(event) => lose(true),
                 GrabBroken => lose(true),
                 _ => {}
             }
@@ -349,34 +357,61 @@ impl Slide {
         self.send(ControlEdit::Adjust { value, commit });
     }
 
-    fn press(&self, holder: Option<Holder>) {
+    fn press(&self, event: &gdk::Event) {
         let mut drag = self.drag.borrow_mut();
-        if let (None, Some(holder)) = (drag.as_ref(), holder) {
+        if let (None, Some(holder)) = (drag.as_ref(), holder(event)) {
             let from = self.widget.value();
+            let told = matches!(holder, Holder::Button(1) | Holder::Touch(_));
+            let contact = told.then(|| contact(self.widget.upcast_ref(), event));
+            let contact = contact.flatten();
             *drag = Some(Drag {
                 holder,
                 from,
                 offered: from,
+                contact,
             });
+            self.tell(contact, ContactEdge::Down);
         }
     }
 
-    fn held_by(&self, holder: Option<Holder>) -> bool {
+    fn follow(&self, event: &gdk::Event) {
+        if let Some(at) = (self.drag.borrow_mut().as_mut()).and_then(|drag| drag.contact.as_mut()) {
+            *at = contact(self.widget.upcast_ref(), event).unwrap_or(*at);
+        }
+    }
+
+    fn tell(&self, contact: Option<Contact>, edge: ContactEdge) {
+        if let Some(contact) = contact {
+            let pressure = f32::from(edge == ContactEdge::Down) * contact.pressure;
+            let contact = Contact {
+                edge,
+                pressure,
+                ..contact
+            };
+            let _ = (self.tx).send(Action::Contact(self.target, Box::new(contact)));
+        }
+    }
+
+    fn held_by(&self, event: &gdk::Event) -> bool {
         let drag = self.drag.borrow();
         drag.as_ref()
-            .is_some_and(|drag| Some(&drag.holder) == holder.as_ref())
+            .is_some_and(|drag| Some(&drag.holder) == holder(event).as_ref())
     }
 
     fn release(&self) {
+        let Some(drag) = self.drag.take() else { return };
+        // As in a browser, the pointer event comes before `change`.
+        self.tell(drag.contact, ContactEdge::Up);
         // A repaint can show another value between the last move and the release.
-        if let Some(drag) = self.drag.take().filter(|drag| drag.offered != drag.from) {
+        if drag.offered != drag.from {
             self.send(ControlEdit::Commit(drag.offered));
         }
     }
 
     /// End a drag that the system or the app took. The thumb returns to the app's value.
     fn cancel(&self) {
-        if self.drag.take().is_some() {
+        if let Some(drag) = self.drag.take() {
+            self.tell(drag.contact, ContactEdge::Cancel);
             if let Some(FormState::Range { value, .. }) = self.shown.get() {
                 self.widget.set_value(value);
             }
@@ -391,6 +426,27 @@ fn holder(event: &gdk::Event) -> Option<Holder> {
             .is::<gdk::TouchEvent>()
             .then(|| Holder::Touch(event.event_sequence())),
     }
+}
+
+/// The pointer of an event, pressed.
+fn contact(slider: &Widget, event: &gdk::Event) -> Option<Contact> {
+    let at = native::aim::place(slider, event, 1)?;
+    let pen = event
+        .device()
+        .is_some_and(|device| device.source() == gdk::InputSource::Pen);
+    let pointer = match holder(event) {
+        Some(Holder::Touch(_)) => PointerType::Touch,
+        _ if pen => PointerType::Pen,
+        _ => PointerType::Mouse,
+    };
+    // A device without a sensor reports half (https://www.w3.org/TR/pointerevents3/#dom-pointerevent-pressure).
+    let pressure = event.axis(gdk::AxisUse::Pressure);
+    Some(Contact {
+        edge: ContactEdge::Down,
+        at,
+        pointer,
+        pressure: pressure.map_or(0.5, |p| p.clamp(0., 1.) as f32),
+    })
 }
 
 pub(super) fn apply(w: &Widget, form: &FormState, kept: Option<&Kept>) {

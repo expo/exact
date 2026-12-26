@@ -287,6 +287,8 @@ pub enum FieldAction {
     Blur,
     Submit,
     Control(ControlEdit),
+    /// The start or the end of a press on a shown range.
+    Contact(Box<Contact>),
     Choose(Box<FieldChoice>),
     /// The session's Picked metadata. Only the presenting window can resolve its handles.
     Files(String),
@@ -325,6 +327,31 @@ impl MouseRelease {
                 .border
                 .is_none_or(|p| p.into_iter().all(f32::is_finite))
     }
+}
+
+/// The start or the end of a press that a host tells an app.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Contact {
+    pub edge: ContactEdge,
+    pub at: MouseRelease,
+    pub pointer: PointerType,
+    /// From 0 to 1.
+    pub pressure: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContactEdge {
+    Down,
+    Up,
+    /// The system or the app ended the press.
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PointerType {
+    Mouse,
+    Touch,
+    Pen,
 }
 
 /// A displayed command button, or a dismissal request addressed to the

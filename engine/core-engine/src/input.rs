@@ -24,10 +24,15 @@ pub(crate) use windows::WindowCommit;
 
 #[cfg(not(exact_core_no_std))]
 pub(super) fn field_kind(action: &FieldAction) -> EventKind {
-    use exact_engine_api::FieldAction::*;
+    use exact_engine_api::{ContactEdge, FieldAction::*};
     match action {
         Focus => EventKind::Focus,
         Hover(_) => EventKind::Hover,
+        Contact(contact) => match contact.edge {
+            ContactEdge::Down => EventKind::Pointerdown,
+            ContactEdge::Up => EventKind::Pointerup,
+            ContactEdge::Cancel => EventKind::Pointercancel,
+        },
         #[cfg(feature = "context-input")]
         ContextMenu => EventKind::Contextmenu,
         Dialog(input) if input.command.is_none() => EventKind::Cancel,
@@ -425,14 +430,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         ))]
         if let Event::Field { action, .. } = input {
             // Receiving a crossing, a secondary click or a control action need not grant a press.
-            use exact_engine_api::{ControlEdit, FieldAction};
+            use exact_engine_api::{ContactEdge, ControlEdit, FieldAction};
+            // A press also ends on a range that the app disabled or covered since.
+            let ends = matches!(action, FieldAction::Contact(c) if c.edge != ContactEdge::Down);
             let kind = match action {
                 #[cfg(feature = "context-input")]
                 FieldAction::ContextMenu => None,
                 FieldAction::Hover(_) => None,
-                FieldAction::Control(ControlEdit::Adjust { .. } | ControlEdit::Commit(_)) => {
-                    Some(Kind::Range)
-                }
+                FieldAction::Control(ControlEdit::Adjust { .. } | ControlEdit::Commit(_))
+                | FieldAction::Contact(_) => Some(Kind::Range),
                 FieldAction::Dialog(d) if d.command.is_none() => Some(Kind::Box),
                 _ => return self.displayed(target, accepts).is_some(),
             };
@@ -443,8 +449,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             let node = &item.node;
                             node.generation == t.generation
                                 && (kind.is_none() || Kind::of(node.kind) == kind)
-                                && node.flags & exact_scene::flag::DISABLED == 0
-                                && !self.scene_inert(scene, t.node)
+                                && (ends
+                                    || node.flags & exact_scene::flag::DISABLED == 0
+                                        && !self.scene_inert(scene, t.node))
                         })
                 })
                 .is_some();
@@ -1375,8 +1382,12 @@ mod back_guard;
 #[cfg(exact_selection_events)]
 mod selection;
 
+#[cfg(all(feature = "form-controls", not(exact_core_no_std)))]
+mod contact;
+
 #[cfg(any(
     exact_engine_development,
+    all(feature = "form-controls", not(exact_core_no_std)),
     all(exact_native, any(exact_host_appkit, exact_context_events))
 ))]
 pub(super) fn pointer_record(
