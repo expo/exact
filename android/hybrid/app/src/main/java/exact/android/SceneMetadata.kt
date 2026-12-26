@@ -154,6 +154,10 @@ class SceneNode(var id: Int) : AtomNode() {
 
     // Platform-owned scroll state for scrollable containers.
     var scrollX: Float = 0f
+    var leftward = false
+    var travelX = 0f
+    /** How far the offset moved with the content since the scroller of the view started. */
+    var glideX = 0f
     var scrollY: Float = 0f
 
     // Cached HWUI display list for list rows and static panels.
@@ -204,6 +208,11 @@ class SceneNode(var id: Int) : AtomNode() {
     val canScrollX: Boolean get() = isScrollable && maxScrollX > 0.5f
     val canScrollY: Boolean get() = isScrollable && maxScrollY > 0.5f
 
+    fun resetScroll() {
+        scrollX = 0f; scrollY = 0f
+        leftward = false; travelX = 0f; glideX = 0f
+    }
+
     fun reset(newId: Int) {
         inputToken = null
         if (NATIVE_CONTROLS) nativeControl = false
@@ -231,7 +240,7 @@ class SceneNode(var id: Int) : AtomNode() {
         gestureStyleMask = 0; gestureAuthoredTx = 0f; gestureAuthoredTy = 0f
         gestureAuthoredScale = 1f; gestureAuthoredRot = 0f; gestureAuthoredOpacity = 1f; gestureAuthoredHeight = 0f
         isReorderHandle = false; reorderHandleDisabled = false; reorderRowNode = 0; reorderListNode = 0
-        scrollX = 0f; scrollY = 0f; renderDirty = true
+        resetScroll(); renderDirty = true
         cachedLayout = null; cachedLayoutWidthPx = -1; singleLineState = 0; singleLineWidthPx = 0f
         cachedShader = null; cachedShaderBmp = null; cachedShaderW = -1f; cachedShaderH = -1f; cachedShaderFit = -1
     }
@@ -382,11 +391,13 @@ internal fun SceneState.takeAutofocus(live: Set<Int>): Int? {
     }
 }
 
-internal class SavedScroll(
-    val gen: Int,
-    val x: Float,
-    val y: Float,
-)
+internal class SavedScroll(node: SceneNode) {
+    val gen = node.generation
+    val x = node.scrollX
+    val y = node.scrollY
+    val leftward = node.leftward
+    val travelX = node.travelX
+}
 
 // Only nodes with an authored position need a record. The requested value
 // stays independent of the clamped offset and any subsequent user swipe.
@@ -445,10 +456,22 @@ internal fun SceneNode.applyScrollBounds(saved: SavedScroll?, request: ScrollReq
     if (saved != null && saved.gen == generation) {
         scrollX = saved.x
         scrollY = saved.y
+        leftward = saved.leftward
+        travelX = saved.travelX
     }
     val beforeX = scrollX
     val beforeY = scrollY
-    if (request?.writeX == true) scrollX = checkNotNull(request.left)
+    // Content that continues to the left starts at its right end. An offset counts from the left
+    // edge, so keep the distance from that end.
+    val turned = flags and FLAG_LAYOUT_RTL != 0
+    if (turned != leftward || (turned && travelX != maxScrollX)) {
+        val distance = if (leftward) travelX - scrollX else scrollX
+        scrollX = if (turned) maxScrollX - distance else distance
+        glideX += scrollX - beforeX
+        leftward = turned
+    }
+    travelX = maxScrollX
+    if (request?.writeX == true) scrollX = checkNotNull(request.left) + if (turned) maxScrollX else 0f
     if (request?.writeY == true) scrollY = checkNotNull(request.top)
     scrollX = scrollX.coerceIn(0f, maxScrollX)
     if (!deferY || request?.writeY == true) scrollY = scrollY.coerceIn(0f, maxScrollY)

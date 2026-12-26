@@ -390,6 +390,7 @@ pub(super) struct SwiftHooks {
     pub context_events: bool,
     pub visual_effects: bool,
     pub snap: bool,
+    pub scrolls_left: bool,
     pub document_head: bool,
     pub test_identifiers: bool,
     pub scene_content: bool,
