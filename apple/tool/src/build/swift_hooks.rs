@@ -273,19 +273,23 @@ pub(super) struct SwiftHooks {
     pub shortcuts: bool,
     pub press_detail: bool,
     pub popover_side: bool,
+    pub popover_anchor: bool,
     pub background_layers: bool,
     pub menu_commands: bool,
     pub button_hints: bool,
     pub textarea: bool,
     pub field_selection: bool,
+    pub smart_typing: bool,
     pub field_decorations: bool,
     /// A field with a `paste` handler. `paste_html` also reads the HTML of the paste.
     pub paste: bool,
     pub paste_html: bool,
     pub field_atoms: bool,
+    pub field_presses: bool,
     pub decoration_checks: bool,
     pub atom_checks: bool,
     pub field_atom_checks: bool,
+    pub atom_press_checks: bool,
     pub growing_textarea: bool,
     pub markdown: bool,
     pub native_hints: bool,
@@ -296,6 +300,8 @@ pub(super) struct SwiftHooks {
     pub background_colours: std::collections::BTreeSet<u8>,
     pub hrefs: bool,
     pub spring_links: bool,
+    /// A route names the element that its page grows out of.
+    pub route_zoom: bool,
     pub drag_links: bool,
     pub local_drops: bool,
     pub images: bool,
@@ -416,6 +422,7 @@ pub(super) struct SwiftHooks {
     pub gestures: bool,
     pub gesture_commits: bool,
     pub tap_positions: bool,
+    pub percent_knees: bool,
     pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
     pub back_history: bool,
@@ -524,6 +531,7 @@ impl SwiftHooks {
             decoration_checks, "decorations", "DecorationChecks";
             atom_checks, "atoms", "AtomChecks";
             field_atom_checks, "field-atoms", "FieldAtomChecks";
+            atom_press_checks, "press-atoms", "AtomPressChecks";
             fields_acceptance, "fields", "FieldChecks";
             image_acceptance, "image", "ImageProductChecks";
             list_acceptance, "list", "ListChecks";
@@ -829,7 +837,7 @@ struct HistoryPop {
                 }
             }
             if self.native_hints {
-                out.push_str(&text_input_hints(self.field_selection));
+                out.push_str(&text_input_hints(self.field_selection, self.smart_typing));
             }
             out.when(self.text_styles, TEXT_INPUT_ALIGNMENT);
             out.when(self.typography, TEXT_INPUT_DIRECTION);

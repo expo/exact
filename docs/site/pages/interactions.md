@@ -414,7 +414,7 @@ An action opens and closes one too. `showPopover("details", source="details-butt
 
 **Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android. Set your own to replace it. On iOS, a `manual` popover with a background stays where the layout puts it, which suits a banner.
 
-**Anchor a calendar to the whole field on the web.** Give the field an `anchor-name` and use the same `position-anchor` on the popover. The button still opens and closes it.
+**Anchor a calendar to the whole field.** Give the field an `anchor-name` and use the same `position-anchor` on the popover. The button still opens and closes it. This works on the web, iOS and macOS. Other hosts refuse both names.
 
 ```contract
 component App:
@@ -428,7 +428,7 @@ component App:
         text "Calendar"
 ```
 
-Use one literal name starting with `--` on each side. The compiler checks that the name exists. Inside a `for`, wrap each field and its popover in one row or column. The popover looks there first, then outside that iteration. If the named box is off screen when the calendar opens, the button takes its place. Development builds log the missing anchor. Omit both names on native hosts.
+Use one literal name starting with `--` on each side. The compiler checks that the name exists. Inside a `for`, wrap each field and its popover in one row or column. The popover looks there first, then outside that iteration. If the named box is off screen when the calendar opens, the button takes its place. On iOS and macOS, an open panel also moves to the button when the box leaves the page, or to the middle of the window if the button does not show either. An iOS menu always opens from its button, because UIKit chooses its place. Development builds for the web log a missing anchor.
 
 **Position.** Use `position-area="inline-end"` to open a definition beside a word on the web, iPad and Mac. It prefers the right in a left-to-right layout and the left in a right-to-left layout. Use `position-area="right"` to keep the same preference in both. An Apple popover reads the [preferred side](contract-grammar.md#popover-position-area) each time it opens, so you can switch sides with `position-area=(right ? "right" : "left")`. If the panel won’t fit there, it tries the opposite side, then lets the system choose. On Mac the panel can extend beyond the window to the edge of the screen. A panel that adapts to a sheet in a compact window keeps its sheet placement. Android centers the panel on the screen.
 
@@ -471,6 +471,41 @@ component Chapters:
 - `scrollBy("id", x, y)` works on the web, iOS and macOS. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own.
 - On the web, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - There is no `scrollTo`.
+
+#### How a reveal ended
+
+Name an action with `then=` to learn how a `scrollIntoView` ended:
+
+```contract
+component Card:
+  state hint = true
+  action finished(outcome: string):
+    hint = outcome == "interrupted"
+  action learnMore:
+    hint = false
+    scrollIntoView("examples", block="nearest", behavior="smooth", then=finished)
+  view:
+    scroll height=200:
+      button "Learn more" press=learnMore
+      column height=400
+      text "Examples" id="examples"
+      if hint:
+        text "Scroll down for examples"
+```
+
+The action runs once for each call. Its last parameter is one of these words:
+
+| Outcome | Meaning |
+| --- | --- |
+| `"arrived"` | The element is where the call put it. |
+| `"unchanged"` | The element was already there. Nothing moved. |
+| `"interrupted"` | A person scrolled, or something else ended the scroll first. |
+| `"superseded"` | A later `scrollIntoView` moved one of the same scrollers. |
+| `"removed"` | The element is not shown, is behind a dialog, or left the screen on the way. |
+
+To tell calls apart, pass values: `then=finished(ticket)` calls `action finished(ticket: number, outcome: string)` with the `ticket` of that call, even if the state has changed since. The action has to declare the types of its parameters. If a component passes `then=` an action from its props, a text value written where the prop is set, as in `Card(done=finished("intro"))`, counts as a `string`, so declare that parameter `string` and not an enum. When an element is inside several scrollers, the action runs after the last one stops. An action that uses the state of its component does not run if the component is gone by then.
+
+This works on iOS and macOS. The other hosts refuse `then=`.
 
 ### Keep a gesture inside a nested scroll
 
@@ -760,7 +795,9 @@ To reorder rows in a virtualized list, use a stable string key for each row. Giv
 
 The web, iOS, Android, Linux and macOS support reordering within a list. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
 
-On iOS and the web, a `grouped` or `inset-grouped` settings list can reorder one section. Give that section a loop over distinct strings, with the string itself as the key, or over records, with a distinct string field such as `item.id` as the key. Other sections can have fixed text rows. Each section can start with a text header.
+On iOS and the web, a `grouped` or `inset-grouped` settings list can reorder one section. Give that section a loop over distinct strings, with the string itself as the key, or over records, with a distinct string field such as `item.id` as the key. Each section can start with a text header.
+
+A `row`, `button` or `link` without a grip keeps its place. It can stand before or after the loop, like “Add…” here, or in another section.
 
 ```contract
 list id="choices" height=360 listStyle="inset-grouped" reorderdrop=drop:
@@ -772,11 +809,12 @@ list id="choices" height=360 listStyle="inset-grouped" reorderdrop=drop:
         box reorderFor="choices" width=44 height=44 touch-action="none" aria-label=`Reorder ${name}`:
           image "symbol:reorder" width=18 height=18
         text name
+    button "Add…" press=add
 ```
 
 Set the list and row heights to at least 44. Put the 44 by 44 grip first and the text second. You can omit the icon. If the label is missing or blank, the grip’s name is “Reorder” followed by the key. Set `aria-disabled=true` to prevent dragging that row.
 
-The action receives `none` at the end of the section, even when another section follows. Both `from` and `to` are `"choices"`. Leave `virtualized` and `reorderGroup` unset.
+The action receives `none` after the last row with a grip, even when “Add…” or another section follows. Both `from` and `to` are `"choices"`. Leave `virtualized` and `reorderGroup` unset.
 
 ### Reorder a grid of tiles on the web
 
@@ -807,7 +845,7 @@ With a handle focused, press Space to lift, use the arrows to move, then press E
 | Event | Calls its action | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- | --- |
 | `longpress`, `dblclick` | After a long press, or a double click or tap | Yes | Yes | Not yet | Yes | Yes |
-| `swipeleft`, `swiperight` | On release after a sideways drag of at least 64 points by default | Yes | Yes | Not yet | Yes | Yes |
+| `swipeleft`, `swiperight` | On release after a sideways drag of at least 64 points by default | Yes | Yes | Yes | Yes | Yes |
 | `hover` | With `true` and `false` as the pointer enters and leaves | Yes | Yes | Yes | Not yet | Yes |
 | `pan` | With the distance moved | Yes | Yes | Yes | Yes | Refused |
 | `pointerdown`, `pointermove`, `pointerup` | With a `PointerEvent` | Yes | Refused | Yes | Refused | Refused |

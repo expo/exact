@@ -638,7 +638,8 @@ fn the_apple_origin_selection_is_the_one_the_native_hosts_emit() -> Result<()> {
         assert!(!selected.code.rereads && !selected.bundle_version);
         let updated = selected.with_updates(true);
         assert!(updated.code.paged);
-        assert!(updated.code.rereads && updated.bundle_version);
+        assert!(updated.code.rereads && updated.code.shared_answers);
+        assert!(updated.bundle_version);
         let mut large = compiled.plan.plan().clone();
         large
             .code_mut()
@@ -1207,6 +1208,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             press_detail: false,
             context_events: true,
             popover_side: false,
+            popover_anchor: false,
             background_layers: false,
             button_hints: false,
             live_options: false,

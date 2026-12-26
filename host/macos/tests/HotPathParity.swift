@@ -35,7 +35,7 @@ struct MacBackground {
 }
 
 struct MacPointerTarget {
-  var listens = false
+  var takesDrag = false
   var hits = false
 }
 
@@ -68,6 +68,7 @@ struct ExactSceneTransform {
   var node: UInt32
   var transitions: UInt32 = 0
   var scale: Float = 1
+  var scale_y: Float = 1
   var axis_z: Float = 1
   var angle: Float = 0
   var tx: Float = 0
@@ -258,12 +259,16 @@ extension SessionView {
   func prepareMacRowRecycle(_ s: Snapshot, _ r: Revision, _ rm: [UInt32]) -> Int { 0 }
   func detachMacRecycledViews(_ plan: Int) -> Int { 0 }
   func adoptMacRecycledViews(_ d: Int) {}
+  func swiped(_ frame: CGRect, _ id: UInt32, _ s: Snapshot) -> CGRect { frame }
 }
+func syncMacDisclosure(_ v: SceneControlView, _ s: Snapshot) {}
+func returnMacDisclosureFocus(_ h: SessionView, _ s: Snapshot) {}
 func appRowRecycleContainsOld(_ plan: Int, _ id: UInt32) -> Bool { false }
 @MainActor func retireAppBoxShadow(_ h: SessionView, _ id: UInt32) { h.shadows.retire(id) }
 func addGlyphTextTouched(_ set: inout Set<UInt32>, _ r: Revision) {}
 func addVectorTouched(_ set: inout Set<UInt32>, _ r: Revision, _ s: Snapshot) {}
 func isAppToolbarChromeNode(_ s: Snapshot, _ id: UInt32) -> Bool { false }
+func nameMacText(_ view: NSView, _ s: Snapshot, _ id: UInt32) {}
 func macSuppressesFocusRing(_ flags: UInt32) -> Bool { false }
 func syncMacFocusRing(_ v: NSView, _ flags: UInt32) {}
 func macHasTitle(_ s: Snapshot, _ id: UInt32) -> Bool { false }

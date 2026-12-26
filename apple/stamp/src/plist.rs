@@ -404,6 +404,8 @@ pub struct PlistOptions {
     pub alternate_icons: Vec<String>,
     pub app_fonts: Vec<String>,
     pub live_activities: bool,
+    /// Keys that a module's device grants set to true.
+    pub flags: BTreeSet<&'static str>,
     pub background_modes: Vec<String>,
     pub background_task_identifiers: Vec<String>,
     pub sdk: Option<SdkMetadata>,
@@ -725,6 +727,9 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
     if opts.live_activities {
         w.bool_entry("NSSupportsLiveActivities", true);
     }
+    for flag in &opts.flags {
+        w.bool_entry(flag, true);
+    }
     w.str_array("UIBackgroundModes", &opts.background_modes);
     w.str_array(
         "BGTaskSchedulerPermittedIdentifiers",
@@ -762,8 +767,12 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
         }
         w.0.push_str("</dict>");
     }
-    if let Some(desc) = &opts.local_network_usage {
-        w.str_entry("NSLocalNetworkUsageDescription", desc);
+    let local_network = "NSLocalNetworkUsageDescription";
+    // A module's own purpose replaces the one for the app's requests.
+    if let Some(desc) = (opts.local_network_usage.as_ref())
+        .filter(|_| !opts.usage_descriptions.contains_key(local_network))
+    {
+        w.str_entry(local_network, desc);
     }
     for (k, v) in &opts.usage_descriptions {
         w.str_entry(k, v);

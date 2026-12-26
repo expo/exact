@@ -129,12 +129,13 @@ fn middle_ellipsis_refusals(
     target: &str,
     map: Option<&SourceMap>,
 ) -> Vec<CompileError> {
-    use exact_core_plan::{cuts_middle, node_bindings, plain_line};
+    use exact_core_plan::{cuts_middle, leaf_test, node_bindings, plain_line};
     let draws = matches!(target, "ios" | "macos" | "android" | "linux");
+    let leaf = leaf_test(plan);
     let mut errors = Vec::new();
     for (index, node) in plan.nodes.iter().enumerate() {
         let asks = node_bindings(plan, &node).any(|b| cuts_middle(plan, &b));
-        if !asks || draws && plain_line(plan, NodesId(index as u32)) {
+        if !asks || draws && plain_line(plan, NodesId(index as u32), &leaf) {
             continue;
         }
         let message = if draws {
@@ -478,32 +479,37 @@ impl SourceMap {
         if target == "web" {
             return self.resolve_refusals(errors);
         }
-        if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
-            let message = format!(
-                "`{target}` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. \
-                 Share text with `text=` or a picture with `files=[\"#id\"]`."
-            );
-            for &span in &sites.share_paths {
-                errors.push(refusal("share-file-target", span, message.clone()));
-            }
-        }
-        if target == "android" {
-            let mut files = BTreeSet::new();
-            for (&(id, pc), &span) in &sites.share_files {
+        if matches!(target, "ios" | "macos" | "android") {
+            let mut found = BTreeSet::new();
+            for (&(id, pc), (list, paths)) in &sites.share_files {
                 let body = full.code_at(full.action(id).body);
                 let ops: Vec<_> = exact_plan::bytecode::instructions_of(body)
                     .flatten()
                     .collect();
                 let at = ops.iter().position(|op| op.pc == pc);
                 if !at.is_some_and(|at| page::skips_command(full, &ops, at, target)) {
-                    files.insert(span);
+                    let refused = match target {
+                        "android" => std::slice::from_ref(list),
+                        _ => &paths[..],
+                    };
+                    found.extend(refused);
                 }
             }
-            for span in files {
-                let message = "`android` cannot share pictures or files yet. \
-                               Share text with `text=` or a link with `url=`, or share pictures only \
-                               where the `canSharePictures` field of `exactPage()` is true.";
-                errors.push(refusal("share-file-target", span, message.into()));
+            let message = if target == "android" {
+                "`android` cannot share pictures or files yet. \
+                 Share text with `text=` or a link with `url=`, or share pictures only \
+                 where the `canSharePictures` field of `exactPage()` is true and files only \
+                 where `canShareFiles` is."
+                    .to_owned()
+            } else {
+                format!(
+                    "`{target}` cannot share files yet. Share them only where the `canShareFiles` \
+                     field of `exactPage()` is true. It is false here, even with `fs.read`. \
+                     Share text with `text=` or a picture with `files=[\"#id\"]`."
+                )
+            };
+            for &span in found {
+                errors.push(refusal("share-file-target", span, message.clone()));
             }
         }
         let handles = sites.block_handles;
@@ -632,7 +638,7 @@ impl SourceMap {
         }
         if let Some(span) = sites
             .interest
-            .filter(|_| !matches!(target, "macos" | "linux"))
+            .filter(|_| !matches!(target, "macos" | "linux" | "windows"))
         {
             errors.push(refusal(
                 "lower-attr-tag", span,

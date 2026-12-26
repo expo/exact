@@ -147,7 +147,9 @@ fn compile_path_lowered(
     }
     let mut own = Vec::new();
     let compiled = loaded.and_then(|mut file| {
-        if cx.authored_test && file.collections().is_empty() {
+        let hostless = cx.authored_test || capture == CaptureSites::Verification;
+        if hostless && file.collections().is_empty() {
+            // No package runs without a host, so its calls wait on the session's call carrier.
             // Unit commands need a private mutation to receive a test reply.
             for m in &mut file.modules {
                 if answers_in_tests(&m.package, &m.request)
@@ -419,6 +421,35 @@ fn selection_actions(file: &File, host: Option<&str>) -> Result<(), contract_low
     Ok(())
 }
 
+/// A host without a native sidebar refuses the literal placement. A value that follows
+/// `page.platform` can name it for another host.
+fn sidebar_tabs(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::Node;
+    for node in (file.components.iter()).flat_map(|c| Node::walk(&c.view)) {
+        let Node::Element { attrs, .. } = node else {
+            continue;
+        };
+        if word(attrs, "toolbarPlacement") != Some("sidebar-adaptable") {
+            continue;
+        }
+        let fix = if word(attrs, "role") != Some("tablist") {
+            r#"needs the root `row role="tablist"`"#
+        } else if !matches!(host, None | Some("ios" | "macos")) {
+            r#"requires iOS or macOS. Write toolbarPlacement=(page.platform == "ios" ? "sidebar-adaptable" : ""). Here the tablist stays a row; show ordinary links to the tabs beside the page in a wide window."#
+        } else {
+            continue;
+        };
+        return Err(contract_lower::LowerError {
+            id: "lower-attr-value",
+            message: format!(r#"toolbarPlacement="sidebar-adaptable" {fix}"#),
+            span: (attrs.iter().rev())
+                .find(|a| a.name == "toolbarPlacement")
+                .map_or(node.span(), |a| a.span),
+        });
+    }
+    Ok(())
+}
+
 fn search_controls(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
     use contract_syntax::{Expr, Node};
     fn may_be_search(value: &Expr) -> bool {
@@ -516,6 +547,7 @@ fn compile_loaded_once(
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
     search_controls(&file, host)
         .and_then(|()| selection_actions(&file, host))
+        .and_then(|()| sidebar_tabs(&file, host))
         .map_err(|e| vec![sources.resolve(e.into())])?;
     if let Some(host) = host.filter(|h| *h != "web") {
         let mut steps = file
@@ -605,14 +637,17 @@ fn compile_loaded_once(
     if let (Some(streams), Some(root)) =
         (manifest.json.get("event_streams"), file.components.first())
     {
+        let mut streamed = Vec::new();
         for resource in root
             .resources
             .iter()
             .filter(|r| streams.get(&r.name).is_some())
         {
-            let Some(source) = file.sources.iter().find(|s| s.name == resource.source) else {
+            let Some(at) = (file.sources.iter()).position(|s| s.name == resource.source) else {
                 continue;
             };
+            let source = &file.sources[at];
+            streamed.push(at);
             let live = contract_syntax::SourceForm::Live.word();
             if let Some(line) = source.lines.iter().find(|l| l.key == live) {
                 let error = contract_lower::LowerError {
@@ -644,6 +679,16 @@ fn compile_loaded_once(
                 };
                 return Err(vec![sources.resolve(error.into())]);
             }
+        }
+        // Every other use reads the declared shape, so it cannot share the source of a stream
+        // that adds `none`.
+        for &at in &streamed {
+            let source = &file.sources[at].name;
+            let resources = file.components.iter().flat_map(|c| &c.resources);
+            let readers = resources.filter(|r| r.source == *source).count();
+            let streams = streamed.iter().filter(|&&s| s == at).count();
+            let previews = crate::manifest::previews(&file, source);
+            file.sources[at].streamed = readers == streams && !previews;
         }
     }
     let targets = (host, sources.allow_web_options);

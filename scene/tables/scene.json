@@ -1,5 +1,5 @@
 {
-  "version": 321,
+  "version": 322,
   "paint_styles": [
     "BackgroundColor",
     "BorderWidthTop",
@@ -935,9 +935,9 @@
       "source": "A vertical separator moves left and right. A horizontal separator moves up and down."
     },
     {
-      "name": "customRadioGroup",
+      "name": "customSegments",
       "uikit": "",
-      "source": "A radio group with appearance: none keeps its individual buttons even when each button has a platform face."
+      "source": "A radio group or tab list with appearance: none keeps its individual buttons even when each button has a platform face."
     },
     {
       "name": "sortAscending",
@@ -2617,8 +2617,9 @@
           "u32",
           [
             1,
-            4
-          ]
+            5
+          ],
+          "1 title, 2 message, 3 actions, 4 one action of the dialog `owner`. 5: the popover `node` opens beside the box `owner`, which `position-anchor` names"
         ],
         [
           "style",
@@ -3344,6 +3345,14 @@
             0,
             3
           ]
+        ],
+        [
+          "adaptive",
+          "u32",
+          [
+            0,
+            1
+          ]
         ]
       ],
       "raises": {
@@ -3472,6 +3481,10 @@
         ],
         [
           "scale",
+          "f32"
+        ],
+        [
+          "scale_y",
           "f32"
         ],
         [
@@ -5055,6 +5068,27 @@
       ]
     },
     {
+      "name": "RouteSource",
+      "rows": "route_sources",
+      "feature": "native",
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "source",
+          "u32"
+        ]
+      ],
+      "rules": {
+        "source": "The element of the page beneath that `navigationSource` names. No row without one."
+      }
+    },
+    {
       "name": "ColourRoles",
       "rows": "colour_roles",
       "sparse_extension": true,
@@ -6399,6 +6433,14 @@
     [
       "picture-error",
       60
+    ],
+    [
+      "reveal-end",
+      61
+    ],
+    [
+      "atom-press",
+      62
     ]
   ],
   "geometry_events": [

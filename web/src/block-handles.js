@@ -173,13 +173,14 @@ if(matchMedia('(any-hover:hover)').matches){
       picture.style.color=style.color;
       picture.style.backgroundColor=style.backgroundColor==='rgba(0, 0, 0, 0)'?'Canvas':style.backgroundColor;
       const range=field.createValueRange(...blocks[index]);
-      const fragment=range.cloneContents();
-      const parent=range.commonAncestorContainer.parentElement;
-      if(range.commonAncestorContainer.nodeType===3){
-        const span=parent.cloneNode(false);
-        span.append(fragment);
-        picture.replaceChildren(span);
-      }else picture.replaceChildren(fragment);
+      let content=range.cloneContents(),part=range.commonAncestorContainer;
+      if(part.nodeType===3)part=part.parentElement;
+      for(;part!==field;part=part.parentElement){
+        const copy=part.cloneNode(false);
+        copy.append(content);
+        content=copy;
+      }
+      picture.replaceChildren(content);
       panel.append(picture,line);
     }
     drag.x=e.clientX;
