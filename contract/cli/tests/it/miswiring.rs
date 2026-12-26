@@ -751,7 +751,7 @@ const COMMAND: &str = "lower-command-id";
 #[test]
 fn a_command_to_an_id_no_element_has_is_named() {
     let app = |command: &str, attr: &str| {
-        format!("component App\n  action act\n    {command}\n  view\n    column\n      dialog {attr}\n        text \"Ask\"\n      button press=act\n        text \"Act\"\n")
+        format!("component App\n  action act\n    {command}\n  view\n    column\n      dialog {attr} aria-label=\"Ask\"\n        text \"Ask\"\n      button press=act\n        text \"Act\"\n")
     };
     for command in [
         "scrollIntoView(\"ask\", block=\"end\", behavior=\"smooth\")",
