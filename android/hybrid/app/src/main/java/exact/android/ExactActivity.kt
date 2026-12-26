@@ -21,7 +21,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 // Load libraries, decode the plan and run layout and network work off the UI thread (LLP 1207 Q2).
-open class ExactActivity : AudioActivity() {
+open class ExactActivity : ShortcutActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -722,6 +722,11 @@ open class ExactActivity : AudioActivity() {
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        // A shortcut presses its button before a game hears the key, as on every host.
+        if (SHORTCUTS && scene.pressShortcut(window, event, dialogHost, this::dispatchPressOnOwner)) {
+            onUserInteraction()
+            return true
+        }
         return worldHost.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
     }
 
@@ -775,10 +780,10 @@ open class ExactActivity : AudioActivity() {
         }
     }
 
-    /** Take the answers of workers and the sign-in state of other windows. */
+    /** Take the answers of workers, and a sign-out or a saved setting of other windows. */
     private fun wakeSession(h: Long): Boolean {
         val answered = APP_HTTP && wakeAppHttp(h, nowMs())
-        return (if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)) || answered
+        return (if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h, nowMs())) || answered
     }
 
     private fun syncAuthFenceAsync() {
@@ -1252,6 +1257,7 @@ open class ExactActivity : AudioActivity() {
                                     val ok = Native.acknowledgeDelta(cur, flightSeq, rev, gen)
                                     check(ok) { "failed to acknowledge live flight $flightSeq rev=$rev gen=$gen" }
                                     if (EXACT_LOCAL_CALLS) localCalls?.publishTargets(targets)
+                                    if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.sendWaitingSizes(cur, rev)
                                     drainOwner(settledFlightSeq = flightSeq)
                                 }
                             }

@@ -421,7 +421,7 @@ For example, `library "/" split Library width=440 minPane=390 maxPane=610 empty=
 | macOS | Drag the divider or use Tab to focus it and press Left or Right. Double-click to return to `width`. |
 | Earlier iPadOS, Android, Linux and Windows | The declared width stays fixed where the host shows a split. |
 
-**On iOS, use [the standalone `core` build](platforms/ios.md#build-the-app) to see both columns.** `exact dev ios` and apps stamped by `exact build ios` use a prebuilt host that shows one screen at a time, even on a wide iPad. When you declare a split, `exact dev ios` warns you and prints the build command. If you also read `splitCollapsed`, the host cannot report the split state, so the preview refuses to launch.
+**On iOS, use [the standalone `core` build](platforms/ios.md#build-the-app) to see both columns.** `exact dev ios` and apps stamped by `exact build ios` use a prebuilt host that shows one screen at a time, even on a wide iPad. When you declare a split, `exact dev ios` warns you and prints the build command. If you also use `splitCollapsed`, `paneHidden`, `showPane` or `hidePane`, the host cannot report or change the split state, so the preview refuses to launch.
 
 Below `minWidth`, the app shows one screen at a time, and the message opens on top of the list. An open message stays open when the window changes size. Without `minWidth`, an iPad also shows one screen while its window is compact, as in Slide Over.
 
@@ -469,10 +469,11 @@ component Article:
 - Hiding the list is no navigation. The address, Back, and the article's scroll position and state stay as they are. The hidden list keeps its own scroll position and state.
 - The choice does not depend on the width of the window. While the app shows one screen at a time, `splitCollapsed` is true, `paneHidden` keeps its value, and `showPane` and `hidePane` set what happens when there is room for both again.
 - On iPadOS 26 or later the bar has the system's sidebar button. An app that uses one of the three calls keeps the two side by side in portrait too. Where the system has no room for both, it shows the list over the article, and `paneHidden` is false while the list is on screen.
-- On macOS an app that uses one of the three calls also has **View > Hide Sidebar** and Control-Command-S. They act on the key window. Your own command with the same shortcut wins.
+- On macOS an app that uses one of the three calls also has **View > Hide Sidebar** and Control-Command-S. They act on the key window. Your own command with the same shortcut wins, and the menu item then has no shortcut.
 - `navigationSplit="collapsed"`, with which a page hides its own column, does not change `paneHidden`. The list is on screen only while neither hides it.
 - Only the first column can hide. Each window has its own choice, and a new launch starts with the list shown.
-- The component in `empty` can call `showPane`, but it cannot read `nav` and so cannot ask `paneHidden`.
+- The component in `empty` can ask `paneHidden(nav, "library")` and call `showPane`. It reads `nav` but cannot assign it.
+- On iOS, build [a standalone `core` app](platforms/ios.md#build-the-app). `exact dev ios` and stamped `exact build ios` builds refuse the three calls.
 - Android, Linux, Windows and the web refuse the three calls (`route-split-target`).
 
 ## Sheets

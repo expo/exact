@@ -70,6 +70,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "-exact-fallback-title" => Some(
             r#"The title of a button with an `-exact-button-role` on the web, Android, Linux and Windows and in `exact test`, which have no system toolbar buttons. iOS and macOS leave it out and show the system's symbol or word."#,
         ),
+        "-exact-severity" => Some(
+            r#""critical" on a `dialog role="alertdialog"`. macOS then shows the caution symbol with the app's icon. Keep it for an unexpected loss of data, such as quitting after a save that failed. Deleting what the person chose to delete is no such case. iOS shows the alert as usual."#,
+        ),
         "searchBarPlacement" => Some(
             r#""stacked" on the `input type="search"` of a route's `header`, on iOS. The field gets a row of its own below the title on every width. "automatic" (the default) lets UIKit choose, which puts it beside the title on iPad and in the bottom toolbar on iPhone."#,
         ),
@@ -160,7 +163,7 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
     },
     CompileAttr {
         name: crate::row_look::ROW_LOOK,
-        accepts: "`-exact-row-look=\"platform\"`",
+        accepts: "`-exact-row-look=\"platform\"`, or `\"count\"` on the `text` that `Count` of `exact:content` draws",
         only: "an element; takes effect when it is a grouped list's row",
         note: "Yields background, border, padding and box-shadow rows to the grouped list's platform row. Elsewhere the element keeps its own look.",
     },

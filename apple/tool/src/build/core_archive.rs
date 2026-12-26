@@ -143,6 +143,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.uikit.watch_state, "exact_watch_state"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.uikit.page, "exact_page"),
+        (plan.uikit.activities, "exact_activities"),
     ]));
     if product {
         // An update can bring what the app does not have yet.
@@ -286,6 +287,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_section_reorder"),
         (true, "exact_select_control"),
         (true, "exact_live_options"),
+        (true, SHARED_SETTINGS),
         (host.config.app_http, "exact_app_http"),
         (host.config.app_upload, "exact_app_upload"),
         (host.config.app_download, "exact_app_download"),
@@ -364,6 +366,8 @@ pub struct UIKitFeatures {
     pub(super) section_rows: bool,
     /// The plan reads the scene's visibility or focus, or polls while it is visible.
     pub(super) page: bool,
+    /// The plan reads the push-to-start token.
+    pub(super) activities: bool,
     pub(super) button_metrics: bool,
     pub(super) sheet_return: bool,
     pub(super) modal_blur: bool,
@@ -480,7 +484,7 @@ pub struct CoreArchivePlan {
     pub range_frames: bool,
     pub scroll_metrics: bool,
     pub root_settings: bool,
-    /// An AppKit plan that opens a second window and persists root state: its
+    /// A plan that opens a second window or scene and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
     pub shared_settings: bool,
     pub timer_delays: bool,
@@ -653,7 +657,7 @@ fn host_cfgs(
             mac && plan.development && links_path.is_none(),
             "exact_names_issuers",
         ),
-        (mac && plan.shared_settings, SHARED_SETTINGS),
+        (plan.shared_settings, SHARED_SETTINGS),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.share_html, "exact_share_html"),
         (plan.reveal_results, "exact_reveal_results"),

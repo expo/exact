@@ -159,16 +159,16 @@ component App:
     box width=200 height=80 background-color="AccentColor" transform-origin="50% 0" animation="awningSway 1500ms ease-out"
 ```
 
-- In a keyframe, `scale="0.4 0.55"` scales width to 40% and height to 55% on the web, iOS, macOS and Linux. One number scales both axes. A `rotate` in the same animation turns the scaled box, as in CSS. Use one number for every other target.
+- In a keyframe, `scale="0.4 0.55"` scales width to 40% and height to 55% on the web, iOS, macOS, Android and Linux. One number scales both axes. A `rotate` in the same animation turns the scaled box, as in CSS. Use one number for every other target.
 - A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on every host.
-- Android accepts keyframes and exit animations in checks and builds. It shows the resting styles without playing those effects. `exact check android` warns at each `animation` and `-exact-exit-animation`, except with `--strict`. To animate a change of `opacity`, `rotate`, `scale` or `translate` there, use `transition`.
+- Android plays `opacity`, `translate`, `scale` and `rotate` tracks. A box keeps its resting `background-color`, and a box that a `gesture` or `transformDragFor` moves plays no `animation`. Android accepts an exit animation without playing it. `exact check android` warns at each of these, except with `--strict`. An animation on a covered page starts when the page shows. An endless one stops drawing while its page is covered or the app is hidden, and its clock goes on. A box that keyframes hold at zero opacity takes no press, and TalkBack skips it. Video and native views take no `opacity` from keyframes.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate`, `scale` and planar `rotate` tracks. Scale keyframes on macOS use the layer center. A view with a static scale of zero stays hidden. On macOS, do not run a `scale` transition or a layout transition on a view while its `scale` keyframes play: both move the layer, and the view can leave its center. A `rotate` transition there hides the `translate`, `scale` and `rotate` keyframes that already play on the same view until the turn ends. Linux plays `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks, and refuses an `animation` or `-exact-exit-animation` whose `keyframes` have any other.
 
 Android check and build point to `animation` or `-exact-exit-animation` if the product cannot read every possible value. For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`. To vary the delay, choose between complete strings as in the Save example.
 
 ### Animation clocks
 
-An animation runs on the document's clock. On the web, `animation-timeline="scroll()"` ties it to the scroll position instead. iOS can follow a [named scroller](#follow-one-scroller-or-one-element). macOS, Android and Linux refuse `animation-timeline`.
+An animation runs on the document's clock. On the web, `animation-timeline="scroll()"` ties it to the scroll position instead. iOS can follow a [named scroller](#follow-one-scroller-or-one-element) or [a drag](#follow-a-drag). macOS, Android and Linux refuse `animation-timeline`.
 
 ```contract
 keyframes slide:
@@ -231,6 +231,42 @@ component App:
 - The browser does not stop the motion for a person who asks for less. Turn it off as `Progress` does. With Reduce Motion on, iOS finishes the animation at once: the element keeps the last keyframe with `forwards` or `both`, and its own style otherwise.
 
 On the other hosts, store the offset from a [`scroll` event](interactions.md#scrolling) in state and style from it, or keep a header in view with `position="sticky"`. Both work on every host. The web needs a choice between fixed values there, such as `opacity=(stuck ? 1 : 0)`.
+
+### Follow a drag
+
+On iOS, an animation can follow an element that a [gesture](#gestures) moves. Name the drag with `-exact-drag-timeline` on that element. As this card moves right, "Good" fades in with it, half visible at 32 points and fully visible at 64:
+
+```contract
+keyframes fade:
+  from opacity=0
+  to opacity=1
+
+style Mark:
+  animation="fade 1s linear both"
+  animation-timeline="--grade"
+
+component App:
+  state result = ""
+  action good:
+    result = "Good"
+  action again:
+    result = "Again"
+  view:
+    column:
+      box width="100%" height=160 gesture="swipe(both, knee=64)" swiperight=good swipeleft=again -exact-drag-timeline="--grade x":
+        text "Good" class=Mark animation-range="0px 64px"
+        text "Again" class=Mark animation-range="0px -64px"
+      text result
+```
+
+- The value is a name and an axis, `x` or `y`. Without an axis it is `y`. The timeline reads how far the element has moved on screen, during the drag and while it springs back. No action runs until the swipe commits.
+- Write `animation-range` as two lengths. A drag to the left or up is negative, so its range descends. A drag has no length to take a percentage of, and the check refuses one.
+- Put the style on the element that its own `gesture` moves along the named axis. A `swipe` moves along `x`, `detents(translate, ...)` along `y` and `photo-transform` along both. The check refuses the style on any other element, such as one that only takes a `tap` or `long-press`, on a drag handle for another element and beside `scroll-timeline`.
+- Animate an element inside or outside the dragged one, not the dragged one itself, because its gesture already sets its `translate`, `scale`, `rotate` and `opacity`. To fade the whole card, put its look and the animation on a `box` inside it.
+- Give a drag and a scroller different names. The check refuses a name that both use, anywhere in the app.
+- An element outside the card can use the name if a parent of both has `timeline-scope="--grade"`.
+- With Reduce Motion on, the animation still follows the finger, as the card does.
+- The web, macOS, Android and Linux refuse `-exact-drag-timeline`.
 
 ### Clocks that no host plays yet
 
@@ -451,7 +487,7 @@ component Welcome:
 - **Web** reports the preference. Transitions and animations keep their timing, so switch them with the resource. `when env.reducedMotion:` in a `style` block also works on the web, and the other hosts refuse it with `resources.transient`.
 - **iOS** reports Reduce Motion. With it on, transitions jump to their end, keyframes and exit animations are skipped, and press feedback is instant.
 - **macOS** reports Reduce motion, before the first frame and after each change. With it on, transitions jump to their end, the host skips keyframe and exit playback, and press feedback is instant. A finite animation with `forwards` or `both` fill keeps its final value.
-- **Android** reports `true` when system animators are disabled. It checks at launch and on resume. On Android 13 and later, it also reports changes while the app is active. With Remove animations on, `opacity`, `scale`, `translate` and layout transitions jump to their end, and press feedback is instant.
+- **Android** reports `true` when system animators are disabled. It checks at launch and on resume. On Android 13 and later, it also reports changes while the app is active. With Remove animations on, `opacity`, `scale`, `translate` and layout transitions jump to their end, a finite animation goes straight to its end, an endless one waits until the setting is off again, and press feedback is instant. Before Android 13 it then starts when the app shows again or its scene changes.
 - **Windows** always reports `false`, and refuses this example for its `keyframes`.
 - **Linux** reports `true` when GTK animations are off, and follows changes while the app runs. Transitions then jump to their end, a finite animation goes straight to its last frame, an endless one does not play, an exit animation is skipped, and a sheet skips its settle.
 

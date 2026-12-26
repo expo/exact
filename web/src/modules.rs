@@ -269,6 +269,7 @@ impl Modules {
                 continue;
             } else if pkg == NOTIFICATIONS {
                 let has = |slice: &str| reached.iter().any(|(p, s)| p == pkg && s == slice);
+                let others = ["local", "push", "events"].into_iter().any(has);
                 let mut entry = "exact-pkg/notifications/notifications.mjs";
                 if has("local") {
                     let local = include_bytes!(
@@ -290,6 +291,20 @@ impl Modules {
                         source = select_template(&source, slice, has(slice));
                     }
                     assets.insert(entry.into(), source.into_bytes());
+                }
+                if has("badge") {
+                    let badge =
+                        include_bytes!("../../modules/packages/notifications/web/badge.mjs");
+                    assets.insert("exact-pkg/notifications/badge.mjs".into(), badge.to_vec());
+                    if others {
+                        let join = format!("import {{implementation as badge}} from \"./badge.mjs\";\nimport {{implementation as rest}} from \"./{}\";\nexport const implementation = context => ({{...rest(context), ...badge()}});\n", &entry["exact-pkg/notifications/".len()..]);
+                        assets.insert("exact-pkg/notifications/both.mjs".into(), join.into_bytes());
+                    }
+                    entry = if others {
+                        "exact-pkg/notifications/both.mjs"
+                    } else {
+                        "exact-pkg/notifications/badge.mjs"
+                    };
                 }
                 loaders.insert(ext.to_owned(), entry.into());
             } else if let Some(&(_, files)) = BETA.iter().find(|(name, _)| *name == slug) {

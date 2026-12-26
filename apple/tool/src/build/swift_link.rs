@@ -366,6 +366,7 @@ impl swift_hooks::SwiftHooks {
 
     pub(super) fn needs_native_hints(&self, plan: &Plan) -> bool {
         self.reads_native_rows()
+            || self.surface_events
             || self.padded_fields
             || self.native_views
             || self.material
@@ -490,7 +491,14 @@ pub(super) fn select_opt_in_hosts(
                         && b.direct_text(plan)
                             .is_none_or(|v| v.trim().starts_with("--"))
                 });
+        hooks.drag_timelines = hooks.scroll_timelines
+            && (reloadable
+                || plan.bindings.iter().any(|b| {
+                    b.is_style(exact_schema::StyleId::DragTimeline)
+                        && b.direct_text(plan).is_none_or(|v| v.trim() != "none")
+                }));
         sources.swift(hooks.scroll_timelines, "motion/ScrollTimelines");
+        sources.swift(hooks.drag_timelines, "motion/DragTimeline");
         sources.swift(hooks.box_shadow, "motion/ShadowExit");
         hooks.keyframe_shadows =
             hooks.box_shadow && (reloadable || super::motion::keyframe_shadows(plan));
@@ -657,7 +665,7 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub probe: Option<origin_product::Probe<'a>>,
     pub selected_inputs: Option<captured_inputs::CapturedInputs>,
     pub app_worlds: &'a BTreeMap<String, String>,
-    pub surface_calls: &'a surface::Calls,
+    pub given: &'a surface::Given,
     pub two_contacts: bool,
     pub delivery_json: Option<&'a [u8]>,
     pub auth: Option<&'a str>,

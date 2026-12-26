@@ -35,6 +35,21 @@
           "name": "notifications.deliver"
         }
       ],
+      "name": "clearAppBadge",
+      "options": {},
+      "result": {
+        "kind": "unit"
+      },
+      "slice": "badge"
+    },
+    {
+      "answers": null,
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
       "name": "scheduleLocal",
       "options": {
         "at": {
@@ -121,6 +136,31 @@
         "kind": "unit"
       },
       "slice": "local"
+    },
+    {
+      "answers": null,
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "name": "setAppBadge",
+      "options": {
+        "count": {
+          "optional": false,
+          "type": "number",
+          "wire": {
+            "kind": "int",
+            "max": 2147483647,
+            "min": 0
+          }
+        }
+      },
+      "result": {
+        "kind": "unit"
+      },
+      "slice": "badge"
     },
     {
       "answers": "PushSubscription",
@@ -249,6 +289,19 @@
     }
   },
   "slices": {
+    "badge": {
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "linkUnit": "exact_pkg_notifications_badge",
+      "targetRefusals": {
+        "android": "Remove pushEvents(), setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications.",
+        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web."
+      }
+    },
     "dismiss": {
       "grants": [
         {
@@ -270,10 +323,10 @@
       ],
       "linkUnit": "exact_pkg_notifications_events",
       "targetRefusals": {
-        "android": "Remove pushEvents() on Android. Use it on the web.",
+        "android": "Remove pushEvents(), setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications.",
         "ios": "Remove pushEvents() on iOS. Use it on the web.",
-        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
-        "macos": "macOS supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush() and pushEvents()."
+        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web.",
+        "macos": "macOS supports scheduleLocal, cancelLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush() and pushEvents()."
       }
     },
     "local": {
@@ -306,8 +359,8 @@
         "web.vapidPublicKey"
       ],
       "targetRefusals": {
-        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
-        "macos": "macOS supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush() and pushEvents()."
+        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web.",
+        "macos": "macOS supports scheduleLocal, cancelLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush() and pushEvents()."
       }
     }
   },

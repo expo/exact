@@ -466,6 +466,10 @@ impl Session {
             mark_rows!(labels, MASK_META_STR);
             #[cfg(all(exact_native, any(exact_access_actions, not(target_os = "android"))))]
             mark_rows!(access_actions, MASK_META_STR);
+            #[cfg(exact_access_sets)]
+            mark_rows!(access_sets, MASK_META_STR);
+            #[cfg(all(exact_native, any(exact_android_shortcuts, not(target_os = "android"))))]
+            mark_rows!(shortcuts, MASK_META_STR);
             #[cfg(all(exact_native, exact_android_frames))]
             mark_rows!(webview_sources, MASK_META_STR);
             #[cfg(exact_native)]
@@ -534,6 +538,13 @@ impl Session {
                         any(exact_access_actions, not(target_os = "android"))
                     ))]
                     Some(Table::AccessActions) => MASK_META_STR,
+                    #[cfg(exact_access_sets)]
+                    Some(Table::AccessSet) => MASK_META_STR,
+                    #[cfg(all(
+                        exact_native,
+                        any(exact_android_shortcuts, not(target_os = "android"))
+                    ))]
+                    Some(Table::Shortcut) => MASK_META_STR,
                     Some(Table::Paint) => MASK_PAINT,
                     Some(Table::TextColour | Table::Font | Table::Heading | Table::TextStyle) => {
                         MASK_TEXT_STYLE
@@ -1181,10 +1192,30 @@ impl Session {
                     let buttons = buttons.split(' ').flat_map(str::parse).collect::<Vec<_>>();
                     push_ids(&mut buf, &buttons);
                 }
+                #[cfg(exact_access_sets)]
+                if let Some((set, role)) = self.snapshot.row::<exact_scene::AccessSet>(id) {
+                    buf.push(0x28);
+                    for value in [
+                        set.position,
+                        set.size,
+                        set.rows,
+                        set.columns,
+                        set.row,
+                        set.column,
+                        set.multiselectable,
+                    ] {
+                        push_u32(&mut buf, value);
+                    }
+                    push_str(&mut buf, role);
+                }
                 #[cfg(all(exact_native, any(exact_shared_elements, not(target_os = "android"))))]
                 if let Some(name) = self.engine.shared_element(id).filter(|n| !n.is_empty()) {
                     buf.push(0x26);
                     push_str(&mut buf, &name);
+                }
+                #[cfg(all(exact_native, any(exact_android_shortcuts, not(target_os = "android"))))]
+                if let Some((_, chords)) = self.snapshot.row::<exact_scene::Shortcut>(id) {
+                    crate::shortcuts::encode(&mut buf, chords);
                 }
                 crate::fields::encode_field_hints(
                     &mut buf,

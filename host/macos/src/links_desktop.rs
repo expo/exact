@@ -221,7 +221,8 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
         }
     }
     swift_sources!(swift; pane_choice => [include_str!("../swift/PaneChoice.swift")]
-        else "@inline(__always) func macPaneHidden(_: ExactSceneEntry) -> Bool { false }
+        else "struct AppPaneChoice { @inline(__always) func retry(_: SessionView) {} }
+@inline(__always) func macPaneHidden(_: ExactSceneEntry) -> Bool { false }
 @inline(__always) func macPaneSuccessor(_: [ExactSceneEntry], _: Set<UInt32>, _: (UInt32) -> Bool) -> UInt32? { nil }
 @inline(__always) func enterMacPage(_ host: SessionView, _ page: UInt32, _ target: UInt32) -> Bool { false }
 ");
