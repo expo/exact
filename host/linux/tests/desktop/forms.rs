@@ -144,7 +144,7 @@ fn seeded_workspace_needs_real_panes_and_matching_range_inputs() {
         workspace.validate(&changed).is_err(),
         "accepted swapped input handlers"
     );
-    let pointer = "pointerdown=createNote, bind=left, aria-label";
+    let pointer = "pointerdown=fresh, bind=left, aria-label";
     for (from, to) in [
         ("width=left,", "width=216,"),
         ("bind=middle", "bind=left"),
