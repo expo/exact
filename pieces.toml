@@ -5842,6 +5842,7 @@ grow = [
   [4, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
   [18, "A keyboard on a Linux panel, the system's own included, stops at a field's maxlength, and an input type to which HTML gives no maxlength reports none."],
   [37, "A Linux menu opens beside the box that position-anchor names, in the painted window and in the GTK window, and moves to its button when the box is gone."],
+  [2, "Compile the examples of every guide. The guide test now reads every page under `docs/site/pages`, so an example that stops compiling fails the gate."],
 ]
 
 [[piece]]
