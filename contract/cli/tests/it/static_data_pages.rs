@@ -1127,7 +1127,7 @@ component App:
     let captures = "studio \"/studio/:id\"\n  search \"/:ws/search\"";
     let typed_path = r#"order "/orders/:number: uint""#;
     for row in [
-        r#"redirect "/old/:id" -> home"#,
+        r#"redirect "/old/:id/all" -> home"#,
         r#"order "/orders" ?page: uint = 1"#,
         r#"find "/find" ?q: string"#,
     ] {
@@ -1135,7 +1135,7 @@ component App:
         assert_eq!(check(&format!("{captures}\n  {row}")), None);
     }
     assert_eq!(check(&format!("{page_and_items}\n  {typed_path}")), None);
-    let error = check(&format!("{captures}\n  {typed_path}/lines/:line")).unwrap();
+    let error = check(&format!("{captures}\n  {typed_path}")).unwrap();
     assert_eq!((error.id.as_str(), error.span.line), ("route-pattern", 4));
     let why = "studio and search both match /studio/search. Two routes with parameters can share a URL only in a table without typed path parameters.";
     assert!(error.message.contains(why), "{error:?}");
