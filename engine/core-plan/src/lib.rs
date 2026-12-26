@@ -300,7 +300,8 @@ pub use links::{
 };
 pub(crate) use links::{forest, held};
 pub use regions::{
-    option_groups, paragraph_regions, select_mounts, DescriptionMargins, RegionLinks, RegionTree,
+    option_groups, option_lines, paragraph_regions, select_mounts, DescriptionMargins, RegionLinks,
+    RegionTree,
 };
 pub use theme::{
     colour_with as theme_colour_with, css_colours as theme_css_colours,
@@ -761,6 +762,11 @@ impl Links {
     /// Use the same presenter for scene publication and admission.
     pub fn uikit_scene(self) -> bool {
         native_tables::uikit_scene(self.admission_host(), self.style_column)
+    }
+
+    /// Whether `close()` reaches this host among its window intents, beside `openWindow`.
+    pub fn closes_by_intent(self) -> bool {
+        self.uikit_scene() || self.admission_host().presenter() == AdmissionHost::AndroidCanvas
     }
 
     fn admission_host(self) -> AdmissionHost {

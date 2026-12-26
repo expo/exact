@@ -208,7 +208,8 @@ pub(super) fn open(
         && !(page.disabled_fieldset && matches!(tag, "input" | "textarea" | "select" | "button"));
     let kind = crate::control::row_kind(plan, site.0 as usize, &authored);
     let handles = |event| plan.events(&authored).any(|kind| kind == event);
-    page.media.hear(plan, &authored, node.props, census);
+    page.media
+        .hear(plan, (site.0 as usize, &authored), node.props, census);
     let reader = handles(exact_plan::EventKind::Input) || handles(exact_plan::EventKind::Change);
     let text_reader = kind == 2 && matches!(tag, "input" | "textarea") && reader;
     if plan.router.is_some()
@@ -285,7 +286,8 @@ pub(super) fn open(
         site.0,
         plan,
         census,
-        (census.literal_window.is_some() || share_mode).then_some(runner),
+        (census.literal_window.is_some() || share_mode || crate::dial::enabled(plan))
+            .then_some(runner),
         if split_prefix { Some(&excluded) } else { None },
     );
     let (css, prefix_split) = if census.development {

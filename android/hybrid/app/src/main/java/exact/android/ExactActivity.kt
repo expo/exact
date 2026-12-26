@@ -21,7 +21,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 // Load libraries, decode the plan and run layout and network work off the UI thread (LLP 1207 Q2).
-open class ExactActivity : ShortcutActivity() {
+open class ExactActivity : PlaybackLevelActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -1365,6 +1365,11 @@ open class ExactActivity : ShortcutActivity() {
     private fun syncMedia() {
         if (EXACT_VIDEO_ENABLED && ::videoHost.isInitialized) videoHost.sync()
         if (WEB_FRAMES) scene.frames?.sync()
+    }
+
+    internal fun endComposition() {
+        if (::dialogHost.isInitialized) dialogHost.topFields()?.endComposition()
+        if (::fieldHost.isInitialized) fieldHost.endComposition()
     }
 
     /** Synchronize only live editable nodes, in `O(#editable * depth)` (`LLP 1246.000` D4). */
