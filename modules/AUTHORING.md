@@ -57,8 +57,9 @@ save. Exact names the file and links a new executable.
 
 Reuse lasts for one run of `exact dev`. It covers plain Swift providers,
 including shared Apple sources, and one Swift library in
-`ios/SDK/<Product>/`. Use SwiftPM’s default source layout with Swift files
-only. For example, import `MeterKit` in `Meter.swift` and return
+`ios/SDK/<Product>/`. Use SwiftPM’s default source layout. A target can hold
+Swift files, or C, C++ or Objective-C files with their headers in `include/`.
+For example, import `MeterKit` in `Meter.swift` and return
 `reading()` from `read`. Changing the string in
 `ios/SDK/MeterKit/Sources/MeterKit/Reading.swift` triggers a new link even
 when the provider and `modules/Package.resolved` stay the same.
@@ -67,12 +68,24 @@ The library can depend on packages from Git, such as SQLiteData.
 [Pin them](#pin-swift-dependencies) in `modules/Package.resolved`. A changed
 pin triggers a new link.
 
-Exact links on every save for a library that depends on a package at a
-local path, uses a build plugin or has custom target paths, exclusions,
-build settings or resources. It builds a library that
-uses `#filePath` or another source location directive in place so it sees
-the original paths. Toolchain and Rust providers, frameworks, resource
-bundles and inputs Exact cannot verify also require a new link.
+It can also depend on a package in the app directory. For example, with
+`.package(path: "../../Packages/Lexicon")` it uses the package in
+`ios/Packages/Lexicon/`. An edit to that package triggers a new link.
+
+Exact copies the bundles in `ios/Resources/` on each save. An edit to a file
+of a bundle keeps the executable. A new or removed bundle triggers a new link.
+
+Exact links on every save, and names the file or setting that is the reason:
+
+- if the library or a package in the app depends on a package outside the app
+  directory, uses a build plugin, or has custom target paths, exclusions,
+  resources or `unsafeFlags`
+- if a target has a file of another kind, such as a module map or assembly
+- if a C, C++ or Objective-C file includes a file outside these packages
+- if a source uses its own location, as with `#filePath` or `__FILE__`. Exact
+  then builds the library in place, so that it sees the original paths.
+- for toolchain and Rust providers, frameworks and Metal shaders
+
 Check the [simulator build plan](#build-for-a-phone) if a feature
 prevents linking.
 
