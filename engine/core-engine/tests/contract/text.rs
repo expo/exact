@@ -176,6 +176,8 @@ mod field_decorations;
 mod inline_atoms;
 #[path = "text_fit.rs"]
 mod text_fit;
+#[path = "text_language.rs"]
+mod text_language;
 
 const SHORT_SCROLL: &str = "scroll height=32";
 

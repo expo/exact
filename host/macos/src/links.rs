@@ -146,7 +146,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
                 "bool exact_session_set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n\
                  bool exact_session_take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n",
             );
-            swift_sources!(header; selected.surfaces => ["const uint8_t *exact_session_surface_args(void *, uint32_t, uint32_t, size_t *);\n"]);
+            swift_sources!(header; selected.surfaces => ["const uint8_t *exact_session_surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *);\n"]);
         }
     }
     if selected.archive_plan.tier2 {
@@ -1352,6 +1352,10 @@ func configureMacVectorView(
     case (6, let node?): vecView.setStrokeOpacity(node, CGFloat(val.stroke_opacity))
 "#),
         optional(selected.vector_dashes, r#"    case (7, let node?): vecView.setDashOffset(node, CGFloat(val.dash_offset))
+    case (8, let node?):
+      vecView.setDashes(node, row == nil ? "" : stringBytes {
+        exact_snapshot_side_text(snapshot.raw, SceneTable.vectorpaint.rawValue, UInt64(val.node), $0)
+      })
 "#),
         r#"    default: break
     }

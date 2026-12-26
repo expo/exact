@@ -219,10 +219,10 @@ The list can also hold these names, which start with `host.ios.v1.`:
   `vectors.bin`.
 - `host.ios.v1.vectors-<part>`, for each part of the drawing code that only
   some apps have. `clips` is for a clip or a mask, `gradients` for a gradient,
-  `moving` for a transition or for dashes with a computed offset or outline,
-  and `color:<name>` for a system colour. An installed app has only the parts
-  that its own drawings need. It refuses an update with another part, so ship
-  a new binary with the first drawing that uses one.
+  `moving` for a transition or for dashes with a computed list, offset or
+  outline, and `color:<name>` for a system colour. An installed app has only
+  the parts that its own drawings need. It refuses an update with another
+  part, so ship a new binary with the first drawing that uses one.
 - `host.ios.v1.file:font-stacks.json#<sha256>`, for an app with its own
   `font-family` lists. An update cannot bring fonts, so the installed app
   refuses an update with another list and keeps its current release. Ship a

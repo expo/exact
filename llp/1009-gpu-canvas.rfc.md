@@ -14,6 +14,8 @@
 | `1009/one-wake-one-draw` | Wakes before a draw ask for one draw together, and a wake during a draw asks for one more (D4). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-surface --test stage` | holds |
 | `1009/arguments-once` | A surface gets the newest arguments once before a draw, before a message of the same turn, and not at all when none changed (D3). | `cargo test --manifest-path game/Cargo.toml -p exact-game-surface` | holds |
 | `1009/messages-in-order` | The app gets every message that `send` accepted, in order. The 65th that waits is refused, and `send` never waits (D6). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-surface --test args` | holds |
+| `1009/wheel-as-one` | Wheel and pinch steps that come before a frame arrive as one of each phase, and take no place from a key (D14). | `cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test surface_link` | holds |
+| `1009/contacts-end` | Every contact that a surface heard go down ends with `Up` or `Cancel` (D14). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-surface --test input` | holds |
 | `1009/loss-redraws` | After a device loss `device` runs again and the picture is the same (D3). | `cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test metal_surface` | holds |
 | `1009/cells-upload-changes` | A grid uploads its changed rows and no others (D12). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
 | `1009/cells-keep-their-glyphs` | No cell shows the glyph of another, however many characters pass (D13). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
@@ -44,7 +46,7 @@ app can have both. The adapter links no game session.
 | `new(cx)` | Once for each mount. State on the CPU only. |
 | `device(gpu)` | After `new`, and again after each device loss. Makes buffers and textures. |
 | `args(args, cx)` | Before the first draw, and when a value changed. The latest values win. |
-| `input(input, cx)` | For each pointer event, key, focus change and message. |
+| `input(input, cx)` | For each pointer event, wheel or pinch step, key, focus change and message. |
 | `draw(view, gpu)` | Once after any of the above, after a resize or a wake, and when `Next` asks. A draw with no pass leaves the picture as it is. |
 
 - `Next` is `Rest`, `At(time)` or `Frame`, at up to 120 Hz.
@@ -87,6 +89,22 @@ A message or a failure also reaches a canvas behind another page, as a module vi
 
 **D7. An edit to Rust or WGSL rebuilds the app and restarts it.** An edit to Contract keeps the surface
 mounted while its `canvas` node survives.
+
+**D14. A device that moves without pause cannot fill the queue.** Hover, wheel and pinch steps wait
+beside the mount's queue, one of each phase: deltas add up, scales multiply, and the newest hover
+stands. A scroll and the momentum after it stay apart. A third gesture that starts before the surface
+heard the second one end goes on with it, so a busy surface finds a few steps.
+
+The moves of a contact keep their places in the queue, since a drawing needs each, and leave the last
+16 free for the ends of presses and keys. A surface that hides or loses its window hears `Cancel` for
+each contact that is down.
+
+A gesture that starts on the canvas is the surface's, also inside a page that scrolls.
+`touch-action` leaves a direction to the page: `pan-y` the scrolls up and down, `auto` all of them.
+
+**D15. A screen reader meets one element.** Its name is the canvas's `aria-label`, and its value is the
+newest text of `cx.describe`. On iOS a canvas with elements inside it gives those instead, because an
+element hides its children there.
 
 ## 3. Shaders
 
@@ -131,7 +149,7 @@ no gap between them.
 
 | Host | State |
 |---|---|
-| iOS, macOS | Built. A view in the canvas's node, arguments, one pointer, keys, focus, `postMessage`, `message=`, `error=` and `exactSurface` |
+| iOS, macOS | Built. A view in the canvas's node, arguments, fingers, mouse, wheel, pinch, keys, focus, `postMessage`, `message=`, `error=`, `exactSurface` and the described text. iOS gives no momentum after a scroll with a trackpad. |
 | Android, web, Linux, Windows | `exact check` refuses `surfaces` by name |
 
 Each mounted surface has its own device and thread; sharing a device is deferred (LLP 1221.000 D6). One

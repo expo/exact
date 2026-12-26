@@ -73,7 +73,7 @@ pub mod native_views;
 mod sdui;
 mod surface;
 pub use surface::{
-    calls as surface_calls, canvas_refusals, has_drawer, hears_surfaces,
+    calls as surface_calls, canvas_refusals, drawn_selector, has_drawer, hears_surfaces,
     swift_hooks as surface_swift_hooks,
 };
 mod world;
@@ -1213,7 +1213,8 @@ fn build_at(
             captured_clock: ordinary_resident
                 || canvas_config.is_some_and(|c| c.clock)
                 || captured_inputs.is_some_and(|s| s.clock),
-            world_selector: world_surface_selector(&plan, default_world),
+            world_selector: world_surface_selector(&plan, default_world)
+                + &drawn_selector(&app_worlds),
             contact_surfaces: contact_surfaces.clone(),
             canvas_field_events,
             observation: simulator_checks || hooks.notes_acceptance,

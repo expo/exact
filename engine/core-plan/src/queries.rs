@@ -11,6 +11,11 @@ pub fn any_command(plan: &Plan, mut pred: impl FnMut(&str, u64) -> bool) -> bool
     })
 }
 
+/// Whether an action moves a video or an audio with `fastSeek`.
+pub fn uses_media_seek(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == "fastSeek")
+}
+
 /// Whether an Android host links the key route and the elements that take keys.
 pub fn routes_keys(p: &Plan) -> bool {
     crate::key_surfaces(p).next().is_some() || any_command(p, |name, _| name == "stopPropagation")

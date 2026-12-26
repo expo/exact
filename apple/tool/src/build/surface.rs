@@ -45,6 +45,16 @@ pub fn has_drawer(rows: &Rows) -> bool {
     rows.values().any(|row| drawer(row).is_some())
 }
 
+/// A Swift function that tells an app's own surface from a game's, by its name.
+pub fn drawn_selector(rows: &Rows) -> String {
+    let drawn = rows.iter().filter(|(_, row)| drawer(row).is_some());
+    let names: Vec<_> = drawn.map(|(name, _)| name).collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    format!("func drawsSurface(_ name: String?) -> Bool {{ {names:?}.contains(name) }}\n")
+}
+
 const CANVAS: u8 = exact_schema::NodeType::Canvas as u8;
 
 /// Whether a canvas has an action for what a surface sends.

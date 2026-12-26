@@ -195,6 +195,14 @@ fn publish(
             ordinal.map(|i| StyleOperand::Value(StyleValue::Keyword(i as u16 + 1))),
         )?;
     }
+    if exact_core::style_ir::TEXT_LANGUAGE && column == crate::vocab::PropId::Lang as u16 {
+        use exact_core::style_ir::{Language, StyleOperand, StylePropId, StyleValue};
+        let language = value.and_then(Value::as_str).map(|tag| {
+            let language = exact_schema::Language::parse(tag).bytes();
+            StyleOperand::Value(StyleValue::Language(Language::new(language)))
+        });
+        turn.set_style_value(id, StylePropId::LANGUAGE, language)?;
+    }
     // A view has the popover's own layout kind. Text keeps its kind and leaves the flow here.
     // Without the start edges, its place beside the button would limit its width.
     if cfg!(any(

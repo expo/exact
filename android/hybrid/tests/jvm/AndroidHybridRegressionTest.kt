@@ -684,26 +684,32 @@ object AndroidHybridRegressionTest {
             text = "A line\nwith several words"
         }
         scene.nodes[1] = label
-        fun style(flags: Int, lines: Int = 0, spacing: Float = 0f, middle: Boolean = false) {
+        fun style(flags: Int, lines: Int = 0, spacing: Float = 0f, middle: Boolean = false, language: String = "") {
             label.singleLineState = 2
             val buf = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN)
             buf.putLong(1L).putInt(1).put(0.toByte())
             buf.putInt(1).putInt(1).putInt(0).putInt(0)
             buf.putInt(1).putInt(1).put(MASK_TEXT_STYLE.toByte())
             buf.putInt(0).putFloat(16f).putShort(400.toShort()).putFloat(24f)
-            val alignment = (if (spacing != 0f) 0x81 else 1) or (if (middle) 0x40 else 0)
+            val alignment = (if (spacing != 0f) 0x81 else 1) or (if (middle) 0x40 else 0) or
+                (if (language.isNotEmpty()) 0x20 else 0)
             buf.put(alignment.toByte()).put(flags.toByte()).putFloat(1f).put(0.toByte()).putShort(0.toShort())
             if (lines > 1) buf.putInt(lines)
             if (spacing != 0f) buf.putFloat(spacing)
+            if (language.isNotEmpty()) buf.putInt(language.length).put(language.toByteArray())
             repeat(4) { buf.putInt(0) }
             scene.applyDelta(buf.bytes())
             requireHybridEquals(1, label.textAlign, "keep centre alignment")
             requireHybridEquals(spacing, label.letterSpacing, "apply and clear spacing")
+            requireHybridEquals(language, label.language, "apply and clear a language")
             requireHybridEquals(middle, label.cutsMiddle, "place of the ellipsis")
             requireHybridEquals(if (label.singleLine) 1 else lines, label.maxLines, "line limit")
             requireHybridEquals(0, label.singleLineState, "discard the previous wrap decision")
         }
         style(0xcf, spacing = 6f, middle = true)
+        style(0xcf)
+        style(0xcf, spacing = 6f, language = "zh-Hans")
+        style(0xcf, language = "ja")
         style(0xcf)
         check(label.singleLine && label.ellipsize && label.italic && label.tabularNums)
         requireHybridEquals("A line with several words", label.layoutText(label.text), "single line")

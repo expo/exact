@@ -265,6 +265,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     let mut state = State {
         #[cfg(not(exact_core_no_std))]
         settings: admitted.settings.clone(),
+        #[cfg(not(exact_core_no_std))]
+        layout_reads: LayoutReads::of(used),
         #[cfg(not(exact_core_product))]
         sent: admitted
             .development

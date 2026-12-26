@@ -946,8 +946,8 @@ pub(super) fn measure_points<const SELECT: u32>(
     platform: Box<dyn StyledPlatform>,
 ) -> MeasurePoints {
     use exact_schema::{
-        AxisOffer, Direction, FontStyle, OverflowWrap, Paragraph, TextAlign, TextMeasureRequest,
-        TextOverflow, TextRun, TextStyle, TextWrapStyle, WhiteSpace,
+        AxisOffer, Direction, FontStyle, Language, OverflowWrap, Paragraph, TextAlign,
+        TextMeasureRequest, TextOverflow, TextRun, TextStyle, TextWrapStyle, WhiteSpace,
     };
     let base = measure_style();
     let plain = measure_paragraph(base);
@@ -960,6 +960,12 @@ pub(super) fn measure_points<const SELECT: u32>(
             font_variant_numeric: r.face.numeric,
             line_height: r.leading,
             letter_spacing: f32::from_bits(r.typography.spacing),
+            // An editor draws what a person types in the system's language.
+            language: if r.field {
+                Language::default()
+            } else {
+                Language::from_bytes(r.typography.language.bytes())
+            },
             ..base
         };
         let direction = match r.direction {
@@ -999,6 +1005,7 @@ pub(super) fn measure_points<const SELECT: u32>(
                         font_variant_numeric: run.face.numeric,
                         line_height: run.leading.or(r.leading),
                         letter_spacing: run.letter_spacing,
+                        language: Language::from_bytes(run.language.bytes()),
                         ..base
                     };
                     let shown = hyphens.shown(alloc::borrow::Cow::Borrowed(run.text));
