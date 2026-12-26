@@ -45,42 +45,22 @@ pub fn attributes(atom: &AtomPiece, press: Option<Range>) -> Vec<(&'static str, 
 }
 
 /// The functions of a colour that names no other place.
-const FUNCTIONS: [&str; 11] = [
-    "light-dark",
-    "color",
-    "rgb",
-    "rgba",
-    "hsl",
-    "hsla",
-    "hwb",
-    "lab",
-    "lch",
-    "oklab",
-    "oklch",
-];
+const FUNCTIONS: &str = "light-dark color rgb rgba hsl hsla hwb lab lch oklab oklch";
 
 /// The words that read a colour from somewhere else.
-const PLACED: [&str; 7] = [
-    "currentcolor",
-    "inherit",
-    "initial",
-    "unset",
-    "revert",
-    "revert-layer",
-    "from",
-];
+const PLACED: &str = "currentcolor inherit initial unset revert revert-layer from";
 
 /// Whether a colour has the same value everywhere. `decorations::face_color` decides that for text
 /// known at build time. It would nearly double the reader, so the page looks at the words alone.
 fn stands_alone(color: &str) -> bool {
     let apart = |c: char| !c.is_ascii_alphanumeric() && c != '-';
-    let any = |words: &[&str], word: &str| words.iter().any(|w| word.eq_ignore_ascii_case(w));
+    let any = |words: &str, word: &str| words.split(' ').any(|w| word.eq_ignore_ascii_case(w));
     !color.contains("--")
         && color
             .split_inclusive(apart)
             .all(|part| match part.strip_suffix('(') {
-                Some(name) => any(&FUNCTIONS, name),
-                None => !any(&PLACED, part.trim_end_matches(apart)),
+                Some(name) => any(FUNCTIONS, name),
+                None => !any(PLACED, part.trim_end_matches(apart)),
             })
 }
 
