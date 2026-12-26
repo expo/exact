@@ -4,6 +4,9 @@ use std::collections::BTreeMap;
 
 /// Reserved runner-owned resource source.
 pub const SOURCE: &str = "exactSurface";
+/// The surface name of each `@exact/shader` canvas (LLP 1181), which its `id` follows: no
+/// game's surface can have it, so a host knows a shader's canvas by its name.
+pub const SHADER: &str = "@exact/shader:";
 /// Maximum UTF-8 record size, including ignored fields: the bound every host
 /// channel already carries for one surface's work (a carry, a restore, a
 /// storage write), [`exact_data_seam::request::MAX_HOST_WORK_BYTES`]. The record also returns in

@@ -210,6 +210,7 @@ pub(crate) fn codes<'a>(plan: &'a Plan<'_>, node: &NodesRow) -> impl Iterator<It
         .flat_map(|id| plan.surfaces[id.0 as usize].args.iter())
         .map(|id| plan.surface_args[id.0 as usize].expr)
         .chain(plan.facts.worlds.scale(plan, node))
+        .chain(plan.facts.worlds.live(node))
 }
 
 pub(crate) fn children(
