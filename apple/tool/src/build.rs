@@ -66,7 +66,7 @@ mod auth;
 mod canvas;
 pub mod clipboard;
 pub mod delivery;
-pub(crate) mod haptics;
+pub mod haptics;
 mod motion;
 pub mod native_session;
 pub mod native_views;
@@ -121,6 +121,7 @@ pub use http_links::{
 };
 mod page;
 mod products;
+pub mod range_frames;
 pub(crate) use products::build_preparing;
 use products::{app_product, app_product_at};
 pub use products::{
@@ -503,6 +504,9 @@ fn build_at(
             sources.push(root().join("apple/fold/FoldHost.swift"));
             let preferences = enabled(selection::viewport_preferences);
             sources.swift(preferences, "swift/ViewportPreferences");
+            let color = enabled(selection::color_differentiation);
+            sources.swift(color, "swift/ColorDifferentiation");
+            sources.swift(enabled(selection::show_borders), "swift/VisibleBorders");
             sources.push(fold_sdk_source(&sdk)?);
         }
         own.config.uikit.leading_titles =
@@ -541,6 +545,8 @@ fn build_at(
         own.config.reveal_results = commands.reveal_results || commands.selection_results;
         own.config.text_ranges = commands.text_ranges;
         hooks.field = commands.field;
+        own.config.range_frames = enabled(exact_core_plan::uses_range_frame);
+        own.config.scroll_metrics = enabled(exact_core_plan::uses_scroll_metrics);
         hooks.canvas_keyboard = canvas_config.is_some_and(|config| config.canvas_keyboard);
         own.config.field_length = (origin.is_none() || account) && enabled(selection::field_length);
         hooks.field_length = hooks.field && own.config.field_length;
@@ -563,6 +569,8 @@ fn build_at(
             hooks.selected_run_checks,
             "tool/tests/fields/SelectedRunChecks",
         );
+        hooks.measured_checks = simulator && app == "measured" && own.config.range_frames;
+        sources.swift(hooks.measured_checks, "tool/tests/fields/MeasuredChecks");
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
@@ -910,6 +918,13 @@ fn build_at(
             || session_archive.is_some_and(|archive| archive.page)
             || canvas_config.is_some_and(|canvas| canvas.page);
         own.emit_page(page, worker_engine, &mut header, &mut registry);
+        if hooks.field && own.config.range_frames {
+            let prefix = origin.as_ref().map(origin::Origin::view_prefix);
+            let prefix = prefix
+                .unwrap_or_else(|| CapturedInputs::session_prefix(selected_inputs, worker_engine));
+            range_frames::emit(prefix, &mut header, &mut registry);
+            sources.swift(true, "swift/RangeFrames");
+        }
         registry += frame_health;
         own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());

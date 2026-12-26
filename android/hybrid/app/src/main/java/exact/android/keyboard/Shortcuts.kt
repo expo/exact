@@ -12,7 +12,7 @@ import java.nio.ByteBuffer
 internal const val SHORTCUTS = true
 
 /** The tag, modifiers and key names of `shortcuts.rs`. */
-private const val CHORDS = 0x26
+private const val CHORDS = 0x27
 private const val SHIFT = 1
 private const val CONTROL = 2
 private const val ALT = 4
@@ -20,7 +20,7 @@ private const val ALT = 4
 internal class Chord(val held: Int, val key: String)
 
 /** The buttons with `aria-keyshortcuts` and their chords. */
-open class ShortcutOwner : ElementActionOwner() {
+open class ShortcutOwner : SharedOwner() {
     internal val shortcuts = HashMap<SceneNode, List<Chord>>()
 }
 

@@ -24,6 +24,7 @@ pub mod presentation;
 pub mod remote;
 #[cfg(not(exact_core_no_std))]
 pub mod stream;
+pub mod swipes;
 pub use catalog::AdmissionHost;
 /// Whether the selected scene catalogue publishes image nodes.
 pub use catalog::IMAGE_NODES;
@@ -126,6 +127,10 @@ const REVEAL_RESULTS: bool = cfg!(any(not(exact_core_product), exact_reveal_resu
 pub const SWIPE_TOGGLES: bool = cfg!(any(not(exact_core_product), exact_swipe_toggles));
 /// Whether a field gives an action its range and takes it back (LLP 1258.001 D3.2).
 const TEXT_RANGES: bool = cfg!(any(not(exact_core_product), exact_text_ranges));
+/// Whether an action can ask where a scroller is.
+pub const SCROLL_METRICS: bool = cfg!(any(not(exact_core_product), exact_scroll_metrics));
+/// Whether an action can ask the host where a field draws a range of its text.
+pub const RANGE_FRAMES: bool = cfg!(any(not(exact_core_product), exact_range_frames));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
 
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
@@ -149,7 +154,7 @@ pub use queries::{
     hears_paste, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
     open_url_required, paste_html_required, root_font_command_required, route_sheets, routes_keys,
     share_html_required, share_required, shares_stream, shares_streams, sounds_required,
-    surface_resource_reads, uses_media_seek, uses_range_frame, FRAME_EVENTS,
+    surface_resource_reads, uses_media_seek, uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -170,7 +175,7 @@ pub use sites::{
     hosts_spinbutton, is_own_spinbutton, key_surfaces, keyboard_dismissal, mount_parents,
     needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_toggle, node_bindings,
     own_spinbutton, permanent_title, plain_line, pressed_look, pressed_row, pressed_rows,
-    range_input, range_inputs, shrinks_one_line, sizing_titles, BindingKey, Site,
+    range_input, range_inputs, scroll_drags, shrinks_one_line, sizing_titles, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -183,7 +188,9 @@ pub use exact_scroll_placement::{
     Ack as PlacementAck, Payload as PlacementPayload, Request as PlacementRequest,
 };
 #[cfg(not(exact_core_no_std))]
-pub use state::hooks::{geometry_record, ActionHook, CanonicalPlanOptions, RootSettings};
+pub use state::hooks::{
+    geometry_record, ActionHook, CanonicalPlanOptions, Geometry, RangeReader, RootSettings,
+};
 #[cfg(not(exact_core_product))]
 pub use state::DevelopmentLaunch;
 #[cfg(exact_host_appkit)]
@@ -493,6 +500,11 @@ pub fn default_focus(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
 }
 
+/// Whether an element names keys that press it.
+pub fn key_shortcuts(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
+}
+
 /// Whether a slider's fill starts at a neutral value.
 pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
@@ -503,9 +515,9 @@ pub fn access_actions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActions)
 }
 
-/// Whether an element names keys that press it.
-pub fn key_shortcuts(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
+/// Whether an element can fly in from another place (LLP 1013.000).
+pub fn shared_elements(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::SharedElement)
 }
 
 /// Whether an element declares the language of the texts in it.
@@ -840,10 +852,14 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")))
                 .or_else(|| metadata(host == AdmissionHost::Gtk && key.strip_prefix("command.").and_then(text_method).is_some()))
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
-                .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
+                .or_else(|| metadata(uikit && key == "handlers.event.selectionchange"))
+                .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.scrolldragstart"))
+                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && key == "handlers.event.scrolldragend"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.compositionend"))
                 .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && key == "handlers.event.compositionstart"))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
+                .or_else(|| metadata(SCROLL_METRICS && apple && key == "stdlib.scrollMetrics"))
+                .or_else(|| metadata(RANGE_FRAMES && apple && key == "stdlib.rangeFrame"))
                 .or_else(|| metadata(support::ATOM_PRESS && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.atompress"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,

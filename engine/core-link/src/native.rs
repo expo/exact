@@ -1042,7 +1042,10 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         "This host cannot report compositionend. Use submit on a single-line input."
     } else if host != Some(AdmissionHost::AndroidCanvas) && super::plan_uses_composition_start(p) {
         COMPOSITION_START_REPAIR
-    } else if !scene && p.handlers.iter().any(|h| h.event == Scrolldragstart) {
+    } else if !scene
+        && host != Some(AdmissionHost::AndroidCanvas)
+        && p.handlers.iter().any(|h| h.event == Scrolldragstart)
+    {
         "scrolldragstart requires the native UIKit scroll delegate"
     } else if !scene
         && host != Some(AdmissionHost::AndroidCanvas)

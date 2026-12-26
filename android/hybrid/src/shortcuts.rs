@@ -2,7 +2,7 @@
 
 use crate::delta::push_str;
 
-const CHORDS: u8 = 0x26;
+const CHORDS: u8 = 0x27;
 const SHIFT: u8 = 1;
 const CONTROL: u8 = 2;
 const ALT: u8 = 4;

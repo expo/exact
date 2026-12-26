@@ -582,6 +582,115 @@ fn webview_leaf_accepts_intrinsic_size_and_updates_auto_height() {
 }
 
 #[test]
+fn a_native_view_moves_the_line_of_its_row_when_only_its_baseline_changes() {
+    use exact_core::style_ir::{Align, Display, Selector, StyleIr, StyleRule, StyleSite};
+    let mut session = SessionInputs {
+        measure: Some(Rc::new(|_: &TextRequest<'_>| [32., 20., 15.])),
+        ..SessionInputs::from(1)
+    }
+    .session();
+    session.set_layout_driver(Some(crate::driver_all_without_inline()));
+    let row = StyleSite::new(
+        StyleIr::compile(
+            &[
+                (StylePropId::DISPLAY, StyleValue::Display(Display::Flex)),
+                (StylePropId::ALIGN, StyleValue::Align(Align::Baseline)),
+            ]
+            .map(|(property, value)| StyleRule {
+                selector: Selector::default(),
+                specificity: 1,
+                order: 0,
+                property,
+                operand: StyleOperand::Value(value),
+            }),
+        )
+        .unwrap(),
+    );
+    let (native, text) = session
+        .turn(|turn| {
+            let space = Constraints::new(300 * 64, 100 * 64);
+            let root = turn.layout_node("", None, LayoutKind::Container, space, row)?;
+            let mut child = |kind| {
+                let none = Constraints::default();
+                turn.layout_node("", Some(root), kind, none, StyleSite::default())
+            };
+            let nodes = (child(LayoutKind::NativeView)?, child(LayoutKind::Text)?);
+            turn.set_text(nodes.1, "suffix")?;
+            Ok(nodes)
+        })
+        .unwrap();
+    // The text's own baseline is 15 below its top. Without one, the view stands on its bottom edge.
+    for (baseline, line) in [
+        (None, 48.),
+        (Some(25.08), 25.08),
+        (Some(30.36), 30.36),
+        (Some(48.), 48.),
+        (Some(30.36), 30.36),
+        (None, 48.),
+    ] {
+        session
+            .turn(|turn| turn.set_native_measurement(native, Some((64., 48.)), baseline))
+            .unwrap();
+        let view = session.layout_output(native).unwrap().rect;
+        assert_eq!((view.y, view.width, view.height), (0, 64 * 64, 48 * 64));
+        let top = session.layout_output(text).unwrap().rect.y;
+        let expected = ((line - 15.) * 64_f64).round() as i32;
+        assert_eq!(top, expected, "{baseline:?}");
+    }
+    // A box shorter than the reported line holds the baseline at its bottom.
+    session
+        .turn(|turn| {
+            turn.set_native_measurement(native, Some((64., 48.)), Some(30.36))?;
+            let height = StyleOperand::Value(StyleValue::Length(20 * 64));
+            turn.set_style_value(native, StylePropId::HEIGHT, Some(height))
+        })
+        .unwrap();
+    assert_eq!(session.layout_output(text).unwrap().rect.y, 5 * 64);
+
+    for invalid in [f32::NAN, f32::INFINITY, -1.] {
+        let refused = session
+            .turn(|turn| turn.set_native_measurement(native, Some((64., 48.)), Some(invalid)));
+        assert!(refused.is_err(), "{invalid}");
+    }
+    assert!(session
+        .turn(|turn| turn.set_native_measurement(text, None, Some(1.)))
+        .is_err());
+}
+
+#[test]
+fn a_rolled_back_baseline_leaves_the_driver_as_it_was() {
+    let mut driver = crate::inspectable_driver();
+    let [root, native] = [0, 1].map(SlotId::initial);
+    let style = ComputedStyle::default();
+    let source = TextSource::default();
+    let space = Some(Constraints::new(6400, 6400));
+    driver.begin();
+    for (id, parent, kind, space) in [
+        (root, None, LayoutKind::Container, space),
+        (native, Some(root), LayoutKind::NativeView, None),
+    ] {
+        driver.mount(id, parent, kind, &style, "", space).unwrap();
+    }
+    driver.set_intrinsic_size(native, Some((64., 48.))).unwrap();
+    driver.set_native_baseline(native, Some(25.)).unwrap();
+    driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+    while !driver.commit() {}
+    driver.settle();
+    let before = driver.state_text();
+    for reported in [Some(Some(30.)), Some(None), None] {
+        driver.begin();
+        match reported {
+            Some(baseline) => driver.set_native_baseline(native, baseline).unwrap(),
+            None => while !driver.unmount(native).unwrap() {},
+        }
+        driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+        assert_ne!(driver.state_text(), before);
+        while driver.rollback().is_none() {}
+        assert_eq!(driver.state_text(), before);
+    }
+}
+
+#[test]
 fn buttons_look_for_titles_only_after_a_caption_names_some() {
     let mut driver = crate::inspectable_driver();
     driver.set_native_button_sizing(true);

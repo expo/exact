@@ -70,10 +70,12 @@ plan_answers \
     --has-route-zoom \
     --has-routes \
     --has-scene-overflow \
+    --has-scroll-drags \
     --has-scroll-snap \
     --has-select \
     --has-set-scheme \
     --has-share \
+    --has-shared-elements \
     --has-sizing-titles \
     --has-slider \
     "--has-sounds=$app_dir/app.json" \
@@ -163,10 +165,12 @@ read -r \
     has_route_zoom \
     has_routes \
     has_scene_overflow \
+    has_scroll_drags \
     has_scroll_snap \
     has_select \
     has_set_scheme \
     has_share \
+    has_shared_elements \
     has_sizing_titles \
     has_slider \
     sound_session \

@@ -21,6 +21,7 @@ pub(crate) struct Features {
     disclosures: bool,
     keyboard: bool,
     keyboard_dismissal: bool,
+    scroll_drags: bool,
     key_routes: bool,
     key_shortcuts: bool,
     tap_positions: bool,
@@ -120,6 +121,8 @@ impl Features {
         flags.extend(sizing_titles.then_some("--cfg=exact_sizing_titles"));
         let keyboard_dismissal = exact_core_plan::keyboard_dismissal(plan);
         flags.extend(keyboard_dismissal.then_some("--cfg=exact_keyboard_dismissal"));
+        let scroll_drags = exact_core_plan::scroll_drags(plan);
+        flags.extend(scroll_drags.then_some("--cfg=exact_scroll_drags"));
         let key_routes = exact_core_plan::routes_keys(plan);
         flags.extend(key_routes.then_some("--cfg=exact_key_routes"));
         Self {
@@ -128,6 +131,7 @@ impl Features {
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
             keyboard,
             keyboard_dismissal,
+            scroll_drags,
             key_routes,
             key_shortcuts: exact_core_plan::key_shortcuts(plan),
             field_scheme: scheme && keyboard,
@@ -226,6 +230,7 @@ impl Features {
             (self.overflow, "scroll", "WheelScroll"),
             (self.overflow, "scroll", "SceneOverflow"),
             (self.scroll_snap, "scroll", "ScrollSnap"),
+            (self.scroll_drags, "scroll", "ScrollDrags"),
             (self.pull_refresh, "scroll", "PullRefresh"),
             (self.rounded_clips, "scroll", "RoundedClips"),
             (self.child_order, "order", "ChildOrder"),

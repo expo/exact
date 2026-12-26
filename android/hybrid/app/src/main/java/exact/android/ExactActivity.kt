@@ -336,6 +336,7 @@ open class ExactActivity : ShortcutActivity() {
                 invalidate()
             }
         }
+        if (SHARED_ELEMENTS) scene.shared.view = canvasView
         scene.layoutMotion.onFrame {
             canvasView.layoutFrame()
             if (::dialogHost.isInitialized) {
@@ -1376,6 +1377,10 @@ open class ExactActivity : ShortcutActivity() {
         if (DATE_PICKERS) scene.dismissPicker()
         if (SELECT_MENUS) scene.dismissMenu()
         scene.layoutMotion.clear()
+        if (SHARED_ELEMENTS) {
+            scene.shared.clear()
+            scene.shared.view = null
+        }
         deadlineWake.onDestroy()
         if (EXACT_WALL_CLOCK) wallClock?.onDestroy()
         if (::dialogHost.isInitialized) dialogHost.onDestroy()

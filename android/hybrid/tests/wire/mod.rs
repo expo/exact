@@ -64,6 +64,7 @@ pub struct Node {
     pub context: Option<(bool, u32)>,
     /// The buttons whose presses the element offers.
     pub actions: Vec<u32>,
+    pub shared_element: String,
     /// The keys that press the button, each with its modifier bits.
     pub chords: Vec<(u8, String)>,
     pub press: Option<(u8, [f32; 2], u32)>,
@@ -447,8 +448,13 @@ impl Mirror {
                     node.actions = r.ids();
                     has_hints = r.u8();
                 }
-                node.chords = Vec::new();
+                node.shared_element = String::new();
                 if has_hints == 0x26 {
+                    node.shared_element = r.string();
+                    has_hints = r.u8();
+                }
+                node.chords = Vec::new();
+                if has_hints == 0x27 {
                     node.chords = (0..r.u8()).map(|_| (r.u8(), r.string())).collect();
                     has_hints = r.u8();
                 }

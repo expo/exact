@@ -153,7 +153,15 @@ You can leave out an optional field. An absent field in a reply is
 `undefined`. When a package refuses a call, its promise rejects.
 
 In `exact test`, `answer call "getCurrentPosition" with …` answers the call
-from either language.
+from either language. Clipboard calls work the same way, except a
+`writeText` statement in Contract. For example,
+`answer call "writeHtml" with "clean"` supplies a reply, and
+`fail call "writeText" as error "PERMISSION_DENIED" times 1` refuses a
+`writeText` call in `app.ts`.
+
+A `writeText` statement in Contract needs no answer, and `fail call` cannot
+refuse it. If no `writeText` call in `app.ts` uses the failure, the test
+fails with `matched no release`.
 
 ## Add a package
 
@@ -264,6 +272,17 @@ after checking the `state` value.
 use `https`, or `http` on a loopback address. On the web, also list the
 callback in `grants` as `"auth.callback <callback URL>"`, or the call
 fails with `GrantDenied`.
+
+One window is open at a time, and other calls of the page go on meanwhile.
+
+- If the person closes the window, the call stays pending: a browser can
+  report an open sign-in page as closed. The next `openAuthSession` ends
+  that call with `Cancelled` and opens a new window. So keep the sign-in button
+  enabled while the call is pending.
+- Set the mutation to `none` to cancel. This closes the window.
+- While the window is open, a second call fails with `Busy`. Sending the same
+  mutation again replaces the window, unless it is `parallel` or `queue`.
+- A call without an answer fails with `Cancelled` after five minutes.
 
 ### `@exact/background`
 
@@ -1735,7 +1754,10 @@ On the web, load Sign in with Apple JS (`AppleID.auth`) or Google Identity
 Services (`google.accounts.id`) before calling the corresponding operation.
 The page includes the client ID for each provider the app uses. A sign-in
 call fails with `Unavailable` if its SDK is missing, and with `Cancelled`
-when the person closes the provider's prompt.
+when the person closes the provider's prompt. Set the mutation to `none` to
+cancel a call that is still open, or send it again to begin anew. This closes
+Google's prompt; Apple's window stays open until the person closes it. A call
+without an answer fails with `Timeout` after five minutes.
 `getAppleCredentialState` reports `"authorized"` for a user who signed in
 with Apple in this session and `"not-found"` for an unknown user.
 

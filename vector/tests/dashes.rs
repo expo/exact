@@ -84,13 +84,21 @@ fn a_literal_shape_bakes_its_dashes_in_user_units() {
 
 #[test]
 fn every_bound_value_moves_the_dashes_of_its_own_shape() {
-    use Dynamic::{DashOffset, Path, Radius, StrokeWidth};
+    use Dynamic::{DashOffset, Dashes, Path, Radius, StrokeWidth};
     for (shape, expected, units) in [
         ("path d=d stroke-dasharray=\"4 2\"", &[Path(0)][..], None),
         ("line x2=p y2=9 stroke-dasharray=4 stroke-dashoffset=p", &[DashOffset(0), Path(0)], None),
         ("circle r=r pathLength=8 stroke-dasharray=\"4 2\"", &[Radius(0)], Some(8.0)),
         ("circle r=9 pathLength=8 stroke-dasharray=4 stroke-dashoffset=p", &[DashOffset(0)], Some(8.0)),
         ("rect width=9 height=9 stroke-width=r stroke-dasharray=4", &[StrokeWidth(0)], None),
+        ("circle r=9 pathLength=100 stroke-dasharray=`${p} 100`", &[Dashes(0)], Some(100.0)),
+        (
+            "path d=d stroke-dasharray=(p > 0 ? \"4 2\" : \"none\") stroke-dashoffset=p",
+            &[Dashes(0), DashOffset(0), Path(0)],
+            None,
+        ),
+        ("rect width=9 height=9 fill=\"red\" stroke-dasharray=p", &[Dashes(0)], None),
+        ("rect width=9 height=9 fill=\"red\" stroke=\"none\" stroke-dasharray=p", &[], None),
         // An offset without dashes has nothing to move.
         ("path d=\"M0 0H9\" stroke-dashoffset=p", &[], None),
     ] {
@@ -111,8 +119,12 @@ fn what_no_apple_host_draws_is_refused_by_name() {
         ("path d=d pathLength=0 stroke-dasharray=1", "pathLength Num(0.0)", "literal number above 0"),
         ("path d=d pathLength=1 stroke-dasharray=0.0009", "maximum 1,000 computed dashes", "larger dash period"),
         ("path d=d stroke-dasharray=0.1", "minimum 0.25 user units", "larger dash period"),
-        ("path d=d stroke-dasharray=`${p}`", "stroke-dasharray Bound", "literal"),
         ("g stroke-dashoffset=p:\n        path d=d stroke-dasharray=4", "a dynamic stroke-dashoffset", "on each shape"),
+        (
+            "g stroke-dasharray=`${p} 9`:\n        path d=d",
+            "a dynamic stroke-dasharray",
+            "Write a literal list here, or bind it on each shape",
+        ),
         (
             "path d=d pathLength=1 stroke-dasharray=1 transition=\"d 1s\"",
             "bound geometry on <path> that moves with pathLength",
@@ -139,6 +151,8 @@ fn other_hosts_say_what_they_draw() {
         ] {
             assert!(refusal.contains(part), "{part}: {refusal}");
         }
+        let refusal = bake(&drawing("circle r=9 stroke-dasharray=`${p} 100`")).unwrap_err();
+        assert!(refusal.contains("a dynamic stroke-dasharray; Write a literal list"), "{refusal}");
         bake(&drawing(r#"path d="M0 0H50" stroke-dasharray="4 2" stroke-dashoffset=1"#)).unwrap();
     }
 }

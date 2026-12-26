@@ -237,7 +237,7 @@ impl Lowerer<'_> {
 /// The functions a kept request's inputs may call: each a pure function of its arguments, so
 /// what it gives at boot is what the settlement gives. The clock, geometry and structure reads,
 /// locale formats, shared files and the router's moves are not on it.
-const PURE: [&str; 54] = [
+const PURE: [&str; 58] = [
     "length",
     "isEmpty",
     "toString",
@@ -292,6 +292,10 @@ const PURE: [&str; 54] = [
     "fragment",
     "firstGraphemes",
     "canonicalLocale",
+    "normalize",
+    "foldAccents",
+    "graphemes",
+    "isIdeographic",
 ];
 
 /// The allow list over what a kept request reads: anything not on it is refused by name.

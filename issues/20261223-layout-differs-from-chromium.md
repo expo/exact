@@ -279,3 +279,8 @@ can make does this: a removed row takes everything in it along (`retire_row` in
 A grid in a block of vertical text fills the width of that block. In Chromium and Firefox it is as wide
 as its content (CSS Writing Modes 4 §7.3). An app cannot show this: Contract takes `writing-mode` on a
 `text` only, and core-layout lays out every box as horizontal.
+
+A block with a height of its own in a box with `-webkit-line-clamp` is cut to the clamped lines
+(`layout/block/src/clamp.rs`): with a height of 50px, 9px of it padding below, and 3px of padding around it, the
+box is 44px high at two lines of 16px. Chromium and Firefox keep the block's height, which makes 53px.
+Only the layout tests build a `ClampFrame`; core-layout does not.

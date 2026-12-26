@@ -237,7 +237,7 @@ class ShortcutsTest {
 
     @Test fun aNodeReadsItsChords() {
         val record = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
-        record.put(0x26).put(2).put(2).putInt(1).put('k'.code.toByte()).put(0).putInt(1).put('/'.code.toByte()).put(0).flip()
+        record.put(0x27).put(2).put(2).putInt(1).put('k'.code.toByte()).put(0).putInt(1).put('/'.code.toByte()).put(0).flip()
         scene.readShortcuts(next, record)
         assertEquals("the record ends before the next one", 1, record.remaining())
         assertTrue(key(KEYCODE_K, CTRL) && key(KEYCODE_SLASH))
