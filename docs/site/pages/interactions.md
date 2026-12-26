@@ -138,7 +138,9 @@ On macOS, such a chord also does not press its button in these cases:
 - An `iframe` or a module's web view has the focus.
 - The button is in a closed popover or dialog and has no `-exact-menu`.
 
-On macOS, a chord with Command or Control, such as `Mod+D`, can still press a button in a closed popover.
+On macOS, a chord with Command or Control, such as `Mod+D`, can still press a button in a closed popover, unless a dialog without that popover is open.
+
+On macOS, a dialog, an alert or a sheet has the keys while it is open, and the buttons on the page behind it do not hear them. A button in an open popover hears a key first, then a button behind the popover. A column with `inspector` is not a sheet, so both it and the page beside it hear their keys.
 
 On Android, the shortcuts work with a hardware keyboard:
 
@@ -147,7 +149,6 @@ On Android, the shortcuts work with a hardware keyboard:
 - If an open popover and the page behind it use the same shortcut, the button in the popover hears it.
 - Escape closes an open popover before it presses a button behind it. A popover with `popover="manual"` leaves Escape to the page.
 - Holding the keys presses the button once.
-- The buttons of an `alertdialog` belong to Android and do not hear shortcuts.
 - `Meta` in a chord is Ctrl. Android keeps the keyboard's own Meta key, and Meta+/ shows a list of the app's shortcuts with the buttons' labels.
 
 A browser ignores the chord until `app.json` has `"web_shortcuts": {}`. `exact check web` warns when it is missing. `formatShortcut(chord)` shows the same chord in a menu or tooltip, also while the shortcut is off.
