@@ -666,6 +666,41 @@ fn style_edits_keep_the_text_of_every_file_they_change() {
     }
 }
 
+/// The shared file's own import is not loaded where the iOS file replaces it (LLP 1091).
+#[test]
+fn a_token_edit_compiles_the_ios_file() {
+    let scratch = caltrain::Scratch::at(
+        std::env::temp_dir().join(format!("ex-ios-token-file-{}", std::process::id())),
+    );
+    let app = &scratch.0;
+    fs::create_dir_all(app).unwrap();
+    let row = "component Row\n  view\n    text \"Row\" color=\"ink\"\n";
+    for (file, text) in [
+        (
+            "app.contract",
+            "use Row from \"./row.contract\" by platform\ncomponent App\n  view\n    Row()\n",
+        ),
+        (
+            "row.contract",
+            &format!("use Gone from \"./gone.contract\"\n{row}"),
+        ),
+        ("row.ios.contract", row),
+        (
+            "app.forma",
+            "forma row\n\ntheme\n  ink = #1d4ed8  scheme=fixed\n",
+        ),
+    ] {
+        fs::write(app.join(file), text).unwrap();
+    }
+    let source = app.join("app.contract");
+    let plan = contract::CompileSession::for_target(Some(edit::TARGET))
+        .compile_path(&source)
+        .unwrap();
+    fs::write(app.join("hello.plan"), plan.encode()).unwrap();
+    let (design, publication, _) = design::prepare(app, &source, None, "ink", "#b91c1c").unwrap();
+    assert!(design.contains("#b91c1c") && publication.is_some());
+}
+
 #[test]
 #[cfg_attr(not(target_os = "macos"), ignore = "publishes an iOS app with Xcode")]
 fn replacement_compile_refusal_leaves_no_output() {

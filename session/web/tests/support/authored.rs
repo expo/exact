@@ -52,6 +52,11 @@ struct Ran {
 }
 
 fn run(app: &str, manifest: Value, suite: &str) -> Ran {
+    run_file(app, manifest, &[("app.test.contract", suite)], None)
+}
+
+/// Runs `target`, or the app's own test file, in an app that also has `files`.
+fn run_file(app: &str, manifest: Value, files: &[(&str, &str)], target: Option<&str>) -> Ran {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("app");
     std::fs::create_dir(&root).unwrap();
@@ -60,9 +65,11 @@ fn run(app: &str, manifest: Value, suite: &str) -> Ran {
         (helper.clone(), HELPER),
         (root.join("app.contract"), app),
         (root.join("app.json"), &manifest.to_string()),
-        (root.join("app.test.contract"), suite),
     ] {
         std::fs::write(path, text).unwrap();
+    }
+    for (name, text) in files {
+        std::fs::write(root.join(name), text).unwrap();
     }
     let publications = std::cell::Cell::new(0);
     let publish = |app: &Path, _: &Path| {
@@ -76,7 +83,7 @@ fn run(app: &str, manifest: Value, suite: &str) -> Ran {
     let request = exact_op::Request {
         verb: "test",
         host: Some("web"),
-        target: None,
+        target: target.map(str::to_owned),
         flags: Default::default(),
         args: Default::default(),
         argv: Vec::new(),
@@ -146,6 +153,39 @@ test "last":
         "{refusal}"
     );
     assert_eq!(last["failures"].as_array().unwrap().len(), 1, "{last}");
+}
+
+/// The build of a component file checks each web file against the file it replaces, whose own
+/// imports it does not load (LLP 1091).
+#[test]
+fn a_component_file_runs_on_the_files_the_web_selects() {
+    let body = "  view:\n    column:\n";
+    let card = format!(
+        "use Panel from \"./panel.contract\" by platform\nuse Plain from \"./plain.contract\" by platform\ncomponent Card:\n{body}      text \"new\" testId=\"draft\"\n      Panel()\n      Plain()\ntest \"card\":\n  expect text \"draft\" == \"new\"\n"
+    );
+    let shared =
+        format!("use Gone from \"./gone.contract\"\ncomponent Panel:\n{body}      Gone()\n");
+    let web = format!(
+        "use Inner from \"./inner.contract\" by platform\ncomponent Panel:\n{body}      Inner()\n"
+    );
+    let plain = format!("component Plain:\n{body}      text \"plain\"\n");
+    let inner = format!("component Inner:\n{body}      text \"inner\"\n");
+    let files = [
+        ("card.contract", card.as_str()),
+        ("plain.contract", &plain),
+        ("panel.contract", &shared),
+        ("panel.web.contract", &web),
+        ("inner.contract", &inner),
+        ("inner.web.contract", &inner),
+    ];
+    let ran = run_file(APP, manifest(), &files, Some("card.contract"));
+    let [row] = &ran.rows[..] else {
+        panic!("{:?}", ran.rows)
+    };
+    assert!(
+        row["unknown"].is_null() && row["failures"] == json!([]),
+        "{row}"
+    );
 }
 
 #[test]

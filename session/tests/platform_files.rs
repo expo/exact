@@ -90,6 +90,14 @@ impl Host for Page {
                     geometry: None,
                 }
             }
+            Record::MountedAt {
+                source_revision, ..
+            } => {
+                let sources = Sources::read(&self.app, Some(self.target)).unwrap();
+                assert_eq!(source_revision, sources.revision());
+                Answered::Mounted(vec![])
+            }
+            Record::SetToken { .. } => Answered::TokenSet(Applied::Kept),
             other => panic!("the test asks nothing else: {other:?}"),
         };
         Answer {
@@ -153,6 +161,7 @@ fn a_host_inspects_and_edits_the_file_its_target_selects() {
     let write = |name: &str, text: &str| std::fs::write(app.join(name), text).unwrap();
     let read = |name: &str| std::fs::read_to_string(app.join(name)).unwrap();
     write("app.contract", APP);
+    write("app.forma", "forma sections\n\ntheme\n  ink = #000000\n");
     write("sections.contract", SHARED);
     write("sections.ios.contract", IOS);
     let dir = exact_session::default_dir(app).unwrap();
@@ -176,6 +185,10 @@ fn a_host_inspects_and_edits_the_file_its_target_selects() {
     assert!(answer.to_string().contains("app.contract"), "{answer}");
     assert_eq!(inspected("ios", "picker").0, "sections.ios.contract:5");
     assert_eq!(inspected("web", "picker").0, "sections.contract:4");
+    // The portable preview has no target.
+    exact(app, &["open", "/"]);
+    let preview = exact(app, &["inspect", "picker"]);
+    assert_eq!(preview["result"]["place"]["file"], "sections.contract");
 
     let pad = |host, value| {
         let words = [
@@ -201,6 +214,24 @@ fn a_host_inspects_and_edits_the_file_its_target_selects() {
         (read("sections.contract"), read("sections.ios.contract")),
         (shared, ios)
     );
+
+    // The web's own file replaces the shared one, whose imports are then not loaded.
+    write("sections.web.contract", IOS);
+    write(
+        "sections.contract",
+        &format!("use Gone from \"./gone.contract\"\n{SHARED}"),
+    );
+    assert_eq!(inspected("web", "picker").0, "sections.web.contract:5");
+    let found = exact(app, &["lookup", "web", "sections.web.contract:6"]);
+    assert_eq!(
+        found["result"]["declaration"]["file"],
+        "sections.web.contract"
+    );
+    for (host, value) in [("ios", "#112233"), ("web", "#445566")] {
+        exact(app, &["set-token", host, "ink", "--value", value]);
+        assert!(read("app.forma").contains(value));
+    }
+    write("sections.contract", SHARED);
 
     std::fs::remove_file(app.join("sections.ios.contract")).unwrap();
     assert_eq!(inspected("ios", "picker").0, "sections.contract:4");
