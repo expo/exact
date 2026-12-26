@@ -350,7 +350,7 @@ fn background_host_decoder_and_host_idempotence_refuse_fail_open_seed() {
     let swift_tasks = format_task_entries(&stamped_a);
     let expected_a_pairs = stamped_a
         .iter()
-        .map(|t| format!("({:?}, {:?})", t.id, t.slot_identifier))
+        .map(|t| format!("({:?}, {:?})", t.id, t.slot_identifier.as_deref().unwrap()))
         .collect::<Vec<_>>()
         .join(", ");
     let expected_slots_a = slots_a
