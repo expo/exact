@@ -268,6 +268,7 @@ pub fn release_set(
     fleet_sha256: Option<&str>,
     publish: Option<&str>,
     ios: Option<&dyn PlanCheck>,
+    needs: PlanNeeds,
 ) -> Result<SetReceipt> {
     let raw = document(path)?;
     let plan: Plan = serde_json::from_slice(&raw)?;
@@ -401,7 +402,11 @@ pub fn release_set(
                 content(dir, &old, None)?;
                 check_data(v, &old, &new, &evolution(dir, &old)?, &new_state)
             };
-            check(&initial, &blobs(&recovery)?)?;
+            let installed = blobs(&recovery)?;
+            check(&initial, &installed)?;
+            let first: SignedUpdateMetadata = serde_json::from_slice(&initial)?;
+            let first: BundleManifest = serde_json::from_str(&first.manifest)?;
+            check_plan_needs(&app, (&installed, &first), (&src, &new), needs)?;
             if !route.heads.is_empty() {
                 let root_archive = root.join("archive");
                 let root_blobs = Directory::open(&root.join("blobs"))?;

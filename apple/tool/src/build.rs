@@ -663,6 +663,7 @@ fn build_at(
         let mut delivery_header = String::new();
         delivery_json =
             delivery::prepare(app_dir, &mut delivery_header, &mut sources, &own.packages)?;
+        delivery_json = delivery::record_ios_needs(delivery_json, &plan)?;
         own.config.delivery_check = delivery_json.is_some();
         if let Some((_, message)) = delivery::check_ios(&plan, || Ok(own.config.delivery_check)) {
             return Err(message.into());
