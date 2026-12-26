@@ -4,14 +4,16 @@
 use crate::host_manifest::{RequiredPrivacyApi, SdkMetadata};
 use crate::{SdkTarget, StampError};
 use exact_module_schema::local::ios_entitlements;
-use exact_module_schema::local::LOCALIZATIONS;
 pub use exact_module_schema::{local::info_keys, Target};
 use exact_plan::Plan;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::path::Path;
+
+mod keys;
+
+pub use keys::{language_keys, languages, write_info_keys};
 
 const PLIST_HEADER: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
@@ -233,6 +235,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "LinkPresentation",
     "MapKit",
     "MediaPlayer",
+    "MediaToolbox",
     "Metal",
     "MetalKit",
     "ObjectiveC",
@@ -489,17 +492,6 @@ impl PlistOptions {
             .with_background_tasks(manifest)
     }
 
-    /// Declare the languages of the app in `app_dir`.
-    pub fn with_languages(
-        mut self,
-        app_dir: &Path,
-        manifest: &contract::Manifest,
-    ) -> Result<Self, StampError> {
-        self.languages =
-            languages(app_dir, manifest, &mut self.info_keys).map_err(invalid_manifest)?;
-        Ok(self)
-    }
-
     /// Read the app's status bar, appearance, orientation and spoken names.
     pub fn with_app_preferences(mut self, manifest: &contract::Manifest) -> Self {
         let ios = &manifest.json["host"]["ios"];
@@ -657,63 +649,6 @@ pub fn write_transport_security(xml: &mut String, local: bool, arbitrary: bool) 
         xml,
         "<key>NSAppTransportSecurity</key><dict><key>{key}</key><true/></dict>"
     );
-}
-
-/// The languages an Apple build declares: `CFBundleLocalizations`, which this takes out of the
-/// app's literal keys, or else the ones that the app's own files name.
-pub fn languages(
-    app_dir: &Path,
-    manifest: &contract::Manifest,
-    keys: &mut BTreeMap<String, Value>,
-) -> Result<Vec<String>, String> {
-    match keys.remove(LOCALIZATIONS) {
-        Some(tags) => Ok(strings(&tags).map(str::to_owned).collect()),
-        None => contract::languages(app_dir, manifest),
-    }
-}
-
-/// The keys that declare `languages`. The system keeps its own texts in a bundle's language,
-/// and offers a choice of language in Settings, only for the ones the bundle names.
-pub fn language_keys(languages: &[String]) -> BTreeMap<String, Value> {
-    let Some(base) = languages.first() else {
-        return BTreeMap::new();
-    };
-    BTreeMap::from([
-        ("CFBundleDevelopmentRegion".into(), base.as_str().into()),
-        (LOCALIZATIONS.into(), languages.into()),
-    ])
-}
-
-/// Append the literal keys of app.json to a property list dictionary.
-pub fn write_info_keys(xml: &mut String, keys: &BTreeMap<String, Value>) {
-    fn write_value(xml: &mut String, value: &Value) {
-        let _ = match value {
-            // `info_keys` refuses null.
-            Value::Null => Ok(()),
-            Value::Bool(on) => write!(xml, "<{on}/>"),
-            Value::Number(n) if n.is_f64() => write!(xml, "<real>{n}</real>"),
-            Value::Number(n) => write!(xml, "<integer>{n}</integer>"),
-            Value::String(text) => write!(xml, "<string>{}</string>", xml_escape(text)),
-            Value::Array(items) => {
-                xml.push_str("<array>");
-                items.iter().for_each(|item| write_value(xml, item));
-                xml.write_str("</array>")
-            }
-            Value::Object(entries) => {
-                xml.push_str("<dict>");
-                for (key, value) in entries {
-                    let _ = write!(xml, "<key>{}</key>", xml_escape(key));
-                    write_value(xml, value);
-                }
-                xml.write_str("</dict>")
-            }
-        };
-    }
-    for (key, value) in keys {
-        let _ = write!(xml, "<key>{}</key>", xml_escape(key));
-        write_value(xml, value);
-        xml.push('\n');
-    }
 }
 
 pub fn render_info_plist(opts: &PlistOptions) -> String {
@@ -1352,7 +1287,8 @@ fn apple_category(raw: &str) -> Option<String> {
 pub struct BackgroundTaskSpec {
     pub id: String,
     pub handler: String,
-    pub slot_identifier: String,
+    /// None for a task of kind `module`, which the app's own module runs.
+    pub slot_identifier: Option<String>,
     pub processing: bool,
     pub requires_network: bool,
     pub requires_external_power: bool,
@@ -1371,10 +1307,13 @@ pub struct IosBackgroundSlot {
 pub fn ios_background_slots(tasks: &[BackgroundTaskSpec]) -> Vec<IosBackgroundSlot> {
     let mut slots = BTreeMap::new();
     for task in tasks {
+        let Some(identifier) = &task.slot_identifier else {
+            continue;
+        };
         slots
-            .entry(task.slot_identifier.clone())
+            .entry(identifier.clone())
             .or_insert_with(|| IosBackgroundSlot {
-                identifier: task.slot_identifier.clone(),
+                identifier: identifier.clone(),
                 processing: task.processing,
                 requires_network: task.requires_network,
                 requires_external_power: task.requires_external_power,
@@ -1418,6 +1357,7 @@ pub fn physical_slot_suffix(
 enum RawBackgroundKind {
     Refresh,
     Processing,
+    Module,
 }
 
 #[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -1505,10 +1445,14 @@ pub fn background_tasks_from_manifest(
                 "background_tasks[{idx}] sets requiresExternalPower on a refresh task; use kind \"processing\""
             )));
         }
-        let slot_identifier = format!(
-            "{bundle_id}.{}",
-            physical_slot_suffix(processing, requires_network, requires_external_power)
-        );
+        let module = task.kind == RawBackgroundKind::Module;
+        if module && entry.get("constraints").is_some() {
+            return Err(invalid(format!(
+                "background_tasks[{idx}].constraints: remove them. A module runs a task of kind \"module\", not the system"
+            )));
+        }
+        let suffix = physical_slot_suffix(processing, requires_network, requires_external_power);
+        let slot_identifier = (!module).then(|| format!("{bundle_id}.{suffix}"));
         let spec = BackgroundTaskSpec {
             id: task.id,
             handler: task.handler,
