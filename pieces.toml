@@ -2208,6 +2208,7 @@ grow = [
   [36, "A symbol in a Mac app, such as the chevron of a disclosure, points along the text in a section that runs right to left."],
   [15, "A Mac app hears the playback events and the failures of its videos, linked only when it handles one."],
   [149, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
+  [206, "A tab with a picture from the web, such as a person's avatar, shows it in the native iOS tab bar."],
 ]
 
 [[piece]]
@@ -3445,6 +3446,7 @@ grow = [
   [19, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
   [4, "Give the row geometry of a list its own file. `engine/core-plan/src/lists.rs` held 1,410 of the 1,500 lines that a file may have."],
   [2, "Name a file by its place in the app behind a symbolic link. A step of `exact test` that names a style names its file from the app's folder, as in `app.contract:9`."],
+  [111, "A tab with a picture from the web, such as a person's avatar, shows it in the native iOS tab bar."],
 ]
 
 [[piece]]
@@ -6658,6 +6660,7 @@ grow = [
   [2, "A select shows a new option title also when Swift calls it equal to the old one."],
   [6, "A Mac app hears the playback events and the failures of its videos, linked only when it handles one."],
   [19, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
+  [1, "A tab with a picture from the web, such as a person's avatar, shows it in the native iOS tab bar."],
 ]
 
 [[piece]]
