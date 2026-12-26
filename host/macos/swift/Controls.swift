@@ -635,6 +635,7 @@ class SceneControlView: MacInterestControl {
     view.faceSpec = resolvedSpec
     view.isRtl = isRtl
     view.userInterfaceLayoutDirection = isRtl ? .rightToLeft : .leftToRight
+    cell.userInterfaceLayoutDirection = view.userInterfaceLayoutDirection
     cell.isBordered = bordered
     switch resolvedSpec.textAlign {
     case 1: cell.alignment = isRtl ? .right : .left

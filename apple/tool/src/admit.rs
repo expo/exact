@@ -723,7 +723,7 @@ pub fn check_ios_plan(
         refusals.push(app_error(None, message, None));
     }
     if standalone && !check_links {
-        if let Err(message) = link::check_uikit_decorations(plan) {
+        if let Err(message) = link::check_decorations(plan, exact_core_plan::AdmissionHost::UIKit) {
             refusals.push(app_error(Some("prop.decorations".into()), message, None));
         }
         if let Err(message) = link::check_atoms(plan) {

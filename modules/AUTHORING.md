@@ -2626,9 +2626,26 @@ an action does not run, look for the event's name in the browser console, in the
 log on iOS and Android, or in the terminal that runs the app on macOS and Linux.
 The message omits the payload.
 
-Explicit width and height work across hosts. On Android, a widget can
-call `events.intrinsicSize(width, height)` with positive dimensions in dp
-when its preferred size changes. The host ignores stale mount updates.
+Explicit width and height work across hosts. When its preferred size
+changes, a widget can call `events.intrinsicSize(width, height)` on Android,
+with positive dimensions in dp, or `events.intrinsicSize(size)` on iOS and
+macOS, with a `CGSize` in points. The host ignores stale mount updates.
+
+If an Android widget draws text, add the distance in dp from its top to the
+baseline of its first line, as in
+`events.intrinsicSize(width, height, firstBaseline)`. A row with
+`align-items="baseline"` then lines that text up with the text beside the
+widget.
+
+- The baseline must lie between 0 and the height, or the call throws an
+  `IllegalArgumentException`.
+- Report again when only the baseline changes, for example after a font
+  change.
+- A call without a baseline clears the last one, and the row then uses the
+  bottom edge of the widget.
+
+On iOS and macOS, `events.intrinsicSize` takes a size only, so such a row uses
+the bottom edge there.
 
 On Android, a widget is a view behind the page, seen through an opening cut
 in it. The opening also removes text, images and borders that come before the

@@ -1314,8 +1314,20 @@ impl Session {
         );
         #[cfg(all(exact_native, exact_gradients))]
         self.encode_gradient_tail(&mut buf, whole, _rev, node_entries, ignore_colour_scope);
-        #[cfg(all(exact_native, exact_inline_atoms))]
-        self.encode_atom_tail(&mut buf, whole, _rev, node_entries, ignore_colour_scope);
+        #[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+        {
+            let changes = crate::schemed_rows::Changes {
+                whole,
+                rev: _rev,
+                nodes: node_entries,
+                dark: self.dark,
+                ignore_colour_scope,
+            };
+            #[cfg(exact_inline_atoms)]
+            self.encode_atom_tail(&mut buf, &changes);
+            #[cfg(exact_field_decorations)]
+            self.encode_decoration_tail(&mut buf, &changes);
+        }
         #[cfg(all(exact_native, exact_backdrop_blur))]
         self.encode_backdrop_tail(&mut buf, whole);
         #[cfg(all(exact_native, exact_dialogs))]

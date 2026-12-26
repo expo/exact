@@ -778,6 +778,7 @@ has_text_decoration=0
 has_text_language=0
 has_atoms=0
 has_atom_press=0
+has_field_decorations=0
 has_scene_admission=0
 material_sp=0
 has_tier2=0
@@ -1151,6 +1152,7 @@ printf '%s' "$rustflags""#
     let built = [
         "--has-sizing-titles",
         "--has-select",
+        "--has-live-options",
         "--has-toggles",
         "--has-slider",
         "--has-pull-refresh",
@@ -1166,6 +1168,7 @@ printf '%s' "$rustflags""#
         [
             "--cfg exact_sizing_titles ",
             "--cfg exact_select_control ",
+            "--cfg exact_live_options ",
             "--cfg exact_android_toggles --cfg exact_control_label ",
             "--cfg exact_android_slider --cfg exact_slider_text ",
             "--cfg exact_pull_refresh ",

@@ -116,6 +116,19 @@ fn own_spinbutton() {
 }
 
 #[test]
+#[ignore = "adjusts sliders in an AppKit window and reads their text as VoiceOver does"]
+fn slider_text() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "SliderText",
+            include_str!("slider-text.contract"),
+            include_str!("SliderTextWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "joins an element's actions and hides those of buttons that no window shows"]
 fn access_shown() {
     for worker in [false, true] {

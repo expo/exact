@@ -74,6 +74,10 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32, const DOCUME
         if !DOCUMENT && regions::LIVE_OPTIONS {
             regions::check_options(p, host, &mut admission, &mut site);
         }
+        #[cfg(exact_update_kinds)]
+        if let Some(own) = links.decoder.kinds {
+            kinds::refuse_others(p, own, &mut admission);
+        }
         #[cfg(not(exact_core_product))]
         links.drop_inert(&mut admission);
         Ok(admission)

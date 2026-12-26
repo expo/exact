@@ -9,7 +9,8 @@ mod cell;
 pub(crate) use cell::value_row;
 mod inputs;
 mod inset;
-pub(crate) use inset::{list_bottom, sheet, CARD_INSET};
+pub(crate) use inset::{list_space, sheet, CARD_INSET};
+use inset::{look, Look};
 mod lines;
 mod messages;
 pub(crate) use messages::folds;
@@ -50,9 +51,6 @@ pub(crate) fn declaration_arms(ex: &Expanded) -> HashSet<(u32, u8)> {
     out
 }
 
-/// `listStyle`'s names (D2), UIKit's three list appearances.
-pub(crate) const STYLES: &[&str] = &["inset-grouped", "grouped", "plain"];
-
 /// The colours the sheet writes that are one role on every platform (LLP
 /// 1095 D2, LLP 1115 §3, LLP 1115.000 D3.1): its labels. The ones a
 /// platform chooses (the ground, a card's fill, the separator, a header's
@@ -84,6 +82,11 @@ use title::{title_button, title_face};
 /// `listStyle` is a literal on `list` (it decides what the node is); a list's
 /// `appearance` is no projection choice and is refused, naming `listStyle`.
 pub(crate) fn style(tag: &str, attrs: &[Attr]) -> Result<Option<&'static str>, LowerError> {
+    Ok(looks(tag, attrs)?.map(|look| look.style))
+}
+
+/// [`style`] with the words after it.
+pub(crate) fn looks(tag: &str, attrs: &[Attr]) -> Result<Option<Look>, LowerError> {
     if tag == "list" {
         if let Some(a) = attrs.iter().rev().find(|a| a.name == "appearance") {
             let written = match &a.value {
@@ -127,17 +130,7 @@ pub(crate) fn style(tag: &str, attrs: &[Attr]) -> Result<Option<&'static str>, L
             named.span,
         );
     }
-    match STYLES.iter().find(|s| **s == named_style) {
-        Some(s) => Ok(Some(s)),
-        None => err(
-            "lower-grouped-list",
-            format!(
-                "`listStyle=\"{named_style}\"` is not a list style; styles: {}, or `none` for rows of your own drawing",
-                STYLES.join(", ")
-            ),
-            named.span,
-        ),
-    }
+    look(named_style, named.span).map(Some)
 }
 
 /// A sheet row's name mark: the lowering takes marked rows out before an
@@ -254,7 +247,14 @@ pub(crate) fn may_cover_viewport(roots: &[Node]) -> bool {
 
 /// The list's own sheet, before its author's rows; `listStyle` is always
 /// written, so a host finds a grouped list by its prop.
-pub(crate) fn list_rows(style: &'static str, span: Span, cover: bool, attrs: &[Attr]) -> Vec<Attr> {
+pub(crate) fn list_rows(
+    list: inset::Sheet,
+    span: Span,
+    cover: bool,
+    attrs: &[Attr],
+    children: &[Node],
+) -> Vec<Attr> {
+    let style = list.look.style;
     let ground = if style == "plain" {
         "ground-plain"
     } else {
@@ -264,8 +264,9 @@ pub(crate) fn list_rows(style: &'static str, span: Span, cover: bool, attrs: &[A
         m("background-color", ground, span),
         s("listStyle", style, span),
     ];
-    if let Some((_, value)) = list_bottom(Some(style), span) {
-        sheet.push(attr("padding-bottom", value, span));
+    for (row, value) in list_space(list.look, children, span) {
+        let name = crate::vocab::style_longhand(row).expect("a padding has a name");
+        sheet.push(attr(name, value, span));
     }
     // Start with one section in the list's 512-point bootstrap window.
     // A single-row estimate could build the entire feed before measurement.
@@ -279,6 +280,10 @@ pub(crate) fn list_rows(style: &'static str, span: Span, cover: bool, attrs: &[A
     }
     let mut rows = split(&sheet).0;
     rows.extend(attrs.iter().filter(|a| a.name != CARD_INSET).cloned());
+    // A host reads the style without the words after it.
+    for a in rows.iter_mut().filter(|a| a.name == "listStyle") {
+        a.value = Expr::Str(style.into(), a.value.span());
+    }
     rows
 }
 
@@ -286,10 +291,10 @@ pub(crate) fn list_rows(style: &'static str, span: Span, cover: bool, attrs: &[A
 /// literal projection only when the two arms agree.
 pub(crate) fn grouped_choice(attrs: &[Attr], a: &[Attr], b: &[Attr]) -> Result<bool, LowerError> {
     if attrs.iter().any(|attr| attr.name == "listStyle") {
-        return Ok(style("list", attrs)?.is_some());
+        return Ok(looks("list", attrs)?.is_some());
     }
-    let first = style("list", a)?;
-    Ok(first.is_some() && first == style("list", b)?)
+    let first = looks("list", a)?;
+    Ok(first.is_some() && first == looks("list", b)?)
 }
 
 pub(crate) fn side_rows(attrs: &[Attr], class: &[Attr], span: Span) -> Vec<Attr> {
@@ -466,7 +471,7 @@ fn section(
         unreachable!("`over` passes elements")
     };
     let span = *span;
-    let style = list.style;
+    let style = list.look.style;
     if tag != "section" {
         return err(
             "lower-grouped-list",
@@ -513,7 +518,7 @@ fn section(
             .any(|a| tags::rows(a).contains(&StyleId::MarginBottom))
     };
     let spaces = (!plain && !last.is_empty() && !authors_bottom()).then(|| {
-        ["section-bottom-footer", "section-bottom"].map(|metric| Node::Element {
+        ["section-bottom-footer", list.gap("section-bottom")].map(|metric| Node::Element {
             tag: "view".into(),
             positional: Vec::new(),
             attrs: vec![m("margin-bottom", metric, span)],
@@ -567,14 +572,14 @@ fn section(
             (true, true) => "section-top-header-first",
             (true, false) => "section-top-header",
             (false, true) => "section-top-first",
-            (false, false) => "section-top",
+            (false, false) => list.gap("section-top"),
         };
         let bottom = if moved {
             n("margin-bottom", 0.0, span)
         } else if tail == 1 {
             m("margin-bottom", "section-bottom-footer", span)
         } else {
-            m("margin-bottom", "section-bottom", span)
+            m("margin-bottom", list.gap("section-bottom"), span)
         };
         vec![
             m("margin-top", top, span),
@@ -679,6 +684,11 @@ fn section(
             unreachable!("a header or footer is an element")
         };
         let span = *span;
+        let (font, ink) = if list.heads(children) {
+            ("heading-font", "heading-color")
+        } else {
+            ("header-font", "header-color")
+        };
         let mut rows = vec![
             s("box-sizing", "border-box", span),
             list.padding("padding-left", span),
@@ -695,8 +705,8 @@ fn section(
             [
                 m("padding-top", "header-padding-top", span),
                 m("padding-bottom", "header-padding-bottom", span),
-                m("font-size", "header-font", span),
-                m("color", "header-color", span),
+                m("font-size", font, span),
+                m("color", ink, span),
             ]
         });
         if !footer {

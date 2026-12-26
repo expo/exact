@@ -191,6 +191,8 @@ impl Session {
         self.gradient_schemes.clear();
         #[cfg(all(exact_native, exact_inline_atoms))]
         self.atom_schemes.clear();
+        #[cfg(all(exact_native, exact_field_decorations))]
+        self.decoration_schemes.clear();
         #[cfg(all(exact_native, exact_backdrop_blur))]
         self.sent_backdrops.clear();
         #[cfg(all(exact_native, exact_dialogs))]

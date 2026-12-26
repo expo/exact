@@ -97,6 +97,23 @@ pub fn pads_runs(p: &Plan) -> bool {
     padded || symbol_runs(p)
 }
 
+/// Whether an element inside a paragraph has a background or a border.
+pub fn inline_pills(p: &Plan) -> bool {
+    use StyleId::*;
+    run_binds(p, |b| {
+        matches!(
+            b.style_id(),
+            Some(
+                BackgroundColor
+                    | BorderWidthTop
+                    | BorderWidthRight
+                    | BorderWidthBottom
+                    | BorderWidthLeft
+            )
+        )
+    })
+}
+
 /// The text view must own a single paragraph and be the one drawing its lines.
 pub(super) fn native_paragraph<const SELECT: u32>(
     mounts: &crate::Mounts<'_, SELECT>,

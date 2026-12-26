@@ -1202,10 +1202,10 @@ output = '''
   "properties": {
     "presentation": {
       "type": "object", "additionalProperties": false,
-      "description": "Grouped row or header layout, its presenter and the first incompatible declaration.",
+      "description": "Grouped row, header or list layout, its presenter and the first incompatible declaration.",
       "required": ["layout", "presenter", "reason"],
       "properties": {
-        "layout": {"enum": ["value-row", "navigation-bar", "custom"]},
+        "layout": {"enum": ["value-row", "navigation-bar", "inset-grouped compact", "grouped compact", "plain readable", "custom"]},
         "presenter": {"type": "string"},
         "reason": {"type": "string"},
         "labels": {"type": "integer"},

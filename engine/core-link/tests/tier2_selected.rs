@@ -1267,6 +1267,39 @@ component App:
     }
 }
 
+/// The Mac takes `compact` with its ordinary spacing.
+#[test]
+fn a_compact_lists_top_space_in_a_class_choice_links_on_appkit() {
+    let source = r#"
+style Padded:
+  padding-top=50
+style Plain:
+  background-color="white"
+component App:
+  state padded = false
+  view:
+    list listStyle="inset-grouped compact" class=(padded ? Padded : Plain):
+      for day in range(3) key=day:
+        section:
+          row height=52
+"#;
+    let plan = contract::compile(source).unwrap();
+    let (code, _) = exact_core_link::emit_apple_with_sites(
+        &plan,
+        false,
+        true,
+        exact_core_plan::AdmissionHost::AppKit,
+        Some(true),
+        exact_core_link::Reach::Plan,
+        &mut exact_core_link::ProductGaps::default(),
+    )
+    .unwrap();
+    let padding =
+        r#"v.as_str() == Some("-exact-grouped-compact-list-top") => Some(Set(Length(0)))"#;
+    assert!(code.contains(padding), "missing {padding}");
+    exact_core_link::emit(&plan).unwrap();
+}
+
 #[test]
 fn only_returned_lengths_select_native_calculations() {
     let source = r#"
