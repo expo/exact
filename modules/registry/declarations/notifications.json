@@ -67,7 +67,7 @@
           "type": "option<string>",
           "wire": {
             "kind": "string",
-            "max_bytes": 5
+            "max_bytes": 16
           }
         },
         "group": {

@@ -197,10 +197,6 @@ fn notification_targets_admit_only_bound_operations() {
     scheduleLocal(id="note", title="Review note", body="Chapter 3", requestPermission=true)"#,
         ),
         (
-            "cancelLocal",
-            "  action notify:\n    cancelLocal(id=\"note\")",
-        ),
-        (
             "PushSubscription, subscribePush",
             "  mutation registered as shape PushSubscription
   action notify:
@@ -248,9 +244,6 @@ component App:
             ("macos", "scheduleLocal"),
             ("android", "scheduleLocal"),
             ("linux", "scheduleLocal"),
-            ("macos", "cancelLocal"),
-            ("android", "cancelLocal"),
-            ("linux", "cancelLocal"),
             ("web", "PushSubscription, subscribePush"),
             ("android", "PushSubscription, subscribePush"),
             ("web", "unsubscribePush"),
@@ -715,13 +708,11 @@ component App:
     button "Clear" press=clear
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
-    for host in ["android", "linux"] {
+    for host in ["ios", "macos", "android", "linux"] {
         contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
     }
-    for host in ["ios", "macos", "web"] {
-        let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
-        assert!(errors[0].message.contains("cancelLocal"), "{errors:?}");
-    }
+    let errors = contract::check_plan_target(&plan, "web", Some(&map), path).unwrap_err();
+    assert!(errors[0].message.contains("cancelLocal"), "{errors:?}");
 }
 
 #[test]

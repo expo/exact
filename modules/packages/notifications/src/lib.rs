@@ -636,7 +636,7 @@ pub fn schema() -> ModuleSchema {
                     },
                     FieldDecl {
                         name: "daily".into(),
-                        ty: TypeRef::String { max_bytes: Some(5) },
+                        ty: TypeRef::String { max_bytes: Some(16) },
                         optional: true,
                         doc: "Local time, as in 08:30, at which iOS and macOS show this reminder every day.".into(),
                     },
