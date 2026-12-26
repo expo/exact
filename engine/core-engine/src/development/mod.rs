@@ -13,6 +13,7 @@ use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 mod authored_scroll;
 mod focus;
@@ -142,6 +143,23 @@ impl Locations {
 
 type Admissions = [std::cell::OnceCell<Result<Admitted<true, { u32::MAX }>, String>>; 3];
 
+/// What an engine keeps of an app's source map. Engines of one plan can share it.
+#[derive(Clone)]
+pub struct SourceSites {
+    locations: Arc<Locations>,
+    declarations: Arc<Declarations>,
+}
+
+impl SourceSites {
+    pub fn read(plan: &Plan, map: &SourceMap) -> Result<Self, String> {
+        let declarations = parse_declarations(&map.declarations_json()?);
+        Ok(Self {
+            locations: Locations::read(map, &plan.encode())?.into(),
+            declarations: declarations.into(),
+        })
+    }
+}
+
 /// An app compiled once: its plan and its development source map, from which
 /// [`CoreEngine::compiled`] builds each engine without recompiling.
 pub struct Compiled {
@@ -230,21 +248,30 @@ impl Compiled {
         map: &SourceMap,
         directory: D,
     ) -> Result<Self, String> {
-        let bytes = plan.encode();
-        let declarations = parse_declarations(&map.declarations_json()?);
-        let mut dev = DevState::new(Locations::read(map, &bytes)?, DEFAULT_VIEWPORT);
+        let sites = SourceSites::read(&plan, map)?;
+        Ok(Self::with_sites(plan, map, sites, directory))
+    }
+
+    /// [`Compiled::mapped`] with what [`SourceSites::read`] gave for the same plan and map.
+    pub fn with_sites<D: Into<PathBuf>>(
+        plan: Plan,
+        map: &SourceMap,
+        sites: SourceSites,
+        directory: D,
+    ) -> Self {
+        let mut dev = DevState::new(sites.locations, DEFAULT_VIEWPORT);
         dev.directory = directory.into();
-        dev.declarations = declarations.into();
+        dev.declarations = sites.declarations;
         let manifest = map.compiled_app_root().join("app.json");
         let view_map = views::packages(&plan).next().map(|_| Box::new(map.clone()));
-        Ok(Self {
+        Self {
             clipboard_writer: exact_core_link::app_clipboard_writer(&plan, &manifest),
             view_map,
             plan: plan.into(),
             portable: Default::default(),
             native: Default::default(),
             dev,
-        })
+        }
     }
 }
 
@@ -257,8 +284,8 @@ pub(super) struct DevState {
     pub(super) tracks_context: bool,
     pub(super) open_menu: Option<(exact_core::SlotId, u32)>,
     directory: PathBuf,
-    locations: Rc<Locations>,
-    declarations: Rc<Declarations>,
+    locations: Arc<Locations>,
+    declarations: Arc<Declarations>,
     files: Vec<PathBuf>,
     details: BTreeMap<u64, Detail>,
     pub(super) viewport: Viewport,
@@ -272,7 +299,7 @@ pub(super) struct DevState {
 }
 
 impl DevState {
-    fn new(locations: Locations, viewport: Viewport) -> Self {
+    fn new(locations: Arc<Locations>, viewport: Viewport) -> Self {
         Self {
             authored: false,
             views: None,
@@ -281,8 +308,8 @@ impl DevState {
             tracks_context: false,
             open_menu: None,
             directory: PathBuf::from("."),
-            locations: locations.into(),
-            declarations: Rc::default(),
+            locations,
+            declarations: Arc::default(),
             files: Vec::new(),
             details: BTreeMap::new(),
             viewport,
@@ -617,11 +644,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub(super) fn install_dev_table(&mut self, bytes: &[u8], plan: &[u8]) -> Result<(), String> {
         let table = SourceMap::read_development_table(bytes, plan)?;
         let dev = DevState::new(
-            Locations {
+            Arc::new(Locations {
                 table,
                 uses: None,
                 presentations: None,
-            },
+            }),
             self.current_viewport(),
         );
         self.inspect.dev = Some(Box::new(dev));
@@ -1177,7 +1204,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let locations = Locations::read(&map, &bytes)?;
         self.replace_design_plan(&bytes)?;
         if let Some(dev) = self.inspect.dev.as_mut() {
-            dev.locations = Rc::new(locations);
+            dev.locations = Arc::new(locations);
         }
         Ok(())
     }

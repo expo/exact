@@ -1,4 +1,4 @@
-//! One development publication per file. Each case opens in an isolated browser context.
+//! One development publication per app. Each case opens in an isolated browser context.
 use super::*;
 use crate::hosts::journal::TestJournal;
 use crate::state::CALL;
@@ -639,13 +639,12 @@ fn settings(browser: &dyn Browser, launch: &[Step]) -> Result<Value, (Span, Prob
 pub(super) fn run(
     publish: &Publish,
     app: &Path,
-    source: &str,
-    tests: &[TestDecl],
+    tests: &[(&str, &TestDecl)],
 ) -> impl Iterator<Item = (TestResult, Vec<String>)> {
     let mut rows: Vec<_> = tests.iter().map(|_| Row::default()).collect();
     let mut published = None;
     let mut last = 0;
-    for (index, (test, row)) in tests.iter().zip(&mut rows).enumerate() {
+    for (index, (&(source, test), row)) in tests.iter().zip(&mut rows).enumerate() {
         let result = &mut row.result;
         let steps = match preflight(source, test) {
             Ok(steps) => steps,
@@ -765,7 +764,9 @@ pub(super) fn run(
         if !errors.is_empty() {
             let i = last;
             let result = &mut rows[i].result;
-            let (_, why) = result.unknown.get_or_insert((tests[i].span, String::new()));
+            let (_, why) = result
+                .unknown
+                .get_or_insert((tests[i].1.span, String::new()));
             if !why.is_empty() {
                 why.push_str(". ");
             }
