@@ -51,19 +51,19 @@ impl ComputedStyle {
         (column, self.gap[usize::from(!column)])
     }
     /// How a native button breaks its title: 1 keeps one line and ends it with an ellipsis, 2
-    /// wraps, and 0 leaves it to the platform. The style of the title's `text` goes before the
-    /// button's.
+    /// wraps, and 0 leaves it to the platform. For each property, the style of the title's `text`
+    /// goes before the button's.
     pub fn title_line_break(caption: Option<&Self>, button: Option<&Self>) -> u32 {
         use StylePropId as P;
-        let written = |s: &&Self| s.written(P::LINE_CLAMP) || s.written(P::WHITE_SPACE);
-        let Some(s) = caption.into_iter().chain(button).find(written) else {
-            return 0;
+        let nearest = |property| {
+            let mut styles = caption.into_iter().chain(button);
+            styles.find(|s: &&Self| s.written(property))
         };
-        let clamped = s.written(P::LINE_CLAMP) && s.typography().clamp == 1;
-        // `nowrap` and `pre` do not break a line.
-        let space = s.written(P::WHITE_SPACE).then(|| s.white_space());
-        match space {
-            _ if clamped => 1,
+        if nearest(P::LINE_CLAMP).is_some_and(|s| s.typography().clamp == 1) {
+            return 1;
+        }
+        match nearest(P::WHITE_SPACE).map(|s| s.white_space()) {
+            // `nowrap` and `pre` do not break a line.
             Some(1 | 2) => 1,
             Some(_) => 2,
             None => 0,

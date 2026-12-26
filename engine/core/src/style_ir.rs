@@ -932,9 +932,13 @@ impl ComputedStyle {
             } else {
                 0
             }
-            | if cfg!(exact_host_appkit) {
-                // A push button wraps its title only where `white-space: normal` is written.
-                1 << (StylePropId::WHITE_SPACE.0 - 1)
+            | if cfg!(any(
+                target_os = "ios",
+                exact_host_appkit,
+                not(exact_core_product)
+            )) {
+                // A native button asks which of its title's styles writes them.
+                (1 << (StylePropId::WHITE_SPACE.0 - 1)) | (1 << (StylePropId::LINE_CLAMP.0 - 1))
             } else {
                 0
             };

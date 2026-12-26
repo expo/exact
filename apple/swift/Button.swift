@@ -82,8 +82,9 @@ extension SessionView {
     let subtitle = buttonSubtitle(self, snapshot, id, ids, face)
     let title = subtitle?.title ?? (caption.first != nil ? caption.title : nil)
     let titleNode = caption.first ?? id
+    let traits = traitCollection
     let explicitFont =
-      snapshot.font(titleNode) != nil ? measuredTitleFont(platformFont(titleNode)) : nil
+      snapshot.font(titleNode) != nil ? measuredTitleFont(platformFont(titleNode), traits) : nil
     // Two lines of different colours paint themselves over the colour of the button.
     let inkNode = subtitle?.sharesInk == false ? nil : caption.first
     let ink = snapshot.buttonTitleInk(inkNode, button: id)
@@ -117,7 +118,6 @@ extension SessionView {
     #else
       let (imageKey, hasSymbolTint) = (ButtonImageKey.none, false)
     #endif
-    let traits = traitCollection
     var signature = ButtonFaceSignature(
       face: face, disabledStyled: disabledStyled, isSelected: isSelected, isRtl: isRtl,
       title: title.map(ButtonText.init), titleFont: explicitFont, titleInk: inkKey,
@@ -133,7 +133,7 @@ extension SessionView {
     button.faceSignature = signature
     var config = buttonConfiguration(style: style, size: size)
     // The metrics of a control size are captured with UIKit's own font.
-    if size == 0 { applyMeasuredTitleFont(&config) }
+    if size == 0 { applyMeasuredTitleFont(&config, traits) }
     applyButtonFaceOverrides(&config, on: button, face: face, isRtl: isRtl)
     if let title { config.title = title }
     let isGlassStyle = (9...12).contains(style)

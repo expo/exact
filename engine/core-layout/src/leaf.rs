@@ -239,18 +239,6 @@ impl CoreLeaf {
                                 self.fit_sizing_titles(&measurer, font, room, size);
                             }
                             let mut chrome_size = chrome.dimensions(def_h);
-                            // UIKit breaks a title that is wider than its button into lines.
-                            #[cfg(any(target_os = "ios", test))]
-                            if let Some(room) = known[0]
-                                .map(|w| w.raw() - chrome_size[0])
-                                .filter(|&room| chrome.standard && 0 < room && room < text_w)
-                            {
-                                let offer = exact_scene::text::line_offer(room);
-                                let (lines, _) = measurer
-                                    .receipt(label, font, offer)
-                                    .map_err(|_| LeafFailure::InvalidReply)?;
-                                text_h = text_h.max(lines.height);
-                            }
                             if BUTTON_SUBTITLES {
                                 let size = [&mut text_w, &mut text_h];
                                 self.add_subtitle(&measurer, room, size, &mut chrome_size);
@@ -265,39 +253,44 @@ impl CoreLeaf {
                             if chrome.standard && exact {
                                 text_w = text_w.saturating_add(63) / 64 * 64;
                             }
-                            let (content_w, content_h) =
-                                if face_w == 0 && face_h == 0 && chrome.symbol_extent > 0 {
-                                    let sym = chrome.symbol_extent;
-                                    if chrome.column {
-                                        (
-                                            text_w.max(sym),
-                                            text_h.saturating_add(sym).saturating_add(chrome.gap),
-                                        )
-                                    } else {
-                                        (
-                                            text_w.saturating_add(sym).saturating_add(chrome.gap),
-                                            text_h.max(sym),
-                                        )
-                                    }
+                            let sym = chrome.symbol_extent;
+                            let gap = if sym > 0 { chrome.gap } else { 0 };
+                            let beside_symbol = sym.saturating_add(gap);
+                            let with_symbol = |text_h: i32| {
+                                if chrome.column {
+                                    text_h.saturating_add(beside_symbol)
                                 } else {
-                                    (text_w, text_h)
-                                };
+                                    text_h.max(sym)
+                                }
+                            };
+                            let (content_w, content_h) = if face_w > 0 || face_h > 0 {
+                                (text_w, text_h)
+                            } else if chrome.column {
+                                (text_w.max(sym), with_symbol(text_h))
+                            } else {
+                                (text_w.saturating_add(beside_symbol), with_symbol(text_h))
+                            };
                             let min_h = if face_h > 0 { face_h } else { floor };
                             w = content_w.saturating_add(chrome_x).max(face_w);
                             h = content_h.saturating_add(chrome_y).max(min_h);
-                            // A title on more lines keeps what the button has around one line.
-                            let beside = match (chrome.column, face_w > 0) {
-                                (true, _) => chrome_x,
+                            let beside = if !chrome.column && w == face_w {
                                 // The host's face holds the title without the rounding above.
-                                (false, true) => w - exact_w,
-                                (false, false) => w - text_w,
+                                w - exact_w
+                            } else {
+                                let own = if chrome.column { chrome_x } else { w - text_w };
+                                // The box has already taken the side that the author padded.
+                                own - if chrome.one_side { chrome_x / 2 } else { 0 }
                             };
                             let room = known[0].filter(|offer| chrome.wraps && offer.raw() < w);
                             let room = room.map(|offer| offer.raw() - beside);
                             // UIKit measures one line where nothing is left for the title.
                             if let Some(room) = room.filter(|&room| room > 0) {
                                 let lines = sized(Some(room)).map_or(text_h, |size| size.1);
-                                h = h.saturating_add((lines - text_h).max(0));
+                                if lines > text_h {
+                                    // The host's face tells its own distance above and below.
+                                    let around = chrome_y.max(face_h - with_symbol(text_h));
+                                    h = with_symbol(lines).saturating_add(around).max(min_h);
+                                }
                             }
                         }
                     } else if face_w == 0 && face_h == 0 && chrome.symbol_extent > 0 {
