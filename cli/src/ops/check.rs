@@ -171,6 +171,10 @@ pub fn run(request: &Request) -> Outcome {
             }
         };
     }
+    if request.string("stdin-as").is_some() && !request.flag("stdin") {
+        let message = "Add --stdin to check the text on stdin as the --stdin-as file, or omit --stdin-as to check a saved file.";
+        return Outcome::refused(vec![Diagnostic::new(ids::CLI_ARGUMENT_MALFORMED, message)]);
+    }
     if request.flag("grammar-textmate") {
         let grammar = contract_lower::editor_grammar::generate_textmate_grammar();
         let text = serde_json::to_string_pretty(&grammar).unwrap_or_default();
