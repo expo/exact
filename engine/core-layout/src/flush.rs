@@ -26,17 +26,13 @@ pub(super) struct ButtonChrome {
 
 impl ButtonChrome {
     pub(super) fn for_title(style: &ComputedStyle, symbol_extent: i32, insets: i32) -> Self {
-        use exact_core::style_ir::{FlexDirection, StylePropId as P, StyleValue};
+        use exact_core::style_ir::{StylePropId as P, StyleValue};
         let owns = |a, b| {
             !cfg!(target_os = "ios")
                 || !(style.written(P::PADDING) || (style.written(a) && style.written(b)))
         };
-        let column = matches!(
-            style.flex_direction,
-            FlexDirection::Column | FlexDirection::ColumnReverse
-        );
-        let gap_val = if column { style.gap[0] } else { style.gap[1] };
-        let gap = match gap_val {
+        let (column, gap) = style.caption_axis();
+        let gap = match gap {
             StyleValue::Length(units) => units.max(0),
             StyleValue::Points(bits) => {
                 let px = f32::from_bits(bits);

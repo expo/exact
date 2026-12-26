@@ -1125,7 +1125,6 @@ fn prepare_inner(
         admission::admit_static(&plan, map, app, census)?;
         head::settle_hidden(&plan, census);
     }
-    admission::images(&plan, map, app, census);
     if standalone && !census.image_requests.is_empty() {
         assets::image_paths::check(&plan, routed, &files, census);
     }

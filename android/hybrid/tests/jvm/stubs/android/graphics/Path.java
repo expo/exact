@@ -8,6 +8,10 @@ public class Path {
         CCW
     }
 
+    public enum FillType { WINDING, EVEN_ODD }
+
+    public void setFillType(FillType type) {}
+
     boolean hasRoundRect = false;
     boolean hasDifference = false;
     float left;

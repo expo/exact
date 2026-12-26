@@ -96,6 +96,10 @@ public class Canvas {
         matrix.preTranslate(dx, dy);
     }
 
+    public void scale(float sx, float sy) {
+        scale(sx, sy, 0f, 0f);
+    }
+
     public void scale(float sx, float sy, float px, float py) {
         matrix.preScale(sx, sy, px, py);
     }
@@ -165,6 +169,9 @@ public class Canvas {
             }
         }
     }
+
+    /** A test that reads where a text stands overrides this. */
+    public void drawText(String text, float x, float y, Paint paint) {}
 
     public void drawRect(float left, float top, float right, float bottom, Paint paint) {
         drawQuad(left, top, right, bottom, null, paint);

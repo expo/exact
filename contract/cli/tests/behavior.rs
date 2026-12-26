@@ -419,7 +419,7 @@ fn backdrop_requires_a_dialog_and_a_host_that_paints_it() {
     background-color="light-dark(#00000066, #00000099)"
 component App:
   view:
-    dialog class=Editor:
+    dialog class=Editor aria-label="Editor":
       input aria-label="Draft"
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();

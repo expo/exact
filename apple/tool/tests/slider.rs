@@ -137,11 +137,17 @@ fn slider_delivers_snapped_input_then_one_change() {
 
 #[test]
 #[ignore = "runs the production UIStepper on an iOS Simulator"]
-fn stepper_keeps_a_held_step_and_stops_at_the_last() {
+fn stepper_previews_while_held_and_saves_on_release() {
     let source = host_source("Stepper.swift");
     let versions = [
         (source.clone(), 0),
-        seed(&source, "guard unanswered == 0 else { return }", "", 42),
+        seed(
+            &source,
+            "guard unanswered == 0, held == nil else { return }",
+            "",
+            42,
+        ),
+        seed(&source, "held = value", "held = nil", 42),
         seed(
             &source,
             "max(steps, 1) * step",

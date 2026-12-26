@@ -104,6 +104,7 @@ impl<
             flags & flag::DISABLED == 0
                 && flags & (flag::FOCUSABLE | flag::EDITABLE) != 0
                 && self.inside(node, dialog)
+                && self.displayed(node)
                 && !self.companion.authored_inert(&self.snapshot, node)
                 && !meta.is_some_and(|m| m.negative_tab_index)
         };

@@ -997,6 +997,11 @@ if [ "$has_wall_clock" = "1" ]; then
 fi
 if [ "$has_frames" = 1 ]; then
     set -- "$@" "$host_dir"/frames/*.kt
+    if [ "$has_frame_tabs" = 1 ]; then
+        set -- "$@" "$host_dir/frames/tabs/FrameTabs.kt"
+    else
+        set -- "$@" "$host_dir/frames/tabs/FrameTabsStub.kt"
+    fi
     [ "$has_video" = 1 ] || set -- "$@" "$host_dir/video/VideoGeometry.kt"
 fi
 if [ "$has_video" = "1" ]; then
@@ -1108,7 +1113,13 @@ compile_host() {
     if [ -n "$world_game" ]; then
         xargs -0 javac -source 17 -target 17 -cp "$android_jar" -d "$stage/classes" < "$stage/java-sources.list"
     fi
-    compile_kotlin java -classpath "$android_jar:$kotlin_stdlib:$stage/classes" \
+    host_cp="$android_jar:$kotlin_stdlib:$stage/classes"
+    if [ "$has_frame_tabs" = 1 ]; then
+        for lib in "$nv_stage"/src/*.jar; do
+            host_cp="$host_cp:$lib"
+        done
+    fi
+    compile_kotlin java -classpath "$host_cp" \
         -d "$stage/classes" "$@"
 
     if [ "$has_native_views$has_local_calls" != "00" ]; then
@@ -1185,23 +1196,26 @@ if host_dex load; then
     rm "$stage/dex-key"
 else
     [ -f "$r8_jar" ] || require_build_tools d8
-    if [ "$has_native_views$has_local_calls" != "00" ] && host_product classes load; then
+    if [ "$has_native_views$has_local_calls" != "00" ] && [ "$has_frame_tabs" = 0 ] &&
+        host_product classes load; then
         echo "Reusing verified Android host classes and provider API." >&3
         rm "$stage/classes-key"
     else
         compile_host "$@"
     fi
 
-    if [ "$has_native_views$has_local_calls" != "00" ]; then
+    if [ "$has_native_views$has_local_calls$has_frame_tabs" != "000" ]; then
         mkdir -p "$stage/app-module-classes"
-        app_module_cp="$android_jar:$kotlin_stdlib:$nv_stage/exact-native-api.jar"
-        for lib in "$nv_stage"/src/*.jar; do
+        app_module_cp="$android_jar:$kotlin_stdlib"
+        for lib in "$nv_stage/exact-native-api.jar" "$nv_stage"/src/*.jar; do
             [ -f "$lib" ] || continue
             app_module_cp="$app_module_cp:$lib"
         done
         set --
         for nvf in "$nv_stage"/src/*.kt "$nv_stage"/src/provider_*/; do
             [ -e "$nvf" ] || continue
+            # The host compiled the routes itself when it has no provider API.
+            case "$has_native_views$has_local_calls/${nvf##*/}" in 00/ExactProtocol.kt) continue ;; esac
             set -- "$@" "$nvf"
         done
         compile_kotlin app_java -module-name exact-app-modules \
