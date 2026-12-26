@@ -220,7 +220,7 @@ pub(super) fn link_and_finalize(
         hooks.date_picker.wall_time(), "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
         hooks.date_picker.date_time, "date and time inputs", "DateTimePicker.swift" => ["SceneDateTimePicker"];
         hooks.video, "video", "VideoView.swift and AVFoundation" => ["SceneVideoView", "AVQueuePlayer", "AVPlayerLooper"];
-        hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.packages.picked_files || hooks.app_upload, "images, video, audio, uploads or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
+        hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.packages.picked_files || hooks.app_upload || hooks.app_download, "images, video, audio, app files in requests or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.app_upload, "an uploaded app file", "HttpUpload.swift" => ["HttpUpload"];
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost", "UIGlassEffect", "UIGlassContainerEffect"];

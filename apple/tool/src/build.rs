@@ -126,14 +126,25 @@ pub const APP_UPLOAD_STUB: &str =
     "@inline(__always) func installIbexUpload(_ worker: UnsafeMutableRawPointer) {}\n";
 pub const APP_UPLOAD_HEADER: &str = "void exact_http_upload_install(void *, int32_t (*)(const uint8_t *, size_t), void *(*)(const uint8_t *, size_t, int32_t, uint64_t, uint64_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)));\n";
 
-/// For the macOS builder, which has no carrier of its own.
-pub use exact_js_ibex::refuse_reply_files;
+/// The same for an app that saves no reply in a file.
+pub const APP_DOWNLOAD_STUB: &str =
+    "@inline(__always) func installIbexDownload(_ worker: UnsafeMutableRawPointer) {}\n";
+pub const APP_DOWNLOAD_HEADER: &str = "void exact_http_download_install(void *, const uint8_t *, size_t, void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)));\n";
 
 /// The TypeScript build keeps an `fs.read` line only for a bundle that names `exactBodyFrom`.
 pub fn app_upload(ibc: Option<&[u8]>) -> bool {
+    names_files(ibc, "fs.read ")
+}
+
+/// It keeps an `fs.write` line only for one that names `exactBodyTo`.
+pub fn app_download(ibc: Option<&[u8]>) -> bool {
+    names_files(ibc, "fs.write ")
+}
+
+fn names_files(ibc: Option<&[u8]>, grant: &str) -> bool {
     ibc.is_some_and(|bytes| {
         exact_js_ibex::fetch_grants(bytes)
-            .is_ok_and(|lines| lines.iter().any(|line| line.starts_with("fs.read ")))
+            .is_ok_and(|lines| lines.iter().any(|line| line.starts_with(grant)))
     })
 }
 
@@ -315,8 +326,10 @@ fn build_at(
     let ibex_carrier = live || origin.is_none() && app_bytecode.is_some();
     let app_http = live || ibex_carrier && app_http(app_bytecode.as_deref());
     let app_upload = live || app_http && app_upload(app_bytecode.as_deref());
+    let app_download = live || app_http && app_download(app_bytecode.as_deref());
     own.config.app_http = app_http;
     own.config.app_upload = app_upload;
+    own.config.app_download = app_download;
     let (dedicated, mut session_archive) = own.select_session_archive(
         compiled.as_ref().map(|((plan, _), _, _)| plan),
         origin.is_some() || resident.is_some() || !standalone_drawers.is_empty(),
@@ -326,6 +339,7 @@ fn build_at(
     if let Some(archive) = &mut session_archive {
         archive.app_http = app_http;
         archive.app_upload = app_upload;
+        archive.app_download = app_download;
     }
     let archive_root = if unpublished || dedicated || session_archive.is_some() {
         root().join("target/skelios")
@@ -417,6 +431,7 @@ fn build_at(
                 ibex_carrier,
                 app_http,
                 app_upload,
+                app_download,
             },
             false,
             plan,
@@ -835,6 +850,7 @@ fn build_at(
             ibex_carrier,
             app_http,
             app_upload,
+            app_download,
             account_view: account,
             ..hooks
         };
@@ -1005,7 +1021,7 @@ fn build_at(
             registry += &image_swift;
         }
         sources.swift(
-            images || media || app_upload,
+            images || media || app_upload || app_download,
             "image-pipeline/ExactAppFiles",
         );
         if images {

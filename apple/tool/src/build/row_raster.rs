@@ -274,6 +274,8 @@ impl SwiftHooks {
         sources.swift(self.app_http, "native-views/HttpSender");
         header.when(self.app_upload, super::super::APP_UPLOAD_HEADER);
         sources.swift(self.app_upload, "native-views/HttpUpload");
+        header.when(self.app_download, super::super::APP_DOWNLOAD_HEADER);
+        sources.swift(self.app_download, "native-views/HttpDownload");
         header.when(self.gestures, super::GESTURE_BRIDGE_C_HEADER);
         self.gesture_companions(plan, reloadable, sources);
         sources.swift(self.gestures, "swift/GestureBridge");

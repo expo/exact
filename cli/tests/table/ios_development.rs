@@ -111,19 +111,14 @@ export function pick(_: number) {
             error.message.contains("contract-ts-admission") && error.message.contains("app.ts:2:"),
             "{cmd}: {error:?}"
         );
-        let refused = check(cmd, saves);
-        assert_eq!(refused.exit_code, 1, "{cmd}: {:?}", refused.findings);
-        let message = &refused.findings[0].message;
-        assert!(
-            message.contains("`exactBodyTo` works on Linux and Windows"),
-            "{cmd}: {message}"
-        );
-        let admitted = check(cmd, good);
-        assert_eq!(admitted.exit_code, 0, "{cmd}: {:?}", admitted.findings);
-        assert!(
-            admitted.findings.is_empty(),
-            "{cmd}: {:?}",
-            admitted.findings
-        );
+        for source in [&good[..], &saves[..]] {
+            let admitted = check(cmd, source);
+            assert_eq!(admitted.exit_code, 0, "{cmd}: {:?}", admitted.findings);
+            assert!(
+                admitted.findings.is_empty(),
+                "{cmd}: {:?}",
+                admitted.findings
+            );
+        }
     }
 }
