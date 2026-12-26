@@ -126,8 +126,10 @@ fn sanitize_embed_body(
         ("document.addEventListener('", "__on(document,'"),
         ("r.addEventListener('", "__on(r,'"),
         ("routeSplitMedia.addEventListener('", "__on(routeSplitMedia,'"),
+        ("const domId=node.id", "const domId=__ownId(node.id)"),
         ("new ResizeObserver(", "new __RO("),
         ("new MutationObserver(", "new __MO("),
+        ("new IntersectionObserver(intersectReport,", "__io(intersectReport,"),
         ("new BroadcastChannel(", "new __BC("),
     ];
     let shape_sites;
@@ -384,6 +386,16 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
     } else {
         "appendChild"
     };
+    // The id that the app wrote. `instPrefix` puts the instance before it.
+    let own_id = crate::control_emission::pick(
+        sanitized_body.contains("__ownId("),
+        "const __ownId=id=>!shadow&&id.startsWith(instId+'-')?id.slice(instId.length+1):id;\n  ",
+    );
+    // An observer that starts after `destroy` ends at its first report.
+    let intersections = crate::control_emission::pick(
+        sanitized_body.contains("__io("),
+        "const __io=(run,area)=>{const o=new IntersectionObserver((...a)=>routeEmbedAc.signal.aborted?o.disconnect():run(...a),area);__obs.push(o);return o;};\n  ",
+    );
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
     let mut out = format!(
@@ -400,7 +412,7 @@ export function mount(host,opts={{}}){{\n\
   const routeEmbedStorageKey=typeof storageKey==='string'?storageKey:'';\n\
   const instId='ex'+(++__exactInstSeq);\n\
   const instPrefix=id=>shadow?id:(id?instId+'-'+id:id);\n\
-  let container;\n\
+  {own_id}let container;\n\
   if(shadow){{\n\
     const sr=host.shadowRoot||host.attachShadow({{mode:'open'}});\n\
     sr.textContent='';\n\
@@ -455,7 +467,7 @@ export function mount(host,opts={{}}){{\n\
   const __obs=[],__chans=[],__timers=new Set();\n\
   const __RO=typeof ResizeObserver==='function'?class extends ResizeObserver{{constructor(cb){{super(cb);__obs.push(this);}}}}:class{{observe(){{}}disconnect(){{}}}};\n\
   const __MO=typeof MutationObserver==='function'?class extends MutationObserver{{constructor(cb){{super(cb);__obs.push(this);}}}}:class{{observe(){{}}disconnect(){{}}}};\n\
-  const __BC=typeof BroadcastChannel==='function'?class extends BroadcastChannel{{constructor(n){{super(n);__chans.push(this);}}}}:class{{postMessage(){{}}close(){{}}}};\n\
+  {intersections}const __BC=typeof BroadcastChannel==='function'?class extends BroadcastChannel{{constructor(n){{super(n);__chans.push(this);}}}}:class{{postMessage(){{}}close(){{}}}};\n\
   const __sig=s=>{{if(!s)return routeEmbedAc.signal;if(typeof AbortSignal!=='undefined'&&typeof AbortSignal.any==='function')return AbortSignal.any([routeEmbedAc.signal,s]);const ac=new AbortController(),end=e=>ac.abort(e?.target?.reason);if(routeEmbedAc.signal.aborted||s.aborted)ac.abort(routeEmbedAc.signal.aborted?routeEmbedAc.signal.reason:s.reason);else{{routeEmbedAc.signal.addEventListener('abort',end,{{once:true,signal:ac.signal}});s.addEventListener('abort',end,{{once:true,signal:ac.signal}});}}return ac.signal;}};\n\
   const __on=(t,ev,fn,opt)=>t?.addEventListener?.(ev,fn,typeof opt==='object'&&opt?{{...opt,signal:__sig(opt.signal)}}:{{capture:!!opt,signal:routeEmbedAc.signal}});\n\
   const addEventListener=(t,fn,opt)=>__on(window,t,fn,opt);\n\

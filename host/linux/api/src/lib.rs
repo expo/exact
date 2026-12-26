@@ -330,6 +330,9 @@ pub fn symbol(source: &str) -> Option<&'static str> {
         "settings" => "emblem-system-symbolic",
         "refresh" => "view-refresh-symbolic",
         "home" => "go-home-symbolic",
+        // What the compiler draws before the summary of a `details`.
+        "sf/arrowtriangle.forward.fill" => "pan-end-symbolic",
+        "sf/arrowtriangle.down.fill" => "pan-down-symbolic",
         _ => return None,
     })
 }
