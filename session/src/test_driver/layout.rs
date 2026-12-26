@@ -28,7 +28,12 @@ impl<E: Clone + From<String>> Layouts<E> {
         mut read: impl FnMut(Measures) -> Result<Reading, E>,
     ) -> Result<Option<String>, E> {
         let Step::RememberLayout { target, name, .. } = step else {
-            let read = read(live(step))?;
+            let measures = live(step);
+            let read = if measures.is_empty() {
+                Ok(Vec::new())
+            } else {
+                read(measures)?
+            };
             return self.compare(step, read);
         };
         let (baseline, frame) = LAYOUT_MEASURES.split_last().expect("a box has measures");

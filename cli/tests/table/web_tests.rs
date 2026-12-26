@@ -628,12 +628,13 @@ component App:
   view:
     main navigationKey=`${top(nav).id}` width="100%" height="100%":
       for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}` position="absolute" inset=0:
-          if e.name == "first":
+        if e.name == "first":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
             column position="absolute" top=47 left=8 right=8 height=44 aria-hidden=true pointer-events="none" testId="guide"
             text "A long line that is cut" width=80 height=20 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="label"
             button "Show" press=show margin-top=100 testId="show"
-          else:
+        else:
+          column navigationKey=`${e.id}` position="absolute" inset=0:
             row position="absolute" top=57 left=8 right=8 height=36 testId="toolbar"
 "#;
     let suite = r#"test "navigation":
@@ -655,8 +656,17 @@ test "a text whose baseline a browser does not report":
   expect layout words width == 80
 test "not mounted":
   remember layout "toolbar" as bar // wrong
+test "covered":
+  tap "show"
+  remember layout "guide" as safe // wrong
+test "a check of a covered box":
+  tap "show"
+  expect layout "guide" top == 47 // wrong
 "#;
     only_the_wrong_lines_fail(MANIFEST, app, "", suite);
+    // The list of a split has its own mark for a covered page.
+    let split = app.replacen("inset=0:", "inset=0 navigationSplit=280:", 1);
+    only_the_wrong_lines_fail(MANIFEST, &split, "", suite);
 }
 
 #[test]

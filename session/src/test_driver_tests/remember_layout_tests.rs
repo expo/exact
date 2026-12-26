@@ -90,3 +90,24 @@ test "too late":
     let lines = out.findings.iter().map(|f| f.range.as_ref().unwrap().line);
     assert_eq!(lines.collect::<Vec<_>>(), [2, 6], "{:?}", out.findings);
 }
+
+#[test]
+fn a_check_of_remembered_boxes_takes_no_reading() {
+    let source = r#"test "shape":
+  remember layout "guide" as safe
+  expect layout safe right == layout safe left
+"#;
+    let file = contract_syntax::parse(source).unwrap();
+    let mut layouts = super::layout::Layouts::<String>::default();
+    let mut readings = Vec::new();
+    for step in &file.tests[0].steps {
+        let mut count = 0;
+        let failed = layouts.run(step, |measures| {
+            count += 1;
+            Ok(Ok(vec![8.; measures.len()]))
+        });
+        assert_eq!(failed, Ok(None));
+        readings.push(count);
+    }
+    assert_eq!(readings, [2, 0]);
+}

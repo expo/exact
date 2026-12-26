@@ -935,6 +935,7 @@ fn test_steps_complete_names_from_the_unsaved_app() {
     for (i, (step, name)) in [
         ("tap \"dra|", "draft-name"),
         ("expect tree has dra|", "draft-name"),
+        ("remember layout dra|", "draft-name"),
         ("expect state dra|", "draft"),
     ]
     .into_iter()
