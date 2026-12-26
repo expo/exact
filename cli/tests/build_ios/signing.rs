@@ -33,7 +33,7 @@ fn seeded_device_requires_external_signing_before_publication() {
     }
 }
 
-fn signed_stamp(app: &Path, pack: &Path, out: &Path) -> Command {
+pub(super) fn signed_stamp(app: &Path, pack: &Path, out: &Path) -> Command {
     let mut command = Command::new(exact_bin());
     command
         .current_dir(app)
