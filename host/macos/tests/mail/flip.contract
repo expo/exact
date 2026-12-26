@@ -2,10 +2,16 @@ component App:
   state flipped = false
   state opened = false
   state calm = false
+  state slid = false
+  state turned = false
   action go:
     flipped = !flipped
   action open:
     opened = true
+  action slide:
+    slid = true
+  action turn:
+    turned = true
   action still:
     calm = true
   view:
@@ -24,3 +30,6 @@ component App:
       list virtualized=true estimated-item-height=20 width=200 height=40:
         for row in ["a", "b"] key=row:
           text row height=20
+      button "Slide" press=slide testId="slide"
+      button "Turn" press=turn testId="turn"
+      box width=60 height=40 translate=(slid ? "60px 0px" : "0px 0px") rotate=(turned ? "90deg" : "0deg") transition="translate 220ms ease-out, rotate 220ms linear" background-color="#22aa66" testId="late"

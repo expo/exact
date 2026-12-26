@@ -8,7 +8,7 @@ import AppKit
 @MainActor enum MacPose {
   static let key = "exact.rotate"
   private static let turn = "exactTurn", width = "exactScaleX", height = "exactScaleY"
-  private static let share = "exactTranslate"
+  private static let share = "exactTranslate", start = "exactStart"
 
   static func play(
     _ layer: CALayer, from old: ExactSceneTransform, to row: ExactSceneTransform,
@@ -57,6 +57,7 @@ import AppKit
     track.beginTime = now
     track.duration = end - now
     track.fillMode = .backwards
+    track.setValue(now, forKey: start)
     for (name, clock) in clocks { track.setValue(clock, forKey: name) }
     let part = CGPoint(x: CGFloat(row.tx_pct) * 0.01, y: CGFloat(row.ty_pct) * 0.01)
     track.setValue(NSValue(point: part), forKey: share)
@@ -108,10 +109,12 @@ import AppKit
     let angle = atan2(rest.b, rest.a)
     let full = layer.bounds.size
     // Keep the work bounded even when the angle comes from an expression.
-    let whole = turning.map { abs(left($0, at: track.beginTime)) } ?? 0
-    let steps = ceil(min(720, max(whole / 7.5, track.duration * 120, 1)))
-    track.values = (0...Int(steps)).map { i -> NSValue in
-      let time = track.beginTime + track.duration * Double(i) / steps
+    let end = track.beginTime + track.duration
+    let start = track.value(forKey: start) as? Double ?? track.beginTime
+    let whole = turning.map { abs(left($0, at: start)) } ?? 0
+    let steps = ceil(min(720, max(whole / 7.5, (end - start) * 120, 1)))
+    let values = (0...Int(steps)).map { i -> NSValue in
+      let time = start + (end - start) * Double(i) / steps
       func more(_ clock: CABasicAnimation?) -> CGFloat { clock.map { left($0, at: time) } ?? 0 }
       let grown = CGSize(width: more(sides.0), height: more(sides.1))
       let half = CGPoint(x: (full.width + grown.width) / 2, y: (full.height + grown.height) / 2)
@@ -125,14 +128,17 @@ import AppKit
             y: centre.y + grown.height * (0.5 + part.y)))
       return NSValue(caTransform3D: CATransform3DMakeAffineTransform(matrix))
     }
+    // Core Animation applies animations in the order in which they begin. The pose replaces the
+    // transform, so it begins before everything that adds to it and holds its first value.
+    let others = (layer.animationKeys() ?? []).compactMap {
+      layer.animation(forKey: $0) as? CAPropertyAnimation
+    }.filter { $0.isAdditive && $0.beginTime > 0 && $0.keyPath?.hasPrefix("transform") == true }
+    track.beginTime = min(start, others.map(\.beginTime).min() ?? start) - 0.001
+    track.duration = end - track.beginTime
+    let lead = (start - track.beginTime) / track.duration
+    track.values = [values[0]] + values
+    track.keyTimes =
+      [0] + (0...Int(steps)).map { NSNumber(value: lead + (1 - lead) * Double($0) / steps) }
     layer.add(track, forKey: key)
-    // The pose replaces the transform, so what adds to it has to come after it.
-    for name in layer.animationKeys() ?? [] where name != key {
-      guard let other = layer.animation(forKey: name) as? CAPropertyAnimation, other.isAdditive,
-        other.keyPath?.hasPrefix("transform") == true
-      else { continue }
-      layer.removeAnimation(forKey: name)
-      layer.add(other, forKey: name)
-    }
   }
 }

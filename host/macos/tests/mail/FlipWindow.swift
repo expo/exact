@@ -174,6 +174,21 @@ extension ExactMacAppDelegate {
     let grown = shown("panel").height - closed[0].height - 30 * share(ease)
     let moved = shown("below").centre.y - closed[1].centre.y - 30 * share(ease)
     if abs(grown) > 0.6 || abs(moved) > 0.6 { wrong.append("the open drawer: \(grown) \(moved)") }
+    // A turn that starts during a slide lets the slide go on.
+    let late = view("late").layer!
+    let still = shown("late")
+    let time = root.timeOffset
+    _ = view("slide").accessibilityPerformPress()
+    until("the slide") { late.animation(forKey: "exact.transform.translation.x") != nil }
+    start()
+    at(time + 0.05)
+    let gone = share(even)
+    _ = view("turn").accessibilityPerformPress()
+    until("the turn") { late.animation(forKey: "exact.rotate") != nil }
+    at(time + 0.1)
+    let slid = shown("late").centre.x - still.centre.x - 60 * share(ease)
+    let turned = shown("late").angle - 90 * (share(even) - gone)
+    if abs(slid) > 0.6 || abs(turned) > 0.6 { wrong.append("the late turn: \(slid) \(turned)") }
     /// The clocks of a size on the layers that paint a box.
     func clocks(_ name: String) -> [String] {
       let box = view(name) as! SceneBoxView
