@@ -2204,8 +2204,8 @@ component App
 ```
 
 - In place of another `if`, keep the shape and hide it with a value: `fill=(on ? "red" : "none")`,
-  or `r=(on ? 10 : 0)` on a host other than Android. In place of a `for`, draw the list on Linux
-  and Windows as one `path` whose `d` a `fn` computes. On Android put the `for` around the `svg`.
+  or `r=(on ? 10 : 0)`. In place of a `for`, draw the list on Android, Linux and Windows as one
+  `path` whose `d` a `fn` computes.
 - An icon the platform has is `image "symbol:<role>"`, drawn from each host's own set; a one-colour
   SVG file is an `app.forma` icon (`contract vocab symbols`), and an `.svg` asset is an
   `image` source too.

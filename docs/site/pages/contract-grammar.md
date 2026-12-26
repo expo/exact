@@ -1095,6 +1095,25 @@ On macOS, a file input is a button with the title from `aria-label`, or "Choose 
 
 A file input passes a list of `Picked` records to its `change` action. To add a file your app already holds to the same list, supply all seven fields. For example, `Picked(path="app:/tmp/a.jpg", name="a.jpg", type="image/jpeg", size=42000, width=some(640), height=some(480), duration=none)` describes a photo.
 
+On Linux, a file input can have an `error` action. It runs once when the files that a person chose could not be copied, for example because one of them is gone, and gets the message `"copy-failed"`. The app gets none of the files, `input` and `change` do not run, and the button keeps its title. Without an `error` action, the window shows a message instead. The window also shows a message of its own, and the action does not run, when the person must wait for another import to finish. `exact check` refuses `error` on a file input when you name another host. A check without a host accepts it, also with `--strict`.
+
+```contract
+component App:
+  state names: string[] = []
+  state problem = ""
+  action loaded(files: Picked[]):
+    names = files.slice(0, 100).map(f => f.name)
+    problem = ""
+  action failedImport(message: string):
+    problem = "Could not import the files. Try again."
+  view:
+    column:
+      input type="file" multiple aria-label="Import" change=loaded error=failedImport
+      text problem
+      for name in names key=name:
+        text name
+```
+
 Give the size in bytes, dimensions in pixels and duration in seconds. Use `none` for unknown dimensions or duration. Building or updating a `Picked` record does not read the file or grant access to it.
 
 List methods leave the original list unchanged. Use `xs.concat([x])`, `xs.append(x)`, `xs.prepend(x)` or `xs.toggle(x)` instead of a spread. `xs.prepend(x, 20)` and `xs.toggle(x, 20)` also keep at most the first 20 items.
@@ -1385,10 +1404,11 @@ State can change these values of a shape. A choice is one between literals, as i
 | Value | Web | iOS, macOS, Linux, Windows | Android |
 | --- | --- | --- | --- |
 | `fill`, `stroke` | A choice | Yes | Yes |
-| `d`, `points`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry`, the `width` and `height` of a `rect`, the end points of a `line` | Yes | Yes | No |
-| `stroke-width`, `stroke-opacity`, `stroke-dasharray`, `stroke-dashoffset` | A choice | Yes | No |
+| `d`, `points`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry`, the `width` and `height` of a `rect`, the end points of a `line` | Yes | Yes | Yes |
+| `stroke-width`, `stroke-opacity` | A choice | Yes | Yes |
+| `stroke-dasharray`, `stroke-dashoffset` | A choice | Yes | No |
 
-`pathLength` takes a literal everywhere except on Android. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
+`pathLength` takes a literal everywhere except on Android. A shape with dashes keeps a literal outline there. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
 
 To fill or stroke a shape with a gradient on the web and iOS, define the gradient in the same `svg` and name its `id`:
 
@@ -1499,9 +1519,10 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 
 | State | Hosts |
 | --- | --- |
-| `:hover`, `:focus-visible` | Web. The other hosts accept the block and show the resting style. |
+| `:hover` | Web, Android, Linux. Android and Linux draw every row but `box-shadow` and `outline`. iOS and macOS accept the block and show the resting style. |
+| `:focus-visible` | Web. The other hosts accept the block and show the resting style. |
 | `:active` | Web, iOS, macOS, Android. iOS, macOS and Android take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). Linux and Windows refuse the block. |
-| `#name:` in one of these three | Web, and in `:active` iOS and Android, with the rows of the line above. In `:active`, macOS accepts the same rows as iOS and Android and shows the child's resting style, and Linux and Windows refuse the block. In `:hover` and `:focus-visible`, the other hosts accept it and show the resting style. |
+| `#name:` in one of these three | Web. In `:hover` also Android and Linux. In `:active` also iOS and Android, with the rows of the line above; macOS accepts the same rows and shows the child's resting style, and Linux and Windows refuse the block. In `:hover` and `:focus-visible`, the other hosts accept it and show the resting style. |
 | `:disabled`, `:checked` | All five |
 
 A native control draws its own states, so most state blocks need an element that you style yourself, such as a `button` with `appearance="none"` (`lower-state-target`). Native buttons and list rows still accept `:active`, and native controls accept `:focus-visible` with `outline*` rows. `:hover` and `:focus-visible` require literal rows (`lower-state-literal`), while `:active`, `:disabled` and `:checked` accept expressions on an element (inside a plain `style`, all rows are literals).

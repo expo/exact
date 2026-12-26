@@ -36,12 +36,38 @@ class ExactCanvasView(
         if (PULL_REFRESH) scene.refreshSettlement(this, id, wireKind)?.let { return it }
         return (if (SLIDERS) scene.sliderSettlement(this, id, wireKind) else null) ?: gestures.releaseSettlement(id, wireKind)
     }
-    /** Where the node takes touches. A pressed control is drawn with [gestureTransform]. */
+    /** Where the node takes touches. A pressed or hovered control is drawn with [gestureTransform]. */
     internal fun restingTransform(id: Int): GestureController.TransformState? = gestures.transformFor(id)
     internal fun gestureTransform(id: Int): GestureController.TransformState? {
-        val transform = gestures.transformFor(id)
+        var transform = gestures.transformFor(id)
         // A lifted row is recorded once for its whole drag, so nothing looks pressed until it drops.
-        return if (PRESS_FEEDBACK && press != null && gestures.hiddenReorderRowId == 0) press.visual(id, transform) else transform
+        if (gestures.hiddenReorderRowId != 0) return transform
+        if (HOVER_LOOK && hover != null) transform = hover.visual(id, transform)
+        return if (PRESS_FEEDBACK && press != null) press.visual(id, transform) else transform
+    }
+
+    private var showsLooks = false
+
+    /** Put the paint of the pointer, and that of a press over it, on the scene. False where it is there already. */
+    private fun beginLooks(): Boolean {
+        if (showsLooks || gestures.hiddenReorderRowId != 0) return false
+        showsLooks = true
+        if (HOVER_LOOK) hover?.beginDraw()
+        if (PRESS_FEEDBACK) press?.beginDraw()
+        return true
+    }
+
+    private fun endLooks() {
+        if (PRESS_FEEDBACK) press?.endDraw()
+        if (HOVER_LOOK) hover?.endDraw()
+        showsLooks = false
+    }
+
+    /** Place views over the canvas by the paint that shows. */
+    internal fun withLooks(place: () -> Unit) {
+        val looks = beginLooks()
+        place()
+        if (looks) endLooks()
     }
     internal fun hasActiveGestureTransforms(): Boolean = gestures.hasActiveTransforms()
     internal fun hiddenReorderRowId(): Int = gestures.hiddenReorderRowId
@@ -152,6 +178,13 @@ class ExactCanvasView(
             gestures.onTransformUpdated?.invoke()
         }
     } else null
+    internal val hover = if (HOVER_LOOK) {
+        hoverFeedback(this, scene) { fields ->
+            if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
+            gestures.onTransformUpdated?.invoke()
+            if (fields) fieldHost?.sync(isDarkMode)
+        }
+    } else null
     private var rippleAt: FieldPlacement? = null
     internal val ax: CanvasAccessibility = CanvasAccessibility(
         this,
@@ -227,6 +260,7 @@ class ExactCanvasView(
         }
         ripple.dropDeadTarget(scene, renderRootOverride)
         if (PRESS_FEEDBACK) press?.sceneUpdated()
+        if (HOVER_LOOK) hover?.sceneUpdated()
         if (SNAP_CHANGES) snaps?.noteStarts()
         if (PULL_REFRESH) scene.showRefreshing()
         if (KEY_SURFACES) syncKeys()
@@ -547,7 +581,8 @@ class ExactCanvasView(
             }
             else -> currentPredictiveBackFrame()
         }
-        if (PRESS_FEEDBACK && gestures.hiddenReorderRowId == 0) press?.beginDraw()
+        if (HOVER_LOOK) hover?.follow()
+        val looks = (HOVER_LOOK || PRESS_FEEDBACK) && beginLooks()
         try {
             if (onlyRoot != 0) {
                 val root = scene.nodeById(onlyRoot)
@@ -573,7 +608,7 @@ class ExactCanvasView(
                 drawNodeBody(rec, row, row.width * density, row.height * density, childrenCanCache = false, childCacheDepth = 1)
             }
         } finally {
-            if (PRESS_FEEDBACK) press?.endDraw()
+            if (looks) endLooks()
             drawPbFrame = null
         }
         if (TEXT_SELECTION) scene.drawHandles(this, canvas)
@@ -677,6 +712,7 @@ class ExactCanvasView(
             !(EXACT_BACKDROP_BLUR_ENABLED && scene.backdrops.blocksCache(node.id)) &&
             (!BOX_SHADOWS || !scene.shadowBranch(node)) &&
             (!PRESS_FEEDBACK || press?.repaints(node) != true) &&
+            (!HOVER_LOOK || hover?.repaints(node) != true) &&
             (pb == null || !pb.isBypassCacheNode(node.id)) &&
             !isOverlayLeaf &&
             node.kind != KIND_SVG &&
@@ -1387,6 +1423,7 @@ class ExactCanvasView(
         cancelActiveInteractionForPredictiveBack()
         if (ExactPredictiveBack.ENABLED) cancelPredictiveBackImmediate(clearGestureFence = true)
         if (PRESS_FEEDBACK) press?.clear()
+        if (HOVER_LOOK) hover?.clear()
         if (PRESS_DETAIL) rippleLayer.tag = null
         ax.detach()
         super.onDetachedFromWindow()
