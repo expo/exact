@@ -272,6 +272,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/KeyboardDismissalTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ScrollDragsTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PullRefreshTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/ScrollZoomTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/KeySurfaceTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasHandoffTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasContactTest.java"));
@@ -385,7 +386,7 @@ object PlainStubParityTest {
         check(!MATERIAL_BACKDROPS)
         check(!EXACT_PAGE)
         check(!EXACT_WALL_CLOCK) { "stub build must compile with EXACT_WALL_CLOCK=false" }
-        check(!SCROLL_SNAP && !PULL_REFRESH)
+        check(!SCROLL_SNAP && !PULL_REFRESH && !SCROLL_ZOOM)
         check(!LIST_REVEALS && !FIELD_COMMANDS && !DISCLOSURES)
         check(!CANVAS_SCROLL)
         val measurer = TextMeasurer(1f)
@@ -606,6 +607,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollDragsStubKt.class")).unwrap();
     fs::remove_file(android.join("PullRefreshStubKt.class")).unwrap();
+    fs::remove_file(android.join("ScrollZoomStubKt.class")).unwrap();
     fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
     fs::remove_file(android.join("TextLanguageStubKt.class")).unwrap();
     fs::remove_file(android.join("TextSelectionStubKt.class")).unwrap();
@@ -746,6 +748,8 @@ object PlainStubParityTest {
             "ElementActionOwner.class",
             "AccessSetNode.class",
             "PullRefreshHost.class",
+            "ZoomNode.class",
+            "ScrollZoomHost.class",
             "PressHost.class",
             "PressFeedback.class",
             "KeyframesNative.class",
@@ -1174,6 +1178,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_video_classes.join("exact/android/LayoutPanStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ScrollSnapStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/PullRefreshStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/ScrollZoomStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ExactGradientsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/AtomsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/FieldDecorationsStubKt.class")).unwrap();

@@ -52,6 +52,7 @@ pub struct Node {
     pub clip: Option<[f32; 4]>,
     pub content_width: f32,
     pub content_height: f32,
+    pub max_zoom: Option<f32>,
     pub background: u32,
     pub light_icons: Option<bool>,
     /// Whether each layer is inset, its lengths and its ink. The first layer is on top.
@@ -404,6 +405,9 @@ impl Mirror {
                 let (w, h, _lo, _hi) = (r.f32(), r.f32(), r.f32(), r.f32());
                 node.content_width = w;
                 node.content_height = h;
+                let zooms = node.kind == exact_scene::Kind::Scroll as u8
+                    && node.flags & exact_android::FLAG_SCROLL_ZOOM != 0;
+                node.max_zoom = zooms.then(|| r.f32());
             }
             if mask & MASK_CHILDREN != 0 {
                 let count = r.u32();

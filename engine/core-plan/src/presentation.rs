@@ -431,6 +431,8 @@ impl Presentation {
                     "none" => 1,
                     "pan-x" => 2,
                     "pan-y" => 3,
+                    // Pans take the bits in between.
+                    "manipulation" => 32,
                     _ => return None,
                 }
             }
@@ -781,6 +783,10 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
                     row.photo = photo;
                 }
             }
+        }
+        // Only a `scroll` that zooms tells `manipulation` from `auto`.
+        if row.touch == 32 && !node_bindings(plan, &node).any(|b| b.is_prop(PropId::MaxZoom)) {
+            row.touch = 0;
         }
         let hears = |event| {
             node.handlers

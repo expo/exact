@@ -43,7 +43,8 @@ class ExactCanvasView(
         // A lifted row is recorded once for its whole drag, so nothing looks pressed until it drops.
         return if (PRESS_FEEDBACK && press != null && gestures.hiddenReorderRowId == 0) press.visual(id, transform) else transform
     }
-    internal fun hasActiveGestureTransforms(): Boolean = gestures.hasActiveTransforms()
+    internal fun hasActiveGestureTransforms(): Boolean =
+        gestures.hasActiveTransforms() || SCROLL_ZOOM && scene.anyZoomed()
     internal fun hiddenReorderRowId(): Int = gestures.hiddenReorderRowId
     private var nativeTransformListener: (() -> Unit)? = null
     private var videoTransformListener: (() -> Unit)? = null
@@ -208,6 +209,7 @@ class ExactCanvasView(
 
     fun onSceneUpdated() {
         if (TEXT_SELECTION) scene.keepSelection(this)
+        if (SCROLL_ZOOM) scene.placeZooms(this)
         syncGesturesFromScene()
         // A removed destination can leave a live owner with a final offset to report.
         if (flinging && LIST_REVEALS && downHit?.landing?.let { it() == null } == true) stopFling()
@@ -266,6 +268,7 @@ class ExactCanvasView(
         if (SCROLL_DRAGS) drags?.ended()
         if (SLIDERS) scene.cancelSlide(this)
         if (PULL_REFRESH) scene.cancelPull(this)
+        if (SCROLL_ZOOM) scene.cancelZoomTouch(this)
         if (LAYOUT_PANS) gestures.cancelLayoutPan(downHit)
         cancelActivePress()
         releaseVelocityTracker()
@@ -418,6 +421,22 @@ class ExactCanvasView(
         scrolledLocally(node)
         if (report) reports.moved(node)
         if (report) reports.offer(node, force = false)
+    }
+
+    /** Moves a zoomed scroller on both axes. [restPan] ends the movement. */
+    internal fun panTo(node: SceneNode, x: Float, y: Float) {
+        val report = node.moveScroll(x.coerceIn(0f, node.maxScrollX), y.coerceIn(0f, node.maxScrollY))
+        scrolledLocally(node)
+        if (report) {
+            reports.moved(node)
+            reports.offer(node, force = false)
+        }
+        invalidate()
+    }
+
+    internal fun restPan() {
+        reports.flush(renderRootOverride)
+        reports.end()
     }
 
     internal fun scrollRows(node: SceneNode, y: Float) {
@@ -833,7 +852,7 @@ class ExactCanvasView(
                 val requestW = scene.keyboardMotion.imageWidth(node)?.times(density) ?: if (node.animatingLayout) node.width * density else wPx
                 val requestH = scene.keyboardMotion.imageHeight(node)?.times(density) ?: if (node.animatingLayout) node.height * density else hPx
                 val fit = if (IMAGE_BLUR) scene.imageFit(node, density) else node.objectFit
-                val ready = images.getOrFetch(node.imageUrl, ceil(requestW).toInt(), ceil(requestH).toInt(), fit)
+                val ready = scene.pictureFor(node, requestW, requestH) { w, h -> images.getOrFetch(node.imageUrl, w, h, fit) }
                 val sharp = if (SHARED_ELEMENTS) scene.shared.picture(node, ready) else ready
                 val bmp = if (IMAGE_BLUR) scene.shownImage(node, sharp) else sharp
                 if (bmp != null) {
@@ -883,7 +902,7 @@ class ExactCanvasView(
                 val visTop = scrollY - margin
                 val visBottom = scrollY + hPx / density + margin
                 drawChildren(
-                    target, node.children, canCache = true, cacheDepth = 0,
+                    target, node.children, canCache = !node.zooms, cacheDepth = 0,
                     clipLeftDp = visLeft, clipRightDp = visRight,
                     clipTopDp = visTop, clipBottomDp = visBottom,
                     suppressVideoPunch = suppressVideoPunch, skipCovered = true,
@@ -1019,6 +1038,7 @@ class ExactCanvasView(
             }
         }
         if (SLIDERS && action != MotionEvent.ACTION_DOWN && scene.slide(this, event)) return true
+        if (SCROLL_ZOOM && action != MotionEvent.ACTION_DOWN && scene.touchZoom(this, event)) return true
         if (TEXT_SELECTION && action != MotionEvent.ACTION_DOWN && scene.touchSelection(this, event)) return true
         if (CONTEXT_MENUS && action != MotionEvent.ACTION_DOWN && scene.touchContext(this, event)) return true
         if (PULL_REFRESH && action == MotionEvent.ACTION_POINTER_DOWN) scene.cancelPull(this)
@@ -1106,6 +1126,7 @@ class ExactCanvasView(
                     gestures.onTouchEvent(event, hits.gestureChain(), hits.scrollId)
                 }
                 if (SLIDERS) scene.holdSlider(this, hits, event)
+                if (SCROLL_ZOOM) scene.holdZoom(this, hits, event)
                 if (TEXT_SELECTION) scene.holdText(this, hits, event)
                 val pressed = scene.nodes[downTargetId]
                 if (downTargetId != 0 && pressed != null && hits.pressableW > 0f && hits.pressableH > 0f &&
@@ -1245,7 +1266,7 @@ class ExactCanvasView(
         return super.onTouchEvent(event)
     }
 
-    private val draggingScroll get() = dragging && activeScrollId != 0 && activeScrollAxis != SCROLL_AXIS_NONE
+    internal val draggingScroll get() = dragging && activeScrollId != 0 && activeScrollAxis != SCROLL_AXIS_NONE
     private val capturedScroll get() = if (draggingScroll) activeScrollId else 0
     private val movingScroll get() = if (flinging || wheeling) activeScrollId else gestures.autoScrollListId
 

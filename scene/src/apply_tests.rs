@@ -210,6 +210,7 @@ pub(super) fn populate_all_sides_for_node(
             .row_templates
             .insert(key, (RowTemplate { node, template_id: node % 4 }, String::new()));
         sides.sparse.text_languages.insert(key, (TextLanguage::new(node), "ja".into()));
+        sides.sparse.scroll_zooms.insert(key, (ScrollZoom::new(node, 4.), String::new()));
         sides.sparse.runtime_vectors.insert(
             key,
             (

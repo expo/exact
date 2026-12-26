@@ -76,6 +76,7 @@ plan_answers \
     --has-scene-overflow \
     --has-scroll-drags \
     --has-scroll-snap \
+    --has-scroll-zoom \
     --has-select \
     --has-set-scheme \
     --has-share \
@@ -177,6 +178,7 @@ read -r \
     has_scene_overflow \
     has_scroll_drags \
     has_scroll_snap \
+    has_scroll_zoom \
     has_select \
     has_set_scheme \
     has_share \

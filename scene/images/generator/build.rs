@@ -723,6 +723,7 @@ fn main() {
         "vector_images",
         "sdui",
         "text_language",
+        "scroll_zoom",
         "tier2_text",
     ] {
         println!("cargo:rustc-check-cfg=cfg(exact_{cfg})");
@@ -852,7 +853,7 @@ fn main() {
     });
     runtime.filter(&mut table);
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
-        for feature in ["sdui", "text_language"] {
+        for feature in ["sdui", "text_language", "scroll_zoom"] {
             let cfg = format!("CARGO_CFG_EXACT_{}", feature.to_uppercase());
             if env::var_os(cfg).is_none() {
                 omit(&mut table, &["tables"], feature);
@@ -980,6 +981,8 @@ pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
     omit(&mut selected, &["tables"], "sdui");
     #[cfg(all(target_os = "android", not(exact_text_language)))]
     omit(&mut selected, &["tables"], "text_language");
+    #[cfg(all(target_os = "android", not(exact_scroll_zoom)))]
+    omit(&mut selected, &["tables"], "scroll_zoom");
     runtime.reader_table(selected)
 }
 
@@ -1142,10 +1145,14 @@ fn generate(table: &Value, suffix: &str) {
     let mut literal = table.clone();
     let tables = literal["tables"].as_array_mut().unwrap();
     let all = tables.len();
-    // A build that names its features keeps the languages without the colour roles.
-    let language = env::var_os("CARGO_CFG_EXACT_TEXT_LANGUAGE").is_some();
-    tables
-        .retain(|r| r["sparse_extension"] != true || (language && r["feature"] == "text_language"));
+    // A build that names its features keeps these tables without the colour roles.
+    let named = ["text_language", "scroll_zoom"].map(|feature| {
+        let cfg = format!("CARGO_CFG_EXACT_{}", feature.to_uppercase());
+        env::var_os(cfg).map(|_| feature)
+    });
+    tables.retain(|r| {
+        r["sparse_extension"] != true || named.iter().flatten().any(|&name| r["feature"] == name)
+    });
     literal["reserved_arrays"] = (all - tables.len()).into();
     generate_catalogue(&literal, suffix, false);
     if scene_colours() {

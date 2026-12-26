@@ -5385,6 +5385,17 @@
         ["node", "u32"],
         ["tag", "str", "The BCP 47 tag that the text inherits from the nearest `lang`."]
       ]
+    },
+    {
+      "name": "ScrollZoom",
+      "rows": "scroll_zooms",
+      "feature": "scroll_zoom",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["max", "f32", "The most that a person can zoom the scroller's child, at least 1."]
+      ]
     }
   ],
   "uikit_styles": {
