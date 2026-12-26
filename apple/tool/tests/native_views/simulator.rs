@@ -109,6 +109,17 @@ fn check_product_on(
 }
 
 #[test]
+#[ignore = "opens the system dictionary of an owned iOS simulator"]
+fn the_system_dictionary_closes_with_its_route() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "dictionary",
+        "../../../modules/packages/dictionary/tests/words/app.contract",
+        "testLookUp",
+        include_str!("../../../../modules/packages/dictionary/tests/words/Observe.swift"),
+    )
+}
+
+#[test]
 #[ignore = "types into the fields of an account app on an owned iOS simulator"]
 fn an_app_with_an_origin_limits_its_fields() -> exact_apple_tool::Result<()> {
     use exact_apple_tool::build;

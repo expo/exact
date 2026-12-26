@@ -93,10 +93,10 @@ pub(crate) fn wire(
     Ok((body, Shape::from_plan(plan, source.ty)?))
 }
 
-/// The element beside which AppKit shows a definition, if the call names one.
+/// The element beside which AppKit shows the result of a standard package's call.
 #[cfg(exact_host_appkit)]
 fn named_element(target: &str, args: &[u8]) -> Option<String> {
-    return_if!(target != "local/@exact/dictionary.lookUp" => None);
+    return_if!(!target.starts_with("local/@exact/") => None);
     let args: serde_json::Value = serde_json::from_slice(args).ok()?;
     Some(args.get("element")?.as_str()?.to_owned())
 }

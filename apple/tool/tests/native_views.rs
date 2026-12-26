@@ -983,9 +983,6 @@ mod browser;
 #[path = "native_views/context.rs"]
 mod context;
 #[cfg(target_os = "macos")]
-#[path = "native_views/dictionary.rs"]
-mod dictionary;
-#[cfg(target_os = "macos")]
 #[path = "native_views/fixture.rs"]
 mod local_fixture;
 
