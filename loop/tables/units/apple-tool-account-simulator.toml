@@ -45,6 +45,7 @@ paths = [
   "tools/browser/cargo.rs",
   "vector/tests/arguments",
   "vector/tests/clips",
+  "vector/tests/dashes",
   "vector/tests/gradients",
 ]
 

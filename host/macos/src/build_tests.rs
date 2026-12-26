@@ -249,7 +249,7 @@ component App:
   action send:
     draft = ""
   action receive(e: DragEvent):
-    draft = e.files.join(",")
+    draft = e.files.map(f => f.name).join(",")
   view:
     column dropAccept="x-exact/file" drop=receive:
       audio "assets/song.mp3" controls=true
@@ -382,6 +382,18 @@ fn buttons_in_the_designs_accent_typecheck_without_an_accent_color() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn moving_dashes_typecheck_and_reach_the_view() {
+    let config = super::MacosAppConfig::defaults_for("Strokes");
+    let source = include_str!("../../../vector/tests/dashes/app.contract");
+    let plan = contract::compile(source).unwrap();
+    let selected = super::select_for_plan(&plan, &config, true);
+    let (_, links) = super::emit_links(&selected);
+    assert!(links.contains("vecView.setDashOffset(node, CGFloat(val.dash_offset))"));
+    typecheck_host(&config, selected);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn image_events_links_typecheck_with_host_sources() {
     let (config, selected) = image_events_release();
     typecheck_host(&config, selected);
@@ -435,10 +447,8 @@ fn typecheck_host(config: &super::MacosAppConfig, selected: super::SelectedPlan)
         ])
         .arg(super::swift_target_triple(&config.minimum_os))
         .args(super::swift_imports(&work))
+        .args(super::swift_defines(&selected))
         .args(super::host_sources(&selected, &work, false));
-    if selected.captured.is_some_and(|c| c.shown) {
-        compile.args(["-D", "CAPTURED_SHOWN"]);
-    }
     let output = compile.output().unwrap();
     assert!(
         output.status.success(),
@@ -986,6 +996,7 @@ fn missing_native_features_prevent_reuse() {
     assert!(host.capabilities().contains("core.bound_path"));
     assert!(host.capabilities().contains("core.select_control"));
     assert!(host.capabilities().contains("vector_metrics"));
+    assert!(host.capabilities().contains("vector_dashes"));
     let mut app = host.clone();
     app.dialog_commands = false;
     assert!(app.capabilities().is_subset(&host.capabilities()));
@@ -1298,7 +1309,7 @@ module:
 component App:
   mutation result as shape Inspection
   action receive(EVENT):
-    let path = match PATHS.at(0) { case some(f) => f, case none => "" }
+    let path = match FILES.at(0) { case some(f) => f.path, case none => "" }
     if path != "":
       send result = inspect(path=path)
   view:
@@ -1306,19 +1317,14 @@ component App:
 "#;
     let drop = "view dropAccept=\"x-exact/file\" drop=receive:\n      text \"Inspect\"";
     let input = "input type=\"file\" change=receive aria-label=\"Inspect\"";
-    for (event, paths, view, scope) in [
+    for (event, files, view, scope) in [
         ("event: DragEvent", "event.files", drop, "app:/data"),
         ("event: DragEvent", "event.files", drop, "app:/tmp"),
-        (
-            "files: Picked[]",
-            "files.map(f => f.path)",
-            input,
-            "app:/tmp",
-        ),
+        ("files: Picked[]", "files", input, "app:/tmp"),
     ] {
         let source = source
             .replace("EVENT", event)
-            .replace("PATHS", paths)
+            .replace("FILES", files)
             .replace("VIEW", view);
         fs::write(app.join("app.contract"), source).unwrap();
         let manifest = serde_json::json!({

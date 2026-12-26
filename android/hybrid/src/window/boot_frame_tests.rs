@@ -307,3 +307,51 @@ fn iframe_reload_with_a_dynamic_non_frame_target_does_not_enter_the_field_tail()
     session.take_and_acknowledge_delta();
     assert!(session.take_delta().is_none());
 }
+
+#[cfg(all(exact_native, exact_android_frames))]
+#[test]
+fn a_frame_takes_the_height_of_its_document_and_keeps_its_cap() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      iframe src="data:text/html,A\nB" width=200 frame-sizing="content-height" max-height=300
+      iframe src="data:text/html,C" width=200 frame-sizing="auto"
+"#,
+    )
+    .unwrap();
+    let mut session = open_with_kept(&Store::default(), &plan, None);
+    let bytes = session.take_and_acknowledge_delta().unwrap();
+    let frames: Vec<_> = bytes
+        .windows(9)
+        .filter(|w| w.starts_with(b"EXWF"))
+        .map(|w| (u32::from_le_bytes(w[4..8].try_into().unwrap()), w[8]))
+        .collect();
+    let [(fits, 128), (plain, 0)] = frames[..] else {
+        panic!("{frames:?}")
+    };
+    let height = |session: &Session, id| session.snapshot().item(id).unwrap().node.height;
+    let report = |session: &mut Session, value: &str| {
+        let header = session.snapshot().header;
+        let generation = session.snapshot().item(fits).unwrap().node.generation;
+        let kind = exact_scene::NativeEvent::IntrinsicSize as u32;
+        session.native_event(header.revision, fits, generation, kind, value.into(), 1);
+        session.take_and_acknowledge_delta();
+    };
+    assert_eq!(height(&session, fits), 150.);
+    report(&mut session, "200.0\n240.5\ndata:text/html,A\nB");
+    assert_eq!(height(&session, fits), 240.5);
+    // Another source, another width, a height that is no number and a short report.
+    for refused in [
+        "200.0\n90.0\ndata:text/html,A",
+        "180.0\n90.0\ndata:text/html,A\nB",
+        "200.0\nNaN\ndata:text/html,A\nB",
+        "200.0\n90.0",
+    ] {
+        report(&mut session, refused);
+        assert_eq!(height(&session, fits), 240.5, "{refused}");
+    }
+    report(&mut session, "200.0\n480.0\ndata:text/html,A\nB");
+    assert_eq!(height(&session, fits), 300.);
+    assert_eq!(height(&session, plain), 150.);
+}

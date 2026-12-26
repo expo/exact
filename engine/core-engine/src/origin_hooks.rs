@@ -7,7 +7,6 @@ use exact_core::scene_delta::ReaderProjection;
 use exact_core_plan::{ActionHook, MAX_CLOCK};
 use exact_plan::Value;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 /// The `lang` of an element, or of the nearest element around it that has one.

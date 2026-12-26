@@ -47,8 +47,9 @@ fn every_generated_event_has_one_disposition() {
             ),
         }
     }
-    assert_eq!(kinds.len(), 93);
+    assert_eq!(kinds.len(), 94);
     assert_eq!(admit(E::Compositionend).unwrap().dom, "compositionend");
+    assert_eq!(admit(E::Compositionstart).unwrap().dom, "compositionstart");
     assert!(admit(E::Dragstart).is_err());
     assert!(admit(E::Dragend).is_err());
     assert!(admit(E::Dragover).is_err());
@@ -236,6 +237,31 @@ fn event_payloads_only_require_a_picker_for_a_drop_that_takes_files() {
 }
 
 #[test]
+fn a_rows_toggle_is_refused_where_it_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.rows","name":"Rows"}}"#,
+    )
+    .unwrap();
+    let source = r#"component App:
+  state shown = false
+  action remove:
+    shown = false
+  action swiped(event: ToggleEvent):
+    shown = event.newState == "open"
+  view:
+    column:
+      row delete=remove toggle=swiped:
+        text `${shown}`
+"#;
+    let findings = exact_static_web::check_source(&dir.path().join("app.contract"), source);
+    let refused =
+        |d: &exact_diag::Diagnostic| d.message.contains("reports no `toggle`") && d.range.is_some();
+    assert!(findings.iter().any(refused), "{findings:?}");
+}
+
+#[test]
 fn event_payloads_of_a_drag_need_a_drop_action() {
     let entry = root().join("apps/web-fixture/events/app.contract");
     let source = |events: &str| {
@@ -303,6 +329,72 @@ component Zone:
     // A page that only takes files carries none of the tracking.
     let html = published_html(&source("drop=leave"));
     assert!(html.contains("dragover") && !html.contains("dragenter"));
+}
+
+#[test]
+fn event_payloads_of_a_drop_follow_the_types_its_target_names() {
+    let entry = root().join("apps/web-fixture/events/app.contract");
+    let source = |zone: &str, reads: &str| {
+        format!(
+            r#"component App:
+  state seen = 0
+  action receive(e: DragEvent):
+    seen = {reads}.length
+  view:
+    column{zone}:
+      text seen.toString()
+"#
+        )
+    };
+    let refused = |zone: &str| {
+        let findings = exact_static_web::check_source(&entry, &source(zone, "e.items"));
+        findings
+            .iter()
+            .map(|d| d.message.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    // Text needs no module that picks files.
+    assert_eq!(refused(r#" dropAccept="text/plain" drop=receive"#), "");
+    for (zone, reason) in [
+        (
+            r#" dropAccept="text/plain, .csv" drop=receive"#,
+            "pickFiles",
+        ),
+        (
+            r#" dropAccept="text/plain, x-exact/card" drop=receive"#,
+            "can carry `x-exact/card`",
+        ),
+        (
+            r#" dropAccept="X-Exact/card" drop=receive"#,
+            "can carry `X-Exact/card`",
+        ),
+        (r#" dropAccept="csv" drop=receive"#, "cannot name `csv`"),
+        (r#" dropAccept="image/*," drop=receive"#, "cannot name ``"),
+    ] {
+        let message = refused(zone);
+        assert!(message.contains(reason), "{zone}: {message}");
+    }
+    // A page without a drop target has none of this, and only a target for files guards the page.
+    let guard = "e.composedPath()[0].closest";
+    let page = |zone: &str| {
+        published_html(
+            &source(zone, "e.items")
+                .replace("(e: DragEvent)", "")
+                .replace("e.items", "\"a\""),
+        )
+    };
+    for (zone, guards, lists) in [
+        (" pointerdown=receive", false, false),
+        (" drop=receive", true, false),
+        (r#" dropAccept=".csv" drop=receive"#, true, true),
+        (r#" dropAccept="text/plain" drop=receive"#, false, true),
+    ] {
+        let html = page(zone);
+        assert_eq!(html.contains(guard), guards, "{zone}");
+        assert_eq!(html.contains("dropAccepts"), lists, "{zone}");
+        assert_eq!(html.contains("dragover"), zone.contains("drop="), "{zone}");
+    }
 }
 
 #[test]

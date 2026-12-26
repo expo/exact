@@ -393,7 +393,8 @@ fn seeded_a_document_hears_the_app_in_order_from_its_start() {
 #[ignore = "compiles and runs a document that looks for the network"]
 fn seeded_a_document_with_scripts_reaches_no_network() {
     let program = "tests/ReaderNetwork.swift";
-    assert!(run_reader(program, &[], ("", "")));
+    let shared = ["tests/NetworkRoads.swift"];
+    assert!(run_reader(program, &shared, ("", "")));
     for fault in [
         ("delete window.RTCPeerConnection", ""),
         // A child frame whose own load is refused keeps the constructor.
@@ -401,7 +402,7 @@ fn seeded_a_document_with_scripts_reaches_no_network() {
         ("config.userContentController.add(list)", ""),
         ("\"exact:document\"", "\"about:blank\""),
     ] {
-        assert!(!run_reader(program, &[], fault), "{fault:?}");
+        assert!(!run_reader(program, &shared, fault), "{fault:?}");
     }
 }
 

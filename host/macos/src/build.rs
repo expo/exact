@@ -11,7 +11,9 @@ use publish::{copy_dir_recursive, directory_bytes};
 
 pub use crate::links::emit_links;
 use crate::package::{self, run_tool, MacosPackage, ReleaseOptions};
-pub use crate::select::{macos_target_triple, select_for_plan, swift_target_triple, SelectedPlan};
+pub use crate::select::{
+    macos_target_triple, select_for_plan, swift_defines, swift_target_triple, SelectedPlan,
+};
 use crate::{plist::render_plan_plist, select, MacosAppConfig, MacosBuildOptions, MacosProduct};
 use exact_apple_tool::{
     build::{
@@ -304,6 +306,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
             s.vectors || s.template_icons,
             "apple/vectors/swift/VectorRecord.swift",
         ),
+        (s.vector_dashes, "apple/vectors/swift/VectorDashes.swift"),
         (s.transport, "apple/transport/Carrier.swift"),
     ] {
         if enabled {
@@ -984,9 +987,7 @@ fn build_compiled(
     swift_args.extend_from_slice(&clipboard_args);
     swift_args.extend(swift_imports(work_dir));
     swift_args.extend(swift_job_flags(work_dir, options.release, &help));
-    if selected.captured.is_some_and(|c| c.shown) {
-        swift_args.extend(strings(&["-D", "CAPTURED_SHOWN"]));
-    }
+    swift_args.extend(swift_defines(&selected));
     if reuse_host {
         swift_args.extend(strings(&["-module-name", "ExactHost"]));
         let object = apple_tool!("compile macOS Swift development host" =>
@@ -1173,6 +1174,7 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "transport/Carrier.h",
         "transport/Carrier.swift",
         "vectors/swift/VectorRecord.swift",
+        "vectors/swift/VectorDashes.swift",
         "image-pipeline/ExactAppFiles.swift",
     ] {
         let path = apple.join(source);
@@ -1337,7 +1339,7 @@ pub fn build_dev_generation_observing(
             let mut args = swift_driver(&swift_triple, &sdk);
             args.extend(swift_imports(&work_dir));
             args.extend(development_flags());
-            args.extend(strings(&["-D", "CAPTURED_SHOWN"]));
+            args.extend(swift_defines(&dynamic_selected));
             args.extend(frameworks(&dynamic_selected));
             let sources = host_sources(&dynamic_selected, &work_dir, false);
             args.extend(path_args(sources));
