@@ -340,7 +340,9 @@ const revision = (route, revision) => route.fulfill({json:{revision}});
 test('each parallel reply runs then once with its key, though its row has left', () =>
   exerciseSource(revisions, [[], ['--dev']], async (page, {click}) => {
     const next = await hold(page), shows = reads(page);
-    await page.goto('https://app.test/');
+    const served = await page.goto('https://app.test/');
+    // Nothing reads a failure, so the page has no decoder for one.
+    expect(await served.text()).not.toContain('httpFailure');
     await click('Save a');
     const a = await next();
     expect(a.request().postData()).toBe('{"id":"a"}');

@@ -305,6 +305,7 @@ fn a_parallel_then_receives_the_reply_and_the_key() {
     let failed = REVISIONS.replace("then landed", "then landed on failed(e, id):\n    log = id");
     let both = Plan::decode(&contract::compile(&failed).unwrap().encode()).unwrap();
     assert!(both.failure_action(0).is_some());
+    assert!(both.handles_failures() && !plan.handles_failures());
     assert_ne!(both.failure_action(0), both.mutations[0].then);
     let annotated = REVISIONS.replace("(revision, id)", "(revision: number, id: string)");
     contract::compile(&annotated).unwrap();
@@ -337,6 +338,33 @@ component App:
     lone.mutation_failures.pop();
     assert!(Plan::decode(&lone.encode()).is_err());
     Plan::decode(&plan.encode()).unwrap();
+}
+
+#[test]
+fn a_parallel_then_receives_an_enum_and_mutations_can_share_the_action() {
+    let source = r#"enum Kind = "saved" | "kept"
+component App:
+  state log = ""
+  mutation saved as shape Kind parallel then landed
+  mutation again as shape Kind parallel then landed
+  action save(id: string):
+    send saved = store(id) key=id
+    send again = store(id) key=id
+  action landed(reply, id):
+    log = reply == "saved" ? id : ""
+  view:
+    button log press=save("a")
+"#;
+    for source in [
+        source.to_owned(),
+        source.replace("(reply, id)", "(reply: Kind, id: string)"),
+        source
+            .replace("shape Kind", "shape Kind[]")
+            .replace("reply == \"saved\"", "reply.length == 1"),
+    ] {
+        let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
+        Plan::decode(&plan.encode()).unwrap();
+    }
 }
 
 #[test]
