@@ -5346,6 +5346,7 @@ grow = [
   [27, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
   [2, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
   [5, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
+  [2, "An app sends an app file, or a range of it, as a request body on Linux and Windows without holding it in memory: host/linux opens the files that the app can name, those in its folder and those a person picked, and streams them, and host/windows/app names its folder."],
 ]
 
 [[piece]]
@@ -5908,6 +5909,7 @@ grow = [
   [2, "Compile the examples of every guide. The guide test now reads every page under `docs/site/pages`, so an example that stops compiling fails the gate."],
   [187, "Decoding a JPEG in strips at the size of its box, so a 48 megapixel phone photo opens within the memory limit on Windows and Linux; asked for in an issue."],
   [32, "Apply maxlength in the fields of the Linux desktop and the terminal. `exact check linux` refused `maxlength`, and a terminal app ignored it, so an app had to check the length of a field itself on both."],
+  [183, "An app sends an app file, or a range of it, as a request body on Linux and Windows without holding it in memory: host/linux opens the files that the app can name, those in its folder and those a person picked, and streams them, and host/windows/app names its folder."],
 ]
 
 [[piece]]
