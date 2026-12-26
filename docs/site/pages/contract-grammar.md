@@ -342,7 +342,7 @@ component App:
 ```
 
 - Apply a style with `class=Card`, choose among up to 16 with ternaries, or compose styles in order with `style=[Card, wide ? Wide : none, Inset(amount)]`. `none` applies no style. An element's own attributes win over its class or style list.
-- `style Child = Base with:` copies `Base` and changes some rows.
+- `style Child = Base with:` copies `Base` and changes some rows. Neither can have parameters. Instead, put only the added rows in a style of their own and apply both, as in `style=[Base(active), Child(active)]`.
 - A style with parameters can compute its rows. Apply it with `style=Inset(amount)` or inside `style=[…]`.
 - The rows in a plain style are literals (plus unquoted `animation-timeline=Name` for a declared `timeline`).
 - `@media` widths take a nonnegative pixel number (`600px` or `600`); other units are refused (`syntax-media-unsupported`). `:hover` and `:focus-visible` cannot go inside `@media` (`lower-media-state-literal`).
@@ -779,7 +779,7 @@ component App:
 | `for x in xs key=x` | One request for each item. It excludes `with`, `when` and `else`. |
 | `pages … limit N` | Reads a list page by page, up to `N` pages. `more` asks for the next one. It excludes `with`, `else`, `keep` and `for`. |
 | `else empty(…)`, `else source(…)` | The value until the first answer: a zero record with optional field overrides (`empty(field=val)`), or a fallback source call. |
-| `keep` | Keeps the last answer for the next launch, to show while a new one is on its way and without a connection. The paragraphs below the table say where this works and what deletes the answer. |
+| `keep` | Keeps the last answer for the next launch, to show while a new one is on its way and without a connection. A `when` that turns false takes it off the screen, as without `keep`. The paragraphs below the table say where this works and what deletes the answer. |
 | `transient` | Leaves the answer out of the cache for the next launch. |
 | `queue`, `parallel` | Sends a mutation's requests one after another, or all at once. Without either, a new `send` replaces the one in flight, and `saved = none` cancels it. A reply to a cancelled send is dropped. |
 | `refreshes a, b` | Asks these resources again after a reply or a failure. |

@@ -278,6 +278,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/ScrollDragsTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/SnapChangesTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PullRefreshTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/ExitMotionTest.java"));
+    gestures
+        .push(root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/ExitNative.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ScrollClipTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/KeySurfaceTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasHandoffTest.java"));
@@ -599,6 +602,8 @@ object PlainStubParityTest {
     fs::remove_file(android.join("KeyframesStubKt.class")).unwrap();
     fs::remove_file(android.join("SharedElementsStubKt.class")).unwrap();
     fs::remove_file(android.join("SharedElementsStub.class")).unwrap();
+    fs::remove_file(android.join("ExitMotionStubKt.class")).unwrap();
+    fs::remove_file(android.join("ExitMotionStub.class")).unwrap();
     fs::remove_file(android.join("CaretStubKt.class")).unwrap();
     fs::remove_file(android.join("CompositionStubKt.class")).unwrap();
     assert!(!android.join("CompositionNative.class").exists());
@@ -679,6 +684,7 @@ object PlainStubParityTest {
                 "ElementActionsStubKt",
                 "AccessSetsStubKt",
                 "SharedElementsStub",
+                "ExitMotionStub",
                 "NodeViewsStubKt",
                 "SpinbuttonStubKt",
                 "PressFeedbackStubKt",
