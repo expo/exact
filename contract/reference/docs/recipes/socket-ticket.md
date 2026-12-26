@@ -128,6 +128,14 @@ component App:
     text (down ? "Reconnecting" : match last { case some(book) => book.price.toString(), case none => "No price" })
 ```
 
+```json app.json
+{
+  "app": {"id": "dev.example.feed", "name": "Feed"},
+  "grants": ["net.websocket wss://stream.example.com"],
+  "event_streams": {"last": {"on_event": "record", "on_end": "closed"}}
+}
+```
+
 A price sets the delay back to one second. A button can run `again` to connect
 at once.
 
