@@ -4685,6 +4685,7 @@ interface = "contract/validate/src/lib.rs"
 ceiling = 900
 grow = [
   [2, "`exact verify` accepts a call of a local module's operation that answers nothing."],
+  [29, "`exact verify` reads a localized text as the compiler does, so an app with several languages is not reported as compiled wrongly."],
   [5, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
 ]
 
