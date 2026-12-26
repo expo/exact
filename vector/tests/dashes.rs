@@ -140,19 +140,27 @@ fn what_no_apple_host_draws_is_refused_by_name() {
 }
 
 #[test]
-fn other_hosts_say_what_they_draw() {
-    let plan = contract::compile(STROKES).unwrap();
-    for bake in [bake, bake_android] {
-        let refusal = bake(&plan).unwrap_err();
-        for part in [
-            "a dynamic d; Use literal geometry",
-            "pathLength on <path>; Write stroke-dasharray and stroke-dashoffset as literals in user units",
-            "a dynamic stroke-dashoffset; Write a literal number",
-        ] {
-            assert!(refusal.contains(part), "{part}: {refusal}");
-        }
-        let refusal = bake(&drawing("circle r=9 stroke-dasharray=`${p} 100`")).unwrap_err();
-        assert!(refusal.contains("a dynamic stroke-dasharray; Write a literal list"), "{refusal}");
-        bake(&drawing(r#"path d="M0 0H50" stroke-dasharray="4 2" stroke-dashoffset=1"#)).unwrap();
+fn android_says_what_it_draws() {
+    let refusal = bake_android(&contract::compile(STROKES).unwrap()).unwrap_err();
+    for part in [
+        "a dynamic d; Use literal geometry",
+        "pathLength on <path>; Write stroke-dasharray and stroke-dashoffset as literals in user units",
+        "a dynamic stroke-dashoffset; Write a literal number",
+    ] {
+        assert!(refusal.contains(part), "{part}: {refusal}");
     }
+    let refusal = bake_android(&drawing("circle r=9 stroke-dasharray=`${p} 100`")).unwrap_err();
+    assert!(refusal.contains("a dynamic stroke-dasharray; Write a literal list"), "{refusal}");
+    bake_android(&drawing(r#"path d="M0 0H50" stroke-dasharray="4 2" stroke-dashoffset=1"#)).unwrap();
+}
+
+/// A desktop host cuts a dash list as it draws, so one shape keeps its fill and its dashes.
+#[test]
+fn a_desktop_draws_the_shapes_of_apple_and_no_transition() {
+    bake(&contract::compile(STROKES).unwrap()).unwrap();
+    let literal = drawing(r#"rect width=9 height=9 fill="blue" stroke-dasharray=4"#);
+    assert_eq!(bake(&literal).unwrap(), bake_android(&literal).unwrap());
+    assert_ne!(bake(&literal).unwrap(), bake_uikit(&literal).unwrap());
+    let refusal = bake(&drawing("circle r=p transition=\"r 1s\"")).unwrap_err();
+    assert!(refusal.contains("a transition of r on <circle>; Remove it, or target iOS"), "{refusal}");
 }

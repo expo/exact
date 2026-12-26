@@ -115,7 +115,7 @@ fn the_implicit_empty_drawing_counts_toward_the_arm_limit() {
 }
 
 #[test]
-fn a_bound_svg_name_stays_out_of_the_android_and_uikit_drawing() {
+fn a_bound_svg_name_stays_out_of_the_drawing() {
     let source = r##"component App:
   state label = "Food"
   view:
@@ -127,8 +127,7 @@ fn a_bound_svg_name_stays_out_of_the_android_and_uikit_drawing() {
     let drawing = exact_vector::bake_uikit(&named).unwrap();
     assert_eq!(drawing, exact_vector::bake_uikit(&plain).unwrap());
     assert_eq!(drawing, exact_vector::bake_android(&named).unwrap());
-    let refusal = exact_vector::bake(&named).unwrap_err();
-    assert!(refusal.contains("accessible name") && refusal.contains("literal"), "{refusal}");
+    assert_eq!(exact_vector::bake(&named).unwrap(), exact_vector::bake(&plain).unwrap());
 }
 
 #[test]
@@ -315,7 +314,7 @@ fn baking_keeps_the_fixture_and_names_the_bound_path_target() {
 }
 
 #[test]
-fn paint_only_catalogues_refuse_each_bound_shape_property() {
+fn only_android_refuses_each_bound_shape_property() {
     for (shape, property) in [
         ("path d=outline", "d"),
         ("polyline points=outline", "points"),
@@ -342,8 +341,8 @@ fn paint_only_catalogues_refuse_each_bound_shape_property() {
         ))
         .unwrap();
         exact_vector::bake_uikit(&p).expect(shape);
-        let refusal = exact_vector::bake(&p).expect_err(shape);
-        assert_eq!(refusal, exact_vector::bake_android(&p).expect_err(shape));
+        exact_vector::bake(&p).expect(shape);
+        let refusal = exact_vector::bake_android(&p).expect_err(shape);
         assert!(
             refusal.contains(&format!("a dynamic {property};")) && refusal.contains("literal"),
             "{shape}: {refusal}"

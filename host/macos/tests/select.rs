@@ -630,7 +630,7 @@ fn seeded_bound_vector_shapes_select_bound_path_only_when_used() {
         assert!(links.contains("val.radius"));
     }
     assert!(exact_vector::bake_android(bound_plan).is_err());
-    assert!(exact_vector::bake(bound_plan).is_err());
+    assert!(exact_vector::bake(bound_plan).is_ok());
 
     let static_plan = contract::compile(
         r#"component App:

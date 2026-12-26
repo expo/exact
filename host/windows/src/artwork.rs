@@ -6,6 +6,7 @@ use display::{Picture, Pictures};
 use exact_core_plan::vocab::{NodeType, PropId};
 use exact_plan::{BindingKind, Plan};
 use exact_vector::record::{decode_runtime, Dynamic, Record};
+use exact_vector::shapes::{Drawing, ShapeValues};
 use exact_windows_raster::Inks;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
@@ -25,7 +26,7 @@ pub struct Artwork {
     /// Encoded files by the source an image names.
     pub pictures: BTreeMap<String, Vec<u8>>,
     symbols: BTreeMap<String, Record>,
-    vectors: BTreeMap<u32, Record>,
+    vectors: BTreeMap<u32, Drawing>,
     /// Decodes the HEIC and AVIF stills of the network and the app's folder.
     pub codec: crate::Codec,
     /// Where the app's modules save, which `app:/data/` names.
@@ -40,17 +41,18 @@ impl Artwork {
         symbols: &BTreeMap<String, Vec<u8>>,
         vectors: &BTreeMap<u32, Vec<u8>>,
     ) -> Result<Self, String> {
-        fn records<K: Clone + Ord>(
+        fn read<K: Clone + Ord, V>(
             all: &BTreeMap<K, Vec<u8>>,
-        ) -> Result<BTreeMap<K, Record>, String> {
+            one: impl Fn(&[u8]) -> Result<V, &'static str>,
+        ) -> Result<BTreeMap<K, V>, String> {
             all.iter()
-                .map(|(key, bytes)| Ok((key.clone(), decode_runtime(bytes)?)))
+                .map(|(key, bytes)| Ok((key.clone(), one(bytes)?)))
                 .collect()
         }
         Ok(Self {
             pictures,
-            symbols: records(symbols)?,
-            vectors: records(vectors)?,
+            symbols: read(symbols, decode_runtime)?,
+            vectors: read(vectors, Drawing::read)?,
             codec: Default::default(),
             #[cfg(feature = "own-pictures")]
             folder: None,
@@ -207,6 +209,9 @@ enum Name {
     Vector(u32),
 }
 
+/// What makes two pictures of a drawing equal: its name, colours, bound shapes and size.
+type Key = (Name, Inks, Vec<Option<ShapeValues>>, (u32, u32));
+
 struct Painter {
     artwork: Arc<Artwork>,
     local: Sizes,
@@ -215,24 +220,28 @@ struct Painter {
     own: Option<crate::own_pictures::Own>,
     detail: Detail,
     wake: Box<dyn Fn()>,
-    drawings: HashMap<(Name, Inks, (u32, u32)), Rc<Picture>>,
+    drawings: HashMap<Key, Rc<Picture>>,
     kept: usize,
 }
 
 impl Artist for Painter {
     fn draw(&mut self, art: &Art<'_>) -> Option<Rc<Picture>> {
-        let (name, record) = match art.subject {
+        let parts = match art.subject {
+            Subject::Vector { parts, .. } => parts,
+            Subject::Symbol(_) => &[],
+        };
+        let part = |site| parts.iter().find(|part| part.site == site);
+        let (name, rows) = match art.subject {
             Subject::Symbol(name) => (
                 Name::Symbol(name.to_owned()),
-                self.artwork.symbols.get(name)?,
+                &*self.artwork.symbols.get(name)?.rows,
             ),
-            Subject::Vector { site, .. } => (Name::Vector(site), self.artwork.vectors.get(&site)?),
+            Subject::Vector { site, .. } => {
+                (Name::Vector(site), self.artwork.vectors.get(&site)?.rows())
+            }
         };
         let bound = |row: &exact_vector::record::Row| {
-            let Subject::Vector { parts, .. } = art.subject else {
-                return None;
-            };
-            let part = parts.iter().find(|part| part.site == row.site)?;
+            let part = part(row.site)?;
             Some(match row.what {
                 Dynamic::Fill => part.fill,
                 Dynamic::Stroke => part.stroke,
@@ -242,19 +251,26 @@ impl Artist for Painter {
         let inks = Inks {
             current: art.ink,
             // A part inside a branch that is not shown has no colour.
-            bound: record
-                .rows
-                .iter()
-                .map(|row| bound(row).unwrap_or(0))
-                .collect(),
+            bound: rows.iter().map(|row| bound(row).unwrap_or(0)).collect(),
             dark: art.dark,
         };
         let size = bounded(art.size);
-        let key = (name, inks, size);
+        let follows = rows.iter().filter(|row| row.what.shape().is_some());
+        let shapes = follows.map(|row| part(row.site).map(|part| part.shape.clone()));
+        let key = (name, inks, shapes.collect(), size);
         if let Some(picture) = self.drawings.get(&key) {
             return Some(picture.clone());
         }
-        let pixels = exact_windows_raster::draw(record, &key.1, size)?;
+        let pixels = match art.subject {
+            Subject::Symbol(name) => {
+                exact_windows_raster::draw(self.artwork.symbols.get(name)?, &key.1, size)?
+            }
+            Subject::Vector { site, .. } => {
+                let shapes = |site| part(site).map(|part| part.shape);
+                let now = self.artwork.vectors.get(&site)?.now(shapes);
+                exact_windows_raster::draw(&now, &key.1, size)?
+            }
+        };
         if self.kept + pixels.len() > KEPT {
             self.drawings.clear();
             self.kept = 0;

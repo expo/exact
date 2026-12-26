@@ -415,6 +415,7 @@ const STANDARD: &[&str] = &[
     "text-fit",
     "hints",
     "textarea",
+    "shapes that follow state",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
