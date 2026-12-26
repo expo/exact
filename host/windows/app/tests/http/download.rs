@@ -3,6 +3,7 @@ use super::upload::Window;
 use super::*;
 use exact_js_ibex::capsec_carriers::CarrierError;
 use exact_js_ibex::download::Download;
+use exact_linux::worker::Requests;
 use std::{path::PathBuf, thread};
 
 const MIB: usize = 1 << 20;
