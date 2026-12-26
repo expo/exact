@@ -373,9 +373,56 @@ final class ReferenceDrawShadowView: NSView {
   }
 }
 
+/// The shadows of a card that rounds only its top corners are square at the bottom.
+@MainActor private func checkUnevenCorners() {
+  let host = SessionView(frame: NSRect(x: 0, y: 0, width: 80, height: 60))
+  host.wantsLayer = true
+  let box = SceneBoxView(nodeId: 1, frame: NSRect(x: 10, y: 10, width: 60, height: 40))
+  host.addSubview(box)
+  let snap = Snapshot()
+  let shadows = MacBoxShadowHost()
+  snap.shadows = [1]
+  // The ink at a point of the box.
+  func ink(_ wire: String) -> (Int, Int) -> CGFloat {
+    snap.wire = wire
+    shadows.sync(box, 1, snap, host)
+    let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+    host.cacheDisplay(in: host.bounds, to: rep)
+    let scale = rep.pixelsWide / 80
+    return { rep.colorAt(x: ($0 + 10) * scale, y: ($1 + 10) * scale)!.alphaComponent }
+  }
+  // The top left radius is the whole height, more than half of the box.
+  snap.paints[1] = ExactScenePaint(
+    top_left_x: 40, top_left_y: 40, top_right_x: 12, top_right_y: 12)
+  for (name, wire, out) in [("ring", haloWire, 4), ("line", ringWire, 0), ("soft", softWire, 0)] {
+    let at = ink(wire)
+    let (right, bottom) = (59 + out, 39 + out)
+    precondition(at(-out, -out) == 0 && at(right, -out) == 0, "\(name): ink past a round corner")
+    precondition(
+      at(-out, bottom) > 0.3 && at(right, bottom) > 0.3, "\(name): a square corner is cut")
+    precondition(out == 0 || at(34, -3) > 0.4, "\(name): the stretched middle bends the corner")
+  }
+  // A transform changes the frame of a view, not the box that its insets are drawn in.
+  func outline() -> CGPath { (box.layer!.sublayers!.last as! CAShapeLayer).path! }
+  let whole = outline()
+  box.setFrameSize(NSSize(width: 30, height: 20))
+  box.setBoundsSize(NSSize(width: 60, height: 40))
+  shadows.sync(box, 1, snap, host)
+  precondition(outline() == whole, "a scaled box has other corners")
+  box.setFrameSize(NSSize(width: 60, height: 40))
+  box.setBoundsSize(NSSize(width: 60, height: 40))
+  snap.paints[1] = ExactScenePaint(
+    top_left_x: 40, top_left_y: 40, top_right_x: 40, top_right_y: 40, bottom_right_x: 40,
+    bottom_right_y: 40, bottom_left_x: 40, bottom_left_y: 40)
+  precondition(ink(ringWire)(0, 39) == 0, "the bottom corners stayed square")
+  precondition(box.layer!.sublayers!.last!.mask == nil, "equal corners pay for a mask")
+  shadows.retire(1)
+}
+
 @MainActor private func checkOuterShadows() {
   checkSharpInsets()
   checkSoftInsets()
+  checkUnevenCorners()
   func pixels(_ x: CGFloat, _ y: CGFloat) -> Data {
     let image = MacOuterShadowView.Raster(
       color: 20, offset: CGSize(width: x, height: y), blur: 2, corner: 6, inset: 12, spread: 0,

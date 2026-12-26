@@ -5847,6 +5847,7 @@ grow = [
   [18, "A keyboard on a Linux panel, the system's own included, stops at a field's maxlength, and an input type to which HTML gives no maxlength reports none."],
   [37, "A Linux menu opens beside the box that position-anchor names, in the painted window and in the GTK window, and moves to its button when the box is gone."],
   [171, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
+  [2, "Compile the examples of every guide. The guide test now reads every page under `docs/site/pages`, so an example that stops compiling fails the gate."],
 ]
 
 [[piece]]
@@ -6536,6 +6537,7 @@ grow = [
   [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
   [45, "A right click or a Control-click on a toolbar button opens the button's menu."],
   [210, "A macOS app that sets maxlength cuts typing, pastes, drops and committed compositions in its fields and text areas, and an iOS account app links the same limit as other iOS apps."],
+  [47, "A shadow of a card that rounds only some of its corners follows each corner, instead of the largest radius for all four."],
 ]
 
 [[piece]]
