@@ -783,6 +783,16 @@ fn stylesheet(plan: &Plan) -> String {
             }
         }
     }
+    // The summary of a disclosure has the inset, and the row around it has none.
+    let disclosure = |site| direct(plan, site, PropId::SemanticTag) == Some("details");
+    if included(plan).any(|(site, n)| marked(plan, &n) && disclosure(site)) {
+        let inset = length_metric("-exact-grouped-row-inset");
+        write!(
+            css,
+            "{card} details[{ROW}]{{--exact-separator-lead:{inset}}}"
+        )
+        .unwrap();
+    }
 
     css
 }

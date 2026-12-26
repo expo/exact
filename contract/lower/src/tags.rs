@@ -84,13 +84,7 @@ pub fn tag(name: &str) -> Option<Tag> {
             ],
             &[(PropId::SemanticTag, "widget-surface")],
         ),
-        "column" => view(
-            &[
-                (StyleId::Display, "flex"),
-                (StyleId::FlexDirection, "column"),
-            ],
-            &[],
-        ),
+        "column" => view(COLUMN, &[]),
         "row" => view(
             &[(StyleId::Display, "flex"), (StyleId::FlexDirection, "row")],
             &[],
@@ -1336,6 +1330,7 @@ impl crate::Lowerer<'_> {
         parent_tag: Option<&str>,
         attrs: &[contract_syntax::Attr],
         children: &[contract_syntax::Node],
+        at: contract_syntax::Span,
         scope: &crate::Scope,
         locals: u16,
         bindings: &mut Vec<BindingsRow>,
@@ -1344,6 +1339,12 @@ impl crate::Lowerer<'_> {
         let Some(chosen) = self.link_colour(tag, parent_tag, attrs, children) else {
             return;
         };
+        // An author's colour wins over this one. A class that is only sometimes on, and sets one,
+        // is a choice between the two.
+        let ink = attrs.iter().rfind(|a| a.name == "color");
+        if ink.is_none_or(|a| crate::control_roles::may_be(&a.value, "LinkText")) {
+            self.cx.accent_link.get_or_insert(at);
+        }
         let link = match &chosen {
             Expr::Str(word, _) if word == "LinkText" => self.fixed(true, "LinkText"),
             // A value the attribute's own lowering refuses is said there.
@@ -1415,3 +1416,9 @@ impl crate::Lowerer<'_> {
         })
     }
 }
+
+/// The layout of a `column`.
+pub(crate) const COLUMN: &[(StyleId, &str)] = &[
+    (StyleId::Display, "flex"),
+    (StyleId::FlexDirection, "column"),
+];

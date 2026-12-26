@@ -66,6 +66,57 @@ fn seeded_reorder_links_require_a_grip_and_a_drop_handler() {
 }
 
 #[test]
+fn a_swipe_and_a_reorder_list_select_the_gesture_runtime_on_their_own() {
+    let config = MacosAppConfig::defaults_for("tasks");
+    let swipe = r#"gesture="swipe(left)" swipeleft=done"#;
+    let grip = r#"reorderFor="tasks""#;
+    for (row, handle, swipes, reorders, input) in [
+        ("", "", false, false, "MacPointerInput"),
+        ("hover=over", "", false, false, "MacPointerInput"),
+        (
+            r#"gesture="swipe(left)""#,
+            "",
+            false,
+            false,
+            "MacPointerInput",
+        ),
+        (swipe, "", true, false, "MacSwipeInput"),
+        ("", grip, false, true, "GestureSessionHost"),
+        (swipe, grip, true, true, "MacSwipeInput"),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state tasks = ["a", "b"]
+  action done:
+    tasks = []
+  action over(inside: bool):
+    tasks = []
+  action move(item: string, before: string?):
+    tasks = [item]
+  view:
+    list id="tasks" virtualized=true reorderdrop=move height=80 estimated-item-height=40:
+      for item in tasks key=item:
+        row height=40 {row}:
+          box {handle} width=20 height=20
+          text item
+"#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(selected.archive_plan.gestures, swipes || reorders);
+        assert_eq!(selected.archive_plan.mac_swipes, swipes);
+        assert_eq!(swift.contains("class MacSwipeInput"), swipes);
+        assert_eq!(swift.contains("class ReorderPreview"), reorders);
+        assert_eq!(
+            swift.contains("macSwipes(snapshot"),
+            swift.contains("func macSwipes(")
+        );
+        assert!(swift.contains(&format!("typealias AppPointerInput = {input}\n")));
+    }
+}
+
+#[test]
 fn single_archive_links_paint_order_and_its_matching_session_constructor() {
     let config = MacosAppConfig::defaults_for("badge");
     for (style, stacking) in [
@@ -1248,9 +1299,14 @@ component Tab(add: action()):
     ] {
         check(&page, false);
     }
-    let search = r#"input type="search" value=q input=find aria-label="Find""#;
-    let search = page(&format!("h1 \"A\"\n{search}"));
-    assert!(check(&search, true).header_search);
+    let field = r#"input type="search" value=q input=find aria-label="Find""#;
+    let search = page(&format!("h1 \"A\"\n{field}"));
+    let selected = check(&search, true);
+    assert!(selected.header_search && !selected.search_menu);
+    let recent = r#"button "Clear" -exact-menu="separator search" press=go"#;
+    let recent = page(&format!("h1 \"A\"\n{field}\n{recent}"));
+    let selected = check(&recent, true);
+    assert!(selected.search_menu && !selected.status_items && !selected.dock);
     check(&search.replace(" navigationKey=\"1\"", ""), false);
     check(
         &search.replace("value=q", "value=q display=\"none\""),

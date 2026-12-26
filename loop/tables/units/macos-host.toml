@@ -99,6 +99,7 @@ paths = [
     "apple/scene/MarkdownWire.swift",
     "apple/scene/PickedFiles.swift",
     "apple/scene/PickerValue.swift",
+    "apple/scene/RevealResults.swift",
     "apple/scene/SearchOptions.swift",
     "apple/selection/GlyphLayout.swift",
     "modules/apple-runtime/ExactAppModules.swift",
