@@ -682,8 +682,9 @@ pub(crate) fn project(
                 .extend(page.control_needs.readonly_sites());
         }
         // A page that loads its script later has a queue of its own (`tx_lazy`, `data_split`).
+        // A live reader's shell keeps the page's queue, as its file runs where the inline script would.
         let whole_script = !page.activation_module
-            && !shared.cache_session
+            && (!shared.cache_session || plan.facts.replies.enabled())
             && !census.split_regions
             && !share_url_reader
             && page.boot.split.is_none();
@@ -766,7 +767,8 @@ pub(crate) fn project(
 }
 
 /// Projects the large documents outside admission again, so that they keep early presses. The
-/// size that decides is the finished document's without the queue.
+/// size that decides is the finished document's with its script and without the queue, also when
+/// `cache_session` moves the script to a file: such a page waits for it even longer.
 pub(crate) fn project_large(
     shared: &Shared<'_>,
     plan: &plan::Plan<'_>,
