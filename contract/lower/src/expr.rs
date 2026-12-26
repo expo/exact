@@ -942,6 +942,10 @@ fn compile_call(
             && matches!(args.get(1), Some(Expr::Str(style, _)) if style == "file");
         l.push_format_locale(asm)?;
     }
+    if f == Stdlib::Graphemes {
+        // The plan's check of the call reads this row.
+        l.ty_id(&Ty::from_roster(f.returns()))?;
+    }
     asm.call(f);
     while *locals > base {
         *locals -= 1;
