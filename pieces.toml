@@ -4746,6 +4746,7 @@ grow = [
   [5, "An app that sets an Info.plist key without a native module gets a release record, so an update cannot change the key unnoticed"],
   [6, "A Mac app that writes reminders signs the calendars entitlement, which also covers reminders"],
   [1, "Protocol handlers and background audio of an app without a native module enter its release record"],
+  [266, "An app can let a person choose contacts in the system's picker on iOS, Android and the web, and receives only the names, numbers and addresses that the person chose."],
 ]
 
 [[piece]]
@@ -5026,6 +5027,7 @@ grow = [
   [280, "An Android app can receive push messages through Firebase Cloud Messaging. The package pins the libraries with a checksum for each archive and reviews what they may add, so that no app author has to. The provider, the service that shows a message without the app's activity, the build's checks of the Firebase settings and the tests that hold them together belong to the same behaviour."],
   [12, "A build packages the files that `assets` in app.json lists for the app's own modules, and refuses a missing one."],
   [6, "An Android app sends requests from app.ts through `exact:http`: a worker thread with its own VM keeps the page answering, and each hop is one connection to the address that the grants allowed. The Android build learns from the app's bytecode whether app.ts sends requests, so that only such an app gets the HTTP client."],
+  [8, "An app can let a person choose contacts in the system's picker on iOS, Android and the web, and receives only the names, numbers and addresses that the person chose."],
 ]
 
 [[piece]]
