@@ -12,10 +12,10 @@ class NsdServiceInfo(val serviceName: String) {
 }
 
 /** Like the system's `ArrayMap`, whose entries refuse to be copied. */
-private class Walked(private val values: Map<String, ByteArray?>) : Map<String, ByteArray?> by values {
+private class Walked(private val source: Map<String, ByteArray?>) : Map<String, ByteArray?> by source {
     override val entries = object : java.util.AbstractSet<Map.Entry<String, ByteArray?>>() {
-        override val size get() = values.size
-        override fun iterator() = values.entries.toMutableSet().iterator()
+        override val size get() = source.size
+        override fun iterator() = source.entries.toMutableSet().iterator()
         override fun toArray(): Array<Any?> = throw UnsupportedOperationException()
     }
 }
