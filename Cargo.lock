@@ -3188,6 +3188,7 @@ dependencies = [
  "exact-delivery",
  "exact-js-ibex",
  "exact-kernel-style",
+ "exact-linux-api",
  "exact-module-schema",
  "exact-motion",
  "exact-origin-state",

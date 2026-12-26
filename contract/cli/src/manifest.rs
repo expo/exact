@@ -3,6 +3,7 @@
 //! compiler checks a plan's app identity against it. The compatibility id
 //! and the embedded receipt that also read it are the bake's (`exact-bake`).
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 pub(crate) mod auth;
@@ -95,6 +96,9 @@ pub struct EventStream {
     pub on_end: Option<String>,
     /// Maximum interval between incoming bytes.
     pub idle_ms: Option<u64>,
+    /// Open another connection when one drops, after a growing delay.
+    #[serde(default)]
+    pub reconnect: bool,
 }
 
 /// A stream bound to the plan that issues the request.
@@ -112,6 +116,8 @@ pub struct ResolvedStream {
     pub on_end: Option<exact_plan::ActionsId>,
     /// Transport idle deadline in milliseconds.
     pub idle: u64,
+    /// Whether a dropped connection opens again.
+    pub reconnect: bool,
 }
 
 impl EventStream {
@@ -184,6 +190,7 @@ impl EventStream {
             on_open: self.on_open.as_deref().map(callback).transpose()?,
             on_end: self.on_end.as_deref().map(callback).transpose()?,
             idle,
+            reconnect: self.reconnect,
         })
     }
 }
@@ -491,6 +498,7 @@ impl Manifest {
     /// Read the sounds and decode each PNG in `icons` that a build for `host` packages. Apple's
     /// reader draws what it can of a damaged one and reports nothing.
     pub fn check_files(&self, app_dir: &Path, host: &str) -> Result<(), String> {
+        self.assets(app_dir)?;
         let packaged = match host {
             "android" => {
                 self.notification_channels(app_dir)?;
@@ -523,6 +531,38 @@ impl Manifest {
         packaged.iter().try_for_each(|(src, bytes)| {
             decode(bytes).map_err(|e| format!("app.json: the icon {src:?} cannot be decoded: {e}"))
         })
+    }
+
+    /// The files that `assets` lists, such as `assets/word.wav`, with those of each listed folder.
+    pub fn assets(&self, app_dir: &Path) -> Result<BTreeSet<String>, String> {
+        fn walk(app: &Path, path: &str, files: &mut BTreeSet<String>) -> std::io::Result<()> {
+            let file = app.join(path);
+            let kind = file.symlink_metadata()?;
+            if kind.is_symlink() {
+                return Err(std::io::Error::other("it is a link"));
+            }
+            if !kind.is_dir() {
+                std::fs::File::open(file)?;
+                files.insert(path.into());
+                return Ok(());
+            }
+            for entry in std::fs::read_dir(file)? {
+                let name = entry?.file_name();
+                let name = name.to_string_lossy();
+                if !name.starts_with('.') {
+                    walk(app, &format!("{path}/{name}"), files)?;
+                }
+            }
+            Ok(())
+        }
+        let mut files = BTreeSet::new();
+        let listed = self.json["assets"].as_array().into_iter().flatten();
+        for path in listed.filter_map(|path| path.as_str()) {
+            walk(app_dir, path, &mut files).map_err(|e| {
+                format!("app.json: `assets` lists {path:?}, which cannot be read: {e}")
+            })?;
+        }
+        Ok(files)
     }
 
     /// Read a file that `app.json` names inside the app's folder.
