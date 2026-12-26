@@ -43,11 +43,11 @@ const fn pipeline(text: &'static str, fragment: &'static str) -> Pipeline {
 }
 
 macro_rules! surface {
-    ($name:ident, $args:expr, $pipeline:expr) => {
+    ($name:ident, $args:expr, $($pipeline:expr),+) => {
         struct $name;
         impl Surface for $name {
             const ARGS: &'static [Arg] = $args;
-            const PIPELINES: &'static [Pipeline] = &[$pipeline];
+            const PIPELINES: &'static [Pipeline] = &[$($pipeline),+];
             fn new(_cx: &mut Cx) -> Result<Self, Refusal> {
                 Ok(Self)
             }
@@ -69,6 +69,12 @@ surface!(NoEntry, &[], pipeline(FILL, "missing"));
 surface!(Unbound, &[], pipeline(FILL, "tinted"));
 surface!(Copied, &[], COPIED);
 surface!(WrongStage, &[], WRONG_STAGE);
+surface!(
+    Cells,
+    &[],
+    exact_gpu_cells::PIPELINES[0],
+    exact_gpu_cells::PIPELINES[1]
+);
 surface!(Settings, &[Arg::number("size")], pipeline(FILL, "fill"));
 
 fn refusal<S: Surface>() -> String {
@@ -101,6 +107,13 @@ fn a_pipeline_names_the_entries_and_bindings_of_its_shader() {
 #[test]
 fn a_texture_that_is_read_without_a_filter_can_be_declared_as_either_kind() {
     bake_surface::<Copied>("terminal", "terminal_view", MetalTarget::MacOs).unwrap();
+}
+
+#[test]
+fn a_grid_of_cells_bakes() {
+    for target in [MetalTarget::MacOs, MetalTarget::Ios] {
+        bake_surface::<Cells>("terminal", "terminal_view", target).unwrap();
+    }
 }
 
 #[test]
