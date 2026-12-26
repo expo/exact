@@ -581,6 +581,9 @@ fn build_at(
         own.config.gestures = hooks.gestures;
         let separator_keys = shared_submit || selection::separator_keys(&plan);
         sources.swift(separator_keys, "swift/Separator");
+        let disclosures = reloadable || selection::disclosures(&plan);
+        sources.swift(disclosures, "swift/Disclosure");
+        sources.swift(disclosures && hooks.field, "swift/HiddenEditor");
         let keys = hooks.field_keys || separator_keys;
         let media = hooks.video || own.config.playback.audio;
         let input_controls = hooks.slider
@@ -1214,11 +1217,6 @@ fn build_at(
         );
         if let Some(target) = app_target {
             share_target::link(&target.json, &identifier, &mut registry, &mut sources);
-            if let Some(entry) = crate::admit::fresh_entry(&plan, &target.json)? {
-                registry += &format!(
-                    "func freshWindowLocation(_: ScreenController) -> String {{ {entry:?} }}\n"
-                );
-            }
         }
         fs::write(out.join("Links.h"), header).map_err(|e| e.to_string())?;
         fs::write(out.join("Links.swift"), registry).map_err(|e| e.to_string())?;
