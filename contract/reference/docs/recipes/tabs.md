@@ -32,8 +32,8 @@ The slot crops the photo to fill and keeps its colours. Bundled PNGs still
 ignore the radius.
 
 Account and collection builds, apps with a canvas or a game world, stamped
-device apps and other platforms show no photo in a native bar. If any tab lacks an
-eligible icon, the app draws the bar. A photo with
+device apps and other platforms show no photo in a native bar. If any tab
+lacks an eligible icon, the app draws the bar. A photo with
 `loading="only-if-cached"` is not eligible.
 
 Use a different URL for each user and each new photo. The session image
