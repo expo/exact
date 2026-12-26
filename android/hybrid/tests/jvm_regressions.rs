@@ -633,6 +633,8 @@ object PlainStubParityTest {
                 "CompositionStubKt",
                 "CompositionNative",
                 "sampleComposition",
+                "beforeComposition",
+                "startComposition",
                 "ListRevealsStubKt",
                 "MaterialBackdropStubKt",
                 "RoundedClipsStubKt",

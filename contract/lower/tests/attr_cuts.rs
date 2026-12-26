@@ -720,6 +720,31 @@ fn a_stacked_search_field_belongs_to_a_header() {
 }
 
 #[test]
+fn writing_suggestions_belong_to_a_text_field() {
+    for mapped in [false, true] {
+        for value in ["false", "true", "\"false\"", "(1 > 0)"] {
+            for tag in ["input", "textarea"] {
+                let source = format!("{tag} aria-label=\"Answer\" writingsuggestions={value}");
+                lower(&source, mapped).unwrap();
+            }
+        }
+        for bad in [
+            "input type=\"checkbox\" aria-label=\"On\" writingsuggestions=false",
+            "text \"Answer\" writingsuggestions=false",
+            "input aria-label=\"Answer\" writingsuggestions=\"off\"",
+            "input aria-label=\"Answer\" writingsuggestions=0",
+        ] {
+            let errs = lower(bad, mapped).err().expect("invalid use");
+            assert!(
+                errs.iter()
+                    .any(|e| e.message.contains("writingsuggestions")),
+                "{bad}: {errs:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn late_scopes_need_a_scope_selector_in_a_header() {
     let source = r#"column:
       header:

@@ -123,6 +123,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Autocapitalize => Attribute("autocapitalize", Printer::String, Target::Input),
         P::Autocorrect => Attribute("autocorrect", Printer::String, Target::Input),
         P::Spellcheck => Attribute("spellcheck", Printer::String, Target::Input),
+        P::WritingSuggestions => Attribute("writingsuggestions", Printer::String, Target::Input),
         P::DropAccept | P::DropReject => NotYet("local drops require browser drag delivery"),
         P::LiftInset | P::LiftRadius | P::LiftBackground =>
             NotYet("link lifts require browser drag delivery"),

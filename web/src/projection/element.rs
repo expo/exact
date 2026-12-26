@@ -240,6 +240,7 @@ pub(super) fn open(
         enabled && kind == 1 && reader && node.props.str(PropId::Type) == Some("range");
     page.cold.mounted_reader |= text_reader;
     page.cold.reader |= enabled && text_reader;
+    page.cold.starts |= handles(exact_plan::EventKind::Compositionstart);
     let control_press = plan.router.is_some() && kind == 1;
     let records_press =
         enabled && (tag == "button" || control_press) && handles(exact_plan::EventKind::Press);

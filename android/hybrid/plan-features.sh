@@ -19,7 +19,7 @@ plan_answers \
     --has-clock \
     --has-color-scheme \
     --has-colour-roles \
-    --has-composition-end \
+    --has-composition \
     --has-context-menus \
     --has-date-picker \
     --has-dialogs \
