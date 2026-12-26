@@ -226,7 +226,7 @@ Every reset discards the client, even when returning home for another reason. Ca
 
 A reset fails outstanding actor calls. Ordinary calls still deliver their replies. Clear any private values already displayed by your app. Closing the session or replacing code on reload, update or rollback also discards the client. A thrown error fails one call. A timeout or memory limit ends the actor and fails all its pending calls.
 
-Run `exact check ios` or `exact check macos` first. For the unsigned device build, run `exact check ios --sdk device --unsigned`. Add `--release` to check release eligibility. Exercise the client in the built app. The hostless runner, including `exact test`, refuses this declaration. Shared development hosts, account and collection apps, Canvas products, web, Android and `render=build` also refuse it.
+Run `exact check ios` or `exact check macos` first. For the unsigned device build, run `exact check ios --sdk device --unsigned`. Add `--release` to check release eligibility. Exercise the client in the built app. The hostless runner, including `exact test`, refuses this declaration. Shared development hosts, account and collection apps, Canvas products, web, Android, Linux, Windows and `render=build` also refuse it.
 
 ## Keep a client for one iOS session
 
@@ -404,7 +404,7 @@ For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, a standa
 | Show an empty state | [`use EmptyState from "exact:content"`](controls.md#content-helpers) in a Contract file |
 | Animate a loading indicator | [Contract keyframes](motion.md#play-a-sequence-with-keyframes). No host plays the shared clock from `exact:motion` yet. |
 
-The `fetch` URL must match a `net.fetch` grant in `app.ts`. Module initialization cannot send requests. In development builds, the sources that `dataActor` names can send one on any one-shot call. Any other function can send one only for a non-durable mutation that a Contract action issued with `send`. A resource read cannot, even when it calls the same function as the mutation.
+The `fetch` URL must match a `net.fetch` grant in `app.ts`. Module initialization cannot send requests. In standalone iOS and macOS development builds, the sources that `dataActor` names can send one on any one-shot call. Any other function can send one only for a non-durable mutation that a Contract action issued with `send`. A resource read cannot, even when it calls the same function as the mutation.
 
 Use `fetch(url, method?, body?)` to send text and read the response as text. To set headers, send bytes or read the status, pass an options object. An app with `dataActor` has only the options form, and every function in its `app.ts` must `await` the result.
 

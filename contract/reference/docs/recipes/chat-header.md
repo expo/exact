@@ -21,7 +21,7 @@ type Message = {
 
 type Time = {
   epochAtZero: number,
-  utcOffset: number,
+  timeZone: string,
 }
 
 component Chat:
@@ -42,7 +42,7 @@ component Chat:
             for m in thread key=m.id:
               column padding="3px 12px":
                 if m.newDay:
-                  text formatDay(m.at, time.epochAtZero, time.utcOffset, "section") align-self="center"
+                  text formatDay(m.at, time.epochAtZero, time.timeZone, "section") align-self="center"
                     padding="2px 10px"
                     border-radius=10
                     background-color="-exact-fill"
