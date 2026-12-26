@@ -19,6 +19,7 @@ final class Observe: XCTestCase {
     XCUIDevice.shared.press(.home)
     let icon = home.icons["Badge"]
     XCTAssertTrue(icon.waitForExistence(timeout: 20), home.debugDescription, line: line)
+    for _ in 0..<5 where !icon.isHittable { home.swipeLeft() }
     let shown = NSPredicate { _, _ in
       let value = icon.value as? String ?? ""
       return number.isEmpty ? value.isEmpty : value.hasPrefix(number + " ")
