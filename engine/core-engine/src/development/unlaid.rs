@@ -1,6 +1,6 @@
 //! What a test without a host cannot run or measure, named where the app writes it.
 use super::*;
-use exact_core::style_ir::StyleValue;
+use exact_core::style_ir::{Align, StyleValue};
 use exact_core_plan::{AdmissionSite, BindingKey, Links};
 use exact_schema::StyleId;
 
@@ -39,6 +39,42 @@ fn written(key: &str) -> String {
     }
 }
 
+impl DevState {
+    /// The text, then each file and line.
+    fn with_places(&self, mut text: String, at: impl Iterator<Item = (String, usize)>) -> String {
+        let places: BTreeSet<_> = at
+            .map(|(file, line)| (self.display_file(Path::new(&file)), line))
+            .collect();
+        for (i, (file, line)) in places.iter().enumerate() {
+            text += if i == 0 { " (" } else { ", " };
+            text += &format!("{file}:{line}");
+        }
+        if !places.is_empty() {
+            text.push(')');
+        }
+        text
+    }
+}
+
+/// `hidden`, `scroll` and `auto`. The content of a `clip` box still sets its least size.
+const SCROLLERS: [u16; 3] = [1, 2, 3];
+
+/// `align-self: baseline`.
+const SELF_BASELINE: u16 = 8;
+
+/// Styles that can make the size of a box depend on what is in it or beside it.
+const RESIZES: [StyleId; 9] = [
+    StyleId::PositionType,
+    StyleId::MinWidth,
+    StyleId::MinHeight,
+    StyleId::MaxWidth,
+    StyleId::MaxHeight,
+    StyleId::FlexGrow,
+    StyleId::FlexShrink,
+    StyleId::FlexBasis,
+    StyleId::AlignSelf,
+];
+
 impl Compiled {
     /// Each construct that `links` do not support, with the declarations that use it.
     fn unsupported(&self, links: Links, host: &str) -> Vec<(String, BTreeSet<u32>, String)> {
@@ -68,21 +104,8 @@ impl Compiled {
             if ranges.is_empty() {
                 ranges = self.map.admission_key_ranges(&self.plan, host, &key);
             }
-            let places: BTreeSet<_> = ranges
-                .iter()
-                .map(|at| {
-                    let file = self.dev.display_file(Path::new(&at.file));
-                    (file, at.line)
-                })
-                .collect();
-            let mut text = written(&name);
-            for (i, (file, line)) in places.iter().enumerate() {
-                text += if i == 0 { " (" } else { ", " };
-                text += &format!("{file}:{line}");
-            }
-            if !places.is_empty() {
-                text.push(')');
-            }
+            let places = ranges.into_iter().map(|at| (at.file, at.line));
+            let text = self.dev.with_places(written(&name), places);
             let nodes = self.declarations(&key, &sites);
             (key, nodes, text)
         });
@@ -154,13 +177,10 @@ impl Compiled {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// Why an authored test cannot measure `node`, when a construct that it ignores can move it.
+    /// Why an authored test cannot measure `node`, when a construct that it ignores, or a
+    /// style with a value that it cannot read, can move the box.
     pub fn unmeasured(&self, node: u32) -> Option<String> {
-        let dev = self
-            .inspect
-            .dev
-            .as_ref()
-            .filter(|dev| !dev.unlaid.is_empty())?;
+        let dev = self.inspect.dev.as_ref().filter(|dev| dev.authored)?;
         let session = self.session.as_ref()?;
         let (core, reader) = (session.core(), session.reader());
         let measured = reader.resolve(node)?;
@@ -169,19 +189,35 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             above.insert(slot);
             false
         });
-        let reaches = |id: SlotId| {
-            let parent = reader.get(id).and_then(|row| row.layout?.parent);
-            // A box whose size its content cannot change keeps the effect inside.
-            let edge = parent.and_then(|parent| {
-                reader.ancestor(parent, |slot| {
-                    core.computed_style(slot).is_some_and(|style| {
-                        let fixed = [style.width, style.height]
-                            .iter()
-                            .all(|side| matches!(side, StyleValue::Length(_)));
-                        fixed && style.overflow.iter().all(|&axis| axis != 0)
+        // A box whose size its content cannot change keeps the effect inside.
+        let bounds = |slot: SlotId| {
+            let fixed = core.computed_style(slot).is_some_and(|style| {
+                let sides = [style.width, style.height];
+                sides
+                    .iter()
+                    .all(|side| matches!(side, StyleValue::Length(_)))
+                    && style.overflow.iter().all(|axis| SCROLLERS.contains(axis))
+            });
+            fixed
+                && self.view.sites.site(core, slot).is_some_and(|(_, site)| {
+                    let node = self.plan().nodes.get(site.declaration as usize);
+                    node.is_some_and(|node| {
+                        let mut styles = node.bindings.iter().map(|b| self.plan().binding(b));
+                        !styles.any(|b| RESIZES.iter().any(|&style| b.is_style(style)))
                     })
                 })
-            });
+                // The text inside a box can set the baseline that places what is beside it.
+                && reader
+                    .ancestor(slot, |slot| {
+                        core.computed_style(slot).is_some_and(|style| {
+                            style.align == Align::Baseline || style.align_self == SELF_BASELINE
+                        })
+                    })
+                    .is_none()
+        };
+        let reaches = |id: SlotId| {
+            let parent = reader.get(id).and_then(|row| row.layout?.parent);
+            let edge = parent.and_then(|parent| reader.ancestor(parent, bounds));
             edge.is_none_or(|edge| edge != measured && above.contains(&edge))
         };
         let rows = reader.preorder(&self.view.sites.roots).flatten();
@@ -196,10 +232,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 || mounted
                     .iter()
                     .any(|(id, declared)| unlaid.nodes.contains(declared) && reaches(*id))
+        });
+        if let Some(found) = found {
+            return Some(format!(
+                "{} can change this layout, and only a host applies it",
+                found.text
+            ));
+        }
+        let (style, declared) = mounted.iter().find_map(|&(id, declared)| {
+            let row = reader.get(id)?;
+            let style = exact_core_plan::authored::unread(&row).find(|s| s.affects_layout())?;
+            reaches(id).then_some((style, declared))
         })?;
+        let node = exact_plan::NodesId(declared);
+        let bindings = self.plan().nodes.get(declared as usize)?.bindings;
+        let sites = bindings
+            .iter()
+            .filter(|&b| self.plan().binding(b).is_style(style))
+            .map(|b| AdmissionSite::NodeBinding(node, b))
+            .collect();
+        let map = dev.map.as_ref()?;
+        let ranges = map.admission_ranges(self.plan(), &sites).into_iter();
+        let places = ranges.map(|at| (at.file, at.line));
+        let text = dev.with_places(written(&format!("style.{}", style.name())), places);
         Some(format!(
-            "{} can change this layout, and only a host applies it",
-            found.text
+            "{text} can change this layout, and the core cannot read its value"
         ))
     }
 }

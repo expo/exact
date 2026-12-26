@@ -69,18 +69,28 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if route.peek().is_none() {
             return self.deliver_key(id, EventKind::Key, event, writes);
         }
+        let target = self.key_target(id);
         for (slot, kind) in route {
-            if !self.focus_listener_live(slot) {
-                continue;
-            }
             let verdict = self.deliver_key(slot, kind, event.clone(), writes);
+            // As on iOS and macOS, a handler that removes or disables the element ends the route.
             if verdict != Verdict::Accepted
+                || self.key_target(id) != target
                 || self.session.as_ref().is_some_and(|s| s.stopped_key())
             {
                 return verdict;
             }
         }
         Verdict::Accepted
+    }
+
+    /// The mount that takes a key, while it is neither disabled nor inert.
+    fn key_target(&self, id: SlotId) -> Option<Mount> {
+        let session = self.session.as_ref()?;
+        let reader = session.reader();
+        if self.view.slot_disabled(&reader, id) || self.slot_inert(&reader, id) {
+            return None;
+        }
+        Some(mount(&reader.get(id)?, &session.style_reader()))
     }
 
     /// The handlers that hear a key: `keycapture` from the outside in, then `keydown` from

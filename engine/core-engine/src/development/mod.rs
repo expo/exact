@@ -150,7 +150,7 @@ pub struct Compiled {
     portable: Admissions,
     native: Admissions,
     dev: DevState,
-    map: Box<SourceMap>,
+    map: Rc<SourceMap>,
 }
 
 impl Compiled {
@@ -236,9 +236,11 @@ impl Compiled {
         dev.directory = directory.into();
         dev.declarations = declarations.into();
         let manifest = map.compiled_app_root().join("app.json");
+        let map = Rc::new(map.clone());
+        dev.map = Some(map.clone());
         Ok(Self {
             clipboard_writer: exact_core_link::app_clipboard_writer(&plan, &manifest),
-            map: Box::new(map.clone()),
+            map,
             plan: plan.into(),
             portable: Default::default(),
             native: Default::default(),
@@ -259,6 +261,7 @@ pub(super) struct DevState {
     open_panels: Vec<Mount>,
     directory: PathBuf,
     locations: Rc<Locations>,
+    map: Option<Rc<SourceMap>>,
     declarations: Rc<Declarations>,
     files: Vec<PathBuf>,
     details: BTreeMap<u64, Detail>,
@@ -286,6 +289,7 @@ impl DevState {
             open_panels: Vec::new(),
             directory: PathBuf::from("."),
             locations: locations.into(),
+            map: None,
             declarations: Rc::default(),
             files: Vec::new(),
             details: BTreeMap::new(),
@@ -538,10 +542,11 @@ impl CoreEngine {
         let writer = app.clipboard_writer()?;
         let test = matches!(mode, Mode::Authored);
         let hostless = test && exact_core_plan::lists::uses_window(plan);
-        // A preview reports the styles that it cannot show, so its admission is its own.
+        // Each configuration has an admission of its own. The plan alone decides `hostless`.
         let (tables, index) = match mode {
+            Mode::Verification => (&NativeTables::UNPAINTED, 0),
+            Mode::Authored => (&NativeTables::UNPAINTED, 1),
             Mode::Preview => (&NativeTables::PREVIEW, 2),
-            _ => (&NativeTables::UNPAINTED, usize::from(hostless)),
         };
         let links = |column, native| {
             let mut links = exact_core_link::development(plan, column, accounts)
@@ -549,7 +554,13 @@ impl CoreEngine {
                 .with_wakelock(true)
                 .with_orientationlock(!accounts);
             links.native = Some(native);
-            links
+            if let Some(regions) = &mut links.regions {
+                regions.hostless_lists = hostless;
+            }
+            match test {
+                true => exact_core_link::lenient(links),
+                false => links,
+            }
         };
         let hides = test && exact_core_plan::visibility::declared(plan);
         // `ignoring` admits what only a host shows or performs. The first two attempts leave it
@@ -563,9 +574,6 @@ impl CoreEngine {
                 }
                 links = exact_core_link::authored(links);
                 index = 3 + usize::from(ignoring);
-            }
-            if let Some(regions) = &mut links.regions {
-                regions.hostless_lists = hostless;
             }
             let host = HostInputs {
                 viewport: DEFAULT_VIEWPORT,

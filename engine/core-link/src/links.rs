@@ -102,17 +102,27 @@ pub const DYNAMIC: Links = Links {
     native: Some(&NativeTables::DYNAMIC),
 };
 
-/// The links of an authored test with no host. The test carries `visibility` and ignores
-/// what only a host shows or performs.
+#[cfg(not(exact_core_product))]
+const fn test_columns(authored: bool) -> exact_core_plan::ColumnLink {
+    let mut columns = *DYNAMIC.columns.unwrap();
+    columns.lenient = true;
+    columns.authored = authored;
+    columns
+}
+
+/// The links of an authored test with no host. The app can give a style a value that only
+/// a host reads.
+#[cfg(not(exact_core_product))]
+pub fn lenient(mut links: Links) -> Links {
+    links.columns = Some(&const { test_columns(false) });
+    links
+}
+
+/// As [`lenient`], and the test carries `visibility` and ignores what only a host shows or
+/// performs.
 #[cfg(not(exact_core_product))]
 pub fn authored(mut links: Links) -> Links {
-    links.columns = Some(
-        &const {
-            let mut columns = *DYNAMIC.columns.unwrap();
-            columns.authored = true;
-            columns
-        },
-    );
+    links.columns = Some(&const { test_columns(true) });
     links
 }
 

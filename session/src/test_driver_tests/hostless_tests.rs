@@ -85,6 +85,21 @@ fn an_app_without_state_starts_beside_a_style_that_only_a_host_applies() {
     passes(source, "test \"starts\":\n  expect no failures\n");
 }
 
+/// A word that is no value of `visibility` leaves it unset, so the element inherits.
+#[test]
+fn an_app_without_state_hides_what_it_hides() {
+    let source = "component App:\n  view:\n    column visibility=\"hidden\":\n      button \"Save\" testId=\"save\"\n      button \"Help\" visibility=\"visible\" testId=\"help\"\n";
+    passes(
+        source,
+        "test \"named\":\n  expect name \"help\" == \"Help\"\n",
+    );
+    let outcome = run_fixture(
+        source,
+        "test \"named\":\n  expect name \"save\" == \"Save\"\n",
+    );
+    assert_eq!(outcome.text, "1 tests, 1 failed", "{:#}", outcome.result);
+}
+
 /// The core reads the style but not this value of it.
 #[test]
 fn a_value_that_only_a_host_reads_leaves_the_style_at_its_initial_value() {
@@ -108,6 +123,41 @@ fn a_value_that_only_a_host_reads_leaves_the_style_at_its_initial_value() {
                 said.contains(&format!("`{name}` (app.contract:")),
                 "{view}: {said}"
             );
+        }
+    }
+}
+
+/// The value comes from state, so only the running app shows whether the core can read it.
+#[test]
+fn a_value_from_state_that_the_core_cannot_read_stops_neither_the_launch_nor_a_press() {
+    for (style, good, bad) in [
+        ("row-gap", "4px", "10vw"),
+        ("background-color", "#ff0000", "none of these"),
+        ("rotate", "20deg", "none of these"),
+    ] {
+        let column = format!("column {style}=now testId=\"box\":");
+        for view in [
+            format!("{column}\n  text \"x\""),
+            format!("if value == \"\":\n  {column}\n    text \"x\""),
+            format!("for id in ids key=id:\n  {column}\n    text id"),
+        ] {
+            for first in [good, bad] {
+                let declarations = format!("  state head = \"\"\n  state tail = \"{first}\"\n  derive now = `${{head}}${{tail}}`\n  derive ids = [\"a\"]\n  action good:\n    tail = \"{good}\"\n    hot = false\n  action bad:\n    tail = \"{bad}\"\n    hot = true\n");
+                let buttons = "button \"Good\" press=good\nbutton \"Bad\" press=bad\n";
+                let source = app(["", &declarations, &format!("{buttons}{view}")]);
+                let read = "  tap \"Good\"\n  expect text \"out\" == \"cold\"\n  expect layout \"box\" width == 390\n";
+                let unread = "  tap \"Bad\"\n  expect text \"out\" == \"hot\"\n";
+                passes(&source, &format!("test \"runs\":\n{unread}{read}"));
+                let measured =
+                    format!("test \"measures\":\n{unread}  expect layout \"box\" width == 390\n");
+                if style == "row-gap" {
+                    let said = unknown(&source, &measured);
+                    assert!(said.contains("`row-gap` (app.contract:"), "{view}: {said}");
+                    assert!(said.contains("cannot read its value"), "{view}: {said}");
+                } else {
+                    passes(&source, &measured);
+                }
+            }
         }
     }
 }
@@ -288,6 +338,19 @@ test "capture can stop the key":
     passes(source, tests);
 }
 
+/// On iOS and macOS a key goes no further once its element is gone or takes no input.
+#[test]
+fn a_key_stops_when_its_element_is_removed_or_disabled() {
+    for field in [
+        "if on:\n          input value=\"\" aria-label=\"A\" keydown=off testId=\"a\"",
+        "input value=\"\" aria-label=\"A\" keydown=off disabled=(!on) testId=\"a\"",
+        "input value=\"\" aria-label=\"A\" keydown=off inert=(!on) testId=\"a\"",
+    ] {
+        let source = format!("component App:\n  state on = true\n  state log = \"\"\n  action off(key: string, e: KeyboardEvent):\n    on = key != \"x\"\n    log = `${{log}}inner;`\n  action outer(key: string):\n    log = `${{log}}outer;`\n  view:\n    column:\n      column keydown=outer:\n        {field}\n      text log testId=\"log\"\n");
+        passes(&source, "test \"goes on\":\n  tap \"a\"\n  type \"a\" key \"b\"\n  expect text \"log\" == \"inner;outer;\"\n\ntest \"stops\":\n  tap \"a\"\n  type \"a\" key \"x\"\n  expect text \"log\" == \"inner;\"\n");
+    }
+}
+
 /// The event names both states. Opening an open popover sends none.
 #[test]
 fn a_popover_sends_toggle_when_the_test_opens_and_closes_it() {
@@ -338,6 +401,30 @@ test "a command opens and closes a panel once":
     passes(source, tests);
 }
 
+/// The press that would open a popover can remove it or the button, and an inert popover
+/// takes no command.
+#[test]
+fn a_button_opens_only_a_popover_that_it_still_has() {
+    for button in [
+        "popovertarget=\"p\"",
+        "commandfor=\"p\" command=\"show-popover\"",
+    ] {
+        let source = |popover: &str, view: &str| {
+            format!("component App:\n  state log = \"none\"\n  state shows = true\n  state again = false\n  action note(e: ToggleEvent):\n    log = e.newState\n  action drop:\n    shows = false\n    again = true\n  view:\n    column:\n      text log testId=\"log\"\n      column id=\"p\" popover=\"auto\" toggle=note {popover}:\n        text \"x\"\n{view}")
+        };
+        let bare = format!("      button \"Open\" {button}\n");
+        let quiet = "test \"opens nothing\":\n  tap \"Open\"\n  expect text \"log\" == \"none\"\n";
+        passes(
+            &source("", &bare),
+            "test \"opens\":\n  tap \"Open\"\n  expect text \"log\" == \"open\"\n",
+        );
+        let outcome = run_fixture(&source("inert=true", &bare), quiet);
+        assert_eq!(outcome.text, "1 tests, 1 failed", "{:#}", outcome.result);
+        let gone = format!("      if shows:\n        button \"Open\" {button} press=drop\n");
+        passes(&source("", &gone), quiet);
+    }
+}
+
 /// The words of a hidden element are hidden, also when an element inside it shows.
 #[test]
 fn a_hidden_wrapper_gives_a_name_only_from_its_visible_child() {
@@ -380,6 +467,53 @@ fn a_box_that_an_ignored_style_can_move_has_no_known_layout() {
     }
 }
 
+/// Only a box with a fixed size, and nothing else that decides its size, bounds the effect.
+#[test]
+fn a_box_bounds_an_ignored_style_only_when_its_size_is_fixed() {
+    let source = |styles: &str| {
+        format!("component App:\n  view:\n    column width=300 align-items=\"flex-start\":\n      column {styles} testId=\"edge\":\n        textarea value=\"long\" aria-label=\"Note\" field-sizing=\"content\"\n      column width=50 height=20 testId=\"after\"\n")
+    };
+    let fixed = "width=200 height=100";
+    for overflow in ["hidden", "auto"] {
+        let source = source(&format!("{fixed} overflow=\"{overflow}\""));
+        passes(
+            &source,
+            "test \"measures\":\n  expect layout \"edge\" height == 100\n",
+        );
+        passes(
+            &source,
+            "test \"measures\":\n  expect layout \"after\" y == 100\n",
+        );
+    }
+    for styles in [
+        "width=200 overflow=\"hidden\"".to_owned(),
+        fixed.to_owned(),
+        format!("{fixed} overflow=\"clip\""),
+        format!("{fixed} overflow-y=\"hidden\" overflow-x=\"clip\""),
+        format!("{fixed} overflow=\"hidden\" min-height=\"min-content\""),
+        format!("{fixed} overflow=\"hidden\" max-width=250"),
+        format!("{fixed} overflow=\"hidden\" flex-shrink=0"),
+        format!("{fixed} overflow=\"hidden\" flex-grow=1"),
+        format!("{fixed} overflow=\"hidden\" align-self=\"center\""),
+        format!("{fixed} overflow=\"hidden\" position=\"relative\""),
+        // The box has the ignored style itself.
+        format!("{fixed} overflow=\"hidden\" row-gap=\"10vw\""),
+    ] {
+        let said = unknown(
+            &source(&styles),
+            "test \"measures\":\n  expect layout \"edge\" height == 1\n",
+        );
+        assert!(said.contains("can change this layout"), "{styles}: {said}");
+    }
+    let beside = source(&format!("{fixed} overflow=\"hidden\""))
+        .replace("align-items=\"flex-start\"", "align-items=\"baseline\"");
+    let said = unknown(
+        &beside,
+        "test \"measures\":\n  expect layout \"after\" y == 1\n",
+    );
+    assert!(said.contains("`field-sizing`"), "{said}");
+}
+
 /// A drag starts from a point of the box, so it needs the box's place.
 #[test]
 fn a_drag_on_a_box_that_an_ignored_style_can_move_is_unknown() {
@@ -408,7 +542,7 @@ fn a_refusal_gives_both_models_reasons_and_every_line() {
     column:
       list virtualized=true height=200 estimated-item-height=20:
         for id in ids key=id:
-          list virtualized=true height=100 estimated-item-height=20:
+          list virtualized=true height=100 estimated-item-height=20 scroll-start="end":
             for other in ids key=other:
               text other
 "#;
@@ -419,4 +553,6 @@ fn a_refusal_gives_both_models_reasons_and_every_line() {
     }
     let named = "`list.nested-window` (app.contract:7)";
     assert_eq!(rows.matches(named).count(), 2, "{rows}");
+    // A test runs this list, so it is no reason.
+    assert!(!rows.contains("window-policy"), "{rows}");
 }

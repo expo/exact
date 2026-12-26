@@ -31,6 +31,10 @@ pub struct ColumnLink {
     pub decoration: fn(&str, &str) -> Option<[u32; 5]>,
     #[cfg(exact_inline_atoms)]
     pub atoms: crate::AtomLink,
+    /// An authored test leaves a style at its initial value while the core cannot read
+    /// the value that the app gives it.
+    #[cfg(not(exact_core_product))]
+    pub lenient: bool,
     /// An authored test ignores what only a host shows or performs.
     #[cfg(not(exact_core_product))]
     pub authored: bool,
@@ -40,6 +44,13 @@ impl ColumnLink {
     pub(crate) fn authored(&self) -> bool {
         #[cfg(not(exact_core_product))]
         return self.authored;
+        #[cfg(exact_core_product)]
+        false
+    }
+
+    pub(crate) fn lenient(&self) -> bool {
+        #[cfg(not(exact_core_product))]
+        return self.lenient;
         #[cfg(exact_core_product)]
         false
     }
@@ -61,6 +72,8 @@ pub const COLUMNS: ColumnLink = ColumnLink {
     decoration: |_, _| None,
     #[cfg(exact_inline_atoms)]
     atoms: crate::AtomLink::NONE,
+    #[cfg(not(exact_core_product))]
+    lenient: false,
     #[cfg(not(exact_core_product))]
     authored: false,
     kind: if support::FIELD_PAINT

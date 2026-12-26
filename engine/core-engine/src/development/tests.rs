@@ -677,3 +677,26 @@ component Avatar:
         "{error}"
     );
 }
+
+/// A virtualized list that starts at its end needs no host in a test, so an app that also
+/// hides something keeps the strict admission.
+#[test]
+fn an_app_that_hides_something_beside_a_list_ignores_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = compile(
+        &dir,
+        r#"component App:
+  derive ids = ["a"]
+  view:
+    column:
+      text "x" visibility="hidden"
+      list virtualized=true height=200 estimated-item-height=20 scroll-start="end":
+        for id in ids key=id:
+          text id
+"#,
+    );
+    let engine = CoreEngine::compiled_for_test(&app, 1, false).unwrap();
+    assert!(engine.admitted.links().authored());
+    assert!(matches!(app.portable[3].get(), Some(Ok(_))));
+    assert!(app.portable[4].get().is_none());
+}

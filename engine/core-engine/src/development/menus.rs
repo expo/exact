@@ -180,8 +180,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let Some(Value::Str(word)) = set.as_ref().and_then(|set| set.get(COLUMN)) else {
                 return false;
             };
-            hidden = word.with_str(|word| matches!(word, "hidden" | "collapse"));
-            !word.with_str(|word| matches!(word, "inherit" | "unset"))
+            // Any other word leaves the style unset, so the element inherits.
+            let own = word.with_str(|word| match word.trim() {
+                "hidden" | "collapse" => Some(true),
+                "visible" | "initial" => Some(false),
+                _ => None,
+            });
+            hidden = own == Some(true);
+            own.is_some()
         });
         hidden
     }
@@ -214,6 +220,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         show: bool,
         writes: &mut Vec<Write>,
     ) -> Verdict {
+        // A handler of the same press can have removed it.
+        if !self.still_mounted(root) {
+            return Verdict::Accepted;
+        }
         let mount = (root.id, root.mount_generation);
         let mut changed = Vec::new();
         if show && !manual(&root.properties) {
@@ -476,7 +486,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if let Some(show) = show {
                 let listens = |row: &TextNode| session.handler(row.id, EventKind::Toggle).is_some();
                 let root = from.target(name, |row| self.opens(row) && listens(row))?;
-                return Some(self.invoke_popover(id, &root, show, writes));
+                return self.invoke_popover(&button, &root, show, writes);
             }
             if !command.with_str(|s| matches!(s, "show-modal" | "close" | "request-close")) {
                 return None;
@@ -500,38 +510,47 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let name = nonempty(set.get(PropId::Popovertarget as u16))?;
         let root = from.target(name, |row| self.opens(row))?;
-        let has_press = session.handler(id, EventKind::Press).is_some();
-        if !matches!(
-            self.view.sites.site(session.core(), id),
-            Some((Kind::Button | Kind::Pressable, _))
-        ) || self.slot_inert(&reader, root.id)
-        {
-            return (!has_press).then_some(Verdict::CommitRefused);
-        }
         let show = match set.get(PropId::Popovertargetaction as u16) {
             Some(Value::Str(a)) if a.with_str(|s| s.eq_ignore_ascii_case("show")) => Some(true),
             Some(Value::Str(a)) if a.with_str(is_popover_hide_action) => Some(false),
             _ => None,
         };
-        Some(self.invoke_popover(id, &root, show, writes))
+        self.invoke_popover(&button, &root, show, writes)
     }
 
-    /// Press the button, then open, close or switch its popover.
+    /// Press the button, then open, close or switch its popover. An element that is no button
+    /// and an inert popover leave only the press, which is `None` here.
     fn invoke_popover(
         &mut self,
-        id: SlotId,
+        button: &TextNode,
         root: &TextNode,
         show: Option<bool>,
         writes: &mut Vec<Write>,
-    ) -> Verdict {
+    ) -> Option<Verdict> {
+        let id = button.id;
+        let session = self.session.as_ref()?;
+        let has_press = session.handler(id, EventKind::Press).is_some();
+        if !matches!(
+            self.view.sites.site(session.core(), id),
+            Some((Kind::Button | Kind::Pressable, _))
+        ) || self.slot_inert(&session.reader(), root.id)
+        {
+            return (!has_press).then_some(Verdict::CommitRefused);
+        }
         let show = show.unwrap_or_else(|| !self.popover_open(root));
-        let session = self.session.as_ref().expect("open test");
-        if session.handler(id, EventKind::Press).is_some() {
+        if has_press {
             let verdict = self.deliver_action(id, EventKind::Press, None, writes);
-            if verdict != Verdict::Accepted {
-                return verdict;
+            // On the web, a button that is gone after its own press has no popover.
+            if verdict != Verdict::Accepted || !self.still_mounted(button) {
+                return Some(verdict);
             }
         }
-        self.show_popover(root, Some(id), show, writes)
+        Some(self.show_popover(root, Some(id), show, writes))
+    }
+
+    fn still_mounted(&self, node: &TextNode) -> bool {
+        let session = self.session.as_ref().expect("open test");
+        let now = session.reader().get(node.id);
+        now.is_some_and(|row| row.mount_generation == node.mount_generation)
     }
 }
