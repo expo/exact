@@ -1125,7 +1125,7 @@ fn prepare_inner(
         assets::image_paths::check(&plan, routed, &files, census);
     }
     if census.refusals.is_empty() {
-        census.finish(&plan, base_live || census.local_turn)?;
+        census.finish(&plan, base_live || census.local_turn, &routes, map, app)?;
     }
     let mut ranges = provenance::NodeRanges::new(map);
     let mut warnings = collected.warnings;
@@ -1264,6 +1264,8 @@ pub(crate) mod census_tests;
 pub(crate) mod expr_tests;
 #[cfg(test)]
 pub(crate) mod external_paths_tests;
+#[cfg(test)]
+mod many_routes_tests;
 #[cfg(test)]
 pub(crate) mod regressions_tests;
 #[cfg(test)]
