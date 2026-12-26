@@ -1449,6 +1449,8 @@ Moving a row or editing a prop preserves a `mount` deadline. Removing the row ca
 
 A row can follow a value from its parent. In `task follow key=selected:` with the body `change(sync)`, each row runs `sync` when it mounts and after `selected` changes. Moving a row does not run it.
 
+A `change` task does not run in the same step as the action that changed its key. The app runs it right after. In a test, write `clock settle` after the `tap`, because [`clock data`](testing.md) lands replies and runs no timers.
+
 For an optional `match` arm, a tab panel or a route screen, declare the task in the root and pass values and actions as props.
 
 `every(ms, action)` calls the action again and again, and `after(ms, action)` calls it once. A `mount` task starts at launch or when its arm appears. `when cond` runs the task only while the condition is true, so you start and stop it with a state.

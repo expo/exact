@@ -604,3 +604,36 @@ test "refuses a disabled option":
     let failed: Vec<_> = out.findings.iter().map(|f| f.message.as_str()).collect();
     assert_eq!(failed.len(), 2, "{failed:#?}");
 }
+
+/// A `change` task is a timer that is due at once, so replies alone do not run it.
+#[test]
+#[ignore = "starts a browser"]
+fn seeded_a_change_task_waits_for_clock_settle() {
+    const APP: &str = r##"component App:
+  state key = "a"
+  state runs = 0
+  task follow key=key:
+    change(ran)
+  action ran:
+    runs = runs + 1
+  action pick:
+    key = key + "x"
+  view:
+    column:
+      button "Pick" press=pick testId="pick"
+      text `${runs}` testId="runs"
+"##;
+    let suite = r#"test "a change task":
+  clock settle
+  expect text "runs" == "1"
+  tap "pick"
+  clock data
+  expect text "runs" == "2" // wrong: "1"
+test "after settling":
+  clock settle
+  tap "pick"
+  clock settle
+  expect text "runs" == "2"
+"#;
+    only_the_wrong_lines_fail(MANIFEST, APP, "", suite);
+}
