@@ -1334,6 +1334,38 @@ fn compositionstart_needs_the_web_or_android() {
 }
 
 #[test]
+fn pointercancel_needs_the_web() {
+    let app = br#"component App:
+  state page = 2
+  state saved = 2
+  action preview(n: number):
+    page = n
+  action commit(n: number):
+    saved = n
+  action cancel:
+    page = saved
+  view:
+    column:
+      input type="range" min=1 max=5 value=page pointercancel=cancel input=preview change=commit aria-label="Page"
+"#;
+    for host in ["web", "macos", "ios", "android", "linux", "windows"] {
+        let (report, _) = run(
+            &format!("exact check {host}"),
+            &[
+                ("app.contract", app),
+                ("app.json", include_bytes!("../../../apps/hello/app.json")),
+            ],
+        );
+        let admitted = host == "web";
+        assert_eq!(report.exit_code, i32::from(!admitted), "{host} {report:?}");
+        let text = format!("{:?}", report.findings);
+        for part in ["pointercancel", "the value from its last `change`"] {
+            assert_eq!(text.contains(part), !admitted, "{host} {report:?}");
+        }
+    }
+}
+
+#[test]
 fn writingsuggestions_needs_the_web() {
     let app = br#"component App:
   state answer = ""
