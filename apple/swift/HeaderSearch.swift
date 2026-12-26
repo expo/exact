@@ -392,6 +392,7 @@ func prepareHeaderSearch(
     let id = node.node
     let search = HeaderSearch(searchResultsController: nil)
     search.obscuresBackgroundDuringPresentation = false
+    search.hidesNavigationBarDuringPresentation = false
     search.events.host = host
     search.events.id = id
     search.events.generation = node.generation

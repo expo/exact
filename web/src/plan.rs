@@ -368,6 +368,7 @@ pub(crate) struct Facts {
     pub(crate) covering_css: OnceCell<String>,
     pub(crate) route_ops: OnceCell<crate::routes::Operations>,
     pub(crate) scroll_retention: OnceCell<bool>,
+    pub(crate) scroll_sites: OnceCell<Vec<usize>>,
     pub(crate) indexed: Rc<OnceCell<bool>>,
     pub(crate) url_input: Rc<[OnceCell<Option<crate::url_inputs::Input>>; 2]>,
     viewport_reads: Rc<OnceCell<exact_plan_analysis::viewport_reads::Reads>>,

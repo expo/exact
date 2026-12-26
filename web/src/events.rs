@@ -697,7 +697,7 @@ fn runtime_for(
     if has(Attachment::Frame) {
         out.push_str("if(row.event[1]==='Frame'){");
         out.push_if(hooks.window_scroll, "const state=windowLists.get(n);if(state?.scrollRecord){state.reportScroll=run;return;}");
-        out.push_str("let pending=false;n.addEventListener('scroll',()=>{if(pending)return;pending=true;requestAnimationFrame(()=>{pending=false;run({target:n,stopPropagation(){}})})},{passive:true});return;}");
+        out.push_str("let pending=false;n.addEventListener('scroll',()=>{if(pending)return;pending=true;(typeof platformFrame==='number'&&n._offsets?queueMicrotask:requestAnimationFrame)(()=>{pending=false;run({target:n,stopPropagation(){}})})},{passive:true});return;}");
     }
     out.push_if(
         pointers,

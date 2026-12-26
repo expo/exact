@@ -15,11 +15,11 @@ use core::ops::Deref;
 use exact_plan::{Items, Plan, RoutePresentation, Value};
 pub use exact_route::{
     active_split_layout, compute_column_rects, encode_uri_component, open,
-    project_stacks_for_viewport, project_stacks_with_presentation_requests, replace_entity, reset,
-    top, ActiveSplitLayout, ColumnRect, Entry, HingeRect, Router, SplitSpec, StackPresentation,
-    Table, ViewportGeometry, WidthClass, PLACEHOLDER_VISIT_BIT,
+    project_stacks_for_viewport, replace_entity, reset, top, ActiveSplitLayout, ColumnRect, Entry,
+    HingeRect, PaneRequest, PaneRequests, Router, SplitSpec, StackPresentation, Table,
+    ViewportGeometry, WidthClass, PLACEHOLDER_VISIT_BIT,
 };
-use exact_route::{loc, Tab};
+use exact_route::{loc, project_stacks_with_pane_requests, ProjectedVisit, Tab};
 
 /// Admit a document load or restore from outside the app on the web.
 /// A fragment belongs to the browser and is not passed here; supply the path and query.
@@ -427,6 +427,23 @@ impl Routes {
     /// Static adaptive split definitions declared on parent routes (`LLP 1212.000` D2).
     pub fn splits(&self) -> &[SplitSpec] {
         &self.splits
+    }
+
+    /// Group this router’s visits for layout and host publication.
+    pub fn project(
+        &self,
+        router: &Router,
+        geom: ViewportGeometry,
+        requests: Option<&PaneRequests>,
+    ) -> Vec<ProjectedVisit> {
+        project_stacks_with_pane_requests(
+            &self.table,
+            router,
+            &self.presentations,
+            &self.splits,
+            geom,
+            requests.unwrap_or_default(),
+        )
     }
 
     /// Per-route inbound window targeting policies aligned with `table.routes` (`LLP 1212.000` D3).

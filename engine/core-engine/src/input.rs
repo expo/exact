@@ -1152,9 +1152,7 @@ where
     }
 
     pub(super) fn project_window(&mut self, routed: bool, offset_only: bool) -> WindowCommit {
-        let reflow = ROUTES
-            && self.session.as_ref().and_then(|s| s.expanded_splits())
-                != self.view.entries.expanded.as_ref();
+        let reflow = self.panes_changed();
         if routed || reflow {
             self.reproject(self.window.split_geometry());
         }

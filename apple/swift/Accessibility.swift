@@ -207,9 +207,10 @@ import UIKit
         }
       }
       #if !ACCESSIBILITY_HIDDEN
+        let covered = inert() ?? chromeReadoutInert(self, id, snapshot) ?? snapshot.inert(id)
         view.accessibilityElementsHidden =
-          (inert() ?? chromeReadoutInert(self, id, snapshot) ?? snapshot.inert(id))
-          || hidesAccess(state)
+          hidesAccess(state)
+          || (covered && !exact_snapshot_native_chrome_control_exposed(snapshot.raw, id))
       #endif
       if role == .separator || previous & SceneState.valued != 0 {
         syncSeparatorHook(self, view, id, false)
@@ -596,9 +597,11 @@ import UIKit
         func project(_ id: UInt32, _ inert: ((UInt32) -> Bool)? = nil) -> Bool {
           guard projected.insert(id).inserted else { return false }
           guard let view = views[id] else { return true }
+          // A native bar covers its page, but the bar’s own controls remain accessible.
+          let covered = inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id)
           let hidden =
-            (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))
-            || concealed(Int64(id))
+            concealed(Int64(id))
+            || (covered && !exact_snapshot_native_chrome_control_exposed(scene.raw, id))
           if view.accessibilityElementsHidden != hidden {
             view.accessibilityElementsHidden = hidden
           }

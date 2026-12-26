@@ -9,7 +9,7 @@ mod activation;
 fn seeded_scroller_mount_template_rejects_an_absent_or_duplicate_part() {
     let source = include_str!("mutation-dom.js");
     let part = "/*control.mount*/";
-    let values = [("mount", "routeScrollAdd(node);")];
+    let values = [("mount", "routeScrollAdd(node,row.attrs);")];
     assert!(crate::control_emission::parts(source, &values).is_ok());
     for seed in ["".into(), part.repeat(2)] {
         let changed = source.replace(part, &seed);

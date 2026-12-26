@@ -361,8 +361,13 @@ where
         body: BodyFont,
         changed: bool,
         split: bool,
+        geom: exact_route::ViewportGeometry,
     ) {
+        let split = split || self.panes_changed();
         if self.session.is_some() && (changed || split) {
+            if split {
+                self.reproject(geom);
+            }
             if DATA && self.window.points.is_some() {
                 self.work_events();
                 #[cfg(not(exact_core_no_std))]
@@ -461,9 +466,6 @@ where
             }
             published = epoch != session.reader().epoch()
                 || (insets.is_some() && session.reads_safe_geometry());
-            if width_changed {
-                self.reproject(self.window.split_geometry_at(next));
-            }
         }
         self.finish_resize(
             viewport,
@@ -471,6 +473,7 @@ where
             body,
             viewport_changed || published,
             width_changed,
+            self.window.split_geometry_at(next),
         );
         if let Some(values) = insets {
             self.window.insets = values;
@@ -677,9 +680,6 @@ where
                 || ((core_env.safe_area != prev_env.safe_area
                     || core_env.regions != prev_env.regions)
                     && session.reads_safe_geometry());
-            if split_changed {
-                self.reproject(next_split_geom);
-            }
         }
         self.finish_resize(
             viewport,
@@ -687,6 +687,7 @@ where
             body,
             viewport_changed || published,
             split_changed,
+            next_split_geom,
         );
         self.window.insets = next_insets;
         let default_fold = exact_core::layout_seam::ViewportFold::continuous();
