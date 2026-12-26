@@ -104,3 +104,35 @@ fn shared_hosts_and_worlds_refuse_sounds() {
     let world = json!({"world": "exact-game-vector-swarm"});
     assert_eq!(keys(world, false), ["table.sounds"]);
 }
+
+/// The host that a person runs links the player before it has seen an app.
+#[test]
+fn a_shared_host_reads_the_sounds_of_the_app_that_it_opens() {
+    let (hello, pad) = (plan("apps/hello/app.contract"), plan(PAD));
+    let mut product = Selected::of(&BuildAction::Link);
+    product.config.sounds = true;
+    let (_, registry, sources) = linked(&product, &hello, "ambient");
+    assert_eq!(sources.len(), 2);
+    for file in ["\"sounds\"", "\"audio_session\""] {
+        assert!(
+            registry.contains(&format!("forResource: {file}")),
+            "{registry}"
+        );
+    }
+    assert!(crate::build::prebuilt::Recipe::LIVE
+        .rust_flags(true, None)
+        .contains("exact_sounds"));
+
+    let bundle = tempfile::tempdir().unwrap();
+    let read = |file: &str| std::fs::read_to_string(bundle.path().join(file)).ok();
+    super::stage(bundle.path(), &hello, &json!({})).unwrap();
+    assert_eq!(read("sounds.json"), None);
+    super::stage(
+        bundle.path(),
+        &pad,
+        &json!({"audio_session": "playback-mix"}),
+    )
+    .unwrap();
+    assert_eq!(read("sounds.json").unwrap(), r#"["assets/tick.wav"]"#);
+    assert_eq!(read("audio_session").unwrap(), "playback-mix");
+}

@@ -24,7 +24,7 @@ component App:
   view:
     column:
       if shown:
-        text "Ask [Sam](who:1) **now**" markup="markdown" atoms="who" atomFaces=faces atompress=pressed testId="ask"
+        text "A&amp;k [Sam](who:1) **now**" markup="markdown" atoms="who" atomFaces=faces atompress=pressed testId="ask"
       text said testId="said"
       button "Change" press=change testId="change"
       button "Hide" press=hide testId="hide"
@@ -102,7 +102,7 @@ fn a_pill_follows_its_face_its_scheme_and_its_text() {
 
     let first = next(&mut session);
     let (ask, generation, text) = find(&first, "ask");
-    assert_eq!(text, "Ask Sam Lee now");
+    assert_eq!(text, "A&k Sam Lee now");
     let check = row(&first, false);
     let start = r#"[[4,7,"4.8 -1 4 "#;
     assert!(check.starts_with(start), "{check}");
@@ -110,10 +110,10 @@ fn a_pill_follows_its_face_its_scheme_and_its_text() {
     let drawn = |name| format!(r#",2,"{}","[Sam](who:1)","#, paths(name));
     assert!(check.contains(&drawn("checkmark")), "{check}");
 
-    let value = "4 16 0\n[Sam](who:1)".to_owned();
+    let value = "8 20 0\n[Sam](who:1)".to_owned();
     assert!(session.native_event(first.revision, ask, generation, ATOM_PRESS, value, 16));
     let said = next(&mut session);
-    assert_eq!(find(&said, "said").2, "who who:1 4 16");
+    assert_eq!(find(&said, "said").2, "who who:1 8 20");
     assert_eq!(said.atoms, None);
 
     // Only the icon changes. The text and its box stay as they are.

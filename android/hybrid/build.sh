@@ -510,6 +510,7 @@ for option in \
     "$has_access_sets:--cfg exact_access_sets" \
     "$has_keyboard_dismissal:--cfg exact_keyboard_dismissal" \
     "$has_scroll_drags:--cfg exact_scroll_drags" \
+    "$has_snap_changes:--cfg exact_snap_changes" \
     "$has_pull_refresh:--cfg exact_pull_refresh" \
     "$has_select:--cfg exact_select_control" \
     "$has_live_options:--cfg exact_live_options" \
@@ -561,6 +562,7 @@ for option in \
     "$child_order:android_child_order" \
     "$has_placement:android_placement" \
     "$has_press_detail:press_detail" \
+    "$has_exit_motion:exit_motion" \
     "$has_keyframes:android_keyframes" \
     "$has_drag_timelines:android_drag_timelines" \
     "$has_layout_motion:layout_motion" \
@@ -667,6 +669,7 @@ for option in \
     "$has_popovers:popovers:Java_exact_android_PopoverNative_dismissPopover;" \
     "$has_keyframes:keyframes:Java_exact_android_KeyframesNative_play;" \
     "$has_layout_motion:layout:Java_exact_android_LayoutNative_*;" \
+    "$has_exit_motion:exit:Java_exact_android_ExitNative_*;" \
     "$has_ibc:ibc:Java_exact_android_IbexNative_*;" \
     "$has_colour_roles:colours:Java_exact_android_DynamicPaletteNative_*;" \
     "$has_hrefs:hrefs:Java_exact_android_HrefNative_*;" \
@@ -946,11 +949,16 @@ for f in "$host_dir"/*.kt; do
             ;;
         ScrollDragsStub.kt) [ "$has_scroll_drags" = 0 ] || f="$host_dir/scroll/ScrollDrags.kt" ;;
         PullRefreshStub.kt) [ "$has_pull_refresh" = 0 ] || f="$host_dir/scroll/PullRefresh.kt" ;;
+        SnapChangesStub.kt) [ "$has_snap_changes" = 0 ] || f="$host_dir/scroll/SnapChanges.kt" ;;
         ScrollSnapStub.kt) [ "$has_scroll_snap" = 0 ] || f="$host_dir/scroll/ScrollSnap.kt" ;;
         PopoverAnchorStub.kt) [ "$has_popover_anchor" = 0 ] || f="$host_dir/dialogs/PopoverAnchor.kt" ;;
         PopoverStub.kt) [ "$has_popovers" = 0 ] || f="$host_dir/dialogs/Popover.kt" ;;
         RouteSheetsStub.kt) [ "$has_route_sheets" = 0 ] || f="$host_dir/dialogs/RouteSheets.kt" ;;
         SharedElementsStub.kt) [ "$has_shared_elements" = 0 ] || f="$host_dir/motion/SharedElements.kt" ;;
+        ExitMotionStub.kt)
+            [ "$has_exit_motion" = 0 ] || f="$host_dir/motion/ExitMotion.kt"
+            [ "$has_exit_motion$has_shared_elements" = 00 ] || set -- "$@" "$host_dir/motion/InView.kt"
+            ;;
         RouteZoomStub.kt) [ "$has_route_zoom" = 0 ] || f="$host_dir/motion/RouteZoom.kt" ;;
         SoundsStub.kt) [ "$has_sounds" = 0 ] || { set -- "$@" "$stage/SoundSession.kt" "$host_dir/sounds/SoundOutput.kt"; f="$host_dir/sounds/Sounds.kt"; } ;;
         AccessSetsStub.kt) [ "$has_access_sets" = 0 ] || f="$host_dir/controls/AccessSets.kt" ;;
@@ -1268,12 +1276,12 @@ compile_host() {
             ExactPageStubKt.class PlayerReportsStubKt.class MediaSeekStubKt.class MotionTransactionStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class KeyboardDismissalStubKt.class KeySurfaceStubKt.class ShortcutsStubKt.class \
             ProgressStubKt.class TogglesStubKt.class SliderStubKt.class SpinbuttonStubKt.class AppSchemeStubKt.class \
             MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
-            ScrollDragsStubKt.class FieldSchemeStubKt.class ExactDynamicPaletteStubKt.class \
+            ScrollDragsStubKt.class SnapChangesStubKt.class FieldSchemeStubKt.class ExactDynamicPaletteStubKt.class \
             InputEditTextStubKt.class GrowingFieldStubKt.class VerticalInputStubKt.class DeliveryStubKt.class FieldLengthStubKt.class FieldDecorationsStubKt.class \
             WheelScrollStubKt.class ExactDocumentActivityStubKt.class \
             PressDetailStubKt.class ContextPressStubKt.class ExactExternalLinkStubKt.class \
             HitSlopStubKt.class KeyframesStubKt.class PressFeedbackStubKt.class ElementActionsStubKt.class AccessSetsStubKt.class NodeViewsStubKt.class \
-            SharedElementsStubKt.class SharedElementsStub.class
+            SharedElementsStubKt.class SharedElementsStub.class ExitMotionStubKt.class ExitMotionStub.class
     )
     if [ "$has_frames" = 0 ]; then
         rm -f "$stage/classes/exact/android/ExactFrameHostStubKt.class" \

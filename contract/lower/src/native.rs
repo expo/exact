@@ -465,6 +465,14 @@ pub fn names_tokens_outside_views(file: &File, root: &contract_types::ComponentT
         || !module_tags(file).is_empty()
 }
 
+/// Whether a send goes to a mounted view. A module operation has no dot in its name.
+pub(crate) fn is_command(plan: &exact_plan::Plan, name: &str) -> bool {
+    name.starts_with("@local/")
+        && plan
+            .module_named(name)
+            .is_some_and(|m| plan.str(m.declared).contains('.'))
+}
+
 /// A view command names a single placement by literal id. The host
 /// captures its current incarnation when the action commits. A command whose
 /// own component places the view already has an address for each instance.

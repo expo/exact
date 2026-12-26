@@ -298,8 +298,10 @@
           // Layout is the box before the authored transform. Moving an
           // ancestor changes neither these local coordinates nor their clock.
           let before = old.row.offset(old.size)
-          // A pose holds the centre of the box at its size in each frame.
-          let after = row.offset(poses ? size : old.size)
+          // A pose holds the centre of the box at its size in each frame. Without one, a pivot
+          // that moves with the size takes the clock of the size.
+          let pivots = row.transitions & 32 != 0 && old.row.factors == row.factors
+          let after = poses ? row.offset(size) : pivots ? before : row.offset(old.size)
           let x = old.position.x - layer.position.x - before.x + after.x
           let y = old.position.y - layer.position.y - before.y + after.y
           update(

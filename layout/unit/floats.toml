@@ -361,7 +361,7 @@ reason = "The inline flex fast path reads flex factors from computed style, wide
 ["layout/flex/src/simple_inline/line.rs"]
 class = "distribution"
 reason = "The lines of the inline flex fast path test grow and shrink factors against zero and one, and pass each item's factor and running sum to PhaseShares. Whether the share of an item measured up to its maximum is under a unit decides the path, never a size."
-"flex_line" = "comparison 4, call 1, constant 4, field 4"
+"flex_line" = "comparison 3, call 1, constant 3, field 3"
 "grow_line" = "named 1, local 1, arithmetic 1, comparison 5, cast 1, call 5, constant 4, field 7"
 
 ["layout/flex/src/simple_inline/images.rs"]
@@ -381,7 +381,7 @@ reason = "Inline flex support stores item flex factors from computed style, test
 "leaf_layout_space" = "comparison 1, constant 1, field 1"
 "nested_child_unsolvable" = "comparison 1, constant 1, field 1"
 "resolve_line_flex" = "named 5, local 7, arithmetic 5, comparison 3, cast 2, call 7, constant 5, field 9"
-"reveal_held_bases" = "comparison 3, constant 3, field 3"
+"reveal_held_bases" = "comparison 4, constant 4, field 4"
 "validate_flex_children" = "comparison 2, constant 2, field 2"
 
 ["layout/flex/src/simple_inline/grower.rs"]
@@ -394,13 +394,13 @@ reason = "The flex factors are tested against zero and one to find the one growi
 ["layout/flex/src/simple_inline/patch.rs"]
 class = "distribution"
 reason = "An edited column of given height keeps its earlier layout only if no item grows and none shrinks, and an edited row only if no item wider than its line can shrink, so the flex factors are tested against zero; no share is computed from a float."
-"lines_overflow" = "comparison 2, constant 2, field 2"
+"read_boxes" = "comparison 2, constant 2, field 2"
 "wrapped_row" = "comparison 1, constant 1, field 1"
 
 ["layout/flex/src/simple_inline/record.rs"]
 class = "distribution"
-reason = "An item's grow factor is tested against zero to decide what the parent read of it. Its share of the line's room is worked out only to compare it with two units; no size comes from it."
-"record_flex_child_obs" = "named 1, local 1, arithmetic 2, comparison 2, cast 1, call 3, constant 3, field 2"
+reason = "An item's grow factor is tested against zero, one and the sum of its line's to decide what the parent read of it. Its share of the line's room is worked out only to compare it with two units; no size comes from it."
+"record_flex_child_obs" = "named 1, local 2, arithmetic 2, comparison 6, cast 1, call 4, constant 6, field 4"
 
 ["layout/grid/src/simple_inline/patch.rs"]
 class = "distribution"

@@ -79,7 +79,7 @@ impl Layout {
             space.ignore_own_bounds[1] |= refitted
                 && stretch.is_some()
                 && style.display == Display::Grid
-                && style.max_size[1] != LengthValue::Auto;
+                && !style.max_size[1].is_auto();
             if item.quirks_bound {
                 // A preferred percentage keeps its original basis.
                 space.percent_basis[1] = Some(line_cross);

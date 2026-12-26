@@ -10,6 +10,14 @@ pub const VIDEO_REFUSAL: &str = "The Linux host has no video player.";
 
 pub const HIDE_REPAIR: &str = "To hide the window, put -exact-menu=\"status\" on a button, so that the person can bring it back.";
 
+/// These windows take only the commands of their game or their activities.
+pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
+    if exact_core_link::plan_closes_window(plan) {
+        return Err("A Linux game and a Linux app with live activities cannot close their window from an action. Remove `close()` from this entry. The person closes the window with its close button.".into());
+    }
+    Ok(())
+}
+
 pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with Rust queries, live activities, build facts, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
 
 /// Ends the protocol of a presenter that links status items.

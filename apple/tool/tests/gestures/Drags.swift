@@ -605,6 +605,50 @@ final class Observe: XCTestCase {
     expect("last tap", [6: 1])
   }
 
+  func testFlashcard() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let (show, plain) = (app.buttons["Show answer"], app.buttons["Plain"])
+    XCTAssertTrue(show.waitForExistence(timeout: 10))
+    let (card, totals) = (show.frame, app.staticTexts["totals"])
+    var before = [0.0, 0, 0]
+    /// The changes of the answers shown and the two grades.
+    func expect(_ name: String, _ changes: [Double]) {
+      let after = zip(before, changes).map(+)
+      let arrived = NSPredicate { _, _ in
+        self.numbers(totals.label) == after && abs(show.frame.minX - card.minX) < 0.5
+      }
+      let outcome = XCTWaiter.wait(
+        for: [XCTNSPredicateExpectation(predicate: arrived, object: nil)], timeout: 4)
+      XCTAssertEqual(outcome, .completed, "\(name): \(totals.label), expected \(after)")
+      before = after
+    }
+    func drag(_ button: XCUIElement, _ offsets: [CGFloat]) throws {
+      let start = CGPoint(x: button.frame.midX, y: button.frame.midY)
+      let path = offsets.enumerated().map { index, dx in
+        (CGPoint(x: start.x + dx, y: start.y), 0.3 * Double(index + 1))
+      }
+      try touches([[(start, 0)] + path])
+    }
+    show.tap()
+    expect("tap", [1, 0, 0])
+    try drag(show, [40])
+    expect("short of the knee", [1, 0, 0])
+    try drag(show, [40, 0])
+    expect("short of the knee and back", [1, 0, 0])
+    for side: CGFloat in [1, -1] {
+      try drag(show, [90 * side, 20 * side])
+      expect("past the knee and back to 20 on side \(side)", [0, 0, 0])
+      try drag(show, [90 * side])
+      expect("released past the knee on side \(side)", side > 0 ? [0, 1, 0] : [0, 0, 1])
+    }
+    show.tap()
+    expect("tap after the drags", [1, 0, 0])
+    try drag(plain, [90, 20])
+    expect("back to 20 without the option", [1, 0, 0])
+  }
+
   func testTextAreaDismissal() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()

@@ -274,6 +274,13 @@ pub fn plan_uses_animations(p: &Plan) -> bool {
     animation_bindings(p).next().is_some()
 }
 
+/// Whether an element can play keyframes after its removal.
+pub fn plan_uses_exits(p: &Plan) -> bool {
+    active_bindings(p, &[StyleId::ExitAnimation])
+        .next()
+        .is_some()
+}
+
 pub fn animation_bindings(p: &Plan) -> impl Iterator<Item = BindingsId> + '_ {
     active_bindings(p, &[StyleId::Animation, StyleId::ExitAnimation])
 }

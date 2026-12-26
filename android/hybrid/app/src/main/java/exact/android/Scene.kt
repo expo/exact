@@ -373,6 +373,7 @@ class SceneState : MotionOwner() {
         if (hardReset) {
             layoutMotion.clear()
             if (SHARED_ELEMENTS) shared.clear()
+            if (EXIT_MOTION) exits.clear()
         }
     }
 
@@ -422,7 +423,8 @@ class SceneState : MotionOwner() {
             scrollRequests = null
         }
         generation = incomingGeneration
-        val whole = frameKind != 0
+        val whole = frameKind == 1
+        if (EXIT_MOTION && frameKind == 3) exits.read(this, buf)
 
         val rootCount = buf.int
         check(rootCount >= 0 && rootCount <= buf.remaining() / 4) {
@@ -1082,7 +1084,9 @@ class SceneState : MotionOwner() {
             sceneOverflowFinishDelta(this, ovChildTouched, ovParentTouched, oldEntries)
         }
         if (SHARED_ELEMENTS) shared.commit(this, whole)
-        if (layoutMotion.commit(whole)) rebuildGestureAncestors()
+        val left = EXIT_MOTION && exits.commit(this, whole)
+        if (layoutMotion.commit(whole) || left) rebuildGestureAncestors()
+        if (SHARED_ELEMENTS) shared.settle(this)
         check(buf.remaining() == 0) { "trailing ${buf.remaining()} unconsumed delta bytes" }
         if (DATE_PICKERS) reconcilePicker()
         if (SELECT_MENUS) reconcileMenu()

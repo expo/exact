@@ -2,60 +2,78 @@
 
 use super::*;
 
+/// The targets that have a feature, and their names in a message.
+type Hosts = (&'static [&'static str], &'static str);
+const IOS: Hosts = (&["ios"], "an iOS");
+const APPLE: Hosts = (&["ios", "macos"], "an iOS or macOS");
+const APPLE_AND_WEB: Hosts = (&["ios", "macos", "web"], "an iOS, macOS or web");
+
 /// What the UIKit and AppKit hosts do, some of it also in a browser.
 pub(crate) struct AppleOnly {
-    web: bool,
+    hosts: Hosts,
     pub(super) used: fn(&Plan) -> bool,
     pub(crate) site: fn(&contract_lower::Sites) -> Option<Span>,
     /// What another target does, and the remedy.
     message: &'static str,
 }
 
-pub(crate) const APPLE_ONLY: [AppleOnly; 8] = [
+pub(crate) const APPLE_ONLY: [AppleOnly; 10] = [
     AppleOnly {
-        web: false,
+        hosts: APPLE,
         used: exact_core_plan::button_role,
         site: |sites| sites.button_role,
         message: "has no system toolbar buttons. Name the words to show there, such as `-exact-fallback-title=\"Done\"`",
     },
     AppleOnly {
-        web: false,
+        hosts: APPLE,
         used: exact_core_plan::button_spinner,
         site: |sites| sites.button_spinner,
         message: "cannot show a `progress` in a native button. Put it beside the button",
     },
     AppleOnly {
-        web: false,
+        hosts: APPLE,
         used: exact_core_plan::default_focus,
         site: |sites| sites.default_focus,
         message: "cannot suggest where a screen reader starts. Remove `-exact-accessibility-default-focus`",
     },
     AppleOnly {
-        web: false,
+        hosts: APPLE,
+        used: exact_core_plan::input_labels,
+        site: |sites| sites.input_labels,
+        message: "takes no other spoken names for a button. Remove `-exact-input-labels` and keep one concise `aria-label`",
+    },
+    AppleOnly {
+        hosts: APPLE,
         used: exact_core_plan::slider_neutral,
         site: |sites| sites.neutral_value,
         message: "fills a slider from `min`. Remove `-exact-neutral-value`",
     },
     AppleOnly {
-        web: false,
+        hosts: APPLE,
         used: exact_core_plan::needs_stepper,
         site: |sites| sites.stepper,
         message: "has no native stepper. Remove `appearance=\"-exact-stepper\"` to show a slider",
     },
     AppleOnly {
-        web: false,
+        hosts: IOS,
+        used: exact_core_plan::activation_point,
+        site: |sites| sites.activation_point,
+        message: "has no touch of VoiceOver to place. Remove `-exact-accessibility-activation-point`",
+    },
+    AppleOnly {
+        hosts: APPLE,
         used: exact_core_plan::critical_alert,
         site: |sites| sites.severity,
         message: "has no caution symbol for an alert. Remove `-exact-severity`",
     },
     AppleOnly {
-        web: true,
+        hosts: APPLE_AND_WEB,
         used: exact_core_plan::speak_as,
         site: |sites| sites.speak_as,
         message: "cannot say how a screen reader reads a text. Remove `speak-as`",
     },
     AppleOnly {
-        web: true,
+        hosts: APPLE_AND_WEB,
         used: exact_core_plan::access_details,
         site: |sites| sites.access_details,
         message: "cannot offer a list as the details of an element. Remove `aria-details`, and keep the list where a screen reader reaches it",
@@ -64,13 +82,8 @@ pub(crate) const APPLE_ONLY: [AppleOnly; 8] = [
 
 impl AppleOnly {
     pub(crate) fn refusal(&self, target: &str, span: Span) -> Option<CompileError> {
-        let supported = matches!(target, "ios" | "macos") || self.web && target == "web";
-        (!supported).then(|| {
-            let entries = if self.web {
-                "an iOS, macOS or web"
-            } else {
-                "an iOS or macOS"
-            };
+        let (targets, entries) = self.hosts;
+        (!targets.contains(&target)).then(|| {
             let message = format!("`{target}` {}, or use it in {entries} entry.", self.message);
             contract_lower::LowerError {
                 id: "lower-attr-tag",
@@ -123,9 +136,10 @@ pub(crate) fn clipboard_refusal(package: &str, operation: &str, target: &str) ->
         return None;
     }
     let paste = match target {
-        "ios" | "macos" => "handle `paste` on a text `input` or `textarea`, whose event has the text that a person pastes",
         "windows" => "let a person paste into a text field",
-        "android" | "web" => "always show the button that pastes, and call `readText` from it",
+        "ios" | "macos" | "android" | "web" => {
+            "always show the button that pastes, and call `readText` from it"
+        }
         _ => return None,
     };
     let copy = match target {
@@ -133,8 +147,8 @@ pub(crate) fn clipboard_refusal(package: &str, operation: &str, target: &str) ->
         _ => "copy the text with `writeText`",
     };
     let (hosts, instead) = match (operation, target) {
-        (READ_TEXT | WRITE_HTML | WRITE_URL, "web") | (READ_TEXT, "android") => return None,
-        (READ_TEXT, _) => ("Android, Linux and the web", paste),
+        (WRITE_HTML | WRITE_URL, "web") => return None,
+        (READ_TEXT, "windows") => ("iOS, macOS, Android, Linux and the web", paste),
         (WRITE_HTML | WRITE_URL, _) => ("Linux and the web", copy),
         (CHANGES, _) => ("Linux", paste),
         _ => return None,
