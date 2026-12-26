@@ -93,9 +93,13 @@ macro_rules! selection_flags {
 
         impl SelectedPlan {
             /// Add all the shared development host has. An app that needs more than that
-            /// host then keeps the host it builds when an edit uses another feature.
-            pub(crate) fn widen(&mut self, minimum_os: &str) {
-                let host = dynamic_dev_selection(minimum_os);
+            /// host then keeps the host it builds when an edit uses another feature. A store
+            /// compiles for its plan.
+            pub(crate) fn widen(&mut self, config: &MacosAppConfig) -> bool {
+                if config.store {
+                    return false;
+                }
+                let host = dynamic_dev_selection(&config.minimum_os);
                 $(self.$flag |= host.$flag;)*
                 $(self.archive_plan.$core |= host.archive_plan.$core;)*
                 self.archive_plan.app_http |= self.archive_plan.ibex_carrier;
@@ -105,7 +109,9 @@ macro_rules! selection_flags {
                 self.archive_plan.piece = host.archive_plan.piece;
                 self.image_events = host.image_events;
                 self.captured = host.captured;
+                self.label_selection |= self.tier2;
                 self.no_std = false;
+                true
             }
 
             fn from_plan(

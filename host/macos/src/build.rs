@@ -853,10 +853,7 @@ fn build_compiled(
     let reuse_host =
         local_dev && !config.store && launch_sources.is_empty() && packages.can_reuse_host();
     // An edit to the plan leaves the archive and Swift of such a host as they are.
-    let dynamic = local_dev && decision.is_some() && !config.store && !selected.tier2;
-    if dynamic {
-        selected.widen(&config.minimum_os);
-    }
+    let dynamic = local_dev && decision.is_some() && selected.widen(&config);
     let share = local_dev
         && decision.is_some()
         && packages.shares_compiler_work()

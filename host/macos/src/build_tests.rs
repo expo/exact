@@ -1014,7 +1014,7 @@ fn missing_native_features_prevent_reuse() {
         missing,
         ["core.clipboard_writer", "core.mac_table", "prepare_editor"]
     );
-    app.widen("14.0");
+    assert!(app.widen(&crate::MacosAppConfig::defaults_for("trial")));
     assert_eq!(app.archive_plan.uikit, Default::default());
     assert!(app.capabilities().contains("core.mac_table"));
     app.reader_navigations.push(1);

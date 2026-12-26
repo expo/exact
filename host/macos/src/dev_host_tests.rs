@@ -58,14 +58,22 @@ fn the_shared_host_restores_persisted_state() {
 
 #[test]
 fn seeded_a_dedicated_host_survives_an_edit_that_uses_another_feature() {
+    // The shared host has neither a runtime for app.ts nor the text that wraps anywhere.
+    edits_keep_the_host("ibex-carrier", |app| app.archive_plan.ibex_carrier = true);
+    edits_keep_the_host("tier2-text", |app| {
+        (app.tier2, app.archive_plan.tier2) = (true, true)
+    });
+}
+
+fn edits_keep_the_host(needs: &str, add: impl Fn(&mut SelectedPlan)) {
+    let config = MacosAppConfig::defaults_for("trial");
     let build = |view: &str| {
         let mut app = select("", view);
-        // The app runs app.ts, which the shared host has no runtime for.
-        app.archive_plan.ibex_carrier = true;
+        add(&mut app);
         let narrow = recipe_args(&app, None).unwrap();
-        app.widen(crate::DEFAULT_MIN_OS);
+        assert!(app.widen(&config), "{needs} compiles for its plan");
         let recipe = recipe_args(&app, None).unwrap();
-        assert!(recipe.iter().any(|arg| arg.contains("ibex-carrier")));
+        assert!(recipe.iter().any(|arg| arg.contains(needs)));
         (narrow, (recipe, emit_links(&app)))
     };
     let (narrow, wide) = build("text \"{n}\"");
@@ -171,6 +179,34 @@ fn a_passkey_app_runs_in_development_without_its_entitlement() {
     let cache = tempfile::tempdir().unwrap();
     let product = super::build_dev_generation_observing(&app, cache.path(), Some(1), None).unwrap();
     assert!(product.signed && product.entitlements_path.is_none());
+}
+
+/// The widened host takes its links from no plan, so only a launch shows that they serve the text.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds and opens a development app with Xcode"]
+fn a_widened_host_opens_text_that_wraps_anywhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("wrap");
+    std::fs::create_dir(&app).unwrap();
+    let view = "text \"unbreakable\" overflow-wrap=\"anywhere\" width=40";
+    let source = format!("component App:\n  view:\n    {view}\n");
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let product =
+        super::build_dev_generation_observing(&app, &dir.path().join("out"), Some(1), None)
+            .unwrap();
+    let report = dir.path().join("report.json");
+    let run = std::process::Command::new(&product.executable)
+        .args(["--exact-background", "--exact-exit-after-probe"])
+        .arg("--exact-probe")
+        .arg(&report)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "{stderr}");
+    assert!(std::fs::read_to_string(report)
+        .unwrap()
+        .contains("unbreakable"));
 }
 
 /// The shared host links more of the Swift than any app here, so no build of an app checks it.
