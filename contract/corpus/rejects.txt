@@ -5053,6 +5053,7 @@ component App:
     details open=expanded:
       summary "Note"
       text "Bread"
+---
 == syntax-commit-text-range
 component App:
   state saved: TextRange? = none
@@ -5087,4 +5088,3 @@ component App:
     saved = some(range)
   view:
     input type="password" bind=code selectionchange=remember aria-label="Code"
----
