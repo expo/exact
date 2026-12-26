@@ -626,6 +626,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         {
             return Err("a Linux game needs a self-contained Contract HUD".into());
         }
+        presenter::refuse_close(p)?;
         world.descriptor().admit(p)?;
     }
     #[cfg(feature = "providers")]

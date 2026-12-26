@@ -236,6 +236,48 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
 }
 
 #[test]
+fn seeded_pointer_events_need_the_standard_program() {
+    let page = |events: &str| {
+        plan(&format!(
+            "component App:\n  state x = 0\n  action at(e: PointerEvent):\n    x = e.offsetX\n  view:\n    box width=80 height=80{events}\n"
+        ))
+    };
+    let runner = |events: &str| admit(&page(events), &App::default()).unwrap();
+    assert_eq!(runner(""), Runner::Plain);
+    for event in ["pointerdown", "pointermove", "pointerup"] {
+        assert_eq!(runner(&format!(" {event}=at")), Runner::Standard, "{event}");
+        for (element, why) in [
+            (r#"text "Outer" {event}=at"#, None),
+            (
+                "text:\n      text \"Outer \"\n      text \"inner\" {event}=at",
+                Some("inside another `text`"),
+            ),
+            (
+                "text:\n      if x == 0:\n        text \"inner\" {event}=at",
+                Some("inside another `text`"),
+            ),
+            (
+                r#"input type="range" value=x aria-label="Level" {event}=at"#,
+                Some("`type=\"range\"`"),
+            ),
+            (
+                r#"input value="" aria-label="Name" {event}=at"#,
+                Some("text field"),
+            ),
+        ] {
+            let page = plan(&format!(
+                "component App:\n  state x = 0\n  action at(e: PointerEvent):\n    x = e.offsetX\n  view:\n    {}\n",
+                element.replace("{event}", event)
+            ));
+            match why {
+                None => assert_eq!(admit(&page, &App::default()).unwrap(), Runner::Standard),
+                Some(why) => assert!(refused(&page).contains(why), "{element}"),
+            }
+        }
+    }
+}
+
+#[test]
 fn a_drag_of_a_list_is_refused_with_what_windows_has() {
     for event in ["scrolldragstart", "scrolldragend"] {
         let why = refused(&plan(&format!(
@@ -246,6 +288,17 @@ fn a_drag_of_a_list_is_refused_with_what_windows_has() {
             "{why}"
         );
     }
+}
+
+#[test]
+fn a_snap_change_is_refused_with_what_windows_has() {
+    let why = refused(&plan(
+        "component App:\n  state stops = 0\n  action settled:\n    stops = stops + 1\n  view:\n    scroll height=80 scrollsnapchange=settled:\n      text \"Hello\"\n",
+    ));
+    assert!(
+        why.contains("`scrollsnapchange`") && why.contains("button"),
+        "{why}"
+    );
 }
 
 #[test]
@@ -520,6 +573,8 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         element,
         "Windows does not run `requestFullscreen` with these arguments yet."
     );
+    let motion = using("motion(transition=\"none\")");
+    assert!(motion.contains("each change already shows at once"));
     // Nobody could bring back the window of an app that does not keep running.
     let hidden = using("hideWindow()");
     assert!(hidden.contains("requires a primary window with keepRunning or a status item"));
@@ -583,18 +638,24 @@ fn changing_options_name_the_select_once_and_offer_fixed_options() {
 }
 
 #[test]
-fn a_heading_in_a_select_is_refused_by_name() {
-    let refusals = admit(
-        &view("select aria-label=\"Plan\":\n        optgroup label=\"Paid\":\n          option \"Team\""),
-        &App::default(),
-    )
-    .unwrap_err();
-    assert!(
-        refusals
-            .iter()
-            .any(|r| r.message.contains("select.optgroup")),
-        "{refusals:?}"
-    );
+fn a_heading_and_a_second_line_in_a_select_are_refused_by_name() {
+    for (option, key) in [
+        (
+            "optgroup label=\"Paid\":\n          option \"Team\"",
+            "select.optgroup",
+        ),
+        (
+            "option value=\"team\":\n          text \"Team\"\n          text \"Ten people\"",
+            "select.option.subtitle",
+        ),
+    ] {
+        let select = format!("select aria-label=\"Plan\":\n        {option}");
+        let refusals = admit(&view(&select), &App::default()).unwrap_err();
+        assert!(
+            refusals.iter().any(|r| r.message.contains(key)),
+            "{refusals:?}"
+        );
+    }
 }
 
 #[test]

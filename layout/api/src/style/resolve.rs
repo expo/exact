@@ -25,7 +25,7 @@ impl BoxStyle {
 
     fn has_unread_ratio(&self) -> bool {
         self.has_given_sizes()
-            && (self.flex_basis == LengthValue::Auto || self.flex_basis.is_nonneg_finite_px())
+            && (self.flex_basis.is_auto() || self.flex_basis.is_nonneg_finite_px())
             && self.flex_item_keywords == FlexItemKeywords::default()
             && AspectRatio::preferred(self.aspect_ratio).is_ok()
     }
@@ -51,7 +51,7 @@ impl BoxStyle {
     /// A non-scrollable axis can use its content for an automatic minimum.
     /// The formatting context decides when that minimum applies.
     pub fn automatic_content_minimum(&self, axis: usize) -> bool {
-        self.min_size[axis] == LengthValue::Auto && !self.overflow[axis].is_scrollable()
+        self.min_size[axis].is_auto() && !self.overflow[axis].is_scrollable()
     }
 
     /// An intrinsic maximum caps the automatic minimum at the size
@@ -76,10 +76,23 @@ impl BoxStyle {
         matches!(self.position, Position::Absolute | Position::Fixed)
             || self.size[0].is_nonneg_finite_px()
                 && matches!(self.display, Display::Block | Display::Flex)
-                && self.flex_basis == LengthValue::Auto
+                && self.flex_basis.is_auto()
                 && !self.has_intrinsic_bounds(0)
                 && self.aspect_ratio.is_none()
                 && self.writing == Writing::default()
+    }
+
+    /// Whether each column that the style names has a fixed width.
+    pub(crate) fn has_fixed_columns(&self) -> bool {
+        let grid = &self.grid_container;
+        self.display == Display::Grid
+            && grid.auto_flow.axis == GridFlowAxis::Row
+            && grid.auto_repeat[0].is_none()
+            && !grid.projected_subgrid
+            && self.writing == Writing::default()
+            && !self.grid.columns.is_empty()
+            && (self.grid.columns.iter())
+                .all(|c| matches!(c, GridTrackSize::Length(width) if width.is_nonneg_finite_px()))
     }
 
     pub fn uses_intrinsic_keyword(&self, axis: usize) -> bool {
@@ -567,7 +580,7 @@ impl crate::ConstraintSpace {
         edges: LayoutUnit,
         calc: &CalcTable,
     ) -> Result<Option<LayoutUnit>, UnitDiagnostic> {
-        if value == LengthValue::Auto {
+        if value.is_auto() {
             return Ok(None);
         }
         self.border_size_given(style, axis, value, edges, calc)
@@ -707,7 +720,7 @@ pub fn resolve_lengths<const N: usize>(
 ) -> Result<[Option<LayoutUnit>; N], UnitDiagnostic> {
     let mut resolved = [None; N];
     for i in 0..N {
-        if values[i] != LengthValue::Auto {
+        if !values[i].is_auto() {
             resolved[i] = resolve_length(values[i], bases[i], calc)?;
         }
     }

@@ -13,10 +13,13 @@ scroll-spacing = []
 web-links = []
 kept-window = []
 full-screen = []
+pointer-events = []
 frame-moves = []
 before-unload = []
 gtk-live = []
 app-modules = ["exact-core-regions/app-modules"]
+# A clipboard text carries the calls that its action made before it.
+clipboard-order = []
 
 [dependencies]
 exact-core-regions = { path = "../core-regions" }

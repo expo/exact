@@ -1,18 +1,21 @@
 //! Opens the artifact sheet of each mobile host on a simulator or an emulator. A document in it must
-//! not reach a server on the same device (`LLP 1020` §2).
+//! not reach a server on the same device (`LLP 1020` §2), and the app hears only the document's own
+//! texts, within their limits (`LLP 1020` §3).
 
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-/// Builds and runs the app in an empty folder with the bridge in it. The host library is a stub,
-/// because the sheet uses none of its answers.
+/// Builds and runs the app in an empty folder with the bridge in it. The host library is a stub that
+/// counts its calls, because the sheet uses none of its answers.
 const IOS: &str = r#"
 sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
 target=arm64-apple-ios16.0-simulator
 swift() { xcrun swiftc -sdk "$sdk" -target $target -parse-as-library -swift-version 5 "$@"; }
-sed -n 's/.*\(exact_sdui_[a-z0-9_]*\)(.*/long \1(void) { return 1; }/p' \
-  "$root/sdui/include/exact_sdui.h" > stubs.c
+header=$root/sdui/include/exact_sdui.h
+sed -n 's/.*\(exact_sdui_[a-z0-9_]*\)(.*/long \1_calls; long \1(void) { return ++\1_calls; }/p' \
+  "$header" > stubs.c
+printf '#include "%s"\nextern long exact_sdui_dismiss_artifact_sheet_calls;\n' "$header" > stubs.h
 xcrun clang -isysroot "$sdk" -target $target -c stubs.c
 swift -module-name ExactVectors -emit-library -static -emit-module \
   "$root/apple/vectors/swift/VectorRecord.swift" "$root/apple/vectors/swift/VectorView.swift"
@@ -28,9 +31,10 @@ cat > Sheet.app/Info.plist <<'PLIST'
   <key>UILaunchScreen</key><dict/>
 </dict></plist>
 PLIST
-swift -import-objc-header "$root/sdui/include/exact_sdui.h" -I . stubs.o libExactVectors.a \
+swift -import-objc-header stubs.h -I . stubs.o libExactVectors.a \
   bridge.swift "$root/sdui/apple/ArtifactSheetTests.swift" \
   "$root/host/macos/tests/NetworkRoads.swift" -o Sheet.app/Sheet
+cp demo.html Sheet.app
 codesign --force --sign - Sheet.app
 xcrun simctl install "$device" Sheet.app
 xcrun simctl launch --console "$device" com.exact.artifactsheet || true
@@ -109,6 +113,8 @@ fn check(script: &str, device: &str, bridge: &str, name: &str, faults: &[(&str, 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let source = fs::read_to_string(root.join(bridge)).unwrap();
     let work = tempfile::tempdir().unwrap();
+    let demo = exact_sdui_server::demo::build_pendulum_artifact_html();
+    fs::write(work.path().join("demo.html"), demo).unwrap();
     let run = |source: &str| {
         fs::write(work.path().join(name), source).unwrap();
         let output = Command::new("bash")
@@ -192,6 +198,37 @@ fn seeded_a_document_in_the_ios_sheet_reaches_no_network() {
                 "preconnect",
             ),
             ("exact:document", "about:blank", "secure context: true"),
+            (
+                "body.utf8.count <= ExactSduiSessionBridge.maxArtifactEventBytes",
+                "true",
+                "é",
+            ),
+            ("if count <= 64 {", "do {", "heard 256 texts at once"),
+            (
+                "forName: Self.artifactBridgeName,",
+                "forName: \"other\",",
+                "a closed sheet still speaks",
+            ),
+            (
+                "if closingSheet == nil { show() }",
+                "if true { show() }",
+                "a sheet over another closes",
+            ),
+            (
+                "self.activeSheet === sheet",
+                "true",
+                "a sheet over another closes",
+            ),
+            (
+                "if isBeingDismissed { onClosed?() }",
+                "",
+                "the host library keeps the sheet",
+            ),
+            (
+                "presenter.dismiss(animated: true) {",
+                "sheet.dismiss(animated: true) {",
+                "an alert keeps the sheet open",
+            ),
         ],
     );
 }
@@ -216,6 +253,12 @@ fn seeded_a_document_in_the_android_sheet_reaches_no_network() {
             (" allow-forms", "", "did not run"),
             (trusted, "", "a call inside a child"),
             ("isMainFrame && ", "", "heard by the app"),
+            ("if (count <= 64)", "", "heard 202 texts"),
+            (
+                "if (activeSheet !== sheet) return",
+                "",
+                "a closed sheet still speaks",
+            ),
             // Without the default policy, `innerHTML` throws.
             (
                 "createPolicy(\"default\"",

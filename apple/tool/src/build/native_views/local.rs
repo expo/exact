@@ -1,5 +1,6 @@
 //! App-owned packages (LLP 1172.008.003 D2–D5).
 use super::library::Library;
+use super::sdk::captures_source_location;
 use crate::build::swift_link::{self, SimulatorJobs};
 use crate::{root, strings};
 pub use exact_apple_stamp::plist::APPLE_SIGN_IN;
@@ -9,6 +10,7 @@ pub use exact_module_schema::local::protocol_routes;
 use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -563,10 +565,6 @@ fn development_flags(sdk: &str, cache: &Path, help: &str) -> Vec<String> {
     flags
 }
 
-fn captures_source_location(text: &str) -> bool {
-    text.contains("#file") || text.contains("#sourceLocation")
-}
-
 /// The compiler's errors with their notes, by path in the app. `text` itself when it has none.
 fn swift_errors(text: String, lock: &Path) -> String {
     let app = lock.ancestors().nth(2).unwrap_or(lock);
@@ -727,73 +725,87 @@ impl Packages {
         self.views = true;
     }
 
+    /// The inputs of the link, by a name that a person can look for, or why each build links.
     pub(in crate::build) fn simulator_inputs(
         &mut self,
         app: &Path,
         work: &Path,
-    ) -> crate::Result<Option<Vec<(String, String)>>> {
+    ) -> crate::Result<Result<Vec<(String, String)>, String>> {
         use exact_apple_stamp::host_manifest::sha256_hex;
+        let named = |path: &Path| path.strip_prefix(app).unwrap_or(path).display().to_string();
         // A reused link restores nothing that a module itself adds to the app.
-        if !self.can_reuse_host() || !self.graph.shaders.is_empty() {
-            return Ok(None);
+        if self.providers.is_empty() {
+            return Ok(Err("the app has no Swift module".into()));
+        }
+        if !self.can_register() {
+            let uses = "app.launch, temporary files or the playback level";
+            return Ok(Err(format!("a module uses {uses}")));
+        }
+        if let Some(shader) = self.graph.shaders.first() {
+            return Ok(Err(format!("{} is a Metal shader", named(shader))));
         }
         for provider in &self.providers {
             // Decide for the whole graph before redirecting any source to the snapshot. Only the
             // complete build checks what Cargo reads for a Rust provider.
-            if provider.library.is_some()
-                || !provider.directory.starts_with(app)
-                || provider.sources.iter().any(|path| !path.starts_with(app))
-            {
-                return Ok(None);
+            if provider.library.is_some() {
+                return Ok(Err(format!("{} is written in Rust", provider.package)));
             }
-            for dir in ["Frameworks", "Resources"] {
-                let path = provider.directory.join(dir);
-                if path.is_symlink() || path.try_exists()? {
-                    return Ok(None);
-                }
+            let mut files = provider.sources.iter().chain([&provider.directory]);
+            if files.any(|path| !path.starts_with(app)) {
+                let package = &provider.package;
+                return Ok(Err(format!("the files of {package} are outside the app")));
+            }
+            let frameworks = provider.directory.join("Frameworks");
+            if frameworks.is_symlink() || frameworks.try_exists()? {
+                return Ok(Err(format!(
+                    "{} has frameworks",
+                    named(&provider.directory)
+                )));
             }
         }
 
         let mut inputs = Vec::new();
         let snapshot = work.join("inputs");
-        let stage =
-            |path: &Path, inputs: &mut Vec<_>, library_source: bool| -> crate::Result<PathBuf> {
-                let relative = path.strip_prefix(app).map_err(|e| e.to_string())?;
-                let bytes = exact_apple_stamp::fs_confined::read_no_follow(path)
-                    .map_err(|e| e.to_string())?;
-                if library_source && captures_source_location(&String::from_utf8_lossy(&bytes)) {
-                    return Err("build this Swift library at its original path".into());
-                }
-                inputs.push((relative.display().to_string(), sha256_hex(&bytes)));
-                // Compile the bytes we compared even if the author saves again.
-                let copy = snapshot.join(relative);
-                fs::create_dir_all(copy.parent().unwrap())?;
-                fs::write(&copy, bytes)?;
-                Ok(copy)
-            };
+        let stage = |path: &Path, inputs: &mut Vec<_>| -> crate::Result<PathBuf> {
+            let relative = path.strip_prefix(app).map_err(|e| e.to_string())?;
+            let bytes =
+                exact_apple_stamp::fs_confined::read_no_follow(path).map_err(|e| e.to_string())?;
+            inputs.push((relative.display().to_string(), sha256_hex(&bytes)));
+            // Compile the bytes we compared even if the author saves again.
+            let copy = snapshot.join(relative);
+            fs::create_dir_all(copy.parent().unwrap())?;
+            fs::write(&copy, bytes)?;
+            Ok(copy)
+        };
         if self.graph.has_packages() {
             if self.lock.is_symlink() {
-                return Ok(None);
+                return Ok(Err(format!("{} is a symbolic link", named(&self.lock))));
             }
             let lock = if self.lock.try_exists()? {
-                stage(&self.lock, &mut inputs, false)?
+                stage(&self.lock, &mut inputs)?
             } else {
                 self.lock.clone()
             };
-            let Some(manifest) = self
+            let staged = self
                 .graph
-                .stage_library(&lock, |path, source| stage(path, &mut inputs, source))
-            else {
-                if snapshot.try_exists()? {
-                    fs::remove_dir_all(&snapshot)?;
+                .stage_library(app, &snapshot, &lock, |path| stage(path, &mut inputs));
+            match staged {
+                Ok(manifest) => inputs.push(("Swift package manifest".into(), manifest)),
+                Err(why) => {
+                    if snapshot.try_exists()? {
+                        fs::remove_dir_all(&snapshot)?;
+                    }
+                    return Ok(Err(why));
                 }
-                return Ok(None);
-            };
-            inputs.push(("Swift package manifest".into(), manifest));
+            }
         }
         for provider in &mut self.providers {
+            let declaration = provider.directory.with_file_name("module.contract");
+            if declaration.is_file() {
+                stage(&declaration, &mut inputs)?;
+            }
             for path in &mut provider.sources {
-                *path = stage(path, &mut inputs, false)?;
+                *path = stage(path, &mut inputs)?;
             }
             provider.directory = snapshot.join(
                 provider
@@ -810,11 +822,16 @@ impl Packages {
         let mut registry = String::new();
         self.register_routes(&mut registry);
         self.emit_registration(&mut registry, Composition::Installed(work));
+        // Each build copies the files. A new name can be that of a Swift package's bundle.
+        inputs.push((
+            "resource bundles".into(),
+            format!("{:?}", self.bundle_names()),
+        ));
         inputs.push((
             "module registration".into(),
             sha256_hex(registry.as_bytes()),
         ));
-        Ok(Some(inputs))
+        Ok(Ok(inputs))
     }
 
     /// Compile only the selected app code. The caller supplies the matching host
@@ -998,6 +1015,15 @@ impl Packages {
         return_if!(!self.can_reuse_host() => self.attach(ctx, sources));
         let help = crate::run("xcrun", &strings(&["swiftc", "-help-hidden"]))?;
         self.attach_swift(ctx, sources, Some(&help), false)
+    }
+
+    /// The names of the resource bundles in the providers' folders.
+    pub(in crate::build) fn bundle_names(&self) -> BTreeSet<&OsStr> {
+        self.graph.bundle_names().collect()
+    }
+
+    pub(in crate::build) fn copy_bundles(&self, app: &Path) -> Result<(), String> {
+        self.graph.copy_bundles(app)
     }
 
     pub(in crate::build) fn write_receipt(&self, ctx: &Build<'_>) -> Result<(), String> {

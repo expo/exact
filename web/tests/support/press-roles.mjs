@@ -19,9 +19,11 @@ const table = `component App:
           text "Grace"
       text log testId="log"
 `;
-// Drags the pointer over the element's text.
+// Drags the pointer over the element's text. A drag that starts in selected text moves that text
+// or clears the selection, so nothing is selected at the start.
 async function select(page, locator, part = 1) {
   const {x, y, width, height} = await locator.evaluate(node => {
+    getSelection().removeAllRanges();
     const words = document.createRange();
     words.selectNodeContents(node);
     return words.getBoundingClientRect().toJSON();

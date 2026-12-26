@@ -383,7 +383,7 @@ fn a_rust_provider_answers_async_and_read_operations_only() {
         ),
         (
             "  stream codes: string latest-value\n",
-            "sends streams on Android alone, so ios refuses `stream codes`",
+            "sends streams on Android and Windows alone, so ios refuses `stream codes`",
         ),
         ("  value ready: boolean\n", "ios refuses `value ready`"),
         (
@@ -424,13 +424,15 @@ fn a_rust_provider_answers_async_and_read_operations_only() {
     assert!(error.unwrap_err().contains(expected));
 
     let codes = "  stream codes(from: string): Codes lossless(3)\n";
-    let api = generate(codes, Target::Android).unwrap();
-    for part in [
-        "fn codes(&mut self, context: &Context, args: CodesArgs, sender: Sender<Codes>) -> Result<(), String>;",
-        "Operations::codes(self,context,args,context.sender()?)",
-        r#""codes" => &["from"],"#,
-    ] {
-        assert!(api.contains(part), "{api}");
+    for target in [Target::Android, Target::Windows] {
+        let api = generate(codes, target).unwrap();
+        for part in [
+            "fn codes(&mut self, context: &Context, args: CodesArgs, sender: Sender<Codes>) -> Result<(), String>;",
+            "Operations::codes(self,context,args,context.sender()?)",
+            r#""codes" => &["from"],"#,
+        ] {
+            assert!(api.contains(part), "{api}");
+        }
     }
     let sender = "type Sender = { id: string }\nmodule:\n  stream codes: Sender lossless(3)\n";
     let sender = meter_schema(sender);
@@ -439,6 +441,22 @@ fn a_rust_provider_answers_async_and_read_operations_only() {
         crate::codegen::generate_windows(&sender),
     ] {
         assert!(api.unwrap_err().contains("Rename the type `Sender`"));
+    }
+
+    let asks = |grant| {
+        meter_schema(&format!(
+            "module:\n  requires {grant}\n  read cell() -> string\n"
+        ))
+    };
+    let provide = |grant| crate::codegen::generate_rust_provider(&asks(grant), Target::Windows);
+    assert!(provide("clipboard.write").is_ok() && provide("device.screen-capture").is_ok());
+    for api in [
+        provide("media.camera"),
+        crate::codegen::generate_windows(&asks("media.camera")),
+    ] {
+        assert!(api
+            .unwrap_err()
+            .contains("only `clipboard.write` and `device` grants"));
     }
 }
 
@@ -504,7 +522,7 @@ pub mod desktop {
         pub trait View {
             fn child(&self) -> gtk::Widget;
             fn apply(&mut self, props: &Props) -> Result<(), String>;
-            fn dispatch(&mut self, name: &str, fields: &Fields) -> Result<(), String>;
+            fn dispatch(&mut self, name: &str, fields: &Fields) -> Result<Json, String>;
         }
         pub struct Bindings {
             pub package: &'static str,
@@ -530,7 +548,7 @@ fn moved(card: ExactId_Card, deck: ExactId_Deck, rest: Vec<ExactId_Card>) -> Mov
 "#;
 
 const VIEW: &str = r#"
-use super::api::card_panel::{Command, Events, Implementation, Props};
+use super::api::card_panel::{Command, Events, Implementation, Props, TopArgs, UndoArgs};
 use crate::exact_linux::desktop::views::gtk::Widget;
 pub struct CardPanel(Events);
 impl Implementation for CardPanel {
@@ -541,6 +559,11 @@ impl Implementation for CardPanel {
         assert_eq!(card, ExactId_Card("02".into()));
         self.0.emit_picked(ExactId_Deck("d1".into()));
     }
+    fn undo(&mut self, args: UndoArgs) -> Result<Moved, String> {
+        if args.strokes > 1.0 { return Err("one stroke".into()); }
+        Ok(moved(ExactId_Card("01".into()), ExactId_Deck("d1".into()), vec![]))
+    }
+    fn top(&mut self, _: TopArgs) -> Result<Option<ExactId_Card>, String> { Ok(None) }
 }
 "#;
 
@@ -571,7 +594,13 @@ fn main() {
 const SHOW: &str = r#"
     let mut view = api::UI.views[0].1(exact_linux::desktop::views::Events);
     view.apply(&[("card".to_string(), "01".to_string())].into()).unwrap();
-    view.dispatch("select", &Fields::from([("card".into(), text("02"))])).unwrap();
+    let selected = view.dispatch("select", &Fields::from([("card".into(), text("02"))]));
+    assert_eq!(selected, Ok(Json::Null));
+    let mut undo = |strokes| view.dispatch("undo", &Fields::from([("strokes".into(), Json::Number(strokes))]));
+    let Ok(Json::Object(undone)) = undo(1.0) else { panic!("undo answers with a record") };
+    assert_eq!((undone.len(), &undone["deck"]), (4, &text("d1")));
+    assert_eq!(undo(2.0), Err("one stroke".into()));
+    assert_eq!(view.dispatch("top", &Fields::new()), Ok(Json::Option(None)));
 "#;
 
 #[test]
@@ -587,6 +616,8 @@ module:
     prop card: Id<Card>
     event picked(deck: Id<Deck>)
     command select(card: Id<Card>) once
+    command undo(strokes: number) -> Moved once
+    command top() -> option<Id<Card>> once
 ";
     let portable =
         crate::codegen::generate_rust_provider(&meter_schema(source), Target::Android).unwrap();

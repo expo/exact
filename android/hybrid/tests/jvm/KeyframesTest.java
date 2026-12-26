@@ -150,6 +150,43 @@ final class KeyframesTest {
         played("4294967298 spin true", "4294967298 spin false");
     }
 
+    /** Keyframes on a drag show each new sample, though they ask for no frame. */
+    private void followsADrag() {
+        Native.active = false;
+        movesTo(8);
+        row("drag");
+        played("4294967298 drag false");
+        check(!Choreographer.hasPending(), "a box on a drag asked for frames");
+        movesTo(40);
+        update();
+        check(canvas.gestureTransform$main(2).getTy() == 40, "the box did not follow the drag");
+        played("4294967298 drag false");
+        // Back on the clock, a list that has ended is sampled no more.
+        row("enter");
+        movesTo(64);
+        update();
+        check(canvas.gestureTransform$main(2).getTy() == 40, "keyframes at rest were sampled again");
+    }
+
+    /** With system animations off, a drag moves the box without sending its keyframes again. */
+    private void followsADragWithAnimatorsOff() {
+        android.animation.ValueAnimator.enabled = false;
+        Native.active = false;
+        movesTo(8);
+        row("drag");
+        for (double y : new double[]{16, 40}) {
+            movesTo(y);
+            update();
+            check(canvas.gestureTransform$main(2).getTy() == y, "the box did not follow the drag");
+        }
+        played("4294967298 drag true");
+        android.animation.ValueAnimator.enabled = true;
+    }
+
+    private void movesTo(double y) {
+        Native.style = new double[]{0, y, 1, 0, 0, Double.NaN, 0, 0, 1};
+    }
+
     /** `aria-actions` offers a button only while keyframes draw it. */
     private void offersOnlyADrawnButton() {
         context.getAccessibilityManagerForTest().setEnabledForTest(true);
@@ -241,6 +278,8 @@ final class KeyframesTest {
         new KeyframesTest().asksForFramesOnlyWhileShown();
         new KeyframesTest().startsAgainWhenAnimatorsReturn();
         SdkLevel.at(33, () -> new KeyframesTest().startsAgainInView());
+        new KeyframesTest().followsADrag();
+        new KeyframesTest().followsADragWithAnimatorsOff();
         new KeyframesTest().offersOnlyADrawnButton();
         new KeyframesTest().isFoundOnlyWhileDrawn(0);
         new KeyframesTest().isFoundOnlyWhileDrawn(1);
@@ -253,8 +292,9 @@ final class KeyframesTest {
 final class KeyframesNative {
     static final List<String> played = new ArrayList<>();
 
-    static boolean play(long handle, long node, String wire, double now, boolean still) {
+    /** 0 for a broken row, 1 for keyframes on the clock and 2 for those on a drag. */
+    static int play(long handle, long node, String wire, double now, boolean still) {
         if (!wire.isEmpty()) played.add(node + " " + wire + " " + still);
-        return true;
+        return wire.startsWith("drag") ? 2 : 1;
     }
 }

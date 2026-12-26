@@ -10,6 +10,14 @@ pub const VIDEO_REFUSAL: &str = "The Linux host has no video player.";
 
 pub const HIDE_REPAIR: &str = "To hide the window, put -exact-menu=\"status\" on a button, so that the person can bring it back.";
 
+/// These windows take only the commands of their game or their activities.
+pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
+    if exact_core_link::plan_closes_window(plan) {
+        return Err("A Linux game and a Linux app with live activities cannot close their window from an action. Remove `close()` from this entry. The person closes the window with its close button.".into());
+    }
+    Ok(())
+}
+
 pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with Rust queries, live activities, build facts, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
 
 /// Ends the protocol of a presenter that links status items.
@@ -33,9 +41,11 @@ pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
     lists::repair::<{ u32::MAX }>(missing, &mut advice);
     for hint in missing.keys().filter_map(|key| match key.as_str() {
         "select.optgroup" => Some("Put the options directly in the select, without headings."),
+        "select.option.subtitle" => Some("Give each option one text."),
         "select.options" => Some("Use fixed options or put a button for each choice in a column."),
         "handlers.event.compositionend" => Some("Use submit instead."),
         "command.hideWindow" => Some(HIDE_REPAIR),
+        "command.motion" => Some(exact_core_link::MOTION_REPAIR),
         _ => None,
     }) {
         advice.push_str(". ");

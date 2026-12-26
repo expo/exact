@@ -357,6 +357,7 @@ def stage_module_guide(core, tracked):
     guides = {
         "modules/AUTHORING.md", "apps/shop/app.contract",
         "modules/schema/src/local/install/audio/practice.contract",
+        "modules/schema/src/local/install/documents/editor.contract",
         "modules/schema/src/local/install/maps/metro.contract",
         "modules/schema/src/local/install/midi/play-along.contract",
         "modules/schema/src/local/install/reading-text/sentence.contract",
@@ -388,7 +389,8 @@ def stage_mac_sources(core):
         "apple/transport/Carrier.h", "apple/transport/Carrier.swift", "apple/worker/CoreTextMeasure.swift",
         "apple/swift/FittingWidth.swift", "apple/scene/SceneReads.swift",
         "apple/image-pipeline/ExactAppFiles.swift",
-        "apple/vectors/swift/VectorDashes.swift", "apple/vectors/swift/VectorRecord.swift",
+        "apple/vectors/swift/VectorDashes.swift", "apple/vectors/swift/VectorLoops.swift",
+        "apple/vectors/swift/VectorRecord.swift",
         "apple/clipboard/ClipboardCommands.swift",
         "modules/packages/webview/swift/ExactWebView.swift",
         "modules/packages/webview/swift/BrowserProvider.swift",

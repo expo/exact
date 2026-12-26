@@ -161,8 +161,10 @@ pub(super) fn hooks(
     crate::bindings::attribute_steps(plan, &mut row_hooks.attrs, guard, census.sdui_document);
     row_hooks.settle_cancelled_input = !routed;
     row_hooks.artwork = crate::projection::nodes::split_artwork(plan);
+    row_hooks.filled = crate::option_lines::any(plan);
     row_hooks.layout_pan = events::layout_pan(plan);
     row_hooks.pan_start = events::pan_start(plan);
+    row_hooks.pan_switch = events::pan_switch(plan);
     row_hooks.fieldset = plan.session_fieldset(census);
     row_hooks.source_selection = events::selects_source(plan);
     row_hooks.choices = events::chooses_several(plan);

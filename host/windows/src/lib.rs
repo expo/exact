@@ -1,4 +1,6 @@
 //! Windows presentation trial (LLP 1197 D1 and D4). One engine per window.
+#[cfg(feature = "pointers")]
+pub use display::host::Button;
 use display::host::ExactApp;
 #[cfg(feature = "tray")]
 pub use display::host::{bar, status};
@@ -661,6 +663,15 @@ pub enum Input {
     #[cfg(feature = "shell")]
     Pan(i32, i32, f32),
     Up(i32, i32),
+    /// Primary press with the modifiers from the window message.
+    #[cfg(feature = "pointers")]
+    MouseDown(i32, i32, Held),
+    /// A move with the modifiers and the primary button.
+    #[cfg(feature = "pointers")]
+    MouseMove(i32, i32, Held, Button),
+    /// A primary release over a page that moved since the message, which presses nothing.
+    #[cfg(feature = "pointers")]
+    Lift(i32, i32, Held),
     /// Primary release with the modifiers from the window message.
     MouseUp(i32, i32, Held),
     /// Secondary press at a client point, or on the focused control.

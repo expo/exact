@@ -125,6 +125,14 @@ fn local_views_and_calls_pin_only_the_reached_packages_and_their_dependencies() 
         // handler also reads its child's prefix at the binding site.
         assert_eq!(html.matches(r#"moduleArgs:["string"]"#).count(), 2);
         assert!(html.contains("sha256-"));
+        // No command of this app answers, so its module host keeps nothing of the answers' code.
+        let host = crate::tests::addressed(out, "exact-modules.*.mjs").unwrap();
+        let host = fs::read_to_string(host).unwrap();
+        assert!(host
+            .contains("throw Error(\"unknown view command\");\n      return s.instance.command("));
+        assert!(host.contains("Error(\"missing or ambiguous view command target\");"));
+        assert!(host.contains("Error(\"view command target retired or hidden\");"));
+        assert!(!html.contains("targetGone"));
         assert!(!html.contains("media.camera"));
         assert!(html.contains("media.microphone"));
         for slug in ["one", "two"] {
@@ -365,6 +373,7 @@ module:
     prop card: {ty}
     event picked(key: {ty})
     command select(key: {ty}) once
+    command current() -> option<{ty}> once
 "
         );
         fs::write(dir.join("module.contract"), source).unwrap();

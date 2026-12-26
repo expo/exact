@@ -46,7 +46,7 @@ internal val TextView.linePitchPx: Int get() = lineHeight - paint.fontMetricsInt
  */
 internal fun syncFontLines(node: SceneNode, edit: TextView, density: Float): Int {
     val grows = node.growsWithContent
-    if (!node.isFieldMultiline || (grows && node.lineHeight > 0f)) return 0
+    if (if (grows) node.lineHeight > 0f else !node.isFieldMultiline) return 0
     val paint = edit.paint
     val natural = paint.fontMetricsInt
     val box = if (node.lineHeight == 0f && paint.hasLineGap) paint.lineBox(density) else null

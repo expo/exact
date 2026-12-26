@@ -208,7 +208,8 @@ pub(super) fn open(
         && !(page.disabled_fieldset && matches!(tag, "input" | "textarea" | "select" | "button"));
     let kind = crate::control::row_kind(plan, site.0 as usize, &authored);
     let handles = |event| plan.events(&authored).any(|kind| kind == event);
-    page.media.hear(plan, &authored, node.props, census);
+    page.media
+        .hear(plan, (site.0 as usize, &authored), node.props, census);
     let reader = handles(exact_plan::EventKind::Input) || handles(exact_plan::EventKind::Change);
     let text_reader = kind == 2 && matches!(tag, "input" | "textarea") && reader;
     if plan.router.is_some()
@@ -253,6 +254,13 @@ pub(super) fn open(
         && crate::control::large_presses::presses(plan)
             .kept
             .contains(&(site.0 as usize));
+    if enabled && kind == 1 && reader {
+        let own_script = !census.split_regions && census.literal_window.is_none();
+        if own_script && crate::control::admission::outside(plan) {
+            let kept = crate::control::large_presses::picks(plan, &authored);
+            page.cold.picked = page.cold.picked.or(kept);
+        }
+    }
     let reset = optional(pressable, || props::pressable_reset(plan, site.0 as usize));
     let default_css =
         nodes::default_css(node.node_type, tag, node.style.mask.has(StyleId::OverflowY));
@@ -285,7 +293,8 @@ pub(super) fn open(
         site.0,
         plan,
         census,
-        (census.literal_window.is_some() || share_mode).then_some(runner),
+        (census.literal_window.is_some() || share_mode || crate::dial::enabled(plan))
+            .then_some(runner),
         if split_prefix { Some(&excluded) } else { None },
     );
     let (css, prefix_split) = if census.development {
@@ -350,6 +359,9 @@ pub(super) fn open(
     let exit = &node.style.rare.exit_animation;
     if let Some(exit) = plan.facts.motion.closing_exit(site.0 as usize, exit) {
         attrs.push_str(&format!(" data-exact-exit=\"{exit}\""));
+    }
+    if plan.facts.motion.scopes_drags(plan, site) {
+        attrs.push_str(" data-exact-scope");
     }
     let transitions = &node.style.rare.layout_transition;
     if let Some(mark) = plan.facts.motion.layout_mark(site.0 as usize, transitions) {
@@ -592,6 +604,10 @@ pub(super) fn open(
                     crate::scroll_start::opens_at_end(plan, site.0 as usize, &plan.node(site)),
                     &props::html_attribute(crate::scroll_start::ATTRIBUTE, ""),
                 ),
+                PropId::ScrollClipMargin => attrs.push_if(
+                    crate::scroll_clip::margin(plan, &plan.node(site)).is_some(),
+                    &props::html_attribute(crate::scroll_clip::ATTRIBUTE, &site.0.to_string()),
+                ),
                 PropId::Target if tag == "a" && namespace == nodes::HTML => {
                     let raw = value.as_str().unwrap_or("");
                     let win_mode = props::exact_link_window(raw);
@@ -788,6 +804,10 @@ pub(super) fn open(
     if tag == "select" && !nodes::several(plan, site.0 as usize) {
         let chosen = runner.select_chosen(node.id).map(|choice| choice.view);
         page.selected_options.extend(chosen);
+        if crate::option_lines::has(plan, site.0 as usize) {
+            page.html
+                .push_str(&crate::option_lines::button(site, &suffix));
+        }
         page.html.push_str(&format!(
             "<option data-k=\"b{}{suffix}\" data-control-blank role=\"none\" hidden disabled{}></option>",
             site.0,
@@ -820,8 +840,13 @@ pub(super) fn open(
             node.node_type,
             NodeType::Text | NodeType::SvgText | NodeType::SvgTSpan
         ) {
-            page.html
-                .push_str(&escape(node.props.str(PropId::Text).unwrap_or("")));
+            let text = escape(node.props.str(PropId::Text).unwrap_or(""));
+            if crate::option_lines::has(plan, site.0 as usize) {
+                page.html
+                    .push_str(&crate::option_lines::markup(site, &suffix, &text));
+            } else {
+                page.html.push_str(&text);
+            }
         }
     }
     Ok(Some(OpenElement {

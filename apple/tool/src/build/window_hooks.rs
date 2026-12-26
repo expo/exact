@@ -302,6 +302,7 @@ impl super::SwiftHooks {
 pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     // An account scene lives for one mount. Never export its navigation to another login.
     let activity = hooks.window_host && !hooks.account_view;
+    let scenes = hooks.window_host && hooks.account_windows;
     let live = hooks.live_routes() && hooks.window_host;
     let mut cases = String::new();
     if hooks.window_host && !live {
@@ -326,7 +327,8 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     out.when(activity, "  private func ensureWindowHost() -> WindowHost { if let h = windowHost as? WindowHost { return h }; let h = WindowHost(); windowHost = h; return h }\n");
     methods! { out;
         activity, "publishWindowActivity()" => "ensureWindowHost().publishActivity(self)";
-        activity, "drainWindowIntents()" => "ensureWindowHost().drainIntents(self)";
+        activity || scenes, "drainWindowIntents()" =>
+            if scenes { "AccountScenes.open(askedBy: self)" } else { "ensureWindowHost().drainIntents(self)" };
         activity, "syncWindowAuthFence()" => "ensureWindowHost().syncAuthFence(self)";
         activity, "exportWindowRestorationActivity() -> NSUserActivity?" =>
             "ensureWindowHost().exportRestorationActivity(self)", "nil";
@@ -605,7 +607,8 @@ fn fits_route(hooks: &super::SwiftHooks, host: &str) -> Option<String> {
 
 /// Continue the surface of a dialog or a route through the sheet that shows it.
 fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
-    let routes = hooks.window_host && hooks.modal_sheets;
+    let sheets = hooks.window_host && hooks.modal_sheets;
+    let routes = sheets || hooks.page_grounds;
     return_if!(!hooks.appearance || !(routes || hooks.alerts));
     let paint = hooks.paint_layer();
     out.push_str(include_str!("../../../swift/FitSheet.swift"));
@@ -621,37 +624,137 @@ fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
     if routes {
         let base = super::swift(
             hooks.grouped_rows,
-            "groupedSheetGround(host, id) ?? .systemBackground",
+            "(entry.modal_group == 0 ? nil : groupedSheetGround(host, id)) ?? .systemBackground",
             ".systemBackground",
         );
-        let traits = if hooks.colour_scopes {
-            "content.traitCollection"
-        } else {
-            "host.traitCollection"
-        };
         let _ = writeln!(
             out,
-            r#"  guard let entry = sheetEntry(host, id), let page = host.controllers[entry.visit],
-    let content = page.viewIfLoaded, let frame = host.snapshot?.node(id)?.frame
+            r#"  guard let entry = groundEntry(host, id), let page = host.controllers[entry.visit],
+    let content = page.viewIfLoaded
   else {{ return }}
-  applyFitSheetGround(content, frame, host.{paint} ?? host.views[id]?.layer, traits: {traits}, width: host.entryContent(entry).width, base: {base})"#
+  applyPageGround(content, routeGround(host, id), base: {base})"#
         );
         out.when(hooks.chrome_badges, "  host.refreshBarGround(page, id)\n");
     }
     out.push_str("}\n");
     return_if!(!routes);
-    // The first page of a group says how UIKit presents it. The others are pushed in it.
-    let fitted = fits_route(hooks, "host").map_or(String::new(), |fits| format!(" || {fits}"));
+    let (traits, scheme) = if hooks.colour_scopes {
+        (
+            "placed.0.traitCollection",
+            r"  var traits: UITraitCollection?
+  var at = Int64(id)
+  while traits == nil, let node = UInt32(exactly: at) {
+    let scope: ExactSceneColourScope? = scene.row(node, .colourscope)
+    if let scope, scope.scheme != SceneScopeScheme.inherit.rawValue {
+      traits = .init(userInterfaceStyle: scope.scheme == SceneScopeScheme.dark.rawValue ? .dark : .light)
+    }
+    at = scene.parent(node)
+  }
+",
+        )
+    } else {
+        (
+            "host.traitCollection",
+            "  let traits: UITraitCollection? = nil\n",
+        )
+    };
+    out.when(
+        hooks.page_grounds,
+        r"/// The colour of the page that a stack shows. The window has it where the stack ends at the safe area.
+@MainActor func stackGround(_ host: SessionView) -> UIColor? {
+  guard let outlet = host.viewportOutlet, let nav = host.navigation[outlet],
+    nav.view.isDescendant(of: host),
+    nav.view.convert(nav.view.bounds, to: host).insetBy(dx: -0.5, dy: -0.5).contains(host.bounds),
+    // A page has its colour before a push places it.
+    let fill = nav.topViewController?.viewIfLoaded?.backgroundColor,
+    fill != .clear, fill != .systemBackground
+  else { return nil }
+  return fill
+}
+",
+    );
+    if hooks.page_grounds {
+        let bar = super::swift(
+            hooks.chrome_badges,
+            r"    let nav = host.viewportOutlet.flatMap { host.navigation[$0] }
+    let node = nav?.topViewController?.viewIfLoaded?.tag ?? 0
+    if host.chrome(UInt32(clamping: node))?.mode == 4 { page = nil }
+",
+            "",
+        );
+        let _ = writeln!(
+            out,
+            r"/// Give the clock the contrast of a title. From iOS 27 UIKit does this for what is behind it.
+@MainActor func syncClock(_ screen: ScreenController, _ host: SessionView, over ground: UIColor?) {{
+  if #available(iOS 27.0, *) {{ return }}
+  var page = ground
+  // A bar at the top of the window has its own background behind the clock: an opaque one
+  // always, and before iOS 26 any bar over a scrolled page.
+  if host.convert(CGPoint.zero, to: nil).y <= 0 {{
+    if #unavailable(iOS 26.0) {{ page = nil }}
+{bar}  }}
+  let traits = screen.traitCollection
+  let hidden = page.flatMap {{ barInk($0, traits) }} != nil
+  screen.clock =
+    !hidden ? .default : traits.userInterfaceStyle == .dark ? .darkContent : .lightContent
+}}"
+        );
+    }
     let _ = writeln!(
         out,
-        r#"@MainActor func sheetEntry(_ host: SessionView, _ id: UInt32) -> ExactSceneEntry? {{
-  guard let entry = host.entryByNode[id], entry.modal_group != 0,
+        r#"@MainActor func routeGround(_ host: SessionView, _ id: UInt32) -> UIColor? {{
+  guard let entry = groundEntry(host, id), let placed = host.placement(id) else {{ return nil }}
+  let effect: ExactSceneEffect? = host.snapshot?.row(id, .effect)
+  if let effect, effect.opacity < 1 {{ return nil }}
+  var area = host.entryContent(entry)
+  if entry.modal_group != 0 {{
+    // A sheet can be taller than its page.
+    area.size.height = 0
+  }} else if area.isEmpty, let outlet = host.snapshot?.node(entry.outlet)?.frame {{
+    area.size = outlet.size
+  }}
+  let paint = host.{paint} ?? host.views[id]?.layer ?? comingPaint(host, id)
+  return pageGround(placed.1, paint, {traits}, in: area)
+}}
+/// The paint of a page that has no box yet. UIKit reads the colour of its title as it attaches it.
+@MainActor private func comingPaint(_ host: SessionView, _ id: UInt32) -> CALayer? {{
+  guard let scene = host.snapshot, let paint: ExactScenePaint = scene.row(id, .paint) else {{ return nil }}
+{scheme}  let layer = CALayer()
+  layer.backgroundColor = host.packedColour(paint.background_light, paint.background_dark, in: traits).cgColor
+  layer.cornerRadius = paintRadii(paint).reduce(0) {{ max($0, $1.0, $1.1) }}
+  return layer
+}}
+@MainActor func groundEntry(_ host: SessionView, _ id: UInt32) -> ExactSceneEntry? {{
+  guard let entry = host.entryByNode[id] else {{ return nil }}"#
+    );
+    out.when(
+        hooks.page_grounds,
+        r"  if entry.modal_group == 0 && entry.column != 3 {
+    // UIKit's material shows through the page of a sidebar.
+    let material = host.controllers[entry.visit]?.viewIfLoaded?.backgroundColor == .clear
+    return material && host.splitColumnCount(entry.outlet) > 1 ? nil : entry
+  }
+",
+    );
+    if sheets {
+        // The first page of a group says how UIKit presents it. The others are pushed in it.
+        let fitted = fits_route(hooks, "host").map_or(String::new(), |fits| format!(" || {fits}"));
+        let _ = writeln!(
+            out,
+            r#"  guard entry.modal_group != 0,
     let root = host.snapshot?.entries.first(where: {{ $0.modal_group == entry.modal_group }}),
     root.presentation != ScenePresentation.fullscreen.rawValue,
     root.presentation != ScenePresentation.inspector.rawValue{fitted}
   else {{ return nil }}
-  return entry
-}}"#
+  return entry"#
+        );
+    } else {
+        out.push_str("  return nil\n");
+    }
+    out.push_str("}\n");
+    out.when(
+        hooks.page_grounds || hooks.chrome_badges,
+        include_str!("../../../swift/BarInk.swift"),
     );
     out.when(
         hooks.chrome_badges,
@@ -761,7 +864,9 @@ class RouteStack: UINavigationController {
 "#] else "typealias RouteStack = UINavigationController\n";
         hooks.route_zoom => [include_str!("../../../swift/RouteZoom.swift")];
         route_bar => [include_str!("../../../panes/RouteBar.swift")]
-            else "typealias WindowScreen = LaunchScreen\n";
+            else "typealias WindowScreen = ClockScreen\n";
+        hooks.page_grounds && hooks.appearance => [include_str!("../../../swift/ClockScreen.swift")]
+            else "typealias ClockScreen = LaunchScreen\n";
         policy.edge_bar && hooks.window_host && hooks.scroll => [include_str!("../../../swift/ScrollEdgeBar.swift")];
         arranged => [include_str!("../../../panes/ArrangementHost.swift")];
     }
@@ -1245,6 +1350,7 @@ pub(crate) fn attach_effect_hosts(
         hooks.vector_colours = exact_vector::uikit_system_colors(plan);
     }
     hooks.vector_motion = enabled(exact_vector::uikit_moves);
+    hooks.vector_loops = enabled(exact_vector::has_loops);
     if !canvas && reloadable {
         hooks.background_colours = crate::build::system_colours::all();
     } else if !canvas {

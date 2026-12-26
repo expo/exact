@@ -116,6 +116,7 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
     let order: &[&str] = match name {
         "share" if named("html").is_some() => &["title", "text", "url", "files", "html"],
         "share" => &["title", "text", "url", "files"],
+        "motion" => &["transition"],
         // One source has one signature, so a send always has the place of `html`.
         exact_plan::SHARE_SEND => &["title", "text", "url", "files", "html"],
         "stopSounds" => &["group"],
@@ -175,6 +176,10 @@ pub(crate) fn compile_value(
 ) -> Result<Ty, LowerError> {
     if let Some(ty) = prepare_value(l, asm, e, scope)? {
         return Ok(ty);
+    }
+    // A chain of derives recurses through its operators, so they do without the emitter's frame.
+    if let Expr::Binary(op, a, b, _) = e {
+        return compile_binary(l, asm, *op, a, b, ValueScope(scope, locals, motion));
     }
     emit(l, asm, e, scope, locals, motion)
 }

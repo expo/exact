@@ -85,6 +85,8 @@ pub struct Node {
     pub font_size: f32,
     pub letter_spacing: f32,
     pub language: String,
+    /// How far a scroller draws past its edges, sideways and up and down.
+    pub clip_past: Option<[f32; 2]>,
     /// Whether a line that is too long keeps both of its ends.
     pub cuts_middle: bool,
     pub max_lines: u32,
@@ -131,6 +133,8 @@ pub struct Audio {
     pub volume: f32,
     pub rate: f32,
     pub src: String,
+    #[cfg(exact_audio_level)]
+    pub id: String,
 }
 
 /// What one delta carried, beside its effect on the table.
@@ -147,6 +151,7 @@ pub struct Applied {
     pub audio: Option<Vec<Audio>>,
     /// The players that `fastSeek` moved, with the milliseconds.
     pub seeks: Vec<(u32, u32)>,
+    pub still: bool,
 }
 
 /// The node table built from every delta applied in order.
@@ -290,6 +295,7 @@ impl Mirror {
                 #[cfg(all(exact_native, exact_audio))]
                 audio: None,
                 seeks: Vec::new(),
+                still: false,
             };
         }
         let whole = frame_kind != 0;
@@ -396,9 +402,10 @@ impl Mirror {
                 };
             }
             if mask & MASK_CLIP != 0 {
-                let on = r.u8() != 0;
+                let bits = r.u8();
                 let rect = [r.f32(), r.f32(), r.f32(), r.f32()];
-                node.clip = on.then_some(rect);
+                node.clip = (bits & 1 != 0).then_some(rect);
+                node.clip_past = (bits & 2 != 0).then(|| [r.f32(), r.f32()]);
             }
             if mask & MASK_SCROLL != 0 {
                 let (w, h, _lo, _hi) = (r.f32(), r.f32(), r.f32(), r.f32());
@@ -723,6 +730,8 @@ impl Mirror {
                         volume: r.f32(),
                         rate: r.f32(),
                         src: r.string(),
+                        #[cfg(exact_audio_level)]
+                        id: r.string(),
                     });
                 }
                 assert_eq!(r.at, end, "the EXAU list has the length it names");
@@ -809,6 +818,10 @@ impl Mirror {
             self.dialogs = Some(tail);
             r.at += consumed;
         }
+        let still = bytes[r.at..].starts_with(b"TMXE");
+        if still {
+            r.u32();
+        }
         self.reveals.clear();
         if bytes[r.at..].starts_with(&0x4558_5256_u32.to_le_bytes()) {
             r.u32();
@@ -857,6 +870,7 @@ impl Mirror {
             #[cfg(all(exact_native, exact_audio))]
             audio,
             seeks,
+            still,
         }
     }
 

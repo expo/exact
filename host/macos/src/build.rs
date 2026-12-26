@@ -136,6 +136,9 @@ pub(super) fn resolve(path: &Path) -> Result<PathBuf, String> {
         .map_err(|e| format!("resolve {}: {e}", path.display()))
 }
 
+/// Where an app's build goes when nobody names a folder, beside its compilers' caches.
+const DEFAULT_OUT: &str = ".exact/build/macos";
+
 // Clang records module paths in its cache. An alias of the same directory
 // can otherwise import a module twice when rebuilding the bridging header.
 fn compiler_work_dir(output: &Path) -> Result<PathBuf, String> {
@@ -312,6 +315,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
             "apple/vectors/swift/VectorRecord.swift",
         ),
         (s.vector_dashes, "apple/vectors/swift/VectorDashes.swift"),
+        (s.vector_loops, "apple/vectors/swift/VectorLoops.swift"),
         (s.transport, "apple/transport/Carrier.swift"),
         (
             !s.archive_plan.event_streams.is_empty(),
@@ -565,7 +569,10 @@ impl PresentedApp {
             selected.captured = None;
             selected.archive_plan.piece = if let Some(account) = &self.account {
                 // The account door owns the carrier and supplies exactTime.
-                selected.account = Some(account.clone());
+                let mut account = account.clone();
+                account.windows = selected.multi_window;
+                selected.archive_plan.account_windows = account.windows;
+                selected.account = Some(account);
                 selected.transport = false;
                 selected.archive_plan.wall_clock = false;
                 "account-origin".into()
@@ -803,10 +810,10 @@ fn build_compiled(
     let mut out_dir = options
         .out_dir
         .clone()
-        .unwrap_or_else(|| app_dir.join(".exact/build/macos"));
+        .unwrap_or_else(|| app_dir.join(DEFAULT_OUT));
     compiled.resources.check_output(&out_dir)?;
     // Keep build caches outside the disposable generation.
-    let (output, work_dir, _lock) = publish::locked_work(out_dir.clone())?;
+    let (mut output, mut work_dir, _lock) = publish::locked_work(out_dir.clone())?;
     if let Some(id) = generation {
         out_dir = out_dir.join(format!("app-gen-{id}"));
         fs::create_dir_all(&out_dir).map_err(|e| format!("create {}: {e}", out_dir.display()))?;
@@ -814,6 +821,13 @@ fn build_compiled(
 
     // A build that is stopped leaves its stage. In `work`, nobody takes it for the product.
     let stage = package::private_stage(&work_dir, ".mac-build-")?;
+    // `exact build` compiles an app in one place, whatever folder it writes the product to.
+    let caches = app_dir.join(DEFAULT_OUT);
+    let mut _caches_lock = None;
+    if release.shares_caches && compiler_work_dir(&caches).is_ok_and(|work| work != work_dir) {
+        let (root, work, lock) = publish::locked_work(caches)?;
+        (output, work_dir, _caches_lock) = (root, work, Some(lock));
+    }
     let stage_root = stage.path();
     let exec_name = config.executable_name();
     let stage_bundle = stage_root.join(format!("{exec_name}.app"));
@@ -1208,6 +1222,7 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "transport/Carrier.swift",
         "vectors/swift/VectorRecord.swift",
         "vectors/swift/VectorDashes.swift",
+        "vectors/swift/VectorLoops.swift",
         "image-pipeline/ExactAppFiles.swift",
         "native-views/AppWorker.swift",
         "native-views/HttpSender.swift",

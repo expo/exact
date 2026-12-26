@@ -79,6 +79,8 @@ component App
 - `scroll-snap-align` is `"start"`, `"center"` or `"end"`. `scroll-padding` moves the edges.
 - `scroll-snap-stop="always"` stops a flick at the next element: the web, iOS and Android.
   `exact check` refuses it for macOS, Linux and Windows, which take the other two.
+- `scrollsnapchange=settled` tells an action which element the scroll came to rest on:
+  `action settled(e: SnapEvent)` reads `e.snapTargetInline?.id`. The web and Android.
 
 ## rich-text: a highlighted or pressable word in a paragraph
 names: runs, highlight, attributed-string, inline-link
@@ -271,8 +273,10 @@ test "a course is picked"
 - In a test or a drive, `type` picks an option by its `value`; a tap does not open the menu.
 - An option whose `value` is `""` stands for none chosen ("None", "Choose…"). Two to five
   short options are a `choice` (a segmented control).
-- On the web, `optgroup label="Installed"` around some of the options puts them under a
-  heading in the menu, and its `disabled` disables them all. The other hosts refuse it.
+- On the web, iOS and macOS, `optgroup label="Installed"` around some of the options puts them
+  under a heading in the menu, and its `disabled` disables them all. A second `text` in an
+  option stands under its title in the menu (on the web, beside it), and the option then needs
+  a `value`. The other hosts refuse both.
 - A `select` is no wider than what holds it (an implied `max-width: 100%`), however long its
   options. Beside a label in a row it keeps its width until the row is full: let the row
   wrap (`flex-wrap="wrap"`), or give the select `min-width=0` to shrink with the row.
@@ -1635,9 +1639,10 @@ the keyboard and assistive technology reach it.
 
 `-exact-menu="selection only"` shows the action in that menu alone. The page has no button and no
 gap for it, and Tab and VoiceOver do not find one there. VoiceOver reads the action in the menu.
-Give the button `aria-keyshortcuts` when a person with a hardware keyboard needs the action often,
-and put it inside `if` to take the action away. A Contract test taps it by its `testId`. Without
-`only`, a button that `display="none"` hides is not in the menu either.
+Give the button `aria-keyshortcuts` when a person with a hardware keyboard needs the action often.
+Set `disabled` to dim the action in the menu. To remove it, put the field and the button together
+inside `if`: an `if` around the button alone is refused. A Contract test taps the button by its
+`testId`. Without `only`, a button that `display="none"` hides is not in the menu either.
 
 The menu offers the action while the field has one unbroken selection and no input method is
 composing. Choosing it runs `press` if the field still has the same text and selection. The handler
@@ -1911,7 +1916,7 @@ component App:
       text `${n}`
 ```
 
-On iOS, Android and the web, call `haptic(kind)` to request feedback after the action commits.
+On the web, iOS, macOS and Android, call `haptic(kind)` to request feedback after the action commits.
 An action can also report an outcome with `"success"`, `"warning"` or `"error"`.
 Use `exact check web`, `exact check ios` or `exact check android` to check the app for its host.
 
@@ -2179,8 +2184,10 @@ names: Svg, vector, SvgXml, Path, Circle, Rect, drawing
 An `svg` is SVG's, children and attributes by SVG's names: `viewBox`, `path d=…`, `rect`,
 `circle`, `line`, `polyline`, `polygon`, `g transform=…`, `fill`, `stroke`, `stroke-width`,
 `stroke-linecap`. Any attribute may be computed (a path's `d` from a `fn`, a `fill` from
-state or a theme token), `if` and `for` work among its children, and keyframes animate its
-geometry.
+state or a theme token), and keyframes animate its geometry. On the web, `if` and `for` work
+anywhere in it. iOS and macOS also draw a `for`, but not in a `clipPath`, `mask` or gradient.
+Android, Linux and Windows refuse a `for`. Each host but the web takes one `if` on state,
+directly in the `svg` and beside plain shapes only, as below.
 
 ```contract
 component App
@@ -2197,6 +2204,9 @@ component App
           path d="M8 5v14l11-7z" fill="currentColor"
 ```
 
+- In place of another `if`, keep the shape and hide it with a value: `fill=(on ? "red" : "none")`,
+  or `r=(on ? 10 : 0)` on a host other than Android. In place of a `for`, draw the list on Linux
+  and Windows as one `path` whose `d` a `fn` computes. On Android put the `for` around the `svg`.
 - An icon the platform has is `image "symbol:<role>"`, drawn from each host's own set; a one-colour
   SVG file is an `app.forma` icon (docs/recipes/symbols.md), and an `.svg` asset is an
   `image` source too.

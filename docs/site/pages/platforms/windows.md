@@ -10,10 +10,10 @@ The Windows host is an alpha. It shows an app in a native window on 64-bit x86 W
 exact check windows
 ```
 
-For example, a column that should scroll produces this message.
+For example, a shadow around a box produces this message.
 
 ```text
-Windows scrolls only a `scroll` or a list. Use one in place of `overflow` on this element.
+Windows does not draw the style `box-shadow` yet.
 ```
 
 The build and the window apply the same check, so an app that passes opens.
@@ -323,6 +323,45 @@ component App:
 
 The overlay has one scale for all displays, so the page divides by the snapshot's width over its own to go from pixels to its own units, and `pick` multiplies by it to go back. If the overlay's display has a scale of 100% in Windows, the named pixel is exact. A press reaches the page in whole units, so with a scale up to 250% the pixel can be up to two off. `pointerX` and `pointerY` are exact at any scale.
 
+### Mark a region
+
+With [`pointerdown`, `pointermove` and `pointerup`](../interactions.md#track-one-hold), a selection can follow the mouse. Here `Region` is a layer that can lie over the stills above. It also gets the moves outside its box, until the person lets go:
+
+```contract
+component App:
+  view:
+    Region(size=1)
+
+component Region(size: number):
+  state held = false
+  state left = 0
+  state top = 0
+  state x = 0
+  state y = 0
+  action start(e: PointerEvent):
+    held = true
+    left = e.offsetX
+    top = e.offsetY
+    x = e.offsetX
+    y = e.offsetY
+  action pull(e: PointerEvent):
+    if held:
+      x = e.offsetX
+      y = e.offsetY
+  action finish(e: PointerEvent):
+    held = false
+    x = e.offsetX
+    y = e.offsetY
+  view:
+    let wide = max(left, x) - min(left, x)
+    let tall = max(top, y) - min(top, y)
+    box position="absolute" inset=0 pointerdown=start pointermove=pull pointerup=finish:
+      box position="absolute" left=min(left, x) top=min(top, y) width=wide height=tall background-color="#3366ff55"
+      text `${floor(wide * size)} by ${floor(tall * size)} pixels`
+```
+
+In the page above, add `Region` below `App`, and put `Region(size=size)` after the loop over the displays. The layer takes the press in place of the stills, so make each `button` a `box` without `press`. A region starts at `all.left + floor(min(left, x) * size)` and `all.top + floor(min(top, y) * size)` in the pixels of all displays.
+
 ### What is in the picture
 
 The picture shows what the displays show, without the pointer. Hide your own window first, as the page does. A window that [protects its content](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity), as some video players and password managers do, is black or missing. On an HDR display the colors are those Windows gives to programs without HDR. An `image` shows a still of 3840 by 2160. It can show a larger one of up to 16 megapixels if the PNG is at most 32 MiB, and none of 7680 by 4320.
@@ -351,9 +390,10 @@ $to.Dispose(); $copy.Dispose()
 | Area | Runs | Refused by the check |
 | --- | --- | --- |
 | Text | Headings, paragraphs with mixed styles, links, lists, `sans-serif`, `serif` and `monospace`, spacing, underline and line limits | `text-transform`, named fonts |
-| Layout | Columns, rows, grids, `scroll`, long lists, sticky headers and scroll snapping | Scrolling by `overflow` on any other element |
+| Layout | Columns, rows, grids, `scroll`, long lists, sticky headers and scroll snapping | A scrolling `overflow` that changes with state |
 | Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, any number of them | `markup` and `field-sizing="content"` in a `textarea`, and date, time, file and color inputs |
 | Controls | Buttons, checkboxes, switches, sliders, `select`, progress bars, and `details` with a `summary`, `open` and `toggle` | Radio buttons, and `details` missing `open` or `toggle` |
+| Pointer | `press`, `hover`, and [`pointerdown`, `pointermove` and `pointerup`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app |
 | Motion | | Animations, transitions, `box-shadow`, `text-shadow` and `filter` |
@@ -556,7 +596,7 @@ The stream ends when the last sender is dropped, and the resource keeps the last
 
 ## Use a Rust crate
 
-A module can use crates when its provider is in `modules/<name>/rust/` instead of `windows/`. It answers `async` and `read` functions, and [the same provider runs on iOS, macOS, Android and Linux](../../../@main/modules/AUTHORING.md#write-a-provider-in-rust).
+A module can use crates when its provider is in `modules/<name>/rust/` instead of `windows/`. It answers `async` and `read` functions and [sends streams](../../../@main/modules/AUTHORING.md#send-a-stream-from-rust), which Android runs too. Without a stream, [the same provider also runs on iOS, macOS and Linux](../../../@main/modules/AUTHORING.md#write-a-provider-in-rust).
 
 This one shows a HEIC photo on a computer without the [extensions from the Microsoft Store](#show-heic-and-avif-photos). It decodes the photo with a crate and saves a PNG for the page. In `app.json`, list `local/photo` under `packages` and give the app an `app.id`. Then declare the function in `modules/photo/module.contract`.
 
@@ -640,6 +680,31 @@ The module numbers its files, because the page does not notice a change under th
 The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
 
 `exact build windows` puts the provider in a DLL beside the app's program. Share the whole folder, or the zip file that `--release` writes.
+
+### Open a dialog over the app's window
+
+A dialog of Windows needs the window that it belongs to. On Windows, `context.app_window()` gives the provider the `HWND` of the app's window, or `None` if the app has none. This provider asks a question with version 0.62 of the [`windows`](https://crates.io/crates/windows) crate and its feature `Win32_UI_WindowsAndMessaging`. The module declares `async ask() -> boolean`.
+
+```rust
+use super::api::{AskArgs, Context, Operations};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_YESNO, MessageBoxW};
+use windows::core::w;
+
+#[derive(Default)]
+pub struct Provider;
+
+impl Operations for Provider {
+    fn ask(&mut self, context: &Context, _: AskArgs) -> Result<bool, String> {
+        let window = context.app_window().ok_or("the app has no window")?;
+        let (text, title) = (w!("Start the recording?"), w!("Clips"));
+        let answer = unsafe { MessageBoxW(Some(HWND(window)), text, title, MB_YESNO) };
+        Ok(answer == IDYES)
+    }
+}
+```
+
+The person cannot use the page until the question is answered, and the module's other calls wait too. A provider for several systems keeps such a call behind `#[cfg(windows)]`.
 
 ## Build an app with its own Windows host
 
