@@ -2313,6 +2313,7 @@ grow = [
   [481, "Let a browser test move the page's clock, reload, and check state, sends, layout, names, focus and failures with the rules of the hostless driver"],
   [27, "Let an app that calls an Exact package pass exact verify. `exact verify` stopped with `verify.incomplete` in an app that sends to an `@exact/` package, because no hostless model presents one."],
   [23, "A browser test changes the page's viewport and waits for the frame that has the new size"],
+  [626, "Browser tests send an app's pointer, key, clipboard, file and drag steps as real browser input, so a test can fail on a covered control, a broken hover or a drop that never arrives."],
 ]
 
 [[piece]]
