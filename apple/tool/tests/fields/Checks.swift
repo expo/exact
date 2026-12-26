@@ -561,10 +561,15 @@ final class FieldChecks {
     func word() -> UITextField? {
       host.views.values.compactMap { $0 as? UITextField }.first { $0.accessibilityLabel == "Word" }
     }
-    func put(_ name: String, _ said: String) async {
+    var asked = 0
+    func ask(_ button: String) {
+      asked += 1
+      press(button)
+    }
+    func put(_ name: String, _ answer: String) async {
       press("Tick")
-      press("Put")
-      await expect(name) { shows(said) }
+      ask("Put")
+      await expect(name) { shows("\(asked) \(answer)") }
     }
     await expect("mount") { host.window?.isKeyWindow == true && shows("none") }
     guard let note = host.views.values.compactMap({ $0 as? SceneTextArea }).first,
@@ -582,8 +587,8 @@ final class FieldChecks {
     else { return failures.append("missing action") }
     UIControl().sendAction(edit)
     await expect("the menu gives the second occurrence") { shows("2:3") }
-    press("Check")
-    await expect("check") { shows("current 2:3") }
+    ask("Check")
+    await expect("check") { shows("\(asked) current 2:3") }
 
     // A picker takes the focus, and an unrelated state changes.
     note.resignFirstResponder()

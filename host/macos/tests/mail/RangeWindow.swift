@@ -10,16 +10,23 @@ extension ExactMacAppDelegate {
     func until(_ label: String, _ ready: () -> Bool) {
       let limit = Date().addingTimeInterval(8)
       while !ready() || !macEditsSettled(host) {
-        if Date() > limit { fatalError("waiting for \(label): \(text("said") ?? "-")") }
+        if Date() > limit {
+          fatalError("waiting for \(label): \(text("said") ?? "-"), \(text("answer") ?? "-")")
+        }
         _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
     }
     func check(_ holds: Bool, _ label: String) { if !holds { fatalError(label) } }
     func press(_ id: String) { check(host.performAccessiblePress(find(id)!), "press \(id)") }
-    func put(_ label: String, _ said: String) {
+    var asked = 0
+    func ask(_ button: String) {
+      asked += 1
+      press(button)
+    }
+    func put(_ label: String, _ answer: String) {
       press("tick")
-      press("put")
-      until(label) { text("said") == said }
+      ask("put")
+      until(label) { text("answer") == "\(asked) \(answer)" }
     }
     until("mount") { text("said") == "none" }
     window.layoutIfNeeded()
@@ -46,8 +53,8 @@ extension ExactMacAppDelegate {
     put("a write by the app before the first focus", "stale")
 
     keep()
-    press("check")
-    until("check") { text("said") == "current 2:3" }
+    ask("check")
+    until("check") { text("answer") == "\(asked) current 2:3" }
 
     // A picker takes the focus, and an unrelated state changes.
     check(window.makeFirstResponder(nil), "leave the note")
@@ -81,11 +88,11 @@ extension ExactMacAppDelegate {
 
     // A press would finish the composition, so the late answer comes from a timer.
     keep()
-    press("later")
+    ask("later")
     let end = NSRange(location: 3, length: 0)
     note.setMarkedText(
       "せい", selectedRange: NSRange(location: 2, length: 0), replacementRange: end)
-    until("a composition keeps its text") { text("said") == "composing" }
+    until("a composition keeps its text") { text("answer") == "\(asked) composing" }
     check(note.hasMarkedText() && note.string == "生と生せい", "composing \(note.string)")
     note.insertText("", replacementRange: note.markedRange())
     until("canceled") { note.string == "生と生" }

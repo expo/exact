@@ -5,6 +5,8 @@ component App:
   state note = "生と生"
   state pending: TextRange? = none
   state said = "none"
+  state asked = 0
+  state answer = "none"
   state ticks = 0
   state locked = false
   state armed = false
@@ -18,17 +20,18 @@ component App:
       some(r):
         match r.range:
           some(range):
-            said = `${r.status} ${range.start}:${range.end}`
+            answer = `${asked} ${r.status} ${range.start}:${range.end}`
           none:
-            said = r.status
+            answer = `${asked} ${r.status}`
       none:
-        said = "failed"
+        answer = "failed"
   action put(text: string):
+    asked = asked + 1
     match pending:
       some(range):
         send result = commitTextRange(range=range, replacement=some(text))
       none:
-        said = "nothing"
+        answer = "nothing"
   action arm:
     armed = true
   action late:
@@ -37,11 +40,12 @@ component App:
   task wait when armed:
     after(500, late)
   action check:
+    asked = asked + 1
     match pending:
       some(range):
         send result = commitTextRange(range=range, replacement=none)
       none:
-        said = "nothing"
+        answer = "nothing"
   action tick:
     ticks = ticks + 1
   action lock:
@@ -67,6 +71,7 @@ component App:
       button "Restore" press=write("生と生") testId="restore"
       button "Turn" press=turn testId="turn"
       text said testId="said"
+      text answer testId="answer"
       text `tick ${ticks}` testId="ticks"
 component Word(card: Card, keep: action(TextRange), spell: action(string)):
   view:
