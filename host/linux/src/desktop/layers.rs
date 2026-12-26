@@ -451,4 +451,4 @@ impl Display {
 
 #[cfg(all(test, feature = "context-menus"))]
 #[path = "layers_tests.rs"]
-mod tests;
+pub(super) mod tests;

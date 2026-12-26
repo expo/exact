@@ -1123,11 +1123,16 @@ public func exactUIKitGroupedInsets(
         }
     }
 
+    /// The keyboard makes the page shorter.
+    pub(in super::super) fn keyboard_host(&self) -> bool {
+        self.field || self.fold_env || self.native_views || self.canvas_keyboard
+    }
+
     pub(super) fn emit_viewport_hooks(&self, out: &mut String) {
         if self.fold_env {
             self.emit_fold_hooks_body(out);
         }
-        if self.field || self.fold_env || self.native_views {
+        if self.keyboard_host() {
             swift_sources! { out;
                 self.field && self.scroll && self.viewport => [r#"@MainActor func prepareEditorReveal(_ owner: SessionView, _ scroll: UIScrollView, _ previous: CGFloat?, _ clearance: CGFloat) -> (() -> Void)? {
   KeyboardHost.prepareCaretReveal(in: scroll, owner: owner, previous: previous, clearance: clearance)

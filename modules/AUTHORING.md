@@ -748,10 +748,35 @@ module:
   async move(card: Id<Card>, destination: Id<Deck>) -> Moved
 ```
 
-In Contract, use `parseId<Card>("01")` to create a card ID. In Swift, use
-`ExactId_Card(rawValue: "01")` and read its `rawValue` to get the original string.
-Both compilers reject a card ID passed as the destination. JSON, Kotlin,
-Rust and TypeScript keep the string `"01"`. Local modules require string IDs.
+Each language has a type for each kind of ID, and its compiler rejects a card ID
+passed as the destination. Local modules require string IDs, and JSON has the
+string `"01"`.
+
+| Language | Make a card ID | Get its string |
+|---|---|---|
+| Contract | `parseId<Card>("01")` | `formatId(card)` |
+| Swift | `ExactId_Card(rawValue: "01")` | `card.rawValue` |
+| Kotlin | `ExactId_Card("01")` | `card.value` |
+| Rust | `ExactId_Card("01".into())` | `card.0` |
+| TypeScript in `app.ts` | `"01" as ExactId_Card` | `card` |
+
+In `app.ts`, import the types with the calls:
+
+```ts
+import { move, type ExactId_Card, type ExactId_Deck } from "local/cards";
+
+export async function file(card: string, deck: string): Promise<string> {
+  const moved = await move({
+    card: card as ExactId_Card,
+    destination: deck as ExactId_Deck,
+  });
+  return moved.deck;
+}
+```
+
+The build does not check the types of a provider in `web/`, which gets strings.
+A view in Kotlin gets the IDs in its props and commands as strings, and sends
+strings in its events.
 
 For a view prop, you can declare a default in `module.contract` with
 `prop card: Id<Card> = "01"`. Omit the prop to use that ID or pass a typed

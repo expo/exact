@@ -730,6 +730,10 @@ fn keyboard_host_hooks_are_absent_by_default_and_emitted_only_by_use() {
             native_views: true,
             ..SwiftHooks::default()
         },
+        SwiftHooks {
+            canvas_keyboard: true,
+            ..SwiftHooks::default()
+        },
     ] {
         let mut wired = String::new();
         hooks.emit(&mut wired);

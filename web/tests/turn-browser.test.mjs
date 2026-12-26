@@ -201,8 +201,7 @@ test('release script times exclude development recording and retain presented ou
 },120000);
 
 test('a wrong search result is refused by the counted outcome check',async()=>{
-  const source='["Alpha","Beta","Gamma","Delta"].filter((a0,a1)=>a0.includes(s3))';
-  const mutated=once(html,source,source+'.slice(0,0)');
+  const filter='$each(["Alpha","Beta","Gamma","Delta"],true,(a0,a1)=>',mutated=once(html,filter,filter+'!');
   await expect(run(64,()=>mutated)).rejects.toThrow('Presented search results');
   console.info('TURN_SEED_REFUSED=wrong search result with unchanged evaluation counts');
 },30000);
