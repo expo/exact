@@ -1072,7 +1072,11 @@ impl crate::Session {
         let req_id = self.dialogs.next_request;
         #[cfg(all(exact_android_canvas, any(exact_canvas_pans, not(exact_core_product))))]
         if !projected {
-            self.engine.check_live_request(req_id);
+            #[cfg(any(exact_popovers, not(exact_core_product)))]
+            let popover = self.dialogs.popovers.contains(&id);
+            #[cfg(not(any(exact_popovers, not(exact_core_product))))]
+            let popover = false;
+            self.engine.check_live_request(req_id, popover);
         }
         let rev = self.snapshot.header.revision;
         let _ = self.post_native_dialog_event(
