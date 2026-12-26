@@ -891,7 +891,8 @@ struct UIWindowScene {}
 typealias UIScene = UIWindowScene
 func makeWindowScreen(_ scene: UIWindowScene) -> ScreenController { ScreenController() }
 struct Context { let url: URL }
-struct Options { let userActivities: [NSUserActivity]; let urlContexts: [Context] }
+struct Options { let userActivities: [NSUserActivity]; let urlContexts: [Context]; let row: String? }
+func quickActionLocation(_: ScreenController, _ options: Options) -> String? { options.row }
 struct Session { let stateRestorationActivity: NSUserActivity? }
 func freshWindowLocation(_ controller: ScreenController) -> String { "/gallery?x=1#top" }
 final class ScreenController: UIViewController {
@@ -925,12 +926,13 @@ struct Scene {
   }
   func connect(_ urls: [String] = [], _ activity: NSUserActivity? = nil,
                saved: NSUserActivity? = NSUserActivity(activityType: "saved"),
+               row: String? = nil,
                at expected: String = "exact3:///", restore: Bool = true,
                check: (ScreenController) -> Void = { _ in }) {
     let scene: Any = UIWindowScene()
     let session = Session(stateRestorationActivity: saved)
     let options = Options(userActivities: [activity].compactMap { $0 },
-                          urlContexts: urls.map { Context(url: URL(string: $0)!) })
+                          urlContexts: urls.map { Context(url: URL(string: $0)!) }, row: row)
     CONNECT
     precondition(controller.location == expected, "expected \(expected), got \(controller.location)")
     let delegate = Scene(window: Window(rootViewController: controller))
@@ -981,6 +983,7 @@ struct Scene {
     connect([], activity, at: "/window?x=2#state", restore: false) { roundTrip($0, rooted: true) }
     activity.userInfo = nil
     connect([], activity, at: "/", restore: false)
+    connect(row: "/review", at: "/review", restore: false)
     connect(["callback:///done"])
     connect(["exact3:///a", "exact3:///b"])
     UIApplication.shared.delegate = AppDelegate()

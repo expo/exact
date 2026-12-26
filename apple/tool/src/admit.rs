@@ -858,6 +858,8 @@ fn paste_refusals(
     })
 }
 
+const CONTROL_REPAIR: &str = "use a styled pressable toggle/control or target `macos` / `web`";
+
 fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let mut refusals = Vec::new();
     // Keep the more specific guidance for controls refused by the scene catalogue.
@@ -1019,10 +1021,18 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                 refuse(
                     format!("host.ios.unpresented-control.{kind_name}"),
                     format!("{host} cannot present a native `{kind_name}` control."),
-                    "use a styled pressable toggle/control or target `macos` / `web`",
+                    CONTROL_REPAIR,
                 );
                 continue;
             }
+        }
+        if canvas && selection::control_kind(plan, &node) == Some(ControlKind::Color) {
+            refuse(
+                "host.ios.unpresented-control.color".into(),
+                "UIKit with Canvas cannot present a native `color` control.".into(),
+                CONTROL_REPAIR,
+            );
+            continue;
         }
         if let Some(ref rb) = role_binding {
             let presented = |role| match role {

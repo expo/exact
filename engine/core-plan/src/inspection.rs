@@ -335,7 +335,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             svg_transition: apple && key == "style.transition" && presentation::names_svg(p, &b),
             ..Default::default()
         };
-        let mut closed = false;
         if let Some(reason) = unlinked {
             if bound_overflow(p, &b) {
                 c.refused_axis = Some("style.unlinked");
@@ -392,7 +391,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                             || *placed_grid
                             || styles.and_then(|unit| (unit.grid?.tracks)(p, &b)).is_none());
                     let (mut block, mut none, mut other_display) = (false, false, false);
-                    closed = SELECT & BOUND_STYLE != 0
+                    let closed = SELECT & BOUND_STYLE != 0
                         && code::guarded_values::<SELECT>(p, &b, |v| {
                             if style == Some(P::DISPLAY) {
                                 let word = v.as_str()?;
@@ -745,7 +744,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         if words && name == Some("TextInput") {
             let bad = n.bindings.iter().filter(|&id| {
                 binding(id).literal.is_some()
-                    && native_tables::unsupported_field_type(p, &p.binding(id)).is_some()
+                    && native_tables::unsupported_field_type(p, &p.binding(id))
+                        .is_some_and(|word| !(crate::COLOR_WELLS && word == "color"))
             });
             a.count_str("value.prop.type", bad.count(), true);
         }

@@ -115,6 +115,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_android_toggles)',
   'cfg(exact_key_routes)',
   'cfg(exact_keyboard_dismissal)',
+  'cfg(exact_pull_refresh)',
   'cfg(exact_android_selection)',
   'cfg(exact_android_slider)',
   'cfg(exact_own_spinbutton)',

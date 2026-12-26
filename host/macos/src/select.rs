@@ -254,6 +254,7 @@ selection_flags! {
         sizing_titles: true from exact_core_plan::sizing_titles(plan),
         button_subtitles: true from exact_core_plan::button_subtitles(plan),
         date_picker: true derived(base.day_picker || base.time_picker || base.date_time_picker),
+        color_well: true from exact_core_plan::needs_color_well(plan),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
         live_options: true from exact_core_plan::select_mounts(plan).next().is_some(),

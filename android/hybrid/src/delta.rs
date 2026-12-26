@@ -303,6 +303,8 @@ impl Session {
                 mark_rows!(snapareas, MASK_GEOM);
             }
             mark_rows!(roles, MASK_GEOM);
+            #[cfg(all(exact_native, any(exact_pull_refresh, not(target_os = "android"))))]
+            mark_rows!(refreshes, MASK_GEOM | MASK_TEXT_STYLE);
             #[cfg(exact_native)]
             if crate::core_engine::TABS {
                 #[cfg(feature = "material-tabs")]
@@ -482,6 +484,8 @@ impl Session {
                         add_mask(id, MASK_GEOM);
                         MASK_SCROLL
                     }
+                    #[cfg(all(exact_native, any(exact_pull_refresh, not(target_os = "android"))))]
+                    Some(Table::Refresh) => MASK_GEOM | MASK_TEXT_STYLE,
                     #[cfg(exact_native)]
                     Some(Table::SnapPort | Table::SnapArea) if crate::core_engine::SNAP => {
                         MASK_GEOM

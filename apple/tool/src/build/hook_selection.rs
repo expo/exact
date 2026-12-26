@@ -34,6 +34,7 @@ impl SwiftHooks {
         self.alert_default = reloadable || selection::alert_default(plan);
         self.menu_commands = reloadable || selection::menu_commands(plan);
         self.shortcuts = self.menu_commands || selection::shortcuts(plan);
+        self.icon_rows = reloadable || selection::icon_rows(plan);
         self.button_hints = reloadable || selection::control_hints(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
         self.in_app_abi = in_app_abi;

@@ -36,6 +36,7 @@ fn the_shared_host_restores_persisted_state() {
         "exact_composition",
         "exact_field_length",
         "exact_date_input",
+        "exact_color_input",
         "exact_file_input",
         "exact_file_cancel",
         "exact_interest",

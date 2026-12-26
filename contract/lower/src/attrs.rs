@@ -345,9 +345,13 @@ impl Lowerer<'_> {
             return Ok(());
         }
         crate::var_tokens::carried(&mut self.cx, a)?;
-        if a.name == "-exact-menu" {
-            crate::menus::check_menu_placement(tag, a)?;
-        }
+        let placed;
+        let a = if a.name == "-exact-menu" {
+            placed = crate::menus::menu_placement(tag, a)?;
+            &placed
+        } else {
+            a
+        };
         // HTML's global `title` on any element but `head`: advisory text, the platform's
         // tooltip; `head`'s is the document's.
         if a.name == "title" && tag != "head" {

@@ -720,7 +720,7 @@ fn no_name_prints_the_card_and_all_prints_every_table() {
         "persist",
         "negative `min` adds ± to `inputmode=\"decimal\"`",
         "symbol roles: back close",
-        "idioms (vocab <name>)",
+        "idioms (vocab)",
     ] {
         assert!(card.contains(want), "{want} missing:\n{card}");
     }
@@ -915,6 +915,7 @@ fn the_grammars_words_each_answer_in_under_a_kilobyte() {
         "mutation",
         "stepper",
         "native-stepper",
+        "color-picker",
         "notfound",
         "members",
     ] {

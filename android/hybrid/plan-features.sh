@@ -59,6 +59,7 @@ plan_answers \
     --has-press-detail \
     --has-press-feedback \
     --has-progress \
+    --has-pull-refresh \
     --has-reduced-motion \
     --has-resize \
     --has-root-settings \
@@ -148,6 +149,7 @@ read -r \
     has_press_detail \
     has_press \
     has_progress \
+    has_pull_refresh \
     has_reduced_motion \
     has_resize \
     has_root_settings \
