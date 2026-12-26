@@ -171,7 +171,8 @@ export function mount(canvas,{wgsl,entry,size,members,values,live,alphaMode,onRe
   function frame(now) {
     raf=0;
     if(!target||!shown()){wake();return;}
-    if(given.maxFps){
+    // The limit is for a running animation. Any other picture is due at once.
+    if(given.maxFps&&moving()){
       if(now<due-1){wake();return;}
       const interval=1000/given.maxFps;
       due=due+interval<now?now+interval:due+interval;
@@ -179,7 +180,7 @@ export function mount(canvas,{wgsl,entry,size,members,values,live,alphaMode,onRe
     if(moving())timeline.advance(now);
     dirty=false;busy=true;
     const on=device;
-    draw(timeline.time).then(()=>{drawn=true;},error=>{if(on===device)fail(error);})
+    draw(timeline.time).then(()=>{if(on===device)drawn=true;},error=>{if(on===device)fail(error);})
       .finally(()=>{if(on!==device)return;busy=false;report();wake();});
   }
 
@@ -203,12 +204,14 @@ export function mount(canvas,{wgsl,entry,size,members,values,live,alphaMode,onRe
     /** The computed arguments' values, in the order of `live`. */
     values(text) {
       refused='';
+      const {maxFps}=given;
       JSON.parse(text).forEach((value,i)=>{
         const name=live[i];
         try{given[name]=READ[kinds.get(name)?.[0]??name](value);}
         catch(error){refused=`${name}: ${error.message}`;}
       });
       timeline.rate=given.playbackRate;
+      if(given.maxFps!==maxFps)due=0;
       // The page binds these in the middle of an update, and a record is an update of its own.
       queueMicrotask(report);
       change();

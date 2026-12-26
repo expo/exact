@@ -5,7 +5,7 @@
 use crate::modules::error;
 use crate::CompileError;
 use contract_syntax::{Expr, File, Node, UnOp};
-use exact_plan_analysis::surface_record::{SHADER, SOURCE};
+use exact_plan_analysis::surface_record::{shader_number, SHADER, SOURCE};
 use std::collections::BTreeMap;
 
 const ID: &str = "analyze-surface-shader";
@@ -73,8 +73,8 @@ fn canvas_attrs(nodes: &mut [Node], visit: &mut impl FnMut(&mut Vec<contract_syn
     }
 }
 
-/// The rule for one of the surface's own arguments. A computed number is held to it when it
-/// is bound.
+/// The rule for one of the surface's own arguments. The web build holds a computed number to
+/// its range when it knows the value, and the canvas when it is bound.
 fn check(arg: &Expr) -> Result<(), String> {
     let Expr::NamedArg(name, value, _) = arg else {
         return Err("`shader` takes named arguments: write `src=\"assets/fog.wgsl\"`".into());
@@ -97,18 +97,7 @@ fn check(arg: &Expr) -> Result<(), String> {
             matches!(&**value, Expr::Str(mode, _) if matches!(mode.as_str(), "opaque" | "premultiplied")),
             "\"opaque\" or \"premultiplied\", written as a literal",
         ),
-        "renderScale" => (
-            number.map_or(!literal, |n| n > 0. && n <= 1.),
-            "a number above 0 and at most 1",
-        ),
-        "maxFps" => (
-            number.map_or(!literal, |n| n >= 0. && n.fract() == 0.),
-            "a whole number of at least 0",
-        ),
-        "playbackRate" => (
-            number.map_or(!literal, |n| n >= 0.),
-            "a number of at least 0",
-        ),
+        _ if literal => return shader_number(name, number),
         _ => return Ok(()),
     };
     holds

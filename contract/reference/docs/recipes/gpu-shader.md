@@ -75,7 +75,7 @@ it changes.
 | Argument | Value | Without it |
 |---|---|---|
 | `renderScale` | Above 0 and at most 1. At `0.5` the shader draws a quarter of the pixels and the browser stretches the picture. | `1` |
-| `maxFps` | The most frames in a second, a whole number. `0` follows the display. | `0` |
+| `maxFps` | The most frames in a second while `time` runs, a whole number. `0` follows the display. | `0` |
 | `playbackRate` | Seconds that `time` gains in each second, 0 or more. `time` goes on from the value it has reached. | `1` |
 | `alphaMode` | `"opaque"` ignores the alpha you return. `"premultiplied"` shows the page through it. | `"opaque"` |
 
@@ -87,7 +87,8 @@ changes.
 For a soft edge, set `alphaMode="premultiplied"` and return color that is
 already multiplied by its alpha: `vec4f(color * a, a)`.
 
-A computed value out of range leaves the last good one in place, and
+The build refuses a value out of range when it can work the value out. One that
+is known only while the app runs leaves the last good one in place, and
 `fx.error` names the argument.
 
 ## When it draws
@@ -99,8 +100,9 @@ motion, `time` stands still.
 
 Give each canvas an `id` and read its state with
 `exactSurface("fog") as shape ShaderState`. `ready` is true once the canvas has
-drawn. `error` says why it cannot draw. A canvas without an `id` is `"shader"`.
-In a browser without [WebGPU](https://www.w3.org/TR/webgpu/), the canvas shows
+drawn. `error` says why it cannot draw. A canvas whose state you read cannot be
+in a `for`, or in a component that you use twice. A canvas without an `id` is
+`"shader"`. In a browser without [WebGPU](https://www.w3.org/TR/webgpu/), the canvas shows
 its `background-color` and sets `error`.
 
 The canvas takes no input of its own. Put buttons and text inside it to lay

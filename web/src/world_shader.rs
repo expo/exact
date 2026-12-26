@@ -6,7 +6,7 @@ use crate::plan::Plan;
 use exact_filesystem::Directory;
 use exact_gpu_bake::canvas::{fragment, Fragment, ARGUMENTS, BUILT_INS};
 use exact_plan::{Code, Value};
-use exact_plan_analysis::surface_record::SHADER;
+use exact_plan_analysis::surface_record::{shader_number, surface_name, SHADER, SOURCE};
 use serde_json::{json, Map};
 use std::{collections::BTreeMap, path::Path};
 
@@ -66,6 +66,8 @@ pub(super) fn init(
         }
         let read = if static_only {
             Err("a shader canvas needs a live standalone document".into())
+        } else if read_from_two_places(plan, site, name) {
+            Err(super::bundle::ONE_PLACE.into())
         } else {
             options(plan, id, app, inputs, assets)
         };
@@ -92,6 +94,18 @@ pub(super) fn init(
     }
     plan.facts.worlds = worlds;
     Ok(())
+}
+
+/// Whether a resource reads the state of more than one mounted canvas under `name`.
+fn read_from_two_places(plan: &Plan, site: usize, name: &str) -> bool {
+    let named = |node: &exact_plan::NodesRow| {
+        (node.surface).is_some_and(|id| plan.str(plan.surface(id).name) == name)
+    };
+    plan.resources
+        .iter()
+        .any(|row| plan.str(row.source) == SOURCE && surface_name(plan, row) == Some(name))
+        && (crate::projection::props::idref::repeated_site(plan, site)
+            || plan.nodes.iter().filter(|node| named(node)).count() > 1)
 }
 
 /// The first file's address, in a directory named by the contents of them all.
@@ -121,10 +135,9 @@ fn options(
     for id in plan.surface(surface).args.iter() {
         let arg = plan.surface_arg(id);
         let name = plan.str(arg.name).to_owned();
-        let literal = crate::bindings::constant_value(plan, arg.expr);
-        match literal.as_ref().and_then(value) {
-            Some(value) => {
-                values.insert(name, value);
+        match crate::bindings::constant_value(plan, arg.expr) {
+            Some(known) => {
+                values.insert(name, value(&known));
             }
             None => live.push((name, arg.expr)),
         }
@@ -163,25 +176,25 @@ fn read(app: &Path, src: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| e.to_string())
 }
 
-fn value(value: &Value) -> Option<serde_json::Value> {
-    Some(match value {
+/// A value no argument takes is null, which `check` refuses.
+fn value(value: &Value) -> serde_json::Value {
+    match value {
         Value::Number(n) => json!(n),
-        Value::List(items) => items
-            .iter()
-            .map(self::value)
-            .collect::<Option<Vec<_>>>()?
-            .into(),
-        value => value.as_str()?.into(),
-    })
+        Value::List(items) => items.iter().map(self::value).collect(),
+        value => value.as_str().into(),
+    }
 }
 
-/// Hold the arguments to the members the shader declares.
+/// Hold the arguments to the canvas's own ranges and the members the shader declares.
 fn check(
     shader: &Fragment,
     src: &str,
     values: &Map<String, serde_json::Value>,
     live: &[(String, Code)],
 ) -> Result<(), String> {
+    for (name, value) in values {
+        shader_number(name, value.as_f64())?;
+    }
     let given = || values.keys().chain(live.iter().map(|(name, _)| name));
     for name in given().filter(|name| !ARGUMENTS.contains(&name.as_str())) {
         let Some(member) = shader.members.iter().find(|m| m.name == *name) else {
@@ -195,7 +208,8 @@ fn check(
             return Err(format!("`{name}` is filled in by the canvas: remove it"));
         }
         if let Some(value) = values.get(name) {
-            holds(member.kind, value).map_err(|why| format!("`{name}` takes {why}"))?;
+            holds(member.kind, value)
+                .map_err(|why| format!("`{name}: {}` takes {why}", member.kind))?;
         }
     }
     let missing = shader.members.iter().find(|m| {

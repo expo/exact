@@ -28,8 +28,9 @@ canvas id="fog" surface=shader(src="assets/fog.wgsl", renderScale=0.5, brightnes
 an app's own game can still have a surface of that name. The compiler names the
 plan's surface `@exact/shader:` and the canvas's `id`, or `shader` for a canvas
 without one. A host knows a shader's canvas by that prefix.
-`exactSurface("fog") as shape ShaderState` reads the canvas `id="fog"`. The
-compiler refuses a reader whose name two shader canvases share.
+`exactSurface("fog") as shape ShaderState` reads the canvas `id="fog"`. A reader
+needs one canvas: the build refuses a name that two shader canvases share, or a
+canvas in a repeated region.
 
 ## D2. The build reads the shader
 
@@ -43,9 +44,10 @@ feature granted.
 The canvas fills in `time`, `resolution` and `devicePixelRatio`. Each other
 member takes one argument of its name, and each other argument needs a member.
 `src`, `renderScale`, `maxFps`, `playbackRate` and `alphaMode` belong to the
-canvas and cannot name a member. The compiler holds a literal argument to its
-range where it is written. The canvas holds a computed one to the same range when
-it is bound: a refused value leaves the last good one in place and sets `error`.
+canvas and cannot name a member. The build holds each argument whose value it
+knows to its range, also through a `derive` or arithmetic. The canvas holds a
+value known only at run time to the same range when it is bound: a refused value
+leaves the last good one in place and sets `error`.
 
 ## D3. The picture's size
 
@@ -65,8 +67,9 @@ the page is hidden, at rate 0, or under reduced motion.
 ## D5. When it draws
 
 A shader with `time` draws at the display's rate or `maxFps`, whichever is
-lower. Any other shader draws when a uniform or its size changes. Nothing asks for
-a frame at rest.
+lower, and a changed `maxFps` counts from the change. A shader whose time stands
+draws when a uniform or its size changes, at once, whatever `maxFps` is. Nothing
+asks for a frame at rest.
 
 ## D6. One GPU runtime
 

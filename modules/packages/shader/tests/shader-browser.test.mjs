@@ -176,6 +176,65 @@ test('a still shader draws once, and lets the page through its soft edge',async(
   }finally{await page.close();}
 },30000);
 
+test('maxFps draws fewer pictures of a running shader',async()=>{
+  const inOneSecond=async args=>{
+    const page=await open({contract:fog(args),setup:OBSERVE});
+    try{
+      await page.until('a picture','pictures>0');
+      return await page.evaluate(`(async()=>{const before=pictures;await new Promise(done=>setTimeout(done,1000));return pictures-before;})()`);
+    }finally{await page.close();}
+  };
+  const free=await inOneSecond('level=1'),limited=await inOneSecond('maxFps=10, level=1');
+  expect(limited).toBeGreaterThan(0);
+  expect(limited*2).toBeLessThan(free);
+},30000);
+
+test('a changed maxFps counts from the change',async()=>{
+  const page=await open({contract:fog('maxFps=rate, level=1'),setup:OBSERVE+STEPPED});
+  try{
+    await page.step(0);
+    await page.press('faster');
+    await page.step(0.1);
+    await page.until('a requested frame','frames.length>0');
+    expect(await page.evaluate('step(300),[frames.length,pictures]')).toEqual([1,2]);
+    await page.step(0.45);
+  }finally{await page.close();}
+},30000);
+
+test('a still shader draws a new value at once, whatever its maxFps',async()=>{
+  const page=await open({contract:fog('playbackRate=0, maxFps=1, level=rate'),setup:OBSERVE+STEPPED});
+  try{
+    await page.step(0);
+    await page.press('faster');
+    await page.until('a requested frame','frames.length>0');
+    expect(await page.evaluate('step(16),[frames.length,pictures]')).toEqual([0,2]);
+  }finally{await page.close();}
+},30000);
+
+// The first device is lost as its second picture is done, each later one before it draws.
+const LOSSES=`
+  window.devices=0;
+  const losses=new WeakMap(),pop=GPUDevice.prototype.popErrorScope,request=GPUAdapter.prototype.requestDevice;
+  Object.defineProperty(GPUDevice.prototype,'lost',{get(){return losses.get(this).promise;}});
+  GPUAdapter.prototype.requestDevice=async function(...args){
+    const device=await request.apply(this,args);
+    losses.set(device,{...Promise.withResolvers(),first:++devices===1});
+    return device;
+  };
+  GPUDevice.prototype.popErrorScope=function(){
+    const {first,resolve}=losses.get(this);
+    return pop.call(this).then(error=>{if(!first||pictures>1)resolve();return error;});
+  };`;
+test('a canvas asks for one new device, also when it loses the first as a picture ends',async()=>{
+  const page=await open({contract:fog('level=1'),setup:OBSERVE+LOSSES});
+  try{
+    await page.until('the reason',`document.querySelector('[data-testid=error]').textContent!==''`);
+    // Time for a third request, which would follow the second loss at once.
+    await new Promise(resolve=>setTimeout(resolve,300));
+    expect(await page.evaluate('devices')).toBe(2);
+  }finally{await page.close();}
+},30000);
+
 test('a browser without WebGPU shows the background and says why',async()=>{
   const page=await open({contract:fog('level=1'),setup:`Object.defineProperty(Navigator.prototype,'gpu',{value:undefined});`});
   try{
