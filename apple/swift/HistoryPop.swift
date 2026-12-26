@@ -21,7 +21,7 @@ struct HistoryPop {
       target.visit != entries.dropLast().last?.visit,
       let from = host.controllers[top.visit],
       !animated
-        || (change?.viewController(forKey: .from) === from
+        || (routePage(change?.viewController(forKey: .from)) === from
           && change?.viewController(forKey: .to) === page)
     else { return nil }
     shown = ExactSceneAcknowledgement(

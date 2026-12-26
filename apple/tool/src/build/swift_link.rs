@@ -418,6 +418,9 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.native_views, "native-views/NativeViewHost");
     sources.swift(hooks.hatches, "native-views/HatchHost");
     sources.swift(hooks.select_control, "swift/Select");
+    hooks.select_push =
+        hooks.select_control && (reloadable || exact_core_plan::pushes_select(plan));
+    sources.swift(hooks.select_push, "controls/NavigationPicker");
     sources.swift(hooks.slider, "swift/Slider");
     sources.swift(hooks.stepper, "swift/Stepper");
     hooks.slider_text =

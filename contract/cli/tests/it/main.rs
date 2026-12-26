@@ -146,6 +146,7 @@ mod platform_arms;
 mod plurals;
 mod popover_surface;
 mod post_message;
+mod pushed_select;
 mod records;
 mod recovery;
 mod refreshes;

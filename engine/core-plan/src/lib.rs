@@ -156,7 +156,7 @@ pub use sites::{
     button_symbol, implicit_control_size, measured_button_style, needs_button_face,
     needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
-pub use sites::{needs_slider, needs_stepper};
+pub use sites::{needs_slider, needs_stepper, pushes_select};
 pub mod visibility;
 pub use exact_scroll_placement::{
     Ack as PlacementAck, Payload as PlacementPayload, Request as PlacementRequest,

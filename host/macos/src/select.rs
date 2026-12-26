@@ -263,6 +263,7 @@ selection_flags! {
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),
         slider_text: false,
         slider_neutral: true from exact_core_plan::slider_neutral(plan),
+        select_push: false,
         vector_clips: false,
         vector_gradients: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)

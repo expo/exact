@@ -209,3 +209,26 @@ fn a_page_zooms_out_of_its_source_and_a_drag_down_closes_it() -> Result<()> {
     outcome?;
     deleted
 }
+
+#[test]
+#[ignore = "opens the options of a select as a page on an owned simulator"]
+fn a_select_opens_its_options_as_a_page_and_back_closes_it() -> Result<()> {
+    prepare_native()?;
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let source = fixture("pushed-select", include_str!("pushed_select.contract"));
+    let product = build::build_app_from(options, "pushed-select", &source)?;
+    let test =
+        include_str!("PushedSelect.swift").replace("PRODUCT_IDENTIFIER", &product.identifier);
+    let mut device =
+        Simulator::named_for_automation(&format!("pushed-select-{}", std::process::id()))?;
+    let outcome = device
+        .install(&product)
+        .and_then(|()| ui::run_xctest(&device, "testPushedSelect", &test));
+    let deleted = device.delete();
+    outcome?;
+    deleted
+}

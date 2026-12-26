@@ -858,6 +858,14 @@ pub fn needs_stepper(p: &Plan) -> bool {
     controls_of_kind(p, LayoutKind::Stepper).next().is_some()
 }
 
+/// Whether a `select` opens its options as a page of the navigation stack.
+pub fn pushes_select(p: &Plan) -> bool {
+    p.router.is_some()
+        && controls_of_kind(p, LayoutKind::Select).any(|id| {
+            node_bindings(p, &p.node(id)).any(|b| b.is_prop(PropId::NavigationPresentation))
+        })
+}
+
 pub fn needs_slider_text(p: &Plan) -> bool {
     range_inputs(p)
         .chain(controls_of_kind(p, LayoutKind::Stepper))

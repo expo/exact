@@ -394,6 +394,20 @@ final class Observe: XCTestCase {
                 pressed = nil
             } catch let error as Finding { pressed = error }
             snapshot(app, profile, "Settings")
+            let voice = app.buttons["voice"]
+            let voices = app.navigationBars["Voice"]
+            for choice in [nil, "Voice 9"] {
+                try tap(voice, in: app)
+                try visible(voices, "voice-list", "The voices did not open as a page")
+                if let choice {
+                    try tap(button(app, choice), in: app)
+                } else {
+                    try tap(voices.buttons.firstMatch, in: app)
+                }
+                try require(voices.waitForNonExistence(timeout: 4), "voice-list", "The voices stayed open")
+                let shown = voice.value as? String
+                try require(shown == choice ?? "Voice 2", "voice-choice", "The row shows \(shown ?? "no voice")")
+            }
             try press(app, "Items", "items-tab")
             let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Pencils")).firstMatch
             try visible(item, "items-row", "Items did not return after Settings")

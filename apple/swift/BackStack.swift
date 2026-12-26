@@ -28,7 +28,8 @@ extension SessionView {
   func columnStack(
     _ stack: [UIViewController], on nav: UINavigationController, column: UInt32
   ) -> [UIViewController] {
-    column == 1 ? searchDetailStack(nav, stack) ?? stack : stack
+    let stack = withChoices(stack, on: nav)
+    return column == 1 ? searchDetailStack(nav, stack) ?? stack : stack
   }
 
   func singlePush(_ stack: [UIViewController], on nav: UINavigationController) -> UIViewController?
@@ -75,7 +76,8 @@ extension SessionView {
     {
       before.append(from)
     }
-    interactiveDivergedNavs[navId] = modalTopmost && desiredStack == before ? nil : coordId
+    let same = desiredStack == before.filter { routePage($0) === $0 }
+    interactiveDivergedNavs[navId] = modalTopmost && same ? nil : coordId
     let pending =
       modal ? \SessionView.interactiveReconcileModals : \SessionView.interactiveReconcileOutlets
     guard self[keyPath: pending][key] != coordId else { return }

@@ -1,0 +1,195 @@
+import XCTest
+
+/// The list that a `select` pushes has no router entry, so the form below keeps its own.
+final class Observe: XCTestCase {
+  private let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+  private var voice: XCUIElement { app.buttons["voice"] }
+  private var back: XCUIElement { app.navigationBars.buttons.firstMatch }
+  private var list: XCUIElement { app.navigationBars["Voice"] }
+
+  func testPushedSelect() {
+    continueAfterFailure = false
+    defer { app.terminate() }
+    keepsTheForm()
+    choosesOnce()
+    followsItsOptions()
+    staysOutOfTheHistory()
+    showsItsOwnBar()
+    opensInASheet()
+  }
+
+  private func start(_ route: String) {
+    app.terminate()
+    app.launch()
+    app.buttons[route].tap()
+    shows("Voice 2, changes 0, asked 0")
+  }
+
+  private func shows(_ status: String, line: UInt = #line) {
+    XCTAssertTrue(app.staticTexts[status].waitForExistence(timeout: 5), status, line: line)
+  }
+
+  private func option(_ label: String) -> XCUIElement { app.tables.cells[label].firstMatch }
+
+  private func open(line: UInt = #line) {
+    voice.tap()
+    XCTAssertTrue(list.waitForExistence(timeout: 5), "the list opens", line: line)
+  }
+
+  private func closes(line: UInt = #line) {
+    XCTAssertTrue(list.waitForNonExistence(timeout: 5), "the list closes", line: line)
+    XCTAssertTrue(voice.isHittable, "the row takes taps again", line: line)
+  }
+
+  /// A swipe that stops near the edge before it lifts is cancelled.
+  private func swipeBack(cancelled: Bool = false) {
+    let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5))
+    let end = app.coordinate(withNormalizedOffset: CGVector(dx: cancelled ? 0.13 : 0.85, dy: 0.5))
+    edge.press(
+      forDuration: 0.05, thenDragTo: end, withVelocity: cancelled ? .slow : .default,
+      thenHoldForDuration: cancelled ? 0.3 : 0)
+  }
+
+  private func keepsTheForm() {
+    start("Settings")
+    let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+    let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+    start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+    let place = voice.frame
+    open()
+    XCTAssertTrue(option("Voice 2").isSelected)
+    back.tap()
+    closes()
+    XCTAssertEqual(voice.frame.minY, place.minY, accuracy: 1)
+
+    open()
+    swipeBack(cancelled: true)
+    XCTAssertTrue(list.exists)
+    XCTAssertTrue(option("Voice 2").isHittable)
+    swipeBack()
+    closes()
+    shows("Voice 2, changes 0, asked 0")
+    XCTAssertEqual(voice.frame.minY, place.minY, accuracy: 1)
+
+    // Without the request, the same row opens a menu.
+    app.buttons["tone"].tap()
+    XCTAssertTrue(app.buttons["Bright"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.navigationBars["Settings"].exists)
+    app.buttons["Bright"].tap()
+
+    let note = app.textFields["note"]
+    note.tap()
+    note.typeText("Slow")
+    open()
+    back.tap()
+    closes()
+    XCTAssertEqual(note.value as? String, "Slow")
+  }
+
+  private func choosesOnce() {
+    start("Settings")
+    open()
+    XCTAssertFalse(option("Voice 4").isEnabled)
+    option("Voice 4").tap()
+    XCTAssertTrue(list.exists)
+    option("Voice 3").tap()
+    closes()
+    shows("Voice 3, changes 1, asked 0")
+
+    open()
+    XCTAssertTrue(option("Voice 3").isSelected)
+    XCTAssertFalse(option("Voice 2").isSelected)
+    option("Voice 3").tap()
+    closes()
+    shows("Voice 3, changes 1, asked 0")
+
+    // The app counts this choice and keeps its voice.
+    open()
+    option("Voice 5").tap()
+    closes()
+    shows("Voice 3, changes 2, asked 0")
+    open()
+    XCTAssertTrue(option("Voice 3").isSelected)
+
+    app.swipeUp(velocity: .fast)
+    app.swipeUp(velocity: .fast)
+    option("Voice 30").tap()
+    closes()
+    shows("Voice 30, changes 3, asked 0")
+    open()
+    XCTAssertTrue(option("Voice 30").isHittable, "the list opens at its choice")
+    XCTAssertTrue(option("Voice 30").isSelected)
+  }
+
+  private func followsItsOptions() {
+    start("Settings")
+    app.buttons["Replace soon"].tap()
+    open()
+    XCTAssertTrue(option("Voice 40").waitForExistence(timeout: 8))
+    XCTAssertEqual(app.tables.cells.count, 3)
+    XCTAssertTrue(option("Voice 2").isSelected)
+    option("Voice 41").tap()
+    closes()
+    shows("Voice 41, changes 1, asked 0")
+
+    app.buttons["Withdraw soon"].tap()
+    open()
+    XCTAssertTrue(list.waitForNonExistence(timeout: 8), "a list closes with its select")
+    shows("Voice 41, changes 1, asked 0")
+    XCTAssertFalse(voice.exists)
+  }
+
+  private func staysOutOfTheHistory() {
+    start("Settings")
+    open()
+    back.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).press(forDuration: 0.9)
+    app.buttons["Home"].tap()
+    XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5))
+    XCTAssertFalse(back.exists)
+
+    // The form asks before Back, so the menu cannot pass it.
+    start("Settings")
+    app.buttons["Guard"].tap()
+    open()
+    back.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).press(forDuration: 0.9)
+    app.buttons["Home"].tap()
+    XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+    XCTAssertTrue(voice.isHittable)
+    open()
+    back.tap()
+    closes()
+    shows("Voice 2, changes 0, asked 0")
+    back.tap()
+    shows("Voice 2, changes 0, asked 1")
+
+    // The app pushes a route while the list is open.
+    start("Settings")
+    app.buttons["Open soon"].tap()
+    open()
+    XCTAssertTrue(list.waitForNonExistence(timeout: 8))
+    shows("Voice 2, changes 0, asked 0")
+    swipeBack()
+    XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+  }
+
+  private func showsItsOwnBar() {
+    start("Bare")
+    XCTAssertFalse(app.navigationBars.firstMatch.exists)
+    let place = voice.frame
+    open()
+    swipeBack(cancelled: true)
+    XCTAssertTrue(back.isHittable)
+    back.tap()
+    closes()
+    XCTAssertFalse(app.navigationBars.firstMatch.exists)
+    XCTAssertEqual(voice.frame.minY, place.minY, accuracy: 1)
+  }
+
+  private func opensInASheet() {
+    start("Sheet")
+    open()
+    option("Voice 3").tap()
+    closes()
+    shows("Voice 3, changes 1, asked 0")
+  }
+}
