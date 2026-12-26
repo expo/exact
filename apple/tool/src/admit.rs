@@ -45,7 +45,8 @@ impl IosAdmissionRefusal {
     }
 }
 
-pub(crate) const STANDALONE_BUILD: &str = "From an Exact checkout, build a standalone app with `cargo run --locked -p exact-apple-tool -- build simulator --app <path/to/app.contract> development`.";
+pub(crate) const STANDALONE_BUILD: &str =
+    "On a Mac with an Exact checkout, `exact dev ios` builds that app and opens it.";
 
 const WRAP_HINT: &str = "Write a literal `overflow-wrap=\"anywhere\"` or `\"break-word\"` on the outermost `text` of the paragraph.";
 
@@ -276,6 +277,8 @@ fn minute_picker_supported(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 pub const SPINBUTTON_REPAIR: &str = "Write the role on a `column`, `row` or `view` with `tabindex=0` and a `keydown` handler for `ArrowUp` and `ArrowDown`, and without `press`.";
+/// iOS presents a list and its items, and says which button is selected (LLP 1172.015 E2).
+pub const OWN_SET_REPAIR: &str = "On iOS, write `role=\"list\"` on the outer element and `role=\"listitem\"` on each item, with a `button` in it that has `aria-selected`.";
 pub const DATE_TIME_REPAIR: &str =
     "Write literal values as YYYY-MM-DDTHH:mm and put min before max.";
 
@@ -415,6 +418,8 @@ pub struct Playback {
     /// The app follows or moves the player, which then watches its item.
     pub audio_reports: bool,
     pub audio_ticks: bool,
+    /// The app reads how loud its audio plays.
+    pub audio_level: bool,
     pub video_seek: bool,
     pub video_reports: bool,
     pub video_ticks: bool,
@@ -477,6 +482,8 @@ pub(crate) fn playback(
         "command.fastSeek",
         "Give fastSeek the id of a video or an audio.",
     ));
+    let audio_level = exact_core_plan::native_tables::reads_audio_level(plan, modules::reads_level)
+        .map_err(|repair| ("module.playbackLevel", repair))?;
     let policy = unlinked_video_policy(plan);
     let events = unlinked_video_events(plan);
     let picture = unlinked_video_picture(plan);
@@ -516,6 +523,7 @@ pub(crate) fn playback(
                 !n.handlers.is_empty() || last_prop(plan, &n, PropId::CurrentTime).is_some()
             }),
         audio_ticks: players().any(|n| ticks(&n)),
+        audio_level,
         video_seek: video_seek.is_some(),
         video_reports: events.is_some(),
         video_ticks: plan.nodes.iter().any(|n| !is_audio(&n) && ticks(&n)),
@@ -603,6 +611,9 @@ pub fn check_ios_plan(
     }
     if let Err(message) = manifest.admit_data_actor(standalone, true) {
         refusals.push(app_error(Some("dataActor".into()), message, None));
+    }
+    if let Err(message) = manifest.native_streams(plan, standalone) {
+        refusals.push(app_error(Some("event_streams".into()), message, None));
     }
     if let Err(message) = build::clipboard::select(plan, &manifest.json, standalone) {
         refusals.push(app_error(Some("command.copyText".into()), message, None));
@@ -827,7 +838,7 @@ fn style_binding(plan: &Plan, site: u32, name: &str) -> Option<exact_plan::Bindi
 }
 
 /// Styles the prebuilt development host refuses. `exact check ios` warns about each
-/// one that a standalone app draws, before `exact dev ios` stops on it.
+/// one that a standalone app draws.
 pub fn development_styles(plan: &Plan, canvas: bool) -> Vec<(AdmissionSite, String)> {
     let refused = |tier2| selection::style_refusals_for_product(plan, tier2, canvas);
     // Only a standalone app without a canvas links the inline text renderer.
@@ -1160,6 +1171,19 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                                 key,
                                 "UIKit cannot present the `paragraph` role implied by `p`.".into(),
                                 "Replace `p` with `text` and keep its contents.",
+                            );
+                        } else if let Role::Listbox
+                        | Role::Tree
+                        | Role::Treeitem
+                        | Role::Grid
+                        | Role::Treegrid
+                        | Role::Row
+                        | Role::Gridcell = role
+                        {
+                            refuse(
+                                key,
+                                format!("UIKit cannot present `role=\"{name}\"`."),
+                                OWN_SET_REPAIR,
                             );
                         } else {
                             refuse(

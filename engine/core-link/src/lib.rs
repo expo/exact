@@ -669,7 +669,6 @@ fn link_product<const EMIT: bool>(
     select(plan::GUARD_CALLS, rotation_calls);
     select(plan::PROPERTY_WORDS, property_words);
     select(plan::LISTS, has("node.List"));
-    select(plan::CENTERED_CAPTION, has("layout.button-text-direction"));
     select(plan::WINDOWS, windows);
     select(
         plan::SCROLL_ACTIONS,
@@ -706,6 +705,7 @@ fn link_product<const EMIT: bool>(
                 .any(has)
             || host == AdmissionHost::AppKit
                 && (has("command.saveFile.text")
+                    || plan_closes_window(p)
                     || plan::document_commands_required(p)
                     || plan::lists::uses_selection(p)),
     );

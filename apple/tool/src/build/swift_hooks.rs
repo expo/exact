@@ -219,7 +219,7 @@ pub(super) enum DeliveryHooks {
     Account,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(super) struct LayoutPan {
     axis: bool,
     selection: bool,
@@ -273,6 +273,7 @@ const LATER_ROWS_HOOK: &str = r#"@MainActor final class LaterRows: NSObject {
 }
 "#;
 
+#[derive(Debug)]
 /// Optional Swift host hooks emitted into generated `Links.swift`.
 ///
 /// Unselected features and acceptance suites compile to `@inline(__always)` empty
@@ -304,6 +305,7 @@ pub(super) struct SwiftHooks {
     pub canvas_keyboard: bool,
     pub shortcuts: bool,
     pub undo_button: bool,
+    pub pad_buttons: bool,
     pub press_detail: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
@@ -368,6 +370,8 @@ pub(super) struct SwiftHooks {
     pub menu_interactions: bool,
     pub select_control: bool,
     pub live_options: bool,
+    pub option_groups: bool,
+    pub option_lines: bool,
     pub slider: bool,
     pub stepper: bool,
     pub color_well: bool,

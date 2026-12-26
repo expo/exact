@@ -154,8 +154,9 @@ The function also works on macOS, Linux, standalone iOS builds and apps with
 their own Windows host. Android, tvOS, `exact check windows` and
 `exact build windows` refuse it.
 
-On iOS and macOS, `paneHidden(router, "split")` returns whether the person has
-hidden the first column of that split. The commands `showPane("split")` and
+On standalone iOS builds and macOS, `paneHidden(router, "split")` returns
+whether the person has hidden the first column of that split. With three
+columns, only the first can hide. The commands `showPane("split")` and
 `hidePane("split")` change the choice, and so do the system's own controls. The
 names and places are those of `splitCollapsed`. The other targets refuse all
 three.
@@ -604,11 +605,11 @@ The [WAI-ARIA attributes](https://www.w3.org/TR/wai-aria-1.2/) below accept the 
 
 Positions are whole numbers from 1 to 2,147,483,647. Sizes are whole numbers from 0 to the same limit, or `-1` for an unknown size. Contract refuses an invalid literal. The web omits a computed value while it is out of range.
 
-A role expression can have several results. At least one must allow the attribute. Linux and Windows refuse these attributes by name. iOS, macOS and Android accept them on supported roles and leave them out of the accessibility tree.
+A role expression can have several results. At least one must allow the attribute. Android passes these attributes to the screen reader, except `aria-readonly`. Linux passes them on, except the row and column numbers, and [some only in a window that the app draws](../../../docs/site/pages/accessibility.md#states). iOS and macOS accept them on supported roles and leave them out of the accessibility tree. `exact check` warns about each one that a host leaves out. Windows refuses them by name.
 
-`aria-actions` takes the literal ids of one or more buttons, separated by spaces. Each is a `button` with `press` in the same component. Use the attribute on a `text`, a `button`, a `link` or an element with a widget role. iOS, macOS and Android offer each press as an accessibility action on that element, the web writes the attribute, and the other targets refuse it.
+`aria-actions` takes the literal ids of one or more buttons, separated by spaces. Each is a `button` with `press` in the same component. Use the attribute on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role. Put the named button beside a merged box, not inside it, so the box stays a single stop on iOS and Android. iOS, macOS and Android offer each press as an accessibility action on that element, the web writes the attribute, and the other targets refuse it.
 
-`aria-details` takes the literal ids of one or more `dl` elements in the same component, separated by spaces. It goes on the same elements and on a box with `role="group" a11y-merge=true`, which also takes `aria-actions`. iOS and macOS offer each term with its description on demand, the web writes the attribute, and the other targets refuse it.
+`aria-details` takes the literal ids of one or more `dl` elements in the same component, separated by spaces. It goes on the same elements as `aria-actions`. iOS and macOS offer each term with its description on demand, the web writes the attribute, and the other targets refuse it.
 
 `speak-as` on a `text`, or on a `text` inside one, takes `"spell-out"`, `"literal-punctuation"` or `"normal"`. iOS and macOS tell the screen reader, the web writes the CSS property, and the other targets refuse it.
 
@@ -672,7 +673,7 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | `prefer NAME VALUE` | `prefers-color-scheme` (`dark`, `light`), `prefers-reduced-motion` (`reduce`, `no-preference`), `pointer` (`coarse`, `fine`; only in `exact test web`), `visibility-state` (`hidden`, `visible`), `root-font-size`, `safe-area`, `hinge` or `permission.notifications` (`granted`, `denied`). Quote a value that holds a number. | `prefer safe-area "47 0 34 0"` |
 | `answer events "<resource>" with [at MS JSON, …] [close at MS or error at MS]` | Supply an ordered list, optionally empty, for each subscription to a declared HTTP or local module stream. Resources that share a call share its list. Times are whole milliseconds since subscription. Omit the end to keep the stream open. | `answer events "message" with [at 99 {"text":"Hi"}, at 100 {"text":"!"}] close at 101` |
 | `answer fetch "<prefix>" [method METHOD] with STATUS [header "<name>" "<value>"]… [BODY]` | Answers matching requests. The longest matching prefix wins. At the same prefix, a rule for the method wins over one for all methods. The status is from 200 through 599, without the redirects 301, 302, 303, 307 and 308. The body is quoted text or JSON, up to 64 KiB, and empty for 204, 205 and 304. | `answer fetch "https://api.example.com/meals" method GET with 200 header "ETag" "1" [{"id": 1}]` |
-| `answer call "<name>" with JSON`, `answer source "<name>" with JSON` | Supplies up to 64 KiB of JSON matching the return type of the named source or module operation. | `answer call "loadMeals" with "Soup"` |
+| `answer call "<name>" with JSON`, `answer source "<name>" with JSON` | Supplies up to 64 KiB of JSON matching the return type of the named source or module operation. In a hostless test, `answer source "exactActivities"` gives [what the host knows of the app's Live Activities](../../../modules/BUILTINS.md#start-an-activity-by-push-on-ios). | `answer call "loadMeals" with "Soup"` |
 | `fail fetch "<prefix>" [times N]`, `fail fetch "<prefix>" as KIND times N` | Fails the next `N` matching requests, or all of them until `pass fetch`. With `times`, a line that no request matches fails the test. `N` must be positive. The kind is `timeout`, `refused`, `status` or `decode`. Without one, the connection is lost. | `fail fetch "https://api.example.com/" as timeout times 1` |
 | `fail call "<name>" as KIND times N` | Fails the next `N` calls, where `N` is a positive whole number. If the app makes none, the test fails. The kind is `unknown-source`, `bad-arguments` or `unavailable`. | `fail call "loadMeals" as unavailable times 1` |
 | `fail call "<name>" as error "<code>" times N` | Fails the next `N` calls with an application `code` of 1 to 64 printable ASCII characters without spaces, leaving `reason` empty. | `fail call "loadMeals" as error "menu_closed" times 1` |

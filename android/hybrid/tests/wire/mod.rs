@@ -64,6 +64,9 @@ pub struct Node {
     pub context: Option<(bool, u32)>,
     /// The buttons whose presses the element offers.
     pub actions: Vec<u32>,
+    /// The position, the totals and the indexes in an app's own list, tree or grid, whether
+    /// people can select several items, and the name of the role.
+    pub set: Option<([i32; 6], u32, String)>,
     pub shared_element: String,
     /// The keys that press the button, each with its modifier bits.
     pub chords: Vec<(u8, String)>,
@@ -128,6 +131,8 @@ pub struct Audio {
     pub volume: f32,
     pub rate: f32,
     pub src: String,
+    #[cfg(exact_audio_level)]
+    pub id: String,
 }
 
 /// What one delta carried, beside its effect on the table.
@@ -468,6 +473,12 @@ impl Mirror {
                     node.actions = r.ids();
                     has_hints = r.u8();
                 }
+                node.set = (has_hints == 0x28).then(|| {
+                    let numbers = std::array::from_fn(|_| r.u32() as i32);
+                    let set = (numbers, r.u32(), r.string());
+                    has_hints = r.u8();
+                    set
+                });
                 node.shared_element = String::new();
                 if has_hints == 0x26 {
                     node.shared_element = r.string();
@@ -714,6 +725,8 @@ impl Mirror {
                         volume: r.f32(),
                         rate: r.f32(),
                         src: r.string(),
+                        #[cfg(exact_audio_level)]
+                        id: r.string(),
                     });
                 }
                 assert_eq!(r.at, end, "the EXAU list has the length it names");
