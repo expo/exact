@@ -2334,6 +2334,7 @@ grow = [
   [626, "Browser tests send an app's pointer, key, clipboard, file and drag steps as real browser input, so a test can fail on a covered control, a broken hover or a drop that never arrives."],
   [5, "`exact test` warns of an answer that does not fit its declared type and names the place, also after a step that cannot run."],
   [44, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
+  [195, "A test signs in a named person on its server, and that person's later requests in the test carry the cookies the server set."],
 ]
 
 [[piece]]
