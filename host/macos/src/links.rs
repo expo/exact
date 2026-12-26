@@ -793,8 +793,19 @@ struct ScrollPositionWrites {
 "#);
     swift_sources!(swift; selected.snap && selected.scroll => [
         include_str!("../../../apple/swift/SnapAreas.swift"),
+        include_str!("../../../apple/swift/SnapRests.swift"),
         include_str!("../swift/Snap.swift")
     ] else r#"struct SnapAreas { @inline(__always) func apply(_ revision: Revision) {} }
+struct SnapRests {
+  @inline(__always) init(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {}
+  @inline(__always) func restore(_ host: SessionView, _ snapshot: Snapshot) {}
+}
+struct MacSnapSwipe {
+  @inline(__always) init() {}
+  @inline(__always) init(_ scroll: NSView) {}
+  @inline(__always) mutating func move(to offset: CGPoint) {}
+}
+@inline(__always) func glideToStop(_ scroll: NSView) -> Double? { nil }
 struct StubSnapPort { let axes: UInt32 = 0; let mandatory: UInt32 = 0 }
 @inline(__always) func snapshotSnapPortRow(_ snapshot: Snapshot, _ id: UInt32) -> StubSnapPort? { nil }
 @inline(__always) func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ scrollView: NSView, _ proposed: CGPoint) -> CGPoint { proposed }
@@ -1276,9 +1287,8 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
   let paint: ExactScenePaint? = snapshot.row(id, .paint)
   imgView.axHidden = snapshot.isAccessibilityHidden(id)
   imgView.symbolPaintConfiguration = symbolPaint(style, tint)
-  // Without a direction of its own, a symbol points as the app runs.
   imgView.userInterfaceLayoutDirection =
-    node.flags & SceneFlag.layoutRtl != 0 ? .rightToLeft : NSApp.userInterfaceLayoutDirection
+    node.flags & SceneFlag.layoutRtl != 0 ? .rightToLeft : .leftToRight
   {sync}
   imgView.imageEdges = style?.extend ?? 0
   imgView.applyBoxChrome(paint, dark: dark)
@@ -1335,17 +1345,29 @@ func configureMacVectorView(
   guard let vecView = view as? SceneVectorView,
     let row: ExactSceneVectorPaint = snapshot.row(id, .vectorpaint)
   else { return false }
-  lazy var subValues: [UInt32: ExactSceneVectorPaint] = Dictionary(
+"#,
+        if selected.vector_loops {
+            r#"  var subValues: [UInt32: ExactSceneVectorPaint] = [:]
+  vecView.scene = snapshot.subtree([id]).compactMap { n in
+    guard let part: ExactSceneVectorPaint = snapshot.row(n, .vectorpaint) else { return nil }
+    subValues[n] = part
+    return VectorPart(id: n, parent: snapshot.parent(n), site: part.site - row.site)
+  }
+"#
+        } else {
+            r#"  lazy var subValues: [UInt32: ExactSceneVectorPaint] = Dictionary(
     uniqueKeysWithValues: snapshot.subtree([id]).compactMap { n in
       (snapshot.row(n, .vectorpaint) as ExactSceneVectorPaint?).map { ($0.site - row.site, $0) }
     })
-  vecView.axHidden = snapshot.isAccessibilityHidden(id)
+"#
+        },
+        r#"  vecView.axHidden = snapshot.isAccessibilityHidden(id)
   vecView.configure(
     site: row.site, store: macVectorStore(host),
     currentLight: row.light, currentDark: row.dark, hasCurrent: row.current != 0,
     label: snapshot.name(id)
-  ) { relSite, what, node in
-    let row = subValues[relSite]
+  ) { source, what, node in
+    let row = subValues[source]
     let val = row ?? ExactSceneVectorPaint()
     switch (what, node) {
     case (0, _): return val.fill != 0 ? (val.fill_light, val.fill_dark) : nil
@@ -1375,8 +1397,8 @@ func configureMacVectorView(
   return true
 }
 func addVectorTouched(_ set: inout Set<UInt32>, _ revision: Revision, _ snapshot: Snapshot) {
-  for row in revision.vectors {
-    var at = Int64(row.node)
+  func add(_ node: UInt32) {
+    var at = Int64(node)
     while at >= 0 {
       if snapshot.node(at)?.kind == SceneKind.svg.rawValue {
         set.insert(UInt32(at))
@@ -1385,8 +1407,11 @@ func addVectorTouched(_ set: inout Set<UInt32>, _ revision: Revision, _ snapshot
       at = snapshot.parent(UInt32(at))
     }
   }
-}
-"#
+  for row in revision.vectors { add(row.node) }
+"#,
+        optional(selected.vector_loops, r#"  for row in revision.nodes where row.kind == SceneKind.svgpart.rawValue { add(row.node) }
+"#),
+        "}\n"
     ] else r#"@inline(__always) func configureMacVectorView(
   _ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?
 ) -> Bool { false }

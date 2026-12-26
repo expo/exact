@@ -149,6 +149,17 @@ fn a_pager_beside_a_safe_area_rests_on_its_pages() -> Result<()> {
 }
 
 #[test]
+#[ignore = "turns an owned simulator on its side while its pagers rest"]
+fn a_pager_keeps_its_page_when_the_phone_turns() -> Result<()> {
+    let lost = |rail: &str| format!("{rail} on its side: its page is");
+    seeded_drag_test(
+        "turned-pager",
+        ["testPagerKeepsItsPage", "testSeededPagerLosesItsPage"],
+        &[lost("pager"), lost("cards"), lost("mirrored")],
+    )
+}
+
+#[test]
 #[ignore = "scrolls right-to-left rails to their ends with real touches on an owned simulator"]
 fn a_right_to_left_rail_reaches_its_last_card() -> Result<()> {
     drag_test(

@@ -128,9 +128,13 @@ pub trait Kept {
     fn identity_index(&self, _: &str) -> Option<usize> {
         None
     }
+    /// The bytes that the render charged before the keys. They share its limit.
+    fn charged(&self) -> usize {
+        0
+    }
 }
-/// No earlier render: every key runs.
-pub struct Fresh;
+/// No earlier render: every key runs, after the bytes that the render charged before them.
+pub struct Fresh(pub usize);
 impl Kept for Fresh {
     fn identity(&self, _: usize, _: &Value) -> Option<String> {
         None
@@ -140,6 +144,9 @@ impl Kept for Fresh {
     }
     fn at(&self, _: usize) -> &str {
         unreachable!("a fresh render names no kept identity")
+    }
+    fn charged(&self) -> usize {
+        self.0
     }
 }
 
@@ -321,6 +328,11 @@ pub trait Sole {
     /// Whether the rows of a region it keeps can stand beside other children of their node.
     fn beside(&self, _region: u32) -> bool {
         false
+    }
+    /// How many rows the least of the root's own lists has whose rows it keeps, where it
+    /// keeps those. Each is a site among the root's siblings.
+    fn roots(&self) -> Option<usize> {
+        None
     }
     fn tracks_owned(&self) -> bool;
     /// A window can check bindings that read cells in the row frame before rendering its children.
@@ -560,9 +572,8 @@ fn build_topology(
     let root = p.node(NodesId(span.parent));
     if root.arm.is_some()
         || root_kind(&root).is_none_or(|k| {
-            k == LayoutKind::Metadata
-                || !(k.accepts_child(LayoutKind::Container)
-                    || matches!(k, LayoutKind::Text | LayoutKind::AbsentText))
+            !(k.accepts_child(LayoutKind::Container)
+                || matches!(k, LayoutKind::Text | LayoutKind::AbsentText))
         })
     {
         return Err("regions.container");
@@ -866,6 +877,29 @@ impl Forest {
         self.region_exec(p, region)
             .and_then(|reg| reg.occurrences_with_runs(p, scope, region, kept))
             .map_err(|e| e.at(ReadSite::Region(region)))
+    }
+
+    /// The region's subject where it has fewer than `least` items, with its reads in the
+    /// scope. The render of any other evaluates the subject again, and reports its trap.
+    pub(crate) fn short(
+        &self,
+        region: u32,
+        least: usize,
+        p: &Plan,
+        scope: &mut dyn Scope,
+    ) -> Option<Value> {
+        let earlier = scope.reads().map(|reads| reads.clone());
+        let items = (self.region_exec(p, region))
+            .and_then(|region| region.subject(p, scope, &mut Default::default()));
+        if let Ok(Value::List(list)) = &items {
+            if list.len() < least {
+                return items.ok();
+            }
+        }
+        if let Some((now, earlier)) = scope.reads().zip(earlier) {
+            *now = earlier;
+        }
+        None
     }
 
     /// Key the suffix of a page turn that preserves every earlier item.

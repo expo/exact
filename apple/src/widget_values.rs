@@ -70,7 +70,7 @@ pub unsafe extern "C" fn exact_session_widget_values(
     let mut names = names.split('\0');
     let name = names.next().unwrap_or_default();
     let engine = &loaded.engine;
-    let answered = names.all(|name| engine.resource_answered(name));
+    let answered = names.all(|name| engine.resource_is_current(name));
     let Some((ty, value)) = answered.then(|| named(engine, name)).flatten() else {
         return 0;
     };

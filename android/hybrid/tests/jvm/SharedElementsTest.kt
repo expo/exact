@@ -27,11 +27,12 @@ object SharedElementsTest {
         fun field() = ByteArray(buf.int).also { buf.get(it) }
         val scene = SceneState()
         var step = ""
-        fun change(expected: String, part: Double = 0.0) {
+        fun change(expected: String, part: Double = 0.0, still: Boolean = false) {
             step = field().decodeToString()
             same(expected, step, "step")
             along(part)
-            scene.applyDelta(field())
+            // The last tail of these scenes. `motion(transition="none")` adds it.
+            scene.applyDelta(if (still) field() + "TMXE".toByteArray() else field())
         }
         fun frame(part: Double) {
             along(part)
@@ -113,6 +114,19 @@ object SharedElementsTest {
         scene.shared.held = floatArrayOf(0.5f, 20f, 30f)
         change("back")
         same(listOf("20 30 195 100 0 ff0000ff"), air(), "the picture starts from the page under the finger")
+        frame(1.0)
+
+        // An update that skips its transitions starts no flight, nor one out of a page that Back let go of.
+        change("card-2", still = true)
+        same(false to false, scene.shared.flying to named("photo").animatingLayout, "the picture is in its place")
+        scene.shared.held = floatArrayOf(0.5f, 20f, 30f)
+        change("back", still = true)
+        same(false to false, scene.shared.flying to named("card-2").animatingLayout, "the card is in its place")
+        same(null, scene.shared.held, "the page is let go")
+        change("card-2")
+        same(listOf("0 160 100 80 10 ffff0000"), air(), "the next update flies from the card")
+        frame(1.0)
+        change("back")
         frame(1.0)
 
         // A dialog has a window of its own.

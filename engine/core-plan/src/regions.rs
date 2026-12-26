@@ -65,6 +65,8 @@ pub struct RegionLinks {
     pub descriptions: Option<&'static DescriptionMargins>,
     /// A plan whose regions are all conditional links no kept rows.
     pub kept: Option<crate::KeptLinks>,
+    /// A plan whose root has no list among other content links none.
+    pub beside: Option<crate::RootLists>,
 }
 
 /// The keyed forest also mounts static siblings between outer regions and their descendants.
@@ -194,6 +196,7 @@ fn classify_read<const LISTS: bool, const ROWS: u32>(
             Ok(None)
         }
         None if LISTS && crate::lists::owned_option(b) => Ok(None),
+        None if crate::support::noted(b) => Ok(None),
         None if const { ROWS & crate::CONTROLS != 0 }
             && !crate::visibility::declaration(b)
             && !crate::style_selection::outline_binding(b) =>
@@ -437,10 +440,17 @@ impl crate::RegionLinks {
         self
     }
 
+    /// Keep the rows of the root's lists that stand among other content.
+    pub const fn with_rows_beside(mut self) -> Self {
+        self.beside = Some(crate::links::ROOT_LISTS);
+        self
+    }
+
     /// Select the same regional features for admission and lowering.
     /// [`crate::tab_regions_with`] wraps the lowering to place panels.
     pub(crate) const fn with_rows<const ROWS: u32>(self) -> Self {
         Self {
+            beside: None,
             tree: crate::links::tree::<false, ROWS>(),
             shape: check::<false, ROWS>,
             lower: lower::<ROWS>,

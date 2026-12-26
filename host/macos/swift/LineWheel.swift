@@ -99,11 +99,23 @@ struct MacWheelAxis {
   }
 
   func turn(_ event: NSEvent) -> Double {
-    guard let view else { return 0 }
     let late =
       event.timestamp > 0 ? max(0, ProcessInfo.processInfo.systemUptime - event.timestamp) : 0
-    let remaining = retarget(
-      event.macWheelPoints, at: CACurrentMediaTime(), late: late)
+    return run(retarget(event.macWheelPoints, at: CACurrentMediaTime(), late: late))
+  }
+
+  /// Moves to a scroll position. Returns the time until it arrives.
+  func glide(to position: CGPoint) -> Double {
+    guard let clip = view?.contentView else { return 0 }
+    let unit = clip.convert(CGSize(width: 1, height: 1), from: nil)
+    let now = clip.scrollPosition
+    let delta = CGPoint(
+      x: (position.x - now.x) / unit.width, y: (position.y - now.y) / unit.height)
+    return run(retarget(delta, at: CACurrentMediaTime(), late: 0))
+  }
+
+  private func run(_ remaining: Double) -> Double {
+    guard let view else { return 0 }
     guard remaining > 0, view.isLiveScrolling,
       view.window?.occlusionState.contains(.visible) == true,
       !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
