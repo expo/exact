@@ -684,6 +684,7 @@ grow = [
   [2, "Name the persisted state whose saved value was not read, and why, in the page's console or the device's log (LLP 1172.009 E9)."],
   [4, "A page asked for during a refresh of a paginated resource follows the new first page (LLP 1262)."],
   [30, "A web page has to know when an answer is current whatever way it draws, and to compare arguments that come from another answer"],
+  [35, "Open a page whatever parameters other sites add to its address. An address such as `/a?_gl=abc` did not open its page."],
 ]
 
 [[piece]]
