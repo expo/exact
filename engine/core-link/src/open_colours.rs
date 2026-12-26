@@ -83,8 +83,8 @@ pub(crate) fn android(plan: &Plan, binding: &BindingsRow, value: &Value) -> Opti
     }
     let declaration = parse_in_column(plan, binding, value, Column::Web)?;
     // The canvas blurs a picture. It draws no shadow of what a picture covers.
-    let shadow =
-        binding.is_style(StyleId::Filter) && matches!(declaration, Declaration::Shadows(_));
+    let shadow = binding.is_style(StyleId::Filter)
+        && (declaration.in_modes().iter()).any(|d| matches!(d, Declaration::Shadows(_)));
     (!shadow).then_some(declaration)
 }
 

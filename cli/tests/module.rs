@@ -1229,6 +1229,41 @@ fn install_metro_map_with_a_live_route_only_on_web() {
 }
 
 #[test]
+fn install_readings_on_the_web_and_name_the_plain_text_elsewhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.reading","name":"Reading"}}"#,
+    )
+    .unwrap();
+    let install = ["module", "install", "reading-text"].map(String::from);
+    let out = exact_cli::run(&install, app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../modules/schema/src/local/install/reading-text/sentence.contract"),
+    )
+    .unwrap();
+    for host in ["web", "ios", "macos", "android", "linux", "windows"] {
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        if host == "web" {
+            assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+            continue;
+        }
+        assert!(
+            out.findings.iter().any(|d| {
+                d.message.contains("contract-module-target-unsupported")
+                    && d.message.contains("local/reading-text")
+                    && d.message.contains("show the sentence in a `text`")
+            }),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
 fn apple_only_packages_run_their_readers_and_refuse_other_hosts() {
     let packages = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages");
     for (name, calls, instead) in [

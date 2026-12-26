@@ -481,3 +481,29 @@ fn a_flex_basis_bounds_the_width_of_an_image_with_a_height_limit() {
         }
     }
 }
+
+/// A resized column hands the inner column over at its content height, which is then definite.
+/// A stretched image takes its automatic minimum from that height, so the row is laid out again.
+#[test]
+fn a_resize_gives_an_image_the_minimum_of_a_height_that_becomes_definite() {
+    let image = |size, source| {
+        let mut s = style(Display::Block);
+        s.size = size;
+        s.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: true,
+        };
+        Node(s, source, vec![])
+    };
+    let page = |width| BoxStyle {
+        size: [px(width), px(400.)],
+        ..flex(FlexDirection::Column)
+    };
+    let half = image([LengthValue::Percent(0.5), px(75.)], UNLOADED);
+    let wide = image([px(130.), LengthValue::Auto], loaded(6, 3));
+    let row = node(flex(FlexDirection::Row), vec![half, wide]);
+    let mut inner = flex(FlexDirection::Column);
+    inner.align_items = AlignItems::FlexStart;
+    let root = node(page(220.), vec![node(inner, vec![row])]);
+    let edits = [500., 300.].map(|width| Edit::Style(0, page(width)));
+    assert_fresh(root, &edits);
+}

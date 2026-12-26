@@ -1305,9 +1305,9 @@ Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
 `exact module new barcode` writes modules/barcode and adds it to app.json.
 `exact module install NAME` adds Apple camera, contacts, reminders, scanner or
-speech, Apple/Android storage, web camera or maps, Windows global-shortcuts or
-screen-capture, Mac/Windows desktop-window, audio or midi on standalone iOS,
-Android, web, or speech-synthesis on those and macOS.
+speech, Apple/Android storage, web camera, maps or reading-text, Windows
+global-shortcuts or screen-capture, Mac/Windows desktop-window, audio or midi on
+standalone iOS, Android, web, or speech-synthesis on those and macOS.
 `exact module inspect ios` lists members and grants.
 --receipt FILE saves a push candidate.
 
@@ -3454,7 +3454,7 @@ Its result, when it passes:
     },
     "presentation": {
       "additionalProperties": false,
-      "description": "Grouped row or header layout, its presenter and the first incompatible declaration.",
+      "description": "Grouped row, header or list layout, its presenter and the first incompatible declaration.",
       "properties": {
         "accessibility_size": {
           "type": "boolean"
@@ -3490,6 +3490,9 @@ Its result, when it passes:
           "enum": [
             "value-row",
             "navigation-bar",
+            "inset-grouped compact",
+            "grouped compact",
+            "plain readable",
             "custom"
           ]
         },

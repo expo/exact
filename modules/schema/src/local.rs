@@ -15,6 +15,8 @@ pub mod contacts;
 pub mod device;
 #[path = "../../packages/local-auth/src/identity.rs"]
 pub mod local_auth;
+#[path = "../../packages/local-network/src/identity.rs"]
+pub mod local_network;
 #[path = "../../packages/location/src/identity.rs"]
 pub mod location;
 #[path = "../../packages/media/src/identity.rs"]
@@ -205,12 +207,23 @@ pub fn permits_temporary_files(manifest: &Value, name: &str) -> bool {
         .any(|line| !line.contains('\n') && GrantSet::parse(line).is_ok_and(|g| g.permits(&access)))
 }
 
-/// Whether the app grants this capability. An iCloud line can name a container.
+/// Whether the app grants this capability. An iCloud line can name a container, and a search for
+/// services names each type.
 pub fn approves(manifest: &Value, name: &str) -> bool {
+    if name == local_network::GRANT {
+        return service_types(manifest).next().is_some();
+    }
     grant_lines(manifest).any(|line| {
         line == name
             || (ICLOUD_GRANTS.contains(&name) && line.split_whitespace().next() == Some(name))
     })
+}
+
+/// The service types that the app may search for, as in `net.dns-sd _example._tcp`.
+pub fn service_types(manifest: &Value) -> impl Iterator<Item = &str> {
+    grant_lines(manifest)
+        .filter_map(|line| line.strip_prefix(local_network::GRANT)?.strip_prefix(' '))
+        .filter(|ty| exact_grants::is_service_type(ty))
 }
 
 fn grant_lines(manifest: &Value) -> impl Iterator<Item = &str> {
@@ -527,12 +540,16 @@ fn add_sources(
                         }
                         _ => format!(" or modules/{slug}/{}", rust::ENTRY),
                     };
-                    format!(
+                    let mut reason = format!(
                         "{} needs a {} implementation under modules/{slug}/{}/{file}",
                         schema.package_id,
                         target.as_str(),
                         target.as_str()
-                    )
+                    );
+                    if schema.views.iter().any(|view| view.name == "reading-text") {
+                        reason += ". `exact module install` has one for the web. On this host, show the sentence in a `text` without its readings.";
+                    }
+                    reason
                 })
             }),
             predicates: vec![],
@@ -901,16 +918,26 @@ pub fn vapid_encoding(key: &str) -> bool {
 }
 
 pub const NOTIFICATIONS: &str = "@exact/notifications";
-pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
+/// The options of `scheduleLocal` that only some hosts take. A plan records whether a call
+/// passes them.
+pub const REMINDER_PATH: &str = "tapUrl";
+pub const REMINDER_TIMES: [&str; 2] = ["at", "daily"];
+
+/// Whether a call of the plan passes this option of `scheduleLocal`.
+pub fn reminds_with(plan: &exact_plan::Plan, option: &str) -> bool {
     plan.modules.iter().any(|m| {
         provider_interface(plan.str(m.package)) == NOTIFICATIONS
             && serde_json::from_str::<serde_json::Value>(plan.str(m.substitute))
-                .is_ok_and(|v| v["declared"]["tapUrl"][0] == true)
+                .is_ok_and(|v| v["declared"][option][0] == true)
     })
 }
 
+pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
+    reminds_with(plan, REMINDER_PATH)
+}
+
 pub const SCHEDULE: &str = "scheduleLocal";
-const CANCEL: &str = "cancelLocal";
+pub const CANCEL: &str = "cancelLocal";
 pub const SUBSCRIBE: &str = "subscribePush";
 const UNSUBSCRIBE: &str = "unsubscribePush";
 
@@ -929,6 +956,7 @@ pub fn provider_interface(id: &str) -> &str {
             | contacts::PACKAGE_ID
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
+            | local_network::PACKAGE_ID
             | location::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
@@ -954,6 +982,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | contacts::PACKAGE_ID
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
+            | local_network::PACKAGE_ID
             | location::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
@@ -1015,6 +1044,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
         | (device::PACKAGE_ID, device::CORE, _)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
+        | (local_network::PACKAGE_ID, local_network::CORE, _)
         | (passkeys::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos" | "android")
         }
@@ -1033,7 +1063,9 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (NOTIFICATIONS, "local", SCHEDULE) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
-        (NOTIFICATIONS, "dismiss", CANCEL) => matches!(target, "android" | "linux"),
+        (NOTIFICATIONS, "dismiss", CANCEL) => {
+            matches!(target, "ios" | "macos" | "android" | "linux")
+        }
         (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
         _ => false,
     }
@@ -1144,6 +1176,20 @@ pub fn local_auth_provider(
         schema,
         &[(local_auth::CORE, local_auth::CALLS)],
         include_bytes!("../../registry/declarations/local-auth.json"),
+    )
+}
+
+pub fn local_network_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(local_network::CORE, &[local_network::NEARBY])],
+        include_bytes!("../../registry/declarations/local-network.json"),
     )
 }
 
