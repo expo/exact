@@ -90,6 +90,7 @@ component App:
 The source is drawn above the title. VoiceOver reads the title, the source and the button as three stops, then moves to the next row.
 
 - `order` takes a whole number and works among the children of one `row`, `column`, flex or grid box. Lower numbers come first, and the default is 0. It cannot move an element out of its row.
+- Where two of them overlap, the one with the higher `order` is drawn on top and takes the touch. A `z-index` still decides first.
 - On the web and macOS, Tab also follows the order in the view, so moving a button with `order` does not change when Tab reaches it.
 - On macOS, give a `popover` an `aria-label`. Without a name, AppKit reads its texts in the order they are drawn.
 - Keep the two orders the same unless the reading order makes better sense on its own. A sighted person who uses a screen reader or Tab sees the focus jump where they differ.
