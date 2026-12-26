@@ -3448,6 +3448,7 @@ grow = [
   [4, "Give the row geometry of a list its own file. `engine/core-plan/src/lists.rs` held 1,410 of the 1,500 lines that a file may have."],
   [2, "Name a file by its place in the app behind a symbolic link. A step of `exact test` that names a style names its file from the app's folder, as in `app.contract:9`."],
   [111, "A tab with a picture from the web, such as a person's avatar, shows it in the native iOS tab bar."],
+  [4, "Give the reading of a site its own file in the engine. `engine/core-engine/src/publication.rs` stood at 1,405 lines and changes often."],
 ]
 
 [[piece]]
