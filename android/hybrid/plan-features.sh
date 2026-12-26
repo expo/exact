@@ -3,6 +3,7 @@
 # seldom touch the same place.
 plan_answers \
     --has-accent-color \
+    --has-access-actions \
     --has-app-sources \
     --has-audio \
     --has-backdrop-blur \
@@ -17,6 +18,7 @@ plan_answers \
     --has-color-scheme \
     --has-colour-roles \
     --has-composition-end \
+    --has-context-menus \
     --has-date-picker \
     --has-dialogs \
     --has-field-commands \
@@ -84,6 +86,7 @@ plan_answers \
     "$stage/assets/app.plan" > "$stage/plan-flags"
 read -r \
     has_accent_color \
+    has_access_actions \
     has_ibc \
     has_audio \
     has_backdrop_blur \
@@ -98,6 +101,7 @@ read -r \
     has_color_scheme \
     has_colour_roles \
     has_composition \
+    has_context \
     has_date_picker \
     has_dialogs \
     has_field_commands \

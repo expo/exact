@@ -392,7 +392,7 @@ The manifest cannot scope a standard package grant to a URL origin or path prefi
 
 ### Named TypeScript sources
 
-[`dataActor`](#data-build-and-run) is available only in development builds. Release builds refuse it. Use the CLI built from source on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build macos`. For a device, `exact build ios --sdk device --unsigned` produces a bundle for separate signing. Shared hosts and `exact test` refuse the declaration.
+[`dataActor`](#data-build-and-run) is available only in development builds. Release builds refuse it. Use the CLI built from source on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build macos`. For a device, `exact build ios --sdk device --unsigned` produces a bundle for separate signing. `exact test` runs it. Shared hosts, `exact open` and `exact verify` refuse the declaration.
 
 By default, each native `app.ts` call starts with fresh module state. Grant `clock` for `Date` and `crypto.random` for `crypto.getRandomValues`, `crypto.randomUUID` and `crypto.subtle.digest`. Put the grant lines in one string literal or a template without interpolation.
 

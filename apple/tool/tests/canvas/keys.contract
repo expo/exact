@@ -28,6 +28,7 @@ component App:
     column gap=8 padding=12:
       canvas id="terminal" testId="terminal" surface=rectangle(40, "#202020") tabindex=0 keydown=hear inputmode=(opens ? "text" : "none") aria-label="Terminal" height=60
       view testId="box" tabindex=0 keydown=hearBox aria-label="Box" role="group" height=44 background-color="-exact-fill"
+      view testId="stepper" role="spinbutton" tabindex=0 keydown=hearBox aria-label="Count" aria-valuenow=1 height=44 background-color="-exact-fill"
       column display="none":
         view id="hidden-box" tabindex=0 keydown=hearBox aria-label="Hidden" role="group" height=20
       column inert=true:

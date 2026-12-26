@@ -19,7 +19,7 @@ pub(crate) enum Carried {
     Location,
     ImageError,
     Drag,
-    /// A `ClipboardEvent`, with its HTML only where the app reads it.
+    /// The `ClipboardEvent` of a paste, with its HTML only where the app reads it.
     Paste(bool),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +41,8 @@ pub(crate) enum Attachment {
     Gesture,
     Reorder,
     Window,
+    /// `copy` and `paste` of the focused element, which the document hears.
+    Clipboard,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Lowered {
@@ -55,6 +57,10 @@ pub(crate) enum Disposition {
     Refused(&'static str),
 }
 
+/// As in a browser, a copy has no data until the action writes the clipboard.
+const COPY_ARGS: &[&str] = &["['',[]]"];
+const COPY_HTML_ARGS: &[&str] = &["['',[],null]"];
+const IMAGE_LOAD_ARGS: &[&str] = &["[e.target.naturalWidth,e.target.naturalHeight]"];
 const POINTER_ARGS: &[&str] = &["pointerPayload(e)"];
 const TEXT_POINTER_ARGS: &[&str] = &["pointerPayload(e,true)"];
 const INTERSECTION_ARGS: &[&str] = &["[e.isIntersecting,e.intersectionRatio]"];
@@ -139,7 +145,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Pointerdown => Disposition::Lowered(Lowered { dom: "pointerdown", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
         E::Pointerup => Disposition::Lowered(Lowered { dom: "pointerup", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
         E::Pointermove => Disposition::Lowered(Lowered { dom: "pointermove", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
-        E::Copy => Disposition::Refused("copy needs its own web delivery mechanism"),
+        E::Copy => Disposition::Lowered(Lowered { dom: "copy", inline: false, carried: Carried::Fixed(COPY_ARGS), attachment: Attachment::Clipboard }),
         E::Cut => Disposition::Refused("cut needs its own web delivery mechanism"),
         E::Paste => Disposition::Lowered(Lowered { dom: "paste", inline: false, carried: Carried::Paste(false), attachment: Attachment::Listener }),
         E::Selectionchange => Disposition::Lowered(Lowered { dom: "selectionchange", inline: false, carried: Carried::Selection, attachment: Attachment::Listener }),
@@ -232,6 +238,35 @@ fn meets_drop(plan: &Plan, id: NodesId) -> bool {
     })
 }
 
+fn is_field(node: &NodesRow) -> bool {
+    node.node_type == exact_kernel_style::NodeType::TextInput as u8
+}
+
+/// Whether the focus can be on the element, or inside it outside a field, which keeps the
+/// clipboard for itself.
+fn takes_focus(plan: &Plan, id: NodesId) -> bool {
+    use exact_kernel_style::NodeType::{Control, Pressable};
+    let stops = |node: &NodesRow| {
+        !is_field(node)
+            && ([Control as u8, Pressable as u8].contains(&node.node_type)
+                || exact_core_plan::binds_focus_or_link(plan, node))
+    };
+    if is_field(&plan.node(id)) {
+        return false;
+    }
+    let mut index = exact_core_plan::ComponentCache::default();
+    let mounts = exact_core_plan::Mounts::new(plan, &mut index);
+    stops(&plan.node(id))
+        || (plan.nodes.iter()).any(|node| stops(&node) && mounts.ancestors(&node).contains(&id))
+}
+
+/// Whether the document hears `paste` for an element that is no field.
+pub(crate) fn pastes_outside(plan: &Plan) -> bool {
+    (plan.handlers.iter()).any(|h| h.event == EventKind::Paste)
+        && (plan.nodes.iter())
+            .any(|node| !is_field(&node) && handles(plan, &node, EventKind::Paste))
+}
+
 /// An event that only some elements can hear, or whose record depends on the plan.
 pub(crate) fn on_node(
     plan: &Plan,
@@ -239,11 +274,30 @@ pub(crate) fn on_node(
     kind: EventKind,
     mut row: Lowered,
 ) -> Result<Lowered, String> {
+    let node = plan.node(id);
+    let html = || exact_core_plan::paste_html_required(plan);
     if kind == EventKind::Paste {
-        if !exact_core_plan::hears_paste(plan, &plan.node(id)) {
-            return Err("paste needs a `textarea` or a one-line text `input`. Password, search and `multiple` inputs keep the browser's paste".into());
+        row.carried = Carried::Paste(html());
+        if !exact_core_plan::hears_paste(plan, &node) {
+            if !takes_focus(plan, id) {
+                return Err("paste needs a `textarea`, a one-line text `input` or an element that takes the focus. Add `tabindex=0` to a grid or a canvas. Password, search and `multiple` inputs keep the browser's paste".into());
+            }
+            row.attachment = Attachment::Clipboard;
         }
-        row.carried = Carried::Paste(exact_core_plan::paste_html_required(plan));
+    }
+    if kind == EventKind::Copy {
+        if !is_field(&node) && !takes_focus(plan, id) {
+            return Err(
+                "copy needs a text field or an element that takes the focus. Add `tabindex=0`"
+                    .into(),
+            );
+        }
+        if html() {
+            row.carried = Carried::Fixed(COPY_HTML_ARGS);
+        }
+    }
+    if kind == EventKind::Load && node.node_type == exact_kernel_style::NodeType::Image as u8 {
+        row.carried = Carried::Fixed(IMAGE_LOAD_ARGS);
     }
     if drags(&[kind]) && !meets_drop(plan, id) {
         return Err(format!(
@@ -417,7 +471,16 @@ pub(crate) fn arguments(
 }
 
 pub(crate) fn event_field(kind: EventKind) -> String {
+    attached_field(admit_for(kind, true).expect("admission checked the event row"))
+}
+
+/// The field of a handler on this element, which can decide how the event is heard.
+pub(crate) fn node_field(plan: &Plan, id: NodesId, kind: EventKind) -> String {
     let row = admit_for(kind, true).expect("admission checked the event row");
+    attached_field(on_node(plan, id, kind, row).unwrap_or(row))
+}
+
+fn attached_field(row: Lowered) -> String {
     format!(
         ",event:{}",
         serde_json::json!([row.dom, format!("{:?}", row.attachment)])
@@ -445,6 +508,7 @@ pub(crate) fn extended_events(
         EventKind::Selectionchange,
         EventKind::Compositionend,
         EventKind::Beforeinput,
+        EventKind::Copy,
         EventKind::Paste,
         EventKind::Dragenter,
         EventKind::Dragleave,
@@ -636,6 +700,8 @@ pub(crate) fn runtime_for_plan(
             field_press: presses_field(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             character: plan.names_character(),
+            primary: plan.names_primary(),
+            paste_outside: pastes_outside(plan),
             drag_record: drag_record(plan),
             paste_html: exact_core_plan::paste_html_required(plan),
             early_media: early,
@@ -687,7 +753,8 @@ fn runtime_for(
     if pointers || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu)) {
         let owner = pick(pointers, "e.currentTarget===window?activePointer.node:");
         let payload = include_str!("pointer-payload.js").replace("/*pointer.owner*/", owner);
-        removal.push_str(&select_template(&payload, "character", hooks.character));
+        let payload = select_template(&payload, "character", hooks.character);
+        removal.push_str(&select_template(&payload, "primary", hooks.primary));
         removal.push_if(hooks.character, include_str!("character-range.js"));
     }
     removal.push_if(pointers, include_str!("pointer.js"));
@@ -1005,9 +1072,25 @@ fn runtime_for(
         kinds.contains(&EventKind::Beforeinput),
         "if(row.event[0]==='beforeinput'){n.addEventListener('beforeinput',raw=>run({target:n,raw,preventDefault:()=>raw.preventDefault(),stopPropagation(){}}),true);return;}",
     );
-    if kinds.contains(&EventKind::Paste) {
+    let pastes = kinds.contains(&EventKind::Paste);
+    let outside = pastes && hooks.paste_outside;
+    let copies = kinds.contains(&EventKind::Copy);
+    if outside || copies {
+        let script = select_template(include_str!("clipboard.js"), "paste", outside);
+        removal.push_str(&compact_script(&select_template(&script, "copy", copies)));
+        let read = choose(
+            outside,
+            "row.event[0]==='paste'?readPaste(n,run):run",
+            "run",
+        );
+        out.push_str(&format!(
+            "if(row.event[1]==='Clipboard'){{(n._clipboard??={{}})[row.event[0]]={read};return;}}"
+        ));
+    }
+    if pastes {
+        let script = select_template(include_str!("paste.js"), "clipboard", outside);
         removal.push_str(&compact_script(&select_template(
-            include_str!("paste.js"),
+            &script,
             "html",
             hooks.paste_html,
         )));

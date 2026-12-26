@@ -634,9 +634,30 @@ test "Save finishes when the reply arrives":
 
 `app.ts` has no global `fetch`. A test of a function that calls one fails with the import to use instead.
 
+### Test a session actor
+
+In `exact test`, the sources that [`dataActor`](typescript.md#share-typescript-state-across-calls) names share one module, as on a device. Each test and each `reload` starts a new one. For the `session` source of that guide, sent by two buttons, this test checks that both callers get the answer to one request.
+
+```contract-test
+test "Two callers share a refresh":
+  answer fetch "https://api.example.test/session" with 204 ""
+  defer fetch "https://api.example.test/session"
+  tap "first"
+  tap "second"
+  expect fetch "https://api.example.test/session" times == 1
+  release fetch "https://api.example.test/session"
+  expect state first == 204
+  expect state second == 204
+```
+
+- A request belongs to the actor. It stays out when the call that made it is cancelled, and `release fetch` delivers its reply.
+- `nav = reset(…)` starts a new module, discards the held reply and fails the calls that wait for it.
+- The actor answers other calls while its request is out. A function outside `dataActor` that waits in `fetch` keeps the actor waiting too.
+- `expect no failures` allows every caller of a request to fail with it.
+
 ### Pass a reply to TypeScript
 
-Declare the HTTP source in `app.contract` and pass the decoded value to a function in `app.ts`. Use this for reads. Only the sources that [`dataActor`](typescript.md#share-typescript-state-across-calls) names can answer a resource through `exact:http`, and `exact test` refuses an app that declares `dataActor`.
+Declare the HTTP source in `app.contract` and pass the decoded value to a function in `app.ts`. Use this for reads. Only the sources that [`dataActor`](typescript.md#share-typescript-state-across-calls) names can answer a resource through `exact:http`.
 
 ```contract
 type Item = { title: string }

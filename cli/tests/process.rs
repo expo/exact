@@ -298,7 +298,7 @@ fn check_admits_the_editor_buffer_for_the_selected_host_or_preview() {
     let saved = "component App:\n  view:\n    text \"Hello\"";
     std::fs::write(dir.join("app.contract"), saved).unwrap();
     let edit = dir.join("edit");
-    // UIKit accepts blur. Contrast still exercises refusal of an unsupported value.
+    // iOS and Android accept a blur, so they refuse the value; the others refuse the property.
     std::fs::write(&edit, format!("{saved} filter=\"contrast(1.5)\"\n")).unwrap();
     for host in ["ios", "android", "macos", "--strict"] {
         let out = Command::new(env!("CARGO_BIN_EXE_exact"))
@@ -309,10 +309,9 @@ fn check_admits_the_editor_buffer_for_the_selected_host_or_preview() {
             .unwrap();
         let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(out.status.code(), Some(1), "{report}");
-        let capability = if host == "ios" {
-            "value.style.filter"
-        } else {
-            "style.filter"
+        let capability = match host {
+            "ios" | "android" => "value.style.filter",
+            _ => "style.filter",
         };
         assert_eq!(report["findings"][0]["actual"], capability);
         assert_eq!(report["findings"][0]["range"]["line"], 3);

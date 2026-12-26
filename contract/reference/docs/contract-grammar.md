@@ -576,7 +576,7 @@ Positions are whole numbers from 1 to 2,147,483,647. Sizes are whole numbers fro
 
 A role expression can have several results. At least one must allow the attribute. Linux and Windows refuse these attributes by name. iOS, macOS and Android accept them on supported roles and leave them out of the accessibility tree.
 
-`aria-actions` takes the literal ids of one or more buttons, separated by spaces. Each is a `button` with `press` in the same component. Use the attribute on a `text`, a `button`, a `link` or an element with a widget role. iOS and macOS offer each press as an accessibility action on that element, the web writes the attribute, and the other targets refuse it.
+`aria-actions` takes the literal ids of one or more buttons, separated by spaces. Each is a `button` with `press` in the same component. Use the attribute on a `text`, a `button`, a `link` or an element with a widget role. iOS, macOS and Android offer each press as an accessibility action on that element, the web writes the attribute, and the other targets refuse it.
 
 ## Authored tests
 

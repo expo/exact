@@ -63,7 +63,7 @@ export const sections: NavSection[] = [
         route: 'editors',
         path: '/docs/editors',
         source: 'site/pages/editors.md',
-        description: 'Set up Zed, Neovim, Helix or VS Code to check unsaved Contract files and navigate between declarations and uses.',
+        description: 'Install the VS Code or Zed extension, or set up Neovim or Helix, to check unsaved Contract files and navigate between declarations and uses.',
       },
       {
         route: 'migration',

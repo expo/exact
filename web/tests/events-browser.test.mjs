@@ -5,6 +5,7 @@ import {dirname,join,resolve} from 'node:path';
 import {cdpBrowser,closePage,suiteBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady,webPublisher} from './support/browser.mjs';
 const root=resolve(import.meta.dir,'../..');
+const engine=process.env.EXACT_EVENTS_BROWSER??'chromium';
 let browser,server,temp,data,html,requests=0,sourcePage=true;
 function replaceOnce(source,from,to){
   if(source.split(from).length!==2)throw Error(`event seed needs exactly one ${JSON.stringify(from)} hook`);
@@ -203,12 +204,12 @@ test('wheel actions preserve units and only a mounted, zoomed editor asks before
 const picture = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 /** Publishes the app for release and for development, and checks the page of each.
- * The check must refuse the release page with each seeded fault. */
-async function published(contract, check, implementation, seeds = [], {module = 'modules/web/index.mjs', init} = {}) {
+ * In Chromium the check must refuse the release page with each seeded fault. */
+async function published(contract, check, implementation, seeds = [], {module = 'modules/web/index.mjs', init, grants = []} = {}) {
   const app = mkdtempSync(join(tmpdir(), 'exact-field-events-'));
-  let chromium;
+  let owned;
   try {
-    const manifest = {app: {id: 'dev.example.events', name: 'Events'}, 
+    const manifest = {app: {id: 'dev.example.events', name: 'Events'}, grants,
       web_live_markdown: true, web_styled_markdown: true};
     if (implementation) {
       mkdirSync(dirname(join(app, module)), {recursive: true});
@@ -218,7 +219,7 @@ async function published(contract, check, implementation, seeds = [], {module = 
     writeFileSync(join(app, 'app.json'), JSON.stringify(manifest));
     writeFileSync(join(app, 'app.contract'), contract);
     writeFileSync(join(app, 'a.pdf'), 'x');
-    chromium = await suiteBrowser();
+    owned = await suiteBrowser(engine);
     const sites = await Promise.all([[], ['--dev']].map(async flags => {
       const site = join(app, `site${flags}`);
       const build = Bun.spawn([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, ...flags],
@@ -229,7 +230,8 @@ async function published(contract, check, implementation, seeds = [], {module = 
     }));
     // The pages share one clipboard, so they take turns.
     const visit = async (site, seed) => {
-      const context = await chromium.newContext({permissions: ['clipboard-read', 'clipboard-write']});
+      const context = await owned.newContext(
+        engine === 'chromium' ? {permissions: ['clipboard-read', 'clipboard-write']} : {});
       const page = await context.newPage(), errors = [];
       page.setDefaultTimeout(seed ? 500 : 5000);
       page.on('pageerror', error => errors.push(String(error)));
@@ -247,12 +249,12 @@ async function published(contract, check, implementation, seeds = [], {module = 
       } finally { await context.close(); }
     };
     for (const site of sites) await visit(site);
-    for (const seed of seeds) {
+    for (const seed of engine === 'chromium' ? seeds : []) {
       expect(readFileSync(join(sites[0], 'index.html'), 'utf8').split(seed[0]), seed[0]).toHaveLength(2);
       expect(await visit(sites[0], seed).then(() => 'accepted', () => 'refused'), seed[0]).toBe('refused');
     }
   } finally {
-    await chromium?.close();
+    await owned?.close();
     rmSync(app, {recursive: true, force: true});
   }
 }
@@ -613,4 +615,254 @@ component App:
     ["propose('deleteByCut')&&", ''],
     ["propose(k==='z'&&!e.shiftKey?'historyUndo':'historyRedo')", "history(k==='z'&&!e.shiftKey)"],
   ]);
+}, 60000);
+
+test('a focus action stops the event, a hover shares an action, and an image reports its size', async () => {
+  // 40 by 30 pixels.
+  const dot = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAeAQAAAAB2pmFwAAAADElEQVR42mNgGHoAAAC0AAGxr1xMAAAAAElFTkSuQmCC';
+  await published(`component App:
+  state width = 0
+  state height = 0
+  state primary = "none"
+  state left = 0
+  state opened = ""
+  action loaded(e: ImageLoadEvent):
+    width = e.naturalWidth
+    height = e.naturalHeight
+  action down(e: PointerEvent):
+    primary = e.isPrimary ? "yes" : "no"
+  action away(e: FocusEvent):
+    if !e.within:
+      left = left + 1
+  action stay:
+    preventDefault()
+    stopPropagation()
+  action pass:
+    opened = opened + "."
+  action typed(key: string):
+    opened = opened + "key"
+  action claim(name: string):
+    opened = opened + name
+    preventDefault()
+    stopPropagation()
+  action over(on: bool):
+    if on:
+      claim("hover")
+  view:
+    column:
+      image "${dot}" alt="Dot" load=loaded
+      column focusout=away:
+        column focusout=stay:
+          button "Kept" pointerdown=down
+        column focusout=pass:
+          button "Passed"
+      Item(name="Item", open=claim)
+      Item(name="Twin", open=claim)
+      a "Direct" href="#direct" hover=over press=claim("press")
+      text \`\${width}x\${height} \${primary} \${left}\` testId="seen"
+      text opened testId="opened"
+      column focusout=away keydown=typed:
+        Box(name="Keeps", act=stay)
+        Box(name="Lets go", act=pass)
+        Wrap(name="Hands on", act=pass)
+component Wrap(name: string, act: action()):
+  view:
+    Box(name=name, act=act)
+component Box(name: string, act: action()):
+  action key(name: string):
+    act()
+  view:
+    column focusout=act:
+      button name keydown=key
+component Item(name: string, open: action(string)):
+  action over(on: bool):
+    if on:
+      open("item")
+  view:
+    column tabindex=0 aria-label=name hover=over focusout=open("out"):
+      text name
+`, async page => {
+    const seen = text => page.waitForFunction(text => document.querySelector('[data-testid=seen]').textContent === text, text);
+    const opened = text => page.waitForFunction(text => document.querySelector('[data-testid=opened]').textContent === text, text);
+    await seen('40x30 none 0');
+    await page.getByRole('button', {name: 'Kept'}).click();
+    await seen('40x30 yes 0');
+    // The column around both buttons hears the focus leave only from the second one.
+    await page.getByLabel('Item').focus();
+    await page.getByRole('button', {name: 'Passed'}).focus();
+    await opened('out');
+    await seen('40x30 yes 0');
+    await page.getByLabel('Item').focus();
+    await opened('out.');
+    await seen('40x30 yes 1');
+    await page.getByLabel('Item').hover();
+    await opened('out.item');
+    await page.getByRole('link', {name: 'Direct'}).hover();
+    await opened('out.itemhover');
+    await page.getByRole('link', {name: 'Direct'}).click();
+    await opened('out.itemhoveroutpress');
+    expect(new URL(page.url()).hash).toBe('');
+    // Callers share the component. The column around them hears the focus leave from the ones that
+    // let the event go, and a key from none.
+    const leave = async name => {
+      await page.getByRole('button', {name}).focus();
+      await page.keyboard.press('x');
+      await page.getByRole('link', {name: 'Direct'}).focus();
+    };
+    await leave('Keeps');
+    await seen('40x30 yes 1');
+    await leave('Lets go');
+    await seen('40x30 yes 2');
+    await leave('Hands on');
+    await seen('40x30 yes 3');
+    await opened('out.itemhoveroutpress....');
+  }, undefined, [
+    ['e.target.naturalWidth', 'e.target.offsetTop'],
+    ['!!e.isPrimary', 'false'],
+    ['turn(()=>{;browserCommands.push([()=>e.stopPropagation()]);', 'turn(()=>{;'],
+  ]);
+}, 60000);
+
+test('a focused grid copies its own text and takes a paste, and its fields keep theirs', async () => {
+  await published(`component App:
+  state seen = ""
+  state draft = "draft"
+  action copied(where: string):
+    preventDefault()
+    copyText("1\\t2")
+    seen = where + " copied"
+  action pasted(where: string, e: ClipboardEvent):
+    seen = where + "|" + e.text + "|" + e.files.join(",")
+  action edit(value: string):
+    draft = value
+  view:
+    column:
+      text "Outside words" testId="words" user-select="text"
+      input type="email" value="a@b.example" copy=copied("mail") aria-label="Mail"
+      column copy=copied("around") paste=pasted("around"):
+        button "Around"
+        column role="group" tabindex=0 aria-label="Cells" copy=copied("grid") paste=pasted("grid"):
+          text "One"
+          text "Inside words" testId="inside" user-select="text"
+          input type="color" value="#112233" aria-label="Color"
+          input value=draft input=edit aria-label="Cell"
+          input value="fixed" readonly=true aria-label="Fixed"
+          input value="own" copy=copied("field") aria-label="Own"
+      text seen testId="seen"
+`, async page => {
+    const seen = () => page.getByTestId('seen').textContent();
+    const saw = text => page.waitForFunction(text => document.querySelector('[data-testid=seen]').textContent === text, text);
+    // A plain page reads and fills the clipboard with the keyboard, which every engine allows.
+    const plain = await page.context().newPage();
+    await plain.setContent('<textarea></textarea>');
+    const onPlain = async (text, key) => {
+      await plain.bringToFront();
+      await plain.locator('textarea').fill(text);
+      await plain.locator('textarea').selectText();
+      await plain.keyboard.press(`ControlOrMeta+${key}`);
+      const value = await plain.locator('textarea').inputValue();
+      await page.bringToFront();
+      return value;
+    };
+    const clipboard = () => onPlain('nothing', 'v'), put = text => onPlain(text, 'c');
+    const press = key => page.keyboard.press(`ControlOrMeta+${key}`);
+    const drag = async id => {
+      const box = await page.getByTestId(id).boundingBox(), y = box.y + box.height / 2;
+      await page.mouse.move(box.x + 1, y);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width - 1, y, {steps: 4});
+      await page.mouse.up();
+      expect(await page.evaluate(() => getSelection().anchorNode.nodeType)).toBe(3);
+    };
+    const cells = page.getByRole('group', {name: 'Cells'}), cell = page.getByLabel('Cell', {exact: true});
+    // The keyboard puts the focus on the grid and leaves the selection where it was.
+    await page.getByRole('button', {name: 'Around'}).focus();
+    await page.keyboard.press('Tab');
+    expect(await cells.evaluate(node => node === document.activeElement)).toBe(true);
+    await press('c');
+    await saw('grid copied');
+    expect(await clipboard()).toBe('1\t2');
+    await press('v');
+    await saw('grid|1\t2|');
+    await page.getByText('One', {exact: true}).click();
+    await press('c');
+    await saw('grid copied');
+    // The nearest action hears the event, and the ones around it do not.
+    await page.getByRole('button', {name: 'Around'}).focus();
+    await press('v');
+    await saw('around|1\t2|');
+    const prevented = await cells.evaluate(node => {
+      node.focus();
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File(['x'], 'a.csv'));
+      const event = new ClipboardEvent('paste', {clipboardData, bubbles: true, cancelable: true});
+      document.body.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    expect(prevented).toBe(true);
+    await saw('grid||picked:a.csv');
+    // A field keeps its own copy and paste. A read-only one takes no paste, and copies only a selection.
+    await cell.focus();
+    await press('a');
+    await press('c');
+    expect(await clipboard()).toBe('draft');
+    await page.keyboard.press('End');
+    await press('c');
+    await press('v');
+    await page.waitForFunction(() => document.querySelector('[aria-label=Cell]').value === 'draftdraft');
+    expect(await seen()).toBe('grid||picked:a.csv');
+    await page.getByLabel('Own').focus();
+    await press('c');
+    await saw('field copied');
+    await page.getByLabel('Fixed').focus();
+    await page.getByLabel('Fixed').evaluate(node => node.setSelectionRange(1, 1));
+    await put('late');
+    await press('v');
+    await saw('grid|late|');
+    await press('c');
+    await saw('grid copied');
+    await press('v');
+    await saw('grid|1\t2|');
+    await press('a');
+    await press('c');
+    expect(await clipboard()).toBe('fixed');
+    await press('v');
+    await saw('grid|fixed|');
+    // A color has no text to copy, so the grid around it hears the event.
+    await put('late');
+    await page.getByLabel('Color').focus();
+    await press('c');
+    expect(await clipboard()).toBe('1\t2');
+    // The browser copies selected text wherever it is, and no action hears the event.
+    await cells.focus();
+    await put('sheet');
+    await press('v');
+    await saw('grid|sheet|');
+    for (const [id, words] of [['words', 'Outside words'], ['inside', 'Inside words']]) {
+      await drag(id);
+      await press('c');
+      expect((await clipboard()).trim()).toBe(words);
+    }
+    // Firefox does not tell a page what is selected in an email field.
+    const fields = [['Own', 'own'], ...engine === 'firefox' ? [] : [['Mail', 'a@b.example']]];
+    for (const [name, words] of fields) {
+      await page.evaluate(() => getSelection().removeAllRanges());
+      await page.getByLabel(name).focus();
+      await press('a');
+      await press('c');
+      expect(await clipboard()).toBe(words);
+    }
+    expect(await seen()).toBe('grid|sheet|');
+  }, `export const implementation = () => ({
+    pickFiles: files => files.map(f => ({path: 'picked:' + f.name, name: f.name, type: f.type, size: f.size})),
+  });`, [
+    ['!r.contains(active) ? target : active;', '!r.contains(active) ? target : target;'],
+    ['(!getSelection().isCollapsed', '(false'],
+    ['|| active?.selectionStart !== active?.selectionEnd', ''],
+    ['email|number', 'number'],
+    [',[type=color]', ''],
+    ['if (n._clipboard?.[type]) return n;', 'if (n._clipboard?.[type] && n.parentElement === r) return n;'],
+    ['if (!n.readOnly && ', 'if ('],
+    ["r._copying.clipboardData.setData('text/plain',text)", 'null'],
+  ], {grants: ['clipboard.write']});
 }, 60000);

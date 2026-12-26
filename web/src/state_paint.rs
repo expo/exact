@@ -22,11 +22,24 @@ pub(crate) fn state_paint(
     // State paint wins over inline base declarations. Plan order puts
     // keyboard focus above hover, then press above both.
     let declaration = css.trim_end_matches(';');
+    let selector = state_selector(plan, site, property, selector);
+    format!(
+        r#"[data-exact-control="{site}"]{choice}:not(:disabled,[aria-disabled=true]){selector}{{{declaration}!important}}"#
+    )
+}
+
+/// `selector` as the element at `site` has the state: a world's canvas can have it for its box.
+fn state_selector<'a>(
+    plan: &crate::plan::Plan,
+    site: usize,
+    property: u16,
+    selector: &'a str,
+) -> &'a str {
     let world = plan
         .facts
         .worlds
         .admits(plan, &plan.node(exact_plan::NodesId(site as u32)));
-    let selector = match selector {
+    match selector {
         ":focus-visible" if world => {
             ":is(:focus-visible,:has(>canvas[data-exact-world]:focus-visible))"
         }
@@ -34,10 +47,42 @@ pub(crate) fn state_paint(
             ":has(>canvas[data-world-pressed])"
         }
         _ => selector,
+    }
+}
+
+/// The rule of a row that `owner`'s state gives `site`, a child it names. The owner's part counts
+/// for nothing in the cascade, so the child's own states win.
+fn child_paint(
+    plan: &crate::plan::Plan,
+    owner: exact_plan::NodesId,
+    site: usize,
+    property: u16,
+    selector: &str,
+    css: &str,
+) -> String {
+    let declaration = css.trim_end_matches(';');
+    let number = owner.0;
+    let state = state_selector(plan, number as usize, property, selector);
+    let holds = format!(":not(:disabled,[aria-disabled=true]){state}");
+    let owner_box = format!(r#"[data-exact-control="{number}"]"#);
+    let child = format!(r#"[data-exact-control="{site}"]"#);
+    // A component in its own slot has elements of one number inside each other. Each child belongs
+    // to the nearest.
+    let nearest = if fills_itself(plan, owner) {
+        format!(":not(:where({owner_box}{holds} {owner_box}:not({holds}) *))")
+    } else {
+        String::new()
     };
-    format!(
-        r#"[data-exact-control="{site}"]{choice}:not(:disabled,[aria-disabled=true]){selector}{{{declaration}!important}}"#
-    )
+    format!(":where({owner_box}{holds}) {child}{nearest}{{{declaration}!important}}")
+}
+
+/// Whether `owner` is in the shared body of a component with a slot.
+fn fills_itself(plan: &crate::plan::Plan, owner: exact_plan::NodesId) -> bool {
+    let body = plan.arm_path(plan.node(owner).arm).last();
+    body.is_some_and(|(arm, _)| {
+        let mut slots = plan.component_slots.iter();
+        slots.any(|slot| plan.component_defs[slot.def.0 as usize].arm == arm)
+    })
 }
 
 /// Adds a rule of one block, into the last block when that has the same selector.
@@ -128,12 +173,13 @@ pub(crate) fn control_paint(
     use exact_plan::Value::Number;
     let paint = |census: &mut crate::census::Census,
                  site: usize,
+                 owner: Option<exact_plan::NodesId>,
                  selector: &str,
                  b: exact_plan::BindingsRow| {
         let value = crate::expr::constant(plan, b.expr, &Default::default())
             .ok_or_else(|| (site, format!("a literal {selector} style")))?;
         // Contract divides a pressed scale by the element's own; the `scale` property takes the product.
-        let own = (selector == ":active" && b.id == StyleId::Scale as u16)
+        let own = (owner.is_none() && selector == ":active" && b.id == StyleId::Scale as u16)
             .then(|| exact_plan::NodesId(site as u32))
             .and_then(|id| crate::mode::style(plan, &plan.node(id), StyleId::Scale))
             .and_then(|own| crate::expr::constant(plan, own.expr, &Default::default()));
@@ -172,7 +218,8 @@ pub(crate) fn control_paint(
             ));
         } else {
             // Only the wrapper paints the authored focus ring.
-            if selector == ":focus-visible"
+            if owner.is_none()
+                && selector == ":focus-visible"
                 && b.id == StyleId::OutlineStyle as u16
                 && !matches!(value.as_str(), Some("none" | "hidden"))
                 && plan
@@ -183,27 +230,41 @@ pub(crate) fn control_paint(
                 rule.push_str(&format!(r#"[data-exact-control="{site}"]>canvas[data-exact-world]:focus-visible{{outline:none}}"#));
             }
             if !css.text.is_empty() {
-                add_state_rule(
-                    rule,
-                    &state_paint(plan, site, b.id, "", selector, &css.text),
-                );
+                let css = match owner {
+                    Some(owner) => child_paint(plan, owner, site, b.id, selector, &css.text),
+                    None => state_paint(plan, site, b.id, "", selector, &css.text),
+                };
+                add_state_rule(rule, &css);
             }
         }
         Ok(None)
     };
-    for look in plan.looks.iter() {
+    // Of the elements that name one child, the nearest wins, so its rules are last.
+    let mut looks: Vec<_> = plan.looks.iter().zip(plan.look_owners()).collect();
+    looks.sort_by_key(|(look, _)| (look.node.0, std::cmp::Reverse(look.up()), look.held()));
+    for (look, owner) in looks {
         let site = look.node.0 as usize;
-        let selector = match look.state {
+        // A split page keeps no rows of the nodes that are not on it.
+        if look.bindings.len == 0 {
+            continue;
+        }
+        let selector = match look.held() {
             1 => ":hover",
             2 => ":focus-visible",
-            _ => return Err((site, "a supported control state".into())),
+            _ => ":active",
         };
+        let owner = owner.ok_or_else(|| (site, "an element whose state shows it".into()))?;
+        let owner = Some(owner).filter(|_| look.up() != 0);
+        if let Some(owner) = owner {
+            // The rules find it by its number, which this entry has it print.
+            census.control_paint.entry(owner.0 as usize).or_default();
+        }
         // After a tap, a touch screen leaves `:hover` on the control until the next one.
         let hover = when(selector == ":hover");
         let open = hover("@media (any-hover:hover){");
         census.control_paint.entry(site).or_default().push_str(open);
         for id in look.bindings.iter() {
-            paint(census, site, selector, plan.binding(id))?;
+            paint(census, site, owner, selector, plan.binding(id))?;
         }
         census
             .control_paint
@@ -220,7 +281,23 @@ pub(crate) fn control_paint(
         }
         let mut slop = std::collections::BTreeMap::new();
         // Ease a press as iOS does. `:where` lets the element's own `transition` win.
-        let mut eased = Vec::new();
+        let mut eased: Vec<String> = Vec::new();
+        let ease = |eased: &mut Vec<String>, property: StyleId| {
+            let row = format!("{} .12s ease-out", css_name(property));
+            if matches!(property, StyleId::Scale | StyleId::Opacity) && !eased.contains(&row) {
+                eased.push(row);
+            }
+        };
+        let looks = plan.looks.iter().filter(|l| l.node.0 as usize == site);
+        for id in looks
+            .filter(|l| l.held() == 3)
+            .flat_map(|l| l.bindings.iter())
+        {
+            ease(
+                &mut eased,
+                StyleId::from_bit(plan.binding(id).id.into()).expect("a validated style"),
+            );
+        }
         for mut b in crate::plan::bindings(plan, &node) {
             if b.kind == exact_plan::BindingKind::Style {
                 if b.id == StyleId::Appearance as u16
@@ -236,9 +313,7 @@ pub(crate) fn control_paint(
                     }
                 }
                 if let Some((selector, property)) = StyleId::from_bit(b.id.into()).and_then(part) {
-                    if matches!(property, StyleId::Scale | StyleId::Opacity) {
-                        eased.push(format!("{} .12s ease-out", css_name(property)));
-                    }
+                    ease(&mut eased, property);
                     if changing_hint(plan, &b) {
                         // Without a colour, `revert` gives the browser's own hint back.
                         census.control_paint.entry(site).or_default().push_str(&format!(
@@ -252,7 +327,7 @@ pub(crate) fn control_paint(
                         continue;
                     }
                     b.id = property as u16;
-                    if let Some(length) = paint(census, site, selector, b)? {
+                    if let Some(length) = paint(census, site, None, selector, b)? {
                         slop.insert(property, length);
                     }
                 }
