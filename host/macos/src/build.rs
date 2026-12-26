@@ -784,7 +784,8 @@ fn build_compiled(
         fs::create_dir_all(&out_dir).map_err(|e| format!("create {}: {e}", out_dir.display()))?;
     }
 
-    let stage = package::private_stage(&out_dir, ".mac-build-")?;
+    // A build that is stopped leaves its stage. In `work`, nobody takes it for the product.
+    let stage = package::private_stage(&work_dir, ".mac-build-")?;
     let stage_root = stage.path();
     let exec_name = config.executable_name();
     let stage_bundle = stage_root.join(format!("{exec_name}.app"));
