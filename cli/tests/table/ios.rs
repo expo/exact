@@ -218,11 +218,11 @@ fn multi_touch_worlds_are_refused_by_name_where_they_do_not_run() {
     }
     for host in ["web", "android"] {
         let out = check(host, r#"["world"]"#);
-        assert!(
-            finding(&out, "multiTouchWorlds").is_none(),
-            "{:?}",
-            out.findings
-        );
+        let warned = finding(&out, "multiTouchWorlds").map(|found| found.message.as_str());
+        let opt_in = "Set `multiTouch: true` in the game's page.mjs";
+        assert_eq!(warned.is_some(), host == "web", "{:?}", out.findings);
+        assert!(warned.is_none_or(|why| why.contains(opt_in)), "{warned:?}");
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         let undeclared = check(host, r#"["world","garden"]"#);
         assert_eq!(undeclared.exit_code, 1);
         let why = "Declare `garden` in `worlds`";

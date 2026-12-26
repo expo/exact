@@ -45,6 +45,7 @@ ${game.touch ? TOUCH_PAGE : ''}${game.pointerLock ? pointerPage(game.wheel, game
 const CONTACTS_PAGE = `  const slots = Array(16).fill(null);
   const contact = (event, phase) => {
     let slot = slots.findIndex(held => held?.id === event.pointerId);
+    if (slot >= 0 && !phase) contact(event, 3), slot = -1; // Its end was lost.
     if (slot < 0) {
       if (phase) return;
       slot = slots.indexOf(null);

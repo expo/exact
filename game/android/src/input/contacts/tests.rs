@@ -122,3 +122,15 @@ fn a_finger_beyond_the_slots_is_counted_and_every_held_one_can_end() {
     }
     assert_eq!(drained(&mut a).len(), 2 * slots);
 }
+
+#[test]
+fn a_cancelled_finger_ends_at_the_cancels_own_sample_when_that_is_valid() {
+    use PointerPhase as P;
+    let mut a = focused();
+    send(&mut a, 0, Down, 10, 1.0);
+    send(&mut a, 1, Down, 11, 2.0);
+    a.drain();
+    send(&mut a, 0, Cancel, 20, 9.0);
+    send(&mut a, 1, Cancel, 20, f32::NAN);
+    assert_eq!(drained(&mut a), [(0, P::Cancel, 9.0), (1, P::Cancel, 2.0)]);
+}

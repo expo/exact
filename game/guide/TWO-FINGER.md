@@ -48,7 +48,8 @@ For an Android app, list the surface under `multiTouchWorlds`:
 `exact check` refuses this key on iOS, macOS, Linux and Windows. On iOS, use
 `apple.twoFingerWorlds` instead.
 
-For a web page, add `multiTouch: true` to its `page.mjs`. Set
+For a web page, add `multiTouch: true` to its `page.mjs`. The key in `app.json`
+has no effect on the web, and `exact check web` warns about it. Set
 `touch-action: none` on the canvas, so that the browser does not take a drag to
 scroll or zoom. Each finger, mouse or pen is one contact. A page that captures
 the mouse for looking around cannot use `multiTouch`; map its fingers with the

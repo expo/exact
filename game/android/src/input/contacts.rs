@@ -54,7 +54,7 @@ impl AndroidInputAdapter {
                 self.end_contact(slot, at, PointerPhase::Up, finite.then_some(points));
             }
             (Phase::Cancel, Some(slot)) => {
-                self.end_contact(slot, at, PointerPhase::Cancel, None);
+                self.end_contact(slot, at, PointerPhase::Cancel, finite.then_some(points));
             }
             _ => {}
         }

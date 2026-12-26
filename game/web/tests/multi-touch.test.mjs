@@ -1,6 +1,9 @@
 import '../bun-pin.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'bun:test';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join, resolve } from 'node:path';
 import { devicePage, pointer } from './device-harness.mjs';
 
 const SLOTS = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth'], PHASES = ['Down', 'Move', 'Up', 'Cancel'];
@@ -42,6 +45,23 @@ async function five(form, mutate) {
 
 for (const form of ['keys', 'devices']) test(`five fingers keep their slots on a page with ${form}`, () => five(form));
 
+for (const form of ['keys', 'devices']) test(`a pointer that goes down again without its up ends its first contact on a page with ${form}`, async () => {
+  const page = await devicePage({ devices: form === 'devices', keys: {}, multiTouch: true });
+  try {
+    page.clear();
+    finger(page, 'pointerdown', 1, 5);
+    for (let x = 6; x < 26; x++) finger(page, 'pointerdown', 1, x);
+    finger(page, 'pointerup', 1, 26);
+    assert.deepEqual(read[form](page), [
+      [0, 'Down', 5], ...Array.from({ length: 20 }, (_, n) => [[0, 'Cancel', n + 5], [0, 'Down', n + 6]]).flat(), [0, 'Up', 26],
+    ]);
+    page.clear();
+    for (let id = 20; id < 36; id++) finger(page, 'pointerdown', id);
+    assert.equal(read[form](page).length, 16, 'every slot is free again');
+    assert.deepEqual(page.errors, []);
+  } finally { await page.game.close(); }
+});
+
 test('seeded: a page that keeps the first contact alone is refused', async () => {
   const alone = source => source.replace("MULTI_TOUCH ? phase !== 'Down' && !contacts.has(e.pointerId) : ", '').replace("true ? phase !== 'Down' && !contacts.has(e.pointerId) : ", '');
   await assert.rejects(five('keys', alone), /each finger is captured/);
@@ -59,3 +79,20 @@ test('a page without multiTouch sends its one pointer', async () => {
 
 test('multiTouch and captured look are refused together', () =>
   assert.rejects(devicePage({ multiTouch: true, pointerLock: true }), /do not share a page; fix: remove multiTouch/));
+
+test('the look rows of a multi-touch page are described with the slots its world has', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'multi touch looks ')), fixture = resolve('game/fixtures/look-rows'), seen = join(dir, 'flags');
+  try {
+    for (const file of ['Cargo.toml', 'web/index.html', 'content']) cpSync(join(fixture, file), join(dir, file), { recursive: true });
+    writeFileSync(join(dir, 'page.mjs'), readFileSync(join(fixture, 'page.mjs'), 'utf8').replace("looks: 'content',", "looks: 'content', multiTouch: true,"));
+    writeFileSync(join(dir, 'cargo'), `#!/bin/sh
+case "$*" in *'--example description'*) printf %s "$CARGO_ENCODED_RUSTFLAGS" > '${seen}'; exit 1 ;; esac
+exec '${Bun.which('cargo')}' "$@"
+`, { mode: 0o755 });
+    const built = Bun.spawnSync([process.execPath, 'game/web/build.mjs', '--game', dir, '--development'], {
+      stdout: 'pipe', stderr: 'pipe', env: { ...process.env, GAME_WEB_DIST: join(dir, 'dist'), PATH: [dir, process.env.PATH].join(delimiter) },
+    });
+    assert.match(built.stderr.toString(), /--example description/);
+    assert.equal(readFileSync(seen, 'utf8'), '--cfg=exact_game_two_contacts\x1f--cfg=exact_game_multi_touch');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 60_000);

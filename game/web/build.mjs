@@ -573,7 +573,7 @@ async function buildPage(argv, game, place) {
   const cfg = { 'one-session': 'web_seed_sessions', 'raise-unwritten': 'exact_render_seed_unwritten', 'cap-unwritten': 'exact_cap_seed_unwritten', 'hook-drops-payload': 'web_seed_drop_payload', 'delivery-linked': 'web_seed_linked', 'proof-exported': 'exact_architecture', 'post-picture': 'exact_post_seed', 'bloom-linked': 'exact_post_seed_bloom', 'digest-unchecked': 'web_seed_digest_unchecked', 'rebuild-gate-open': 'web_seed_rebuild_gate_open', 'unlit-post': 'plant_life_seed_unlit', 'crop-late': 'plant_life_seed_crop_late', 'glow-dropped': 'greybox_seed_glow_dropped' }[seed] ?? (soundCfg[seed] && `exact_sound_seed="${soundCfg[seed]}"`);
   const cfgs = [...(cfg ? [cfg] : []), ...(game.multiTouch ? ['exact_game_two_contacts', 'exact_game_multi_touch'] : [])].map(name => `--cfg=${name}`);
   const schemaEnv = cfgs.length ? { ...native, CARGO_ENCODED_RUSTFLAGS: cfgs.join('\x1f'), CARGO_TARGET_DIR: resolve(place.scratch, 'web-seeded-native') } : native;
-  const cargo = game.looks || game.assets ? native : schemaEnv;
+  const cargo = (game.looks || game.assets) && !game.multiTouch ? native : schemaEnv;
   const { target_directory, build_directory = target_directory } = game.own ? { target_directory: cargo.CARGO_TARGET_DIR }
     : JSON.parse(await commandsFrom()(['cargo', 'metadata', '--locked', '--no-deps', '--format-version', '1', '--manifest-path', place.manifest], cargo));
   for (const path of new Set([target, dist, target_directory, build_directory])) await assertFreeSpace(path);
@@ -632,7 +632,7 @@ async function buildPage(argv, game, place) {
   assert(speed.every(([p, level = '3']) => ['render-core', 'store', 'core'].includes(p) && ['1', '2', '3', 's', 'z'].includes(level)), 'unknown speed package or level');
   const optimizations = development ? [] : speed.flatMap(([p, level = '3']) => ['--config', `profile.release.package.exact-game-${p}.opt-level=${isNaN(Number(level)) ? JSON.stringify(level) : level}`]);
   const assetFiles = [];
-  const content = (game.looks || game.assets) && await checkContent(game, place, target, native, development ? dist : null);
+  const content = (game.looks || game.assets) && await checkContent(game, place, target, cargo, development ? dist : null);
   if (content) {
     Object.assign(env, content.looks);
     if (development && game.looks) written.add('looks');

@@ -10,7 +10,9 @@ use exact_game_android::{Registered, VulkanSurface};
 use exact_game_bake::{expected_table, BakeSpec, RendererKind, TargetKind};
 use exact_game_core::Sim;
 use exact_game_dice::{Tray, HEIGHT};
+use exact_game_host::{HostTime, MAX_INPUTS};
 use exact_game_hosted::HostedWorld;
+use exact_game_mount::{Posted, UnsentKind};
 use hosted::*;
 use std::time::{Duration, Instant};
 
@@ -74,15 +76,17 @@ fn five(carried: fn(&Input) -> bool) -> Option<Result<(), String>> {
         let (wall, now) = crossing_clocks();
         assert!(run.main.lifecycle(edge, wall, now));
     }
+    let carry = |run: &mut Run<Host>| {
+        let mut batch = run.frame.drain();
+        batch.inputs.retain(carried);
+        let applied = run.pump.apply(batch, &mut run.handle);
+        applied.map(|_| ()).map_err(|why| why.0)
+    };
     let until = |run: &mut Run<Host>, want: &str| -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut last = String::new();
         while Instant::now() < deadline {
-            let mut batch = run.frame.drain();
-            batch.inputs.retain(carried);
-            run.pump
-                .apply(batch, &mut run.handle)
-                .map_err(|why| why.0)?;
+            carry(run)?;
             run.turn().map_err(|why| why.0)?;
             if let Some(record) = run.handle.take_record() {
                 last = record.text;
@@ -131,10 +135,30 @@ fn five(carried: fn(&Input) -> bool) -> Option<Result<(), String>> {
             send(&run, n, Phase::Move, 1.0);
         }
         until(&mut run, &shown(1.0, [1; 5]))?;
+        // The app's posts fill the queue before the next tick.
+        let refused = (0..=MAX_INPUTS).find_map(|_| {
+            let (at, text) = (HostTime(crossing_clocks().1), "{}".into());
+            run.handle.input(Posted::Post { at, text }).err()
+        });
+        assert_eq!(refused.unwrap().kind, UnsentKind::Capacity);
         for n in [2, 0] {
             send(&run, n, Phase::Up, 1.0);
         }
+        carry(&mut run)?;
+        if run.pump.waiting() != 0 {
+            return Err("a release waits behind the app's posts".into());
+        }
         until(&mut run, &shown(1.0, [0, 1, 0, 1, 1]))?;
+        for edge in [Lifecycle::Stop, Lifecycle::Start] {
+            let (wall, now) = crossing_clocks();
+            assert!(run.main.lifecycle(edge, wall, now));
+        }
+        until(&mut run, &shown(1.0, [0; 5]))?;
+        // The stop released the fingers still down. Their later samples do not block a new down.
+        send(&run, 1, Phase::Move, 2.0);
+        send(&run, 1, Phase::Up, 2.0);
+        send(&run, 1, Phase::Down, 1.0);
+        until(&mut run, &shown(1.0, [0, 1, 0, 0, 0]))?;
         let (wall, now) = crossing_clocks();
         assert!(run.main.lifecycle(Lifecycle::WindowFocus(false), wall, now));
         until(&mut run, &shown(1.0, [0; 5]))
