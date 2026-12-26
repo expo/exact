@@ -177,7 +177,7 @@ component App:
       button "Show" press=show
 ```
 
-The room follows the reader's text size, a `line-height` that the element sets, and a font that changes under the same text. `min-height="calc(2lh + 4px)"` adds to it. `line-clamp` stays a limit of its own: without it a longer text takes the lines it needs. In a terminal app `lh` is one row of cells. In other properties, such as `gap`, `1lh` is 16 px.
+The room follows the reader's text size, a `line-height` that the element sets, and a font that changes under the same text. `min-height="calc(2lh + 4px)"` adds to it. `line-clamp` stays a limit of its own: without it a longer text takes the lines it needs. A text that it cuts ends in an ellipsis on the web, iOS, macOS, Android and Linux. In a terminal app `lh` is one row of cells. In other properties, such as `gap`, `1lh` is 16 px.
 
 ### Shrink a text to its box
 
@@ -727,7 +727,7 @@ The inner column has 12px of padding and 8px of margin on the right, with 4px of
 
 An app can compute the value, as in `direction=(arabic ? "rtl" : "ltr")`. An open page then turns when `arabic` changes. On iOS and macOS the page keeps its scroll position, and a field that a person is editing keeps the focus and the text.
 
-On the web, iOS, macOS and Android, `direction="rtl"` also mirrors sliders, progress bars and switches. A slider then has its lowest value at the right, and a drag to the left raises the value. On iOS and macOS it mirrors selects too, and from iOS 17 on the two buttons of a stepper. Linux and Windows draw these controls from left to right in both directions.
+On the web, iOS, macOS, Android, Linux and Windows, `direction="rtl"` also mirrors sliders, progress bars and switches. A slider then has its lowest value at the right, and a drag to the left raises the value. On iOS, macOS, Linux and Windows it mirrors selects too, and from iOS 17 on the two buttons of a stepper.
 
 To set one side, use `padding-inline-start`, `padding-inline-end`, `margin-inline-start` or `margin-inline-end`. For a positioned element, use `inset-inline-start` or `inset-inline-end`. Keep each pair in one coordinate system. For example, `margin-inline-start` can share an element with `margin-top`, but either `margin-left` or `margin-right` could address the same edge.
 

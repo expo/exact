@@ -522,7 +522,7 @@ pub mod desktop {
         pub trait View {
             fn child(&self) -> gtk::Widget;
             fn apply(&mut self, props: &Props) -> Result<(), String>;
-            fn dispatch(&mut self, name: &str, fields: &Fields) -> Result<(), String>;
+            fn dispatch(&mut self, name: &str, fields: &Fields) -> Result<Json, String>;
         }
         pub struct Bindings {
             pub package: &'static str,
@@ -548,7 +548,7 @@ fn moved(card: ExactId_Card, deck: ExactId_Deck, rest: Vec<ExactId_Card>) -> Mov
 "#;
 
 const VIEW: &str = r#"
-use super::api::card_panel::{Command, Events, Implementation, Props};
+use super::api::card_panel::{Command, Events, Implementation, Props, TopArgs, UndoArgs};
 use crate::exact_linux::desktop::views::gtk::Widget;
 pub struct CardPanel(Events);
 impl Implementation for CardPanel {
@@ -559,6 +559,11 @@ impl Implementation for CardPanel {
         assert_eq!(card, ExactId_Card("02".into()));
         self.0.emit_picked(ExactId_Deck("d1".into()));
     }
+    fn undo(&mut self, args: UndoArgs) -> Result<Moved, String> {
+        if args.strokes > 1.0 { return Err("one stroke".into()); }
+        Ok(moved(ExactId_Card("01".into()), ExactId_Deck("d1".into()), vec![]))
+    }
+    fn top(&mut self, _: TopArgs) -> Result<Option<ExactId_Card>, String> { Ok(None) }
 }
 "#;
 
@@ -589,7 +594,13 @@ fn main() {
 const SHOW: &str = r#"
     let mut view = api::UI.views[0].1(exact_linux::desktop::views::Events);
     view.apply(&[("card".to_string(), "01".to_string())].into()).unwrap();
-    view.dispatch("select", &Fields::from([("card".into(), text("02"))])).unwrap();
+    let selected = view.dispatch("select", &Fields::from([("card".into(), text("02"))]));
+    assert_eq!(selected, Ok(Json::Null));
+    let mut undo = |strokes| view.dispatch("undo", &Fields::from([("strokes".into(), Json::Number(strokes))]));
+    let Ok(Json::Object(undone)) = undo(1.0) else { panic!("undo answers with a record") };
+    assert_eq!((undone.len(), &undone["deck"]), (4, &text("d1")));
+    assert_eq!(undo(2.0), Err("one stroke".into()));
+    assert_eq!(view.dispatch("top", &Fields::new()), Ok(Json::Option(None)));
 "#;
 
 #[test]
@@ -605,6 +616,8 @@ module:
     prop card: Id<Card>
     event picked(deck: Id<Deck>)
     command select(card: Id<Card>) once
+    command undo(strokes: number) -> Moved once
+    command top() -> option<Id<Card>> once
 ";
     let portable =
         crate::codegen::generate_rust_provider(&meter_schema(source), Target::Android).unwrap();

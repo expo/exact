@@ -278,10 +278,12 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_text_ranges"),
         (true, "exact_range_frames"),
         (true, "exact_scroll_metrics"),
+        (true, "exact_text_language"),
         (true, "exact_key_routes"),
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
         (true, "exact_advisory"),
+        (true, "exact_access_options"),
         (true, "exact_file_input"),
         (true, "exact_file_cancel"),
         (true, "exact_slider_neutral"),
@@ -477,6 +479,7 @@ pub struct CoreArchivePlan {
     pub sizing_titles: bool,
     pub button_subtitles: bool,
     pub button_hints: bool,
+    pub access_options: bool,
     pub date_picker: bool,
     pub color_well: bool,
     pub control_label: bool,
@@ -495,6 +498,7 @@ pub struct CoreArchivePlan {
     pub text_ranges: bool,
     pub range_frames: bool,
     pub scroll_metrics: bool,
+    pub text_language: bool,
     pub root_settings: bool,
     /// A plan that opens a second window or scene and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
@@ -625,6 +629,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
     cfgs([
         (plan.select_control, "exact_select_control"),
         (plan.button_hints, "exact_advisory"),
+        (plan.access_options, "exact_access_options"),
         (plan.uikit.press_detail, "exact_press_detail"),
         (plan.localized, "exact_localized"),
         (plan.bundle_version, "exact_bundle_version"),
@@ -647,6 +652,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.pane_choice, "exact_pane_choice"),
         (plan.range_frames, "exact_range_frames"),
         (plan.scroll_metrics, "exact_scroll_metrics"),
+        (plan.text_language, "exact_text_language"),
     ])
 }
 

@@ -4,6 +4,7 @@
 
 mod account_cli;
 mod action_related;
+mod activation_point;
 mod agent_manifest;
 mod ahead;
 mod alert_parts;
@@ -111,6 +112,7 @@ mod icon_menu;
 mod icon_path_readers;
 mod image_data;
 mod inference_order;
+mod input_labels;
 mod insets;
 mod keyframes;
 mod launch_identity;
@@ -184,6 +186,7 @@ mod shadow_and_case;
 mod shape_cycles;
 mod share;
 mod sheet_page;
+mod signed_out_answer;
 mod sound;
 mod source_locations;
 mod source_map;

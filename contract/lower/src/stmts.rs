@@ -483,6 +483,15 @@ impl Lowerer<'_> {
                 span,
                 ..
             } => {
+                if crate::native::is_command(self.b.plan(), source) {
+                    crate::native::check_command(
+                        self.b.plan(),
+                        self.reveal_view,
+                        source,
+                        args,
+                        *span,
+                    )?;
+                }
                 let activity = matches!(
                     source.as_str(),
                     "startActivity" | "updateActivity" | "endActivity"

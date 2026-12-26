@@ -183,7 +183,7 @@ instead of reading it. Standalone iOS, macOS and Android apps without
 collections can also follow the network with `networkChanges()` from
 [`@exact/device`](PACKAGES.md#exactdevice) and [ask the server again after a
 reconnect](PACKAGES.md#send-again-after-a-reconnect). On iOS, the app must
-also omit Canvas drawers and `worlds`.
+also omit Canvas drawers, `surfaces` and `worlds`.
 
 On iOS, `visibilityState` is `"hidden"` while the window's
 [scene](https://developer.apple.com/documentation/uikit/uiscene/activationstate-swift.enum)
@@ -605,9 +605,9 @@ app has focus. Hiding, fully covering or minimizing the window withdraws
 its request.
 
 On iOS and macOS, `exact check` refuses `wakelock` if the app declares an
-origin collection or has a nonempty `worlds` object in `app.json`. On iOS,
-it also refuses `wakelock` if the app has both a `canvas` element and a
-`data/Cargo.toml` file.
+origin collection or has a nonempty `surfaces` or `worlds` object in
+`app.json`. On iOS, it also refuses `wakelock` if the app has both a `canvas`
+element and a `data/Cargo.toml` file.
 
 ## Lock the screen orientation
 

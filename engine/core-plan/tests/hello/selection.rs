@@ -395,6 +395,7 @@ component Wrap:
             text r.text color="red"@
       strong "bold"@
       em "slanted"@
+      text "骨" lang="ja"@
       text "small" font="-exact-footnote"@
       text "code" testId="word" font-family="monospace" font-variant-numeric="tabular-nums"@
       text "all" letter-spacing="1px" text-decoration="underline" text-transform="uppercase"@

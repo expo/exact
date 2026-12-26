@@ -536,7 +536,7 @@ final class SessionView: SessionViewBase {
           liveRegions.applied(self, revision)
           accessActions.applied(self, revision)
           accessDetails.applied(self, revision)
-          spokenText.applied(self)
+          spokenText.applied(self, revision)
           defaultFocus.offer(self)
           scrollGeometry.schedule(self)
           drainAppHostCommands(self, session, ack)

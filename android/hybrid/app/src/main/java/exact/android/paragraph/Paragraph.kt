@@ -175,19 +175,27 @@ private fun SceneState.paintsRuns(node: SceneNode): Boolean {
     return false
 }
 
-/**
- * Each run's background under the UTF-8 offset where the run ends in the glyphs' source, or null
- * when none is painted.
- */
-internal fun SceneState.runBackgrounds(paragraph: SceneNode): TreeMap<Int, Int>? {
-    if (!paintsRuns(paragraph)) return null
+/** One colour of each run, under the UTF-8 offset where the run ends in the glyphs' source. */
+private fun SceneState.runColors(paragraph: SceneNode, color: (SceneNode, Int) -> Int): TreeMap<Int, Int> {
     val ends = TreeMap<Int, Int>()
     var end = 0
     textRuns(paragraph, accessible = false) { run, background ->
         end += run.text.encodeToByteArray().size
-        ends[end] = background
+        ends[end] = color(run, background)
     }
     return ends
+}
+
+/** The backgrounds of the runs, or null when none is painted. */
+internal fun SceneState.runBackgrounds(paragraph: SceneNode): TreeMap<Int, Int>? =
+    if (paintsRuns(paragraph)) runColors(paragraph) { _, background -> background } else null
+
+/** The text colours of the runs, or null when all have the paragraph's [ink]. */
+internal fun SceneState.runInks(paragraph: SceneNode, ink: Int): TreeMap<Int, Int>? {
+    if (paragraph.children.isEmpty()) return null
+    var differs = false
+    textRuns(paragraph, accessible = false) { run, _ -> if (run.paragraphInk(ink) != ink) differs = true }
+    return if (differs) runColors(paragraph) { run, _ -> run.paragraphInk(ink) } else null
 }
 
 internal fun CanvasPrimitives.drawParagraph(canvas: Canvas?, scene: SceneState, node: SceneNode, width: Float, ink: Int) {

@@ -245,23 +245,19 @@ fn dev_ios_links_an_app_whole_only_from_a_checkout() {
 }
 
 #[test]
-fn dev_ios_identifies_both_web_build_results() {
+fn dev_ios_builds_no_web_site() {
     let dir = dev_ios_fixture();
     let app = dir.path();
-    // The iOS host build ends the foreground command after the first web report.
-    let check = |report: &str| {
-        let output = dev_ios(app, "probe")
-            .args(["--port", "0"])
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8(output.stderr).unwrap();
-        assert_eq!(output.status.code(), Some(3), "{stderr}");
-        assert!(
-            stderr.contains(&format!("exact dev (web): {report} (")),
-            "{stderr}"
-        );
-    };
-    check("build failed");
-    make_app_with_domains(app, &[]);
-    check("built");
+    let output = dev_ios(app, "probe")
+        .args(["--port", "0"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(3), "{stderr}");
+    assert!(stderr.contains("building and launching"), "{stderr}");
+    assert!(
+        !stderr.contains("serving") && !stderr.contains("(web)"),
+        "{stderr}"
+    );
+    assert!(!app.join(".exact/dev-web").exists());
 }
