@@ -590,6 +590,7 @@ fn only_an_animation_that_names_a_drag_uses_drag_timelines() {
         (scroller, r#""--feed""#, "breathe 1s", false),
         ("column", r#""--grade""#, "breathe 1s", true),
         (scroller, r#""--grade""#, "breathe 1s", true),
+        ("column", r#""--missing""#, "breathe 1s", true),
         (
             "column",
             r#"(count > 1 ? "--grade" : "auto")"#,
