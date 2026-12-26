@@ -240,6 +240,7 @@ selection_flags! {
         app_module_views: false from local_views,
         wakelock: false from exact_core_plan::wakelock_required(plan),
         sounds: false from exact_core_plan::sounds_required(plan),
+        worker_haptics: false,
         inline_atoms: false from exact_core_plan::atom_faces(plan),
         atom_press: false [shown] from exact_core_plan::atom_press(plan),
         clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
@@ -475,6 +476,9 @@ selection_flags! {
         run_symbol: true from exact_core_plan::symbol_runs(plan),
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
+        press_look: true [hint] from exact_core_link::plan_uses_press_feedback(plan),
+        press_cues: true [hint] from selection::press_haptics(plan),
+        haptic_commands: true from exact_core_plan::haptic_commands_required(plan),
         scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),
         scale_pairs: true => "macScalePairs" derived(base.fades && exact_core_link::appkit_scale_pairs(plan)),
         transitions: true,
@@ -870,6 +874,7 @@ pub(crate) fn select_with_modules(
     s.archive_plan.mac_split_resize = s.worker_engine && !s.route_dividers.is_empty();
     s.archive_plan.mac_replacements = s.worker_engine && s.replace_text;
     s.archive_plan.mac_reader = s.worker_engine && s.webview;
+    s.archive_plan.worker_haptics = s.worker_engine && s.haptic_commands;
 
     s.opening_cover = s.worker_engine
         && s.viewport

@@ -223,7 +223,7 @@ fn a_language_reaches_the_canvas_and_leaves_with_its_declaration() {
             mirror.apply(&session.take_and_acknowledge_delta().unwrap());
         }
         let language = |id| &mirror.nodes[&mirror.by_test_id(id).unwrap()].language;
-        let carried = cfg!(not(exact_native)) || cfg!(exact_text_language);
+        let carried = cfg!(any(exact_text_language, not(exact_no_scene_colours)));
         assert_eq!(language("inherits"), if carried { tag } else { "" });
         assert_eq!(language("own"), if carried { "ko" } else { "" });
     }

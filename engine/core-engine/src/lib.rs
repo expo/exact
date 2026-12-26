@@ -620,18 +620,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    /// A widget can publish its natural size only for its accepted mount.
+    /// A widget can publish its natural size, and with it the first baseline of its text from its
+    /// top, only for its accepted mount. A size without a baseline clears the last one.
     /// Hosts must also check their instance token before forwarding a callback.
     #[cfg(exact_native)]
     pub fn set_native_intrinsic(
         &mut self,
         target: exact_scene::Target,
         size: (f32, f32),
+        baseline: Option<f32>,
     ) -> Verdict {
         if self.view.status.in_flight() {
             return Verdict::Dropped;
         }
-        self.apply_native_size(target, Some(size))
+        self.apply_native_size(target, Some(size), baseline)
     }
 
     /// Set the display grid before opening this session. Sibling scenes inherit it.

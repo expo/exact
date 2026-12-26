@@ -209,6 +209,27 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
     } else {
         swift.push_str("@inline(__always) func drainSounds(_: SessionView) {}\n@inline(__always) func closeSounds(_: SessionView) {}\n");
     }
+    if selected.haptic_commands {
+        let prefix = if selected.account.is_some() {
+            "exact_account_view_"
+        } else if selected.origin {
+            "exact_origin_view_"
+        } else {
+            prefix
+        };
+        exact_apple_tool::build::haptics::register(prefix, header, swift);
+        swift.push_str(include_str!("../../../apple/haptics/HapticCommands.swift"));
+    } else {
+        swift.push_str("@inline(__always) func drainHapticCommands(_: SessionView) {}\n");
+    }
+    if selected.haptic_commands || selected.press_cues {
+        exact_apple_tool::build::haptics::cues(swift);
+        swift.push_str(include_str!("../swift/Haptics.swift"));
+    }
+    swift_sources!(swift; selected.press_cues => [include_str!("../swift/PressCues.swift")]);
+    hooks! { swift, selected.press_cues;
+        @MainActor "cueMacPress(_ host: SessionView, _ event: NSEvent)" => "HapticFeedback.press(host, event)";
+    }
     if selected.archive_plan.clipboard_writer {
         exact_apple_tool::build::clipboard::register(prefix, header, swift);
     } else {
@@ -355,8 +376,19 @@ struct MacShare {
   @inline(__always) func apply(_: SessionView, _: UInt32, _: UInt32) {}
 }
 "#);
+    swift_sources!(swift; selected.fades || selected.press_look => [exact_scene::MOTION_SWIFT]);
+    swift_sources!(swift; selected.press_look => [include_str!("../swift/PressLook.swift")] else r#"
+struct MacPress {
+  @inline(__always) func refresh(_ host: SessionView) {}
+}
+"#);
+    hooks! { swift, selected.press_look;
+        @MainActor "drawMacPress(_ control: SceneControlView, _ pressed: Bool)" =>
+            ["{\n  guard let host = control.enclosingSessionView() else { return }\n  host.press.hold(control, pressed, host)\n}"];
+        @MainActor "forgetMacPress(_ control: SceneControlView)" =>
+            "control.enclosingSessionView()?.press.forget(control)";
+    }
     swift_sources!(swift; selected.fades => [
-        exact_scene::MOTION_SWIFT,
         include_str!("../../../apple/motion/KeyframeTracks.swift"),
         include_str!("../swift/Fades.swift")
     ] else r#"

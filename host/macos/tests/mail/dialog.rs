@@ -116,6 +116,19 @@ fn access_shown() {
 }
 
 #[test]
+#[ignore = "holds buttons in an AppKit window and records their look and cues"]
+fn press_look() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "PressLook",
+            include_str!("press-look.contract"),
+            include_str!("PressLook.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "reads headings and descriptions from an AppKit window as an assistive app does"]
 fn headings_and_descriptions() {
     let contract = include_str!("headings.contract");

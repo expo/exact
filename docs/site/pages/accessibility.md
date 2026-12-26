@@ -51,8 +51,9 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 
 ## Names, images and headings
 
-- Give an image an `alt`. Use `alt=""` for a decorative one. An image inside a named control, such as `button aria-label="Add"`, or inside a box with `aria-hidden=true` needs neither.
-- Name a `dialog` with `aria-label`, or with `aria-labelledby` and the `id` of its heading. An alert can take its name from its first text.
+- Give an image an `alt`. Use `alt=""` for a decorative one. An image with `aria-hidden=true` or inside a box with `aria-hidden=true` needs neither. Nor does an image inside a named control, such as `button aria-label="Add"`, unless it sets its own `role`, `tabindex`, `title` or `aria-hidden` (other than `aria-hidden=true`).
+- Name a `dialog` with `aria-label`, or with `aria-labelledby` and the `id` of its heading.
+- A `dialog role="alertdialog"` with at most three buttons, one of them a [Cancel that only closes it](interactions.md#dialogs-menus-and-sheets), can take its name from its first text. On the web, that text must be a literal, and every text must come before the buttons. There, the dialog cannot set layout styles such as `gap`, and its texts and buttons cannot set a margin, position or size. In any other case, add `aria-label`.
 - The web refuses an image or a dialog that breaks these rules. On iOS, macOS, Android, Linux and Windows, `exact check` and the build warn, and the warning says what to add.
 - Use `h1` to `h6`, or `role="heading"` with `aria-level`. VoiceOver on a Mac and on an iPhone can then jump from heading to heading.
 - Name a control with `aria-label` in an app that ships on Linux or Windows. Both refuse `aria-labelledby`.
