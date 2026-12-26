@@ -486,7 +486,10 @@ fn inlines(nodes: &mut Vec<Node>, pieces: &[Piece], prefix: Option<&str>, press:
             && url::Url::parse("https://markup.invalid/")
                 .and_then(|base| base.join(href))
                 .is_ok_and(|u| matches!(u.scheme(), "http" | "https" | "mailto" | "tel"));
-        for (i, raw) in p.text.split_inclusive('\n').enumerate() {
+        // An atom without a label still has a place in the text.
+        let bare = p.atom.is_some() && p.text.is_empty();
+        let lines = p.text.split_inclusive('\n').chain(bare.then_some(""));
+        for (i, raw) in lines.enumerate() {
             let mut line = raw.strip_suffix('\n').unwrap_or(raw);
             // A continuation inside a link can be a separate anchor. Keep its label.
             if !link && !bars.is_empty() && (index == 0 || i > 0) && line.starts_with(bars) {
@@ -517,7 +520,7 @@ fn inlines(nodes: &mut Vec<Node>, pieces: &[Piece], prefix: Option<&str>, press:
                 paragraph = Some(nodes.len());
                 nodes.push(Node::styled("span", indent));
             }
-            if line.is_empty() || flat && newline {
+            if line.is_empty() && !bare || flat && newline {
                 if !line.is_empty() {
                     node.children.push_mut(Node::new("span")).text = Some(line.into());
                 }

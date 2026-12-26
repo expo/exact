@@ -449,7 +449,7 @@ async function textPage(source,run,{app={},dev=false,head='',path='',touch=false
 // editor uses another reader module.
 const said='Ask [Ann](ref:1) about\\n\\n- [the plan](page:2)\\n- **[Bo](ref:3)** @cy now';
 const faces=[look('[Ann](ref:1)',{label:'Ann Lee',title:'Colleague',color:'rgb(1, 2, 3)',backgroundColor:'rgb(4, 5, 6)'}),
-  look('[Bo](ref:3)',{ariaLabel:'Bo Berg',color:'currentColor',backgroundColor:'var(--fill)'}),
+  look('[Bo](ref:3)',{ariaLabel:'Bo Berg',color:'light-dark(currentColor, red)',backgroundColor:'inherit'}),
   look('@cy',{label:'Cy',color:'ocean',backgroundColor:'light-dark(rgb(7, 8, 9), black)'})].join(', ');
 const theme='theme:\n  ocean="#123456"\n\n';
 for(const [name,{live=false,editor=false,dev=false}] of Object.entries({
@@ -467,6 +467,9 @@ for(const [name,{live=false,editor=false,dev=false}] of Object.entries({
       button "Load" press=load
 ${editor?'      textarea aria-label="Draft" markup="markdown" value="x"':''}
 `,async(page,opened)=>{
+  // Only an editor and a preview column read where a piece of the text comes from.
+  const served=await page.request.get(page.url());
+  expect((await served.text()).includes('readerRanges')).toBe(editor);
   if(live)await page.getByText('Load').click();
   const text=page.getByTestId('said'),ann=text.getByRole('button',{name:'Ann Lee',exact:true});
   await ann.waitFor();
@@ -537,17 +540,18 @@ test('each route of an app draws its atoms and sends their presses',()=>textPage
   await opened('person|[Bo](ref:2)|ref:2|4|15|false');
 },{head:'routes nav:\n  tab home "/" render=build:\n    detail "/detail" render=build\n  notfound render=build\n\n'}),30000);
 
+const quiet='Hi @cy and [](ref:9)[Ann](ref:1)';
 for(const live of [false,true])test('a press on a label with no role goes to what is around it, live='+live,()=>textPage(`
-  state said = "${live?'':'Hi @cy and [Ann](ref:1)'}"
+  state said = "${live?'':quiet}"
   state rows = 0
   action load:
-    said = "Hi @cy and [Ann](ref:1)"
+    said = "${quiet}"
   action row:
     rows = rows + 1
   view:
     column:
       box role="button" aria-label="Message" press=row:
-        text ${live?'said':'"Hi @cy and [Ann](ref:1)"'} markup="markdown" atoms="person mention" atomFaces=[${look('@cy',{label:'Cy'})}] atompress=show testId="said"
+        text ${live?'said':`"${quiet}"`} markup="markdown" atoms="person mention" atomFaces=[${look('@cy',{label:'Cy'})}] atompress=show testId="said"
       text open testId="open"
       text rows testId="rows"
       button "Load" press=load
@@ -556,6 +560,8 @@ for(const live of [false,true])test('a press on a label with no role goes to wha
   const label=page.getByTestId('said').locator('[data-exact-atom=mention]'),rows=page.getByTestId('rows');
   await label.click();
   await rows.filter({hasText:'1'}).waitFor();
+  // An atom without a label keeps its place in the text.
+  expect(await page.getByTestId('said').locator('[data-exact-atom]').allTextContents()).toEqual(['Cy','','Ann']);
   await label.tap();
   await rows.filter({hasText:'2'}).waitFor();
   expect(await page.getByTestId('open').textContent()).toBe('');

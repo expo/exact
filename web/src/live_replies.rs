@@ -442,7 +442,7 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             .iter()
             .any(|&site| crate::markup::preview_paragraph(plan, site));
         let read = replies.reads_atoms();
-        let mapped = (preview || read) && !replies.editor;
+        let mapped = preview && !replies.editor;
         let module: &[u8] = if replies.editor {
             let select = |source: &str| select_template(source, "atoms", replies.atoms);
             if replies.styled || replies.upgrades() {
@@ -525,6 +525,66 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             js.push_str(&include_str!("upgrade-editor.js").replace("/*fields*/", selector));
         }
         js.push_if(replies.atoms, include_str!("atoms.js"));
+    }
+}
+
+/// Text that changes in the page keeps and leaves out the same colours as text known at build time.
+#[test]
+fn the_page_reads_the_colours_of_a_face_as_the_build_does() {
+    let kept = [
+        "red",
+        " #123456 ",
+        "rgb(1 2 3 / 50%)",
+        "light-dark(red, #000)",
+        "oklch(0.7 0.1 200)",
+        "color(display-p3 1 0 0 / 0.5)",
+        "light-dark(hwb(10 20% 30%), hsla(10, 20%, 30%, .5))",
+        "lab(50% 1 2)",
+        "lch(50% 1 2)",
+        "oklab(0.5 0.1 0.1)",
+        "hsl(10 20% 30%)",
+        "rgba(1, 2, 3, .5)",
+        "Canvas",
+    ];
+    let left_out = [
+        "",
+        " currentColor ",
+        "light-dark(currentColor, red)",
+        "color-mix(in srgb, currentColor 50%, red)",
+        "color-mix(in srgb, red 50%, blue)",
+        "rgb(from red r g b)",
+        "rgb(calc(1 + 2) 0 0)",
+        "contrast-color(red)",
+        "inherit",
+        "light-dark(inherit, red)",
+        "initial",
+        "unset",
+        "revert",
+        "revert-layer",
+        "var(--x)",
+        "env(safe-area-inset-top)",
+        "attr(title)",
+        "if(style(--x): red)",
+        "red;position:fixed",
+    ];
+    for (colors, keeps) in [(&kept[..], true), (&left_out[..], false)] {
+        for color in colors {
+            let paint = |color: &str| {
+                let atom = exact_markdown::AtomPiece {
+                    color: color.into(),
+                    ..Default::default()
+                };
+                !crate::read_atoms::paint(&atom).is_empty()
+            };
+            // The build writes a face's colour as `bridge::atom_face_paint` does.
+            let mut wire = String::new();
+            if let Some(color) = decorations::face_color(color) {
+                use exact_kernel_style::gradient::{color_text, ColorText};
+                color_text(&mut wire, color, ColorText::Wire);
+            }
+            let both = (paint(color), paint(&wire));
+            assert_eq!(both, (keeps, keeps), "{color:?} {wire:?}");
+        }
     }
 }
 

@@ -151,7 +151,7 @@ function atomTables(text,kinds,faces,press){
       if(!at)return;
       new Uint8Array(reader.memory.buffer,at,input.length).set(input);
     }/*}else{*//*}atoms*/
-    const start=reader.parse(/*mapped{*/mapped/*}else{*//*}mapped*//*editor{*/links/*}else{*//*}editor*//*atoms{*/,split,keys,atoms?.[2]?base:-1/*}else{*//*}atoms*/);
+    const start=reader.parse(/*mapped{*/mapped/*}else{*//*editor{*/links/*}else{*//*atoms{*/0/*}else{*//*}atoms*//*}editor*//*}mapped*//*atoms{*/,split,keys,atoms?.[2]?base:-1/*}else{*//*}atoms*/);
     if(start){
       const view=new DataView(reader.memory.buffer,start,reader.size());
       const decode=new TextDecoder(),children=[];

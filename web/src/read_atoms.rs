@@ -44,9 +44,49 @@ pub fn attributes(atom: &AtomPiece, press: Option<Range>) -> Vec<(&'static str, 
     out
 }
 
+/// The functions of a colour that names no other place.
+const FUNCTIONS: [&str; 11] = [
+    "light-dark",
+    "color",
+    "rgb",
+    "rgba",
+    "hsl",
+    "hsla",
+    "hwb",
+    "lab",
+    "lch",
+    "oklab",
+    "oklch",
+];
+
+/// The words that read a colour from somewhere else.
+const PLACED: [&str; 7] = [
+    "currentcolor",
+    "inherit",
+    "initial",
+    "unset",
+    "revert",
+    "revert-layer",
+    "from",
+];
+
+/// Whether a colour has the same value everywhere. `decorations::face_color` decides that for text
+/// known at build time. It would nearly double the reader, so the page looks at the words alone.
+fn stands_alone(color: &str) -> bool {
+    let apart = |c: char| !c.is_ascii_alphanumeric() && c != '-';
+    let any = |words: &[&str], word: &str| words.iter().any(|w| word.eq_ignore_ascii_case(w));
+    !color.contains("--")
+        && color
+            .split_inclusive(apart)
+            .all(|part| match part.strip_suffix('(') {
+                Some(name) => any(&FUNCTIONS, name),
+                None => !any(&PLACED, part.trim_end_matches(apart)),
+            })
+}
+
 /// The face's colours as declarations. The app may have read them from data, so a value with a
 /// character that could end the declaration is left out. So is one that depends on the place of
-/// the label, which has no value when a page is built.
+/// the label.
 pub fn paint(atom: &AtomPiece) -> String {
     let mut out = String::new();
     for (name, value) in [
@@ -54,8 +94,7 @@ pub fn paint(atom: &AtomPiece) -> String {
         ("background-color", &atom.background_color),
     ] {
         let color = |c: char| c.is_ascii_alphanumeric() || "#(),.%/ +-_".contains(c);
-        let placed = value.contains("--") || value.eq_ignore_ascii_case("currentcolor");
-        if !value.is_empty() && !placed && value.chars().all(color) {
+        if !value.is_empty() && value.chars().all(color) && stands_alone(value) {
             out.push_str(&format!("{name}:{value};"));
         }
     }
