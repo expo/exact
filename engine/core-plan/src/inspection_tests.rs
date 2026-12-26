@@ -37,11 +37,9 @@ fn inspection_keeps_solver_caption_and_binding_refusals_in_wire_order() {
     assert_eq!(
         report.missing,
         [
-            ("layout.button-text-direction", 2),
             ("layout.solver.flex", 1),
             ("layout.solver.grid", 1),
             ("style-binding.computed", 1),
-            ("style-binding.control-inheritance", 1),
         ]
         .into_iter()
         .map(|(key, n)| (key.to_owned(), n))
@@ -50,16 +48,10 @@ fn inspection_keeps_solver_caption_and_binding_refusals_in_wire_order() {
     let mut expected: Vec<_> = [4, 5, 6, 15, 16, 17]
         .map(|i| (Binding(BindingsId(i)), "style-binding.implied".to_owned()))
         .into();
-    expected.extend([
-        (
-            NodeBinding(NodesId(4), BindingsId(12)),
-            "style-binding.computed".to_owned(),
-        ),
-        (
-            NodeBinding(NodesId(5), BindingsId(14)),
-            "style-binding.control-inheritance".to_owned(),
-        ),
-    ]);
+    expected.push((
+        NodeBinding(NodesId(4), BindingsId(12)),
+        "style-binding.computed".to_owned(),
+    ));
     assert_eq!(sites, expected);
 }
 
@@ -116,7 +108,6 @@ fn repeated_caption_styles_keep_the_same_verdict_across_binding_pages() {
             })
             .unwrap();
         assert!(report.missing.is_empty(), "{:?}", report.missing);
-        assert_eq!(report.used["layout.button-text-direction"], 2);
         (report.used, sites)
     };
     // The same declarations can be referenced on either side of a page boundary.
@@ -210,11 +201,6 @@ fn repeated_boxes_replay_gaps_and_distinguish_nested_images() {
         "cached BoxStyle gap must be replayed on every matching node"
     );
     assert_eq!(
-        report.missing.get("style-binding.control-inheritance"),
-        Some(&1),
-        "control_ancestors must still refuse computed direction on a control ancestor"
-    );
-    assert_eq!(
         report.used.get("layout.image-paint-order"),
         Some(&2),
         "direct vs nested image distinction and cached gap replay must be preserved"
@@ -226,11 +212,11 @@ fn repeated_boxes_replay_gaps_and_distinguish_nested_images() {
     );
 }
 
-/// Android places a native button's caption by the direction the button has now. Its other
-/// controls still need a fixed one.
+/// Every host reads the direction that a control has now, so a language can change while the
+/// app runs. The look of a control is chosen when it mounts.
 #[test]
-fn only_android_admits_a_native_button_under_any_direction() {
-    use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Portable, UIKit};
+fn every_host_admits_a_control_under_a_computed_direction() {
+    use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, Portable, UIKit};
     let compile = |direction: &str, control: &str| {
         let source = format!(
             "component App:\n  state on = true\n  view:\n    view direction={direction}:\n      {control}\n"
@@ -238,7 +224,7 @@ fn only_android_admits_a_native_button_under_any_direction() {
         contract::compile(&source).unwrap()
     };
     let (fixed, computed) = (r#""rtl""#, r#"(on ? "rtl" : "ltr")"#);
-    let (button, field) = (r#"button "Next""#, r#"input value="" aria-label="Name""#);
+    let button = r#"button "Next""#;
     // `with style` puts the direction on the button and on its caption.
     let own = compile(
         fixed,
@@ -254,24 +240,24 @@ fn only_android_admits_a_native_button_under_any_direction() {
             row.id = vocab::StyleId::Appearance as u16;
         }
     }
-    let caption = "layout.button-text-direction";
-    let inheritance = "style-binding.control-inheritance";
-    let refused = |host, plan: &Plan| {
-        let missing = DYNAMIC.admit_on(host, plan, |_, _| {}).unwrap().missing;
-        [caption, inheritance].map(|key| missing.contains_key(key))
-    };
-    for host in [AndroidCanvas, AndroidHybrid] {
-        for direction in [fixed, computed] {
-            assert_eq!(refused(host, &compile(direction, button)), [false; 2]);
+    let admitted = [
+        compile(fixed, button),
+        compile(computed, button),
+        compile(computed, r#"button "Next" appearance="none""#),
+        compile(computed, r#"input value="" aria-label="Name""#),
+        compile(
+            computed,
+            r#"input type="range" value=1 min=0 max=2 aria-label="Size""#,
+        ),
+        compile(computed, r#"progress value=0.5 aria-label="Done""#),
+        own,
+    ];
+    for host in [AndroidCanvas, AndroidHybrid, AppKit, Gtk, Portable, UIKit] {
+        let missing = |plan: &Plan| DYNAMIC.admit_on(host, plan, |_, _| {}).unwrap().missing;
+        for plan in &admitted {
+            assert_eq!(missing(plan), Default::default());
         }
-        assert_eq!(refused(host, &compile(computed, field)), [false, true]);
-        assert_eq!(refused(host, &own), [false; 2]);
-        assert_eq!(refused(host, &own_appearance), [false, true]);
-    }
-    for host in [UIKit, AppKit, Portable] {
-        assert_eq!(refused(host, &compile(fixed, button)), [true, false]);
-        assert_eq!(refused(host, &compile(computed, button)), [true, true]);
-        assert!(refused(host, &own)[1]);
+        assert!(missing(&own_appearance).contains_key("style-binding.control-inheritance"));
     }
 }
 

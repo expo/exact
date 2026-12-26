@@ -132,6 +132,8 @@ pub(in crate::desktop) enum Action {
     Measured(Box<reader::Measurement>),
     #[cfg(feature = "reader")]
     Message(Box<reader::Message>),
+    #[cfg(feature = "surfaces")]
+    Drawn(Box<surface::Event>),
     #[cfg(feature = "commands")]
     Active(bool),
     #[cfg(feature = "commands")]
@@ -178,6 +180,8 @@ pub(in crate::desktop) enum Action {
     Choose(Target, u64, Box<exact_core_engine::forms::Choice>),
     #[cfg(feature = "commands")]
     Control(Target, exact_core_engine::forms::ControlEdit),
+    #[cfg(feature = "commands")]
+    Contact(Target, Box<exact_engine_api::Contact>),
     #[cfg(feature = "commands")]
     Command(Target, Option<commands::Chord>),
     /// Press a status item or a row of its menu: its node and generation.

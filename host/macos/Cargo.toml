@@ -41,5 +41,5 @@ libc = "0.2"
 exact-js-ibex = { path = "../../js/ibex" }
 exact-js-api = { path = "../../js/api" }
 exact-engine-api = { path = "../../engine/api" }
-exact-core-engine = { path = "../../engine/core-engine" }
+exact-core-engine = { path = "../../engine/core-engine", features = ["shape-values"] }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }

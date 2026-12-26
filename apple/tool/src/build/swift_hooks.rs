@@ -219,7 +219,7 @@ pub(super) enum DeliveryHooks {
     Account,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(super) struct LayoutPan {
     axis: bool,
     selection: bool,
@@ -273,6 +273,7 @@ const LATER_ROWS_HOOK: &str = r#"@MainActor final class LaterRows: NSObject {
 }
 "#;
 
+#[derive(Debug)]
 /// Optional Swift host hooks emitted into generated `Links.swift`.
 ///
 /// Unselected features and acceptance suites compile to `@inline(__always)` empty
@@ -304,6 +305,7 @@ pub(super) struct SwiftHooks {
     pub canvas_keyboard: bool,
     pub shortcuts: bool,
     pub undo_button: bool,
+    pub pad_buttons: bool,
     pub press_detail: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
@@ -343,6 +345,7 @@ pub(super) struct SwiftHooks {
     /// The system colours that the drawings name, as their records number them.
     pub vector_colours: std::collections::BTreeSet<u8>,
     pub vector_motion: bool,
+    pub vector_loops: bool,
     /// The system colours that the backgrounds of boxes name.
     pub background_colours: std::collections::BTreeSet<u8>,
     pub hrefs: bool,
@@ -368,6 +371,8 @@ pub(super) struct SwiftHooks {
     pub menu_interactions: bool,
     pub select_control: bool,
     pub live_options: bool,
+    pub option_groups: bool,
+    pub option_lines: bool,
     pub slider: bool,
     pub stepper: bool,
     pub color_well: bool,
@@ -482,6 +487,7 @@ pub(super) struct SwiftHooks {
     pub window_host: bool,
     pub back_history: bool,
     pub account_view: bool,
+    pub account_windows: bool,
     pub in_app_abi: bool,
     pub in_app_styled: bool,
     pub route_split: bool,
@@ -820,7 +826,8 @@ struct HistoryPop {
             self.vectors, "loadVectorsIfNeeded() throws";
             self.vectors, "vectorFace(_ id: UInt32)";
             self.vectors, "addVectorTouched(_ touched: inout Set<UInt32>, _ revision: Revision, _ snapshot: Snapshot)" =>
-                &format!("\n    touched.formUnion(vectorRoots(revision.vectors.map {{ $0.node }}))\n{}  ",
+                &format!("\n    touched.formUnion(vectorRoots(revision.vectors.map {{ $0.node }}))\n{}{}  ",
+                    swift(self.vector_loops, "    touched.formUnion(vectorRoots(revision.nodes.filter { $0.kind == SceneKind.svgpart.rawValue }.map { $0.node }))\n", ""),
                     swift(self.vector_acceptance, "    if seeded(\"vector-extra-work\") { touched.formUnion(vectorRoots(snapshot.all)) }\n", ""));
             self.vector_acceptance, "vectorAccessibilitySeed(_ view: UIView)";
             self.hrefs, "hrefFace(_ id: UInt32)";

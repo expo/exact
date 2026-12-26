@@ -177,10 +177,10 @@ pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, canvas_keyboard, clock_minutes,
     cuts_middle, disclosures, enclosing_row, file_inputs, follows_box_around, gaps_lines, handles,
     hosts_spinbutton, is_own_spinbutton, key_surfaces, keyboard_dismissal, mount_parents,
-    needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_time_picker,
-    needs_toggle, node_bindings, own_spinbutton, permanent_title, plain_line, pressed_look,
-    pressed_row, pressed_rows, range_input, range_inputs, scroll_drags, shrinks_one_line,
-    sizing_titles, BindingKey, Site,
+    names_shortcut, needs_clips, needs_date_picker, needs_slider_text, needs_switch,
+    needs_time_picker, needs_toggle, node_bindings, own_spinbutton, permanent_title, plain_line,
+    pressed_look, pressed_row, pressed_rows, range_input, range_inputs, scroll_drags,
+    shrinks_one_line, sizing_titles, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -290,17 +290,18 @@ pub use links::{
     bound_clips, keyed_regions_with, needs_layout, regions_with, BodyLink, ClipUnit, IntoPlan,
     KeptLinks, LaunchRoute, PlanInput, PlanRef, Product, RegionOccurrence, RegionOccurrences,
     RegionRender, RegionShape, Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink,
-    BORDERS, BOUND_STYLE, CALL_SENDS, CARRIED, CENTERED_CAPTION, CLIPBOARD_WRITER, CLIPS,
-    COMPONENTS, CONTROLS, DECODE_COMPONENTS, DISPLAY_TOGGLE, DYNAMIC_SOURCES, GUARD_CALLS,
-    HIDDEN_TEXT, HOST_COMMANDS, HTTP_SENDS, IMAGES, IMAGE_ERRORS, KEYED_REGIONS, LAUNCH_ROOTED,
-    LISTS, MOUNTED_STYLE, MUTATION_OWNERS, NATIVE_BAR, OPTIONAL_DISPLAY, ORIENTATIONLOCK,
-    PAGINATED, PAINT_ORDER, POSITION_CHOICES, PROPERTY_WORDS, READS, REGIONS, ROOT_FONT, ROUTES,
-    SCHEDULED, SCHEDULED_HTTP_SENDS, SCROLL_ACTIONS, SOURCES, STATEFUL, STYLED, STYLE_MASK, TABS,
-    TEXT_ROOT, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
+    BORDERS, BOUND_STYLE, CALL_SENDS, CARRIED, CLIPBOARD_WRITER, CLIPS, COMPONENTS, CONTROLS,
+    DECODE_COMPONENTS, DISPLAY_TOGGLE, DYNAMIC_SOURCES, GUARD_CALLS, HIDDEN_TEXT, HOST_COMMANDS,
+    HTTP_SENDS, IMAGES, IMAGE_ERRORS, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, MOUNTED_STYLE,
+    MUTATION_OWNERS, NATIVE_BAR, OPTIONAL_DISPLAY, ORIENTATIONLOCK, PAGINATED, PAINT_ORDER,
+    POSITION_CHOICES, PROPERTY_WORDS, READS, REGIONS, ROOT_FONT, ROUTES, SCHEDULED,
+    SCHEDULED_HTTP_SENDS, SCROLL_ACTIONS, SOURCES, STATEFUL, STYLED, STYLE_MASK, TABS, TEXT_ROOT,
+    THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
 };
 pub(crate) use links::{forest, held};
 pub use regions::{
-    option_groups, paragraph_regions, select_mounts, DescriptionMargins, RegionLinks, RegionTree,
+    option_groups, option_lines, paragraph_regions, select_mounts, DescriptionMargins, RegionLinks,
+    RegionTree,
 };
 pub use theme::{
     colour_with as theme_colour_with, css_colours as theme_css_colours,
@@ -547,6 +548,27 @@ pub fn access_actions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActions)
 }
 
+/// Whether an app builds its own list box, tree or grid, or describes the place of an element
+/// in a list, a tree or a grid. A role that the plan does not close can be one of them.
+pub fn access_sets(plan: &Plan) -> bool {
+    use crate::vocab::PropId;
+    plan.bindings.iter().any(|b| {
+        let Some(prop) = PropId::from_wire(b.id).filter(|_| b.kind == BindingKind::Prop) else {
+            return false;
+        };
+        let mut set = prop.widget_aria().is_some();
+        if prop == PropId::AccessibilityRole {
+            let closed = closed_words(plan, &b, |words| {
+                set |= words
+                    .split_ascii_whitespace()
+                    .any(|word| matches!(word, "listbox" | "tree" | "grid" | "treegrid"));
+            });
+            set |= !closed;
+        }
+        set
+    })
+}
+
 /// Whether an element offers a description list to assistive technology.
 pub fn access_details(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityDetails)
@@ -565,6 +587,11 @@ pub fn shared_elements(plan: &Plan) -> bool {
 /// Whether an element declares the language of the texts in it.
 pub fn text_language(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Lang)
+}
+
+/// Whether a `scroll` draws its content past the edges beside its axis.
+pub fn scroll_clip_margin(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::ScrollClipMargin)
 }
 
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
@@ -742,6 +769,11 @@ impl Links {
         native_tables::uikit_scene(self.admission_host(), self.style_column)
     }
 
+    /// Whether `close()` reaches this host among its window intents, beside `openWindow`.
+    pub fn closes_by_intent(self) -> bool {
+        self.uikit_scene() || self.admission_host().presenter() == AdmissionHost::AndroidCanvas
+    }
+
     fn admission_host(self) -> AdmissionHost {
         // The test runner can select UIKit without a presenter. Linux can select GTK.
         #[cfg(any(not(exact_core_product), not(exact_native), target_os = "linux"))]
@@ -914,6 +946,10 @@ impl Links {
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((appkit || authored) && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup")))
+                .or_else(|| metadata(authored && key == "handlers.event.pointercancel"))
+                // A range tells the start and the end of a press. The walk refuses other elements.
+                .or_else(|| metadata(host == AdmissionHost::Gtk && matches!(key,
+                    "handlers.event.pointerdown" | "handlers.event.pointerup" | "handlers.event.pointercancel")))
                 .or_else(|| metadata(appkit && (key == "timers.wait.2"
                     || (support::WHEEL_ROWS && support::APPKIT_WHEEL_EVENTS.contains(&key)))))
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {

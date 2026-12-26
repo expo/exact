@@ -109,6 +109,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     controller.isPrimaryScene = !rooted && UIApplication.shared.connectedScenes.count <= 1
     prepareAppTransport(controller)
     observeWallClock(controller)
+    hearPads(controller)
     #if FIELD_KEYS
       let window = KeyWindow(windowScene: scene)
     #else
@@ -234,6 +235,7 @@ func sheetKeyboardDepth(_ view: SessionView, _ page: CGRect, in content: UIView?
 }
 
 @MainActor private func observeWallClock(_: some UIViewController) {}
+@MainActor private func hearPads(_: some UIViewController) {}
 @MainActor private func observeFrameHealth(_: some UIView) {}
 @MainActor private func refreshWallClock(_: some UIViewController) {}
 @MainActor private func receiveSharedText(_: some UIViewController, foreground: Bool) {}
@@ -546,6 +548,7 @@ class ScreenController: WindowScreen {
             }
             return entry
           }
+          if !forAutomation, isStructure(id) { return nil }
           if let view = views[id] { return view }
           guard let node = snapshot.node(id), let (parent, frame) = placement(id) else {
             return nil

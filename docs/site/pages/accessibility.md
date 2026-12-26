@@ -52,6 +52,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 ## Names, images and headings
 
 - Give an image an `alt`. Use `alt=""` for a decorative one. An image with `aria-hidden=true` or inside a box with `aria-hidden=true` needs neither. Nor does an image inside a named control, such as `button aria-label="Add"`, unless it sets its own `role`, `tabindex`, `title` or `aria-hidden` (other than `aria-hidden=true`).
+- On Android, a button, a link or a heading that holds other elements is one stop. Its name is the text in it, with each `alt` and `aria-label`. A button or a link inside it is a stop of its own and stays out of the name.
 - Name a `dialog` with `aria-label`, or with `aria-labelledby` and the `id` of its heading.
 - A `dialog role="alertdialog"` with at most three buttons, one of them a [Cancel that only closes it](interactions.md#dialogs-menus-and-sheets), can take its name from its first text. On the web, that text must be a literal, and every text must come before the buttons. There, the dialog cannot set layout styles such as `gap`, and its texts and buttons cannot set a margin, position or size. In any other case, add `aria-label`.
 - The web refuses an image or a dialog that breaks these rules. On iOS, macOS, Android, Linux and Windows, `exact check` and the build warn, and the warning says what to add.
@@ -112,22 +113,49 @@ A state that a host does not pass on is silent there, even though `exact check` 
 | `aria-invalid` | Yes | No | No | Yes | On fields | No (refused outside fields) |
 | `aria-busy` | Yes | No | No | No | Yes | No |
 | `aria-current`, `aria-required`, `aria-disabled` | Yes | No | No | No | Refused | Refused |
-| `aria-multiselectable`, `aria-readonly` | Yes | No | No | No | Refused | Refused |
-| `aria-posinset`, `aria-setsize` | Yes | No | No | No | Refused | Refused |
-| `aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex` | Yes | No | No | No | Refused | Refused |
-| `aria-roledescription` | Yes | No | No | No | Refused | Refused |
+| `aria-multiselectable` | Yes | No | No | Yes | Yes | Refused |
+| `aria-readonly` | Yes | No | No | No | Yes | Refused |
+| `aria-posinset`, `aria-setsize` | Yes | No | No | Yes | In an app that [draws its own window](platforms/linux.md#run-and-build-the-app) | Refused |
+| `aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex` | Yes | No | No | Yes | No | Refused |
+| `aria-roledescription` | Yes | No | No | Yes | In an app that [draws its own window](platforms/linux.md#run-and-build-the-app) | Refused |
 
-- Use `disabled`, not `aria-disabled`.
+- Use `disabled`, not `aria-disabled`, to turn a control off. [`aria-disabled` does not stop a press](#aria-disabled-does-not-stop-a-press).
 - For a section that opens, change the button's text too, such as "Show options" and "Hide options". Before iOS 18, `aria-expanded` alone says nothing.
 - On Linux, use `input type="checkbox" switch` for a switch. A `button role="switch"` says whether it is on only in an app that [draws its own window](platforms/linux.md#run-and-build-the-app), and is silent about it in a GTK window.
 
 See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web) for examples of buttons and fields that change with state.
 
-### Describe a partial list or grid
+### `aria-disabled` does not stop a press
+
+`disabled` stops the press of a button on every host, and a screen reader says that the button is off. `aria-disabled` does not stop a press. On the web, a screen reader says that the button is unavailable, but a click, a tap, Enter or Space still runs the action. On iOS, macOS and Android it does nothing to a button. Linux and Windows refuse it.
+
+On the web, Tab still stops at such a button, so a person can hear why it is unavailable. In a group with arrow keys, such as a `tablist` or a `toolbar`, the keys skip it. Check the state in the action, as `book` does here:
+
+```contract
+component App:
+  state seats = 0
+  state booked = false
+  action add:
+    seats = seats + 1
+  action book:
+    if seats > 0:
+      booked = true
+  view:
+    main:
+      button "Add a seat" press=add
+      button "Book" aria-disabled=(seats == 0) aria-describedby="why" press=book
+      text (seats == 0 ? "Add a seat first" : booked ? "Booked" : "Ready to book") id="why"
+```
+
+### Describe your own list, tree or grid
+
+A list box, a tree or a grid that you build from other elements needs roles. Write `role="listbox"`, `tree` or `grid` on the outer element, and `option`, `treeitem`, or `row` with `gridcell` on what is in it. A screen reader on the web, Android and Linux then says that a person is in a list and which item is selected. macOS presents these roles without the numbers below.
+
+iOS [refuses most of these roles](controls.md#accessible-names-and-roles). There, use `role="list"` and `role="listitem"` with a `button` in each item that has `aria-selected`.
 
 On the web, a `list virtualized=true` with no role numbers its rows for you. So does one with a fixed `listbox`, `menu`, `tree`, `tablist`, `radiogroup`, `feed`, `grid` or `treegrid` role. For these roles, put the matching role, such as `option`, `article` or `row`, on the root of each row. See the [virtualized listbox example](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists).
 
-Write the positions yourself when the app has loaded only part of the set, in a virtualized list of sections with a `listStyle`, or when you build a partial list from other elements. Give each item its position in the full set. This web listbox shows the third of 200 options.
+Write the positions yourself when the app has loaded only part of the set, in a virtualized list of sections with a `listStyle`, or when you build a partial list from other elements. Give each item its position in the full set. This list box shows the third of 200 options.
 
 ```text
 column role="listbox" aria-label="Fruits" aria-multiselectable=true aria-readonly=false:
@@ -139,7 +167,16 @@ Use `aria-rowcount` and `aria-colcount` for a grid's dimensions and `aria-rowind
 
 These attributes describe the widget. Your component still handles selection, editing and keys. Use `readonly` to prevent edits to text, number, date and time inputs and to `textarea`. On a checkbox, switch, range or `select`, `aria-readonly` describes the state. Your app still controls changes. To describe a custom role in the reader's language, write a nonempty string such as `role="region" aria-label="Photos" aria-roledescription="carousel"`.
 
-Windows and Linux refuse these nine attributes. They are silent on iOS, macOS and Android. Hosts check roles separately. For example, iOS refuses `role="listbox"` and `role="option"`.
+On Android, TalkBack says the place of an item, such as "3 of 60". TalkBack 16 says "3 of over a hundred" for the option above, as for every size over 100.
+
+- An item without `aria-posinset` has the number of its row in a virtualized list, or else its place among the mounted items. The same holds for the rows and cells of a grid.
+- Each cell and each tree item is read by itself, with the text in it as its name. A button in it is a stop of its own.
+- TalkBack counts all the items of a tree in one sequence. It does not use `aria-posinset` and `aria-setsize` there, because they count within one level.
+- Android has no way to say that an element is read-only, so `aria-readonly` is silent.
+
+On Linux, an `option` or a `treeitem` without a position also has the number of its row in a virtualized list. In a GTK window, the screen reader gets `aria-multiselectable` and `aria-readonly`. GTK 4.20 and earlier do not pass on the position, the size and the role description. [A window that the app draws itself](platforms/linux.md#run-and-build-the-app) on Wayland passes on all three, and the size only when all the items in one element have the same one.
+
+Windows refuses the nine attributes. `exact check` warns about each one that a host never passes on: all nine on iOS and macOS, `aria-readonly` on Android, and the row and column numbers on Linux. Put what people need to know there in the `aria-label` of the item, such as "Apple, 3 of 200".
 
 ## Announce a result
 
@@ -212,7 +249,7 @@ On macOS, buttons, links and form controls without text, such as a checkbox or a
 
 A link inside a paragraph is a stop too, and the focus ring follows the link's words. Tab skips a link that is completely hidden behind an ellipsis, but still stops at one that is only partly cut off.
 
-On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. For a [composite widget](controls.md#press-a-widget-on-the-web), give the group one Tab stop. Move `tabindex=0` with the active member, or keep focus on the group and set `aria-activedescendant` to that member’s ID. In the second case, handle activation on the group because the member never gets keyboard focus.
+On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. Exact moves the focus in [toolbars and grids](controls.md#toolbars-and-grids-on-the-web), `tablist`, `radiogroup` and `menu`. For another [composite widget](controls.md#press-a-widget-on-the-web), give the group one Tab stop. Move `tabindex=0` with the active member, or keep focus on the group and set `aria-activedescendant` to that member’s ID. In the second case, handle activation on the group because the member never gets keyboard focus.
 
 A mark such as `text "▸" aria-hidden=true press=open` can give a pointer user a shortcut. You can also write `aria-hidden="true"`. A screen reader skips the mark. Make the same action available on a named control, for example through the tree item’s keys.
 

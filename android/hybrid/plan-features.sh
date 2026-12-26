@@ -4,6 +4,7 @@
 plan_answers \
     --has-accent-color \
     --has-access-actions \
+    --has-access-sets \
     --has-app-sources \
     --has-atom-faces \
     --has-atom-press \
@@ -73,6 +74,7 @@ plan_answers \
     --has-route-zoom \
     --has-routes \
     --has-scene-overflow \
+    --has-scroll-clip \
     --has-scroll-drags \
     --has-scroll-snap \
     --has-select \
@@ -104,6 +106,7 @@ plan_answers \
 read -r \
     has_accent_color \
     has_access_actions \
+    has_access_sets \
     has_ibc \
     has_atoms \
     has_atom_press \
@@ -173,6 +176,7 @@ read -r \
     has_route_zoom \
     has_routes \
     has_scene_overflow \
+    has_scroll_clip \
     has_scroll_drags \
     has_scroll_snap \
     has_select \

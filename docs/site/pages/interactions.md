@@ -138,7 +138,9 @@ On macOS, such a chord also does not press its button in these cases:
 - An `iframe` or a module's web view has the focus.
 - The button is in a closed popover or dialog and has no `-exact-menu`.
 
-On macOS, a chord with Command or Control, such as `Mod+D`, can still press a button in a closed popover.
+On macOS, a chord with Command or Control, such as `Mod+D`, can still press a button in a closed popover, unless a dialog without that popover is open.
+
+On macOS, a dialog, an alert or a sheet has the keys while it is open, and the buttons on the page behind it do not hear them. A button in an open popover hears a key first, then a button behind the popover. A column with `inspector` is not a sheet, so both it and the page beside it hear their keys.
 
 On Android, the shortcuts work with a hardware keyboard:
 
@@ -147,7 +149,6 @@ On Android, the shortcuts work with a hardware keyboard:
 - If an open popover and the page behind it use the same shortcut, the button in the popover hears it.
 - Escape closes an open popover before it presses a button behind it. A popover with `popover="manual"` leaves Escape to the page.
 - Holding the keys presses the button once.
-- The buttons of an `alertdialog` belong to Android and do not hear shortcuts.
 - `Meta` in a chord is Ctrl. Android keeps the keyboard's own Meta key, and Meta+/ shows a list of the app's shortcuts with the buttons' labels.
 
 A browser ignores the chord until `app.json` has `"web_shortcuts": {}`. `exact check web` warns when it is missing. `formatShortcut(chord)` shows the same chord in a menu or tooltip, also while the shortcut is off.
@@ -159,6 +160,35 @@ button "Open" aria-keyshortcuts="Mod+Shift+O" title=formatShortcut("Mod+Shift+O"
 The label reads `⇧⌘O` on macOS, iOS and iPadOS and `Ctrl+Shift+O` on Windows, Linux and Android. Pass one chord at a time. An invalid chord or a list gives `""`. On the web the published HTML leaves the label empty until the page starts and reads the reader’s platform. Set a `min-width` on a visible label to reserve its space.
 
 [Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts) lists the options of `web_shortcuts`, such as a chord that works while a person types. Apple hosts, Android, Linux, Windows and [terminal apps](platforms/terminal.md#add-keyboard-shortcuts) support button shortcuts. The Windows check refuses a shortcut if every chord in it uses `Meta`, `F10`, or `Alt` without an arrow key. Include a chord that Windows sends to the app, as in `aria-keyshortcuts="Mod+S"`.
+
+### Press a button with a game controller
+
+On the web, iOS, iPadOS and macOS, `aria-keyshortcuts` can also name the buttons of a game controller:
+
+```contract
+component Card:
+  state good = 0
+  state again = 0
+  action pass:
+    good = good + 1
+  action fail:
+    again = again + 1
+  view:
+    row gap=8:
+      button "Again" aria-keyshortcuts="1 GamepadX GamepadDPadLeft" press=fail
+      button "Good" aria-keyshortcuts="3 GamepadA GamepadDPadRight" press=pass
+      text `${good} good, ${again} again`
+```
+
+A controller button presses the page's button once, when it goes down. It does nothing while the button is disabled, while a dialog without the button is open, or while a person edits a text field.
+
+- The face buttons are `GamepadA`, `GamepadB`, `GamepadX` and `GamepadY`, named as on an Xbox controller. The others are `GamepadDPadUp`, `GamepadDPadDown`, `GamepadDPadLeft`, `GamepadDPadRight`, `GamepadLeftShoulder`, `GamepadRightShoulder`, `GamepadLeftTrigger`, `GamepadRightTrigger`, `GamepadLeftThumbstick`, `GamepadRightThumbstick`, `GamepadMenu` and `GamepadView`. The thumbstick names mean a click on the stick.
+- A name takes no modifier. If the value is computed, write each name in full in the source.
+- On iOS and macOS, a small controller without sticks or triggers works with the buttons that it has. A controller in its keyboard mode sends keys, so name those keys.
+- On the web, set `"web_shortcuts": {}` in `app.json`, as for a key. Write a key first, because a [tooltip that shows shortcuts](../../@main/web/INTERACTIONS.md#show-a-tooltip) shows the first one. A browser reports a controller after its first press on the page, and only a controller with the standard layout works.
+- A world in a `canvas` hears the controller as well.
+- `exact check` refuses these names for Android, Linux, Windows and terminal apps when they stand in the attribute itself. A computed value does nothing there. Put the button in a file [for one platform](contract.md#use-another-file-on-one-platform).
+- `formatShortcut` gives `""` for a controller button. An app cannot read the sticks or learn that a controller was connected.
 
 ### Type into a canvas
 
@@ -767,6 +797,28 @@ component Days:
 
 `mandatory` always rests on an element. `scroll-snap-type="x"` does so only when the scroll ends near one. For pages, give each child `width="100%"` and `scroll-snap-align="start"`. On iOS such pages run from edge to edge, also beside a camera. Keep their content clear of it with `padding-left="env(safe-area-inset-left)"` and `padding-right="env(safe-area-inset-right)"`. All hosts take these two attributes on a `scroll`. `scroll-snap-stop="always"`, which keeps a flick from passing an element, works on the web, iOS and Android, and `exact check` refuses it elsewhere.
 
+### Show the shadows of a row of cards
+
+A `scroll` cuts its content at its edges, and with it the shadow below a card. On the web and Android, `-exact-scroll-clip-margin=8` shows 8 more pixels above and below a sideways `scroll`:
+
+```contract
+component Shelf:
+  view:
+    scroll display="flex" flex-direction="row" gap=12 height=120 overflow-x="scroll" overflow-y="hidden" scrollbar-width="none" scroll-snap-type="x mandatory" -exact-scroll-clip-margin=8 aria-label="Shelf":
+      for name in ["Tea", "Coffee", "Cocoa"] key=name:
+        column width="11rem" height=120 flex-shrink=0 padding=16 border-radius=16 background-color="-exact-background" box-shadow="0 4px 4px rgba(0, 0, 0, 0.2)" scroll-snap-align="start":
+          text name
+```
+
+- The shelf is still 120 high, and what follows it stays where it was. The cards rest where they did.
+- A touch on a shadow outside the shelf goes to the page, so a drag there scrolls the page.
+- A box around the shelf that clips still cuts the shadow at its own edge.
+- Write a number from 0 to 64. The `scroll` must move along one axis and have square corners.
+- On the web, make the cards the scroll's own children, as above, and write `scrollbar-width="none"`. Put a background, a border or a shadow of the shelf itself on a box around it. The build refuses what the browser cannot do and says what to write.
+- iOS, macOS, Linux, Windows and the terminal refuse it. For those hosts leave the room inside the scroll, such as `padding-top=8 padding-bottom=8`, which makes it 16 higher.
+
+On Android it also works on a vertical `scroll`, where it shows more at the left and right.
+
 ### Open a sideways scroll at its end
 
 On the web, iOS, macOS and Android, set `scroll-start="end"` on a sideways `scroll` to open it at its trailing edge. The newest week comes last in this chart, and the chart opens there:
@@ -1305,6 +1357,23 @@ To reorder rows in a virtualized list, use a stable string key for each row. Giv
 
 The web, iOS, Android, Linux and macOS support reordering within a list. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
 
+On iOS and macOS, a grip can move all the selected rows of a virtualized list. Bind the selection with `bind`, and take the keys as `string[]` in the action:
+
+```text
+action move(keys: string[], before: string?):
+  let rest = rows.filter(row => !keys.includes(row))
+  let at = match before { case some(row) => rest.indexOf(row), case none => rest.length }
+  rows = rest.slice(0, at).concat(keys).concat(rest.slice(at, rest.length))
+
+list id="rows" virtualized=true bind=selected reorderdrop=move height=400:
+  for row in rows key=row:
+    row height=44:
+      box reorderFor="rows" width=44 height=44 touch-action="none" aria-label=`Move ${row}`
+      text row
+```
+
+The grip of a selected row lifts the selection, also the rows that are scrolled out of view, and one gap shows the room they take. The grip of another row moves that row alone. The action runs once for each drop. `keys` holds the moved rows in the order of the list, and `before` is a row that stays, or `none` for the end. The keyboard and VoiceOver moves carry the selection too. The rows of one drop come from one list, and a list whose action takes `string` accepts one row at a time.
+
 On iOS and the web, a `grouped` or `inset-grouped` settings list can reorder one section. Give that section a loop over distinct strings, with the string itself as the key, or over records, with a distinct string field such as `item.id` as the key. Each section can start with a text header.
 
 A `row`, `button` or `link` without a grip keeps its place. It can stand before or after the loop, like “Add…” here, or in another section.
@@ -1359,7 +1428,9 @@ With a handle focused, press Space to lift, use the arrows to move, then press E
 | `swipeleft`, `swiperight` | On release after a sideways drag of at least 64 points by default | Yes | Yes | Yes | Yes | Yes |
 | `hover` | With `true` and `false` as the pointer enters and leaves | Yes | Yes | Yes | Not yet | Yes |
 | `pan` | With the distance moved | Yes | Yes | Yes | Yes | Refused |
-| `pointerdown`, `pointermove`, `pointerup` | With a `PointerEvent` | Yes | Refused | Yes | Refused | Refused |
+| `pointerdown`, `pointerup` | With a `PointerEvent` | Yes | Refused | Yes | Refused | On a range |
+| `pointermove` | With a `PointerEvent` | Yes | Refused | Yes | Refused | Refused |
+| `pointercancel` | With a `PointerEvent`, when the system takes the pointer | Yes | Refused | Refused | Refused | On a range |
 | `wheel` | With a `WheelEvent` | Yes | Refused | Yes | Refused | Refused |
 
 "Not yet" means that `exact check` accepts the event, but the host does not send it yet.
@@ -1462,6 +1533,8 @@ An element with `pointerdown` and `pointerup` hears a press of the primary butto
 To make an element that can be dragged, bind `pointermove` on it as well. On the web, a drag begins when the pointer has moved more than four CSS pixels. From then on the element captures the pointer: it keeps receiving moves and the release outside its bounds, the other elements hear no moves, and the drag ends without a `press`. An element around it that heard the press still hears its end. Save `e.pointerId` on `pointerdown` and handle only the moves and release that match it.
 
 Use `pointerup` to clear the hold and `press` to activate the button. A tap sends `pointerup` followed by `press`. If the browser interrupts a captured touch, the button gets `pointerup` without `press`. In both cases, `e.buttons` is zero on `pointerup`.
+
+To tell an interruption from a release, add `pointercancel` on the web, or on [a range on Linux](controls.md#sliders-and-progress). The element then hears one of the two at the end of each press: `pointerup` for a release and `pointercancel` for an interruption. Without a `pointercancel` handler it hears `pointerup` for both.
 
 On macOS, the same pattern works with the mouse. If the window loses focus during a hold, the button gets one `pointerup` and no `press`.
 

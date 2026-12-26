@@ -120,6 +120,11 @@ impl HybridGestureSession {
             .unwrap_or(0)
     }
 
+    /// Gives the swipes of `node` the cues of `to`, if it differs from `from` in nothing else.
+    pub fn retune(&mut self, node: u64, from: &str, to: &str) -> bool {
+        self.runtime.retune(node, from, to)
+    }
+
     /// Gives the layout width of `node` before a contact begins on it.
     pub fn measure(&mut self, node: u64, width: f64) {
         self.runtime.measure(node, width);
@@ -744,6 +749,7 @@ fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<Reorde
                 key,
                 y,
                 height,
+                selected: false,
             });
         }
         slots.sort_by_key(|s| s.logical_index);
@@ -761,6 +767,7 @@ fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<Reorde
             content_extent,
             total_count,
             slots,
+            several: false,
         });
     }
     let handle_count = read_u32(&mut off)? as usize;
