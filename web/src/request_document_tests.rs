@@ -219,14 +219,18 @@ fn a_guarded_document_hides_itself_at_another_address() {
     };
     let server = server(&guarded());
     // The page that a parameter of somebody else comes with is the same one.
-    for url in ["/products/7", "/products/7?utm_source=a&b=%22c%22"] {
+    for (url, at) in [
+        ("/products/7", "/products/7"),
+        ("/products/7?", "/products/7"),
+        (
+            "/products/7?utm_source=a&b=%22c%22",
+            "/products/7?utm_source=a&amp;b=%22c%22",
+        ),
+    ] {
         let page = render(&server, url, LIMITS, open);
         let (head, body) = page.html.split_once("</head>").unwrap();
         let (_, hides) = head.split_once("<script data-exact-at=\"").expect(head);
-        assert!(
-            hides.starts_with(&format!("{}\">", url.replace('&', "&amp;"))),
-            "{hides}"
-        );
+        assert!(hides.starts_with(&format!("{at}\">")), "{hides}");
         assert!(!body.contains("s.opacity=0"));
         assert!(data(&page.html)
             .0

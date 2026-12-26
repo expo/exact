@@ -213,9 +213,11 @@ fn publish_request_adoption() {
             ("wide", "Lamp 7", 0),
             ("private", "Lamp 7", 0),
             ("linked", "Lamp 7", 0),
+            ("bare", "Lamp 7", 0),
         ] {
             let url = match page {
                 "linked" => "/products/7?utm_source=mail",
+                "bare" => "/products/7?",
                 _ => "/products/7",
             };
             let answer = request::render_interactive(&server, url, LIMITS, |get| {

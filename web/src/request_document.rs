@@ -1,6 +1,7 @@
 //! The interactive document of a request: the published page of its route, with the markup and
 //! the answers of the settled view (LLP 1153.004 §8).
 use super::*;
+use crate::routes::requests::GUARDED_REQUEST_HEAD;
 use crate::{plan::Facts, projection::Page, request_answers, route_documents};
 use exact_core_engine::DevStyleSnapshot;
 use exact_core_plan::WorkFailure;
@@ -31,14 +32,15 @@ pub(super) struct Shell {
     guarded: bool,
 }
 
-/// Hides a guarded page at any address but the requested one, for which the server decided, until
-/// the browser has asked the guard. For the published page `GUARDED_HEAD` always does.
+/// `GUARDED_REQUEST_HEAD` with the address that the server decided for, as the browser spells it:
+/// `location.search` leaves out a lone `?`.
 fn hides_elsewhere(url: &str) -> String {
-    let (_, hide) = crate::routes::requests::GUARDED_HEAD.split_at("<script>".len());
-    let at = projection::escape(url);
-    format!(
-        r#"<script data-exact-at="{at}">if(location.pathname+location.search!==document.currentScript.dataset.exactAt){hide}"#
-    )
+    let at = match url.split_once('?') {
+        Some((path, "")) => path,
+        _ => url,
+    };
+    let tag = format!("<script data-exact-at=\"{}\">", projection::escape(at));
+    GUARDED_REQUEST_HEAD.replacen("<script>", &tag, 1)
 }
 
 impl Recipe {
@@ -114,8 +116,8 @@ impl Shell {
         if !recipe.reads {
             return Err(whole());
         }
-        let guarded = html.contains(crate::routes::requests::GUARDED_HEAD);
-        let html = html.replacen(crate::routes::requests::GUARDED_HEAD, "", 1);
+        let guarded = html.contains(GUARDED_REQUEST_HEAD);
+        let html = html.replacen(GUARDED_REQUEST_HEAD, "", 1);
         let (before, rest) = html.split_once("<title>").ok_or_else(whole)?;
         let (title, rest) = rest.split_once("</title>").ok_or_else(whole)?;
         let (head, body) = rest.split_once("</head><body").ok_or_else(whole)?;

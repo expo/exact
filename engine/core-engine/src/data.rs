@@ -87,12 +87,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.record(Cause::Deliver(cap.record.ticket()), verdict, writes)
     }
 
-    /// Whether `body` gives the declared value to a request that is out.
+    /// Whether `body` gives the declared value to a request that is out. Nothing is kept of it.
     #[cfg(feature = "ssr")]
-    pub fn reads_body(&mut self, cap: &Capability, body: &[u8]) -> bool {
-        let live = self.http_owner(cap).is_some();
-        let session = self.session.as_mut().filter(|_| live);
-        session.is_some_and(|session| session.decode_http(cap.record, body).is_some())
+    pub fn reads_body(&self, cap: &Capability, body: &[u8]) -> bool {
+        let session = self.session.as_ref();
+        self.http_owner(cap).is_some() && session.is_some_and(|s| s.reads_http(cap.record, body))
     }
 
     pub fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict> {
