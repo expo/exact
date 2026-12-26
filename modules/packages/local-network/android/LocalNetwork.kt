@@ -82,6 +82,8 @@ private class NearbySearch(
 ) : ConnectivityManager.NetworkCallback(), Application.ActivityLifecycleCallbacks {
     private val main = Handler(Looper.getMainLooper())
     private val nsd = activity.getSystemService(NsdManager::class.java)
+    /** Where [Discovery.Resolver] asks. The app shares the first client, and a question stays open in it until it is answered. */
+    private var resolving = nsd
     private val connectivity = activity.getSystemService(ConnectivityManager::class.java)
     private val networks = HashSet<Network>()
     private val found = TreeMap<String, NearbyService>()
@@ -185,6 +187,11 @@ private class NearbySearch(
         publish()
     }
 
+    private fun resolveElsewhere() {
+        val context = activity.createConfigurationContext(activity.resources.configuration)
+        resolving = context.getSystemService(NsdManager::class.java)
+    }
+
     private fun gone(name: String) {
         unseen.remove(name)
         if (found.remove(name) != null) publish()
@@ -286,7 +293,6 @@ private class NearbySearch(
          * An app has one open question at a time, and a device that left without a word never answers.
          */
         private inner class Resolver {
-            private var client = nsd
             private val services = HashMap<String, NsdServiceInfo>()
             private val due = LinkedHashSet<String>()
             private var asked: Question? = null
@@ -306,6 +312,7 @@ private class NearbySearch(
             fun stop() {
                 services.clear()
                 due.clear()
+                asked?.let(main::removeCallbacks)
             }
 
             private fun next() {
@@ -314,18 +321,17 @@ private class NearbySearch(
                 due.remove(name)
                 val question = Question(name, services.getValue(name))
                 asked = question
-                client.resolveService(question.service, question)
                 main.postDelayed(question, ANSWER_MS)
+                resolving.resolveService(question.service, question)
             }
 
             private inner class Question(
                 private val name: String,
                 val service: NsdServiceInfo,
             ) : NsdManager.ResolveListener, Runnable {
-                /** The question stays open until the device returns. The others go to a new client. */
+                /** The question stays open until the device returns. */
                 override fun run() {
-                    val context = activity.createConfigurationContext(activity.resources.configuration)
-                    client = context.getSystemService(NsdManager::class.java)
+                    resolveElsewhere()
                     if (services[name] === service) gone(name)
                     close()
                 }
@@ -352,8 +358,11 @@ private class NearbySearch(
                     repeat(ASK_AGAIN_MS)
                 }
 
-                // Another search of this app waits for its answer.
-                override fun onResolveFailed(service: NsdServiceInfo, code: Int) = here { repeat(RETRY_MS) }
+                override fun onResolveFailed(service: NsdServiceInfo, code: Int) = here {
+                    // The open question is one of another search, or of a device that is gone.
+                    if (code == NsdManager.FAILURE_ALREADY_ACTIVE) resolveElsewhere()
+                    repeat(RETRY_MS)
+                }
             }
         }
     }

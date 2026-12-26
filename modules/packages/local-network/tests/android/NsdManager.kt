@@ -22,7 +22,10 @@ private class Walked(private val source: Map<String, ByteArray?>) : Map<String, 
 
 /** The test makes the system's calls itself. */
 class NsdManager {
-    companion object { const val PROTOCOL_DNS_SD = 1 }
+    companion object {
+        const val PROTOCOL_DNS_SD = 1
+        const val FAILURE_ALREADY_ACTIVE = 3
+    }
 
     interface DiscoveryListener {
         fun onStartDiscoveryFailed(type: String, code: Int)
@@ -51,7 +54,11 @@ class NsdManager {
 
     fun discoverServices(type: String, protocol: Int, listener: DiscoveryListener) { searches.add(type to listener) }
     fun stopServiceDiscovery(listener: DiscoveryListener) { require(searches.removeAll { it.second === listener }) }
-    fun resolveService(service: NsdServiceInfo, listener: ResolveListener) { questions.add(service.serviceName to listener) }
+    /** A client has one open question. */
+    fun resolveService(service: NsdServiceInfo, listener: ResolveListener) {
+        if (questions.isEmpty()) questions.add(service.serviceName to listener)
+        else listener.onResolveFailed(service, FAILURE_ALREADY_ACTIVE)
+    }
     fun registerServiceInfoCallback(service: NsdServiceInfo, executor: Executor, callback: ServiceInfoCallback) {
         check(followed.put(service.serviceName, callback) == null)
     }

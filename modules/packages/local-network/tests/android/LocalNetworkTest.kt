@@ -174,33 +174,34 @@ private fun aSearchThatDoesNotStart() {
 private fun beforeAndroid14() {
     Build.VERSION.SDK_INT = 29
     val page = Page(home())
-    val nsd = page.android.nsd
+    val android = page.android
     page.shows("searching")
-    check(page.android.wifi.held == 1 && nsd.followed.isEmpty())
+    check(android.wifi.held == 1 && android.nsd.followed.isEmpty())
     for (name in listOf("Kitchen", "Bath", "Hall")) page.search.onServiceFound(info(name))
-    fun ask(client: NsdManager, name: String): NsdManager.ResolveListener =
-        client.questions.single().also { check(it.first == name) { "asked for ${it.first}" } }.second.also { client.questions.clear() }
+    fun asked(client: NsdManager, name: String): NsdManager.ResolveListener =
+        client.questions.single().also { check(it.first == name) { "asked for ${it.first}" } }.second
+    fun answer(client: NsdManager, info: NsdServiceInfo) {
+        val question = asked(client, info.serviceName)
+        client.questions.clear()
+        question.onServiceResolved(info)
+    }
     val kitchen = Service("Kitchen", "192.168.1.20", 80)
-    ask(nsd, "Kitchen").onServiceResolved(info("Kitchen", 80, "192.168.1.20"))
-    page.shows("searching", kitchen)
-
-    // Another search of the app is asking.
-    ask(nsd, "Bath").onResolveFailed(info("Bath"), 3)
-    // This one left without a word, and the system keeps the question.
-    val open = ask(nsd, "Hall")
-    Handler.pass(1_000)
-    check(nsd.questions.isEmpty())
-    Handler.pass(5_000)
-    val client = page.android.others.single().nsd
     val bath = Service("Bath", "192.168.1.21", 80)
-    ask(client, "Bath").onServiceResolved(info("Bath", 80, "192.168.1.21"))
+    answer(android.nsd, info("Kitchen", 80, "192.168.1.20"))
+    page.shows("searching", kitchen)
+    answer(android.nsd, info("Bath", 80, "192.168.1.21"))
     page.shows("searching", bath, kitchen)
 
+    // This one left without a word, and the system keeps the question.
+    val open = asked(android.nsd, "Hall")
     Handler.pass(10_000)
-    ask(client, "Kitchen").onServiceResolved(info("Kitchen", 81, "192.168.1.30"))
+    check(asked(android.nsd, "Hall") === open)
+    Handler.pass(5_000)
+    val second = android.others.single().nsd
     val moved = Service("Kitchen", "192.168.1.30", 81)
+    answer(second, info("Kitchen", 81, "192.168.1.30"))
     page.shows("searching", bath, moved)
-    ask(client, "Bath")
+    asked(second, "Bath")
     Handler.pass(5_000)
     page.shows("searching", moved)
     // The device is back.
@@ -208,7 +209,23 @@ private fun beforeAndroid14() {
     page.shows("searching", Service("Hall", "192.168.1.22", 80), moved)
     page.search.onServiceLost(info("Hall"))
     page.shows("searching", moved)
+
+    // The app returns while a question is open, and so does a page that starts with the first client.
+    Handler.pass(10_000)
+    asked(android.others[1].nsd, "Kitchen")
+    android.watchers.single().run { onActivityStopped(android); onActivityStarted(android) }
+    page.search.onServiceFound(info("Kitchen"))
+    Handler.pass(1_000)
+    answer(android.others[2].nsd, info("Kitchen", 80, "192.168.1.20"))
+    page.shows("searching", kitchen)
     page.leave()
+    val next = Page(android)
+    next.shows("searching")
+    next.search.onServiceFound(info("Kitchen"))
+    Handler.pass(1_000)
+    answer(android.others[3].nsd, info("Kitchen", 80, "192.168.1.20"))
+    next.shows("searching", kitchen)
+    next.leave()
     Build.VERSION.SDK_INT = 36
 }
 
