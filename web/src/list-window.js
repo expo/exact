@@ -145,10 +145,16 @@ function windowBand(node,state/*fragments{*/,landing/*}else{*//*}fragments*//*me
   /*measured-end{*/state.scrolling??(state.y=port.scrollTop);if(!placing/*fragments{*/&&landing===undefined/*}else{*//*}fragments*/&&state.a){/*work{*/windowWork.endObservations=(windowWork.endObservations??0)+1;/*}else{*//*}work*/if(state.a.h!==height)state.a=null;}/*}else{*//*}measured-end*/const previous=state.rows;
   let offset=actual,changed=previous!==rows;
   /*window-kept{*/if(state.savedPixel!==undefined&&(changed||state.savedPixel!==port.scrollTop))state.savedPixel=undefined;/*}else{*//*}window-kept*/
-  const at=rowAt(actual),key=previous?.[at]?.key;
+  /*start{*/let at=rowAt(actual),paged;
+  // `reachstart` brings rows in front of the reader's, or behind one that leads the list. They
+  // move the next row too, unlike a row that changes its place. In a page whose list begins further
+  // down, the reader is at the content above it.
+  if(previous&&changed&&node._startQueue&&actual<=0&&-2*actual<height&&offsetAt(previous.length)>height)
+    for(const i of [at+1,at]){const now=state.keys.get(previous[i]?.key);if(now>i&&(state.keys.get(previous[i+1]?.key)??now+1)===now+1){at=i;paged=true;}}
+  /*}else{*/const at=rowAt(actual);/*}start*/const key=previous?.[at]?.key;
   const top=offsetAt(at);
   /*measured{*/changed=state.revise/*either-extent{*/?./*}else{*//*}either-extent*/(rows,key,actual-top,actual)||changed;/*}else{*//*}measured*/
-  if(changed&&key!==undefined&&/*either-port{*/(port===node?actual>0:actual>=0&&port.scrollTop>0)/*}else{*//*document-port{*/actual>=0&&port.scrollTop>0/*}else{*/actual>0/*}document-port*//*}either-port*/){
+  if(changed&&key!==undefined&&/*start{*/(paged||/*}else{*//*}start*//*either-port{*/(port===node?actual>0:actual>=0&&port.scrollTop>0)/*}else{*//*document-port{*/actual>=0&&port.scrollTop>0/*}else{*/actual>0/*}document-port*//*}either-port*//*start{*/)/*}else{*//*}start*/){
     /*window-kept{*/if(state.savedPixel===undefined){offset=windowOffset(state,key,offset-top)??offset;}/*}else{*//*recorded{*/offset=windowOffset(state,key,offset-top,rows)??offset;/*}else{*/const i=state.keys.get(key)??-1;
 if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*/
   }

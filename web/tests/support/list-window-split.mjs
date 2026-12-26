@@ -105,8 +105,12 @@ component App:
   state offset = 0
   state visible = 0
   state more = false
+  state fewer = false
   action prepend:
     more = true
+  action turn:
+    more = true
+    fewer = true
   action start:
     starts = starts + 1
   action end:
@@ -121,8 +125,9 @@ component App:
       link "Other" href="/item/other" testId="other"
       text \`\${starts}/\${ends}/\${offset}/\${visible}\` testId="report"
       button "Prepend" press=prepend
+      button "Turn" press=turn
       list virtualized=true height=200 testId="long" scroll=moved reachstart=start reachend=end:
-        for name in (more ? ${names('r', 41)} : ${names('r', 40, 1)}) key=name:
+        for name in (fewer ? ${names('r', 40)} : more ? ${names('r', 41)} : ${names('r', 40, 1)}) key=name:
           text name height=40 testId="long-row" intersect=seen(name)
       if top(nav).name == "item":
         text top(nav).params.id testId="id"
@@ -260,26 +265,33 @@ export function registerSplitLists({ cli, root, frames, browser }) {
       expect(await page.getByTestId('count').textContent()).toBe('2');
     })), 60000);
 
-  test('a split site keeps edge, scroll and intersection events on a shared list', () =>
-    publish(events, 'release', read => visit(read, '/', async ({ page, scroll, navigate }) => {
-      const report = async () => {
-        await frames(page);
-        return page.getByTestId('report').textContent();
-      };
-      expect(await report()).toBe('1/0/0/0');
-      const row = await page.getByText('r7', { exact: true }).elementHandle();
-      await navigate();
-      expect(await report()).toBe('1/0/0/0');
-      await scroll(100);
-      expect(await report()).toBe('1/0/100/1');
-      expect(await row.evaluate(node => node.isConnected)).toBe(true);
-      await scroll(1e6);
-      expect(await report()).toBe('1/1/1400/1');
-      await scroll(0);
-      expect(await report()).toBe('1/1/0/1');
-      await page.getByText('Prepend').click();
-      expect(await report()).toBe('2/1/0/1');
-    })), 60000);
+  // In the second list a status row takes the place of the first, and the new row arrives behind it.
+  // In a turn the last row leaves at the same time.
+  const led = events.replace(/\["r[01]"/g, '["status"');
+  for (const [kind, contract, button] of [
+    ['', events, 'Prepend'], [' behind a status row', led, 'Prepend'], [' in a turn', led, 'Turn'],
+  ])
+    test(`a split site keeps edge, scroll and intersection events on a shared list${kind}`, () =>
+      publish(contract, 'release', read => visit(read, '/', async ({ page, scroll, navigate }) => {
+        const report = async () => {
+          await frames(page);
+          return page.getByTestId('report').textContent();
+        };
+        expect(await report()).toBe('1/0/0/0');
+        const row = await page.getByText('r7', { exact: true }).elementHandle();
+        await navigate();
+        expect(await report()).toBe('1/0/0/0');
+        await scroll(100);
+        expect(await report()).toBe('1/0/100/1');
+        expect(await row.evaluate(node => node.isConnected)).toBe(true);
+        await scroll(1e6);
+        expect(await report()).toBe('1/1/1400/1');
+        await scroll(0);
+        expect(await report()).toBe('1/1/0/1');
+        await page.getByText(button).click();
+        // The new row goes in front of the reader's, and the start is still within the reach margin.
+        expect(await report()).toBe('2/1/40/1');
+      })), 60000);
 
   test('a split site leaves a complete fixed list with only the listener for Back after a reload', async () => {
     for (const count of [0, 6]) {
