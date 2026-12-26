@@ -1091,9 +1091,11 @@ pub(crate) fn emit_source_tables(
                 at(failure.0)
             ));
         }
+        handlers.push_if(plan.keeps_outcomes(mutation_id), ",completed:[]");
+        handlers.push_if(plan.takes_reply(mutation_id), ",takes:true");
         if let Some(action) = plan.failure_action(mutation_id) {
             let failed = mutation_handler(plan, census, mutation_id, Some(action));
-            handlers.push_str(&format!(",completed:[],failed:{failed}"));
+            handlers.push_str(&format!(",failed:{failed}"));
         }
         let id = exact_plan::MutationsId(mutation_id as u32);
         if plan.send_key_type(id).is_some() {

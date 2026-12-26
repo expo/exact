@@ -611,8 +611,8 @@ book! {
         }
     }
 
-    fn next_failure(&self, index: usize) -> Option<&Value> {
-        self.mutations[index].next_failure()
+    fn next_argument(&self, index: usize) -> Option<&Value> {
+        self.mutations[index].next_argument()
     }
 
     #[cfg(exact_send_keys)]

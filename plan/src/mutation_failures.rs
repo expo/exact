@@ -226,25 +226,53 @@ impl Plan {
 
     /// The private action for an accepted failure (LLP 1172.013 E11).
     pub fn failure_action(&self, index: usize) -> Option<ActionsId> {
-        self.mutation_failures
-            .binary_search_by_key(&index, |row| row.mutation.0 as usize)
-            .ok()
-            .map(|i| self.mutation_failures[i].action)
+        let row = self.first_handler(index)?;
+        (self.mutations[index].then != Some(row.action)).then_some(row.action)
+    }
+
+    /// Whether an action receives something from each outcome of this mutation, so that the
+    /// outcomes wait in order with what they carry.
+    pub fn keeps_outcomes(&self, index: usize) -> bool {
+        self.first_handler(index).is_some()
+    }
+
+    /// Whether this mutation's `then` action takes the answer.
+    pub fn takes_reply(&self, index: usize) -> bool {
+        self.mutations[index]
+            .then
+            .is_some_and(|id| self.action(id).params.len != 0)
+    }
+
+    fn first_handler(&self, index: usize) -> Option<&MutationFailuresRow> {
+        let rows = &self.mutation_failures;
+        let at = rows.partition_point(|row| (row.mutation.0 as usize) < index);
+        rows.get(at).filter(|row| row.mutation.0 as usize == index)
     }
 
     pub(crate) fn validate_mutation_failures(&self) -> Result<(), PlanError> {
         let mut previous = None;
+        let mut replies = 0;
         for (i, row) in self.mutation_failures.iter().enumerate() {
             let bad = |field| PlanError::BadReference {
                 table: "mutation_failures",
                 row: i as u32,
                 field,
             };
-            if previous.is_some_and(|id| id >= row.mutation.0) {
+            let mutation = self.mutation(row.mutation);
+            let reply = mutation.then == Some(row.action);
+            let order = Some((row.mutation.0, reply));
+            if previous >= order {
                 return Err(bad("mutation"));
             }
-            previous = Some(row.mutation.0);
+            previous = order;
             let params = self.action(row.action).params;
+            if reply {
+                if params.len != 1 || self.param(ParamsId(params.start)).ty != mutation.ty {
+                    return Err(bad("action"));
+                }
+                replies += 1;
+                continue;
+            }
             if params.len != 1
                 && !(params.len == 2
                     && self.send_key_type(row.mutation)
@@ -256,6 +284,15 @@ impl Plan {
             if !self.failure_shape(ty, false) {
                 return Err(bad("action"));
             }
+        }
+        // Without its row, an action would run without the answer it takes.
+        let mut unnamed = (0..self.mutations.len()).filter(|&i| self.takes_reply(i));
+        if let Some(row) = unnamed.nth(replies) {
+            return Err(PlanError::BadReference {
+                table: "mutations",
+                row: row as u32,
+                field: "then",
+            });
         }
         Ok(())
     }

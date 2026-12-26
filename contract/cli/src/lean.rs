@@ -663,6 +663,17 @@ impl Emitter<'_> {
                 *span,
             ));
         }
+        let takes = |name: &str| {
+            let action = self.root.actions.iter().find(|a| a.name == name);
+            action.is_some_and(|a| !a.params.is_empty())
+        };
+        let mut thens = self.root.mutations.iter().filter_map(|m| m.then.as_ref());
+        if let Some((_, span)) = thens.find(|(name, _)| takes(name)) {
+            return Err(refuse(
+                "Lean cannot represent a `then` action that takes the answer. Check the handler with a hostless test",
+                *span,
+            ));
+        }
         Ok(())
     }
 

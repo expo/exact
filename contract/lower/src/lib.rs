@@ -875,13 +875,13 @@ fn lower_body<'a>(
             let ty = l.ty_id(key)?;
             l.b.send_key(l.mutations[i], ty);
         }
-        if let Some((name, _)) = &m.then {
-            let action = l.actions[l.action_names[name.as_str()]];
-            l.b.set_mutation_then(l.mutations[i], action);
-        }
         if let Some((name, _)) = &m.failed {
             let action = l.actions[l.action_names[name.as_str()]];
             l.b.set_mutation_failure(l.mutations[i], action);
+        }
+        if let Some((name, _)) = &m.then {
+            let action = l.actions[l.action_names[name.as_str()]];
+            l.b.set_mutation_then(l.mutations[i], action);
         }
     }
     // Each module event the root hears, and the action it runs (LLP 1133.004 D6).

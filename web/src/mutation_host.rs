@@ -338,6 +338,7 @@ pub(super) fn page_request_template(
         "owners" => owners,
         "keys" => keys,
         "handlers" => handlers,
+        "replies" => handlers && plan.takes_replies(),
         "preparation" => delivery && preparation,
         "queues" => !newest,
         "mixed" => writes && !bare,
@@ -367,6 +368,7 @@ pub(super) fn page_request_template(
         let choices = [
             ("instances", instances),
             ("keys", keys),
+            ("replies", plan.takes_replies()),
             ("handlers", handlers),
             ("refresh", !plan.resources.is_empty()),
             ("owners", owners),
@@ -405,6 +407,7 @@ fn request_template(source: &str, needs: impl Fn(&str) -> bool) -> String {
         "resources",
         "owners",
         "keys",
+        "replies",
         "handlers",
         "preparation",
         "queues",
@@ -420,7 +423,7 @@ fn request_template(source: &str, needs: impl Fn(&str) -> bool) -> String {
 /// The transaction with every record and queue, for a page that sends writes or only reads.
 fn whole_template(source: &str, writes: bool) -> String {
     request_template(source, |choice| match choice {
-        "draft" | "hydrate" | "live" | "instances" | "owners" | "keys" | "handlers"
+        "draft" | "hydrate" | "live" | "instances" | "owners" | "keys" | "replies" | "handlers"
         | "preparation" => false,
         "mixed" | "scheduled" | "writes" => writes,
         _ => true,

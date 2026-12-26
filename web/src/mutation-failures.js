@@ -6,8 +6,9 @@
   return verdict = 'CommitRefused';
 }
 
-function recordReply(m, failure/*keys{*/, key/*}else{*//*}keys*/) {
+function recordReply(m, failure/*keys{*/, key/*}else{*//*}keys*//*replies{*/, reply/*}else{*//*}replies*/) {
   if (failure ? !m.failed : !m.then) return;
+  /*replies{*/if (!failure && m.takes) failure = mode => m.then(reply, /*keys{*/undefined, /*}else{*//*}keys*/mode);/*}else{*//*}replies*/
   if (m.completed) m.completed = [...m.completed, /*keys{*/[failure, key]/*}else{*/failure/*}keys*/];
   if (!m.completed || !Number.isFinite(m.due)) m.due = sample();
 }
@@ -16,6 +17,7 @@ function runReply(m) {
   /*keys{*/const [error, key] = m.completed?.shift() ?? [];/*}else{*/const error = m.completed?.shift();/*}keys*/
   if (m.completed?.length) m.due = sample();
   if (!error) return turn(m.then);
+  /*replies{*/if (typeof error === 'function') return turn(error);/*}else{*//*}replies*/
   return turn(mode => {
     m.failed(error, /*keys{*/key, /*}else{*//*}keys*/mode);
     edits = edits.filter(([i, value]) => {

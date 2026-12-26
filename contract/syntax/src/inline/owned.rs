@@ -604,7 +604,7 @@ pub(super) fn lift(
             let params = c
                 .actions
                 .iter()
-                .find(|action| failed && action.name == *a)
+                .find(|action| action.name == *a)
                 .map_or(&[][..], |action| action.params.as_slice());
             (callback(a, *at, subst, wrapper, params, &mut wrappers), *at)
         };

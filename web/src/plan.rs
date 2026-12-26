@@ -752,6 +752,10 @@ impl<'p> Plan<'p> {
             .chain(self.mutation_failures.iter().map(|row| row.action))
     }
 
+    pub(crate) fn takes_replies(&self) -> bool {
+        (0..self.mutations.len()).any(|i| self.takes_reply(i))
+    }
+
     pub(crate) fn mutation_arms(&self, index: usize) -> impl Iterator<Item = ActionsId> {
         self.mutations[index]
             .then

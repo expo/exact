@@ -39,7 +39,7 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
             };
             let data = book(session);
             let arg = match due {
-                Due::Completion(..) => data.next_failure(index).cloned(),
+                Due::Completion(..) => data.next_argument(index).cloned(),
                 _ => None,
             };
             #[cfg(exact_send_keys)]
