@@ -404,6 +404,7 @@ impl Loader<'_, '_> {
                             &exact_plan::page::PLATFORMS,
                         )
                     });
+                let dial_words = crate::dials::named(&self.sources.texts);
                 let manifest = self.sources.manifest.as_ref().map(|m| &m.json);
                 let finish =
                     |file: &mut File, normalized: Result<(), contract_syntax::SyntaxError>| {
@@ -412,6 +413,7 @@ impl Loader<'_, '_> {
                         if !escaped.is_empty() {
                             return Err(escaped.into_iter().map(CompileError::from).collect());
                         }
+                        crate::dials::expand(file, &scopes, dial_words)?;
                         crate::share::name_sends(file, |span| self.shown(span.source_id as usize))?;
                         crate::modules::desugar(file, &scopes)?;
                         crate::modules::service_types(file, manifest)
