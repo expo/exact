@@ -32,7 +32,7 @@ fn choices_dates_and_refresh_use_the_controls_of_appkit() {
 }
 
 #[test]
-#[ignore = "drives the sidebar of a Mac window with symbol tabs in AppKit offscreen"]
+#[ignore = "drives the sidebar of a Mac window with symbol tabs in AppKit"]
 fn the_root_tabs_are_a_sidebar_of_the_window() {
     let out = workspace_root().join("target/macos-sidebar-window");
     let home = exercise_window(
@@ -40,7 +40,7 @@ fn the_root_tabs_are_a_sidebar_of_the_window() {
         &out,
         "Sidebar",
         include_str!("SidebarWindow.swift"),
-        false,
+        true,
     );
     fs::copy(home.path().join("tabs.png"), out.join("tabs.png")).unwrap();
 }

@@ -18,11 +18,14 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     var disabled: Bool { flags & 2 != 0 }
   }
 
-  let list = NSOutlineView()
+  let list: NSOutlineView = MacTabList()
   private let side: NSSplitViewItem
   unowned let host: SessionView
   private var tabs: [Tab] = []
   private var closed = false
+  /// The time of the event that proposed the last row.
+  private var proposed: TimeInterval? = 0
+  private var collapse: NSKeyValueObservation?
 
   init(_ page: SessionView) {
     host = page
@@ -47,6 +50,10 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     side.isCollapsed = true
     addSplitViewItem(side)
     addSplitViewItem(NSSplitViewItem(viewController: content))
+    // A hidden list is no stop of the Tab key.
+    collapse = side.observe(\.isCollapsed) { [weak page] _, _ in
+      MainActor.assumeIsolated { page?.keyViewLoopDirty = true }
+    }
   }
 
   required init?(coder: NSCoder) { nil }
@@ -79,7 +86,6 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     if old.isEmpty != next.isEmpty {
       if next.isEmpty { closed = side.isCollapsed }
       side.isCollapsed = next.isEmpty || closed
-      host.keyViewLoopDirty = true
     }
     let selected = next.firstIndex(where: \.selected)
     if selected != (list.selectedRow < 0 ? nil : list.selectedRow) {
@@ -94,9 +100,12 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
       symbol: symbol, badge: badge, flags: row.flags, identifier: host.testIds[row.node])
   }
 
-  // A click on the shown tab presses it too, which returns the tab to its first screen.
+  // A click on the shown tab proposes no row. It presses the tab here, which returns the tab to
+  // its first screen. AppKit sends the action after any other click too.
   @objc private func choose() {
-    if tabs.indices.contains(list.clickedRow) { press(tabs[list.clickedRow]) }
+    if NSApp.currentEvent?.timestamp != proposed, tabs.indices.contains(list.clickedRow) {
+      press(tabs[list.clickedRow])
+    }
   }
 
   private func press(_ tab: Tab) {
@@ -105,8 +114,11 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
   }
 
   override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-    if item.action == #selector(toggleSidebar), tabs.isEmpty { return false }
-    return super.validateUserInterfaceItem(item)
+    guard item.action == #selector(toggleSidebar) else {
+      return super.validateUserInterfaceItem(item)
+    }
+    (item as? NSMenuItem)?.title = macMenuTitle(side.isCollapsed ? "Show Sidebar" : "Hide Sidebar")
+    return !tabs.isEmpty
   }
 
   func outlineView(_ list: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
@@ -119,18 +131,19 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
 
   func outlineView(_ list: NSOutlineView, isItemExpandable item: Any) -> Bool { false }
 
-  /// A click presses its tab in `choose`. The arrow keys and assistive software choose here. Their
-  /// press runs after AppKit has finished with the event, because it can change the rows.
+  /// The press runs after AppKit has finished with the event, because it can change the rows. While
+  /// the button is down the choice can still change, and `choose` presses at the end.
   func outlineView(
-    _ list: NSOutlineView, selectionIndexesForProposedSelection proposed: IndexSet
+    _ list: NSOutlineView, selectionIndexesForProposedSelection rows: IndexSet
   ) -> IndexSet {
-    let event = NSApp.currentEvent?.type
-    if event != .leftMouseDown, event != .leftMouseDragged, var row = proposed.first,
+    let event = NSApp.currentEvent
+    if event?.type != .leftMouseDown, event?.type != .leftMouseDragged, var row = rows.first,
       row != list.selectedRow
     {
+      proposed = event?.timestamp
       let step = row > list.selectedRow ? 1 : -1
       // An arrow key passes a disabled tab.
-      while event == .keyDown, tabs.indices.contains(row), tabs[row].disabled { row += step }
+      while event?.type == .keyDown, tabs.indices.contains(row), tabs[row].disabled { row += step }
       if tabs.indices.contains(row) {
         let tab = tabs[row]
         DispatchQueue.main.async { [weak self] in self?.press(tab) }
@@ -170,6 +183,20 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
   }
 }
 
+/// An outline view passes the Tab key on, and nothing behind it moves the focus.
+private final class MacTabList: NSOutlineView {
+  override func keyDown(with event: NSEvent) {
+    guard event.keyCode == 48,
+      event.modifierFlags.isDisjoint(with: [.command, .control, .option])
+    else { return super.keyDown(with: event) }
+    if event.modifierFlags.contains(.shift) {
+      window?.selectKeyView(preceding: self)
+    } else {
+      window?.selectKeyView(following: self)
+    }
+  }
+}
+
 @MainActor func placeMacPage(_ window: ExactWindow, _ page: SessionView) {
   let frame = window.frame
   let sidebar = MacTabSidebar(page)
@@ -203,7 +230,7 @@ func macSidebarTab(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
 @MainActor func appendMacSidebar(_ host: SessionView, _ stops: inout [NSView], in window: NSWindow)
 {
   guard let sidebar = window.contentViewController as? MacTabSidebar,
-    !sidebar.list.isHiddenOrHasHiddenAncestor, sidebar.list.numberOfRows > 0
+    !sidebar.splitViewItems[0].isCollapsed, sidebar.list.numberOfRows > 0
   else { return }
   stops.append(sidebar.list)
 }

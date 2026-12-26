@@ -55,12 +55,14 @@
     window.sendEvent(next)
   }
 
-  func key(_ code: UInt16, _ character: Int) {
+  func key(
+    _ code: UInt16, _ character: Int, _ modifiers: NSEvent.ModifierFlags = [.numericPad, .function]
+  ) {
     let text = String(UnicodeScalar(character)!)
     for type in [NSEvent.EventType.keyDown, .keyUp] {
       send(
         NSEvent.keyEvent(
-          with: type, location: .zero, modifierFlags: [.numericPad, .function],
+          with: type, location: .zero, modifierFlags: modifiers,
           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
           context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false,
           keyCode: code)!)
@@ -68,6 +70,29 @@
   }
   func down() { key(125, NSDownArrowFunctionKey) }
   func up() { key(126, NSUpArrowFunctionKey) }
+  func tab() { key(48, NSTabCharacter, []) }
+  func backTab() { key(48, NSBackTabCharacter, .shift) }
+
+  /// Whether the Tab key is in the list, or else in the page.
+  func focused(_ inList: Bool, _ what: String, line: Int = #line) {
+    expect(
+      inList
+        ? window.firstResponder === list
+        : (window.firstResponder as? NSView)?.isDescendant(of: host) == true,
+      "\(what): \(String(describing: window.firstResponder))", line: line)
+  }
+
+  /// The views that the Tab key visits.
+  func stops() -> [NSView] {
+    host.rebuildKeyViewLoopIfNeeded()
+    var found: [NSView] = []
+    var stop: NSView? = host
+    while let next = stop?.nextKeyView, !found.contains(where: { $0 === next }) {
+      found.append(next)
+      stop = next
+    }
+    return found
+  }
 
   func click(_ row: Int) {
     let box = list.convert(list.rect(ofRow: row), to: nil)
@@ -97,7 +122,11 @@ extension ExactMacAppDelegate {
     else { fatalError("missing window or sidebar") }
     let test = SidebarChecks(window: window, host: host, sidebar: sidebar)
     let list = test.list
-    // AppKit gives the pointer to a window on the screen alone.
+    // AppKit gives a click to the list of the key window on the screen alone.
+    let key: @convention(block) (AnyObject) -> Bool = { _ in true }
+    class_replaceMethod(
+      ExactWindow.self, #selector(getter: NSWindow.isKeyWindow), imp_implementationWithBlock(key),
+      "B@:")
     window.orderFrontRegardless()
     let full = window.contentLayoutRect.width
     window.layoutIfNeeded()
@@ -149,6 +178,16 @@ extension ExactMacAppDelegate {
     test.up()
     test.shows(0, "library", narrow, "up")
 
+    // The Tab key goes from the list into the page and back.
+    test.tab()
+    test.focused(false, "Tab from the list")
+    test.tab()
+    test.focused(true, "Tab from the page")
+    test.backTab()
+    test.focused(false, "Shift-Tab from the list")
+    test.backTab()
+    test.focused(true, "Shift-Tab from the page")
+
     // The app decides.
     test.press("refuse")
     test.down()
@@ -173,6 +212,13 @@ extension ExactMacAppDelegate {
     RunLoop.main.run(until: Date().addingTimeInterval(0.2))
     test.shows(0, "library", narrow, "a click on a disabled tab")
 
+    // Assistive software selects a row.
+    let rows = list.accessibilityRows() ?? []
+    list.setAccessibilitySelectedRows([rows[1]])
+    test.shows(1, "review", narrow, "a selected row")
+    list.setAccessibilitySelectedRows([rows[0]])
+    test.shows(0, "library", narrow, "the first row again")
+
     let toggle = #selector(NSSplitViewController.toggleSidebar(_:))
     let command = NSApp.mainMenu!.items.lazy.compactMap { menu in
       menu.submenu?.items.first { $0.action == toggle }
@@ -186,29 +232,31 @@ extension ExactMacAppDelegate {
       test.width("tab-review") > 0 && test.view("tab-review")?.isHiddenOrHasHiddenAncestor == false,
       "the row does not show")
     expect(!sidebar.validateUserInterfaceItem(command), "an empty sidebar can open")
+    let covers = { window.styleMask.contains(.fullSizeContentView) }
+    expect(covers(), "the page does not reach below the title bar")
     test.press("change")
+    expect(!covers(), "the page stays below the title bar")
     test.shows(0, "library", narrow, "the sidebar after the row")
 
     // The menu hides the sidebar. The page takes its room and keeps its tab.
     test.click(1)
     test.shows(1, "review", narrow, "before the menu")
     expect(
-      command.keyEquivalent == "s" && sidebar.validateUserInterfaceItem(command), "command off")
+      command.keyEquivalent == "s" && sidebar.validateUserInterfaceItem(command)
+        && command.title == "Hide Sidebar", "command \(command.title)")
     sidebar.toggleSidebar(nil)
     test.shows(1, "review", full, "without the sidebar")
+    expect(
+      sidebar.validateUserInterfaceItem(command) && command.title == "Show Sidebar",
+      "command \(command.title)")
+    expect(!test.stops().contains { $0 === list }, "a hidden list is a stop")
+    // AppKit ignores the command while the sidebar closes.
+    expect(list.isHiddenOrHasHiddenAncestor, "the sidebar still closes")
     sidebar.toggleSidebar(nil)
     test.shows(1, "review", narrow, "with the sidebar again")
 
-    // The keys reach the list from the page, and its rows have the names of the tabs.
-    host.keyViewLoopDirty = true
-    host.rebuildKeyViewLoopIfNeeded()
-    var stop: NSView? = host
-    var stops: [NSView] = []
-    while let next = stop?.nextKeyView, !stops.contains(where: { $0 === next }) {
-      stops.append(next)
-      stop = next
-    }
-    expect(stops.contains { $0 === list }, "\(stops)")
+    // The rows have the names of the tabs.
+    expect(test.stops().contains { $0 === list }, "\(test.stops())")
     let cell = list.view(atColumn: 0, row: 1, makeIfNecessary: true)!
     expect(
       list.accessibilityLabel() == "Sections" && cell.accessibilityIdentifier() == "tab-review",
