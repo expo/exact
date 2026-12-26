@@ -284,7 +284,8 @@ public class View {
     public void sendAccessibilityEventUnchecked(AccessibilityEvent event) {
         if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) contentChangesForTest++;
     }
-    public void announceForAccessibility(CharSequence text) {}
+    public CharSequence announcedForTest;
+    public void announceForAccessibility(CharSequence text) { announcedForTest = text; }
     public void draw(Canvas canvas) { onDraw(canvas); }
     protected void onDraw(Canvas canvas) {}
     public void detachForTest() { onDetachedFromWindow(); }

@@ -176,6 +176,7 @@ internal fun SceneState.readGestureAndReorderTails(
                     val lid = decodeStrictUtf8(buf.array(), base, idLen)
                     val grp = decodeStrictUtf8(buf.array(), base + idLen, rawLen - idLen)
                     val meta = ReorderListMeta(nodeId, lid, grp, index)
+                    if (TILE_REORDER) meta.tiles = flags and 4 != 0
                     reorderLists.add(meta)
                     listsByNode[nodeId] = meta
                 }

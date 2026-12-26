@@ -1069,6 +1069,11 @@ echo "$f"
             "scroll/ScrollDrags.kt",
         ),
         (
+            "TileReorderStub.kt",
+            "has_tile_reorder",
+            "gestures/TileReorder.kt",
+        ),
+        (
             "PullRefreshStub.kt",
             "has_pull_refresh",
             "scroll/PullRefresh.kt",

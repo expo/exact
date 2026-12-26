@@ -48,12 +48,7 @@ impl ReorderSession {
             origin_key: slot.key.clone(),
             origin_index: slot.logical_index,
             origin_height: slot.height,
-            origin_rect: [
-                list.document_x,
-                list.document_y() + slot.y,
-                list.viewport_size[0],
-                slot.height,
-            ],
+            origin_rect: list.slot_rect(pos),
             group: list.group.clone(),
             row_x: 0.,
             before_drop: list.neighbors(&slot.key, None),
