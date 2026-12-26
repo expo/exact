@@ -856,16 +856,28 @@ fn numbered_queries_preserve_values_and_keep_other_names_closed() {
 
 #[test]
 fn reserved_literal_refuses_a_captured_destination_with_the_same_path() {
-    let compiled = contract::compile(
+    for (query, rows) in [
+        ("", ""),
+        (
+            " ?tab: string",
+            "  order \"/orders/:number: uint\"\n  redirect \"/old\" -> home\n",
+        ),
+    ] {
+        refuses_the_reserved_destination(query, rows);
+    }
+}
+
+fn refuses_the_reserved_destination(query: &str, rows: &str) {
+    let compiled = contract::compile(&format!(
         r#"routes nav:
   home "/"
     create "/items/new"
-    item "/items/:id"
-component App:
+    item "/items/:id"{query}
+{rows}component App:
   view:
     text top(nav).name
-"#,
-    )
+"#
+    ))
     .unwrap();
     let mut plan = Plan::new(&compiled);
     read_options(&mut plan, &json!({})).unwrap();
@@ -874,7 +886,7 @@ component App:
         r#"
 const item=routeRows.find(row=>row.name==='item');
 if(routeURL('/items/%6Eew').row.name!=='create')throw Error('lost literal');
-if(routeURL(routePathname(item,{id:'newer'})).row!==item)throw Error('lost capture');
+if(routeURL(routePathname(item,{id:'newer'})+'?tab=a'.repeat(item.req?1:0)).row!==item)throw Error('lost capture');
 let refused;
 try{routePathname(item,{id:'new'});}catch(error){refused=error;}
 if(refused?.reason!=='UnknownRoute'||refused.detail!=='item')throw Error('shadowed destination');

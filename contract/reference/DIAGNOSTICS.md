@@ -5575,7 +5575,7 @@ component App:
 ```
 
 ```text
-4:3 [route-shadowed] person and newPerson both match /people/new. Choose disjoint patterns.
+4:3 [route-shadowed] person and newPerson both match /people/new. Declare newPerson first. Of two routes that match one URL, the first in the table opens it.
 ```
 
 ### `route-sheet-options`

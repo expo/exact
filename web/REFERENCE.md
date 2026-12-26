@@ -510,16 +510,16 @@ routes nav:
 ```
 
 `/notes/new` opens `newNote` and `/notes/7` opens `note`. In the other order
-`newNote` could never open, so `exact check` refuses it. A table with a shared
-URL can have no typed parameters and no redirects. Keep the same route for
-links you have already published.
+`newNote` could never open, so `exact check` refuses it. Keep the same route
+for links you have already published.
 
 You can include static pages if no two patterns with captures overlap. For
 example, `/shop/bookmarks` before `/shop/:category` can coexist with
 `/guide/:slug` and its list of pages.
 
 For two patterns with captures to share URLs, omit static pages and use only
-ASCII letters, digits and `-._~` in every literal segment in the table. Find
+ASCII letters, digits and `-._~` in every literal segment in the table. No path
+parameter in the table can have a type other than `string`. Find
 the first position where one pattern has a literal and the other has a capture.
 Declare the pattern with the literal first. It owns the shared URLs. For
 example, put `/studio/:id` before `/:ws/search` and `/:ws/studio/reports`

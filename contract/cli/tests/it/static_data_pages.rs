@@ -1100,25 +1100,17 @@ component App:
 }
 
 #[test]
-fn a_shared_url_refuses_redirects_and_typed_parameters() {
+fn a_shared_url_admits_redirects_and_typed_parameters() {
     let app = TempApp::new("reserved-options");
     app.write(
         "app.json",
-        &serde_json::json!({
-            "app": {"id": "dev.exact.items", "name": "Items"}
-        })
-        .to_string(),
+        r#"{"app":{"id":"dev.exact.items","name":"Items"}}"#,
     );
-    for row in [
-        r#"redirect "/old/:id" -> item"#,
-        r#"order "/orders/:number: uint""#,
-    ] {
+    let check = |rows: &str| {
         let source = format!(
             r#"routes nav:
   home "/"
-  create "/items/new"
-  item "/items/:id"
-  {row}
+  {rows}
 component App:
   view:
     text top(nav).name
@@ -1126,21 +1118,27 @@ component App:
         );
         let path = app.write("app.contract", &source);
         let report = contract::check_path(&path);
-        let error = report.diagnostics.into_iter().next().expect(row).error;
-        assert_eq!(error.id, "route-pattern", "{row}: {error:?}");
-        assert_eq!(error.span.line, 4, "{row}");
-        assert!(
-            error
-                .message
-                .contains("create and item both match /items/new")
-                && error
-                    .message
-                    .contains("without typed parameters and redirects"),
-            "{row}: {error:?}"
-        );
         let published = contract::compile_path_mapped_with_omissions(&path, false).map(drop);
-        assert_eq!(published, Err(vec![error]), "{row}");
+        let error = report.diagnostics.into_iter().next().map(|d| d.error);
+        assert_eq!(published.err().map(|e| e[0].clone()), error, "{rows}");
+        error
+    };
+    let page_and_items = "create \"/items/new\"\n  item \"/items/:id\"";
+    let captures = "studio \"/studio/:id\"\n  search \"/:ws/search\"";
+    let typed_path = r#"order "/orders/:number: uint""#;
+    for row in [
+        r#"redirect "/old/:id" -> home"#,
+        r#"order "/orders" ?page: uint = 1"#,
+        r#"find "/find" ?q: string"#,
+    ] {
+        assert_eq!(check(&format!("{page_and_items}\n  {row}")), None);
+        assert_eq!(check(&format!("{captures}\n  {row}")), None);
     }
+    assert_eq!(check(&format!("{page_and_items}\n  {typed_path}")), None);
+    let error = check(&format!("{captures}\n  {typed_path}/lines/:line")).unwrap();
+    assert_eq!((error.id.as_str(), error.span.line), ("route-pattern", 4));
+    let why = "studio and search both match /studio/search. Two routes with parameters can share a URL only in a table without typed path parameters.";
+    assert!(error.message.contains(why), "{error:?}");
 }
 
 #[test]
@@ -1253,7 +1251,7 @@ component App:
     refuse(page, r#""/:space/studio/:key""#, "/x/studio/x");
     refuse(r#""/:ws/:id""#, r#""/studio/search""#, shared);
     refuse(r#""/studio/:id: uint""#, r#""/:ws/:number""#, "/studio/0");
-    refuse(r#""/studio/:id: string""#, search, shared);
+    check(r#""/studio/:id: string""#, search, false, None);
     let page_list = r#""/studio/:key" render=build pages=["one"]"#;
     let searches = r#""/:ws/search" render=build pages=["studio"]"#;
     refuse(studio, page_list, "/studio/one");

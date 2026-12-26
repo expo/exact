@@ -660,11 +660,13 @@ fn index_patterns<'a, T>(
     open: impl Fn(&T) -> bool,
     mut accepted: impl FnMut(usize, &[&'a str], usize),
 ) -> Result<bool, Refusal> {
-    // Two rows with captures have one order only in a table of plain literals and text.
+    // Two rows with captures have one order only in a table of plain literals and text captures.
     let ordered = std::cell::LazyCell::new(|| {
-        rows.iter()
-            .map(&pattern_of)
-            .all(|r| r.params.iter().all(|p| p.kind == Kind::Text) && plain_pattern(r.pattern))
+        rows.iter().map(&pattern_of).all(|r| {
+            let captured = |name: &str| parts(r.pattern).any(|s| s.strip_prefix(':') == Some(name));
+            let text = |p: &Param<'_>| p.kind == Kind::Text || !captured(p.name);
+            r.params.iter().all(text) && plain_pattern(r.pattern)
+        })
     });
     let mut shapes = Shapes::default();
     let mut shared = false;

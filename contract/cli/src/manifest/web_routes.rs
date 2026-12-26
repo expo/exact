@@ -4,11 +4,6 @@ use serde_json::Value;
 
 /// Why a table in which routes share a URL is refused, the same for checking and publication.
 pub fn shared_urls_refusal(plan: &exact_plan::Plan) -> Option<&'static str> {
-    if !plan.route_params.is_empty() || !plan.redirects.is_empty() {
-        return Some(
-            "Routes can share a URL only in a table without typed parameters and redirects",
-        );
-    }
     let rows = plan.routes.iter().filter(|r| !r.notfound);
     let static_pages = rows
         .clone()

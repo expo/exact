@@ -1207,8 +1207,10 @@ fn compile_file_as_shared<'a>(
             } else {
                 &checked
             };
-            lower_options.reserve_literals =
-                contract_types::routes::shared_urls(lower_ref.file, false).is_some();
+            // With the option, a listed page also reserves its URL.
+            let option = |m: &serde_json::Value| m["web_routes"]["reserved_literals"] == true;
+            lower_options.reserve_literals = web_target && manifest.is_some_and(option)
+                || contract_types::routes::shared_urls(lower_ref.file, false).is_some();
             if lower_options.reserve_literals {
                 contract_types::routes::check_reserved_paths(file, &checked.expanded.root)
                     .map_err(CompileError::from)?;

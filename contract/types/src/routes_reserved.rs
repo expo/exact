@@ -148,7 +148,7 @@ pub fn conflict(file: &File, table: &exact_route::Table, later: &str) -> Option<
             let fix = if let Some(offender) = needs_plain {
                 format!("Overlapping capture routes need plain literal segments throughout the table. Use only ASCII letters, digits, -, ., _ or ~ in {} or choose disjoint patterns.", offender.name)
             } else if open && typed && ordered(&pair) {
-                "Two routes with parameters can share a URL only in a table without typed parameters. Choose disjoint patterns.".into()
+                "Two routes with parameters can share a URL only in a table without typed path parameters. Choose disjoint patterns.".into()
             } else if open && ordered(&[pair[1], pair[0]]) {
                 format!("Declare {} first. Of two routes that match one URL, the first in the table opens it.", row.name)
             } else {
