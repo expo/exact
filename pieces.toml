@@ -913,6 +913,7 @@ grow = [
   [4, "Deny a kept-secret write before reading its value. `exact:secrets` checked the size of a value, and recorded it for the disclosure check, before it knew whether the call may write."],
   [75, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
   [66, "Name the hosts that refuse sounds in `exact migrate`. `exact migrate` said that no host plays a declared `sound`."],
+  [3, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
 ]
 
 [[piece]]
@@ -1075,6 +1076,7 @@ grow = [
   [14, "The iOS build writes the passkey domain into the entitlements of an app that uses the package."],
   [7, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
   [1, "The device table feeds the module grants of both Apple hosts, with a Bluetooth row, its background rule and a test for each host."],
+  [33, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
 ]
 
 [[piece]]
@@ -2159,6 +2161,7 @@ grow = [
   [1, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
   [1, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
   [18, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
+  [3, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
 ]
 
 [[piece]]
@@ -4671,6 +4674,7 @@ grow = [
   [64, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
   [64, "Bring back an unsaved package after the app stops. A document of a Swift module that was never saved now comes back at the next launch if the app stopped."],
   [430, "@exact/barcode-scanner: a live camera view for iOS with its schema, provider, sightings rule and declaration, requested in a public issue"],
+  [144, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
 ]
 
 [[piece]]
@@ -6485,6 +6489,7 @@ grow = [
   [257, "The iOS and macOS presenters, the engine and the compiler gain the press on an inline atom, which only an app with atompress links."],
   [1, "Bring back an unsaved package after the app stops. A document of a Swift module that was never saved now comes back at the next launch if the app stopped."],
   [5, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
+  [8, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
 ]
 
 [[piece]]
