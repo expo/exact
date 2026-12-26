@@ -452,6 +452,8 @@ test "The menu cannot load":
   expect text "menu-error" == "Could not load the menu"
 ```
 
+A reply can hold up to 8 MiB, so a test can load as many rows as the app will have after a year of use. The [evaluation limits](contract.md#evaluation-limits) apply in the test as they do on iOS and Android. Write such a test file with a script.
+
 Each launch, reload or user input starts a new batch of HTTP requests. `expect request` and `expect no requests` read and clear that batch, including requests a fixture answered.
 
 While any `answer fetch` rule is active, every one-shot HTTP request needs a matching `answer fetch` or `fail fetch`. A missing reply fails the test and names the method and URL. To inspect requests without answering them, leave out the replies. Use `pass fetch "prefix"` to clear all rules at that prefix.
@@ -819,7 +821,7 @@ A false or unknown claim makes the command exit with status 1. Otherwise the ver
 
 `exact verify` also reports a claim for each test in `app.test.contract`. Each test starts in a fresh session with request counts at zero. It runs the same steps and fixtures as `exact test`, even when the walk has a lower depth limit. A test that needs a host is `unknown`.
 
-The walk does not run native modules. It leaves a call to one waiting for an answer, checks everything else, and adds a `native-calls` claim that is always `not proven` and names the operations. In an app that also has an `app.ts`, the walk fails the call instead and adds no such claim. In both cases `protocol-coverage` is `not proven` and names each module that has no model for the walk. An app cannot supply such a model. Cover the replies of a module with [`answer call`](#answer-a-source-or-module) in your tests, and run the app on its platform.
+The walk does not run native modules, neither your own nor the `@exact/` packages. It leaves a call to one waiting for an answer, checks everything else, and adds a `native-calls` claim that is always `not proven` and names the operations. In an app that also has an `app.ts`, the walk fails the call instead and adds no such claim. In both cases `protocol-coverage` is `not proven` and names each module that has no model for the walk. An app cannot supply such a model. Separate runs fail each call. Show that failure with `if failed(reply)`, where `reply` is the mutation, or `requests` can stay `unknown`: an `on failed` handler is not enough. An operation that answers nothing needs no such view. Cover the replies of a module with [`answer call`](#answer-a-source-or-module) in your tests, and run the app on its platform.
 
 Each run compiles the app again with the settings of the command you run: its environment first, then `.env.local` and `.env`. You can change a setting without closing the session.
 
