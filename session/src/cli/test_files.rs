@@ -4,6 +4,7 @@ use super::*;
 use crate::test_driver::{self, messages, CompileMode, SuitePlan, TestResult};
 use crate::Carrying;
 use contract_syntax::TestDecl;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 const ENDING: &str = ".test.contract";
@@ -424,6 +425,7 @@ fn report(
     let mut range = contract::edits::diagnostic_ranges(name.clone(), &file.text);
     let mut count = Count::default();
     let mut unusable = BTreeSet::new();
+    let mut told = BTreeSet::new();
     let mut browser = browser.map(Vec::into_iter);
     for test in &file.tests {
         let explain = |id, why: &str| explained(id, format!("{}: {why}", test.name));
@@ -474,7 +476,17 @@ fn report(
         let end = result.checkpoint.as_deref().filter(|_| !inputs.is_empty());
         let trace = |checkpoint| format!("{} -> checkpoint {checkpoint}", inputs.join("; "));
         for (index, (span, why)) in result.failures.iter().enumerate() {
-            let mut finding = explain(ids::VERIFY_FALSE, why);
+            // An app that cannot start fails every test for the same list of reasons.
+            let mut why = Cow::from(why);
+            if let Some((first, _)) = why.split_once('\n') {
+                if !told.insert(why.to_string()) {
+                    why = format!(
+                        "{first}\nThe rest is the same as in the first test that says this."
+                    )
+                    .into();
+                }
+            }
+            let mut finding = explain(ids::VERIFY_FALSE, &why);
             finding.range = range(*span);
             if let Some(checkpoint) = end {
                 finding = finding.lost("The test failed.");

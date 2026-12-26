@@ -12,10 +12,9 @@ use std::process::Command;
 pub(super) fn check_snapshot(
     tools: &Tools,
     req: &BuildRequest<'_>,
-    snapshot: &mut snapshot::Snapshot,
+    snapshot: &snapshot::Snapshot,
     roots: Option<&snapshot::PackageRoots>,
 ) -> Result<PathBuf, BuildError> {
-    snapshot.work.allow_ts_extensions = true;
     let stage = snapshot.path().canonicalize()?;
     let source = fs::read_to_string(snapshot::input(&stage, req.entry_file)?)?;
     fs::write(stage.join("app.contract.d.ts"), req.contract_dts)?;

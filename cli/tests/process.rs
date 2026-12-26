@@ -415,7 +415,7 @@ fn strict_check_reports_preview_refusals_at_each_use() {
     }
     let message = startup["findings"][0]["message"].as_str().unwrap();
     assert!(
-        message.contains(&format!("{}: 2", finding["actual"])),
+        message.contains("`field-sizing` (app.contract:4, app.contract:5)"),
         "{message}"
     );
 }

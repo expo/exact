@@ -1274,11 +1274,14 @@ pub fn entry_source(
     path: &std::path::Path,
     text: &str,
     mut grants: GrantedCapabilities,
-) -> Result<(String, GrantedCapabilities), &'static str> {
+) -> Result<(String, GrantedCapabilities), GrantError> {
     if grants.timers {
-        return Err(STATELESS_TIMER_ERROR);
+        return Err(GrantError {
+            range: 0..0,
+            message: STATELESS_TIMER_ERROR,
+        });
     }
-    let export = grant_export(path, text, &mut grants).map_err(|e| e.message)?;
+    let export = grant_export(path, text, &mut grants)?;
     let mut source = text.to_owned();
     if let Some(start) = export.map(|e| e.range.start) {
         source.replace_range(start..start + "export".len(), "      ");
@@ -1290,6 +1293,98 @@ pub fn entry_source(
 pub struct GrantError {
     pub range: Range<usize>,
     pub message: &'static str,
+}
+
+impl GrantError {
+    /// The one-based line and byte column in `text` where the declaration starts.
+    pub fn position(&self, text: &str) -> (u32, u32) {
+        let before = &text[..self.range.start];
+        let line = before.matches('\n').count() as u32 + 1;
+        (line, before.rsplit('\n').next().unwrap().len() as u32 + 1)
+    }
+
+    /// The refusal after its place in `file`, whose source is `text`.
+    pub fn located(&self, file: &str, text: &str) -> String {
+        let (line, col) = self.position(text);
+        format!("{file}:{line}:{col}: {}", self.message)
+    }
+}
+
+const COMPUTED_GRANTS: &str = "declare grants as a standalone export const grants = '…'. A build reads \
+    its value from string constants of the same file, joined with a template, `+` or `['…', '…'].join('\\n')`. \
+    It does not call other functions or read other files.";
+
+/// The value of an expression made only of strings that this file fixes. An array counts only
+/// where it is joined, because code can change a named one.
+fn constant_string(
+    program: &oxc_ast::ast::Program<'_>,
+    value: &oxc_ast::ast::Expression<'_>,
+    names: usize,
+) -> Option<String> {
+    use oxc_ast::ast::{BinaryOperator, Expression};
+    let read = |value| constant_string(program, value, names);
+    match value.get_inner_expression() {
+        Expression::StringLiteral(s) => s.value.as_str().map(str::to_owned),
+        Expression::TemplateLiteral(t) => {
+            let mut text = String::new();
+            for (i, part) in t.quasis.iter().enumerate() {
+                text.push_str(part.value.cooked.as_ref()?.as_str()?);
+                if let Some(value) = t.expressions.get(i) {
+                    text.push_str(&read(value)?);
+                }
+            }
+            Some(text)
+        }
+        Expression::BinaryExpression(sum) if sum.operator == BinaryOperator::Addition => {
+            Some(read(&sum.left)? + &read(&sum.right)?)
+        }
+        // The limit ends a cycle of constants that name each other.
+        Expression::Identifier(name) if names < 8 => {
+            let value = top_level_constant(program, &name.name)?;
+            constant_string(program, value, names + 1)
+        }
+        Expression::CallExpression(call) if !call.optional => {
+            let Expression::StaticMemberExpression(join) = &call.callee else {
+                return None;
+            };
+            let Expression::ArrayExpression(list) = join.object.get_inner_expression() else {
+                return None;
+            };
+            if join.optional || join.property.name != "join" {
+                return None;
+            }
+            let separator = match call.arguments.as_slice() {
+                [] => ",".into(),
+                [separator] => read(separator.as_expression()?)?,
+                _ => return None,
+            };
+            let parts = list.elements.iter().map(|part| read(part.as_expression()?));
+            Some(parts.collect::<Option<Vec<_>>>()?.join(&separator))
+        }
+        _ => None,
+    }
+}
+
+fn top_level_constant<'a>(
+    program: &'a oxc_ast::ast::Program<'a>,
+    name: &str,
+) -> Option<&'a oxc_ast::ast::Expression<'a>> {
+    use oxc_ast::ast::{Declaration, Statement};
+    program.body.iter().find_map(|stmt| {
+        let var = match stmt {
+            Statement::VariableDeclaration(var) => var,
+            Statement::ExportDeclaration(export) => match &export.declaration {
+                Declaration::VariableDeclaration(var) => var,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let mut found = var.declarations.iter().filter(|_| var.kind.is_const());
+        found
+            .find(|d| d.id.get_identifier_name().is_some_and(|id| id == name))?
+            .init
+            .as_ref()
+    })
 }
 
 /// Check the same declaration without rewriting the entry or invoking the TypeScript tools.
@@ -1334,7 +1429,7 @@ pub fn app_grant_export(
     program: &oxc_ast::ast::Program<'_>,
     grants: &mut GrantedCapabilities,
 ) -> Result<Option<GrantExport>, GrantError> {
-    use oxc_ast::ast::{Declaration, Expression, Statement};
+    use oxc_ast::ast::{Declaration, Statement};
 
     for stmt in &program.body {
         let Statement::ExportDeclaration(export) = stmt else {
@@ -1355,18 +1450,13 @@ pub fn app_grant_export(
             message,
         };
         let literal = match var.declarations.as_slice() {
-            [d] if var.kind.is_const() => match &d.init {
-                Some(Expression::StringLiteral(s)) => s.value.as_str(),
-                Some(Expression::TemplateLiteral(t)) if t.expressions.is_empty() => t
-                    .quasis
-                    .first()
-                    .and_then(|q| q.value.cooked.as_ref())
-                    .and_then(|s| s.as_str()),
-                _ => None,
-            },
+            [d] if var.kind.is_const() => d
+                .init
+                .as_ref()
+                .and_then(|init| constant_string(program, init, 0)),
             _ => None,
         }
-        .ok_or_else(|| error("declare grants as a standalone export const grants = '…'"))?;
+        .ok_or_else(|| error(COMPUTED_GRANTS))?;
         let mut fetch = Vec::new();
         let mut files = Vec::new();
         let mut write_files = Vec::new();
@@ -1397,7 +1487,7 @@ pub fn app_grant_export(
             files,
             write_files,
             secrets,
-            lines: literal.to_owned(),
+            lines: literal,
         }));
     }
     Ok(None)

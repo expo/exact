@@ -213,7 +213,7 @@ pub(crate) fn prepare(
         }
         if modules.is_empty() {
             exact_js_ts_build::app_grant_export(&parsed.program, &mut grants)
-                .map_err(|e| e.message)?;
+                .map_err(|e| e.located(&name, source))?;
         }
         let semantic = oxc_semantic::SemanticBuilder::new()
             .with_build_nodes(true)

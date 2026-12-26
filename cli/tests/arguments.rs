@@ -214,7 +214,10 @@ fn a_session_opened_for_ios_takes_a_style_that_only_ios_draws() {
     };
     let pager = "component App:\n  view:\n    scroll height=100 scroll-snap-type=\"y mandatory\":\n      view height=100 scroll-snap-align=\"start\" scroll-snap-stop=\"always\"\n";
     let preview = started(pager, None);
-    assert!(preview.contains("scroll_snap_stop"), "{preview}");
+    assert!(
+        preview.contains("`scroll-snap-stop` (app.contract:4)"),
+        "{preview}"
+    );
     assert_eq!(started(pager, Some("ios")), "ready");
     assert_eq!(started(pager, Some("web")), "ready");
     let typo = started("component App:\n  view:\n    text missing\n", Some("ios"));

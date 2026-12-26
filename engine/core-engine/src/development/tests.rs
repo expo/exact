@@ -233,9 +233,45 @@ fn preview_cannot_answer_a_url_request_or_present_a_share_sheet() {
 "#,
     );
     let refusal = CoreEngine::compiled(&app, 1).err().unwrap();
-    for key in ["command.openURL.reply", "command.share"] {
-        assert!(refusal.contains(key), "{refusal}");
+    for call in ["`openURL` (app.contract:3)", "`share` (app.contract:4)"] {
+        assert!(refusal.contains(call), "{refusal}");
     }
+    assert!(!refusal.contains("command."), "{refusal}");
+}
+
+#[test]
+fn a_refused_package_call_names_its_function_and_line() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"example.sign","name":"Sign"},"packages":["@exact/auth-session"]}"#,
+    )
+    .unwrap();
+    let app = compile(
+        &dir,
+        r#"use openAuthSession, AuthResult from "@exact/auth-session"
+
+component App:
+  mutation signed as shape AuthResult
+  action signIn:
+    send signed = openAuthSession(url="https://a.test/x", callback="https://app.test/cb", state="s")
+  view:
+    button "Sign in" press=signIn
+"#,
+    );
+    let call = "the call to `openAuthSession` from `@exact/auth-session` (app.contract:6)";
+    let opened = CoreEngine::compiled(&app, 1).err().unwrap();
+    let tested = CoreEngine::compiled_for_test(&app, 1, false).err().unwrap();
+    for refusal in [&opened, &tested] {
+        assert!(refusal.contains(call), "{refusal}");
+        assert!(refusal.contains("in a browser with `exact"), "{refusal}");
+        for key in ["modules.send", "send.modules", "completion.modules"] {
+            assert!(!refusal.contains(key), "{refusal}");
+        }
+    }
+    // A test that Exact compiles for the test host never meets this refusal, so only the
+    // opened session can point to `answer call`.
+    assert!(opened.contains("`answer call`"), "{opened}");
 }
 
 #[test]
