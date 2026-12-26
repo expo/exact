@@ -365,7 +365,7 @@ fn granted(
 
 /// Inspect selected modules without running Gradle or publishing provider files.
 pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Result<()> {
-    crate::world_table::check_world(app)?;
+    crate::world_table::check_world(app, plan)?;
     let root = app.canonicalize().map_err(|e| e.to_string())?;
     let packages = local::native_packages(plan)?;
     let routes = local::protocol_routes(&root)?;
@@ -434,7 +434,9 @@ pub fn stage_hybrid(
 ) -> Result<(usize, u32)> {
     let config = crate::hybrid_verify::app_config(app)?;
     let world = crate::world_table::parse_worlds_value(&config)?;
-    let min_sdk = crate::hybrid_verify::minimum_sdk(&config, world.is_some())?;
+    let surfaces = crate::world_table::surfaces::admit(&config, plan)?;
+    let draws = world.is_some() || !surfaces.is_empty();
+    let min_sdk = crate::hybrid_verify::minimum_sdk(&config, draws)?;
     let packages = local::native_packages(plan)?;
     let mut providers = String::new();
     let mut views = String::new();

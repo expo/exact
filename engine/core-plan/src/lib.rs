@@ -129,6 +129,12 @@ pub const COLOR_WELLS: bool = cfg!(all(
 const REVEAL_RESULTS: bool = cfg!(any(not(exact_core_product), exact_reveal_results));
 /// Whether a row can say that its swipe actions opened or closed (LLP 1263.004 D14).
 pub const SWIPE_TOGGLES: bool = cfg!(any(not(exact_core_product), exact_swipe_toggles));
+/// Whether an app's own Rust can draw a canvas here (LLP 1009). Such a canvas can fail.
+pub const SURFACES: bool = cfg!(any(
+    not(exact_core_product),
+    exact_apple_world,
+    exact_android_surfaces
+));
 /// Whether a field gives an action its range and takes it back (LLP 1258.001 D3.2).
 const TEXT_RANGES: bool = cfg!(any(not(exact_core_product), exact_text_ranges));
 /// Whether an action can ask where a scroller is.
@@ -877,7 +883,7 @@ impl Links {
             || players
             || host == AdmissionHost::Gtk
             || (host == AdmissionHost::AndroidCanvas
-                && (IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0))
+                && (SURFACES || IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0))
             || (host == AdmissionHost::Portable && self.property_mask & IMAGE_ERRORS != 0);
         #[cfg(all(exact_native, exact_core_product))]
         let authored = false;

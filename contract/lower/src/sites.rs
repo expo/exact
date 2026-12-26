@@ -628,8 +628,9 @@ impl Sites {
                     | CaptureSites::Publication { omissions: true }
             ),
             capture_uses: capture != CaptureSites::Verification,
-            surface_signatures: for_host.then(Default::default),
-            needs_signatures: capture != CaptureSites::Admission,
+            surface_signatures: (for_host || capture == CaptureSites::WithOmissions)
+                .then(Default::default),
+            needs_signatures: matches!(capture, CaptureSites::Publication { .. }),
             binding_spans: for_host.then(|| BindingSpans {
                 literal_props: capture == CaptureSites::Admission,
                 ..Default::default()

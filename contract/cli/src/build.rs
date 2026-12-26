@@ -523,6 +523,7 @@ fn build(session: &mut contract::CompileSession, options: &Options) -> ExitCode 
             &bytes,
             source_map,
             declarations.map(|types| types.text.clone()),
+            source_map.surface_calls(&plan),
         )
     });
     let sidecars: Vec<_> = map_path

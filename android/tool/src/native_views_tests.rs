@@ -262,6 +262,7 @@ fn seeded_hybrid_verify_enforces_native_view_p9_isolation_and_presence() {
         manifest: None,
         package: "dev.exact.mapapp".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };

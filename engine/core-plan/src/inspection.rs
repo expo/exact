@@ -611,10 +611,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let has_refreshing = has_prop(PropId::Refreshing);
     let has_submit = lookup("handlers.event.submit").is_some();
     let has_error = lookup("handlers.event.error").is_some();
-    let surfaces = cfg!(any(not(exact_core_product), exact_apple_world))
-        && (apple || host == AdmissionHost::Gtk);
+    let surfaces = SURFACES && (apple || matches!(host, AndroidCanvas | AdmissionHost::Gtk));
     let reports = AUDIO_REPORTS && (apple || host == AndroidCanvas);
-    let no_images = reports && !apple && !IMAGE_NODES && SELECT & links.property_mask & IMAGES == 0;
+    let no_images = (reports || surfaces)
+        && !apple
+        && !IMAGE_NODES
+        && SELECT & links.property_mask & IMAGES == 0;
     #[cfg(feature = "desktop-audio")]
     let media = links
         .native

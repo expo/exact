@@ -1625,6 +1625,7 @@ dependencies = [
  "exact-pkg-passkeys",
  "exact-plan",
  "exact-schema",
+ "exact-surface-build",
  "exact-toolchain-api",
  "exact-vector",
  "flate2",
@@ -1945,6 +1946,7 @@ dependencies = [
  "exact-static-web",
  "exact-stdlib",
  "exact-store-file-host",
+ "exact-surface-build",
  "exact-toolchain-api",
  "exact-trust",
  "exact-vector",
@@ -4430,6 +4432,17 @@ version = "0.1.0"
 dependencies = [
  "p256",
  "ring",
+]
+
+[[package]]
+name = "exact-surface-build"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-core-plan",
+ "exact-plan",
+ "exact-schema",
+ "toml",
 ]
 
 [[package]]

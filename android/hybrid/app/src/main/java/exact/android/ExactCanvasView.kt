@@ -29,7 +29,7 @@ class ExactCanvasView(
     private val onGestureCommit: (Long, Int, Int, Int, String) -> Unit,
     // Sync native overlays after local scrolling or a change in glass coverage.
     private val onLocalScroll: () -> Unit,
-) : KeyCanvas(context) {
+) : SurfaceCanvas(context) {
     internal val density = resources.displayMetrics.density
     @JvmField internal val symbols = ExactSymbolRenderer()
     internal fun releaseSettlement(id: Int, wireKind: Int): (() -> Unit)? {
@@ -625,7 +625,7 @@ class ExactCanvasView(
 
     private fun drawPage(canvas: Canvas) {
         // A blur's recording starts from the ground.
-        val ground = if (isGround && !scene.backdrops.recording) themeState.surfaceArgb(isDarkMode) else 0
+        val ground = if (isGround && !scene.backdrops.recording && !isOverSurface) themeState.surfaceArgb(isDarkMode) else 0
         if (drawPbFrame != null) {
             primitives.drawGround(canvas, 0, width, height, ground)
         } else {

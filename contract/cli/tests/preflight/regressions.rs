@@ -699,6 +699,7 @@ component App:
         &plan.encode(),
         &map.unwrap(),
         None,
+        Default::default(),
     ))
     .unwrap();
     assert_eq!(rows["packages"][0]["name"], "@exact/clipboard");
