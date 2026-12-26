@@ -1301,20 +1301,33 @@ component Card():
         let admission = exact_core_link::admit_ios(&plan, false).unwrap();
         assert!(admission.missing.is_empty(), "{:?}", admission.missing);
         // The links of an app select the reader of such rows, and nobody else's do.
-        let links = |plan| exact_core_link::emit_native(plan, false, false, true, false).unwrap();
-        let child = exact_core_plan::paint::PRESSED_CHILDREN;
         let own = "component App:\n  view:\n    button \"A\":\n      :active:\n        scale=0.9\n";
         let own = compile(own);
         let selects = |links: &str| {
             let units = links.split("paint::fixed_with::<").skip(1);
             let units = units.map(|rest| rest.split('>').next().unwrap());
-            units
-                .map(|bits| bits.parse::<u32>().unwrap())
-                .any(|bits| bits & child != 0)
+            let mut units = units.map(|bits| bits.parse::<u32>().unwrap());
+            units.any(|bits| bits & exact_core_plan::paint::PRESSED_CHILDREN != 0)
         };
-        let named = links(&plan);
-        assert!(selects(&named) && !selects(&links(&own)));
-        assert!(named.contains("press_background_color(") && named.contains("press_scale("));
+        for (plan, named) in [(&plan, true), (&own, false)] {
+            let host = exact_core_plan::AdmissionHost::UIKit;
+            let mut gaps = exact_core_link::ProductGaps::default();
+            let reach = exact_core_link::Reach::Plan;
+            let ios = exact_core_link::emit_apple_with_sites(
+                plan,
+                false,
+                false,
+                host,
+                Some(true),
+                reach,
+                &mut gaps,
+            );
+            for links in [ios.unwrap().0, exact_core_link::emit_android(plan).unwrap()] {
+                assert_eq!(selects(&links), named, "{links}");
+                assert!(links.contains("press_scale("), "{links}");
+                assert_eq!(links.contains("press_background_color("), named, "{links}");
+            }
+        }
         let host = HostInputs {
             viewport: Viewport {
                 width: 390.0,
