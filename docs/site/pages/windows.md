@@ -155,7 +155,7 @@ A link with `aria-keyshortcuts="Meta+,"` becomes the **Settings** item in the ap
 
 ## Show the window full screen
 
-On the web and in a Mac or Windows app, `requestFullscreen()` shows the page or the window full screen, and `exitFullscreen()` takes it back. This button and the F key do both. A browser hears the key once `app.json` has [`"web_shortcuts": {}`](interactions.md#keyboard):
+On the web and in a Mac, Linux or Windows app, `requestFullscreen()` shows the page or the window full screen, and `exitFullscreen()` takes it back. This button and the F key do both. A browser hears the key once `app.json` has [`"web_shortcuts": {}`](interactions.md#keyboard):
 
 ```contract
 type Window = { fullscreen: bool }
@@ -171,12 +171,13 @@ component App:
     button (view.fullscreen ? "Leave full screen" : "Full screen") aria-keyshortcuts="F" press=toggle
 ```
 
-`fullscreen` changes once the system has made the change, and also when the person presses Escape in a browser or on Windows, or uses the green button on a Mac. If the request is refused, it stays `false`.
+`fullscreen` changes once the system has made the change, and also when the person presses Escape in a browser, on Linux or on Windows, or uses the green button on a Mac. If the request is refused, it stays `false`.
 
 - **Web:** call `requestFullscreen()` directly from a press or a key. A browser refuses it a few seconds after the last press, so do not wait for a timer or a reply. While one [element](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web) has the screen, `fullscreen` is `true` as well. It stays `false` when the person puts the browser itself in full screen. Safari on iPhone refuses the request for a page.
 - **macOS:** the window moves to its own Space. A hidden or minimized window and Settings stay as they are.
 - **Windows:** the window covers its display without its frame and its menu bar. The app does not hear the Escape that leaves full screen. A window that closes in full screen opens at its earlier size and place. A hidden or minimized window stays as it is, and so does one that [covers every display](platforms/windows.md#cover-every-display).
-- **iOS, Android and Linux:** `exact check` refuses both commands. An iOS or Android app already fills the screen.
+- **Linux:** the window covers its display without its title bar and its menu bar, whose shortcuts still work. The app does not hear the Escape that leaves full screen. `fullscreen` is also `true` when the person or the desktop made the window full screen, and Escape then goes to the app. An app with a collection or an account can use both commands but cannot read `exactViewport()`. A game, an app with live activities and an app with live signed updates have neither command.
+- **iOS and Android:** `exact check` refuses both commands. The app already fills the screen.
 
 ## Window size and relaunch
 
