@@ -2314,6 +2314,7 @@ grow = [
   [27, "Let an app that calls an Exact package pass exact verify. `exact verify` stopped with `verify.incomplete` in an app that sends to an `@exact/` package, because no hostless model presents one."],
   [23, "A browser test changes the page's viewport and waits for the frame that has the new size"],
   [2, "Give the named hosts of a session their own file. `session/src/hosts.rs` held 1,498 of the 1,500 lines that a file may have."],
+  [6, "Give the socket and the loop of a session their own files. `session/src/lib.rs` held 1,471 of the 1,500 lines that a file may have."],
 ]
 
 [[piece]]
