@@ -274,6 +274,9 @@ pub fn parse_keyframe_animation(
                 rotate: None,
                 background: None,
             };
+            if frame.transform.is_some() {
+                return None;
+            }
             for (prop, val) in &frame.values {
                 match prop {
                     Property::Opacity => {

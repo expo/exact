@@ -1134,6 +1134,26 @@ fn fixed_position_is_web_only_and_outside_virtual_rows() {
             out.findings
         );
     }
+    let keyframes = "keyframes k:\n  from transform=\"skewX(5deg)\"\n  to transform=\"none\"\ncomponent App:\n  view:\n    box animation=\"k 1s\"\n";
+    for list in [
+        "component App:\n  view:\n    box transform=\"scaleY(2) skewX(5deg)\"\n",
+        keyframes,
+    ] {
+        let web = check("web", list);
+        assert_eq!(web.exit_code, 0, "{:?}", web.findings);
+        for host in ["ios", "android", "macos", "linux", "windows"] {
+            let out = check(host, list);
+            assert_ne!(out.exit_code, 0, "{host}");
+            assert!(
+                out.findings.iter().any(|f| f
+                    .message
+                    .contains("`skewX()` in `transform` is drawn on the web only")
+                    && f.range.is_some()),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
     let choice = r#"component App:
   state pinned = false
   view:
