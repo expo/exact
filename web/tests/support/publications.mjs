@@ -282,10 +282,10 @@ component App:
     expect(result.stdout.toString()).toContain('web_routes.client_shell');
   });
   test('a reserved literal cannot be generated for another named route', () => {
-    const manifest = {app:{id:'dev.exact.path',name:'Path'},web_routes:{reserved_literals:true,client_shell:true}};
+    const manifest = {app:{id:'dev.exact.path',name:'Path'},web_routes:{client_shell:true}};
     for (const [name, pattern, arg, valid] of [
       ['literal','/items/:id','"new"',false],
-      ['dynamic','/items/:id','code',false],
+      ['dynamic','/items/:id','code',true],
       ['other','/items/:id','"newer"',true],
       ['disjoint','/items/by-id/:id','code',true],
     ]) {

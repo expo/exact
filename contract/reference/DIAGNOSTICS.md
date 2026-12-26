@@ -360,6 +360,26 @@ component App:
 1:15 [syntax-color-profile-name] a color profile's name is a dashed ident, as CSS's: `--brand`, found `brand`
 ```
 
+### `syntax-commit-text-range`
+
+```contract
+component App:
+  state saved: TextRange? = none
+  mutation result as shape RangeResult
+  action insert:
+    match saved:
+      some(range):
+        send result = commitTextRange(range, "Buy milk")
+      none:
+        saved = none
+  view:
+    button "Insert" press=insert
+```
+
+```text
+7:39 [syntax-commit-text-range] Write `commitTextRange(range=saved, replacement=some(text))`, or `replacement=none` to only check the range.
+```
+
 ### `syntax-continuation-indent`
 
 ```contract
@@ -636,7 +656,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember layout`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-expected-string`
@@ -4483,6 +4503,26 @@ component A:
 a template part must be a number, string, or bool, not `…`…
 ```
 
+### `type-text-range`
+
+```contract
+component App:
+  state saved: TextRange? = none
+  mutation result as shape RangeResult
+  action insert:
+    match saved:
+      some(range):
+        send result = commitTextRange(range=range, replacement="Buy milk")
+      none:
+        saved = none
+  view:
+    button "Insert" press=insert
+```
+
+```text
+7:64 [type-text-range] `replacement=` takes the new text as `some(text)`, or `none` to only check the range, not `string`
+```
+
 ### `type-timer`
 
 ```contract
@@ -4537,7 +4577,7 @@ component A:
 ```
 
 ```text
-3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`
+3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
 ```
 
 ### `type-unknown-action`
@@ -5129,6 +5169,13 @@ Read the full message for this ID in the compiler output for your program.
 expected surface names mapped to argument declarations with a `name` string
 ```
 
+### `analyze-surface-shader`
+
+```text
+`exactSurface("…")` could read more than one shader canvas: give each canvas an `id` of its own
+`shader` needs `src`, a WGSL file under assets/: `shader(src="assets/fog.wgsl")`
+```
+
 ### `analyze-task-delay-clock`
 
 ```contract
@@ -5575,7 +5622,7 @@ component App:
 ```
 
 ```text
-4:3 [route-shadowed] person and newPerson both match /people/new. Choose disjoint patterns.
+4:3 [route-shadowed] person and newPerson both match /people/new. Declare newPerson first. Of two routes that match one URL, the first in the table opens it.
 ```
 
 ### `route-sheet-options`
@@ -6017,6 +6064,9 @@ an arrow function is only the argument of `xs.map(…)` or `xs.filter(…)`
 ### `lower-asset-path`
 
 ```text
+… `…` is a role. On a map, write its SF Symbol, `symbol:sf/…`.
+… `…` is no SF Symbol. Write `symbol:sf/<name>`.
+… `…` is not a file of the app. Add a PNG or JPEG file under assets/ and write "assets/<name>".
 … `…` is outside assets/, the folder every host ships the app's pictures and media from; move the file under assets/ and write "assets/…"
 … `…` spells the …/ folder in another case, which a case-sensitive file system (Linux, a web server) does not find; write it "…/…" in lowercase
 ```
@@ -6750,7 +6800,7 @@ component App:
 ```
 
 ```text
-12:13 warning [lower-delete-row] `delete=` is a list row's swipe to delete, and this element is no row of a `list`, so it does nothing here: put it on a row of a grouped list's `section`, or on a row of a `list` whose rows go down the page (docs/recipes/list-rows.md)
+12:13 warning [lower-delete-row] `delete=` is a list row's swipe to delete, and this element is no row of a `list`, so it does nothing here: put it on a row of a grouped list's `section`, or on a row of a `list` whose rows go down the page. The web, Linux and Windows refuse it there (docs/recipes/list-rows.md)
 ```
 
 ### `lower-details`
@@ -7450,7 +7500,7 @@ component A:
 ```
 
 ```text
-2:8 [lower-keyframe-property] `width` cannot animate: keyframes take opacity, translate, scale, rotate, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function
+2:8 [lower-keyframe-property] `width` cannot animate: keyframes take opacity, translate, scale, rotate, transform, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function
 ```
 
 ### `lower-keyframes`
@@ -8339,7 +8389,7 @@ component App:
 ```
 
 ```text
-14:11 warning [lower-row-delete-button] if this button deletes the row, write `delete=<its press>` on the row and iOS offers it as a swipe (docs/recipes/list-rows.md)
+14:11 warning [lower-row-delete-button] if this button deletes the row, write `delete=<its press>` on the row and iOS, macOS and Android offer it as a swipe; the web, Linux and Windows refuse `delete` (docs/recipes/list-rows.md)
 ```
 
 ### `lower-row-lookup`
@@ -8917,6 +8967,13 @@ component App:
 3:5 warning [lower-text-px-width] this box's absolute `width` keeps its width bounded while its text can grow at accessibility sizes and may overrun it: express the width and its bounds in `rem` (for example, `width="3rem"`) so they follow the root font, or let the content determine the width. Native Apple controls use the Apple control font, which can scale with Dynamic Type; web controls inherit, and Linux control defaults are fixed
 ```
 
+### `lower-text-range`
+
+```text
+A password field gives no `TextRange`, because the range would lead back to the secret. Let the person edit the field.
+`TextRange` requires iOS or macOS, where the editor checks and undoes the edit. On this host take the `InputEvent` and write the field's whole value.
+```
+
 ### `lower-theme-name`
 
 ```text
@@ -8990,23 +9047,6 @@ component A:
 5:19 [lower-timeline-row] `keyframes ring` animates `r`, and this `animation` follows an `animation-timeline`: a timeline drives paint rows only (opacity, translate, scale, rotate, the colours, box-shadow), never layout or geometry
 ```
 
-### `lower-timer-computed`
-
-```contract
-component App:
-  state delay = 250
-  action retry:
-    delay = delay * 2
-  task backoff mount:
-    after(delay, retry)
-  view:
-    text delay.toString()
-```
-
-```text
-6:11 [lower-timer-computed] Give `task backoff` a `when` or `key=` to read the delay when it arms. For a mount task, write a literal such as `after(1000, …)`.
-```
-
 ### `lower-timer-interval`
 
 ```contract
@@ -9022,23 +9062,6 @@ component A:
 
 ```text
 6:5 [lower-timer-interval] `every` needs a whole number of milliseconds, at least 1; given 0: a tick each display frame is `every(frame, …)`
-```
-
-### `lower-timer-literal`
-
-```contract
-component A:
-  state n = 1
-  action tick:
-    n = n + 1
-  task t mount:
-    every(n, tick)
-  view:
-    text "a"
-```
-
-```text
-6:11 [lower-timer-literal] `every` needs a literal interval such as `every(1000, …)`. For a delay that changes between attempts, use `after(delay, action)` on a task keyed by the attempt.
 ```
 
 ### `lower-timer-wait`
@@ -9441,6 +9464,7 @@ Use `…` from `…` as a Contract resource. TypeScript can call only `async` an
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
 `…` is a stream. Use a `read` for `pages` or `for`, or subscribe once without either clause.
+`…` is a surface of `…`: a canvas draws it, `canvas surface=…(…)`
 `…` is an event of `…`: the root hears it, `…=action` on the root component's outermost node
 ```
 
@@ -9510,10 +9534,12 @@ Remove … for `…` or choose a supported target. …
 Use openBrowser from … on … in a standalone app without ….
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
+`shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web only
 `…` does not support the `…` slice on `…`. …
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
 … cannot load `exact:secrets`. Remove the import from this target's entry.
+… does not draw app surfaces yet. Build this app for iOS or macOS, or leave the canvas out.
 … is not supported on `…`: …
 ```
 
@@ -9856,7 +9882,8 @@ No `…` has id `…`
 ```text
 Give map either `…` or the corresponding children.
 Invalid default for `…` prop `…`
-Use map-marker, map-polyline or map-polygon directly under map. Put a single child under each optional if.
+Use map-marker, map-polyline or map-polygon under map. An if or a for can hold them, and nothing can be inside them.
+`mapType` picks a MapKit look and needs iOS or macOS. On the web, the style file of `styleUrl` sets the look.
 `…` on `…` is `…`, as its package declares it, not `…`
 `…` requires the prop `…`
 ```
@@ -10106,7 +10133,7 @@ component A:
 ```
 
 ```text
-[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, prefersColorScheme, colorGamut, dynamicRange, displayMode, fullscreen, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, gpuTier, accessibilityTextSize, update
+[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, prefersColorScheme, colorGamut, dynamicRange, displayMode, fullscreen, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, gpuTier, accessibilityTextSize, update
 ```
 
 ### `bake-zero-size`
@@ -11667,9 +11694,9 @@ a snapshot has no timer or `every`; return dated entries from the refresh functi
 ### `snapshot-viewport`
 
 ```text
-`snapshot_viewport.segments` needs a list of a declared rectangle record; declare `segments: …[]` and `type … = { x: number, y: number, width: number, height: number }`
-`snapshot_viewport.segments`: `….…` is `number` in the viewport fact; declare it `…: number`
-`snapshot_viewport.segments`: `…` has a field `…` the viewport fact does not supply; use only `x`, `y`, `width` and `height`
+`snapshot_viewport.…` needs …; declare `…: ……` and `type … = { …: number }`
+`snapshot_viewport.…`: `….…` is `number` in the viewport fact; declare it `…: number`
+`snapshot_viewport.…`: `…` has a field `…` the viewport fact does not supply; use only `…` and `…`
 `…` is declared with another shape in `…`; every component reads the family's size through one shape
 `…` needs a declared shape of the viewport's fields: declare `type … = { width: number, height: number }`
 `…` needs its shape: `inject` with `…: <shape>` of `width` and `height`

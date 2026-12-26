@@ -122,6 +122,16 @@ pub mod orientation;
 mod origin_hooks;
 mod publication;
 mod publish;
+#[cfg(all(
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_text_ranges)
+))]
+mod range_commits;
+#[cfg(all(
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_text_ranges)
+))]
+pub use range_commits::RangeCommit;
 #[cfg(not(exact_native))]
 mod publisher;
 mod refusal;

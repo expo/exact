@@ -155,15 +155,25 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
 
     /// A released bar rests on a snap position, when its scroller has some.
     pub(super) fn release_bar(&mut self) -> bool {
-        let Some((node, axis, _)) = self.pointing.grip.take() else {
-            return false;
-        };
+        let held = self.pointing.grip.take();
+        held.map(|(node, axis, _)| self.rest(node, axis)).is_some()
+    }
+
+    /// Move a pane to a place, and rest on the nearest snap position as a released bar does.
+    pub fn seek(&mut self, node: u32, axis: Axis, wanted: f32) {
+        self.place(node, axis, wanted);
+        // A list mounts the rows around another place later, and their stops with them.
+        if !self.engine.holds_window(node) {
+            self.rest(node, axis);
+        }
+    }
+
+    fn rest(&mut self, node: u32, axis: Axis) {
         let stops = &stops(&self.snapshot, &self.companion, node)[axis as usize];
         if let Some((from, most, page)) = self.extent(node, axis).filter(|_| !stops.is_empty()) {
             let rest = stops.destination(from.into(), page.into(), (most + page).into());
             self.place(node, axis, rest as f32);
         }
-        true
     }
 
     fn drag_bar(&mut self, node: u32, axis: Axis, (x, y): (f32, f32), grip: f32) {
@@ -196,9 +206,8 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         }
     }
 
-    /// The offset, the furthest offset and the length of the port on one axis. The offset can
-    /// be past the furthest one since the content or the port changed.
-    fn extent(&self, node: u32, axis: Axis) -> Option<(f32, f32, f32)> {
+    /// The displayed offset, maximum offset and length of the port on one axis.
+    pub fn extent(&self, node: u32, axis: Axis) -> Option<(f32, f32, f32)> {
         let (clip, most) = self.port(node)?;
         Some(match axis {
             Axis::Down => (self.offset(node).min(most), most, clip.height),
@@ -218,13 +227,16 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             return None;
         }
         let stops = &stops(&self.snapshot, &self.companion, node)[axis as usize];
-        match stops.is_empty() {
-            true => Some(wanted),
-            false => stops.step(from, wanted, page.into(), (most + page).into()),
+        if stops.is_empty() {
+            return Some(wanted);
         }
+        let next = stops.step(from, wanted, page.into(), (most + page).into());
+        // A list that holds only the rows near its port may not know the next stop.
+        next.or_else(|| self.engine.holds_window(node).then_some(wanted))
     }
 
-    fn travel(&mut self, node: u32, axis: Axis, by: f32) {
+    /// Move one pane by a distance, respecting its snap positions.
+    pub fn travel(&mut self, node: u32, axis: Axis, by: f32) {
         if let Some(wanted) = self.destination(node, axis, by) {
             self.place(node, axis, wanted);
         }

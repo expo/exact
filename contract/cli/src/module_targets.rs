@@ -6,8 +6,9 @@ use crate::{
     CompileError, Origin, SourceMap,
 };
 use contract_syntax::Span;
+use exact_kernel_style::PropId;
 use exact_module_schema::local;
-use exact_plan::{Opcode, Plan, StrId};
+use exact_plan::{BindingKind, Opcode, Plan, StrId};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -351,6 +352,21 @@ pub(crate) fn check_target(
     })
 }
 
+fn picks_map_type(plan: &Plan) -> bool {
+    let reads = |code, word: &str| {
+        exact_plan::bytecode::instructions(plan.code(code))
+            .flatten()
+            .any(|i| i.op == Opcode::Str && plan.str(StrId(i.args[0] as u32)) == word)
+    };
+    plan.nodes.iter().any(|node| {
+        let has = |prop: PropId, word| {
+            let mut props = node.bindings.iter().map(|id| plan.binding(id));
+            props.any(|b| b.kind == BindingKind::Prop && b.id == prop as u16 && reads(b.expr, word))
+        };
+        has(PropId::NativeViewModuleName, "exact-map") && has(PropId::NativeViewProps, "mapType")
+    })
+}
+
 fn check_target_with(
     plan: &Plan,
     target: &str,
@@ -358,11 +374,21 @@ fn check_target_with(
     input: &Path,
     declaration: impl Fn(&str, &str) -> Option<Value>,
 ) -> Result<(), Vec<CompileError>> {
-    if let Some(error) = reminder_refusal(plan, target) {
+    if let Some(error) =
+        reminder_refusal(plan, target).or_else(|| crate::shader::target_refusal(plan, target))
+    {
         return Err(vec![error]);
     }
     if !can_select_rows(target) && exact_core_plan::lists::uses_selection(plan) {
         return Err(vec![list_selection_refusal(target, Span::default())]);
+    }
+    if target == "web" && picks_map_type(plan) {
+        let message = "`mapType` picks a MapKit look and needs iOS or macOS. On the web, the style file of `styleUrl` sets the look.";
+        return Err(vec![name_error(
+            "contract-view-prop",
+            message.into(),
+            Span::default(),
+        )]);
     }
     if sources.is_none() && target != "web" && binds_dialog(plan) {
         return Err(vec![dialog_bind_refusal(target, Span::default())]);
@@ -498,6 +524,8 @@ struct SavedAdmission<T> {
     source_root: String,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     linked_locals: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    used_elsewhere: BTreeSet<String>,
     packages: T,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     declarations: Option<String>,
@@ -594,6 +622,7 @@ fn encode_admission(
         importer: portable_path(&sources.admission_importer),
         source_root: portable_path(&sources.admission_root),
         linked_locals: sources.linked_locals.clone(),
+        used_elsewhere: sources.used_elsewhere.clone(),
         packages,
         declarations,
         text_template,
@@ -877,6 +906,18 @@ pub fn admit_saved_web_plan(
                         .collect(),
                 })
         })
+        // A saved plan has no sources to say that another target uses a package.
+        .chain(
+            std::iter::once(&primary)
+                .chain(&entries)
+                .flat_map(|entry| &entry.record.used_elsewhere)
+                .filter(|name| crate::preflight::lists_package(&document.0, name))
+                .map(|name| crate::preflight::PackageUse {
+                    name,
+                    metadata: None,
+                    operations: BTreeMap::new(),
+                }),
+        )
         .collect();
     let carried_watch = carried
         .iter()

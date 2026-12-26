@@ -110,15 +110,18 @@ pub(super) fn resolve_line(
     if m.a == 1 {
         return resolve_line_flex(items, capacity, false, 1);
     }
-    fill_deferred_minimums(items, ctx.tree, env, cold.leaf_memos)?;
+    let tree = ctx.tree;
+    fill_deferred_minimums(items, tree, env, cold.leaf_memos)?;
     for it in items.iter_mut() {
         if cold.recording_obs() {
             it.set_shrinks(it.shrink > 0.);
         }
-        if !it.needs_auto_min() || factor(it.shrink) == 0. || !it.is_container() {
+        if !it.needs_auto_min() || factor(it.shrink) == 0. {
             continue;
         }
-        if height_sets_width(m, ctx, cold, it.node) {
+        if tree.style(it.node).leaf_sizing.is_replaced()
+            || it.is_container() && height_sets_width(m, ctx, cold, it.node)
+        {
             return None;
         }
         it.tried = OptU::some(U::MAX);

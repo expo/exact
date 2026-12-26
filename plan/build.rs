@@ -924,7 +924,7 @@ fn main() {
         .join(" | ");
     let _ = writeln!(
         w,
-        "    fn requires_pages(self) -> bool {{ matches!(self, {pages}) }}"
+        "    /** Whether the instruction reads the `resource_pages` table. */ pub fn requires_pages(self) -> bool {{ matches!(self, {pages}) }}"
     );
     let _ = writeln!(w, "    /// The operand layout.");
     let _ = writeln!(

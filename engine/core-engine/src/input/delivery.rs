@@ -35,6 +35,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// Whether the action of a handler ends with a `TextRange` that the event supplies.
+    #[cfg(all(
+        exact_native,
+        not(exact_core_no_std),
+        any(not(exact_core_product), exact_text_ranges)
+    ))]
+    pub(in super::super) fn takes_text_range(&self, id: SlotId, kind: EventKind) -> bool {
+        let row = self.session.as_ref().and_then(|s| s.handler_row(id, kind));
+        row.is_some_and(|row| {
+            let params = self.plan.action(row.action).params;
+            params.len > row.args.len
+                && (params.iter().last())
+                    .is_some_and(|p| self.plan.is_text_range(self.plan.param(p).ty))
+        })
+    }
+
     pub(in super::super) fn deliver_action_args(
         &mut self,
         id: SlotId,

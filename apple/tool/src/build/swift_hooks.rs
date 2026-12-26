@@ -117,6 +117,12 @@ func loadDeliveryPlan(_ view: SessionView) -> Data? {
 func closeDeliveryHost(_ view: SessionView) { DeliveryHost.detach(from: view) }
 ";
 
+/// The numbers in a plan point into these files, so the release that brings the plan brings them.
+const PLAN_FILE_HOOKS: &str = "\
+func deliveryPlanFiles(_: DeliveryHost) -> [String] { [\"vectors.bin\"] }
+func deliveredVectors(_ view: SessionView) -> Data? { DeliveryHost.planFile(\"vectors.bin\", attachedTo: view) }
+";
+
 /// Delivery hooks for an origin product with `delivery.json`: the start reads the active
 /// release's envelope, and the mounted view takes the host for first pixel and the update check.
 const ORIGIN_DELIVERY_HOOKS: &str = "\
@@ -293,6 +299,8 @@ pub(super) struct SwiftHooks {
     pub spaced_fields: bool,
     pub field_input: bool,
     pub field_keys: bool,
+    /// A canvas opens the software keyboard.
+    pub canvas_keyboard: bool,
     pub shortcuts: bool,
     pub press_detail: bool,
     pub popover_side: bool,
@@ -313,6 +321,10 @@ pub(super) struct SwiftHooks {
     pub atom_checks: bool,
     pub field_atom_checks: bool,
     pub atom_press_checks: bool,
+    pub run_checks: bool,
+    pub selected_run_checks: bool,
+    /// A label can own the selection of its paragraph.
+    pub selected_labels: bool,
     pub growing_textarea: bool,
     pub markdown: bool,
     pub native_hints: bool,
@@ -557,6 +569,8 @@ impl SwiftHooks {
             atom_checks, "atoms", "AtomChecks";
             field_atom_checks, "field-atoms", "FieldAtomChecks";
             atom_press_checks, "press-atoms", "AtomPressChecks";
+            run_checks, "runs", "RunChecks";
+            selected_run_checks, "selected-runs", "SelectedRunChecks";
             fields_acceptance, "fields", "FieldChecks";
             image_acceptance, "image", "ImageProductChecks";
             list_acceptance, "list", "ListChecks";
@@ -725,7 +739,8 @@ struct HistoryPop {
             let attribute = swift(controls, "", "@inline(__always) ");
             let inline = swift(controls, " && !(view is InlineLabel)", "");
             let menu = swift(menu_interactions, " && !hasMenuInteraction(view)", "");
-            writeln!(out, "  {attribute}func isNonInteractiveTextView(_ view: UIView) -> Bool {{ view is UILabel{inline}{menu} }}").unwrap();
+            let selection = swift(self.selected_labels, " && !showsSelection(view)", "");
+            writeln!(out, "  {attribute}func isNonInteractiveTextView(_ view: UIView) -> Bool {{ view is UILabel{inline}{menu}{selection} }}").unwrap();
         }
         let bench = self.tier2_text && self.tier2_stress_lab;
         methods! { out;
@@ -745,7 +760,7 @@ struct HistoryPop {
                 self.appearance, "reorderPaintLayer(_ id: UInt32) -> CALayer?" => self.paint_layer(), "nil";
             }
             swift_sources! { out;
-                self.row_recycle => ["  @MainActor func reorderEnqueueScroll(_ scroll: UIScrollView, interactive: Bool) { enqueueReorderAutoScroll(scroll, interactive: interactive) }\n"]
+                self.row_recycle => ["  @MainActor func reorderEnqueueScroll(_ scroll: UIScrollView, interactive: Bool) { enqueueAutoScroll(scroll, interactive: interactive) }\n"]
                     else "  @inline(__always) func reorderEnqueueScroll(_ scroll: UIScrollView, interactive: Bool) {}\n";
                 self.gesture_commits => [r#"  @MainActor var gestureCommit: ((UInt64, UInt32, String) -> Void)? {
     { [weak self] node, wire, payload in self?.dispatchGestureCommit(node, wire, payload) }

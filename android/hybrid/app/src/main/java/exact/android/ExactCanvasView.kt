@@ -332,15 +332,26 @@ class ExactCanvasView(
             val busy = dragging || gestures.isReorderAutoScrolling()
             val drag = if (busy) activeScrollId else 0
             val glide = if (flinging || wheeling) activeScrollId else 0
+            // Whether the row in hand also moves the list that glides.
+            var retargeted = false
             scene.revealRows(
                 buf, touchOwner != -1 || busy, drag, { reports.offer(it, true) }, glide,
                 onGlideTarget = { moving ->
+                    retargeted = moving
                     if (moving) reports.discardDeferred(glide) else stopScroll()
                 },
                 root = renderRootOverride,
             ) { node, x, y, landing ->
                 // Stopping a swipe flushes its last offset. A reveal has already replaced it.
                 reports.discardDeferred(node.id)
+                // One scroller drives the canvas. An earlier glide arrives before another list takes it.
+                val list = if (flinging && !retargeted && activeScrollId != node.id)
+                    scene.glideOwner(downHit, activeScrollId, renderRootOverride) else null
+                if (list != null) downHit?.landing?.invoke()?.let { (left, top) ->
+                    if (list.moveScroll(left, top)) reports.moved(list)
+                    scrolledLocally(list)
+                    invalidate()
+                }
                 if (flinging || wheeling) stopScroll(activeScrollId != node.id)
                 if (landing == null || !finalBatch || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
                     applyScrollStep(node, ScrollStepResult(x, y))
@@ -805,7 +816,9 @@ class ExactCanvasView(
             } else {
                 val requestW = scene.keyboardMotion.imageWidth(node)?.times(density) ?: if (node.animatingLayout) node.width * density else wPx
                 val requestH = scene.keyboardMotion.imageHeight(node)?.times(density) ?: if (node.animatingLayout) node.height * density else hPx
-                val bmp = images.getOrFetch(node.imageUrl, ceil(requestW).toInt(), ceil(requestH).toInt(), node.objectFit)
+                val fit = if (IMAGE_BLUR) scene.imageFit(node, density) else node.objectFit
+                val ready = images.getOrFetch(node.imageUrl, ceil(requestW).toInt(), ceil(requestH).toInt(), fit)
+                val bmp = if (IMAGE_BLUR) scene.shownImage(node, ready) else ready
                 if (bmp != null) {
                     primitives.drawFittedBitmap(canvas, bmp, node, wPx, hPx, hasRadius)
                 }
@@ -1264,9 +1277,10 @@ class ExactCanvasView(
 
     fun syncAccessibilityTrackingBeforeDelta() = ax.syncTrackingBeforeDelta()
 
+    /** `active` is false under any dialog. A popover leaves the surface under it to accessibility services. */
     fun onSurfaceActivityChanged(active: Boolean) {
         if (LAYOUT_PANS && !active) gestures.cancelLayoutPan(downHit, drain = true)
-        ax.onSurfaceActivityChanged(active)
+        ax.onSurfaceActivityChanged(isAnnouncementSurfaceActive())
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {

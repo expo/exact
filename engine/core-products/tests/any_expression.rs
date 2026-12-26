@@ -1,0 +1,127 @@
+//! A release that links any expression runs an update whose expressions its own plan lacks.
+use exact_core_engine::{edits, routes, CoreEngine, HostInputs};
+use exact_core_plan::{Links, StyleColumn};
+use exact_engine_api::*;
+use exact_plan::Plan;
+use exact_scene::Snapshot;
+
+struct Line;
+impl exact_scene::text::StyledPlatform for Line {
+    fn measure(&self, _: &exact_scene::text::Measurement<'_>) -> Metrics {
+        Metrics::new(40., 16., 12.)
+    }
+}
+
+fn host() -> HostInputs {
+    HostInputs {
+        viewport: Viewport {
+            width: 390.,
+            height: 844.,
+            font: 17.,
+        },
+        platform: Box::new(Line),
+        column: StyleColumn::Ios,
+    }
+}
+
+fn update() -> Plan {
+    let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/any-expression.plan"));
+    let plan = Plan::decode(bytes).unwrap();
+    assert!(!plan.functions.is_empty() && plan.has_full_dates());
+    plan
+}
+
+/// The names of the screen, at the start and after each of three presses.
+fn screens(mut engine: impl Engine) -> Vec<Vec<String>> {
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let mut screens = Vec::new();
+    for press in [false, true, true, true] {
+        if press {
+            let node = *scene
+                .all_reading_order()
+                .iter()
+                .find(|&&node| scene.role(node) == Some(exact_scene::Role::Button))
+                .unwrap();
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+        }
+        while let Some(revision) = engine.take_revision().unwrap() {
+            let h = revision.header;
+            scene.apply(&revision).unwrap();
+            let taken = Acknowledgement::new(h.session, h.revision, h.generation);
+            assert_eq!(engine.acknowledge(taken), Verdict::Accepted);
+        }
+        let names = scene.all_reading_order().into_iter();
+        screens.push(names.filter_map(|node| scene.name(node)).collect());
+    }
+    screens
+}
+
+macro_rules! product {
+    ($links:expr) => {
+        product!($links, &update()).map(screens)
+    };
+    ($links:expr, $plan:expr) => {{
+        const LINKS: Links = $links;
+        CoreEngine::<
+            { LINKS.data.is_some() },
+            { edits(&LINKS) },
+            { routes(&LINKS) },
+            { LINKS.selection() },
+        >::product($plan, 7, host(), LINKS)
+    }};
+}
+
+#[test]
+fn an_update_runs_expressions_that_the_release_was_not_built_with() {
+    let open = product!(include!(concat!(env!("OUT_DIR"), "/any-expression.any.rs"))).unwrap();
+    let dynamic = screens(CoreEngine::new(&update(), 7, host()).unwrap());
+    assert_eq!(open, dynamic);
+    // The button and its label come first.
+    let first = |screen: &Vec<String>| screen[3..5].join(" ");
+    let shown: Vec<_> = dynamic.iter().map(first).collect();
+    assert_eq!(shown, ["Today Few", "Today Few", "Away Many", "Today Few"]);
+}
+
+#[test]
+fn seeded_a_release_without_the_setting_refuses_them() {
+    let why = product!(include!(concat!(env!("OUT_DIR"), "/any-expression.own.rs"))).unwrap_err();
+    // The reader of shared functions is the first that the update misses.
+    assert!(format!("{why:?}").contains("functions"), "{why:?}");
+}
+
+#[test]
+fn seeded_an_instruction_left_out_of_the_open_set_refuses_the_update() {
+    const ANY: Links = include!(concat!(env!("OUT_DIR"), "/any-expression.any.rs"));
+    let why = product!(Links {
+        opcodes: |name| name != "Lt" && exact_core_eval::supports(name),
+        ..ANY
+    })
+    .unwrap_err();
+    assert!(format!("{why:?}").contains("opcode.Lt"), "{why:?}");
+}
+
+/// An app of one unchanging text has a layout of its own, which fits no other plan.
+#[test]
+fn seeded_an_app_of_one_text_takes_a_text_that_changes() {
+    let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/any-text.plan"));
+    let plan = Plan::decode(bytes).unwrap();
+    let mut open = product!(
+        include!(concat!(env!("OUT_DIR"), "/any-text.any.rs")),
+        &plan
+    )
+    .unwrap();
+    open.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    scene
+        .apply(&open.take_revision().unwrap().unwrap())
+        .unwrap();
+    let node = scene.all_reading_order()[0];
+    assert_eq!(scene.name(node), Some("Today".into()));
+    let own = product!(
+        include!(concat!(env!("OUT_DIR"), "/any-text.own.rs")),
+        &plan
+    );
+    assert!(own.is_err());
+}
