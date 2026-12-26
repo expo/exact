@@ -286,7 +286,11 @@ impl Modules {
                 };
                 let files = single.map_or(files, std::slice::from_ref);
                 let path = |name: &str| format!("exact-pkg/{slug}/{name}.mjs");
-                let live = |name| streams.get(ext).is_some_and(|s| !s["streams"][name].is_null());
+                let live = |name| {
+                    streams
+                        .get(ext)
+                        .is_some_and(|s| !s["streams"][name].is_null())
+                };
                 for &(name, bytes) in files {
                     let bytes = if pkg == media::PACKAGE_ID {
                         if name == media::PLAYBACK && !live(media::PLAYBACK_LEVEL) {
@@ -650,7 +654,9 @@ impl Modules {
             && plan.str(row.package) == media::PACKAGE_ID
         {
             // The options are one tuple, here of the `id` alone.
-            let id = args.first().and_then(|a| a.strip_prefix('[')?.strip_suffix(']'));
+            let id = args
+                .first()
+                .and_then(|a| a.strip_prefix('[')?.strip_suffix(']'));
             crate::media::level_target(plan, id.unwrap_or_default())?;
         }
         let values = crate::app_data::esm::source_arguments(plan, name, args)?;
