@@ -1190,6 +1190,16 @@ fn location_through_generated_calls() {
     run_generated_calls("location", "nearby", "exact.android.LocationTestKt");
 }
 
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn nearby_services_through_generated_calls() {
+    run_generated_calls(
+        "local-network",
+        "speakers",
+        "exact.android.LocalNetworkTestKt",
+    );
+}
+
 /// Writes the types that the host's calls take from the activity.
 fn activity_types(dir: &std::path::Path) -> std::path::PathBuf {
     let host = dir.join("Host.kt");

@@ -83,7 +83,7 @@ use surface_arguments::SurfaceArguments;
 mod tagged_enums;
 mod tasks;
 pub use bounds::{free_type_name, MAX_TYPE_DEPTH};
-pub use exact_plan::TEXT_RANGE;
+pub use exact_plan::{SHARE_SEND, TEXT_RANGE};
 pub use holes::HoleInfo;
 pub use payload::{
     handler_accepts, handler_arity, handler_arity_message, handler_parameters, handler_payload,

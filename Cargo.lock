@@ -1615,6 +1615,7 @@ dependencies = [
  "exact-pkg-device",
  "exact-pkg-in-app-browser",
  "exact-pkg-local-auth",
+ "exact-pkg-local-network",
  "exact-pkg-location",
  "exact-pkg-media",
  "exact-pkg-notifications",
@@ -1915,6 +1916,7 @@ dependencies = [
  "exact-pkg-device",
  "exact-pkg-in-app-browser",
  "exact-pkg-local-auth",
+ "exact-pkg-local-network",
  "exact-pkg-location",
  "exact-pkg-media",
  "exact-pkg-notifications",
@@ -3400,6 +3402,7 @@ dependencies = [
  "exact-pkg-in-app-browser",
  "exact-pkg-keyboard",
  "exact-pkg-local-auth",
+ "exact-pkg-local-network",
  "exact-pkg-local-server",
  "exact-pkg-location",
  "exact-pkg-maps",
@@ -3472,6 +3475,30 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "exact-origin-home"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "contract-analyze",
+ "contract-lower",
+ "contract-syntax",
+ "contract-types",
+ "exact-collection-api",
+ "exact-collection-door",
+ "exact-core-engine",
+ "exact-engine-api",
+ "exact-engine-origin",
+ "exact-origin-start",
+ "exact-origin-state",
+ "exact-partition-writer",
+ "exact-plan",
+ "exact-store-api",
+ "exact-store-file-host",
+ "exact-store-memory",
+ "tempfile",
 ]
 
 [[package]]
@@ -3640,6 +3667,13 @@ dependencies = [
  "exact-module-schema",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "exact-pkg-local-network"
+version = "0.1.0"
+dependencies = [
+ "exact-module-schema",
 ]
 
 [[package]]
@@ -4555,6 +4589,7 @@ dependencies = [
  "exact-svg-parse",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

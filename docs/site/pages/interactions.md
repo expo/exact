@@ -129,6 +129,10 @@ Write `aria-keyshortcuts="Mod+K"` for Command+K on macOS, iOS and iPadOS and Con
 
 On macOS, Linux and Windows, a chord that types a character without Command or Control, such as `D` or `/`, does not press its button while a text field has the focus.
 
+On iPhone and iPad, an arrow, Space or Return presses its button before the page scrolls. While a person edits a text field, these keys go to the field.
+
+On iPhone and iPad, a button with `aria-keyshortcuts="Mod+Z"` is also the page's action for Shake to Undo. A shake shows the system's Undo alert with the button's label as its title, and Undo in the alert presses the button. A button with `Mod+Shift+Z` adds Redo to that alert. No alert appears while both buttons are disabled, or when the person has turned off Shake to Undo in Settings. While a person edits a text field, a shake offers to undo the typing instead. In the menu bar of an iPad, Edit > Undo and Edit > Redo show these labels and press these buttons.
+
 On macOS, such a chord also does not press its button in these cases:
 
 - An `iframe` or a module's web view has the focus.
@@ -177,6 +181,7 @@ A canvas does not show text while a person composes it, as in Japanese or Chines
 - On iOS, the canvas takes the focus only when the app's Rust data crate (`data/Cargo.toml`) draws it. The canvas of a game, or of a type under `surfaces` in `app.json`, passes `exact check ios`, but a tap or `focus("id")` does not give it the focus.
 - On the web, a phone opens its keyboard only for a field. `exact check web` warns about a canvas that asks for it. A hardware keyboard works.
 - On iOS and Android, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. On iOS, it must not have a `press` or `role="separator"`. It never opens the software keyboard, so it takes no `inputmode`.
+- On iOS, a `canvas` or `view` with `tabindex=0` takes the focus with a `keyup` action alone too.
 - On Android, Tab and Shift+Tab call `keydown` and then move the focus to the next text field or Material button, unless the action calls `preventDefault()`. A terminal that uses Tab needs that call. To reach another `canvas` or box with Tab, call `focus("id")` in the action. The arrow keys never move the focus away.
 - On Android, Back closes the software keyboard first and does not call `keydown`. The volume keys and other system keys do not call it either, and Android keeps every chord with Meta for itself. In a canvas that a game draws, the game gets each key first and `keydown` hears the ones that the game does not take.
 
@@ -1119,6 +1124,33 @@ component Meal:
 ```
 
 Write a nonnegative number literal. With `cardInset=8`, the card starts 24 points from the panel edge. Headers and footers add the platform’s row inset to the card inset on each side. Padding on a header or footer overrides that side’s default. The list still respects safe areas. The `"grouped"` style keeps its platform margins.
+
+### Compact sections and prominent headings
+
+Write a word after the style in `listStyle` to change the space of the whole list. Put a `strong` in a section's `header` to make that heading stand out from the others:
+
+```contract
+component Stats:
+  view:
+    list listStyle="inset-grouped compact" flex=1:
+      section:
+        header:
+          strong "This week"
+        row:
+          text "Pages"
+          text "42"
+      section:
+        header:
+          text "Data source"
+        row:
+          text "Library"
+```
+
+- `compact` goes after `inset-grouped` or `grouped`. It leaves less space between sections. The space above the first card, the space around a header or footer and the height of the rows stay as they are. A `margin-top` or `margin-bottom` of your own on a section wins. macOS has no compact spacing, so the list keeps its ordinary spacing there.
+- `readable` goes after `plain`. It asks for the platform's readable margins on a wide screen. The web, Android, Linux, Windows and macOS have none, so the list keeps its ordinary margins there.
+- A `strong` heading has a larger type style and the color of a label. It follows the text size and keeps the alignment of the list. In a `plain` list it has the size and color of an ordinary header.
+
+iOS refuses `compact`, `readable` and the `strong` heading for now, and macOS refuses the `strong` heading. `exact check` names the word and what to write there.
 
 ## Drag and drop
 

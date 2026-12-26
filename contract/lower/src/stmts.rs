@@ -488,9 +488,21 @@ impl Lowerer<'_> {
                     "startActivity" | "updateActivity" | "endActivity"
                 );
                 let declared_params = self.source_params.get(source.as_str()).cloned();
+                let shares = source == exact_plan::SHARE_SEND;
+                let args = if shares {
+                    expr::command_args(source, args)
+                } else {
+                    args.iter().map(Some).collect()
+                };
+                if let (true, Some(Some(Expr::List(files, _)))) = (shares, args.get(3)) {
+                    share_pictures(&root.view, files)?;
+                }
                 let mut types = Vec::new();
                 for (i, arg) in args.iter().enumerate() {
-                    let ty = expr::compile(self, asm, arg, scope, locals)?;
+                    let ty = expr::compile_or_none(self, asm, *arg, scope, locals)?;
+                    if shares && arg.is_some() {
+                        asm.simple(Opcode::Some);
+                    }
                     if let Some(want) = declared_params.as_ref().and_then(|ps| ps.get(i)) {
                         crate::tagged_enums::coerce_id(asm, &ty, want);
                     }

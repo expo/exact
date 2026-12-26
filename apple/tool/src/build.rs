@@ -439,6 +439,9 @@ fn build_at(
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
         sources.swift(own.config.button_subtitles, "glass/ButtonSubtitle");
+        let spinner = enabled(exact_core_plan::button_spinner);
+        sources.swift(spinner, "glass/ButtonSpinner");
+        sources.swift(spinner, "scene/SpinnerWords");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.appearance_acceptance, "tool/tests/appearance/Checks");
@@ -704,8 +707,13 @@ fn build_at(
         flags.routed_paint = navigation && (reloadable || plan_paints);
         typography |= canvas;
         let text_styles = hooks.field || typography || selection::text_styles(&plan);
-        (hooks.inline_controls, hooks.text_controls) =
-            swift_link::text_sources(&mut sources, text_styles, typography, &plan, reloadable);
+        (hooks.inline_controls, hooks.text_controls) = swift_link::text_sources(
+            &mut sources,
+            text_styles,
+            typography,
+            &plan,
+            reloadable.then_some(&hooks),
+        );
         let request_catalogue = is_resident || {
             let links = selection::required_links(&bytes)?;
             links.requests.is_some() || links.transport.is_some()

@@ -16,6 +16,7 @@ paths = [
     "android/hybrid/src/material.rs",
     "android/hybrid/src/tests.rs",
     "android/hybrid/tests/dynamic_colours.rs",
+    "android/hybrid/tests/dynamic_colours/looks.rs",
     "android/hybrid/tests/material.rs",
     "engine/core-link/src/predicates.rs",
     "engine/core-plan/src/code.rs",

@@ -666,6 +666,35 @@ impl Row<'_> {
     }
 }
 
+/// Where a button says which system button it stands for, if it says so in the right place.
+pub(crate) fn check_button_role(
+    tag: &str,
+    parent: Option<&str>,
+    attrs: &[Attr],
+) -> Result<Option<Span>, LowerError> {
+    let Some(a) = attrs.iter().rev().find(|a| a.name == BUTTON_ROLE) else {
+        return Ok(None);
+    };
+    if tag != "button"
+        || parent != Some("header")
+        || !(has(attrs, "press") || has(attrs, "commandfor"))
+    {
+        return err(
+            "lower-attr-tag",
+            "`-exact-button-role` needs a button with `press` or `commandfor` directly in a route’s `header`. Move the action there or remove the attribute",
+            a.span,
+        );
+    }
+    if literal(attrs, BUTTON_ROLE).is_none() {
+        return err(
+            "lower-attr-value",
+            r#"Write `-exact-button-role` as "close", "cancel" or "confirm". For a role that changes, put one button in each arm of an `if`"#,
+            a.span,
+        );
+    }
+    Ok(Some(a.span))
+}
+
 impl Lowerer<'_> {
     /// `hr` is void; a popover or `dialog` whose role is `alertdialog` is a
     /// confirmation, which an Apple host presents as the platform's sheet.
@@ -722,26 +751,9 @@ impl Lowerer<'_> {
                 );
             }
         }
-        if let Some(a) = attrs.iter().rev().find(|a| a.name == BUTTON_ROLE) {
-            if tag != "button"
-                || parent != Some("header")
-                || !(has(attrs, "press") || has(attrs, "commandfor"))
-            {
-                return err(
-                    "lower-attr-tag",
-                    "`-exact-button-role` needs a button with `press` or `commandfor` directly in a route’s `header`. Move the action there or remove the attribute",
-                    a.span,
-                );
-            }
-            if literal(attrs, BUTTON_ROLE).is_none() {
-                return err(
-                    "lower-attr-value",
-                    r#"Write `-exact-button-role` as "close", "cancel" or "confirm". For a role that changes, put one button in each arm of an `if`"#,
-                    a.span,
-                );
-            }
+        if let Some(at) = check_button_role(tag, parent, attrs)? {
             if let Some(sites) = &mut self.sites {
-                sites.button_role.get_or_insert(a.span);
+                sites.button_role.get_or_insert(at);
             }
         }
         if tag == "header" {

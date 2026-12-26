@@ -2,31 +2,54 @@
 use super::*;
 
 #[test]
-fn standalone_reminders_and_badges_link_without_push() {
-    for names in CALLS {
-        check_reminder_providers(names, |_, _| {});
-    }
+fn standalone_reminders_and_badges_link_only_the_calls_they_make() {
+    check_reminder_providers(|host, pkg| {
+        let calls = |name| pkg.operations.iter().any(|op| op.name == name);
+        // Without `scheduleLocal`, nothing shows in front.
+        assert_eq!(!pkg.start.is_empty(), calls("scheduleLocal"));
+        let sources = &pkg.providers[0].sources;
+        let links = |name| sources.iter().any(|path| path.ends_with(name));
+        assert_eq!(links("ExactNotifications.swift"), calls("scheduleLocal"));
+        assert_eq!(links("CancelProvider.swift"), calls("cancelLocal"));
+        let badge = calls("setAppBadge");
+        assert_eq!(links("BadgeProvider.swift"), badge && host == "ios");
+        assert_eq!(links("DockBadge.swift"), badge && host == "macos");
+    });
 }
 
-const CALLS: [&[&str]; 3] = [
-    &["scheduleLocal"],
-    &["clearAppBadge", "setAppBadge"],
-    &["clearAppBadge", "scheduleLocal", "setAppBadge"],
-];
+/// Runs `check` for each host on an app that schedules, one that also cancels, one that only
+/// cancels what an earlier version scheduled, one that only shows a number and one that does all.
+fn check_reminder_providers(check: impl Fn(&str, &Packages)) {
+    let schedule = r#"scheduleLocal(id="review", title="Read", body="Chapter 3", at=due, requestPermission=true)"#;
+    let cancel = r#"cancelLocal(id="review")"#;
+    let (show, clear) = ("setAppBadge(count=3)", "clearAppBadge()");
+    check_calls("scheduleLocal", &[schedule], &check);
+    check_calls("scheduleLocal, cancelLocal", &[schedule, cancel], &check);
+    check_calls("cancelLocal", &[cancel], &check);
+    check_calls("setAppBadge, clearAppBadge", &[show, clear], &check);
+    check_calls(
+        "scheduleLocal, cancelLocal, setAppBadge, clearAppBadge",
+        &[schedule, cancel, show, clear],
+        &check,
+    );
+}
 
-fn check_reminder_providers(names: &[&str], check: impl Fn(&str, &Packages)) {
+fn check_calls(names: &str, calls: &[&str], check: &impl Fn(&str, &Packages)) {
     use exact_pkg_notifications::PACKAGE_ID;
     let app = tempfile::tempdir().unwrap();
     let entry = app.path().join("app.contract");
     fs::write(
         &entry,
         format!(
-            "use {} from \"{PACKAGE_ID}\"\ncomponent App:\n  action notify:\n{}  view:\n    button \"Notify\" press=notify\n",
-            names.join(", "),
-            names
-                .iter()
-                .map(|name| format!("    {}\n", call(name)))
-                .collect::<String>(),
+            r#"use {names} from "{PACKAGE_ID}"
+component App:
+  state due = 1800000000000
+  action remind:
+    {}
+  view:
+    button "Notify" press=remind
+"#,
+            calls.join("\n    ")
         ),
     )
     .unwrap();
@@ -53,9 +76,8 @@ fn check_reminder_providers(names: &[&str], check: impl Fn(&str, &Packages)) {
         };
         let pkg = load().unwrap();
         assert!(pkg.calls && !pkg.temporary_files);
-        let mut linked: Vec<_> = pkg.operations.iter().map(|o| o.name.as_str()).collect();
-        linked.sort_unstable();
-        assert_eq!(linked, names);
+        let linked = pkg.operations.iter().map(|op| op.name.as_str());
+        assert_eq!(linked.collect::<BTreeSet<_>>(), names.split(", ").collect());
         assert!(!pkg.push_notifications());
         check(host, &pkg);
         fs::write(&manifest, granted.replace("\"notifications.deliver\"", "")).unwrap();
@@ -67,7 +89,7 @@ fn check_reminder_providers(names: &[&str], check: impl Fn(&str, &Packages)) {
 #[test]
 #[ignore = "hourly: compiles both Swift providers with Xcode"]
 fn standalone_reminders_and_badges_compile_for_both_apple_hosts() {
-    let check = |host: &str, pkg: &Packages| {
+    check_reminder_providers(|host, pkg| {
         let (sdk_name, triple) = if host == "ios" {
             ("iphonesimulator", "arm64-apple-ios17.0-simulator")
         } else {
@@ -89,20 +111,7 @@ fn standalone_reminders_and_badges_compile_for_both_apple_hosts() {
             has_exact_modules: false,
         };
         pkg.attach(&ctx, &mut Vec::new()).unwrap();
-    };
-    for names in CALLS {
-        check_reminder_providers(names, check);
-    }
-}
-
-fn call(name: &str) -> &str {
-    match name {
-        "scheduleLocal" => {
-            r#"scheduleLocal(id="review", title="Read", body="Chapter 3", requestPermission=true)"#
-        }
-        "setAppBadge" => "setAppBadge(count=3)",
-        _ => "clearAppBadge()",
-    }
+    });
 }
 
 #[test]

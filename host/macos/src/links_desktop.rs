@@ -73,6 +73,17 @@ pub(crate) fn emit_spinbuttons(selected: &SelectedPlan, swift: &mut String) {
 "#);
 }
 
+pub(crate) fn emit_button_spinner(selected: &SelectedPlan, swift: &mut String) {
+    swift_sources!(swift; selected.button_spinner => [
+        include_str!("../../../apple/scene/SpinnerWords.swift"),
+        include_str!("../swift/ButtonSpinner.swift")
+    ] else r#"@inline(__always) func macButtonSpinner(_ face: MacButtonFace, _ source: String) -> NSImage? { nil }
+@inline(__always) func placeMacButtonSpinner(_ face: MacButtonFace) {}
+@inline(__always) func isMacToolbarSpinner(_ symbol: String?) -> Bool { false }
+@inline(__always) func showMacToolbarSpinner(_ symbol: String?, in button: NSButton) {}
+"#);
+}
+
 pub(crate) fn emit_default_focus(selected: &SelectedPlan, swift: &mut String) {
     if selected.default_focus {
         let mask = exact_scene::state::DEFAULTFOCUS;
@@ -474,7 +485,16 @@ struct MacLayoutViewport {
 }
 "#),
         include_str!("../../../apple/transform/TransitionTiming.swift"),
-        include_str!("../swift/Transitions.swift")
+        include_str!("../swift/Pose.swift"),
+        include_str!("../swift/Transitions.swift"),
+        if selected.height_transitions { include_str!("../swift/Heights.swift") } else { r#"
+struct MacHeights {
+  @inline(__always) static func drop(_ view: NSView) {}
+  @inline(__always) mutating func placing(_ id: UInt32, _ view: NSView, _ row: ExactSceneTransform?) {}
+  @inline(__always) mutating func follow(_ box: NSView, _ timing: ExactSceneTransitionTiming, _ now: CFTimeInterval, _ host: SessionView, _ snapshot: Snapshot) {}
+  @inline(__always) func mirror(_ view: NSView, _ host: SessionView) {}
+}
+"# }
     ] else r#"
 struct MacBackground {
   @inline(__always) mutating func configure(_ snapshot: Snapshot, _ node: ExactSceneNode) {}

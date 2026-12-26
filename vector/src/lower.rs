@@ -17,6 +17,7 @@ use crate::{record::*, Catalogue};
 
 pub(crate) mod dashes;
 mod gradient;
+mod modes;
 mod motion;
 
 /// One `svg` lowered, with what the trial's checks need beside the record.
@@ -133,7 +134,10 @@ impl<'a> Bindings<'a> {
         for row in plan.node(NodesId(site)).bindings.iter() {
             let row = plan.binding(row);
             let dst = if row.kind == BindingKind::Prop { &mut self.props } else { &mut self.styles };
-            let v = value(plan, row.expr);
+            let v = match value(plan, row.expr) {
+                Value::Str(s) if row.kind == BindingKind::Style && modes::published(plan, s) => Value::Bound,
+                v => v,
+            };
             match dst.binary_search_by_key(&row.id, |&(k, _)| k) {
                 Ok(i) => dst[i].1 = v,
                 Err(i) => dst.insert(i, (row.id, v)),
@@ -1080,8 +1084,16 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 return None;
             }
         };
-        let paint = KPaint::parse(s).filter(|p| what != Dynamic::Color || *p != KPaint::None);
         let plan = self.plan;
+        if let Some(value) = modes::refused(plan, s) {
+            self.refuse(
+                site,
+                format!("the theme token {s:?} as SVG paint because a mode gives it {value:?}"),
+                format!("Set {s} to a hex, rgb(), named or light-dark() colour in every mode"),
+            );
+            return None;
+        }
+        let paint = KPaint::parse(s).filter(|p| what != Dynamic::Color || *p != KPaint::None);
         let token = paint
             .is_none()
             .then(|| plan.theme.iter().find(|t| plan.str(t.name) == s).map(|t| plan.str(t.value)))

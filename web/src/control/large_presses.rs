@@ -180,11 +180,8 @@ fn settled(plan: &Plan, codes: Vec<Code>, moving: &BTreeSet<u32>) -> bool {
 pub(crate) fn late_presses(plan: &Plan) -> [String; 3] {
     let modules = &plan.facts.modules;
     let needs = |i: &Instruction| match i.op {
-        Opcode::Command => {
-            crate::commands::needs_activation(plan, plan.str(StrId(i.args[0] as u32)))
-        }
-        Opcode::Send => modules.needs_press(plan, plan.str(StrId(i.args[1] as u32))),
-        _ => false,
+        Opcode::Send if modules.needs_press(plan, plan.str(StrId(i.args[1] as u32))) => true,
+        _ => crate::commands::gated(plan, i),
     };
     let sites = |event, late| {
         let sites = plan.nodes.iter().enumerate().filter(move |(_, node)| {

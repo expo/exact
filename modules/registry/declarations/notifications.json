@@ -52,6 +52,15 @@
       ],
       "name": "scheduleLocal",
       "options": {
+        "at": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          }
+        },
         "body": {
           "optional": true,
           "type": "option<string>",
@@ -66,6 +75,14 @@
           "wire": {
             "kind": "string",
             "max_bytes": 128
+          }
+        },
+        "daily": {
+          "optional": true,
+          "type": "option<string>",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 16
           }
         },
         "group": {
@@ -294,9 +311,7 @@
       ],
       "linkUnit": "exact_pkg_notifications_dismiss",
       "targetRefusals": {
-        "ios": "Remove pushEvents() and cancelLocal() on iOS. Use pushEvents() on the web.",
-        "macos": "macOS supports scheduleLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal().",
-        "web": "Remove cancelLocal(). It requires Android or Linux."
+        "web": "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it."
       }
     },
     "events": {
@@ -309,9 +324,9 @@
       "linkUnit": "exact_pkg_notifications_events",
       "targetRefusals": {
         "android": "Remove pushEvents(), setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications.",
-        "ios": "Remove pushEvents() and cancelLocal() on iOS. Use pushEvents() on the web.",
+        "ios": "Remove pushEvents() on iOS. Use it on the web.",
         "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web.",
-        "macos": "macOS supports scheduleLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal()."
+        "macos": "macOS supports scheduleLocal, cancelLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush() and pushEvents()."
       }
     },
     "local": {
@@ -345,7 +360,7 @@
       ],
       "targetRefusals": {
         "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web.",
-        "macos": "macOS supports scheduleLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal()."
+        "macos": "macOS supports scheduleLocal, cancelLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush() and pushEvents()."
       }
     }
   },
