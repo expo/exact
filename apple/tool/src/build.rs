@@ -1231,6 +1231,7 @@ fn build_at(
                 || media
                 || own.config.sounds
                 || !hooks.app_fonts.is_empty()
+                || manifest.json.get("assets").is_some()
                 || selection::drag_assets(&plan),
         )?;
         haptics.stage(&bundle)?;
