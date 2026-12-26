@@ -314,8 +314,8 @@ pub(super) fn run_tests(
             finding
         }));
     }
-    if several && !rows.is_empty() {
-        lose_only_its_tests(&mut findings);
+    if several {
+        lose_only_its_tests(&rows, &mut findings);
     }
     outcome(rows, lines.join("\n"), findings)
 }
@@ -374,14 +374,17 @@ fn run_on(
         count.iter().for_each(|count| all.add(count));
         lines.push((name, count));
     }
-    if lines.len() > 1 && !rows.is_empty() {
-        lose_only_its_tests(&mut findings);
+    if lines.len() > 1 {
+        lose_only_its_tests(&rows, &mut findings);
     }
     (rows, summary(&lines, &all), findings)
 }
 
 /// A refusal says that nothing ran, but another file or platform did.
-fn lose_only_its_tests(findings: &mut [Diagnostic]) {
+fn lose_only_its_tests(rows: &[Value], findings: &mut [Diagnostic]) {
+    if rows.iter().all(|row| row.get("unknown").is_some()) {
+        return;
+    }
     let nothing = |finding: &&mut Diagnostic| finding.lost.as_deref() == Some("Nothing ran.");
     for finding in findings.iter_mut().filter(nothing) {
         finding.lost = Some("Its tests did not run.".into());

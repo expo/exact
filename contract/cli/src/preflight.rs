@@ -289,6 +289,16 @@ impl PackageRequirements {
         module.iter().map(|row| &row.operation).chain(interface)
     }
 
+    /// Whether the package's declaration refuses the slice on the target.
+    pub(crate) fn refuses(&self, slice: &str, target: &str) -> bool {
+        let Self::Module(module) = self else {
+            return false;
+        };
+        let slice = module.slices.get(slice);
+        module.target_refusals.contains_key(target)
+            || slice.is_some_and(|slice| slice.target_refusals.contains_key(target))
+    }
+
     fn config(&self) -> &LegacyConfig {
         match self {
             Self::Module(module) => &module.config,

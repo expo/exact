@@ -291,7 +291,7 @@ fn account_collection_names_unavailable_movie_calls() {
     )
     .unwrap();
     let contract::PortCompiled::Collection(compiled) =
-        contract::compile_path_ported_for_target(&source, "ios").unwrap()
+        contract::compile_path_ported(&source).unwrap()
     else {
         panic!("expected an account collection")
     };
