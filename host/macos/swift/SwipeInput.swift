@@ -9,10 +9,14 @@
     /// The authored place that the runtime knows. It takes no new one during a contact.
     var observed: CGFloat
     var distance: CGFloat = 0
+    /// Whether the press under the drag lasts until the knee.
+    let keepsPress: Bool
   }
   private var cards: [UInt32: Card] = [:]
   /// The swipes under the contact, from the inside out.
   private var chain: [UInt32] = []
+  /// Whether the drag has reached the knee of a swipe with `cancel-press=knee`, or committed.
+  private var took = false
   /// Where the contact began, until its drag counts.
   private var start: CGPoint?
 
@@ -53,15 +57,19 @@
     else { return }
     var spec = scene.sideText(id, .gesture)
     let place = CGFloat(row.tx)
-    cards[id] = Card(generation: node.generation, authored: place, observed: place)
+    cards[id] = Card(
+      generation: node.generation, authored: place, observed: place,
+      keepsPress: spec.contains("cancel-press"))
     exact_gesture_observe_style(raw, UInt64(id), 0, place, 0, 0)
     _ = spec.withUTF8 { exact_gesture_register_dsl(raw, UInt64(id), $0.baseAddress, $0.count) }
   }
 
   private func step(_ phase: UInt32, _ point: CGPoint, _ now: Double) {
     let nodes = phase == 0 ? chain.map(UInt64.init) : []
-    _ = exact_gesture_step_pointer(
+    let state = exact_gesture_step_pointer(
       raw, 1, phase, point.x, point.y, now, .infinity, .infinity, nodes, nodes.count)
+    // BRIDGE_TAKES_PRESS in apple/src/gestures.rs.
+    if state & 8 != 0 { took = true }
     drainHaptics()
   }
 
@@ -70,6 +78,7 @@
       let parent = host.views[id]?.superview
     else { return super.track(c, phase) }
     if phase == 0 {
+      took = false
       for id in chain {
         begin(id, scene)
         exact_gesture_measure(raw, UInt64(id), Double(host.views[id]?.bounds.width ?? 0))
@@ -90,7 +99,10 @@
       }
     }
     step(phase, point, now)
-    if c.dragged || phase == 2 { (c.owner as? SceneControlView)?.setPressed(false) }
+    let keeps = cards[id]?.keepsPress == true && !c.panning
+    if took || c.dragged && !keeps || phase == 2 {
+      (c.owner as? SceneControlView)?.setPressed(false)
+    }
     guard phase == 2 else {
       settle()
       // A layout pan around the card leaves the drag to it.
@@ -103,8 +115,11 @@
         event == .swipeleft || event == .swiperight,
         let id = UInt32(exactly: node), let card = cards[id]
       else { continue }
+      took = true
       send(host, (id, card.generation), event, value)
     }
+    // The release presses a button that was not dragged.
+    if keeps, !took, c.owner?.isPressable == true { c.dragged = false }
     settle()
     return true
   }

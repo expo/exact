@@ -41,7 +41,8 @@ pub(crate) fn container(
 }
 
 pub(crate) fn scroll_container(
-    ctx: &StepContext<'_>,
+    tree: &dyn LayoutTree,
+    node: NodeKey,
     metrics: &Metrics,
     s: &BoxStyle,
     space: &ConstraintSpace,
@@ -59,13 +60,11 @@ pub(crate) fn scroll_container(
             space.fixed,
             [Some((_, Definite(true))), Some((_, Definite(true)))]
         )
-        && ctx.tree.children(ctx.node).len() <= CHUNK_SIZE * 64
-        && ctx.tree.deps(ctx.node).viewport == 0
-        && (!ctx.tree.deps(ctx.node).reads_basis(1, false) || {
-            // The parent has fixed the port's height. Check descendants at each row.
-            let own = s.dependencies(ctx.tree.calc_table());
-            own.percentage[1] == u32::from(s.size[1].is_percentage()) && own.calc[1] == 0
-        })
+        && tree.children(node).len() <= CHUNK_SIZE * 64
+        && tree.deps(node).viewport == 0
+        // The parent has fixed the port's height. Check descendants at each row.
+        && (!tree.deps(node).reads_basis(1, false)
+            || s.only_height_reads_block_basis(tree.calc_table()))
 }
 
 pub(crate) fn independent_height(
@@ -84,8 +83,8 @@ pub(crate) fn independent_height(
         && s.position == Position::Static
         && s.size == [LengthValue::Auto; 2]
         && !s.uses_intrinsic_keyword(0)
-        && s.min_size[1] == LengthValue::Auto
-        && s.max_size[1] == LengthValue::Auto
+        && s.min_size[1].is_auto()
+        && s.max_size[1].is_auto()
         && s.aspect_ratio.is_none()
         && s.block.is_none()
         && s.overflow == [Overflow::Visible; 2]

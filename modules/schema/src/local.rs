@@ -485,6 +485,10 @@ fn add_sources(
     consulted: &mut BTreeSet<PathBuf>,
 ) -> Result<(), String> {
     let provider = &mut schema.providers[0];
+    let answering = schema.views.iter().find_map(|view| {
+        let command = view.commands.iter().find(|command| command.answers())?;
+        Some((&view.name, &command.name))
+    });
     for target in Target::ALL {
         let mut refusal = None;
         // A declaration lists every host. Preserve a broken adapter's
@@ -502,6 +506,12 @@ fn add_sources(
             refusal = Some(format!(
                 "`{}` cannot take stream arguments on {}. {remedy}.",
                 st.name,
+                target.as_str()
+            ));
+            vec![]
+        } else if let Some((view, command)) = answering.filter(|_| target.is_apple()) {
+            refusal = Some(format!(
+                "`{view}.{command}` cannot answer its caller on {}. The web, Android and Linux return its value. For this host, declare the command without `->` and send the value in an event.",
                 target.as_str()
             ));
             vec![]
@@ -995,6 +1005,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             {
                 Some((name, id))
             }
+            clipboard::PACKAGE_ID if name == clipboard::READ_TEXT => Some((name, id)),
             _ => None,
         }
     })
@@ -1067,7 +1078,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "android")
         }
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT) => {
-            matches!(target, "android" | "linux")
+            matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_HTML)
         | (clipboard::PACKAGE_ID, clipboard::LINK, clipboard::WRITE_URL)

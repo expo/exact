@@ -16,8 +16,6 @@ pub(super) mod overlays;
 
 const CANVAS_ROTATION: &str =
     "On a view, text, image or button with no children, rotate around the z axis. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
-const IOS_CANCEL_PRESS: &str =
-    "Omit `cancel-press`. On iOS a swipe cancels the press when it runs its handler.";
 const IOS_SWIPE_HAPTIC: &str = "Omit `haptic`. On iOS a swipe plays one cue as it passes its knee.";
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets. A modal route declares its heights as `detents=\"medium large\"`.";
@@ -39,6 +37,7 @@ fn check_standalone(
     let arg = |name| request.args.get(name).and_then(|_| request.string(name));
     // A check that names no host pack also serves the store build of such an app.
     let linked = request.verb == "build" || arg("host-pack").is_some();
+    let widgets = |m: &contract::Manifest| m.json["widgets"].get(0).is_some();
     let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
         m.json.get("controls").is_some()
             || !m.data_actor().is_empty()
@@ -49,7 +48,8 @@ fn check_standalone(
                     || (linked
                         && (m.json.get("auth").is_some()
                             || m.json.get("event_streams").is_some()
-                            || m.runs_at_launch()))))
+                            || m.runs_at_launch()
+                            || widgets(m)))))
     }) else {
         return Ok(None);
     };
@@ -77,6 +77,7 @@ fn check_standalone(
                 manifest.json.get("event_streams").is_some(),
             ),
             ("share_target", manifest.json.get("share_target").is_some()),
+            ("widgets", widgets(manifest)),
             (LAUNCH, manifest.runs_at_launch()),
         ]
         .into_iter();
@@ -434,6 +435,15 @@ pub(super) fn check_source(
     check_report(request, target, path, session, &mut report)
 }
 
+/// The build that has the app's widgets, for a host that has none.
+fn widgets_elsewhere(host: &str, manifest: &serde_json::Value) -> Option<Diagnostic> {
+    manifest["widgets"]
+        .get(0)
+        .filter(|_| !matches!(host, "ios" | "preview"))?;
+    let message = format!("`widgets` in app.json has no effect on {host}. An iPhone app has them: run `exact build ios`.");
+    Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"))
+}
+
 fn check_report(
     request: &Request,
     target: &str,
@@ -481,6 +491,8 @@ fn check_report(
         session.set_contract_overlay(&path, report.files[&report.file].as_str());
         if host == "web" {
             target_findings = exact_static_web::check_session(&path, session);
+            let manifest = (path.parent()).and_then(|app| contract::Manifest::read(app).ok());
+            target_findings.extend(manifest.and_then(|m| widgets_elsewhere(host, &m.json)));
             // The web refuses what the compile for no host only warns about.
             (report.diagnostics).retain(|d| contract_lower::undescribed(&d.error.id).is_none());
             if !report.ok && target_findings.iter().any(is_error) {
@@ -721,6 +733,7 @@ fn check_report(
                 findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual(key));
             }
         }
+        findings.extend(settings.and_then(|m| widgets_elsewhere(host, m)));
         let instead = match host {
             "web" | "android" => None,
             "ios" => Some("A world on iOS receives two fingers: name it in `apple.twoFingerWorlds` instead."),
@@ -733,12 +746,19 @@ fn check_report(
                 format!("`multiTouchWorlds` in app.json is not supported on {host}. {instead}");
             findings.push(Diagnostic::new(ids::CHECK_FINDING, message).actual("multiTouchWorlds"));
         }
-        let watch = map
-            .admitted_manifest()
-            .filter(|_| host == "ios" && request.flags.get("release") != Some(&true))
+        // The other views of the app that the iPhone build carries.
+        let ios = map.admitted_manifest().filter(|_| host == "ios");
+        let mut refused = ios.map_or_else(Vec::new, |(manifest, _)| {
+            contract::snapshot::compile_drawn(app_dir, manifest)
+                .err()
+                .unwrap_or_default()
+        });
+        let watch = ios
+            .filter(|_| request.flags.get("release") != Some(&true))
             .and_then(|(manifest, _)| manifest.watch().ok().flatten());
-        let refused = watch.map(|entry| contract::watch::compile_drawn(app_dir, &entry));
-        for err in refused.and_then(Result::err).unwrap_or_default() {
+        let watch = watch.map(|entry| contract::watch::compile_drawn(app_dir, &entry));
+        refused.extend(watch.and_then(Result::err).unwrap_or_default());
+        for err in refused {
             let mut finding = compiler_diagnostic(ids::CHECK_FINDING, &err);
             let source = err.file.as_deref();
             let source = source.and_then(|file| Some((file, std::fs::read_to_string(file).ok()?)));
@@ -851,9 +871,6 @@ fn check_report(
                     (true, _, _) => None,
                     (_, "ios", "style-binding.computed") => {
                         exact_core_link::uikit_filter_repair(&plan, count, remaining?)
-                    }
-                    (_, "ios", exact_core_plan::presentation::CANCEL_PRESS) => {
-                        Some(IOS_CANCEL_PRESS.into())
                     }
                     (_, "ios", exact_core_plan::presentation::SWIPE_HAPTIC) => {
                         Some(IOS_SWIPE_HAPTIC.into())
