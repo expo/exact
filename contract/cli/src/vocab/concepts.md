@@ -50,6 +50,9 @@ component App
   To restore after remount, save `ScrollEvent.firstVisibleKey` and
   `firstVisibleOffset` in the app, then call `scrollIntoView("list-id", key, offset=within)`.
   The optional key is text; the offset is signed CSS pixels into the row on the list's axis.
+- On iOS and macOS, `then=finished(ticket)` runs `action finished(ticket: number, outcome:
+  string)` once when the scroll is over. The outcome is `"arrived"`, `"unchanged"`,
+  `"interrupted"`, `"superseded"` or `"removed"`.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
   nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`).
 - To rest on a card or a page, use `scroll-snap-type` and `scroll-snap-align`
