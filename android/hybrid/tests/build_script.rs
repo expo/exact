@@ -1075,6 +1075,11 @@ echo "$f"
             "scroll/ScrollDrags.kt",
         ),
         (
+            "SnapChangesStub.kt",
+            "has_snap_changes",
+            "scroll/SnapChanges.kt",
+        ),
+        (
             "PullRefreshStub.kt",
             "has_pull_refresh",
             "scroll/PullRefresh.kt",

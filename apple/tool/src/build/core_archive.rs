@@ -283,6 +283,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
         (true, "exact_advisory"),
+        (true, "exact_access_options"),
         (true, "exact_file_input"),
         (true, "exact_file_cancel"),
         (true, "exact_slider_neutral"),
@@ -478,6 +479,7 @@ pub struct CoreArchivePlan {
     pub sizing_titles: bool,
     pub button_subtitles: bool,
     pub button_hints: bool,
+    pub access_options: bool,
     pub date_picker: bool,
     pub color_well: bool,
     pub control_label: bool,
@@ -627,6 +629,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
     cfgs([
         (plan.select_control, "exact_select_control"),
         (plan.button_hints, "exact_advisory"),
+        (plan.access_options, "exact_access_options"),
         (plan.uikit.press_detail, "exact_press_detail"),
         (plan.localized, "exact_localized"),
         (plan.bundle_version, "exact_bundle_version"),

@@ -68,6 +68,16 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 include_str!("install/desktop-window/lib.rs").into(),
             ),
         ],
+        "documents" => vec![
+            (
+                "module.contract".into(),
+                include_str!("install/documents/module.contract").into(),
+            ),
+            (
+                "android/Documents.kt".into(),
+                include_str!("install/documents/Documents.kt").into(),
+            ),
+        ],
         "global-shortcuts" => windows!("global-shortcuts"),
         "maps" => vec![
             (
@@ -125,7 +135,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         }
         _ => {
             return Err(
-                "Choose audio, camera, contacts, desktop-window, global-shortcuts, maps, midi, reading-text, reminders, scanner, screen-capture, speech, speech-synthesis or storage."
+                "Choose audio, camera, contacts, desktop-window, documents, global-shortcuts, maps, midi, reading-text, reminders, scanner, screen-capture, speech, speech-synthesis or storage."
                     .into(),
             )
         }

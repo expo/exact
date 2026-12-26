@@ -132,7 +132,7 @@ fn a_loop_refuses_what_the_host_cannot_copy() {
             "          for n in range(2) key=n:\n            rect width=n height=9",
             "`for` loop inside an SVG",
         ),
-        ("        circle r=k", "        if on:\n          circle r=2\n        circle r=k", "LoadSlot `on`"),
+        ("        circle r=k", "        if on:\n          circle r=2\n        circle r=k", "an `if` on `on`"),
     ] {
         let source = chart.replace(from, to);
         assert_ne!(source, chart);

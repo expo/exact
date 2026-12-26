@@ -4090,6 +4090,7 @@ grow = [
   [132, "Draw shapes that follow state on Linux and Windows."],
   [27, "Change an app's colours by mode on the native hosts."],
   [117, "Draw a keyed loop inside one svg on iOS and macOS."],
+  [7, "Name the `if` or `for` that a native host cannot draw inside an svg by its value and place, and say what to write instead."],
 ]
 
 [[piece]]

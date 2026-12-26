@@ -411,7 +411,7 @@
   },
   {
    "property": "sharedElement",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the web does not move an element from the place of another one; keep one element mounted with `-exact-layout-transition`"
   },
   {
    "property": "headEdited",

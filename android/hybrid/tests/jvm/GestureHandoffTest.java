@@ -191,6 +191,7 @@ public final class GestureHandoffTest {
         KeyframesTest.run();
         KeyboardDismissalTest.run();
         ScrollDragsTest.run();
+        SnapChangesTest.run();
         PullRefreshTest.run();
         ScrollClipTest.run();
         KeySurfaceTest.run();

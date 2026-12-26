@@ -147,9 +147,24 @@ fn prebuilt_interactive_host_sends_requests_and_runs_app_code() {
     assert_eq!(word, "TEA");
 }
 
+/// A module's Swift. It answers with a number from C++, a text of a package in the app and one of
+/// a resource bundle.
+const PROVIDER: &str = r#"import ExactAppModules
+import struct ExactModules.CallContext
+import Foundation
+import MeterKit
+
+final class MeterModule: ExactModule {
+    func read(context: CallContext, args: LocalMeter_ReadArgs) async throws -> String {
+        let file = Bundle.main.url(forResource: "Ink.bundle/version", withExtension: "txt")!
+        return try reading() + String(contentsOf: file, encoding: .utf8)
+    }
+}
+"#;
+
 /// The body also carries an answer that `app.ts` awaits from the app's own Swift, and `app.ts`
-/// sends it through `exact:http`. An edit to `app.ts` changes it without changing the executable.
-/// A second launch finds the module SDK of the first.
+/// sends it through `exact:http`. An edit to `app.ts` or a resource changes it without changing
+/// the executable. A second launch finds the module SDK of the first.
 #[test]
 #[ignore = "packs the simulator module SDK and launches an app linked with it"]
 fn prebuilt_module_host_sends_requests_and_runs_app_code_beside_swift() {
@@ -167,6 +182,54 @@ fn prebuilt_module_host_sends_requests_and_runs_app_code_beside_swift() {
     std::fs::write(app.join("app.json"), manifest).unwrap();
     for (name, text) in exact_module_schema::local::install::starter("meter") {
         let path = app.join("modules/meter").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let package = |name: &str, targets: &str| {
+        format!(
+            r#"// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "{name}", products: [.library(name: "{name}", targets: ["{name}"])],
+  {targets})
+"#
+        )
+    };
+    let uses = r#"dependencies: [.package(path: "../../Packages/Lexicon")],
+  targets: [.target(name: "MeterKit", dependencies: ["Lexicon", "CScore"]), .target(name: "CScore")],
+  cxxLanguageStandard: .cxx17"#;
+    let lexicon = "modules/meter/ios/Packages/Lexicon/Sources/Lexicon/Lexicon.swift";
+    let version = "modules/meter/ios/Resources/Ink.bundle/version.txt";
+    for (name, text) in [
+        ("modules/meter/ios/Meter.swift", PROVIDER.into()),
+        (
+            "modules/meter/ios/SDK/MeterKit/Package.swift",
+            package("MeterKit", uses),
+        ),
+        (
+            "modules/meter/ios/SDK/MeterKit/Sources/MeterKit/MeterKit.swift",
+            "import CScore\nimport Lexicon\npublic func reading() -> String { \"\\(score()) \" + answer() }\n"
+                .into(),
+        ),
+        (
+            "modules/meter/ios/SDK/MeterKit/Sources/CScore/include/Score.h",
+            "#define SCALE 7\n#ifdef __cplusplus\nextern \"C\"\n#endif\nint score(void);\n".into(),
+        ),
+        (
+            "modules/meter/ios/SDK/MeterKit/Sources/CScore/Score.cpp",
+            "#include \"Score.h\"\n#include <vector>\nint score(void) { return std::vector<int>(SCALE).size(); }\n"
+                .into(),
+        ),
+        (
+            "modules/meter/ios/Packages/Lexicon/Package.swift",
+            package("Lexicon", r#"targets: [.target(name: "Lexicon")]"#),
+        ),
+        (
+            lexicon,
+            "public func answer() -> String { \"from the first lexicon \" }\n".into(),
+        ),
+        (version, "1".into()),
+    ] {
+        let path = app.join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
@@ -210,11 +273,21 @@ fn prebuilt_module_host_sends_requests_and_runs_app_code_beside_swift() {
     };
     let first = build("first");
     edit("app.ts", "${await read()}", "${word} ${await read()}");
+    edit(version, "1", "2");
     let second = build("second");
     let product = &second.product;
     let word = written(&product.bundle, &product.identifier, &received);
+    edit(lexicon, "first", "second");
+    std::fs::remove_dir_all(app.join("modules/meter/ios/Resources")).unwrap();
+    let third = build("third").product.bundle;
+    let names = std::fs::read_dir(&third).unwrap();
+    let mut names = names.map(|entry| entry.unwrap().file_name());
+    assert!(!names.any(|name| name == "Ink.bundle"));
+    let linked = std::fs::read(third.join(product.bundle.file_stem().unwrap())).unwrap();
+    let text = b"from the second lexicon";
+    assert!(linked.windows(text.len()).any(|bytes| bytes == text));
     std::fs::remove_dir_all(&dir).unwrap();
     let digest = |built: &StampResult| built.cohort.executable_sha256.clone();
     assert_eq!(digest(&first), digest(&second));
-    assert_eq!(word, "tea ready");
+    assert_eq!(word, "tea 7 from the first lexicon 2");
 }
