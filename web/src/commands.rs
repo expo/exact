@@ -76,6 +76,8 @@ pub(crate) struct Selection {
     pub(crate) locale: bool,
     pub(crate) root_font: bool,
     haptic: bool,
+    /// `motion(transition="none")`, which ends the transitions that its update starts.
+    pub(crate) still: bool,
     sounds: bool,
     /// A sound that repeats until it is stopped or its page is left.
     sound_loops: bool,
@@ -434,6 +436,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.blur |= name == "blur";
                     seen.root_font |= name == "setRootFontSize";
                     seen.haptic |= name == "haptic";
+                    seen.still |= name == "motion";
                     seen.sounds |= exact_plan::SOUND_COMMANDS.contains(&name);
                     seen.sound_loops |= name == "playSound" && instruction.args[1] == 7;
                     seen.event_commands |= matches!(name, "preventDefault" | "stopPropagation");
@@ -487,6 +490,7 @@ pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
             | "setLocale"
             | "setRootFontSize"
             | "haptic"
+            | "motion"
             | "showModal"
             | "close"
             | "exitFullscreen"
@@ -824,6 +828,9 @@ pub(crate) fn lower(
             ));
         }
         ("haptic", [kind]) => return Ok(format!("browserCommands.push([hapticCue,{kind}]);")),
+        // The transitions that already run are noted before the patch. The others end before
+        // another command measures the page.
+        ("motion", [_]) => return Ok("browserCommands.unshift([endStill,beginStill()]);".into()),
         ("blur", []) => return Ok("browserCommands.push([blurActive]);".into()),
         ("blur", [id]) => return Ok(format!("browserCommands.push([blurActive,{id}]);")),
         ("focus" | "selectText", _) => {
@@ -907,6 +914,7 @@ impl Selection {
             || self.root_font
             || self.locale
             || self.haptic
+            || self.still
             || self.sounds
             || self.close_dialog
             || self.dialog && self.defer_dialog
@@ -1224,6 +1232,11 @@ pub(crate) fn wire(
         let kinds = serde_json::to_string(&exact_plan::HAPTIC_KINDS).unwrap();
         script.push_str(&format!("const hapticKinds={kinds};"));
         script.push_str(include_str!("haptic.js"));
+    }
+    if selection.still {
+        script.push_str(&crate::events::compact_script(include_str!(
+            "still-update.js"
+        )));
     }
     if selection.blur {
         script.push_str(&idref::field::read_authored(
