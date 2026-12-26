@@ -121,7 +121,7 @@ Otherwise, removing or disabling the focused tab moves focus to the next enabled
 Double-click **west** in “The west gate” and the [selection app](tests/app-data-browser.test.mjs) shows `Selected: west`. This also works if you select the word before the module loads.
 
 - In Contract, declare `resource selection = exactSurface("selection") as shape Pick`, where `Pick` has a `words: string` field.
-- When your linked `app-sources` module starts and on each `selectionchange`, call `exact.surfaceRecord("selection", JSON.stringify({words: String(document.getSelection())}))`. Pass `null` to clear it.
+- When your linked `app-sources` module starts and on each `selectionchange`, call `globalThis.exact?.surfaceRecord("selection", JSON.stringify({words: String(document.getSelection())}))`. Pass `null` to clear it. The `?.` lets the module also run on a page that does not read a record.
 
 The page keeps its last value if you send bad JSON or exceed 16 MiB in UTF-8. If you send a number for `words`, Contract reports `failed(selection)` until you fix or clear the record.
 

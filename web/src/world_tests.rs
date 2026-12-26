@@ -39,6 +39,23 @@ fn reading_a_host_record_requires_a_provider_in_a_live_document() {
 }
 
 #[test]
+fn a_record_without_a_provider_is_refused_with_its_remedy() {
+    let source = "type Pick = { word: string }\ncomponent App:\n  resource pick = exactSurface(\"pick\") as shape Pick\n  view:\n    text pick.word\n";
+    let (_dir, request) = crate::regressions_tests::fixture(source);
+    let findings = crate::check_source(&request.app.join("app.contract"), source);
+    let finding = findings
+        .iter()
+        .find(|finding| {
+            finding
+                .message
+                .contains("supplies the `exactSurface` record")
+        })
+        .unwrap_or_else(|| panic!("{findings:?}"));
+    assert_eq!(finding.range.as_ref().unwrap().line, 3);
+    assert!(format!("{finding:?}").contains("app-sources"));
+}
+
+#[test]
 fn plant_life_builds_on_static_web_with_world_surface() {
     let html = crate::tests::app_index("plant-life");
     assert!(html.contains("data-exact-world=\"world\""), "{html}");

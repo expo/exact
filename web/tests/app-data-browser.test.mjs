@@ -1176,7 +1176,7 @@ test('a pull at the scroll origin refreshes once and waits for the app to finish
 test('a linked host can report a selection without a canvas', async () => {
   await withDelayedWebModule('Selection', `export function implementation({root}) {
     const doc = root.ownerDocument;
-    const changed = () => exact.surfaceRecord('selection', JSON.stringify({words: String(doc.getSelection())}));
+    const changed = () => globalThis.exact?.surfaceRecord('selection', JSON.stringify({words: String(doc.getSelection())}));
     doc.addEventListener('selectionchange', changed);
     changed();
     return {dispose() { doc.removeEventListener('selectionchange', changed); }};

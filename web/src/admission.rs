@@ -380,6 +380,7 @@ pub(crate) fn admit(
     }
     let mut missing_resource = None;
     let mut delivery = None;
+    let mut unsupplied_record = None;
     if live {
         for row in &plan.resources {
             let source = plan.str(row.source);
@@ -392,6 +393,10 @@ pub(crate) fn admit(
             let name = plan.str(row.name);
             if source == exact_plan_analysis::delivery::SOURCE {
                 delivery.get_or_insert(name);
+                continue;
+            }
+            if source == exact_plan_analysis::surface_record::SOURCE {
+                unsupplied_record.get_or_insert(name);
                 continue;
             }
             missing_resource.get_or_insert(name);
@@ -446,12 +451,17 @@ pub(crate) fn admit(
             census.record_refusal("plan:requirement", d);
         }
     }
-    if let Some(name) = delivery {
-        let mut diagnostic = refusal(
-            STATIC,
-            format!("The web target cannot publish this `exactDelivery()` shape or lifetime for resource `{name}`"),
-            format!("Remove `{name}` or use a fixed record with version, buildNumber or production"),
-        );
+    let host_record = delivery.map(|name| (
+        name,
+        format!("The web target cannot publish this `exactDelivery()` shape or lifetime for resource `{name}`"),
+        format!("Remove `{name}` or use a fixed record with version, buildNumber or production"),
+    )).or_else(|| unsupplied_record.map(|name| (
+        name,
+        format!("Nothing in this app supplies the `exactSurface` record for resource `{name}`"),
+        "For a game, declare the canvas surface in app.json \"worlds\". For a page with no canvas, declared worlds or account sign-in, add modules/web/index.mjs with \"modules\": [\"app-sources\"] and publish a live standalone document".into(),
+    )));
+    if let Some((name, message, fix)) = host_record {
+        let mut diagnostic = refusal(STATIC, message, fix);
         match provenance::declared(map, name, app) {
             Ok(range) => diagnostic.range = range,
             Err(error) => diagnostic.message.push_str(&format!(". {error}")),
