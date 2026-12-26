@@ -17,8 +17,6 @@ component MeterApp:
       text `Level ${level}` font-size=20 testId="level"
       canvas surface=meter() width="100%" height=48 testId="meter"
       row gap=12:
-        button press=set(0.25) min-height=44 padding=12 testId="low":
-          text "Low"
-        button press=set(0.75) min-height=44 padding=12 testId="high":
-          text "High"
+        button "Low" press=set(0.25) testId="low"
+        button "High" press=set(0.75) testId="high"
       text `Tapped at ${meter.tapped}` font-size=14 testId="tapped"
