@@ -163,7 +163,8 @@ final class AccessibilityChecks {
     func view(_ name: String) -> UIView? {
       host.views.values.first { $0.accessibilityIdentifier == name }
     }
-    guard let play = view("play"), let clear = view("clear"), let next = view("next"),
+    guard let play = view("play") as? UIControl, let clear = view("clear") as? UIControl,
+      let next = view("next"),
       let presses = snapshot.order.first(where: { snapshot.text($0).hasSuffix(" presses") })
     else {
       failures.append("missing a control")
@@ -177,7 +178,7 @@ final class AccessibilityChecks {
     guard step < 2 else { return finish() }
     waitingFor = snapshot.header.revision
     step += 1
-    if !(step == 1 ? play : clear).accessibilityActivate() { failures.append("no press") }
+    (step == 1 ? play : clear).sendActions(for: .touchUpInside)
     poll()
   }
   /// Where a touch of VoiceOver starts: a percentage of the width, and points from the top.

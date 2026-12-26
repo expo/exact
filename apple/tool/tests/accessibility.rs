@@ -436,26 +436,22 @@ fn a_button_takes_other_spoken_names() -> Result<()> {
 #[test]
 #[ignore = "reads where VoiceOver's touch starts in a control on a simulator"]
 fn a_control_places_the_touch_of_voiceover() -> Result<()> {
-    let step = |share: f64, width: f64, text: &str| {
+    let step = |share: u32, width: u32, text: &str| {
         // The place in the plain text is later no point, so the touch returns to the middle.
-        let take = if share > 50.0 {
-            [0.0, 20.0]
-        } else {
-            [50.0, 10.0]
-        };
+        let take = if share > 50 { [0, 20] } else { [50, 10] };
         serde_json::json!({
-            "points": [[share, 24.0], [100.0, 8.0], take, [50.0, 22.0]],
+            "points": [[share, 24], [100, 8], take, [50, 22]],
             "width": width, "text": text,
         })
     };
     assert_eq!(
         accessibility_steps("activation-point")?,
         serde_json::json!([
-            step(80.0, 240.0, "0 presses, detail -1"),
+            step(80, 240, "0 presses, detail -1"),
             // The press has no pointer, so its detail is zero.
-            step(80.0, 240.0, "1 presses, detail 0"),
-            step(25.0, 240.0, "1 presses, detail 0"),
-            step(25.0, 120.0, "1 presses, detail 0"),
+            step(80, 240, "1 presses, detail 0"),
+            step(25, 240, "1 presses, detail 0"),
+            step(25, 120, "1 presses, detail 0"),
         ])
     );
     Ok(())

@@ -196,7 +196,7 @@ fn a_control_description_links_just_the_hint_reader() {
         false
     ));
     assert!(reader(
-        r#"text "Take 3" -exact-accessibility-activation-point="80% 50%""#,
+        r#"button "Favorites" -exact-accessibility-activation-point="80% 50%""#,
         false
     ));
     assert!(!reader(r#"button "Favorites" title="Favorites""#, false));

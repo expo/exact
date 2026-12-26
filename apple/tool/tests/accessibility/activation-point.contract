@@ -14,7 +14,7 @@ component App:
     width = 120
   view:
     scroll testId="page" height=400:
-      column role="region" aria-label="Recorder" gap=12 padding=40:
+      column role="group" aria-label="Recorder" gap=12 padding=40:
         box height=160
         column role="button" aria-label="Recording" press=play testId="wave" width=width height=60 background-color="#cccccc" -exact-accessibility-activation-point=`${progress}% 40%`:
           text "Waveform" aria-hidden=true
