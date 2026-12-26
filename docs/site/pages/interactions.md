@@ -1092,7 +1092,7 @@ component App:
 - `Count` can stand in an `if` or a `match` whose other arm is empty or has a `Count` too.
 - Zero takes no space and is not spoken.
 - In a narrow list the title is cut with an ellipsis and the number keeps every digit.
-- A screen reader reads the title and the number once, as the name of the link. An `aria-label` on the link replaces both.
+- The accessible name of the link is the title and the number. An `aria-label` on the link replaces both.
 - To show a zero, or a label in a colour of your own, use [`Badge`](controls.md#content-helpers).
 
 An app for every platform chooses by `page.platform`:
