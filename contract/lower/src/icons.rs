@@ -496,18 +496,27 @@ pub(crate) fn computed(cx: &mut LowerCx) {
     cx.icons_computed = true;
 }
 
-/// The targets the app ships, as the last design's lowering read them.
+/// The targets that a warning can name, as the last design's lowering read them: those the app
+/// ships, or the one of them that the check or the build names.
 pub(crate) fn shipped(cx: &LowerCx) -> Vec<Target> {
-    cx.targets.clone()
+    let mut targets = cx.targets.clone();
+    targets.retain(|t| cx.named_host.is_none_or(|host| t.name == host));
+    targets
+}
+
+/// Whether to say a warning about iOS alone. An app without a manifest can ship there.
+pub(crate) fn concerns_ios(cx: &LowerCx) -> bool {
+    match cx.named_host {
+        Some(host) => host == "ios",
+        None => cx.targets.is_empty() || cx.targets.iter().any(|t| t.name == "ios"),
+    }
 }
 
 /// The targets the app ships that are not Apple's, which draw no SF Symbol.
 pub(crate) fn non_apple_targets(cx: &LowerCx) -> Vec<Target> {
-    cx.targets
-        .iter()
-        .filter(|t| !apple(&t.name))
-        .cloned()
-        .collect()
+    let mut targets = shipped(cx);
+    targets.retain(|t| !apple(&t.name));
+    targets
 }
 
 /// How the app stops shipping `target`, when one step does: deleting its

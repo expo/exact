@@ -42,6 +42,9 @@ pub enum FrameCommand {
     Traverse(i32),
     #[cfg(exact_android_frames)]
     Stop,
+    /// The answer to a message, by the number that the page host gave it.
+    #[cfg(exact_android_frames)]
+    Reply(i32, Box<str>),
     /// A text for a document of the app (LLP 1253.002 D4).
     #[cfg(exact_mac_frames)]
     Post(Box<str>),
@@ -181,6 +184,13 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         }
         #[cfg(all(exact_native, exact_android_frames))]
         ("stopLoading", []) => Some(Frame(id, FrameCommand::Stop)),
+        #[cfg(all(exact_native, exact_android_frames))]
+        ("replyMessage", [text]) => {
+            // The page host makes the id of a message from its `iframe` and a number.
+            let (node, message) = id.split_once('.')?;
+            let reply = FrameCommand::Reply(message.parse().ok()?, text.as_str()?.into());
+            Some(Frame(node.to_owned(), reply))
+        }
         ("focus", _) => Some(Focus(id)),
         #[cfg(exact_field_commands)]
         ("blur", []) => Some(BlurField(id)),
@@ -596,6 +606,37 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.collect_range_commits();
     }
 
+    /// Answer a key of a focused list and show the row that it reached.
+    #[cfg(exact_list_selection)]
+    pub(super) fn move_list_selection(
+        &mut self,
+        list: exact_core::SlotId,
+        key: u8,
+        writes: &mut Vec<Write>,
+    ) -> Option<Verdict> {
+        let session = self.session.as_ref().expect("mounted target");
+        let (kind, _) = self.view.sites.site(session.core(), list)?;
+        if kind != Kind::Scroll {
+            return None;
+        }
+        let now = self.prepare_input();
+        let session = self.session.as_mut().expect("mounted target");
+        let (changed, reached) = session.move_selection(list, key, now)?;
+        if let Some(row) = reached.filter(|_| changed.is_ok()) {
+            self.view.forget_frames();
+            if let Ok(Some(row)) = session.reveal_position(list, row) {
+                let nearest = RevealPosition::Align {
+                    block: 3,
+                    inline: 3,
+                    smooth: false,
+                };
+                let reveal = Reveal(RevealTarget::Row(row), nearest);
+                self.window.pending_host_commands.push(reveal);
+            }
+        }
+        Some(self.finish_input(list, exact_plan::EventKind::Change, None, changed, writes))
+    }
+
     /// UIKit can apply the current snapshot at rest before taking another.
     /// AppKit instead needs the pending end to answer it at the clip's offset.
     pub(super) fn prepare_host_commands(&mut self) {
@@ -672,7 +713,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     // Keep the first mounted match that nothing covers: a screen or tab under the open one
-    // stays mounted. Only picture sharing needs to know whether the match is unique.
+    // stays mounted. A match is unique if no other one is as much in the open.
     pub(super) fn command_targets(&self) -> BTreeMap<String, CommandTarget> {
         let mut targets = BTreeMap::<_, CommandTarget>::new();
         let Some(session) = &self.session else {
@@ -688,12 +729,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Some((id, CommandTarget { node, slot, unique }))
         };
         let mut mounted: Vec<_> = self.mounted_slots(&reader).filter_map(target).collect();
-        mounted.sort_by_key(|(_, target)| self.view.scene.snapshot().inert(target.node));
+        let covered = |target: &CommandTarget| self.view.scene.snapshot().inert(target.node);
+        mounted.sort_by_key(|(_, target)| covered(target));
         for (id, target) in mounted {
             let entry = targets.entry(id);
-            entry.and_modify(|t| t.unique = false).or_insert(target);
+            entry
+                .and_modify(|t| t.unique &= covered(t) != covered(&target))
+                .or_insert(target);
         }
         targets
+    }
+
+    /// The one element in the open with this id, as the origin of a call that presents beside it.
+    /// Without exactly one, an origin that no element has.
+    #[cfg(all(feature = "app-modules", exact_host_appkit))]
+    pub fn named_origin(&self, id: &str) -> exact_engine_api::ContentOwnerId {
+        let found = self.command_targets().get(id).and_then(|target| {
+            let node = target.unique.then_some(target.node)?;
+            Some((node, self.node_generation(node)?))
+        });
+        let (node, generation) = found.unwrap_or((u32::MAX, 0));
+        exact_engine_api::ContentOwnerId { node, generation }
     }
 
     /// Resolve pending host commands (`focus("id")` against post-projection `id -> node` map)
@@ -718,7 +774,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let command = match cmd {
                 Focus(id) => node(&id).map(Focus),
                 #[cfg(all(exact_native, any(exact_android_frames, exact_mac_frames)))]
-                Frame(id, command) => node(&id).map(|n| Frame(n, command)),
+                Frame(id, command) => match &command {
+                    #[cfg(exact_android_frames)]
+                    FrameCommand::Reply(..) => id.parse().ok().filter(|&n| {
+                        let scene = self.view.scene.snapshot();
+                        scene.row::<exact_scene::WebViewSource>(n).is_some()
+                    }),
+                    _ => node(&id),
+                }
+                .map(|n| Frame(n, command)),
                 #[cfg(exact_field_commands)]
                 BlurField(id) => node(&id).map(BlurField),
                 SelectText(id) => node(&id).map(SelectText),

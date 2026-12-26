@@ -158,6 +158,94 @@ fn a_name_that_is_not_in_reach_is_refused_with_the_ones_that_are() {
 }
 
 #[test]
+fn a_dead_press_says_where_its_rows_show() {
+    let warned = |source: &str| {
+        let (plan, warnings) = contract::compile_warned(source);
+        plan.unwrap();
+        let mut dead = warnings.into_iter().filter(|w| w.id == "lower-state-dead");
+        dead.next().map(|w| w.message)
+    };
+    let held = |tag: &str| format!("{tag}:\n  :active:\n    opacity=0.5\n");
+    let said = |children: &str| warned(&row("", children)).unwrap();
+    let start = "`:active` never holds here: the node writes no `press`, so its rows never show";
+    let pressed = ". To show them while the `column` on line 7 is pressed, ";
+    for (children, place) in [
+        (held("view#dot"), "put them under `#dot:` in its `:active:` block"),
+        (
+            format!("if on:\n  view:\n{}", nested(&nested(&held("text \"A\"")))),
+            "name this element, as `text#name`, and put them under `#name:` in the other's `:active:` block",
+        ),
+        (
+            held("image \"symbol:add\" alt=\"A\" id=\"dot\""),
+            "put them under `#dot:` in its `:active:` block",
+        ),
+        (
+            held("svg#dot viewBox=\"0 0 1 1\" aria-label=\"A\""),
+            "put them under `#dot:` in its `:active:` block",
+        ),
+    ] {
+        assert_eq!(said(&children), format!("{start}{pressed}{place}"));
+    }
+    // The compiler takes what the message says, and has nothing left to warn of.
+    for child in [
+        "view#dot",
+        "image \"symbol:add\" alt=\"A\" id=\"dot\"",
+        "svg#dot viewBox=\"0 0 1 1\" aria-label=\"A\"",
+    ] {
+        let moved = row(
+            ":active:\n  #dot:\n    opacity=0.5\n",
+            &format!("{child}\n"),
+        );
+        assert_eq!(warned(&moved), None);
+    }
+    // No block of the row can name these.
+    let each = format!("for item in items key=item:\n{}", nested(&held("view")));
+    let ids = ["(on ? \"a\" : \"b\")", "\"1\"", "\"a b\"", "\"if\"", "\"\""];
+    for children in ids
+        .map(|id| held(&format!("view id={id}")))
+        .into_iter()
+        .chain([each])
+    {
+        assert_eq!(said(&children), start, "{children}");
+    }
+    // A `#name:` block takes literals only, and no other name.
+    for rows in [
+        "opacity=(on ? 0.5 : 1)\n",
+        "#icon:\n      opacity=0.5\n  view#icon\n",
+    ] {
+        let children = format!("view#dot:\n  :active:\n    {rows}");
+        assert_eq!(said(&children), start, "{children}");
+    }
+    // An element names no child that another component writes, used in it or put in its slot.
+    let dot = held("view#dot");
+    let used = format!(
+        "{}component Dot():\n  view:\n{}",
+        row("", "Dot()\n"),
+        nested(&nested(&dot))
+    );
+    assert_eq!(warned(&used).unwrap(), start);
+    let filled = row("", &dot).replace(
+        "column press=flip role=\"button\" aria-label=\"Row\"",
+        "Row(onPress=flip)",
+    );
+    let filled = format!("{filled}component Row(onPress: action):\n  slot\n  view:\n    column press=onPress role=\"button\" aria-label=\"Row\":\n      children\n");
+    assert_eq!(warned(&filled).unwrap(), start);
+    // A native button's press restyles no child. One that the app draws does.
+    for (look, native) in [("", true), (" appearance=\"none\"", false)] {
+        let button = format!(
+            "button press=flip aria-label=\"A\"{look}:\n{}",
+            nested(&held("view#dot"))
+        );
+        let alone = row("", &button).replace(" press=flip role=\"button\" aria-label=\"Row\"", "");
+        let message = warned(&alone).unwrap();
+        assert!(message.starts_with(start), "{message}");
+        let owner = "while the `button` on line 8 is pressed";
+        assert_eq!(message.contains(owner), !native, "{message}");
+        assert_eq!(message == start, native, "{message}");
+    }
+}
+
+#[test]
 fn a_childs_shadow_is_none_of_the_section_that_names_it() {
     let section = "list listStyle=\"inset-grouped\":\n  section background-color=\"transparent\":\n    :hover:\n      #dot:\n        box-shadow=\"0px 1px 2px #000000\"\n    view aria-label=\"A\" role=\"group\":\n      view#dot\n";
     let plan = compile(&row("", section)).unwrap();
@@ -260,7 +348,7 @@ fn a_host_without_it_names_the_press_and_shows_the_resting_style_of_the_rest() {
     );
     for (name, source, line, hosts) in [
         ("hover", row(FADE, "view#dot\n"), 0, &[][..]),
-        ("fade", fade, 10, &["ios", "android", "linux", "windows"]),
+        ("fade", fade, 10, &["linux", "windows"]),
         (
             "ink",
             ink,
@@ -286,10 +374,50 @@ fn a_host_without_it_names_the_press_and_shows_the_resting_style_of_the_rest() {
                 error.message.starts_with(&format!("`{target}` ")),
                 "{error}"
             );
-            // macOS takes the first row, so it names the second.
-            assert_eq!(error.span.line, line + u32::from(target == "macos"));
+            // A host that takes the first row names the second.
+            let some = matches!(target, "ios" | "android" | "macos");
+            assert_eq!(error.span.line, line + u32::from(some));
             let plan = compile(&source).unwrap();
             assert!(contract::check_plan_target(&plan, target, None, &path).is_err());
+        }
+    }
+}
+
+#[test]
+fn a_host_that_shows_one_press_refuses_a_second_and_a_pair_of_factors() {
+    let files = crate::diagnostics::App::new("child-presses");
+    let name = |rows: &str| format!(":active:\n  #dot:\n    {rows}\n");
+    let fade = name("opacity=0.5");
+    let own = "view#dot:\n  :active:\n    opacity=0.2\n";
+    let inner = format!("view:\n{}  view#dot\n", nested(&fade));
+    for (file, parts, children, says) in [
+        ("one", name("scale=0.5"), "view#dot scale=\"1 2\"\n", ""),
+        ("own", fade.clone(), own, "shows one press on an element"),
+        ("two", fade, inner.as_str(), "shows one press on an element"),
+        (
+            "pair",
+            name("scale=\"0.5 2\""),
+            "view#dot\n",
+            "by one number",
+        ),
+        ("flip", name("scale=-1"), "view#dot\n", "from 0 up"),
+        ("gone", name("scale=0"), "view#dot\n", ""),
+    ] {
+        let path = files.write(&format!("{file}.contract"), &row(&parts, children));
+        for target in ["web", "ios", "android", "macos"] {
+            let compiled = compile_path_ported_for_target(&path, target);
+            if says.is_empty() || matches!(target, "web" | "macos") {
+                assert!(
+                    compiled.is_ok(),
+                    "{file} for {target}: {:?}",
+                    compiled.err()
+                );
+                continue;
+            }
+            let errors = compiled.err().unwrap();
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert!(errors[0].message.contains(says), "{}", errors[0]);
+            assert_ne!(errors[0].span.line, 0);
         }
     }
 }

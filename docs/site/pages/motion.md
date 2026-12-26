@@ -72,12 +72,29 @@ component Ring:
           transition="stroke-dashoffset 400ms ease-out"
 ```
 
-- Only iOS draws a computed `stroke-dashoffset`, on a shape whose dash list, `stroke-width` and geometry are literal. The web takes a choice between literal offsets, such as `stroke-dashoffset=(done ? 0 : 251.3)`.
+- iOS and macOS draw a computed `stroke-dashoffset`, and iOS alone moves it with a transition. Write the dash list as a literal. The web takes a choice between literal offsets, such as `stroke-dashoffset=(done ? 0 : 251.3)`.
 - On other hosts `exact check` names the property and the element, as in `a transition of r on <circle>`. Android accepts these names in the list of the `svg` itself and shows the change at once. Linux refuses every `transition` on an `svg`.
 - A `fill` or `stroke` that several shapes inherit moves as the nearest element says that has a transition for it, up to the element that binds it.
 - On iOS a list on an SVG element is one literal that names its properties. `all` and `color` are refused, and a change of `currentColor` or of the theme shows at once. Reduce Motion shows every change at once.
 - On iOS the bound geometry of one shape moves as one outline, so its properties share one duration, easing and delay. A bound `width` cannot move, so it is refused beside geometry that does. A height or radius of 0 hides the shape, and a transition can start or end there.
 - On iOS `d` moves between two paths with the same kinds of segments in the same order. Any other change shows at once. The handles of a curve turn on their way instead of moving in a line.
+- On iOS a shape with both dashes and `pathLength` changes its geometry at once. `exact check ios` refuses a transition of it, because the length of a dash would change in every frame.
+
+`pathLength` states how long the outline is in the unit of its dashes. With a length of 1, one dash of 1 covers any outline, also one that comes from data, and the offset says how much of it is still missing. This line is drawn up to `progress` on iOS and macOS:
+
+```contract
+component Line:
+  state line = "M10 60C10 10 50 10 50 60S90 110 90 60"
+  state progress = 0.25
+  action more:
+    progress = (progress < 1 ? progress + 0.25 : 0)
+  view:
+    column padding=16 gap=12:
+      button "More" press=more
+      svg width=100 height=100 viewBox="0 0 100 100" aria-label="Line":
+        path d=line fill="none" stroke="#1f6feb" stroke-width=6 stroke-linecap="round"
+          pathLength=1 stroke-dasharray="1" stroke-dashoffset=(1 - progress)
+```
 
 ## Springs
 
@@ -334,7 +351,8 @@ component Counter:
 | `:hover` or `:focus-visible` with `scale` | Yes | Not yet | Not yet | Not yet | Not yet |
 
 - iOS and Android play a press over 120 ms with an ease-out curve in each direction, whatever the `transition` says. The control keeps its resting touch area.
-- On Android, a control with `:active` paint or `-exact-press-opacity` plays that in place of the default ripple. Inside a `scroll` or `list`, the press waits a moment so that a scroll does not set it off. A quick tap still reaches the full effect. A link inside a paragraph keeps the ripple, and so does a control with glass or an opaque gradient whose `:active` changes only the fill. A native view that draws on its own surface, such as a camera preview, neither scales nor fades with a pressed control around it. A `video` or `iframe` scales with the control and does not fade.
+- On iOS, a link dims while it is held, unless it has `:active` rows of its own.
+- On Android, a control with `:active` paint, on itself or on [a child that it names](styles.md#a-child-in-its-parents-state), or with `-exact-press-opacity` plays that in place of the default ripple. Inside a `scroll` or `list`, the press waits a moment so that a scroll does not set it off. A quick tap still reaches the full effect. A link inside a paragraph keeps the ripple, and so does a control with glass or an opaque gradient whose `:active` changes only the fill. A native view that draws on its own surface, such as a camera preview, neither scales nor fades with a pressed control around it. A `video` or `iframe` scales with the control and does not fade.
 
 ## Respect reduced motion
 
@@ -465,7 +483,7 @@ component Card:
 
 A finger that drags 40 pixels presses nothing on the web, with or without the option, because the browser sends no click after it. `cancel-press` has no default. iOS, macOS, Android and Linux refuse it with `prop.gesture.cancel-press`: leave it out there. Write it in the app's source, not in text that arrives with data.
 
-On macOS, hold the button of the mouse or trackpad to swipe. A two-finger swipe scrolls instead, or shows the actions of a list row.
+On macOS, hold the button of the mouse or trackpad to swipe. A two-finger swipe scrolls instead, or shows the actions of a list row or Delete on a [card with `delete`](interactions.md#let-people-swipe-a-card-to-delete-it).
 
 On the web, iOS and Android, `swipe(...)` yields to system Back if the drag starts 20 logical pixels or less from the viewport's leading edge (left in left-to-right layouts, right in right-to-left layouts). Even on a left-to-right web page with no navigation stack, a drag from `x = 20` yields and one from `x = 21` can trigger the handler. Extend narrow swipe targets beyond that strip.
 

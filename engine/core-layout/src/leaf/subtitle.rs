@@ -1,6 +1,7 @@
 //! The second of the two texts that a native button stacks. UIKit shows it as the button's
 //! subtitle
 //! (https://developer.apple.com/documentation/uikit/uibutton/configuration-swift.struct/subtitle).
+//! AppKit has none, so the Mac host writes both texts into the button's title.
 use super::*;
 use crate::{slot_key, CoreLayoutDriver, NodeMeta};
 use alloc::vec::Vec;
@@ -11,6 +12,21 @@ pub(crate) struct Subtitle {
     font: FontSize,
     /// What the button's control size adds to the insets of a title alone, on both sides.
     insets: [i32; 2],
+}
+
+/// The size of a subtitle without one of its own, and its `insets`, in points. `body` is the
+/// reader's text size.
+fn metrics(appkit: bool, control: u32, body: f32) -> (f32, [i32; 2]) {
+    match (appkit, control) {
+        (true, 1) => (9., [-8, -11]),
+        (true, 2) => (10., [-4, -5]),
+        (true, 4) => (10., [4, 0]),
+        (true, _) => (10., [0, -4]),
+        // The subtitle of a mini or small button does not follow the reader's text size.
+        (false, 1 | 2) => (12., [-4, -2]),
+        (false, 4) => (points(body), [16, 18]),
+        (false, _) => (points(body), [0, 2]),
+    }
 }
 
 /// UIKit's size for a subtitle without a size of its own, where the reader's text size is `body`.
@@ -31,8 +47,14 @@ pub(super) fn points(body: f32) -> f32 {
 }
 
 impl CoreLayoutDriver {
-    /// The subtitle of `button`. `title` holds both texts and keeps the first.
-    pub(crate) fn split_subtitle(&self, button: &NodeMeta, title: &mut String) -> Option<Subtitle> {
+    /// The subtitle of `button`. `title` holds both texts and keeps the first, whose font
+    /// `title_font` is.
+    pub(crate) fn split_subtitle(
+        &self,
+        button: &NodeMeta,
+        title: &mut String,
+        title_font: &mut Option<FontSize>,
+    ) -> Option<Subtitle> {
         if button.style.flex_direction != FlexDirection::Column {
             return None;
         }
@@ -43,14 +65,13 @@ impl CoreLayoutDriver {
         };
         *title = first.text.trim().into();
         let mut font = font_size(second.kind, &second.style);
-        let scaled = points(font.points());
-        let [_, size] = button.style.button_configuration();
-        // The subtitle of a mini or small button does not follow the reader's text size.
-        let (own, insets) = match size {
-            1 | 2 => (12., [-4, -2]),
-            4 => (scaled, [16, 18]),
-            _ => (scaled, [0, 2]),
-        };
+        let [_, control] = button.style.button_configuration();
+        let (own, insets) = metrics(cfg!(exact_host_appkit), control, font.points());
+        // `NSFont.systemFontSize(for:)`, which the Mac host gives a title without a size.
+        if cfg!(exact_host_appkit) && matches!(control, 1 | 2) && !first.style.text.font() {
+            let size = if control == 1 { 9 } else { 11 };
+            *title_font = title_font.map(|font| font.resized(size * 64, first.style.text.start));
+        }
         if !second.style.text.font() {
             font = font.resized((own * 64.) as i32, second.style.text.start);
         }
@@ -114,6 +135,10 @@ impl CoreLeaf {
                 *inset = inset.saturating_add(extra).max(0);
             }
         }
+        // An `NSButtonCell` with two lines has a height of its own at every control size.
+        if cfg!(exact_host_appkit) {
+            chrome[2] = 0;
+        }
     }
 }
 
@@ -131,6 +156,19 @@ mod tests {
         let bodies = [14., 15., 16., 17., 19., 21., 23., 28., 33., 40., 47., 53.];
         let sizes = [12., 12., 12., 13., 15., 17., 19., 23., 27., 33., 38., 44.];
         assert_eq!(bodies.map(points), sizes);
+    }
+
+    /// Heights of an `NSButtonCell` with two lines, from mini to large, on macOS 27. Core
+    /// measures the two lines at the heights here and adds 12 points to a title.
+    #[test]
+    fn stacked_mac_titles_are_as_high_as_their_cell() {
+        let lines = [[11, 11], [13, 12], [16, 12], [16, 12]];
+        let heights = [1, 2, 3, 4].map(|control| {
+            let (_, [_, inset]) = metrics(true, control, 17.);
+            let [title, subtitle] = lines[control as usize - 1];
+            title + 1 + subtitle + 12 + inset
+        });
+        assert_eq!(heights, [24, 33, 37, 41]);
     }
 
     #[test]

@@ -893,6 +893,19 @@ fn keychain_groups(
         .collect()
 }
 
+fn declared_app_groups(manifest: &contract::Manifest) -> impl Iterator<Item = &str> {
+    strings(&manifest.json["host"]["ios"]["appGroups"])
+}
+
+/// The group that `share_target` delivers through comes first.
+fn app_groups(manifest: &contract::Manifest, identifier: &str) -> Vec<String> {
+    let share = (manifest.json.get("share_target")).map(|_| share_group(identifier));
+    let declared = declared_app_groups(manifest)
+        .filter(|group| share.as_deref() != Some(*group))
+        .map(str::to_owned);
+    share.iter().cloned().chain(declared).collect()
+}
+
 pub fn share_group(identifier: &str) -> String {
     format!("group.{identifier}.share")
 }
@@ -916,11 +929,7 @@ impl Entitlements {
                 &application_identifier,
                 local_modules || account_origin,
             ),
-            application_groups: if manifest.json.get("share_target").is_some() {
-                vec![share_group(identifier)]
-            } else {
-                Vec::new()
-            },
+            application_groups: app_groups(manifest, identifier),
             application_identifier,
             team: "$(TeamIdentifier)".into(),
             get_task_allow: device && development,
@@ -939,7 +948,8 @@ impl Entitlements {
     }
 
     pub fn widget_extension(&self, manifest: &contract::Manifest) -> Self {
-        self.extension(manifest, "widgets", Vec::new())
+        let groups = declared_app_groups(manifest).map(str::to_owned);
+        self.extension(manifest, "widgets", groups.collect())
     }
 
     /// The watch app keeps its state in its own container.
@@ -998,11 +1008,18 @@ impl Entitlements {
     }
 
     /// Request what a device grant signs. `development` is the kind of signature.
+    /// Two iCloud grants share a list, which then holds the values of both.
     pub fn enable_device(&mut self, name: &str, container: Option<&str>, development: bool) {
         let id = &self.application_identifier;
         let id = id.strip_prefix(APP_PREFIX).unwrap_or(id);
-        self.devices
-            .extend(ios_entitlements(name, id, container, development));
+        for (key, value) in ios_entitlements(name, id, container, development) {
+            let signed = self.devices.entry(key).or_insert_with(|| value.clone());
+            if let (Value::Array(all), Value::Array(more)) = (signed, value) {
+                all.extend(more);
+                all.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+                all.dedup();
+            }
+        }
     }
 
     pub fn enable_apple_sign_in(&mut self) {

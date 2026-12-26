@@ -1,6 +1,10 @@
 //! What a window plays of `transition` and `keyframes`. It refuses the rest by name.
 use super::*;
-use exact_core_plan::{presentation::transition_text, BindingKey};
+use exact_core_plan::{
+    paint::{AnimEasing, AnimEntry, AnimList},
+    presentation::transition_text,
+    BindingKey, Declaration,
+};
 use exact_motion::{Property, Transition, TransitionProperty, Transitions};
 
 pub(super) const REFUSAL: &str = "This Linux window plays no transition, animation or transform. An app has none with a collection, an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. Remove transition, animation, scale, translate and rotate from its Linux entry.";
@@ -25,23 +29,43 @@ const AT_ONCE: [(StyleId, Property); 8] = [
     (StyleId::TintColor, Property::TintColor),
 ];
 
-/// The player reads a list that the shared parser does not, such as one with `steps()`.
-/// `check` has read every list by then.
+/// The player reads every list from its text, also one that the shared parser refuses, such as
+/// one with `steps()`. `check` has read them all by then.
 pub(super) const STYLES: exact_core_plan::StyleUnit = {
     const BASE: exact_core_plan::Links =
         exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true);
     exact_core_plan::StyleUnit {
         parse: |p, b, value| {
             let read = const { BASE.styles.unwrap().parse };
-            let played = b.is_style(StyleId::Transition) || b.is_style(StyleId::Animation);
             read(p, b, value).or_else(|| {
-                (played && transition_text(value).is_some())
-                    .then_some(exact_core_plan::Declaration::Clear)
+                let text = transition_text(value)?;
+                if b.is_style(StyleId::Animation) {
+                    return Some(Declaration::KeyframeAnims(named_by(text)));
+                }
+                b.is_style(StyleId::Transition)
+                    .then_some(Declaration::Clear)
             })
         },
         ..*BASE.styles.unwrap()
     }
 };
+
+/// Two texts need two declarations, or a change from one to the other changes nothing.
+fn named_by(text: &str) -> AnimList {
+    let entry = AnimEntry {
+        name: text.to_owned().into(),
+        duration_ms: 0,
+        delay_ms: 0,
+        iterations: 0,
+        infinite: false,
+        paused: false,
+        direction: 0,
+        fill_mode: 0,
+        easing: AnimEasing::Linear,
+        stops: Box::default(),
+    };
+    AnimList::new(Box::new([entry]), false)
+}
 
 pub(super) fn moves(style: StyleId) -> bool {
     use StyleId::*;
@@ -210,11 +234,12 @@ fn animations(p: &Plan, text: &str) -> Result<(), String> {
     let list = exact_core_plan::named_animations(p, text)
         .ok_or_else(|| format!("Linux cannot read the animation {text:?}"))?;
     for animation in &list.0 {
-        let unplayed = animation.keyframes.properties();
-        if let Some(property) = unplayed.iter().find(|p| !PLAYED.contains(p)) {
+        let mut named = animation.keyframes.properties().into_iter();
+        let unplayed = named.find(|p| !PLAYED.contains(p)).map(Property::name);
+        let listed = animation.keyframes.0.iter().any(|f| f.transform.is_some());
+        if let Some(name) = unplayed.or(listed.then_some("transform")) {
             return Err(format!(
-                "Linux plays no keyframes of {}. Remove it from the keyframes {:?}",
-                property.name(),
+                "Linux plays no keyframes of {name}. Remove it from the keyframes {:?}",
                 animation.name
             ));
         }

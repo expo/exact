@@ -540,6 +540,11 @@ refreshes it if needed and saves the new credentials before the insert.
 Only a login identifier crosses into app code. A `secret.keep` grant alone
 doesn't give a TypeScript function a store.
 
+The same module lists, updates, upserts and deletes notes, uploads, lists and
+removes photos, and calls two Edge Functions. A photo from the system picker
+stays in the provider, and the app passes its name to `uploadPhoto`. The bytes
+would otherwise have to fit in the memory of the TypeScript worker.
+
 ## Tell a refresh from a relaunch
 
 If your app saves a marker to detect an interrupted run, save the process
@@ -901,7 +906,7 @@ bytes. To discard the pick, also declare `requires fs.write`, grant
 
 On macOS, a Swift provider can read files dropped from Finder on a view with
 `dropAccept="x-exact/file"`. Use the same `withFile` and `readFile` calls. Pass
-a path from the drop action's `e.files`, declare `requires fs.read` and grant
+the `path` of a file in the drop action's `e.files`, declare `requires fs.read` and grant
 `"fs.read app:/tmp"`.
 
 Leave out the `removeFile` step on macOS. `exact check macos` refuses a provider
@@ -1602,6 +1607,23 @@ suspend fun start(context: ExactModuleContext): String {
 The service has to call `startForeground` with a notification within a few
 seconds. Each [type](https://developer.android.com/develop/background-work/services/fgs/service-types)
 has its own permission. Google Play asks for the reason that an app uses it.
+
+A service of the type `specialUse` states its use in a
+[`<property>`](https://developer.android.com/develop/background-work/services/fgs/service-types#special-use).
+Write it in the module’s element and in the app’s copy, with the same text:
+
+```xml
+<service android:name="exact.local.recorder.RecorderService"
+         android:exported="false"
+         android:foregroundServiceType="specialUse">
+  <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+            android:value="Records the ride until the user stops it"/>
+</service>
+```
+
+The text cannot be a resource such as `@string/reason` or contain a backslash.
+Exact also accepts this property on a service that a library declares, and no
+other `<property>`.
 
 ### Lock a Gradle library
 
@@ -3472,17 +3494,61 @@ it in the app's grant:
 }
 ```
 
-An app has one container. The
+An app has one CloudKit container. The
 [container environment](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.icloud-container-environment)
 is `Production` in a distribution signature and `Development` in any other.
 Deploy the schema to production in the CloudKit Console before you ship.
-Turn on iCloud with CloudKit for the App ID, assign it the container and
+Turn on iCloud for the App ID, assign it the container and
 regenerate the provisioning profile. Signing refuses a profile that does not
 allow the service, the container and the environment. The grant adds no push
-notifications and no iCloud Documents. No other host accepts it: there, select
+notifications. No other host accepts it: there, select
 a module without the grant, which can reach the container through
 [CloudKit Web Services](https://developer.apple.com/library/archive/documentation/DataManagement/Conceptual/CloudKitWebServicesReference/).
 A new container requires a new native release.
+
+A Swift provider that reads and writes files in an app's
+[iCloud Documents](https://developer.apple.com/documentation/foundation/filemanager/url(forubiquitycontaineridentifier:))
+container on iOS declares `requires device.icloud-documents`. The app grants it,
+and names the container unless it is `iCloud.` and the iOS bundle ID:
+
+```json
+{
+  "packages": ["local/library"],
+  "grants": ["device.icloud-documents iCloud.org.example.reader"],
+  "host": {
+    "ios": {
+      "infoPlist": {
+        "NSUbiquitousContainers": {
+          "iCloud.org.example.reader": {
+            "NSUbiquitousContainerIsDocumentScopePublic": true,
+            "NSUbiquitousContainerName": "Reader",
+            "NSUbiquitousContainerSupportedFolderLevels": "Any"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+[`NSUbiquitousContainers`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsubiquitouscontainers)
+is optional: it shows the container's `Documents` folder in the Files app. The
+build refuses it for a container that the grant does not name.
+
+The app is signed for the `CloudDocuments` service, the container and its
+environment, which follows the signature as for CloudKit. An app can use both
+grants, with the same container or with two. To see what the build requests, run
+`exact build ios --plan --json` and read `entitlements`. Before you sign, turn
+on iCloud for the App ID, assign it the container and regenerate the
+provisioning profile. Signing refuses a profile that lacks a value, and names
+the container.
+
+In Swift, call `FileManager.default.url(forUbiquityContainerIdentifier:)` off
+the main thread, because it can take a while. It returns `nil` when nobody is
+signed in to iCloud. The provider downloads files and coordinates access to
+them itself. No other host accepts the grant: there, select a module without it,
+which can read a file that the person picks. A new container requires a new
+native release.
 
 A Swift provider that starts its own
 [Live Activity](https://developer.apple.com/documentation/activitykit) on iOS declares
@@ -3744,8 +3810,9 @@ manager.allowsBackgroundLocationUpdates = modes?.contains("location") == true
 
 Use a bounded `lossless(n)` stream or buffer in the provider when every
 sample matters. Use `loss-tolerant(n)` if dropping samples is acceptable.
-A `latest-value` stream flushes on `CADisplayLink`, which pauses while the
-screen is locked.
+A `latest-value` stream delivers at most one value for each frame of the
+display, and at most ten a second while there are no frames, as when the screen
+is locked.
 
 ### Run a module at launch on iOS
 

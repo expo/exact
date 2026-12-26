@@ -113,6 +113,17 @@ fn seeded_unplayed_motion_is_refused_by_its_own_name() {
 }
 
 #[test]
+fn seeded_package_with_a_transform_list_in_its_keyframes_is_refused() {
+    let listed = SOURCE.replacen(
+        "from rotate=\"0deg\" ",
+        "from transform=\"skewX(3deg)\" ",
+        1,
+    );
+    let why = admit(&listed).unwrap_err();
+    assert!(why.contains("keyframes of transform"), "{why}");
+}
+
+#[test]
 fn seeded_last_matching_entry_decides_whether_a_property_is_refused() {
     let border = r##"border="1px solid" border-color=(open ? "#ff0000" : "#00ff00")"##;
     let color = r##"color=(open ? "#ff0000" : "#00ff00")"##;

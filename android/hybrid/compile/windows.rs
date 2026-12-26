@@ -21,6 +21,7 @@ pub(crate) struct Features {
     disclosures: bool,
     keyboard: bool,
     keyboard_dismissal: bool,
+    key_routes: bool,
     tap_positions: bool,
     images: bool,
     image_sizes: bool,
@@ -42,6 +43,7 @@ pub(crate) struct Features {
     select: bool,
     toggles: bool,
     slider: bool,
+    own_spinbutton: bool,
     text_selection: bool,
     context: bool,
     border_patterns: bool,
@@ -111,12 +113,15 @@ impl Features {
         flags.extend(sizing_titles.then_some("--cfg=exact_sizing_titles"));
         let keyboard_dismissal = exact_core_plan::keyboard_dismissal(plan);
         flags.extend(keyboard_dismissal.then_some("--cfg=exact_keyboard_dismissal"));
+        let key_routes = exact_core_plan::routes_keys(plan);
+        flags.extend(key_routes.then_some("--cfg=exact_key_routes"));
         Self {
             localized,
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
             keyboard,
             keyboard_dismissal,
+            key_routes,
             field_scheme: scheme && keyboard,
             caret,
             disclosures: exact_core_plan::disclosures(plan),
@@ -137,6 +142,7 @@ impl Features {
             select: link::plan_uses_select(plan),
             toggles: exact_core_plan::needs_toggle(plan),
             slider: exact_core_plan::needs_slider(plan),
+            own_spinbutton: exact_core_plan::own_spinbutton(plan),
             text_selection,
             context,
             border_patterns: link::plan_uses_border_patterns(plan),
@@ -168,6 +174,9 @@ impl Features {
         }
         if self.set_scheme {
             map.push_str(" Java_exact_android_SchemeNative_take;");
+        }
+        if self.key_routes {
+            map.push_str(" Java_exact_android_KeyNative_send;");
         }
         if self.colours {
             map.push_str(" Java_exact_android_DynamicPaletteNative_*;");
@@ -208,6 +217,7 @@ impl Features {
             (self.scroll_snap, "scroll", "ScrollSnap"),
             (self.rounded_clips, "scroll", "RoundedClips"),
             (self.child_order, "order", "ChildOrder"),
+            (self.keyboard, "order", "NodeViews"),
             (self.select, "pickers", "SelectMenu"),
             (self.border_patterns, "paint", "BorderPattern"),
             (self.box_shadows, "paint", "BoxShadow"),
@@ -222,6 +232,7 @@ impl Features {
             (self.progress, "controls", "Progress"),
             (self.toggles, "controls", "Toggles"),
             (self.slider, "controls", "Slider"),
+            (self.own_spinbutton, "controls", "Spinbutton"),
             (self.backdrop_blur, "backdrop", "ExactBackdropBlur"),
             (self.colours, "colours", "ExactDynamicPalette"),
             (self.viewport_scheme, "scheme", "WindowScheme"),
@@ -241,6 +252,7 @@ impl Features {
             (self.text_selection, "text", "TextSelection"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),
+            (self.key_routes, "keyboard", "KeySurface"),
             (self.tap_positions, "gestures", "TapPositions"),
             (self.field_length, "fields", "FieldLength"),
             (self.field_scheme, "fields", "FieldScheme"),
@@ -461,7 +473,11 @@ pub(crate) fn compile_rust(
         (features.toggles, "--cfg=exact_android_toggles"),
         (features.toggles, "--cfg=exact_control_label"),
         (features.slider, "--cfg=exact_android_slider"),
-        (features.slider, "--cfg=exact_slider_text"),
+        (
+            features.slider || features.own_spinbutton,
+            "--cfg=exact_slider_text",
+        ),
+        (features.own_spinbutton, "--cfg=exact_own_spinbutton"),
         (features.gradients, "--cfg=exact_gradients"),
         (features.atoms, "--cfg=exact_inline_atoms"),
         (features.atoms, "--cfg=exact_markdown_labels"),

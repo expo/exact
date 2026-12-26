@@ -10,6 +10,8 @@ People lose what they typed when they reload the page or go Back. Then somebody 
 
 **Does the app have a password field?** On the web, one field for a password, a one-time code or a card number, or one with `autocomplete="off"`, switches off what the browser keeps for every screen of the app. `exact check web` and `exact build web` then warn with `web.kept-values-disabled`, and name a screen and the field. Give the form its own screen all the same, and keep its text in the record with its owner.
 
+For a field that takes a price, see how to [read an amount of money](controls.md#read-an-amount-of-money).
+
 ## Give the form its own screen
 
 Make the form a [route](contract.md#routes-and-overlays) and declare its state in the component that draws it. Each visit has its own state, so there is nothing to clear between two items or two people.

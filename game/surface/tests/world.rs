@@ -6,8 +6,9 @@ use exact_game_host::{
 use exact_game_surface::{make, HostEvent};
 use exact_gpu_device::{NoticeWake, Refusal as Refused, Reply, ReplyBody, SubmissionId, SurfaceId};
 use exact_gpu_surface::{
-    self as surface, Cx, Gpu, Phase, Pipeline, Pointer, Refusal, Surface, View,
+    self as surface, Arg, Args, Cx, Gpu, Link, Phase, Pipeline, Pointer, Refusal, Surface, View,
 };
+use std::sync::Arc;
 
 struct Tap;
 impl HostEvent for Tap {
@@ -18,21 +19,38 @@ impl HostEvent for Tap {
 }
 
 /// Publishes how often it drew, and wakes itself when told to.
-struct Counter {
+struct Counter<const ARGUED: bool = false> {
     waker: surface::Waker,
     draws: usize,
+    /// What `size` was at each call of `args`.
+    sizes: Vec<f64>,
 }
-impl Surface for Counter {
+impl<const ARGUED: bool> Surface for Counter<ARGUED> {
+    const ARGS: &'static [Arg] = if ARGUED { &[Arg::number("size")] } else { &[] };
     const PIPELINES: &'static [Pipeline] = &[];
     fn new(cx: &mut Cx) -> Result<Self, Refusal> {
         let waker = cx.waker();
-        Ok(Self { waker, draws: 0 })
+        Ok(Self {
+            waker,
+            draws: 0,
+            sizes: vec![],
+        })
     }
     fn device(&mut self, _gpu: &mut Gpu<'_>) -> Result<(), Refusal> {
         Ok(())
     }
+    fn args(&mut self, args: &Args, _cx: &mut Cx) -> Result<(), Refusal> {
+        self.sizes.push(args.number("size")?);
+        match self.sizes.last() {
+            Some(0.0) => Err("no room".into()),
+            _ => Ok(()),
+        }
+    }
     fn input(&mut self, input: surface::Input<'_>, cx: &mut Cx) {
         match input {
+            surface::Input::Message("sizes") => cx
+                .publish(format!("{{\"sizes\":{:?}}}", self.sizes))
+                .unwrap(),
             surface::Input::Message("wake") => self.waker.wake(),
             surface::Input::Message("fill") => {
                 let pad = "x".repeat(surface::MAX_RECORD_BYTES - 8);
@@ -51,13 +69,19 @@ impl Surface for Counter {
 struct Host {
     world: Box<dyn World<Tap>>,
     wake: NoticeWake,
+    link: Link,
     frame: Frame,
     at: u64,
 }
 impl Host {
     fn new() -> Self {
+        Self::of::<Counter>()
+    }
+    fn of<S: Surface + 'static>() -> Self {
         let wake = NoticeWake::default();
-        let Ok(Made::Ready { mut world, .. }) = make::<Counter, Tap>(None, wake.clone()) else {
+        let link = Link::new(Arc::new(|| {}));
+        let made = make::<S, Tap>("counter", None, wake.clone(), link.clone());
+        let Ok(Made::Ready { mut world, .. }) = made else {
             panic!("a surface keeps nothing to set aside");
         };
         let register = &mut |_: &[u8]| Ok(());
@@ -74,9 +98,19 @@ impl Host {
         Self {
             world,
             wake,
+            link,
             frame,
             at: 0,
         }
+    }
+    /// Passes one argument, as an engine writes it.
+    fn pass(&self, name: &str, kind: &str, value: f64) {
+        let mut bytes = vec![];
+        for field in [name.as_bytes(), kind.as_bytes(), &value.to_le_bytes()] {
+            bytes.extend((field.len() as u32).to_le_bytes());
+            bytes.extend(field);
+        }
+        self.link.set_args(&bytes);
     }
     fn frame(&mut self) -> FrameAnswer {
         self.at += 1;
@@ -187,4 +221,66 @@ fn a_surface_runs_at_120_hz_and_keeps_nothing() {
     host.world.pressure(Level::Nominal, Level::Serious);
     assert_eq!(host.frame().max_hz.get(), 30);
     assert_eq!(host.world.save(WallTime(0)), Ok(Vec::new()));
+}
+
+#[test]
+fn a_surface_hears_the_last_of_the_arguments_before_a_frame() {
+    let mut host = Host::of::<Counter<true>>();
+    assert_eq!(host.frame().picture, None);
+    for size in 1..=10 {
+        host.pass("size", "number", size.into());
+    }
+    assert!(host.frame().picture.is_some());
+    assert_eq!(host.frame().picture, None);
+    host.pass("size", "number", 10.0);
+    assert_eq!(host.frame().picture, None);
+    host.post("sizes");
+    assert_eq!(host.record().unwrap(), "{\"sizes\":[10.0]}");
+}
+
+#[test]
+fn a_post_finds_the_arguments_of_its_turn() {
+    let mut host = Host::of::<Counter<true>>();
+    host.pass("size", "number", 1.0);
+    host.frame();
+    host.pass("size", "number", 2.0);
+    host.post("sizes");
+    assert_eq!(host.record().unwrap(), "{\"sizes\":[1.0, 2.0]}");
+}
+
+#[test]
+fn an_edit_that_passes_other_arguments_leaves_the_surface_as_it_was() {
+    let mut host = Host::of::<Counter<true>>();
+    host.link.set_args(&[]);
+    assert_eq!(host.frame().picture, None);
+    let answer = host.world.record(&mut String::new()).unwrap();
+    assert_eq!(
+        answer.refused[0].0,
+        "surface counter takes size. Pass size."
+    );
+
+    let mut host = Host::of::<Counter<true>>();
+    host.pass("size", "number", 1.0);
+    host.frame();
+    host.pass("sise", "number", 2.0);
+    assert_eq!(host.frame().picture, None);
+    let answer = host.world.record(&mut String::new()).unwrap();
+    let expected = "surface counter takes size, not sise.";
+    assert_eq!(answer.refused[0].0, expected);
+    host.post("sizes");
+    assert_eq!(host.record().unwrap(), "{\"sizes\":[1.0]}");
+}
+
+#[test]
+fn arguments_that_a_surface_refuses_end_it() {
+    let mut host = Host::of::<Counter<true>>();
+    host.pass("size", "number", 0.0);
+    let (at, period) = (HostTime(1), 1);
+    let clock = FrameClock {
+        began: at,
+        target: at,
+        period,
+    };
+    let why = host.world.frame(clock, &mut host.frame).unwrap_err();
+    assert_eq!(why.why.0, "no room");
 }

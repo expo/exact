@@ -24,7 +24,7 @@ const TRACK: [u8; 4] = [204, 204, 204, 255];
 
 fn sides() -> Sides {
     let mut sides = Sides::new(Arc::new(|| {}));
-    let bundle = bake_surface::<Meter>("meter", "meter_view", MetalTarget::MacOs).unwrap();
+    let bundle = bake_surface::<Meter>("meter", "meter_view", MetalTarget::MacOs, &[]).unwrap();
     // A generated table holds the bundle for the life of the program.
     sides.shaders = Some(bundle.leak());
     sides
@@ -68,15 +68,16 @@ fn drawn(world: &mut dyn World<AppleDeviceEvent>, device: &mut MetalDevice) -> [
 
 #[test]
 fn the_bar_has_its_colour_before_and_after_a_loss() {
-    let made = surface::make::<Meter>("{}", None, WallTime(0), sides());
+    let sides = sides();
+    let link = sides.link.clone();
+    let made = surface::make::<Meter>("meter", sides);
     let Ok(Made::Ready { mut world, .. }) = made else {
         panic!("a surface keeps nothing to set aside");
     };
     let mut device = MetalDevice::new(Default::default()).unwrap();
     bind(&mut *world, &mut device);
     world.view(FACTS).unwrap();
-    let (at, text) = (HostTime(0), "0.5");
-    world.admit(Input::Post { at, text }).unwrap();
+    link.set_args(&level(0.5));
     assert_eq!(drawn(&mut *world, &mut device), [BAR, TRACK]);
 
     world.state(Event::Lose, WallTime(0)).unwrap();
@@ -87,22 +88,35 @@ fn the_bar_has_its_colour_before_and_after_a_loss() {
     assert_eq!(drawn(&mut *world, &mut device), [BAR, TRACK]);
 }
 
+/// The meter's argument, as an engine writes it.
+fn level(level: f64) -> Vec<u8> {
+    let mut bytes = vec![];
+    for field in [&b"level"[..], b"number", &level.to_le_bytes()] {
+        bytes.extend((field.len() as u32).to_le_bytes());
+        bytes.extend(field);
+    }
+    bytes
+}
+
 #[test]
 fn a_mounted_surface_presents_and_leaves_no_file() {
     let row = WorldRow {
         surface: "meter",
-        make: surface::make::<Meter>,
+        make: |_args, _kept, _at, sides| surface::make::<Meter>("meter", sides),
         saves: false,
     };
     let store = std::env::temp_dir().join(format!("exact-meter-{}", std::process::id()));
     let window = AppleWindow::Standalone;
     let session =
         WorldSession::start_row_with(&row, window, FACTS, sides(), Some(store.clone())).unwrap();
+    session.set_args(&level(0.5));
     let end = Instant::now() + Duration::from_secs(10);
     while session.pictures() == 0 && session.refusal().is_none() && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!((session.refusal(), session.pictures()), (None, 1));
+    assert_eq!(session.refusal(), None);
+    // A picture that the system skipped counts, and the surface presents it again.
+    assert!(session.pictures() > 0);
     session.close();
     assert!(!store.exists());
 }

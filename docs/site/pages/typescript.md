@@ -477,6 +477,32 @@ In an app with `dataActor`, the other functions keep running. While `await fetch
 
 `exact open` and `exact test` have no app files to send. On the web, slice the `File` in a page module.
 
+### Save a reply to an app file
+
+On Linux and Windows, `exactBodyTo` writes the body of a reply to an app file as it arrives. The body never enters the function's memory, so a download can be larger than its 64 MiB.
+
+```ts
+import { fetch } from "exact:http";
+
+export const grants = `net.fetch https://media.example.com
+fs.write app:/data/videos`;
+
+export function save(url: string, path: string): number {
+  const reply = fetch(url, { exactBodyTo: path });
+  if (!reply.exactBodyTo) throw new Error(`The server answered ${reply.status}`);
+  return reply.exactBodyTo.bytes;
+}
+```
+
+- A path starts with `app:/data/`. `grants` needs an `fs.write` line that covers it, beside the `net.fetch` line for the URL. Exact makes the folders in the path.
+- A reply with a status from 200 to 299 replaces the file once its whole body has arrived. `reply.exactBodyTo` is then `{ path, bytes }`, and `reply.body` is empty.
+- Any other reply leaves the file as it was. `reply.exactBodyTo` is `undefined`, and `reply.body` holds the body.
+- If the connection is lost, the call throws and the file is as it was. Exact does not resume a download.
+- An ungranted path, a path outside `app:/data/` or a `HEAD` request throws and sends nothing.
+- The time limits are those of [an upload](#send-an-app-file), and other functions in `app.ts` wait in the same way.
+
+`exact check` refuses `exactBodyTo` for iOS, macOS and Android. There, and in `exact open` and `exact test`, read `body`.
+
 The native build admits one use of a forbidden global: a single property read directly behind a `typeof` test that the same name exists, joined by `&&` or `?`. Examples are `typeof navigator !== "undefined" ? navigator.userAgent : ""` and `typeof window === "object" && window.name`. The read can itself be under `typeof`, as in `typeof navigator !== "undefined" && typeof navigator.userAgent === "string"`. ibex defines none of these globals, so the read never runs and the expression gives its other value. Every other use is checked as before, including a call, a longer chain such as `navigator.userAgent.length`, a write, the reversed test `typeof navigator === "undefined" ? "" : navigator.userAgent`, and a read inside an `if` block. So is `typeof navigator.userAgent` with no test before it: unlike `typeof navigator`, it reads `navigator`, and the native build refuses it in app code.
 
 A package from `node_modules` gets one more allowance. Inside its functions the native build replaces each read it would refuse with a throw, so the package builds. It does the same for `typeof navigator.userAgent` anywhere in a package, including outside a function, where a package may keep it behind a test the build does not recognize, such as an `if` block. Code that reaches such a throw fails with a `ReferenceError` whose message names the global.

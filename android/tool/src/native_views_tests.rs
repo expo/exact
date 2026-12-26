@@ -1190,6 +1190,117 @@ fn location_through_generated_calls() {
     run_generated_calls("location", "nearby", "exact.android.LocationTestKt");
 }
 
+/// Writes the types that the host's calls take from the activity.
+fn activity_types(dir: &std::path::Path) -> std::path::PathBuf {
+    let host = dir.join("Host.kt");
+    std::fs::write(
+        &host,
+        "package exact.android
+internal typealias CommandTargets = Map<Pair<String, String>, Pair<Any, (String, Map<String, Any?>) -> Unit>>
+internal interface OwnerGate { fun post(block: Runnable): Boolean }
+",
+    )
+    .unwrap();
+    host
+}
+
+/// `build.sh` compiles an app's modules against the host classes it lists, not against the host.
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn generated_calls_compile_against_the_listed_host_classes() {
+    let script = include_str!("../../hybrid/build.sh");
+    let start = script.find("mkdir -p \"$nv_stage/api/").unwrap();
+    let end = script[start..].find("(cd \"$nv_stage/api\"").unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = tempfile::tempdir().unwrap();
+    let staged = dir.path().join("staged");
+    stage_package(
+        &root.join("../../modules/packages/location/tests/nearby"),
+        &staged,
+    );
+    let jdk = tools::Jdk::resolve(&["java"]);
+    let empty = dir.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    let host = compile_generated_calls(&jdk, &empty, &[activity_types(dir.path())]);
+    let mut list = std::process::Command::new("sh");
+    list.args(["-euc", &script[start..start + end]])
+        .env("stage", dir.path())
+        .env("nv_stage", dir.path());
+    let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    let mut calls = kotlinc();
+    calls
+        .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+        .arg(
+            std::env::join_paths([
+                &tools::android_jar(36, true),
+                &stdlib,
+                &dir.path().join("api"),
+            ])
+            .unwrap(),
+        )
+        .arg("-d")
+        .arg(dir.path().join("calls"))
+        .arg(&staged);
+    for mut command in [host, list, calls] {
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            tools::diagnostic(&output.stderr)
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin, Java 17 or newer and R8_JAR"]
+fn only_an_app_that_asks_links_the_permission_request() {
+    let r8 = std::env::var("R8_JAR").unwrap();
+    let packages = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/packages");
+    let rules =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../hybrid/app/proguard-rules.pro");
+    let jdk = tools::Jdk::resolve(&["java"]);
+    // `unlock` opens the system's prompt, which needs no permission request.
+    for (app, asks) in [
+        ("local-auth/tests/unlock", false),
+        ("location/tests/nearby", true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let staged = dir.path().join("staged");
+        stage_package(&packages.join(app), &staged);
+        let host = activity_types(dir.path());
+        // The activity calls the kept methods.
+        std::fs::write(
+            dir.path().join("host.pro"),
+            "-keepclassmembers class exact.android.LocalCalls { <init>(...); *** *Calls(...); *** permissionResult(...); }",
+        )
+        .unwrap();
+        let compile = compile_generated_calls(&jdk, &staged, &[host]);
+        let mut pack = jdk.command("jar");
+        pack.args(["cf", "calls.jar", "-C", "classes", "."]);
+        let mut shrink = jdk.command("java");
+        shrink
+            .args(["-cp", &r8, "com.android.tools.r8.R8", "--release"])
+            .args(["--min-api", "29", "--pg-conf", "host.pro", "--pg-conf"])
+            .arg(&rules)
+            .arg("--lib")
+            .arg(tools::android_jar(36, true))
+            .args(["--output", ".", "calls.jar"])
+            .arg(tools::kotlin(&jdk).1);
+        for mut command in [compile, pack, shrink] {
+            let output = command.current_dir(dir.path()).output().unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                tools::diagnostic(&output.stderr)
+            );
+        }
+        let dex = std::fs::read(dir.path().join("classes.dex")).unwrap();
+        let request = b"Undeclared Android permission";
+        let linked = dex.windows(request.len()).any(|text| text == request);
+        assert_eq!(linked, asks, "{app}");
+    }
+}
+
 #[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn contacts_through_generated_calls() {
@@ -1208,15 +1319,19 @@ fn passkeys_through_generated_calls() {
     run_generated_calls("passkeys", "account", "exact.android.PasskeysTestKt");
 }
 
-#[test]
-#[ignore = "requires the Android SDK, Gradle, Kotlin and Java 17 or newer"]
-fn push_through_generated_calls() {
-    // build.sh gives the tool these when it links libraries.
+/// build.sh gives the tool these when it links libraries. The tests of one process share them.
+fn set_link_inputs() {
     let jdk = tools::Jdk::resolve(&["java"]);
     std::env::set_var("KOTLIN_STDLIB", tools::kotlin(&jdk).1);
     std::env::set_var("EXACT_ANDROID_JAR", tools::android_jar(36, true));
     std::env::set_var("EXACT_AAPT2", crate::hybrid_sdk(false).unwrap().0.aapt2);
     std::env::set_var("EXACT_ANDROID_PACKAGE", "dev.exact.alarm");
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Gradle, Kotlin and Java 17 or newer"]
+fn push_through_generated_calls() {
+    set_link_inputs();
     let doubles = &["android", "firebase"];
     run_with_doubles(
         "notifications",
@@ -1227,10 +1342,52 @@ fn push_through_generated_calls() {
 }
 
 #[test]
+#[ignore = "requires the Android SDK, Gradle and Java 17 or newer"]
+fn only_an_iframe_with_a_tab_setting_links_webkit() {
+    set_link_inputs();
+    for (setting, linked) in [
+        (r#"sandbox="allow-scripts""#, false),
+        (r#"partition="persist:work""#, true),
+    ] {
+        let source =
+            format!("component App\n  view\n    iframe src=\"https://example.com/\" {setting}\n");
+        let (dir, plan, _) =
+            compile_app(r#"{"app":{"id":"dev.exact.alarm","name":"Tab"}}"#, &source);
+        let out = dir.path().join("staged");
+        stage_android_native_views(&plan, &dir.path().join("app"), &out).unwrap();
+        let holds = std::fs::read_dir(&out).into_iter().flatten().any(|file| {
+            let bytes = std::fs::read(file.unwrap().path()).unwrap();
+            let name = b"androidx/webkit/ProfileStore.class";
+            bytes.windows(name.len()).any(|at| at == name)
+        });
+        assert_eq!(holds, linked, "{setting}");
+    }
+}
+
+#[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn rust_through_generated_calls() {
     run_generated_calls("../android-runtime", "notes", "exact.android.RustTestKt");
     a_swapped_id_does_not_compile();
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn supabase_through_generated_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../hybrid/tests");
+    let staged = dir.path().join("supabase");
+    stage_package(&tests.join("fixtures/supabase"), &staged);
+    let provider = staged.join("provider_supabase/Provider.kt");
+    let source = std::fs::read_to_string(&provider).unwrap();
+    let named = source
+        .replace("replace-with-project-ref", "project")
+        .replace("replace-with-publishable-key", "sb_publishable_test");
+    assert_ne!(source, named);
+    std::fs::write(&provider, named).unwrap();
+    let jvm = tests.join("jvm");
+    let doubles = [jvm.join("SupabaseTest.kt"), jvm.join("supabase")];
+    run_staged(&staged, "exact.local.supabase.SupabaseTest", &doubles);
 }
 
 fn a_swapped_id_does_not_compile() {
@@ -1269,17 +1426,21 @@ fn run_with_doubles(package: &str, app: &str, main: &str, doubles: &[&str]) {
     let app = fixtures.join(app);
     stage_package(&app, &staged);
     build_for_java(&android_plan(&app), &app, dir.path());
+    let doubles: Vec<_> = doubles.iter().map(|name| fixtures.join(name)).collect();
+    run_staged(&staged, main, &doubles);
+}
+
+fn run_staged(staged: &std::path::Path, main: &str, doubles: &[std::path::PathBuf]) {
     let jdk = tools::Jdk::resolve(&["java"]);
     let sdk = tools::android_jar(36, true);
     let stdlib = tools::kotlin(&jdk).1;
-    let classes = dir.path().join("classes");
-    let doubles: Vec<_> = doubles.iter().map(|name| fixtures.join(name)).collect();
-    let compile = compile_generated_calls(&jdk, &staged, &doubles);
+    let dir = staged.parent().unwrap();
+    let compile = compile_generated_calls(&jdk, staged, doubles);
     let mut run = jdk.command("java");
-    run.current_dir(dir.path())
+    run.current_dir(dir)
         .arg("-Djava.library.path=libraries")
         .arg("-cp")
-        .arg(std::env::join_paths([&classes, &stdlib, &sdk]).unwrap())
+        .arg(std::env::join_paths([&dir.join("classes"), &stdlib, &sdk]).unwrap())
         .arg(main);
     for mut command in [compile, run] {
         let output = command.output().unwrap();

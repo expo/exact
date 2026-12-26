@@ -384,6 +384,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     || chrome && scene.accepts_target(t)
                     || matches!(kind, E::Load | E::Message)
                         && matches!(Kind::of(node.kind), Some(Kind::NativeView | Kind::WebView))
+                        && !scene.authored_inert(t.node)
+                    || cfg!(any(not(exact_core_product), exact_apple_world))
+                        && matches!(kind, E::ImageError | E::Message)
+                        && node.kind == Kind::Canvas as u32
                         && !scene.authored_inert(t.node))
         })?;
         if let Some(handler) = finish {
@@ -935,7 +939,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Verdict::Dropped;
                 };
                 // Field Return goes through submit_field. A native view
-                // supplies its own Submit. Only images can signal an image error.
+                // supplies its own Submit. Only an image and an app's surface can fail.
                 let (node, image) = match self.view.sites.site(session.core(), id) {
                     Some((k, n)) => (Some(k), n.node_type == NodeType::Image as u8),
                     None => (None, false),
@@ -952,7 +956,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 {
                     return Verdict::Dropped;
                 }
-                if (kind == NativeEvent::ImageError && !image)
+                let surface = cfg!(any(not(exact_core_product), exact_apple_world))
+                    && node == Some(Kind::Canvas);
+                if (kind == NativeEvent::ImageError && !image && !surface)
                     || node == Some(Kind::Field)
                     || (kind == NativeEvent::Submit && node != Some(Kind::NativeView))
                 {
@@ -963,6 +969,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 let payload = match event_kind {
                     EventKind::Message => Some(Value::str(value)),
+                    EventKind::Error if surface => Some(Value::str(value)),
                     EventKind::Error => Some(Value::str("error")),
                     _ => None,
                 };
@@ -1059,6 +1066,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if kind != NativeEvent::Contextmenu && self.locked_control(id) {
                     return Verdict::Dropped;
                 }
+                #[cfg(all(exact_list_selection, not(exact_core_no_std)))]
+                if let (true, NativeEvent::ControlChange, Ok(key)) =
+                    (cfg!(exact_host_appkit), kind, value.parse())
+                {
+                    if let Some(verdict) = self.move_list_selection(id, key, writes) {
+                        return verdict;
+                    }
+                }
+                let session = self.session.as_ref().expect("mounted target");
                 if session.handler(id, event_kind).is_none() {
                     #[cfg(exact_list_selection)]
                     if let (NativeEvent::ControlChange, Ok(selected)) = (kind, value.parse()) {
@@ -1124,7 +1140,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 };
                 value.clear();
                 // A veto belongs to the entire key route, including capture handlers.
-                #[cfg(exact_host_appkit)]
+                #[cfg(any(exact_host_appkit, all(exact_android_canvas, exact_key_routes)))]
                 let prior = self.session.as_mut().unwrap().drain_commands();
                 let deliver = |engine: &mut Self| {
                     #[cfg(any(exact_host_appkit, exact_key_routes))]
@@ -1137,19 +1153,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     engine.deliver_key(id, EventKind::Key, event, writes)
                 };
                 let verdict = deliver(self);
-                #[cfg(exact_host_appkit)]
+                #[cfg(any(exact_host_appkit, all(exact_android_canvas, exact_key_routes)))]
                 {
                     let session = self.session.as_mut().unwrap();
                     let allowed = session.drain_named_commands("preventDefault").is_empty();
                     if request == 0 {
-                        // Direct windows read the decision before returning to AppKit.
+                        // The host reads the decision before it does what the platform does with the key.
                         self.view.native_decision = NativeDecision::new(
                             request,
                             target.node,
                             target.generation,
                             u32::from(allowed),
                         );
-                    } else if !allowed {
+                    }
+                    #[cfg(exact_host_appkit)]
+                    if request != 0 && !allowed {
                         self.window.prevented_key = Some(request);
                     }
                     session.restore_commands(prior);

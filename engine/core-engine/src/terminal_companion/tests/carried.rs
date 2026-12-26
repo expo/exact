@@ -41,7 +41,7 @@ fn only_an_app_that_declares_motion_has_its_nodes_read_for_it() {
         let mut engine = open_display(plan, desktop(), 360., 200.);
         let (_, display) = engine.take_revision_with_display(None).unwrap().unwrap();
         let moving = display.nodes.values().filter(|m| m.motion.is_some());
-        let found = (engine.view.sites.moves, moving.count());
+        let found = (engine.view.moves, moving.count());
         assert_eq!(found, (reads, usize::from(reads)), "{style}");
     }
 }

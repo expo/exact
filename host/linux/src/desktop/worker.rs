@@ -134,6 +134,9 @@ pub(super) struct Frame {
     /// Such a frame carries nothing else.
     #[cfg(feature = "tray")]
     pub asked: Option<tray::Ask>,
+    /// The app asked for the full screen, or for its window back. Such a frame carries
+    /// nothing else.
+    pub fill: Option<bool>,
     #[cfg(feature = "reader")]
     pub asks: Vec<(u32, crate::host::asks::Ask)>,
     pub title: Option<String>,
@@ -232,6 +235,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     let ticket = windows::Ticket::for_port(port.as_ref());
     let drain_on_close = drain_on_close || settings.is_some();
     let read_only = settings.is_some_and(|s| !s.writable());
+    let mut fills = false;
     let mut live = LiveRegions::default();
     #[cfg_attr(not(feature = "reader"), allow(unused_mut))]
     let mut images = images.into();
@@ -322,6 +326,13 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     ..Default::default()
                 }));
             }
+            host.follow_screen(fills)?;
+            if let fill @ Some(_) = host.take_screen() {
+                let _ = frames.unbounded_send(Ok(Frame {
+                    fill,
+                    ..Default::default()
+                }));
+            }
             #[cfg(feature = "account")]
             {
                 let current = host.screen();
@@ -358,6 +369,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     match account::wait(&events, &frames, host, clock()) {
                         Action::End => break,
                         Action::Appearance(current) => system = current,
+                        Action::Screen(full) => fills = full,
                         Action::Image(url, serial, image) => cache.finish(url, serial, image),
                         action @ (Action::Size(..) | Action::Retry(_)) => host.input(action)?,
                         _ => host.settle()?,
@@ -570,6 +582,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     status,
                     #[cfg(feature = "tray")]
                     asked: None,
+                    fill: None,
                     #[cfg(feature = "account")]
                     screen: screen.clone(),
                     #[cfg(feature = "commands")]
@@ -730,6 +743,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 Action::Appearance(current) => {
                     system = current;
+                    continue;
+                }
+                Action::Screen(full) => {
+                    fills = full;
                     continue;
                 }
                 Action::Presented(id) => {

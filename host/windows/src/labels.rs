@@ -848,7 +848,7 @@ impl Native for Labels {
     }
 
     #[cfg(feature = "artwork")]
-    fn caption_width(&self, view: &View<'_>, button: u32, text: &str) -> f32 {
+    fn caption_size(&self, view: &View<'_>, button: u32, text: &str) -> (f32, f32) {
         let item = view.snapshot.item(button);
         let own = item.and_then(|item| caption(view, item.children.as_slice()));
         let style = Style {
@@ -864,10 +864,10 @@ impl Native for Labels {
         runs.push(text, style.space, style.face, None);
         let runs = runs.finish(style.space);
         match self.measure.layout(&runs, &style, (1e6, 1e6)) {
-            Ok((_, metrics)) => metrics.width,
+            Ok((_, metrics)) => (metrics.width, metrics.height),
             Err(e) => {
                 self.measure.failure.set(Some(e.code()));
-                0.
+                (0., 0.)
             }
         }
     }

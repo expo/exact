@@ -103,10 +103,8 @@ impl Modules {
     /// a press that its schema does not state.
     pub(crate) fn needs_press(&self, plan: &Plan, name: &str) -> bool {
         if let Some(row) = plan.module_named(name) {
-            let of = |id| plan.str(id).to_owned();
-            return !self
-                .press_free
-                .contains(&(of(row.extension), of(row.declared)));
+            let operation = (row_name(plan, row).into(), plan.str(row.declared).into());
+            return !self.press_free.contains(&operation);
         }
         // Without `app-sources`, `app.ts` can use no browser interface except through a `local/*`
         // operation that it imports.
@@ -325,9 +323,12 @@ impl Modules {
         }
 
         let trusted = app_sources(manifest);
-        let file_drop = plan
-            .view_handlers()
-            .any(|h| h.event == EventKind::Drop && plan.action(h.action).params.len > h.args.len);
+        let file_drop = plan.view_nodes().any(|(_, node)| {
+            crate::events::drops::DropTokens::on(plan, &node).files
+                && node.handlers.iter().map(|h| plan.handler(h)).any(|h| {
+                    h.event == EventKind::Drop && plan.action(h.action).params.len > h.args.len
+                })
+        });
         let file_paste = plan.view_handlers().any(|h| plan.reads_paste_files(&h));
         let mut inputs = plan
             .view_nodes()
@@ -543,6 +544,35 @@ impl Modules {
         }
     }
 
+    /// The app's web module and the scripts that it imports statically, by their published paths.
+    pub(crate) fn opening_scripts(&self, files: &BTreeMap<String, Vec<u8>>) -> BTreeSet<String> {
+        let mut found = BTreeSet::new();
+        let mut left: Vec<String> = self.loaders.get("app").cloned().into_iter().collect();
+        while let Some(path) = left.pop() {
+            let source = files.get(&path).map(|bytes| String::from_utf8_lossy(bytes));
+            let Some(source) = source.filter(|_| found.insert(path.clone())) else {
+                continue;
+            };
+            let allocator = oxc_allocator::Allocator::default();
+            let mjs = oxc_span::SourceType::mjs();
+            let parsed = oxc_parser::Parser::new(&allocator, &source, mjs).parse();
+            for name in parsed.module_record.requested_modules.keys() {
+                let name = name.split(['?', '#']).next().unwrap_or_default();
+                let mut at: Vec<_> = path.split('/').collect();
+                at.pop();
+                for part in name.split('/') {
+                    match part {
+                        "." => {}
+                        ".." => drop(at.pop()),
+                        part => at.push(part),
+                    }
+                }
+                left.push(at.join("/"));
+            }
+        }
+        found
+    }
+
     pub(crate) fn admits_view(&self, plan: &Plan, node: &NodesRow) -> bool {
         self.view_tag(plan, node).is_some()
     }
@@ -621,7 +651,7 @@ impl Modules {
             .unwrap_or_default();
         Ok(Some(format!(
             "{},{},[{values}]{command}",
-            quote(plan.str(row.extension)),
+            quote(row_name(plan, row)),
             quote(plan.str(row.declared)),
         )))
     }
@@ -760,12 +790,15 @@ pub(crate) fn handler(
     if plan.action(h.action).params.len > h.args.len {
         match event.carried {
             Carried::Files => return Ok(format!("fileChange({handler})")),
-            Carried::Drag => {
-                return Ok(if marks_drop(plan) {
-                    format!("fileDrop({handler})")
-                } else {
-                    format!("fileChange({handler},readDrop)")
-                })
+            Carried::Drag(tokens) => {
+                let marks = marks_drop(plan);
+                return Ok(match (tokens.files, tokens.text) {
+                    (true, false) if marks => format!("fileDrop({handler})"),
+                    (true, false) => format!("fileChange({handler},readDrop)"),
+                    (true, true) if marks => format!("textDrop({handler},fileDrop)"),
+                    (true, true) => format!("textDrop({handler},h=>fileChange(h,readDrop))"),
+                    (false, _) => format!("textDrop({handler})"),
+                });
             }
             Carried::Paste(_) if plan.reads_paste_files(h) => {
                 return Ok(format!("filePaste({handler})"))
@@ -965,6 +998,19 @@ fn move_directory(assets: &mut BTreeMap<String, Vec<u8>>, from: &str) -> String 
     to
 }
 
+/// The name in the app's folder of a file that was published from `modules/web` or from the list
+/// `assets` of `app.json`.
+pub(crate) fn source_name(app: &Path, published: &str) -> Option<String> {
+    let name = published.strip_prefix(APP_FILES)?;
+    let digest = |part: &str| part.len() == 12 && part.bytes().all(|b| b.is_ascii_hexdigit());
+    let moved = name.split_once('/').filter(|(part, _)| digest(part));
+    let name = moved.map_or(name, |(_, rest)| rest);
+    let own = format!("modules/web/{name}");
+    [own, name.to_owned()]
+        .into_iter()
+        .find(|name| app.join(name).is_file())
+}
+
 /// Names a set of files by their contents.
 pub(crate) fn digest<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> String {
     let mut hash = Sha256::new();
@@ -984,6 +1030,11 @@ fn page_name<'a>(extension: &'a str, package: &'a str) -> &'a str {
     } else {
         extension
     }
+}
+
+/// The page's name for the module of an operation.
+pub(crate) fn row_name<'a>(plan: &'a Plan, row: &exact_plan::ModulesRow) -> &'a str {
+    page_name(plan.str(row.extension), plan.str(row.package))
 }
 
 /// Whether a module file names what `script-src 'self'` refuses, or a worker where the policy

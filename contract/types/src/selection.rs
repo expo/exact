@@ -114,6 +114,8 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "framenavigate" | "currententrychange" | "navigatesuccess" | "navigateerror" => {
             Some("FrameNavigation")
         }
+        // An iframe's `message` with `messageOrigins`.
+        "framemessage" => Some("FrameMessage"),
         // @ref LLP 1020.002 D5 — a guest's request for a window, by Chrome's `<webview>`
         // event and disposition names; and a download it started, by `DownloadItem` states.
         "newwindow" => Some("FrameNewWindow"),
@@ -156,6 +158,13 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("message".into(), Ty::String),
             ("recovering".into(), Ty::Bool),
         ],
+    );
+    // The engine's `input::frames::message` builds it in this order.
+    shapes.map.insert(
+        "FrameMessage".into(),
+        ["data", "origin", "id"]
+            .map(|f| (f.into(), Ty::String))
+            .to_vec(),
     );
     // @ref LLP 1020.002 D7 — the runner's `frame_navigation::other` builds it
     // in this order: the `app:/` path the command named, the PNG's size in
@@ -442,16 +451,17 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("data".into(), Ty::String),
         ],
     );
-    // DOM's `DragEvent` at a `drop` of files, its `dataTransfer.files` as the `doc:` handles
-    // the host minted for them (LLP 1069.010 D1, as a picker's), in
-    // `exact_runner::DropEvent`'s order. A `dragenter` or `dragleave` has none: the DOM
-    // protects a drag's files until it drops.
+    // DOM's `DragEvent`. A `drop` of files has the record a file input hands for each file.
+    // A `dragenter` or `dragleave` has none: the DOM protects a drag's files until it drops.
     shapes.map.insert(
         "DragEvent".into(),
         [
             ("offsetX".into(), Ty::Number),
             ("offsetY".into(), Ty::Number),
-            ("files".into(), Ty::List(Box::new(Ty::String))),
+            (
+                "files".into(),
+                Ty::List(Box::new(Ty::Record("Picked".into()))),
+            ),
         ]
         .into_iter()
         .chain(modifiers)

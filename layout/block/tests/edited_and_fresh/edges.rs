@@ -69,3 +69,35 @@ fn new_edges_change_the_size_that_a_container_gave_the_box() {
         }
     }
 }
+
+/// Each column of a grid in vertical text is as high as its share of 220px. The first item's padding
+/// is a percentage of that height, which the content of the second one changes.
+#[test]
+fn a_padding_in_vertical_text_follows_its_column() {
+    let mut columns = grid(Display::Grid, 2);
+    columns.grid = GridStyle {
+        columns: vec![GridTrackSize::Auto; 2],
+        rows: vec![GridTrackSize::Length(px(16.))],
+    }
+    .into();
+    columns.writing.mode = WritingMode::VerticalRl;
+    columns.size[0] = px(220.);
+    let clips = BoxStyle {
+        padding: [px(0.), px(0.), px(0.), LengthValue::Percent(0.05)],
+        overflow: [Overflow::Hidden; 2],
+        ..style(Display::Block)
+    };
+    let high = |height| sized(LengthValue::Auto, px(height));
+    let columns = node(
+        columns,
+        vec![
+            node(clips, vec![node(high(16.), vec![]); 2]),
+            node(high(48.), vec![]),
+        ],
+    );
+    let page = node(style(Display::Block), vec![columns]);
+    assert_fresh(
+        page,
+        &[Edit::Style(5, high(16.)), Edit::Style(5, high(80.))],
+    );
+}

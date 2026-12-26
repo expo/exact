@@ -170,10 +170,13 @@ row_hooks! {
     paste_outside: bool = false,
     paste_html: bool = false,
     drag_record: bool = false,
+    drop_tokens: crate::events::drops::DropTokens = Default::default(),
     hover_record: bool = false,
     /// Delivers the document's early media events, where no log of early presses does.
     early_media: String = String::new(),
     layout_pan: bool = false,
+    /// A layout pan starts only near one side of its box.
+    pan_start: bool = false,
     fieldset: bool = false,
     source_selection: bool = false,
     /// A field sends the presses on its atoms.

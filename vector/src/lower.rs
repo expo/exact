@@ -15,6 +15,7 @@ use exact_svg_parse::{
 
 use crate::{record::*, Catalogue};
 
+mod dashes;
 mod gradient;
 mod motion;
 
@@ -37,6 +38,9 @@ pub struct Lowered {
     pub gradients: Vec<Gradient>,
     #[serde(skip)]
     pub motions: Vec<Motion>,
+    /// `pathLength` of each shape whose dashes follow a bound outline or offset. The host measures the outline.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub path_lengths: Vec<(u16, f32)>,
 }
 
 /// What the build refuses, by name, with its fix.
@@ -293,6 +297,7 @@ struct Scratch<'a> {
     paints: Vec<(u32, StyleId, String)>,
     painted: Vec<(u16, u16)>,
     motions: Vec<Motion>,
+    path_lengths: Vec<(u16, f32)>,
     node_ids: Vec<Option<String>>,
     /// Dedupes rows by (site, what).
     rows: HashMap<(u32, u8), u16>,
@@ -343,7 +348,7 @@ pub(crate) fn lower_catalogue_inner<'a, const META: bool>(
             if is_svg_parent(p) {
                 children.push((p.0, node.order, i as u32));
             }
-        } else if let Some(arm) = node.arm.filter(|_| matches!(catalogue, Catalogue::Appkit | Catalogue::Uikit)) {
+        } else if let Some(arm) = node.arm.filter(|_| catalogue.binds_shapes()) {
             let r = plan.region(plan.arm(arm).region);
             if r.kind == RegionKind::Each && r.parent.is_some_and(|p| plan.node(p).node_type == NodeType::Svg as u8) {
                 svg_loops.entry(arm).or_default().push(node);
@@ -381,6 +386,7 @@ pub(crate) fn lower_catalogue_inner<'a, const META: bool>(
         l.scratch.node_ids.clear();
         l.scratch.motions.clear();
         l.scratch.rows.clear();
+        l.scratch.path_lengths.clear();
         (l.scratch.node_limit_refused, l.scratch.row_limit_refused) = (false, false);
         let (test_id, size) = l.root(i);
         let gradients = l.resolve_gradients();
@@ -388,7 +394,8 @@ pub(crate) fn lower_catalogue_inner<'a, const META: bool>(
         if l.scratch.refusals.is_empty() {
             let (node_ids, record) = (std::mem::take(&mut l.scratch.node_ids), std::mem::take(&mut l.scratch.record));
             let motions = std::mem::take(&mut l.scratch.motions);
-            out.push(Lowered { site: i, test_id, size, node_ids, record, clips, gradients, motions });
+            let path_lengths = std::mem::take(&mut l.scratch.path_lengths);
+            out.push(Lowered { site: i, test_id, size, node_ids, record, clips, gradients, motions, path_lengths });
         } else {
             refusals.append(&mut l.scratch.refusals);
         }
@@ -663,7 +670,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let mut name = None;
         // Scalar updates target a retained shape. Inherited group metrics still
         // require literals because one group can feed many descendants.
-        let metrics = matches!(self.catalogue, Catalogue::Uikit | Catalogue::Appkit) && !definition && ty != SvgGroup;
+        let metrics = self.catalogue.binds_shapes() && !definition && ty != SvgGroup;
         let mut take_metric = |s: StyleId| {
             metrics
                 && b.styles
@@ -675,8 +682,9 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let radius = ty == NodeType::SvgCircle && take_metric(StyleId::R);
         let width = take_metric(StyleId::StrokeWidth);
         let alpha = take_metric(StyleId::StrokeOpacity);
-        let dash_offset = self.catalogue == Catalogue::Uikit && take_metric(StyleId::StrokeDashoffset);
+        let dash_offset = take_metric(StyleId::StrokeDashoffset);
         let (mut test_id, mut live_path, mut text) = (None, false, [None; 6]);
+        let mut path_length = None;
         for &(id, v) in &b.props {
             match PropId::from_wire(id) {
                 Some(PropId::TestId) => {
@@ -712,6 +720,21 @@ impl<'a, const META: bool> Lowering<'a, META> {
                     Value::Num(_) | Value::Str(_) => text[PROPS.iter().position(|&k| k == p).unwrap()] = Some(v),
                     Value::Bool(_) => self.refuse(site, format!("a boolean {}", attribute_name(p)), "Write a number"),
                 },
+                Some(PropId::PathLength) if metrics => match length(v) {
+                    Some(n) if n > 0.0 => path_length = Some(n),
+                    _ => self.refuse_binding(
+                        site,
+                        BindingKind::Prop,
+                        id,
+                        if v == Value::Bound { "a dynamic pathLength".into() } else { format!("pathLength {v:?}") },
+                        "Write a literal number above 0",
+                    ),
+                },
+                Some(PropId::PathLength) => self.refuse(
+                    site,
+                    format!("pathLength on <{}>", ty.svg_tag().unwrap_or("?")),
+                    "Write stroke-dasharray and stroke-dashoffset as literals in user units",
+                ),
                 Some(p) => {
                     self.refuse(site, format!("the {p:?} property on <{}>", ty.svg_tag().unwrap_or("?")), "Remove it")
                 }
@@ -832,19 +855,19 @@ impl<'a, const META: bool> Lowering<'a, META> {
         if alpha {
             paint.shape.stroke_opacity = 1.;
         }
-        if (width || radius) && !paint.shape.dashes.is_empty() {
-            return self.refuse(site, "dashes on a bound shape", "Use a solid stroke or literal geometry");
-        }
         let geometry = if live_path {
-            if !paint.shape.dashes.is_empty() {
-                return self.refuse(site, "dashes on a bound path", "Use a solid stroke or a literal path");
-            }
             Some(Geometry::Path(Vec::new()))
         } else if ty == NodeType::SvgGroup {
             None
         } else {
             self.geometry(site, ty, &text, &lengths)
         };
+        // The host measures an outline whose dashes move.
+        let live = live_path || radius || dash_offset;
+        let measured = path_length.filter(|_| live);
+        if let (false, Some(units), Some(outline)) = (live, path_length, &geometry) {
+            dashes::to_user_units(&mut paint.shape, outline, units);
+        }
         if let Some((kind, matrix, outlines)) = clip {
             if let Some(geometry) = geometry {
                 let transform = svg::mul(matrix, transform.unwrap_or(svg::IDENTITY));
@@ -893,7 +916,12 @@ impl<'a, const META: bool> Lowering<'a, META> {
             return self.refuse(site, "a stroke inside a masked drawing", "Use clip-path for a stroked target");
         }
         if let Some(geom) = geometry.as_ref().filter(|_| paint.strokes()) {
-            if let Err(msg) = crate::record::check_dash_budget(geom, &paint.shape.dashes) {
+            let dashes = &paint.shape.dashes;
+            let budget = match measured {
+                Some(units) if !dashes.is_empty() => check_dash_count(units, dashes),
+                _ => check_dash_budget(geom, dashes),
+            };
+            if let Err(msg) = budget {
                 self.refuse(site, msg, "Use a larger dash period or fewer dashes (at most 1,000 computed dashes)");
                 return;
             }
@@ -913,8 +941,20 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 "Use literal geometry, or a colour in place of the gradient",
             );
         }
+        let dashed = paint.strokes() && !paint.shape.dashes.is_empty();
+        if outline_motion.is_some() && dashed && measured.is_some() {
+            let what = format!("bound geometry on <{}> that moves with pathLength", ty.svg_tag().unwrap_or("?"));
+            return self.refuse_transition(
+                site,
+                what,
+                "Write the dashes in user units without pathLength, or remove the transition",
+            );
+        }
         // A host masks a gradient with its outline, so its layer can carry no other paint or clip.
-        let split = gradient && (clipped || paint.shape.fill != Paint::None && paint.strokes());
+        // An Apple host cuts dashes that nothing moves into the outline, which leaves none to fill.
+        let cut = self.catalogue.binds_shapes() && dashed && !live && geometry.is_some() && ty != NodeType::SvgLine;
+        let filled = paint.shape.fill != Paint::None;
+        let split = gradient && clipped || (gradient || cut) && filled && paint.strokes();
         let last = u16::MAX - if split { 2 } else { 0 };
         let Some(index) = u16::try_from(self.scratch.record.nodes.len()).ok().filter(|&i| i < last) else {
             if !self.scratch.node_limit_refused {
@@ -927,14 +967,15 @@ impl<'a, const META: bool> Lowering<'a, META> {
             }
             return;
         };
-        let stroked = index + if split { 1 + u16::from(paint.shape.fill != Paint::None) } else { 0 };
-        let dashed = paint.strokes() && !paint.shape.dashes.is_empty();
+        let stroked = index + if split { 1 + u16::from(filled) } else { 0 };
+        self.scratch.path_lengths.extend(measured.filter(|_| dashed).map(|units| (stroked, units)));
+        // The host sets an offset before the outline, so one that moves is measured again with it.
         for (on, what) in [
+            (dash_offset && dashed, Dynamic::DashOffset(stroked)),
             (live_path, Dynamic::Path(index)),
             (radius && !live_path, Dynamic::Radius(index)),
             (width, Dynamic::StrokeWidth(stroked)),
             (alpha, Dynamic::StrokeOpacity(stroked)),
-            (dashed && dash_offset, Dynamic::DashOffset(stroked)),
         ] {
             if on {
                 self.row(site, what);
@@ -1097,6 +1138,9 @@ impl<'a, const META: bool> Lowering<'a, META> {
         }
         let number = |s: StyleId, slot: &mut f32, min: f32, this: &mut Self| match get(s) {
             None => {}
+            Some(Value::Bound) if this.catalogue.binds_shapes() && s != StyleId::StrokeMiterlimit => {
+                this.dynamic_style(site, s, "Write a literal number here, or bind it on each shape")
+            }
             Some(Value::Bound) => this.dynamic_style(site, s, "Write a literal number"),
             Some(v) => match length(v) {
                 Some(n) if n >= min => *slot = n,
@@ -1318,7 +1362,7 @@ pub const REFUSED: &[&str] = &[
     "nested svg",
     "foreignObject",
     "animations",
-    "pathLength",
+    "pathLength outside UIKit and AppKit",
     "percentage lengths",
     "paint-order",
     "vector-effect",
