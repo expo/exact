@@ -630,6 +630,11 @@ impl Report<'_> {
                                 attr.name
                             )
                         }
+                        None if prop == PropId::WritingSuggestions => {
+                            exact_core_plan::lists::repair_for("prop.writingSuggestions")
+                                .expect("a repair")
+                                .into()
+                        }
                         None => format!("Windows does not support the property {prop:?} yet."),
                     },
                     Some(site),

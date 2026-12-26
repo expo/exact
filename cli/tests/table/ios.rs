@@ -1180,6 +1180,41 @@ fn compositionstart_needs_the_web_or_android() {
 }
 
 #[test]
+fn writingsuggestions_needs_the_web() {
+    let app = br#"component App:
+  state answer = ""
+  action edit(value: string):
+    answer = value
+  view:
+    column:
+      textarea value=answer input=edit writingsuggestions=false placeholder="Answer" aria-label="Answer"
+"#;
+    for host in ["web", "android", "ios", "macos", "linux", "windows"] {
+        let (report, _) = run(
+            &format!("exact check {host}"),
+            &[
+                ("app.contract", app),
+                ("app.json", include_bytes!("../../../apps/hello/app.json")),
+            ],
+        );
+        assert_eq!(
+            report.exit_code,
+            i32::from(host != "web"),
+            "{host} {report:?}"
+        );
+        assert_eq!(
+            report
+                .findings
+                .iter()
+                .any(|d| d.message.contains("`writingsuggestions`")
+                    && d.message.contains("`spellcheck`")),
+            host != "web",
+            "{host} {report:?}"
+        );
+    }
+}
+
+#[test]
 fn markdown_block_moves_need_a_web_or_apple_entry() {
     let source = br#"component App:
   state body = "top\n\nbottom"
