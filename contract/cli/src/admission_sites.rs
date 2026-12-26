@@ -36,6 +36,8 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
     for (index, node) in plan.nodes.iter().enumerate() {
         for id in node.handlers.iter() {
             let event = match plan.handler(id).event {
+                // TalkBack sends it the arrow keys.
+                EventKind::Key if exact_core_plan::is_own_spinbutton(plan, &node) => continue,
                 EventKind::Key => "keydown",
                 EventKind::Keycapture => "keycapture",
                 EventKind::Keyup => "keyup",
