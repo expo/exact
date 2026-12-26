@@ -246,7 +246,7 @@ let macKeyFlags = SceneFlag.fieldKey
             swift_sources!(swift; display != 0 => [include_str!("../swift/DisplayPreferences.swift")]);
             swift_sources!(swift; display == 0 && selected.system_scheme => [r#"extension WindowSource { @inline(__always) func followDisplay() {} }
 "#]);
-            swift_sources!(swift; display != 0 && !selected.show_borders => [r#"@inline(__always) func macShowsBorders() -> Bool { false }
+            swift_sources!(swift; display != 0 && !selected.show_borders && !selected.grouped_rows => [r#"@inline(__always) func macShowsBorders() -> Bool { false }
 @inline(__always) func observeMacBorders(_: @escaping @MainActor () -> Void) -> NSObject? { nil }
 "#]);
         } else {
@@ -525,13 +525,13 @@ fn emit_scroll_and_recycle_links(selected: &SelectedPlan, header: &mut String, s
     }
     swift_sources!(swift; selected.grouped_rows => [include_str!("../swift/GroupedLines.swift")]
         else r#"struct MacGroupedLines {
-  var shape: CAShapeLayer? { nil }
+  var active: Bool { false }
   @inline(__always) func clear() {}
   @inline(__always) func paint(_ layer: CALayer, _ fill: CALayer?, _ dark: Bool) {}
 }
 @inline(__always) func applyMacGroupedLines(_ host: SessionView, _ snapshot: Snapshot, _ ids: [UInt32]) {}
 "#);
-    swift_sources!(swift; selected.show_borders => [include_str!("../swift/ShowBorders.swift")]);
+    swift_sources!(swift; selected.grouped_rows || selected.show_borders => [include_str!("../swift/ShowBorders.swift")]);
     swift_sources!(swift; selected.pinned_headers => [
         include_str!("../../../apple/list-placement/SectionPinning.swift"),
         include_str!("../swift/SectionHeaders.swift")
