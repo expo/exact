@@ -186,7 +186,7 @@ A template string puts the value of each `${...}` expression into the text.
 
 A file can use only the names it declares and the names it imports. `use` names each import and the file it comes from.
 
-```contract parts.contract
+```text parts.contract
 type Station = {
   name: string,
   minutes: number,
@@ -468,16 +468,16 @@ Steps multiply when a list is read for each item of another. `items.filter(i => 
 ```contract
 fn among(terms: string[], text: string) -> string[] = terms.filter(t => text.includes(t))
 
+component App:
+  view:
+    Glossary(rows=["a blue house"], terms=["blue", "red"])
+
 component Glossary(rows: string[], terms: string[]):
   derive whole = rows.join(" ")
   // `terms.filter(t => whole.includes(t))` would charge the steps of `whole` for each term.
   derive found = among(terms, whole)
   view:
     text `${found.length}`
-
-component App:
-  view:
-    Glossary(rows=["a blue house"], terms=["blue", "red"])
 ```
 
 The compiler warns (`lower-termination-bound`) when it cannot prove that a derive or an action stays within the limit, for example when a state list has no maximum length. The warning says at about how many rows the page can stop, or how many times over the limit the worst case is, and names a derive that is charged for each item. Pass that derive's value as an argument of a `fn`, or cap the list. To cap it, give the state a bounded type, as in `state items: Item[256] = []`, or limit the list with `slice` before you iterate over it. `exact check` gives one warning for each such input, with every place it reaches, so one edit can clear many of them. `split` can make a piece of each character, so give its text an end too, as in `text.slice(0, 1024).split(" ")`. When the text is split once for each row, the warning gives an end that fits the rows.
@@ -903,7 +903,7 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 
 Until the new answer arrives, `name` still reads the last one, which answered the earlier arguments. (If another resource already holds the new answer, [`name` starts from that one](#keep-a-preview-while-the-selected-day-loads).) Where that would be wrong, as when one game opens after another, show the value only if `current(name)` is true:
 
-```contract
+```text
   resource game = store.game(id)
   view:
     if current(game):
@@ -1167,7 +1167,7 @@ test "A post that leaves the first page stays in the list":
 
 A diary loads the days beside the selected one. Call one function for both resources:
 
-```contract
+```text
 component App:
   state date = "2026-12-23"
   resource near = loadDay(account, d) for d in beside(date) key=`${account}:${d}` as shape Day
@@ -1499,6 +1499,31 @@ Call `setLocale("de")` in an action to choose German. A native app keeps the cho
 
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 
+A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
+
+`formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime` and `formatNumber` write in the language of the selected table. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS and macOS, times also follow the person’s 24-hour setting.
+
+If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.
+
+To add a language picker, use the same two tables with this `app.contract`. The buttons switch the text in place in a native app and on a live standalone web page. Web fragments, embedded web apps and snapshots cannot use `setLocale`.
+
+```contract app.contract
+component App:
+  action german:
+    setLocale("de")
+  action system:
+    setLocale("")
+  view:
+    column:
+      text(t("greeting", name="Exact"))
+      button("Deutsch", press=german)
+      button("Use system language", press=system)
+```
+
+When an action succeeds, a web page saves its last choice in local storage for this app. The document’s `lang` uses the matching table’s name even when the page has no live `t` calls. A page that ships without a script keeps the manifest language. On reload, that choice takes precedence over the browser language. If storage is blocked, the choice lasts for the current session. An empty string clears the choice and follows the browser again. If a table fails to load, choose the language again to retry.
+
+If the page reads `clock.resolvedLocale`, keep `resource clock = exactTime()` active. When all clocks are idle, the language switch waits for one to open.
+
 #### Plural forms
 
 When a text depends on a number, give one text for each form that the language has. `.input` declares the argument as a number, and `.match` chooses by it.
@@ -1531,28 +1556,3 @@ The app shows “2 cards due”, then “1 card due” and “0 cards due”. Ja
 Before each text in `{{…}}` stands the number it is for: one of [CLDR’s plural categories](https://cldr.unicode.org/index/cldr-spec/plural-rules) (`zero`, `one`, `two`, `few`, `many`, `other`) or a whole number such as `0`. `*` is required and stands for every other number. The language of the table decides which category a number has: in Russian, 21 is `one`. Exact looks for the whole number first. You can also put each form on a line of its own with `\n`.
 
 Without `.input` a message chooses by the printed value: `.match $role admin {{Administrator}} * {{Member}}`.
-
-A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
-
-`formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime` and `formatNumber` write in the language of the selected table. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS and macOS, times also follow the person’s 24-hour setting.
-
-If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.
-
-To add a language picker, use the same two tables with this `app.contract`. The buttons switch the text in place in a native app and on a live standalone web page. Web fragments, embedded web apps and snapshots cannot use `setLocale`.
-
-```contract app.contract
-component App:
-  action german:
-    setLocale("de")
-  action system:
-    setLocale("")
-  view:
-    column:
-      text(t("greeting", name="Exact"))
-      button("Deutsch", press=german)
-      button("Use system language", press=system)
-```
-
-When an action succeeds, a web page saves its last choice in local storage for this app. The document’s `lang` uses the matching table’s name even when the page has no live `t` calls. A page that ships without a script keeps the manifest language. On reload, that choice takes precedence over the browser language. If storage is blocked, the choice lasts for the current session. An empty string clears the choice and follows the browser again. If a table fails to load, choose the language again to retry.
-
-If the page reads `clock.resolvedLocale`, keep `resource clock = exactTime()` active. When all clocks are idle, the language switch waits for one to open.

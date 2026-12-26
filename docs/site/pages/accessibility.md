@@ -58,7 +58,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 - These hosts ignore an `id` that they cannot match, without a message. A field then has no name unless it also has an `aria-label` or a `label` around it with a title.
 - `aria-description` adds a hint on the web and on iOS. macOS and Android accept it without using it, and Linux and Windows refuse it.
 - `aria-describedby` describes a control with the text of another element on the web, Linux and Windows. For example, `button "Save" press=save aria-describedby="help"` takes its description from `text "Saves a copy" id="help"`. iOS, macOS and Android accept the attribute without using it.
-- On Linux, `aria-describedby` works on buttons, links, checkboxes, switches, sliders and single-line text fields. A `select` and a date, time or file input keep a description of their own, such as the current value. A `textarea` accepts the attribute, but a screen reader gets no description from it.
+- On Linux, `aria-describedby` works on buttons, links, checkboxes, switches, sliders and text fields, including `textarea`. A `select` and a date, time or file input keep a description of their own, such as the current value.
 - Put help that everyone needs in visible text.
 
 ## Read a title before the label above it
@@ -124,7 +124,7 @@ On the web, a `list virtualized=true` with no role numbers its rows for you. So 
 
 Write the positions yourself when the app has loaded only part of the set, in a virtualized list of sections with a `listStyle`, or when you build a partial list from other elements. Give each item its position in the full set. This web listbox shows the third of 200 options.
 
-```contract
+```text
 column role="listbox" aria-label="Fruits" aria-multiselectable=true aria-readonly=false:
   row role="option" aria-selected=true aria-posinset=3 aria-setsize=200:
     text "Apple"
@@ -279,7 +279,7 @@ A terminal app is characters on a grid. A screen reader reads what the terminal 
 
 Save this test in `app.test.contract` beside the inbox example. Run `exact test` to check the button's name and the text of the live region.
 
-```contract
+```contract-test
 test "archiving a message says so":
   expect name "archive-m1" == "Archive Picnic on Sunday"
   tap "archive-m1"
