@@ -15,7 +15,7 @@ import CoreText
 private let runSymbolKey = NSAttributedString.Key("ExactRunSymbol")
 
 /// The one character of a symbol in a paragraph, whose room is as wide as the symbol.
-let runSymbolText = "\u{2060}"
+func symbolText(_: UInt32) -> String { "\u{2060}" }
 
 func isRunSymbol(_ node: ExactSceneNode) -> Bool { node.kind == SceneKind.image.rawValue }
 
