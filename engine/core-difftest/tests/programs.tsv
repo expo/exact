@@ -752,7 +752,7 @@ case	controls	"number-slot"	equal
 case	controls	"bool-slot"	equal
 case	departures	"refused-text-binding"	equal
 case	departures	"long-decimal"	equal
-case	departures	"empty-arm-key"	unverified	refusal-reason: core `region 0 refused because the path parameter is empty or a dot segment at byte 3`, reference `refused: a path parameter cannot be empty, `.` or `..``
+case	departures	"empty-arm-key"	unverified	refusal-reason: core `region 0 refused because the path parameter is empty, a dot segment or reserved at byte 3`, reference `refused: a path parameter cannot be empty, `.` or `..``
 case	departures	"clock-limit-stateless"	differs	line 5: core Some("outcome refused"), reference Some("outcome ok")
 case	departures	"clock-limit-state"	differs	line 6: core Some("outcome refused"), reference Some("outcome ok")
 case	expression	"change-label"	equal
