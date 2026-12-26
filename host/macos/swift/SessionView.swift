@@ -170,6 +170,7 @@ final class SessionView: SessionViewBase {
     retired = true
     closeMacWakelock(self)
     closeSounds(self)
+    closeEventStreams(self)
     retirePointerAndSheets()
     retireMacStatusItems(self)
     callsStorage = nil
@@ -188,6 +189,7 @@ final class SessionView: SessionViewBase {
     importedFiles.close()
     closeMacWakelock(self)
     closeSounds(self)
+    closeEventStreams(self)
     retirePointerAndSheets()
     openingKeys.stop()
     shortcutInput.cancel()
@@ -462,6 +464,7 @@ final class SessionView: SessionViewBase {
       drainAppHostCommands(self, session)
       drainClipboardWrites(self)
       drainSounds(self)
+      drainEventStreams(self)
       let err = sessionError()
       completeModuleCommands(self, err.isEmpty)
       if err.isEmpty {
@@ -521,6 +524,7 @@ final class SessionView: SessionViewBase {
       }
       drainClipboardWrites(self)
       drainSounds(self)
+      drainEventStreams(self)
       drainAppWindowIntents(self)
       guard !retired else { return }
       rearmAppClock(self)

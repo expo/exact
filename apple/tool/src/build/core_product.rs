@@ -290,6 +290,7 @@ impl Selected {
         let screen = self.config.wakelock || self.config.orientationlock;
         if !self.config.playback.needs_own_app()
             && self.config.data_actor.is_empty()
+            && self.config.event_streams.is_empty()
             && !local
             && !self.config.field_decorations
             && !self.config.inline_atoms

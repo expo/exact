@@ -40,6 +40,7 @@ extension SessionView {
     drainDeliveryChecks(self)
     drainClipboardWrites(self)
     drainSounds(self)
+    drainEventStreams(self)
   }
   @discardableResult
   private func applyFieldCommands<T>(_ session: T, _ ack: ExactSceneAcknowledgement?) -> Bool {
@@ -583,6 +584,7 @@ func applyListPlacementsHook(_: some UIView) {}
 
 private func drainClipboardWrites(_: some UIView) {}
 private func drainSounds(_: some UIView) {}
+private func drainEventStreams(_: some UIView) {}
 
 private func completeModuleCommands(_: some UIView, _: Bool) {}
 
