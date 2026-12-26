@@ -1,6 +1,7 @@
 # The longest matching directory prefix owns each file.
 # Before setting or raising a ceiling, apply the [source growth rubric](llp/1177.010.000-reviewing-source-growth.principle.md).
-# A raise needs owner authorization and a Ceiling-Reason in the commit message.
+# The daily tier reports pieces over their ceilings. One change a day settles them,
+# with a Ceiling-Reason in its commit message. Other changes leave ceilings alone.
 # A covering row takes at least the combined limits of the rows it absorbs.
 # A new child takes its ceiling from the covering row unless the total is raised.
 # Source lines: tracked .rs, .swift, .c, .h, .js, .mjs and .ts files,
@@ -929,6 +930,9 @@ grow = [
   [2, "Name the app.json setting that keeps an app with a module from running."],
   [8, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
   [4, "Give the macOS build and the push of a release their own files. `cli/src/ops/release.rs` held 1,404 of the 1,500 lines that a file may have."],
+  [46, "A command's target can be several files, in the parser, the help text and the schema"],
+  [12, "An iOS or macOS app with signed updates draws each svg in the shape of the plan that runs, and it refuses an update whose drawings or font table it cannot take, by name."],
+  [1, "Compare a box in a test with where another one was. A test can keep a box under a name with `remember layout \"guide\" as safe` and read it later in `expect layout`, on either side:"],
 ]
 
 [[piece]]
@@ -2208,6 +2212,11 @@ grow = [
   [36, "A symbol in a Mac app, such as the chevron of a disclosure, points along the text in a section that runs right to left."],
   [15, "A Mac app hears the playback events and the failures of its videos, linked only when it handles one."],
   [149, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
+  [206, "A tab with a picture from the web, such as a person's avatar, shows it in the native iOS tab bar."],
+  [38, "Open a dialog from a menu item on every host. An item of an iOS menu can carry `commandfor` and `command=\"show-modal\"`."],
+  [129, "An iOS or macOS app with signed updates draws each svg in the shape of the plan that runs, and it refuses an update whose drawings or font table it cannot take, by name."],
+  [2, "A package view on iOS and macOS receives a prop that is one of several names."],
+  [290, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
 ]
 
 [[piece]]
@@ -2334,6 +2343,9 @@ grow = [
   [626, "Browser tests send an app's pointer, key, clipboard, file and drag steps as real browser input, so a test can fail on a covered control, a broken hover or a drop that never arrives."],
   [5, "`exact test` warns of an answer that does not fit its declared type and names the place, also after a step that cannot run."],
   [44, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
+  [195, "A test signs in a named person on its server, and that person's later requests in the test carry the cookies the server set."],
+  [375, "One test command runs many files and folders, builds or publishes each app once and reports each file by itself"],
+  [104, "Compare a box in a test with where another one was. A test can keep a box under a name with `remember layout \"guide\" as safe` and read it later in `expect layout`, on either side:"],
 ]
 
 [[piece]]
@@ -3445,6 +3457,11 @@ grow = [
   [19, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
   [4, "Give the row geometry of a list its own file. `engine/core-plan/src/lists.rs` held 1,410 of the 1,500 lines that a file may have."],
   [2, "Name a file by its place in the app behind a symbolic link. A step of `exact test` that names a style names its file from the app's folder, as in `app.contract:9`."],
+  [111, "A tab with a picture from the web, such as a person's avatar, shows it in the native iOS tab bar."],
+  [19, "Open a dialog from a menu item on every host. An item of an iOS menu can carry `commandfor` and `command=\"show-modal\"`."],
+  [19, "The engines of one app's tests share what they keep of its source map"],
+  [4, "Give the reading of a site its own file in the engine. `engine/core-engine/src/publication.rs` stood at 1,405 lines and changes often."],
+  [5, "The Mac shows the root tabs of an app in the sidebar of its window, with keyboard and accessibility selection."],
 ]
 
 [[piece]]
@@ -3867,6 +3884,7 @@ grow = [
     [5, "Keep the readback staging preference across Vulkan recovery (LLP 1187 D2)."],
     [202, "Reuse bounded CPU stroke coverage and test invalidation and eviction (LLP 1187 D5)."],
     [31, "Retain a single overlay replay through completion (LLP 1231.000 D11)."],
+  [949, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
 ]
 
 [[piece]]
@@ -4038,6 +4056,7 @@ grow = [
   [43, "Preview and package a game with the files it declares. A name in `files` may begin with ./ in the web preview and in a delivery, as `html` may."],
   [1, "An Android app can play, schedule and change its own short sounds."],
   [27, "Allow the loader of an app's own provider in the reload policy. The provider that an author writes in Rust for a desktop app is a library in the program's folder, which the program loads."],
+  [199, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
 ]
 
 [[piece]]
@@ -4637,6 +4656,7 @@ grow = [
   [8, "The failure of a resource that layout refused names the box and the solver's reason."],
   [3, "A button with a subtitle is measured again when its size, or the text size of the second line, changes."],
   [96, "Read no list row to find the pages of a stack. Every page change looked for the mounted pages, outlets, split placeholders and their presentations by reading each mounted node."],
+  [62, "Make the sets of pages and names only where a scene has them. Every session paid about 8 KB for the sets that name a scene's pages and its nodes with an `id`, also an app that has neither."],
 ]
 
 [[piece]]
@@ -4785,6 +4805,8 @@ grow = [
   [218, "The installable desktop-window module adds its Swift provider, its declaration and the accessor that gives a provider the window of the calling page."],
   [268, "An app can let a person choose contacts in the system's picker on iOS, Android and the web, and receives only the names, numbers and addresses that the person chose."],
   [316, "The installable desktop-window module adds its Windows provider, which places the window on displays of any scale."],
+  [195, "Map markers can be pictures of the app, stand beside their place and give way to more important ones, on MapKit and on the web map."],
+  [275, "The scanner's web view reads codes from the camera and carries its own decoder worker, which an app without the view does not load."],
 ]
 
 [[piece]]
@@ -4988,6 +5010,8 @@ grow = [
   [1, "When a reply takes a derived value or a list past the step limit, the Android log names it."],
   [67, "An Android panel, menu or hint opens beside the box that position-anchor names, follows it and moves to its button when the box is gone."],
   [3, "A declared sound repeats without a gap until it is stopped or its page is left, on the web, iOS, macOS and Android."],
+  [67, "Send an app file or a range of it from exact:http on Android. `exactBodyFrom` of `fetch` was refused on Android."],
+  [34, "Open a dialog from a menu item on every host. An item of an iOS menu can carry `commandfor` and `command=\"show-modal\"`."],
 ]
 
 [[piece]]
@@ -5070,6 +5094,7 @@ grow = [
   [12, "A build packages the files that `assets` in app.json lists for the app's own modules, and refuses a missing one."],
   [6, "An Android app sends requests from app.ts through `exact:http`: a worker thread with its own VM keeps the page answering, and each hop is one connection to the address that the grants allowed. The Android build learns from the app's bytecode whether app.ts sends requests, so that only such an app gets the HTTP client."],
   [8, "An app can let a person choose contacts in the system's picker on iOS, Android and the web, and receives only the names, numbers and addresses that the person chose."],
+  [2, "Send an app file or a range of it from exact:http on Android. `exactBodyFrom` of `fetch` was refused on Android."],
 ]
 
 [[piece]]
@@ -5106,6 +5131,7 @@ grow = [
   [49, "Verify the content addressed Linux packages before invoking the presenter check (LLP 1209.002.000 D3)."],
   [100, "Check caller input against the pinned selection before recording a boot attempt (LLP 1172.014 E3)."],
   [120, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
+  [46, "An iOS or macOS app with signed updates draws each svg in the shape of the plan that runs, and it refuses an update whose drawings or font table it cannot take, by name."],
 ]
 
 [[piece]]
@@ -5374,7 +5400,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1383
+ceiling = 1384
 
 [[piece]]
 path = "host/windows/app"
@@ -5593,6 +5619,7 @@ grow = [
   [13, "A textarea reports its caret after a new frame and after a key that moves it, and the page stays where it is when the app writes on its own."],
   [211, "Decoding a JPEG in strips at the size of its box, so a 48 megapixel phone photo opens within the memory limit on Windows and Linux; asked for in an issue."],
   [132, "The host keeps the shape of a page at WM_SIZING for an app that installs a module."],
+  [3, "Put the Windows engine thread and the frame turn where they belong. `host/windows/src/win32.rs` (1,451 lines) and `host/windows/src/lib.rs` (1,405) had little room left."],
 ]
 
 [[piece]]
@@ -6069,6 +6096,8 @@ grow = [
   [55, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
   [112, "Decoding a JPEG in strips at the size of its box, so a 48 megapixel phone photo opens within the memory limit on Windows and Linux; asked for in an issue."],
   [1, "Apply maxlength in the fields of the Linux desktop and the terminal. `exact check linux` refused `maxlength`, and a terminal app ignored it, so an app had to check the length of a field itself on both."],
+  [4, "Give the installed file of a Linux app its own source file. `host/linux/api/src/lib.rs` stood at 1,433 lines and changes often."],
+  [3, "Linux admits a tab placement that can only ask for a sidebar or for nothing, and draws the row."],
 ]
 
 [[piece]]
@@ -6658,6 +6687,11 @@ grow = [
   [2, "A select shows a new option title also when Swift calls it equal to the old one."],
   [6, "A Mac app hears the playback events and the failures of its videos, linked only when it handles one."],
   [19, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
+  [1, "A tab with a picture from the web, such as a person's avatar, shows it in the native iOS tab bar."],
+  [6, "Open a dialog from a menu item on every host. An item of an iOS menu can carry `commandfor` and `command=\"show-modal\"`."],
+  [29, "An iOS or macOS app with signed updates draws each svg in the shape of the plan that runs, and it refuses an update whose drawings or font table it cannot take, by name."],
+  [284, "The Mac shows the root tabs of an app in the sidebar of its window, with keyboard and accessibility selection."],
+  [3, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
 ]
 
 [[piece]]
