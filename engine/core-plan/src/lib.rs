@@ -588,6 +588,11 @@ pub fn text_language(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Lang)
 }
 
+/// Whether a `scroll` lets a person zoom its child.
+pub fn max_zoom(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::MaxZoom)
+}
+
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
     plan.bindings
         .iter()

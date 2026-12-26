@@ -119,6 +119,7 @@ pub(crate) mod route_window;
 pub(crate) mod routes;
 pub mod sanitize;
 mod scroll_start;
+mod scroll_zoom;
 pub mod sdui;
 mod shapes;
 pub(crate) mod snapshot;

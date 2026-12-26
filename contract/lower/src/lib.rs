@@ -118,6 +118,7 @@ mod routes;
 mod row_look;
 mod scale;
 mod scroll_bounds;
+mod scroll_zoom;
 mod search;
 mod selection;
 mod shape_types;

@@ -173,6 +173,7 @@ mod row_lookup;
 mod rust_shapes;
 mod scope_review;
 mod scroll_grows;
+mod scroll_zoom;
 mod sdk_root;
 mod search;
 mod search_tab;
