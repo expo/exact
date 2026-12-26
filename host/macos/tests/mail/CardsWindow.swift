@@ -51,6 +51,8 @@ extension ExactMacAppDelegate {
     }
 
     until("the cards") { find("A review") != nil }
+    // No event loop has run. If a wheel is the first to ask for events, AppKit can lock up.
+    _ = NSApp.nextEvent(matching: .any, until: nil, inMode: .default, dequeue: false)
     if !window.isKeyWindow { window.becomeKey() }
     let cards = ["A short story", "An essay", "A poem"]
     let closed = edge(cards[0])
