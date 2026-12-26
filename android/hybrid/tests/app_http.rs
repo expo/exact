@@ -112,7 +112,7 @@ impl App {
 
     fn wake(&mut self) {
         self.woken.recv_timeout(Duration::from_secs(20)).unwrap();
-        self.session.wake_app_http(2);
+        assert!(self.session.wake_app_http(2));
     }
 
     /// What the page shows once the worker has answered.
@@ -140,6 +140,7 @@ fn a_sent_mutation_requests_once_and_a_resource_never() {
     });
     let shown = app.mirror.texts_under(app.mirror.roots[0]);
     assert!(shown[0].starts_with("Preview refused:"), "{shown:?}");
+    assert!(!app.session.wake_app_http(2), "the worker posted nothing");
     app.press("save");
     let shown = app.answered();
     assert_eq!(shown[1], "Saved 201:7:1,2,255");

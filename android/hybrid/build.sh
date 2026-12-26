@@ -1116,7 +1116,7 @@ compile_host() {
             TapPositionsStubKt.class ExactPickerHostStubKt.class CompositionStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
             SelectMenuStubKt.class \
             ExactLocalCallsStubKt.class ExactAudioHostStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class PreferredLanguagesStubKt.class \
-            RustSourcesStubKt.class \
+            RustSourcesStubKt.class AppHttpStubKt.class \
             ExactPageStubKt.class PlayerReportsStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class KeyboardDismissalStubKt.class \
             ProgressStubKt.class TogglesStubKt.class SliderStubKt.class AppSchemeStubKt.class \
             MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \

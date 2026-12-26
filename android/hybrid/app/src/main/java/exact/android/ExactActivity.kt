@@ -247,7 +247,6 @@ open class ExactActivity : AudioActivity() {
                     return@postBoot false
                 }
                 if (LIST_PLACEMENT) PlacementNative.scale(h, windowInsets.density)
-                if (APP_HTTP) installAppHttp(h, waker)
                 // `run` keeps the captures in the order of their first use, which R8 packs best.
                 run { sized = initialWindow }
                 // Before the first revision is taken: a plan without cover is laid out in the safe area.
@@ -276,6 +275,7 @@ open class ExactActivity : AudioActivity() {
                     }
                 }
                 sessionHandle = h
+                if (APP_HTTP) installAppHttp(h, waker)
                 run { reserved.join() }
                 drainOwner()
                 preloadCache.finishLaunch()

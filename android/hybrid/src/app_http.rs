@@ -293,10 +293,15 @@ impl Session {
         }
     }
 
-    /// Take what the worker posted. The host then takes the next revision.
-    pub fn wake_app_http(&mut self, now_ms: u64) {
-        self.sync_auth_fence_at(now_ms);
-        self.pump_loader(now_ms);
+    /// Take what the worker posted. When this is true, the host takes the next revision and the
+    /// requests to modules.
+    pub fn wake_app_http(&mut self, now_ms: u64) -> bool {
+        let fenced = self.sync_auth_fence_at(now_ms);
+        let answered = self.drain_app_http();
+        if answered {
+            self.pump_loader(now_ms);
+        }
+        fenced || answered
     }
 
     /// Hand a call that can send a request to the worker. Any other call comes back.
@@ -350,6 +355,7 @@ impl Session {
                             );
                             http.modules.insert(module, (ticket, request.id));
                         }
+                        progressed = true;
                     }
                     continue;
                 }

@@ -20,15 +20,13 @@ internal const val APP_HTTP = true
 internal object AppHttpNative {
     @JvmStatic external fun install(handle: Long, client: AppHttpClient, waker: AuthFenceWaker)
 
-    @JvmStatic external fun wake(handle: Long, nowMs: Long)
+    /** Whether the session took an answer or a request to a module. */
+    @JvmStatic external fun wake(handle: Long, nowMs: Long): Boolean
 }
 
 internal fun installAppHttp(handle: Long, waker: AuthFenceWaker) = AppHttpNative.install(handle, AppHttpClient(), waker)
 
-internal fun wakeAppHttp(handle: Long, nowMs: Long): Boolean {
-    AppHttpNative.wake(handle, nowMs)
-    return true
-}
+internal fun wakeAppHttp(handle: Long, nowMs: Long): Boolean = AppHttpNative.wake(handle, nowMs)
 
 /** Sends the requests of `exact:http` for one session. */
 internal class AppHttpClient {
@@ -90,6 +88,8 @@ private class AppHttpRequest(data: ByteArray) : Closeable {
         connection.connectTimeout = TIMEOUT_MS
         connection.readTimeout = TIMEOUT_MS
         for ((name, value) in request.headers) connection.addRequestProperty(name, value)
+        // The platform would keep the connection for a later request.
+        connection.setRequestProperty("Connection", "close")
         if (request.body.isNotEmpty() || request.method in setOf("POST", "PUT", "PATCH")) {
             connection.doOutput = true
             connection.setFixedLengthStreamingMode(request.body.size)
@@ -101,6 +101,8 @@ private class AppHttpRequest(data: ByteArray) : Closeable {
             // The platform adds its own fields and gives the status line no name.
             if (name == null || name.startsWith("X-Android-")) emptyList() else values.map { name to it }
         }
+        // The frame has room for 256 with the status.
+        if (headers.size > 255) throw IOException("the response has ${headers.size} headers, more than 255")
         HttpTransport.encodeHeadersFrame(listOf(":status" to "$status") + headers)
     } catch (error: IOException) {
         // The system reports a refused second connection instead of the first one's end.

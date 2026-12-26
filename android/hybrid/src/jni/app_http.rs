@@ -2,8 +2,8 @@
 use super::raw::{exception_pending, new_byte_array, read_byte_array, throw_refusal};
 use super::window::{owner_wake, JniCallback};
 use super::{
-    clear_exception, delete_local_ref, env_fn, JClass, JLong, JMethodId, JNIEnv, JObject, JValue,
-    ScopedEnv,
+    clear_exception, delete_local_ref, env_fn, JBoolean, JClass, JLong, JMethodId, JNIEnv, JObject,
+    JValue, ScopedEnv,
 };
 use crate::app_http::Step;
 use crate::Session;
@@ -53,6 +53,6 @@ session_jni!(Java_exact_android_AppHttpNative_install(
 
 session_jni!(Java_exact_android_AppHttpNative_wake(
     _env, session: &mut Session, now_ms: JLong,
-) -> (), fallback(()) {
-    session.wake_app_http(now_ms.max(0) as u64);
+) -> JBoolean, fallback(0) {
+    u8::from(session.wake_app_http(now_ms.max(0) as u64))
 });
