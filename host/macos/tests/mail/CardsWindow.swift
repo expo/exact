@@ -40,8 +40,8 @@ extension ExactMacAppDelegate {
     }
     func swipe(_ name: String, _ x: CGFloat, _ y: CGFloat = 0) {
       let point = at(scroll(name))
-      wheel(point, .began, x / 4, y / 4)
-      for _ in 0..<3 { wheel(point, .changed, x / 4, y / 4) }
+      // AppKit reads the rest of a gesture from the window server, not from these calls.
+      wheel(point, .began, x, y)
       wheel(point, .ended, 0)
     }
     func actions(_ name: String) -> [NSAccessibilityCustomAction] {
