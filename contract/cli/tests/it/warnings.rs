@@ -34,7 +34,7 @@ fn a_header_node_the_ios_bar_drops_is_named_with_its_repair() {
     // household-list's count beside its subtitle, recipe-finder's icon:
     // shown on the web, hidden with the header under UIKit's bar.
     let src = route(
-        "  text \"List\" role=\"heading\" aria-level=1\n  text \"3 left\"\n  text \"synced\"\n  image \"symbol:heart\"\n  button press=go testId=\"add\"\n    text \"Add\"",
+        "  text \"List\" role=\"heading\" aria-level=1\n  text \"3 left\"\n  text \"synced\"\n  image \"symbol:heart\" alt=\"Liked\"\n  button press=go testId=\"add\"\n    text \"Add\"",
     );
     assert_eq!(
         warned(&src),
@@ -75,7 +75,7 @@ fn what_the_bar_places_or_the_compiler_cannot_see_is_not_warned() {
         // that presses and one that opens a popover, a spacer between.
         "  text \"List\" role=\"heading\" aria-level=1\n  text \"3 left\"\n  view flex=1\n  input type=\"search\" value=q aria-label=\"Q\"\n  row role=\"tablist\"\n    button role=\"tab\" aria-selected=true press=go\n      text \"A\"\n  button press=go testId=\"add\"\n    text \"Add\"\n  button popovertarget=\"menu\"\n    text \"More\"",
         // A heading's group: an avatar before it, a line of glyphs after.
-        "  row\n    box background-color=\"-exact-system-blue\"\n      text \"AL\"\n    text \"One\" role=\"heading\" aria-level=1\n    row\n      image \"symbol:sf/bell.slash\"\n      text \"Muted\"",
+        "  row\n    box background-color=\"-exact-system-blue\"\n      text \"AL\"\n    text \"One\" role=\"heading\" aria-level=1\n    row\n      image \"symbol:sf/bell.slash\" alt=\"\"\n      text \"Muted\"",
         // A pressable group around the heading is the title, tapped.
         "  button press=go\n    text \"One\" role=\"heading\" aria-level=1\n    text \"online\"",
         // Readouts (LLP 1075.003 §9.15): a status of a dot and a text after
@@ -141,10 +141,10 @@ fn a_header_with_no_heading_or_two_is_named_as_no_bar() {
         assert_ne!(drawn, none);
         assert_eq!(warned(&drawn), [], "{attr}");
     }
-    let two = route("  text \"A\" role=\"heading\" aria-level=1\n  text \"B\" role=\"heading\" aria-level=2\n  image \"symbol:heart\"");
+    let two = route("  text \"A\" role=\"heading\" aria-level=1\n  text \"B\" role=\"heading\" aria-level=2\n  image \"symbol:heart\" alt=\"Liked\"");
     assert_eq!(warned(&two), [(NO_BAR.to_string(), 11)]);
     let conditional = two.replace(
-        "image \"symbol:heart\"",
+        "image \"symbol:heart\" alt=\"Liked\"",
         "if q != \"\"\n              head title=q",
     );
     assert_ne!(conditional, two);
@@ -161,7 +161,7 @@ fn a_header_with_no_heading_or_two_is_named_as_no_bar() {
     // header is the route's first child while its branch is taken.
     let branched = route("  text \"List\" role=\"heading\" aria-level=1").replace(
         "          header display=\"flex\"\n            text \"List\" role=\"heading\" aria-level=1\n",
-        "          if q == \"\"\n            header\n              text \"Sheet\"\n          else\n            header\n              text \"List\" role=\"heading\" aria-level=1\n              image \"symbol:heart\"\n",
+        "          if q == \"\"\n            header\n              text \"Sheet\"\n          else\n            header\n              text \"List\" role=\"heading\" aria-level=1\n              image \"symbol:heart\" alt=\"Liked\"\n",
     );
     assert_eq!(
         warned(&branched),
@@ -176,7 +176,7 @@ fn a_header_with_no_heading_or_two_is_named_as_no_bar() {
         )
         .replace(
             "          header display=\"flex\"\n            text \"List\" role=\"heading\" aria-level=1\n",
-            "          match picked\n            case some(p)\n              header\n                text \"Sheet\"\n            case none\n              header\n                text \"List\" role=\"heading\" aria-level=1\n                image \"symbol:heart\"\n",
+            "          match picked\n            case some(p)\n              header\n                text \"Sheet\"\n            case none\n              header\n                text \"List\" role=\"heading\" aria-level=1\n                image \"symbol:heart\" alt=\"Liked\"\n",
         );
     assert_eq!(
         warned(&matched),
@@ -638,7 +638,7 @@ fn a_dialog_a_popover_and_a_modal_route_are_not_named() {
     for view in [
         // The `dialog` element, as a confirmation or laid out.
         "dialog id=\"remove\" role=\"alertdialog\" aria-label=\"Delete?\"\n  text \"Gone for good.\"\n  button press=go commandfor=\"remove\" command=\"close\"\n    text \"Delete\"\n  button commandfor=\"remove\" command=\"close\"\n    text \"Cancel\"",
-        "dialog id=\"edit\" role=\"dialog\" closedby=\"any\"\n  text \"Edit\"",
+        "dialog id=\"edit\" role=\"dialog\" aria-label=\"Edit\" closedby=\"any\"\n  text \"Edit\"",
         // A popover: light dismiss and Escape; as an alertdialog, the
         // native confirmation.
         "column id=\"pick\" popover=\"auto\" role=\"dialog\" aria-label=\"Theme\"\n  text \"Light\"",
@@ -650,7 +650,7 @@ fn a_dialog_a_popover_and_a_modal_route_are_not_named() {
         assert_eq!(warned(&buttons(view)), [], "{view}");
     }
     // A route the router presents as a sheet.
-    let sheet = "routes nav\n  home \"/\"\n    add \"/add\"\ncomponent App\n  action back\n    nav = back(nav)\n  view\n    main navigationKey=`${top(nav).id}` width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${e.id}` navigationPresentation=(e.name == \"add\" ? \"modal\" : \"push\") role=\"dialog\" position=\"absolute\" inset=0\n          text e.name\n";
+    let sheet = "routes nav\n  home \"/\"\n    add \"/add\"\ncomponent App\n  action back\n    nav = back(nav)\n  view\n    main navigationKey=`${top(nav).id}` width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${e.id}` navigationPresentation=(e.name == \"add\" ? \"modal\" : \"push\") role=\"dialog\" aria-label=e.name position=\"absolute\" inset=0\n          text e.name\n";
     assert_eq!(warned(sheet), []);
 }
 
@@ -696,7 +696,7 @@ fn symbols_answer_to_apple_names_and_aliases_and_the_plan_carries_the_role() {
         ("radio", "radio"),
     ] {
         let (plan, warnings) = contract::compile_warned(&format!(
-            "component App\n  view\n    image \"symbol:{written}\"\n"
+            "component App\n  view\n    image \"symbol:{written}\" alt=\"\"\n"
         ));
         let plan = plan.unwrap_or_else(|e| panic!("{written}: {e}"));
         let has = |s: &str| plan.strings.iter().any(|x| x == s);
@@ -760,8 +760,9 @@ fn symbols_answer_to_apple_names_and_aliases_and_the_plan_carries_the_role() {
         assert!(error.to_string().contains("not a role"), "{name}: {error}");
     }
     // `sf/` stays distinct: Apple's name, opaque, no warning (a role's own: forma_icons).
-    let (plan, warnings) =
-        contract::compile_warned("component App\n  view\n    image \"symbol:sf/gearshape.2\"\n");
+    let (plan, warnings) = contract::compile_warned(
+        "component App\n  view\n    image \"symbol:sf/gearshape.2\" alt=\"\"\n",
+    );
     let strings = plan.unwrap().strings;
     assert!(strings.iter().any(|s| s == "symbol:sf/gearshape.2"));
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -771,7 +772,7 @@ fn symbols_answer_to_apple_names_and_aliases_and_the_plan_carries_the_role() {
 fn a_symbol_by_another_spelling_than_its_role_is_named_with_the_role() {
     // LLP 1116.007 D3.1: `symbol:trash` builds as the role `delete`, and says so.
     // A component used twice is one line; each literal arm of a choice is its own.
-    let src = "component App\n  state on = false\n  view\n    column\n      Chip()\n      Chip()\n      image (on ? \"symbol:gearshape\" : \"symbol:settings\")\n      image \"symbol:sf/trash\"\n      image \"symbol:delete\"\n      image \"symbol:checkmark.circle.fill\"\ncomponent Chip\n  view\n    image \"symbol:trash\" width=16\n";
+    let src = "component App\n  state on = false\n  view\n    column\n      Chip()\n      Chip()\n      image (on ? \"symbol:gearshape\" : \"symbol:settings\") alt=\"\"\n      image \"symbol:sf/trash\" alt=\"\"\n      image \"symbol:delete\" alt=\"\"\n      image \"symbol:checkmark.circle.fill\" alt=\"\"\ncomponent Chip\n  view\n    image \"symbol:trash\" alt=\"\" width=16\n";
     assert_eq!(
         warned(src),
         [

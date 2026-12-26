@@ -525,7 +525,7 @@ fn an_sf_name_draws_its_role_or_its_icon_and_says_so() {
 #[test]
 fn an_icon_token_in_data_is_known_by_the_design() {
     let design = "  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n";
-    let view = "component App\n  derive icons = [\"symbol:icon.reply\", \"symbol:icon.replay\", \"symbol:sf/bubble.left\", \"symbol:sf/flag.checkered\"]\n  view\n    column\n      for i in icons key=i\n        image i\n";
+    let view = "component App\n  derive icons = [\"symbol:icon.reply\", \"symbol:icon.replay\", \"symbol:sf/bubble.left\", \"symbol:sf/flag.checkered\"]\n  view\n    column\n      for i in icons key=i\n        image i alt=i\n";
     let path = app("in-data", "\"ios\": {}, \"web\": {}", design, view);
     let (plan, warnings) = contract::compile_path_all_warned(&path, false);
     plan.unwrap_or_else(|e| panic!("{e:?}"));
@@ -543,7 +543,10 @@ fn an_icon_token_in_data_is_known_by_the_design() {
     );
     // An app refused before lowering has not read its icons or a package's, so none is unknown.
     let broken = view
-        .replace("image i\n", "image i\n      button \"Go\" press=icons\n")
+        .replace(
+            "image i alt=i\n",
+            "image i alt=i\n      button \"Go\" press=icons\n",
+        )
         .replace("symbol:icon.replay", "symbol:reading.reply");
     let path = app(
         "in-data-broken",
@@ -720,11 +723,11 @@ fn the_platform_warning_names_what_ships_and_how_to_stop() {
 #[test]
 fn later_platform_symbols_are_a_line_each_outside_the_cap() {
     let uses: String = (0..contract_lower::MAX_WARNINGS + 5)
-        .map(|i| format!("      image \"symbol:sf/flag.{i}\"\n"))
+        .map(|i| format!("      image \"symbol:sf/flag.{i}\" alt=\"\"\n"))
         .collect();
-    let view = format!("component App\n  view\n    column\n{uses}      image \"symbol:sf/pencil\"\n      image \"symbol:gearshape\"\n");
+    let view = format!("component App\n  view\n    column\n{uses}      image \"symbol:sf/pencil\" alt=\"\"\n      image \"symbol:gearshape\" alt=\"\"\n");
     let aliases: String = (0..contract_lower::MAX_WARNINGS)
-        .map(|_| "      image \"symbol:gearshape\"\n")
+        .map(|_| "      image \"symbol:gearshape\" alt=\"\"\n")
         .collect();
     let late = view.replace("    column\n", &format!("    column\n{aliases}"));
     let path = app("repeats", "\"ios\": {}, \"web\": {}", "", &view);
@@ -891,7 +894,7 @@ fn an_icon_alias_builds_beside_params() {
 /// which `--json` lists each of.
 #[test]
 fn warnings_that_change_the_native_app_come_first_and_web_only_symbols_are_one_line() {
-    let view = "component App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    column\n      image \"symbol:sf/flag.one\"\n      image \"symbol:gearshape\"\n      image \"symbol:sf/flag.two\"\n      button press=go\n        text \"Go\"\n        button press=go\n          text \"In\"\n";
+    let view = "component App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    column\n      image \"symbol:sf/flag.one\" alt=\"One\"\n      image \"symbol:gearshape\" alt=\"Settings\"\n      image \"symbol:sf/flag.two\" alt=\"Two\"\n      button press=go\n        text \"Go\"\n        button press=go\n          text \"In\"\n";
     let path = app("ranked", "\"ios\": {}, \"web\": {}", "", view);
     let (plan, warnings) = contract::compile_path_all_warned(&path, false);
     plan.unwrap_or_else(|e| panic!("{e:?}"));

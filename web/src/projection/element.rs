@@ -427,9 +427,6 @@ pub(super) fn open(
     let inline_symbol = node.node_type == NodeType::Image && tag == "svg";
     let decorative =
         inline_symbol && props::artwork::symbol_control(plan, site).initial(runner, node);
-    if node.node_type == NodeType::Image {
-        census.record_image(site.0 as usize, decorative);
-    }
     let mut symbol = None;
     let mut region_link = None;
     let mut img_src_at = None;

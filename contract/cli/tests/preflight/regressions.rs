@@ -1340,8 +1340,8 @@ component App:
   state active = false
   view:
     column:
-      image "assets/logo.svg" width=48 height=48
-      image (active ? "./assets/one.SVG" : "assets/two.svg") width=48 height=48
+      image "assets/logo.svg" alt="" width=48 height=48
+      image (active ? "./assets/one.SVG" : "assets/two.svg") alt="" width=48 height=48
 "#;
     app.write("logo.contract", logo);
     let android = ["--target", "android"];
@@ -1368,7 +1368,7 @@ component App:
   state name = "assets/brand.svg"
   view:
     column:
-      image (name == "assets/logo.svg" ? "assets/logo.png" : "https://example.org/logo.svg") width=48 height=48
+      image (name == "assets/logo.svg" ? "assets/logo.png" : "https://example.org/logo.svg") alt="" width=48 height=48
       svg width=16 height=16 viewBox="0 0 16 16":
         path d="M0 0 L8 8" stroke="#112233"
 component Unused:

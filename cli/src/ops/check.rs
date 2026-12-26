@@ -332,6 +332,27 @@ pub(super) fn build_grant_warning(request: &Request) -> Option<Diagnostic> {
     Some(compiler_diagnostic(ids::CHECK_WARNING, &warning.error).range(range))
 }
 
+/// The images and dialogs that a build for a host other than the web only warns about, unless
+/// that build runs the full target check.
+pub(super) fn build_name_warnings(request: &Request) -> Vec<Diagnostic> {
+    let checks = request.host == Some("android")
+        || (request.host == Some("ios") && request.flag("release"))
+        || request.string("store-input").is_some()
+        || request.string("expect").is_some();
+    if checks || matches!(request.host, None | Some("web")) {
+        return Vec::new();
+    }
+    let mut check = request.clone();
+    check.host = None;
+    check.flags.insert("strict", false);
+    let (mut out, _) = check_source(&check, "app.contract", false, None);
+    out.findings.retain(|d| {
+        let id = d.actual.as_deref().unwrap_or_default();
+        contract_lower::undescribed(id.trim_matches(['[', ']'])).is_some()
+    });
+    out.findings
+}
+
 fn compiler_diagnostic(id: Id, err: &contract::CompileError) -> Diagnostic {
     if id == ids::CHECK_FINDING || id == ids::CHECK_WARNING {
         Diagnostic::new(id, format!("[{}] {}", err.id, err.message)).actual(format!("[{}]", err.id))
@@ -416,8 +437,11 @@ fn check_report(
     let admission_plan = host.and_then(|host| {
         // A named target checks grants again after selecting the account product.
         // Keep the original error unless admission supplies a more specific refusal.
+        // The web publisher reports an image or dialog that nothing describes with its own fix.
         let blocks_admission = |d: &contract::CheckDiagnostic| {
-            !d.error.is_warning() && d.error.id != "app-auth-source-secret"
+            !d.error.is_warning()
+                && d.error.id != "app-auth-source-secret"
+                && contract_lower::undescribed(&d.error.id).is_none()
         };
         if !report.ok && (preview || report.diagnostics.iter().any(blocks_admission)) {
             unchecked = request.host;
@@ -427,6 +451,8 @@ fn check_report(
         session.set_contract_overlay(&path, report.files[&report.file].as_str());
         if host == "web" {
             target_findings = exact_static_web::check_session(&path, session);
+            // The web refuses what the compile for no host only warns about.
+            (report.diagnostics).retain(|d| contract_lower::undescribed(&d.error.id).is_none());
             if !report.ok && target_findings.iter().any(is_error) {
                 report.diagnostics.retain(|d| d.error.is_warning());
             }

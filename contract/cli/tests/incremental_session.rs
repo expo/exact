@@ -631,7 +631,7 @@ fn warm_session_rechecks_asset_links_even_when_bytes_match() {
 fn web_plan_hits_keep_current_sources_and_observe_capture_mode() {
     let tmp = TempDir::new("publication");
     let path = tmp.path().join("app.contract");
-    let source = "component App\n  view\n    image \"assets/picture.svg\"\n";
+    let source = "component App\n  view\n    image \"assets/picture.svg\" alt=\"\"\n";
     fs::create_dir(tmp.path().join("assets")).unwrap();
     fs::write(
         tmp.path().join("assets/picture.svg"),
