@@ -299,6 +299,11 @@ order. The profile must allow each group explicitly or through the team's
 wildcard. The publisher checks the signed list in the archive and the
 exported app, including an imported `ios-archive` with declared groups.
 
+If `host.ios.appGroups` is a nonempty list, the profile must name each
+group in `com.apple.security.application-groups`. An app prepared with
+`ios` is signed with exactly that list. An imported `ios-archive` must
+carry every listed group and may carry others.
+
 If you prepare the input with `ios` and the app's `grants` include
 `notifications.push`, the profile must set `aps-environment` to
 `production`. If an `ios` input links an app-owned provider that

@@ -199,6 +199,8 @@ component Notes:
         text "Deleted" role="status"
 ```
 
+Other platforms show their own alert. Styles on the `dialog` and its buttons change nothing there, so you can keep them for the web. A person can always close it: when an `if` hides every button, the alert gets the system's OK, or a tap beside it closes it.
+
 Leave `press` off the Cancel button. A Cancel with a `press` counts as another action, and a dialog without a cancel is no longer an alert. On iOS it becomes a menu, and a tap beside the menu closes it.
 
 To do something when the person cancels, use the dialog's `close` event. It runs after every way to close the dialog, including the other buttons. Set a state in their actions so that the `close` action can tell them apart, as in [Confirm before removing a row](#confirm-before-removing-a-row).
@@ -678,6 +680,8 @@ component Feed:
         row height=48:
           text i.title
 ```
+
+In a native app, a row of a virtualized list whose outermost element has no horizontal padding gets the inset of a system list row, 16 points on each side. The web adds none. To get the same rows everywhere, write the padding on the row's outermost element, where `padding=0` makes a row as wide as the list, or write `listStyle="none"` on the list.
 
 On the web, a list can also scroll sideways. Give it a `height` in points and `display="flex" flex-direction="row"`. The page holds every row, and the browser lays out only those in and near the visible area. `estimated-item-width` is the width of a row that it has not laid out yet. Choose a value close to the real width: the browser does not hold the place while it measures rows. With a wrong estimate, a jump to a row far ahead can end beside that row, and rows shift when someone scrolls back over them. iOS, macOS, Android, Linux and Windows refuse such a list.
 

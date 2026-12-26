@@ -953,9 +953,9 @@ fn a_separator_that_stops_a_key_selects_the_route_at_runtime() {
 fn bar_menu_reader_only_enters_selected_products() {
     let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
     for enabled in [false, true] {
-        own.config.bar_menus = enabled;
+        own.config.uikit.bar_menus = enabled;
         own.config.header_default = enabled;
-        own.config.leading_titles = !enabled;
+        own.config.uikit.leading_titles = !enabled;
         let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
         let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
         let selected = |flag: &str| args.iter().any(|arg| arg.contains(flag));

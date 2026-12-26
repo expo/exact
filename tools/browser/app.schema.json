@@ -1838,6 +1838,7 @@
           "additionalProperties": false,
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnWeb" },
             "head": {
               "description": "Extra script, style, link and meta tags in every web document, in order after Exact's tags. Use text for script and style content.",
@@ -2033,6 +2034,17 @@
               },
               "x-ios-impact": "stamp-entitlements"
             },
+            "appGroups": {
+              "description": "App Groups of the iOS app and its share and widget extensions. Apps of one team that name the same group share its container.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^group(\\.[A-Za-z0-9-]+)+$",
+                "x-hint": "Use the group's full identifier, such as group.org.example.shared, without a wildcard."
+              },
+              "x-ios-impact": "stamp-entitlements"
+            },
             "associatedDomains": {
               "description": "Associated domains entitlement (`com.apple.developer.associated-domains`), or false.",
               "oneOf": [
@@ -2109,6 +2121,7 @@
               "x-ios-impact": "metadata-only"
             },
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
             "mcpHttp": {
               "description": "Let the native store serve local MCP clients over HTTP at this URL.",
               "type": "string",
@@ -2168,6 +2181,7 @@
           "description": "The Android host's settings.",
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" },
             "applicationId": {
               "type": "string",
@@ -2217,25 +2231,41 @@
         "linux": {
           "type": "object",
           "description": "The linux host's settings.",
-          "properties": { "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" }, "mcpHttp": { "$ref": "#/$defs/mcpHttpOnDesktop" } },
+          "properties": {
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "mcpHttp": { "$ref": "#/$defs/mcpHttpOnDesktop" }
+          },
           "x-ios-impact": "metadata-only"
         },
         "windows": {
           "type": "object",
           "description": "The windows host's settings.",
-          "properties": { "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" }, "mcpHttp": { "$ref": "#/$defs/mcpHttpOnDesktop" } },
+          "properties": {
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "mcpHttp": { "$ref": "#/$defs/mcpHttpOnDesktop" }
+          },
           "x-ios-impact": "metadata-only"
         },
         "tvos": {
           "type": "object",
           "description": "The tvos host's settings.",
-          "properties": { "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" }, "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" } },
+          "properties": {
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" }
+          },
           "x-ios-impact": "metadata-only"
         },
         "watchos": {
           "type": "object",
           "description": "The watchos host's settings.",
-          "properties": { "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" }, "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" } },
+          "properties": {
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" }
+          },
           "x-ios-impact": "metadata-only"
         }
       },
@@ -2715,6 +2745,10 @@
     "keychainGroupsOutsideIos": {
       "not": {},
       "x-hint": "Remove keychainGroups from this host. Only host.ios.keychainGroups configures Keychain sharing."
+    },
+    "appGroupsOutsideIos": {
+      "not": {},
+      "x-hint": "Remove appGroups from this host. Only host.ios.appGroups joins App Groups."
     },
     "spokenAppName": {
       "type": "string",

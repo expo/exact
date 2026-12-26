@@ -586,6 +586,7 @@ pub fn apple_provider(
         (schema, folder, sources)
     } else if let package @ (contacts::PACKAGE_ID
     | device::PACKAGE_ID
+    | dictionary::PACKAGE_ID
     | local_auth::PACKAGE_ID
     | location::PACKAGE_ID
     | passkeys::PACKAGE_ID) = provider_interface(id)
@@ -593,6 +594,7 @@ pub fn apple_provider(
         let schema = match package {
             contacts::PACKAGE_ID => contacts_provider(plan, id, contacts_schema()),
             device::PACKAGE_ID => device_provider(plan, id, device_schema()),
+            dictionary::PACKAGE_ID => dictionary_provider(plan, id),
             local_auth::PACKAGE_ID => local_auth_provider(plan, id, local_auth_schema()),
             location::PACKAGE_ID => location_provider(plan, id, location_schema()),
             _ => passkeys_provider(plan, id, passkeys_schema()),

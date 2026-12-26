@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 21 standard packages, named `@exact/<name>`. Their
+Exact includes 22 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -42,6 +42,9 @@ On **iOS, Android, macOS and Linux**, Contract can call
 - Standalone iOS, macOS and Android apps without collections, and web apps,
   can use [`@exact/passkeys`](#exactpasskeys). On iOS, the app must also omit
   Canvas drawers and `worlds`.
+- Standalone iOS and macOS apps without collections can use
+  [`@exact/dictionary`](#exactdictionary). On iOS, the app must also omit
+  Canvas drawers and `worlds`.
 - Standalone macOS and Android apps without collections can call
   `scheduleLocal`. Those Android apps can also call `cancelLocal`,
   `subscribePush` and `unsubscribePush`.
@@ -78,6 +81,7 @@ Check each package's entry for browser requirements.
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml` |
 | [`@exact/contacts`](#exactcontacts) | Let a person choose contacts | `selectContacts` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
+| [`@exact/dictionary`](#exactdictionary) | Look a word up in the system dictionary | Refused |
 | [`@exact/in-app-browser`](#exactin-app-browser) | Read a link in the system browser | `openBrowser` |
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
@@ -124,9 +128,9 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate` and `translationStatus` |
+| iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus` and `hasDefinition` |
 | Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush` |
-| macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `translate` and `translationStatus` |
+| macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `translate`, `translationStatus` and `hasDefinition` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
@@ -569,6 +573,52 @@ test "The network returns within one frame":
   expect text "edit" == "Saved"
   expect fetch "https://notes.example/edits/42" times == 3
 ```
+
+### `@exact/dictionary`
+
+Look a word up in the system dictionary on iOS and macOS. Use a standalone
+app without collections. On iOS, leave out Canvas drawers and `worlds` too.
+Add `"packages": ["@exact/dictionary"]` in `app.json`.
+
+| Operation | Options | Result | Grants |
+|---|---|---|---|
+| `hasDefinition` | `term: string` | `bool` | none |
+| `lookUp` | `term: string`, `element?: string` | `bool` | none |
+
+```contract
+use hasDefinition, lookUp from "@exact/dictionary"
+
+component App:
+  state word = "tide"
+  mutation known as shape bool
+  mutation shown as shape bool
+  action turn(next: string):
+    word = next
+    send known = hasDefinition(term=next)
+  action define:
+    send shown = lookUp(term=word, element="headword")
+  view:
+    column:
+      text word id="headword"
+      button "Next word" press=turn("ephemeral")
+      if known ?? false:
+        button "Look up" press=define
+```
+
+`hasDefinition` searches the dictionaries that the person has installed.
+Send it when the word changes.
+
+Call `lookUp` from a press. On iPhone and iPad it opens the system's
+dictionary over the screen, also for a word without a definition, because the
+person can install more dictionaries there. It answers `true` when the person
+closes the dictionary. If the screen that asked goes away, the dictionary goes
+with it.
+
+On macOS the definition opens beside the word, and `lookUp` answers `true` at
+once. `element` is the `id` of the element that shows the word, which can be
+one word or a whole sentence. Without it, the definition opens at the element
+that was pressed. Nothing opens and `lookUp` answers `false` if the word is
+scrolled out of sight, or if no element or more than one has the `id`.
 
 ### `@exact/in-app-browser`
 

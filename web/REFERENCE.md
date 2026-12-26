@@ -497,6 +497,10 @@ the canonical path, the static host redirects to the canonical path with HTTP
 308. For example, `/%61%20%62/%78` redirects to `/a%20b/x`. A route declared
 as `/%2B` needs no redirect.
 
+If all pages are children of one route and have fixed addresses, `routes.json`
+lists only the declared redirects. The static host finds the pages by their
+files. A page comes before a redirect with a parameter.
+
 The static host preserves the query when it matches a redirect in `routes.json`.
 Whether it decodes the path first depends on the redirect source.
 
