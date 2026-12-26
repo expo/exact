@@ -260,7 +260,13 @@ import struct ExactModules.CallContext
 }
 "#;
 
-pub(super) fn registry(entries: &[Operation], commands: &str, separate: bool, out: &mut String) {
+pub(super) fn registry(
+    entries: &[Operation],
+    commands: &str,
+    start: &str,
+    separate: bool,
+    out: &mut String,
+) {
     let mut operations = String::new();
     for Operation {
         key,
@@ -311,6 +317,9 @@ import Foundation
   default: return nil
   }}
 }}
+
+@MainActor {access}func startAppModules(_ start: @MainActor (ExactModule.Type) -> Void) {{
+{start}}}
 
 @MainActor {access}func {entry}, _ target: String, _ context: CallContext, _ bytes: Data, _ publish: @MainActor (Data) -> Bool{default}) async throws -> Data {{
   switch target {{

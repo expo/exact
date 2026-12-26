@@ -771,6 +771,11 @@ fn compile_loaded_once(
             ));
             let fallbacks = contract_lower::var_tokens::fallback_warning(&sources.var_fallbacks);
             own.extend(fallbacks.map(CompileError::warning));
+            // A workspace's policy bounds what its compiler reads.
+            #[cfg(feature = "ts-imports")]
+            if cx.policy.is_none() {
+                warned.extend(crate::module_scripts::check(&app_root));
+            }
             let compiled = compile_file_lowered_with_holes(
                 cx,
                 &file,

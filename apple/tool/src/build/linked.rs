@@ -161,7 +161,8 @@ fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
         probe,
         selected_inputs,
         app_worlds,
-        surface_calls: _,
+        // Only an app with `worlds` has surfaces, and it is refused below.
+        given: _,
         two_contacts,
         delivery_json,
         auth,

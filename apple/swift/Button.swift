@@ -116,6 +116,7 @@ extension SessionView {
       applyButtonImage(
         &config, rawImage: rawImage, symbolTint: button.symbolTint,
         symbolConfig: button.symbolConfig, isGlassStyle: isGlassStyle)
+      showButtonSpinner(self, &config, button)
     #endif
     #if TEXT_STYLES
       applyButtonTitleTextStyle(
@@ -193,6 +194,9 @@ extension SessionView {
 ) -> (title: String, sharesInk: Bool, key: AnyHashable, show: ButtonSubtitleShow)? { nil }
 @MainActor @inline(__always) private func invalidateHatchFace<T: UIView>(_: T, _: UInt32) {}
 #if IMAGES
+  @MainActor @inline(__always) private func showButtonSpinner<T: UIView>(
+    _: T, _: inout UIButton.Configuration, _: SceneButton
+  ) {}
   @MainActor @inline(__always) private func buttonSymbolIdentityHook<T: UIView>(
     _: T, _: SceneButton
   ) -> (UInt32, UInt32, String)? { nil }

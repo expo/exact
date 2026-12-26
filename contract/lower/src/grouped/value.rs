@@ -8,7 +8,7 @@
 //! space for the title before wrapping. A symbol button stays an accessory.
 
 use super::cell::text_lines;
-use super::{attr, field_kind, hidden, m, n, s, ClassRows, Count, MARK};
+use super::{attr, count, field_kind, hidden, m, n, s, ClassRows, Count, MARK};
 use contract_syntax::{Attr, Expr, Node, Span};
 
 /// The width a text keeps beside its row's trailing button: about ten
@@ -63,8 +63,11 @@ pub(super) fn boxed(
     }
     let texts = |k: usize| text_lines(std::slice::from_ref(&children[k]));
     // The value can be there only sometimes, as a progress bar's "Goal met" is.
-    let second =
-        |k: usize| matches!(texts(k), Some((_, 1))) && matches!(&counts[k].0, Count::Known(1));
+    let second = |k: usize| {
+        !count::is(&children[k])
+            && matches!(texts(k), Some((_, 1)))
+            && matches!(&counts[k].0, Count::Known(1))
+    };
     let text = texts(title) == Some((1, 1));
     let rows = written(&children[title], class);
     // Two texts before a field are its labels, and that row wraps as a whole.
@@ -96,17 +99,7 @@ pub(super) fn boxed(
         Node::Element { instance, .. } => *instance,
         _ => 0,
     };
-    let mut attrs = vec![
-        s("display", "flex", span),
-        s("flex-direction", "row", span),
-        m("flex-wrap", "value-wrap", span),
-        s("align-items", "center", span),
-        m("column-gap", "value-gap", span),
-        m("row-gap", "stack-gap", span),
-        attr("flex-grow", grow, span),
-        n("flex-shrink", 1.0, span),
-        n("min-width", 0.0, span),
-    ];
+    let mut attrs = box_rows(grow, span);
     if lines && !moved.iter().any(|a| a.name.starts_with("margin")) {
         attrs.extend([
             m("margin-top", "lines-padding-block", span),
@@ -129,6 +122,21 @@ pub(super) fn boxed(
     parts
 }
 
+/// The box around a title and its value.
+pub(super) fn box_rows(grow: Expr, span: Span) -> Vec<Attr> {
+    vec![
+        s("display", "flex", span),
+        s("flex-direction", "row", span),
+        m("flex-wrap", "value-wrap", span),
+        s("align-items", "center", span),
+        m("column-gap", "value-gap", span),
+        m("row-gap", "stack-gap", span),
+        attr("flex-grow", grow, span),
+        n("flex-shrink", 1.0, span),
+        n("min-width", 0.0, span),
+    ]
+}
+
 /// Whether an attribute says how wide its element is in its row.
 fn width(a: &Attr) -> bool {
     matches!(
@@ -138,7 +146,7 @@ fn width(a: &Attr) -> bool {
 }
 
 /// What the author wrote on `node`, or on the texts that an `if` chooses from.
-fn written(node: &Node, class: ClassRows<'_>) -> Vec<Attr> {
+pub(super) fn written(node: &Node, class: ClassRows<'_>) -> Vec<Attr> {
     match node {
         Node::Element { attrs, .. } => class.written(attrs),
         _ => node
@@ -150,7 +158,7 @@ fn written(node: &Node, class: ClassRows<'_>) -> Vec<Attr> {
 }
 
 /// Whether a text with these rows is cut where it is longer than its line or lines.
-fn cut(rows: &[Attr]) -> bool {
+pub(super) fn cut(rows: &[Attr]) -> bool {
     let last = |name: &str| rows.iter().rfind(|a| a.name == name).map(|a| &a.value);
     matches!(last("white-space"), Some(Expr::Str(v, _)) if v == "nowrap" || v == "pre")
         || last("line-clamp").is_some_and(|v| {

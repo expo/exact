@@ -1,6 +1,7 @@
 //! Build-time vector catalogue. Hosts receive bounded records.
 pub mod lower;
 pub mod record;
+pub mod shapes;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Catalogue {
@@ -13,11 +14,16 @@ pub enum Catalogue {
 impl Catalogue {
     /// Whether the host gives a drawn shape new geometry and stroke values while the app runs.
     fn binds_shapes(self) -> bool {
+        self != Self::Android
+    }
+
+    /// Whether the host cuts the dashes of a literal shape into its outline.
+    fn cuts_dashes(self) -> bool {
         matches!(self, Self::Appkit | Self::Uikit)
     }
 }
 
-/// GTK needs a literal name and fixed geometry.
+/// The drawings of the GTK and Windows hosts.
 pub fn bake(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
     bake_catalogue(plan, Catalogue::Desktop)
 }

@@ -388,12 +388,3 @@ func macSidebarTab(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   else { return }
   stops.append(sidebar.list)
 }
-
-@MainActor func addMacSidebarCommand(to main: NSMenu) {
-  let item = macMenuSection("View", title: macMenuTitle("View"))
-  main.insertItem(item, at: main.numberOfItems - 1)
-  let toggle = item.submenu!.addItem(
-    withTitle: macMenuTitle("Show Sidebar"),
-    action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "s")
-  toggle.keyEquivalentModifierMask = [.command, .control]
-}

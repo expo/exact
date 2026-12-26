@@ -223,6 +223,7 @@ const uint8_t *exact_snapshot_side_text(const void *s, uint32_t t, uint64_t k, s
 
 // Gesture input
 private func gestureMotionVisual(_: SessionView?, _: UInt64, _: GestureProbe.Sample) -> (CATransform3D, CGFloat)? { nil }
+private func followDragTimeline(_: SessionView?, _: UInt64, _: CGPoint) {}
 
 typealias SceneScrollBase = SceneTapScroll
 typealias SceneContentBase = UIView

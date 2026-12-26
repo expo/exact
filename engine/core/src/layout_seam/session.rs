@@ -124,6 +124,7 @@ impl LayoutRow {
             ..*self
         })
     }
+    #[cfg(test)]
     pub(super) fn output(&self) -> LayoutOutput {
         self.output_with_style(&self.style.get())
     }
@@ -171,6 +172,8 @@ impl LayoutRow {
                 2 | 4 => 0,
                 _ => style.order(),
             },
+            #[cfg(exact_theme_modes)]
+            mode: style.mode,
             text,
             appearance: style.appearance
                 | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
@@ -610,6 +613,16 @@ impl SessionInputs {
     }
 }
 impl CoreSession {
+    /// Give a session its design's modes before anything is mounted.
+    #[cfg(exact_theme_modes)]
+    pub fn link_modes(&mut self, modes: crate::layout_seam::Modes) {
+        self.layout.modes = Box::new(modes);
+    }
+    #[cfg(exact_theme_modes)]
+    pub fn modes(&self) -> &crate::layout_seam::Modes {
+        &self.layout.modes
+    }
+
     /// Link the declarations whose paint reads the body, including repeated mounts.
     pub fn link_body_paint(&mut self, reads: impl Fn(u32, Option<u32>) -> bool + 'static) {
         let held = self
@@ -941,6 +954,20 @@ impl Turn<'_> {
             }
             s.layout.needs_flush = true;
             Ok(())
+        })
+    }
+    /// Replace what a native view reported: its natural size and its first baseline in points.
+    #[cfg(any(not(exact_core_product), exact_native))]
+    pub fn set_native_measurement(
+        &mut self,
+        id: SlotId,
+        size: Option<(f32, f32)>,
+        baseline: Option<f32>,
+    ) -> Result<(), CoreFault> {
+        self.set_intrinsic_size(id, size)?;
+        self.stage(|s| match s.layout_links.driver.as_mut() {
+            Some(driver) => driver.set_native_baseline(id, baseline),
+            None => Ok(()),
         })
     }
     /// Set or clear the other titles of a native button, `\n`-separated, on its caption.
@@ -1382,6 +1409,20 @@ impl Turn<'_> {
                 &mut s.layout_links.driver,
             )
         })
+    }
+    /// Show the design in `modes`, whose tokens are those of the modes in force unless the
+    /// design itself changed.
+    #[cfg(exact_theme_modes)]
+    pub fn set_modes(&mut self, modes: crate::layout_seam::Modes) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            let journal = &mut s.scratch.journal;
+            s.layout
+                .set_modes(modes, journal, &mut s.layout_links.driver)
+        })
+    }
+    #[cfg(exact_theme_modes)]
+    pub fn modes(&self) -> &crate::layout_seam::Modes {
+        self.session.modes()
     }
     pub fn is_text(&self, id: SlotId) -> bool {
         self.session.layout.is_text_paragraph(id)

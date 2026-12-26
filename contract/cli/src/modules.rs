@@ -14,6 +14,7 @@
 use crate::CompileError;
 use contract_syntax::scope::{Kind, Scope};
 use contract_syntax::{Expr, Field, File, ModuleDecl, ModuleKind, ShapeDecl, Span, Stmt, TypeExpr};
+use exact_module_schema::local;
 use std::collections::{BTreeMap, HashMap};
 
 /// What a call's literals are checked against: the canvases' surface names
@@ -672,6 +673,57 @@ fn literal(m: &ModuleDecl, option: &str, value: &Expr) -> Option<CompileError> {
     Some(error("contract-module-literal", why, value.span()))
 }
 
+/// iOS finds only the service types that the installed app lists (LLP 1133.036). So a search writes
+/// its type as text, and the app grants it. The calls of `file` hold their options as one record.
+pub(crate) fn service_types(
+    file: &File,
+    manifest: Option<&serde_json::Value>,
+) -> Result<(), Vec<CompileError>> {
+    use exact_module_schema::local::{self, local_network};
+    let searches = |source: &str| {
+        file.modules.iter().any(|m| {
+            m.name == source
+                && m.package == local_network::PACKAGE_ID
+                && m.declared == local_network::NEARBY
+        })
+    };
+    let mut errors = Vec::new();
+    for resource in file.components.iter().flat_map(|c| &c.resources) {
+        let Some(Expr::Call(_, options, _)) = resource.args.first() else {
+            continue;
+        };
+        if !searches(&resource.source) {
+            continue;
+        }
+        for option in options {
+            let Expr::NamedArg(_, value, _) = option else {
+                continue;
+            };
+            match &**value {
+                Expr::Str(ty, at) if exact_grants::is_service_type(ty) => {
+                    if manifest.is_some_and(|m| !local::service_types(m).any(|t| t == ty)) {
+                        errors.push(error(
+                            "manifest-grant-missing",
+                            format!("Add `{} {ty}` to `grants` in app.json.", local_network::GRANT),
+                            *at,
+                        ));
+                    }
+                }
+                other => errors.push(error(
+                    "contract-module-literal",
+                    "Write the service type as text, as in `type=\"_example._tcp\"`. The protocol is `_tcp` or `_udp`.".into(),
+                    other.span(),
+                )),
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
 /// A value written out as JSON: a literal, `some` of one or `none`, a
 /// record of them (`Shape(field=…)`), or a list of these; `None` for one
 /// that computes anything.
@@ -752,9 +804,12 @@ fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut 
             let Expr::NamedArg(option, value, at) = arg else {
                 continue;
             };
-            // Target admission needs the presence of a destination even when
-            // the application computes the path at run time.
-            if m.package == exact_module_schema::local::NOTIFICATIONS && option == "tapUrl" {
+            // Target admission needs the presence of a destination or a time even when
+            // the application computes it at run time.
+            if m.package == local::NOTIFICATIONS
+                && (option == local::REMINDER_PATH
+                    || local::REMINDER_TIMES.contains(&option.as_str()))
+            {
                 found
                     .entry(m.name.clone())
                     .or_default()

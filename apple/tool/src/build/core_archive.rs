@@ -104,7 +104,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     if actor {
         force(&mut args, "EXACT_DATA_ACTOR", &plan.data_actor.join("\n"));
     }
-    if plan.uikit.worker_haptics {
+    if plan.worker_haptics {
         features.push("worker-haptics".to_owned());
     }
     if !features.is_empty() {
@@ -143,6 +143,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.uikit.watch_state, "exact_watch_state"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.uikit.page, "exact_page"),
+        (plan.uikit.activities, "exact_activities"),
     ]));
     if product {
         // An update can bring what the app does not have yet.
@@ -215,7 +216,10 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     flags.extend(host_cfgs(plan, links));
     flags.extend_from_slice(release_size_flags(target, plan.development));
     push_rustflags(&mut args, &flags);
-    push_own_std(&mut args, target, plan.development);
+    // Cargo compiles the app's own library apart, and rustc refuses two builds of `std` in one link.
+    if plan.mac_store_package.is_none() {
+        push_own_std(&mut args, target, plan.development);
+    }
     args
 }
 
@@ -250,6 +254,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_text_popover"),
         (true, "exact_popover_anchor"),
         (true, "exact_background_layers"),
+        (true, "exact_pane_choice"),
         (true, "exact_wall_clock"),
         (true, "exact_page"),
         (true, "exact_localized"),
@@ -264,6 +269,8 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_share_html"),
         (true, "exact_reveal_results"),
         (true, "exact_text_ranges"),
+        (true, "exact_range_frames"),
+        (true, "exact_scroll_metrics"),
         (true, "exact_key_routes"),
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
@@ -280,6 +287,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_section_reorder"),
         (true, "exact_select_control"),
         (true, "exact_live_options"),
+        (true, SHARED_SETTINGS),
         (host.config.app_http, "exact_app_http"),
         (host.config.app_upload, "exact_app_upload"),
         (host.config.app_download, "exact_app_download"),
@@ -338,7 +346,6 @@ pub struct UIKitFeatures {
     pub(super) positions: bool,
     /// A page of the app can have rows far below its port, which follow its first frame.
     pub(super) later_rows: bool,
-    pub(super) worker_haptics: bool,
     pub(super) delivery_check: bool,
     pub(super) field_decorations: bool,
     pub(super) orientationlock: bool,
@@ -359,6 +366,8 @@ pub struct UIKitFeatures {
     pub(super) section_rows: bool,
     /// The plan reads the scene's visibility or focus, or polls while it is visible.
     pub(super) page: bool,
+    /// The plan reads the push-to-start token.
+    pub(super) activities: bool,
     pub(super) button_metrics: bool,
     pub(super) sheet_return: bool,
     pub(super) modal_blur: bool,
@@ -410,6 +419,8 @@ pub struct CoreArchivePlan {
     pub popover_anchor: bool,
     pub background_layers: bool,
     pub mac_split_resize: bool,
+    /// The app shows and hides the first column of a split.
+    pub pane_choice: bool,
     pub mac_replacements: bool,
     pub mac_focus: bool,
     pub mac_characters: bool,
@@ -438,6 +449,7 @@ pub struct CoreArchivePlan {
     pub wakelock: bool,
     /// The app links `apple/sound` and the archive hands it the voice table's operations.
     pub sounds: bool,
+    pub worker_haptics: bool,
     pub inline_atoms: bool,
     pub atom_press: bool,
     pub playback: crate::admit::Playback,
@@ -469,8 +481,10 @@ pub struct CoreArchivePlan {
     /// A reveal with `then=`.
     pub reveal_results: bool,
     pub text_ranges: bool,
+    pub range_frames: bool,
+    pub scroll_metrics: bool,
     pub root_settings: bool,
-    /// An AppKit plan that opens a second window and persists root state: its
+    /// A plan that opens a second window or scene and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
     pub shared_settings: bool,
     pub timer_delays: bool,
@@ -617,6 +631,9 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_swipes, "exact_mac_swipes"),
         (mac && plan.font_smoothing, "exact_font_smoothing"),
         (plan.list_selection, "exact_list_selection"),
+        (plan.pane_choice, "exact_pane_choice"),
+        (plan.range_frames, "exact_range_frames"),
+        (plan.scroll_metrics, "exact_scroll_metrics"),
     ])
 }
 
@@ -640,7 +657,7 @@ fn host_cfgs(
             mac && plan.development && links_path.is_none(),
             "exact_names_issuers",
         ),
-        (mac && plan.shared_settings, SHARED_SETTINGS),
+        (plan.shared_settings, SHARED_SETTINGS),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.share_html, "exact_share_html"),
         (plan.reveal_results, "exact_reveal_results"),

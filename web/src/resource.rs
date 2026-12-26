@@ -52,6 +52,7 @@ fn independent_turns(plan: &Plan) -> bool {
         || plan.takes_mouse_record()
         || !plan.mutations.is_empty()
         || plan.facts.replies.enabled()
+        || crate::decorations::used(plan)
         || crate::live_reads::enabled(plan)
         || plan.has_timeouts()
         || !plan.resource_pages.is_empty()
@@ -286,7 +287,7 @@ impl<'a> NodeContext<'a> {
         });
         let mut editor = crate::live_replies::editor(plan, id, tag, &mut attrs);
         let mut style_parts = crate::bindings::styles::Parts::default();
-        let (mut split_key, mut split_width) = (None, None);
+        let (mut split_key, mut split_width, mut split_ask) = (None, None, String::new());
         let form = crate::active::events::form(plan, &node);
         let login = crate::control::submit::live(plan, id, census.fragment.as_deref(), &mut attrs);
         let mut form_attrs = (form && !plan.route_splits.is_empty()).then(Vec::new);
@@ -465,6 +466,10 @@ impl<'a> NodeContext<'a> {
                         let raw = read(census);
                         split_width = Some(keep(census, raw)?);
                     }
+                    if split && prop == PropId::NavigationSplit && split::asks(plan, node_site) {
+                        let raw = read(census);
+                        split_ask = format!(",ask:{}", keep(census, raw)?);
+                    }
                     split::push_placeholder_attr(split, plan, node_site, prop, &mut attrs);
                     if (prop == PropId::Destructive
                         && census
@@ -525,6 +530,14 @@ impl<'a> NodeContext<'a> {
                         .then(|| crate::live_replies::atom_field(plan, node_site, prop))
                         .flatten();
                     if atom && atom_field.is_none() {
+                        return Ok(());
+                    }
+                    if prop == PropId::DecorationStyles {
+                        let table = props::direct(plan, node_site, prop).unwrap_or("{}");
+                        match crate::decorations::paints(plan, census, node_site, table) {
+                            Ok(paints) => editor.push_str(&format!(",paints:{paints}")),
+                            Err(why) => census.refuse(&site, why),
+                        }
                         return Ok(());
                     }
                     let inert_prop =
@@ -616,6 +629,8 @@ impl<'a> NodeContext<'a> {
                         }
                     } else if let Some(field) = atom_field {
                         editor.push_str(&format!(",{field}:{}", keep(census, value)?));
+                    } else if prop == PropId::Decorations {
+                        editor.push_str(&format!(",decorations:{}", keep(census, value)?));
                     } else if prop == PropId::Text {
                         text = Some(keep(census, value)?);
                     } else if !(prop == PropId::AccessibilityRole
@@ -860,10 +875,8 @@ impl<'a> NodeContext<'a> {
                 let stop = if focus && plan.focus_paths().contains(&id) {
                     pick(plan.shared_focus_path(), "stopFocus(e);")
                 } else {
-                    pick(
-                        !(transactional && crate::commands::handles_key(plan, &h)),
-                        "e.stopPropagation();",
-                    )
+                    let passes = transactional && crate::commands::handles_key(plan, &h);
+                    pick(!passes, events::stop(h.event))
                 };
                 if !transactional {
                     if scope.guarded_resource
@@ -1084,7 +1097,7 @@ impl<'a> NodeContext<'a> {
                 props::artwork::namespace(namespace, &node, census.defer_art)
             });
             let row = format!(
-                "{{tag:'{tag}'{namespace_field}{},{fields},{content}{interaction}{event}{within}{inert}{split_row}{scroll_frame}{choice}{pins}{pin}{window}{focus}{media}{native_view}{editor}}}",
+                "{{tag:'{tag}'{namespace_field}{},{fields},{content}{interaction}{event}{within}{inert}{split_row}{split_ask}{scroll_frame}{choice}{pins}{pin}{window}{focus}{media}{native_view}{editor}}}",
                 ["", ",control:1", ",control:2"][control as usize]
             );
             let row = props::artwork::wrap(plan, &node, row);

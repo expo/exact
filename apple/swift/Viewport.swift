@@ -274,6 +274,7 @@ import UIKit
     // edge attachment against the old extent, before assigning contentSize.
     struct Position {
       var offset, leading: CGPoint
+      var trailing: CGFloat
       var size: CGSize
       var height, frameY: CGFloat
       let atBottom: Bool
@@ -284,6 +285,7 @@ import UIKit
         offset = destination ?? scroll.contentOffset
         let inset = scroll.adjustedContentInset
         leading = CGPoint(x: inset.left, y: inset.top)
+        trailing = inset.right
         size = scroll.contentSize
         height = scroll.bounds.height
         frameY = scroll.frame.minY
@@ -302,7 +304,8 @@ import UIKit
       // on the untouched axis, including its attachment to an edge.
       init(horizontal x: Self, vertical y: Self) {
         self = y
-        (offset.x, leading.x, size.width) = (x.offset.x, x.leading.x, x.size.width)
+        (offset.x, leading.x, trailing) = (x.offset.x, x.leading.x, x.trailing)
+        size.width = x.size.width
         (left, right, sameCardsAtEnd) = (x.left, x.right, x.sameCardsAtEnd)
       }
     }
@@ -1083,7 +1086,10 @@ import UIKit
         // Where padding moves the document, keep only UIKit’s movement
         // before the exchange. Elsewhere keep the distance from rest.
         let before = beforeExchange ?? after
-        offset.x += position.leading.x - (shift.x == 0 ? after.left : before.left)
+        offset.x +=
+          scrollsLeft(self, UInt32(clamping: scroll.tag))
+          ? after.right - position.trailing
+          : position.leading.x - (shift.x == 0 ? after.left : before.left)
         offset.y += position.leading.y - (shift.y == 0 ? after.top : before.top)
       }
       // Moving clearance into the document shifts every row. Keep the

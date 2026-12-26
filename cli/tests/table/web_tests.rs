@@ -378,16 +378,28 @@ fn wrong_lines(suite: &str) -> Vec<(&'static str, usize)> {
 /// Both commands report the lines marked `// wrong`, and no others. Returns their messages. A
 /// warning about a reply that the app cannot use names no line.
 fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &str) -> Vec<String> {
-    let files: super::Files = &[
+    let mut files = vec![
         ("app.json", manifest.as_bytes()),
         ("app.contract", app.as_bytes()),
         ("app.ts", module.as_bytes()),
         ("app.test.contract", suite.as_bytes()),
     ];
+    if manifest.contains("local/item-code") {
+        files.extend([
+            (
+                "modules/item-code/module.contract",
+                &include_bytes!("../../../apps/shop/modules/item-code/module.contract")[..],
+            ),
+            (
+                "modules/item-code/web/index.mjs",
+                &include_bytes!("../../../apps/shop/modules/item-code/web/index.mjs")[..],
+            ),
+        ]);
+    }
     let wrong = wrong_lines(suite);
     let mut messages = Vec::new();
     for command in ["exact test", "exact test web"] {
-        let (out, _) = run(command, files);
+        let (out, _) = run(command, &files);
         let lines: Vec<_> = (out.findings.iter())
             .filter(|f| f.severity == exact_diag::Severity::Error)
             .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
@@ -1321,7 +1333,7 @@ fn widget_attributes_are_checked_by_host_and_named_in_refusals() {
       button "On" role="checkbox" aria-readonly=true
       button "Choice" role="radio" aria-setsize=-1 aria-posinset=2 aria-roledescription="dial"
 "#;
-    for host in ["web", "ios", "macos", "android"] {
+    for host in ["web", "ios", "macos", "android", "linux"] {
         let out = check(host, app);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
@@ -1338,17 +1350,14 @@ fn widget_attributes_are_checked_by_host_and_named_in_refusals() {
     ] {
         let attr = format!("aria-{name}");
         let source = format!("component App:\n  view:\n    box role=\"{role}\" aria-label=\"Probe\" {attr}={value}\n");
-        for host in ["linux", "windows"] {
-            let out = check(host, source.as_bytes());
-            assert_ne!(out.exit_code, 0, "{host} accepted {attr}");
-            assert!(
-                out.findings
-                    .iter()
-                    .any(|f| f.message.contains(&attr) && f.message.contains("Remove")),
-                "{host}: {:?}",
-                out.findings
-            );
-        }
+        let out = check("windows", source.as_bytes());
+        assert_ne!(out.exit_code, 0, "windows accepted {attr}");
+        let mut messages = out.findings.iter().map(|f| &f.message);
+        assert!(
+            messages.any(|m| m.contains(&attr) && m.contains("Remove")),
+            "{:?}",
+            out.findings
+        );
     }
 }
 

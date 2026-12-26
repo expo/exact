@@ -81,7 +81,7 @@ pub use parser::{
     is_launch, is_reserved, parse, parse_source, parse_source_all, parse_source_partial,
     parse_source_partial_raw, same_launch, Partial, SyntaxError,
 };
-pub use platform_arms::select_platform;
+pub use platform_arms::{platform_view, select_platform};
 pub use sequence::Sequence;
 pub use share::share_calls;
 pub use spans::VisitSpans;
@@ -198,6 +198,10 @@ pub const HOST_COMMANDS: &[&str] = &[
     "haptic",
     "openURL",
     "openWindow",
+    // `showPane("library")`, `hidePane("library")`: the list of a declared
+    // split, as its `minPane` and `maxPane` name it.
+    "showPane",
+    "hidePane",
     "load",
     // The browser reports entry and exit on the requested element through
     // `fullscreenchange`, including when the user leaves with Escape.

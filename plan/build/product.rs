@@ -176,6 +176,8 @@ fn readers(plan: &str) -> Selection {
             send_keys,
             shared_derives: true,
             run_room: true,
+            text_language: true,
+            theme_modes: true,
         };
         return whole(code, general);
     };

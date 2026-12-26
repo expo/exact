@@ -83,6 +83,8 @@ pub use scrolling::target_links;
 mod midi;
 mod module_events;
 mod module_rust;
+#[cfg(feature = "ts-imports")]
+mod module_scripts;
 mod modules;
 pub mod native;
 mod orientationlock;
@@ -112,6 +114,7 @@ mod sources;
 mod strings;
 mod surface;
 pub use surface::SURFACE_ARGUMENTS_FILE;
+mod share;
 mod symbols;
 mod termination;
 mod text_ranges;
@@ -426,6 +429,7 @@ fn vars(file: &mut contract_syntax::File) -> Result<Vec<CompileError>, CompileEr
 pub fn compile(src: &str) -> Result<Plan, CompileError> {
     let mut file = contract_syntax::parse(src)?;
     contract_syntax::resolve_clock_timelines(&mut file)?;
+    share::name_sends(&mut file, |_| "app.contract".into()).map_err(first)?;
     params(&mut file)?;
     vars(&mut file)?;
     sources::check_text_inputs(&file)?;
@@ -1279,7 +1283,7 @@ fn first_frame<D: DataSource>(
     fact_shape(
         plan,
         "exactActivities",
-        &["activities", "frequentPushesEnabled", "linked"],
+        exact_plan_analysis::activity::FIELDS,
         "bake-activities-field",
     )?;
     activities::shape(plan)?;

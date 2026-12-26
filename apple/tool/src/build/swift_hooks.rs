@@ -304,10 +304,13 @@ pub(super) struct SwiftHooks {
     /// A canvas opens the software keyboard.
     pub canvas_keyboard: bool,
     pub shortcuts: bool,
+    pub undo_button: bool,
+    pub pad_buttons: bool,
     pub press_detail: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub background_layers: bool,
+    pub pane_choice: bool,
     pub menu_commands: bool,
     /// The page lists rows in the menu of the app's icon.
     pub icon_rows: bool,
@@ -317,6 +320,8 @@ pub(super) struct SwiftHooks {
     pub textarea: bool,
     pub field_selection: bool,
     pub smart_typing: bool,
+    /// Buttons join the menu of selected text.
+    pub selection_actions: bool,
     pub field_decorations: bool,
     /// A field with a `paste` handler. `paste_html` also reads the HTML of the paste.
     pub paste: bool,
@@ -328,7 +333,9 @@ pub(super) struct SwiftHooks {
     pub field_atom_checks: bool,
     pub atom_press_checks: bool,
     pub run_checks: bool,
+    pub fit_checks: bool,
     pub selected_run_checks: bool,
+    pub measured_checks: bool,
     /// A label can own the selection of its paragraph.
     pub selected_labels: bool,
     pub growing_textarea: bool,
@@ -385,6 +392,7 @@ pub(super) struct SwiftHooks {
     pub refresh: bool,
     pub motion: bool,
     pub scroll_timelines: bool,
+    pub drag_timelines: bool,
     pub native_tab_bar: bool,
     pub remote_tab_icons: bool,
     pub custom_fonts: bool,
@@ -396,6 +404,7 @@ pub(super) struct SwiftHooks {
     pub context_events: bool,
     pub visual_effects: bool,
     pub snap: bool,
+    pub scrolls_left: bool,
     pub document_head: bool,
     pub test_identifiers: bool,
     pub scene_content: bool,
@@ -581,7 +590,9 @@ impl SwiftHooks {
             field_atom_checks, "field-atoms", "FieldAtomChecks";
             atom_press_checks, "press-atoms", "AtomPressChecks";
             run_checks, "runs", "RunChecks";
+            fit_checks, "fitting", "FitChecks";
             selected_run_checks, "selected-runs", "SelectedRunChecks";
+            measured_checks, "measured", "MeasuredChecks";
             fields_acceptance, "fields", "FieldChecks";
             image_acceptance, "image", "ImageProductChecks";
             list_acceptance, "list", "ListChecks";

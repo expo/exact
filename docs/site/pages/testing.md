@@ -345,7 +345,8 @@ test "Sign out after loading the profile":
 ```
 
 Use the name in `app.json`’s `auth.secret` or one declared with
-`secret.keep`. Seeding `auth.secret` makes `exactAccount` return
+`secret.keep`. In `app.ts`, that takes [grants in one plain literal](typescript.md#what-a-function-can-use).
+Seeding `auth.secret` makes `exactAccount` return
 `signed-in` with subject `fixture`. Otherwise it returns `signed-out`.
 An explicit `answer call` takes precedence. By default `exactSignIn`
 returns cancelled and `exactSignOut` removes the account secret.
@@ -792,11 +793,13 @@ The app can use anything that only a host shows or performs, such as an SVG filt
 
 - A style that only paints has no effect. A style that changes the layout keeps its initial value while `exact test` cannot apply it, as with `field-sizing`, or cannot read its value, as with `row-gap="10vw"`. `expect layout` on a box that the style can move is `unknown`, and names the style and its line.
 - `visibility="hidden"` works. The control takes no tap or focus and has no name, and a visible element inside it still works.
-- A command such as `showPicker`, `saveFile` or `setMode` asks a host for something, so it does nothing. The rest of the action runs. A text command such as `selectText` still makes the test `unknown`.
+- A command such as `showPicker` or `saveFile` asks a host for something, so it does nothing. The rest of the action runs. A text command such as `selectText` still makes the test `unknown`.
 - `toggle` runs when a step or a command opens or closes a popover, and when a step opens or closes a `details`. Tapping, typing in or calling `close` on the search field of a route's `header` does not run it. `beforeinput`, `playing`, `waiting` and `drop` never run.
 - `stopPropagation()` keeps a key or a focus change from the elements around the control. A `keydown` handler that takes only the key’s name does so too, as on iOS and macOS. Add a `KeyboardEvent` parameter to let the key go on.
 
 A few apps still cannot start, such as one with a virtualized list inside a row of another. The error says what stops the test in the web's model and in iOS's, with each line. Run that file with `exact test web`.
+
+An `app.ts` that only a browser can run, for example one that uses `navigator` or exports `shareFiles`, stops the test too. The error lists every reason with its place. If the web build accepts the app, the last line sends you to `exact test web`.
 
 When a step fails, `exact test` reports the test name, what it found and the step's file, line and column. The command exits with status 1.
 

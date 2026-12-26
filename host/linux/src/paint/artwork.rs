@@ -67,20 +67,21 @@ pub(super) fn draw(
     }
 }
 
-/// The colours of a drawing's parts. `text` stands for a colour that nothing sets.
-pub(crate) fn parts(rows: &[VectorNodeRow], palette: Palette, text: u32) -> Vec<Part> {
+/// The parts of a drawing in the colours they have now. `text` stands for a colour that nothing sets.
+pub(crate) fn parts(rows: &[VectorNodeRow], palette: Palette, text: u32) -> Vec<Part<'_>> {
     let ink = |(kind, light, dark): (u32, u32, u32)| match kind {
         0 => text,
         2 => platform(palette, light).unwrap_or(text),
         _ => palette.pick([light, dark]),
     };
-    let part = |row: &VectorNodeRow| Part {
+    let parts = rows.iter().map(|row| Part {
         site: row.site,
         current: ink(row.current),
         fill: ink(row.fill),
         stroke: ink(row.stroke),
-    };
-    rows.iter().map(part).collect()
+        shape: &row.shape,
+    });
+    parts.collect()
 }
 
 fn platform(palette: Palette, role: u32) -> Option<u32> {

@@ -875,6 +875,71 @@ fn select_option_projection_carries_implicit_values_and_disabled_state() {
 }
 
 #[test]
+fn select_groups_publish_as_optgroup_elements() {
+    let source = r#"component App
+  view
+    select value="listening" aria-label="Type"
+      option "None" value=""
+      optgroup label="Installed"
+        option "Basic" value="basic"
+      optgroup label="Suggested" disabled=true
+        option "Listening" value="listening"
+"#;
+    let html = publish("select-groups-static", source, false);
+    assert!(!html.contains("<script"));
+    let (_, menu) = html.split_once("<optgroup").unwrap();
+    let (menu, _) = menu.split_once("</select>").unwrap();
+    let elements: Vec<_> = menu.split("<optgroup").collect();
+    assert_eq!(elements.len(), 2, "{menu}");
+    for (element, label, disabled) in [
+        (elements[0], "Installed", false),
+        (elements[1], "Suggested", true),
+    ] {
+        let (tag, options) = element.split_once('>').unwrap();
+        assert!(tag.contains(&format!("label=\"{label}\"")), "{tag}");
+        assert_eq!(tag.contains(" disabled"), disabled, "{tag}");
+        for absent in ["aria-", "role", "style", "class"] {
+            assert!(!tag.contains(absent), "{tag}");
+        }
+        assert_eq!(options.contains(" selected"), disabled, "{options}");
+    }
+    // An unbound select starts at its first enabled option, as the browser's does.
+    let unbound = source
+        .replace(" value=\"listening\" aria", " aria")
+        .replace("      option \"None\" value=\"\"\n", "")
+        .replace("\"Installed\"", "\"Installed\" disabled=true")
+        .replace("\"Suggested\" disabled=true", "\"Suggested\"");
+    let html = publish("select-groups-unbound", &unbound, false);
+    let (basic, listening) = html.split_once(">Basic<").unwrap();
+    assert!(!basic.contains(" selected"), "{html}");
+    let (listening, _) = listening.split_once(">Listening<").unwrap();
+    assert!(listening.contains(" selected"), "{html}");
+
+    for (name, source) in [
+        (
+            "select-groups",
+            include_str!("fixtures/select-groups.contract"),
+        ),
+        (
+            "select-group-default",
+            include_str!("fixtures/select-group-default.contract"),
+        ),
+        (
+            "select-group-heading",
+            include_str!("fixtures/select-group-heading.contract"),
+        ),
+    ] {
+        publish(name, source, false);
+    }
+    let plain = publish_one(
+        "select-plain",
+        include_str!("fixtures/native-select.contract"),
+        false,
+    );
+    assert!(!plain.contains("optgroup"));
+}
+
+#[test]
 fn unbuilt_native_control_kinds_keep_actionable_refusals() {
     for (kind, mechanism) in [
         ("radio", "controlled group selection"),

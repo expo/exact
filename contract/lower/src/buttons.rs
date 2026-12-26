@@ -8,6 +8,7 @@ use exact_kernel_style::StyleId;
 use exact_plan::{asm::Asm, Code, Opcode, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::button_spinner::{spinner_as_image, takes_spinner};
 use crate::controls::literals;
 use crate::tags::rows;
 
@@ -188,6 +189,18 @@ impl Lowerer<'_> {
         }
         let face = crate::grouped::unsheet(children);
         let children = face.as_deref().unwrap_or(children);
+        // UIKit and AppKit draw the buttons of a bar.
+        let in_bar = match self.cx.shortcut_platform {
+            Some("ios") => self.in_header || self.in_bottom_toolbar,
+            Some("macos") => self.in_header,
+            _ => false,
+        };
+        let spinner = if in_bar || takes_spinner(&attrs) {
+            spinner_as_image(children)?
+        } else {
+            None
+        };
+        let children = spinner.as_deref().unwrap_or(children);
         let timed = crate::motion::attrs(&attrs, crate::theme::motion_tokens(&self.cx));
         let timed = timed.as_deref().unwrap_or(&attrs);
         let composed = self.compose_animation(timed)?;
@@ -326,8 +339,11 @@ impl Lowerer<'_> {
             return Ok(());
         }
         let face = crate::grouped::unsheet(children);
+        let children = face.as_deref().unwrap_or(children);
+        let spinner = spinner_as_image(children)?;
+        let children = spinner.as_deref().unwrap_or(children);
         let tab = own.iter().any(|a| a.name == "aria-controls");
-        let faces = crate::controls::face_counts(self, face.as_deref().unwrap_or(children), tab)?;
+        let faces = crate::controls::face_counts(self, children, tab)?;
         if faces.iter().any(|face| face.0 > 1) {
             let sites = self.sites.as_mut().unwrap();
             sites.button_subtitles.insert(direction.span);

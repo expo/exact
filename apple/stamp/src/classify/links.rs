@@ -29,6 +29,13 @@ pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)
     ))
 }
 
+pub fn unlinked_pane_choice(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.pane_slots().next().is_some().then_some((
+        "paneHidden",
+        "To use showPane, hidePane or paneHidden, build a standalone UIKit app with the split presenter.",
+    ))
+}
+
 /// Element size and visibility need the geometry observer (LLP 1258.003 D4).
 pub fn unlinked_geometry(plan: &Plan) -> Option<(&'static str, &'static str)> {
     plan.handlers.iter().find_map(|h| match h.event {

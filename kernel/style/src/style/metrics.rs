@@ -254,8 +254,8 @@ mod tests {
         assert_eq!(card.resolve(false), crate::style::Color(0xf9f9_f9ff));
         assert_eq!(card.resolve(true), crate::style::Color(0x2727_27ff));
         assert!(matches!(card, crate::ColorValue::Platform(_)));
-        // The web shares iOS metrics except for list closing space, heading emphasis and the
-        // grouped header's font, which uses the weighted face on iOS.
+        // The web shares iOS metrics except for list closing space, heading emphasis, the
+        // grouped header's font, which uses the weighted face on iOS, and the prominent heading.
         for m in METRICS {
             let emphasis = match m.name {
                 "heading-title-weight" => Some(700.0),
@@ -286,6 +286,18 @@ mod tests {
                 assert_eq!(
                     [m.macos, m.web, m.neutral, m.material, m.terminal],
                     [Text("-exact-body"); 5]
+                );
+            } else if m.name == "grouped-heading-font" {
+                assert_eq!([m.ios, m.macos], [Text("1rem"), Text("-exact-body")]);
+                assert_eq!(
+                    [m.web, m.neutral, m.material, m.terminal],
+                    [Text("-exact-title3"); 4]
+                );
+            } else if m.name == "grouped-heading-color" {
+                assert_eq!(m.ios, Text("-exact-secondary-label"));
+                assert_eq!(
+                    [m.macos, m.web, m.neutral, m.material, m.terminal],
+                    [Text("-exact-label"); 5]
                 );
             } else if m.name == "grouped-card-corner-shape" {
                 // Only the Apple hosts have the curve of the system's cards.
@@ -318,6 +330,7 @@ mod tests {
                 "grouped-section-margin-inline" => Text("auto"),
                 "grouped-section-top" => Number(24.0),
                 "grouped-section-top-first" | "grouped-section-bottom" => Number(16.0),
+                "grouped-compact-list-top" => Number(12.0),
                 "header-ground" => Text("-exact-background"),
                 "header-color" => Text("-exact-label"),
                 "header-edge-width" => Number(1.0),
@@ -403,9 +416,10 @@ mod tests {
             n if n.ends_with("-color") => &[TextColor],
             n if n.ends_with("-tint") => &[TintColor],
             "grouped-list-bottom" => &[PaddingBottom],
+            "grouped-compact-list-top" => &[PaddingTop],
             "grouped-section-width" => &[Width],
             "grouped-section-max-width" => &[MaxWidth],
-            "grouped-header-font" | "grouped-footer-font" => &[FontSize],
+            "grouped-header-font" | "grouped-heading-font" | "grouped-footer-font" => &[FontSize],
             n if n.ends_with("-weight") => &[FontWeight],
             n if n.ends_with("-radius") => &[BorderRadiusTopLeft],
             "grouped-edge-width" | "grouped-card-edge-width" => &[BorderWidthTop],
@@ -461,7 +475,7 @@ mod tests {
             assert_eq!(m.length, by_name, "{}", m.name);
             marked += usize::from(m.length);
         }
-        assert_eq!(marked, 59);
+        assert_eq!(marked, 62);
         // A `length` row is a length too; a `number` row is not.
         assert!(METRICS
             .iter()

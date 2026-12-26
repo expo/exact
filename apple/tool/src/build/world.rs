@@ -101,9 +101,11 @@ pub(super) fn attach(
     if surface::has_drawer(worlds) {
         *bridge += surface::header();
         if !captured {
-            *bridge += "const uint8_t *exact_session_surface_args(void *, uint32_t, uint32_t, size_t *);\n";
+            *bridge += "const uint8_t *exact_session_surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *);\n";
         }
-        sources.push(root.join("apple/surface/swift/SurfaceView.swift"));
+        for name in ["SurfaceView", "TouchInput"] {
+            sources.push(root.join(format!("apple/surface/swift/{name}.swift")));
+        }
     }
     for name in ["WorldView", "WorldAudio", "WorldGamepads"] {
         sources.push(root.join(format!("apple/world/swift/{name}.swift")));
@@ -113,7 +115,7 @@ pub(super) fn attach(
 pub(super) fn link_if_selected(
     root: &Path,
     app_dir: &Path,
-    worlds: (&BTreeMap<String, String>, &surface::Calls),
+    worlds: (&BTreeMap<String, String>, &surface::Given),
     simulator: bool,
     out: &Path,
     args: &mut Vec<String>,
@@ -174,8 +176,12 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
         ));
     }
     let world_type = format!("{world_type}.self");
+    // A game beside the surfaces keeps the view that its world hears.
+    let drawn = format!(
+        "drawsSurface(worldSurface(snapshot?.row(id, .site))) ? SurfaceView.self : {world_type}"
+    );
     let canvas_type = if selection.surfaces {
-        "SurfaceView.self"
+        &drawn
     } else if selection.worlds {
         &world_type
     } else if selection.canvas {
@@ -185,7 +191,7 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
     };
     let _ = writeln!(
         out,
-        "  @inline(__always) func canvasViewType() -> UIView.Type? {{ {canvas_type} }}"
+        "  @inline(__always) func canvasViewType(_ id: UInt32) -> UIView.Type? {{ {canvas_type} }}"
     );
     emit_swift_hooks(
         out,
@@ -331,7 +337,12 @@ fn table_source_with_shaders(
         if let Some((_, path)) = surface::drawer(row) {
             let file = surface::shader_file(index);
             out.push_str(std::mem::take(&mut separator));
-            writeln!(out, "    {name:?} => {path} => include_bytes!({file:?}),").unwrap();
+            writeln!(
+                out,
+                "    {name:?} => {path} => include_bytes!({file:?}) => include!({:?}),",
+                surface::FONTS
+            )
+            .unwrap();
         }
     }
     out.push_str("}\n");
@@ -768,7 +779,7 @@ fn world_release_cargo_configs(target: &str, debug_info: bool) -> &'static [&'st
 pub(super) fn build_archive_with_options(
     root: &Path,
     app_dir: &Path,
-    (worlds, calls): (&BTreeMap<String, String>, &surface::Calls),
+    (worlds, given): (&BTreeMap<String, String>, &surface::Given),
     target: &str,
     out_dir: &Path,
     debug_info: bool,
@@ -782,7 +793,7 @@ pub(super) fn build_archive_with_options(
     let lock = lock.is_file().then_some(lock.as_path());
     let surfaces = surface::bake(
         root,
-        (worlds, calls),
+        (worlds, given),
         &world_dirs,
         lock,
         world_audit::bake_target_name(target)?,

@@ -410,6 +410,7 @@ pub(crate) fn defer_nav_eligible(
         // Window commands and reuse messages need the URL codec before the first link.
         && !crate::route_window::enabled(plan)
         && plan.route_guards.is_empty()
+        && plan.facts.route_options.fresh.is_none()
         && plan.redirects.is_empty()
         && plan.query_params.is_empty()
         // A link that changes on the page needs the codec to tell whether a route matches it.

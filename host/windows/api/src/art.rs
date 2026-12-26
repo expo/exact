@@ -116,7 +116,7 @@ impl Art {
                 });
             }
             for item in records {
-                match record::try_encode(&item.record) {
+                match item.encode() {
                     Ok(bytes) => {
                         art.vectors.insert(item.site, bytes);
                     }

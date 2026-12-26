@@ -168,7 +168,6 @@ fn key(
             == BuildMode::Development {
                 skip_typecheck: true,
             },
-        snapshot.work.allow_ts_extensions,
         req.grants.clock,
         req.grants.timers,
         req.grants.crypto_random,

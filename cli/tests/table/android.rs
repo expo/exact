@@ -235,7 +235,7 @@ fn android_locates_radio_inputs_and_accepts_the_choices_it_can_show() {
 
 #[test]
 fn android_locates_each_input_type_it_cannot_draw() {
-    let types = ["time", "datetime-local", "color", "month", "week"];
+    let types = ["color", "month", "week"];
     let app = |types: &[&str]| {
         let mut app = String::from(
             "component App:\n  state v = \"\"\n  action edit(text: string):\n    v = text\n  view:\n    column:\n",
@@ -255,7 +255,10 @@ fn android_locates_each_input_type_it_cannot_draw() {
             let key = format!("host.android.unpresented-control.{ty}");
             assert_eq!(finding_sites(&out, &key), [("app.contract", 7 + i)]);
         }
-        let drawn = run_app(command, &app(&["date", "text", "password", "number"]));
+        let drawn = run_app(
+            command,
+            &app(&["date", "time", "datetime-local", "text", "number"]),
+        );
         assert_eq!(drawn.exit_code, 0, "{command}: {:?}", drawn.findings);
     }
 }
@@ -958,6 +961,42 @@ fn android_check_warns_about_each_keyboard_event_it_does_not_send() {
 }
 
 #[test]
+fn a_check_names_each_widget_attribute_that_its_screen_reader_does_not_get() {
+    let source = r#"component App:
+  view:
+    column role="grid" aria-label="Month" aria-rowcount=6 aria-readonly=true:
+      row role="row" aria-rowindex=2:
+        text "4" role="gridcell"
+"#;
+    let warned = |target: &str| {
+        let out = run_app(&format!("exact check {target}"), source);
+        assert_eq!(out.exit_code, 0, "{target}: {:?}", out.findings);
+        let about = |f: &&exact_diag::Diagnostic| f.message.contains("its screen reader");
+        let read = |f: &exact_diag::Diagnostic| {
+            assert_eq!(f.id, "check.warning", "{f:?}");
+            assert!(f.message.contains("`aria-label`"), "{f:?}");
+            let attribute = f.message.split('`').nth(1).unwrap().to_owned();
+            (f.range.as_ref().unwrap().line, attribute)
+        };
+        out.findings
+            .iter()
+            .filter(about)
+            .map(read)
+            .collect::<Vec<_>>()
+    };
+    let named = |uses: &[(usize, &str)]| {
+        Vec::from_iter(uses.iter().map(|(line, name)| (*line, name.to_string())))
+    };
+    let readonly = (3, "aria-readonly");
+    let numbers = [(3, "aria-rowcount"), (4, "aria-rowindex")];
+    let mut mac = warned("macos");
+    mac.sort();
+    assert_eq!(mac, named(&[readonly, numbers[0], numbers[1]]));
+    assert_eq!(warned("android"), named(&[readonly]));
+    assert_eq!(warned("linux"), named(&numbers));
+}
+
+#[test]
 fn android_check_accepts_the_keys_of_a_canvas_and_of_what_is_around_it() {
     let warned = |tab: &str, action: &str| {
         let source = format!(
@@ -1016,10 +1055,13 @@ component Field(name: string, value: string, type: action(string), named: action
 }
 
 #[test]
-fn android_check_warns_about_each_animation_it_does_not_play() {
+fn android_check_warns_about_each_animation_it_does_not_play_as_written() {
     let source = r#"keyframes pulse:
-  from opacity=0.4
+  from opacity=0.4 scale="0.5 1"
   to opacity=1
+
+keyframes glow:
+  to background-color="red"
 
 component App:
   state busy = false
@@ -1029,7 +1071,10 @@ component App:
     main:
       button "Flip" press=flip
       text "Busy" animation=(busy ? "pulse 1s" : "none")
-      text "Still" animation="none"
+      text "Glow" animation="glow 1s, pulse 1s"
+      box animation="pulse 1s" gesture="pan"
+      box animation="pulse 1s"
+      box animation="none" gesture="pan"
       if busy:
         text "Leaving" -exact-exit-animation="pulse 200ms"
 "#;
@@ -1042,9 +1087,8 @@ component App:
         };
         out.findings.iter().map(line).collect::<Vec<_>>()
     };
-    assert_eq!(warned("exact check android"), [12, 15]);
-    // The animated text plays on a host with keyframes.
-    assert!(warned("exact check macos").is_empty());
+    assert_eq!(warned("exact check android"), [16, 17, 21]);
+    assert!(warned("exact check ios").is_empty());
 }
 
 #[test]
@@ -1074,4 +1118,62 @@ fn linux_locates_independent_refusals_beside_a_video() {
     ] {
         assert_eq!(finding_sites(&out, key), [("app.contract", line)]);
     }
+}
+
+#[test]
+fn android_hears_a_drag_end_and_the_other_hosts_name_it() {
+    let app = |container: &str| {
+        format!(
+            "component App:\n  state held = false\n  action drag:\n    held = true\n  view:\n    {container} height=300 scrolldragstart=drag scrolldragend=drag:\n      text \"Harbor\"\n"
+        )
+    };
+    let list = app("list");
+    let check = |host: &str, source: &str| {
+        run(
+            &format!("exact check {host}"),
+            &[
+                (
+                    "app.json",
+                    br#"{"app":{"id":"example.drags","name":"Drags"}}"#,
+                ),
+                ("app.contract", source.as_bytes()),
+            ],
+        )
+        .0
+    };
+    let android = check("android", &list);
+    assert!(android.findings.is_empty(), "{:?}", android.findings);
+    let column = check("android", &app("column"));
+    for event in ["scrolldragstart", "scrolldragend"] {
+        assert!(
+            finding(&column, &format!("handlers.{event}-target")).is_some(),
+            "{:?}",
+            column.findings
+        );
+    }
+    let (start, end) = (
+        "handlers.event.scrolldragstart",
+        "handlers.event.scrolldragend",
+    );
+    assert!(finding(&check("ios", &list), start).is_none());
+    for (host, keys) in [
+        ("ios", &[end][..]),
+        ("macos", &[start, end]),
+        ("linux", &[start, end]),
+    ] {
+        let out = check(host, &list);
+        for key in keys {
+            let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
+            assert!(
+                hint.contains("`scrollend`") && hint.contains("Android"),
+                "{hint}"
+            );
+        }
+    }
+    let web = check("web", &list);
+    let text = format!("{:?}", web.findings);
+    assert!(
+        text.contains("`scrolldragstart`") && text.contains("Only Android"),
+        "{text}"
+    );
 }
