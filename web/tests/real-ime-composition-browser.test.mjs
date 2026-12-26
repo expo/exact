@@ -52,6 +52,54 @@ const SINGLE_LINE_IME_CONTRACT = `component App:
       text \`Draft: \${draft}\` testId="draft-mirror"
 `;
 
+const SELECTION_CONTRACT = `component App:
+  state draft = "A猫B"
+  state changes = 0
+  state count = 0
+  state log = ""
+  action changed(event: InputEvent):
+    changes = changes + 1
+  action selected(ticket: number, outcome: string, start: number, end: number):
+    log = \`\${ticket} \${outcome} \${start} \${end}\`
+  action ask(id: string, end: number):
+    let next = count + 1
+    count = next
+    focus(id)
+    setSelectionRange(id, 1, end, then=selected(next))
+  action rewrite:
+    let next = count + 1
+    count = next
+    setSelectionRange("draft", 1, 2, then=selected(next))
+    setRangeText("draft", "犬", 1, 2, "select")
+  view:
+    column:
+      textarea id="draft" bind=draft aria-label="Draft" selectionchange=changed testId="draft-input"
+      input id="closed" value="abc" disabled=true aria-label="Closed"
+      input id="covered" value="abc" display="none" aria-label="Covered"
+      button "Word" press=ask("draft", 2) retainFocus=true
+      button "Rest" press=ask("draft", 99) retainFocus=true
+      button "Closed" press=ask("closed", 2)
+      button "Covered" press=ask("covered", 2)
+      button "Missing" press=ask("missing", 2)
+      button "Rewrite" press=rewrite
+      text log testId="log"
+      text changes.toString() testId="changes"
+      Line(word="猫")
+
+component Line(word: string):
+  state draft = "x猫"
+  state answer = "none"
+  action selected(word: string, outcome: string, start: number, end: number):
+    answer = \`\${word} \${outcome} \${start} \${end}\`
+  action ask:
+    setSelectionRange("line", 1, 2, then=selected(word))
+  view:
+    column:
+      input id="line" bind=draft aria-label="Line"
+      button "Line" press=ask
+      text answer testId="answer"
+`;
+
 function publish(exact, root, name, source) {
   const app = join(root, name);
   mkdirSync(app);
@@ -71,13 +119,14 @@ function publish(exact, root, name, source) {
   return pages;
 }
 
-let browser, editor, singleLine;
+let browser, editor, singleLine, selection;
 
 beforeAll(async () => {
   const exact = webPublisher();
   const root = mkdtempSync(join(tmpdir(), 'exact-web-ime-'));
   try {
     editor = publish(exact, root, 'editor', IME_APP_CONTRACT);
+    selection = publish(exact, root, 'selection', SELECTION_CONTRACT);
     singleLine = publish(exact, root, 'single', SINGLE_LINE_IME_CONTRACT);
   } finally {
     rmSync(root, {recursive: true, force: true});
@@ -319,3 +368,63 @@ for (const mode of MODES) {
     console.error(`seed refused: chrome-ime-text-drop-commit :: ${single}`);
   });
 }
+
+async function askForSelections(page, compose, insert) {
+  const press = name => page.getByRole('button', {name, exact: true}).click();
+  const log = page.getByTestId('log');
+  const answers = async text => {
+    const ticket = text.split(' ')[0] + ' ';
+    await page.waitForFunction(ticket => document.querySelector('[data-testid=log]').textContent.startsWith(ticket), ticket);
+    const answer = await log.textContent();
+    if (answer !== text) throw Error(`answered "${answer}", not "${text}"`);
+  };
+  // The second call finds the range that the first one left. The browser reports one change.
+  await press('Word');
+  await answers('1 selected 1 2');
+  await page.waitForFunction(() => document.querySelector('[data-testid=changes]').textContent === '1');
+  await press('Word');
+  await answers('2 selected 1 2');
+  expect(await page.getByTestId('changes').textContent()).toBe('1');
+  await press('Rest');
+  await answers('3 selected 1 3');
+  for (const [i, name] of ['Closed', 'Covered', 'Missing'].entries()) {
+    await press(name);
+    await answers(`${i + 4} unavailable -1 -1`);
+  }
+
+  await press('Word');
+  await answers('7 selected 1 2');
+  await compose('いぬ');
+  const marked = await readSelection(page);
+  await press('Word');
+  await answers('8 composing -1 -1');
+  expect(await readSelection(page)).toEqual(marked);
+  await insert('犬');
+  await press('Word');
+  await answers('9 selected 1 2');
+
+  // The next command of the turn replaces the text that was selected.
+  await press('Rewrite');
+  await answers('10 selected 1 2');
+  await page.getByTestId('draft-input').fill('A猫B');
+  await press('Rewrite');
+  await answers('11 unavailable -1 -1');
+
+  await press('Line');
+  await page.waitForFunction(() => document.querySelector('[data-testid=answer]').textContent === '猫 selected 1 2');
+  return [['draft-input', '犬']];
+}
+
+function readSelection(page) {
+  return page.getByTestId('draft-input').evaluate(n => [n.value, n.selectionStart, n.selectionEnd]);
+}
+
+for (const mode of MODES)
+  test(`a selection answers the action that asked for it (${mode})`, async () => {
+    await drive(selection[mode], askForSelections, mode);
+    // It takes the marked text for settled text, and speaks for text that is gone.
+    for (const [seed, edit, wrong] of [
+      ['selection-ignores-marked-text', ['composingField===node', 'false'], 'answered "8 selected 1 2", not "8 composing -1 -1"'],
+      ['selection-answers-late', ['made.every((value,i)=>value===now[i])', 'true'], 'answered "11 selected 1 2", not "11 unavailable -1 -1"'],
+    ]) await refuse(selection[mode], askForSelections, mode, seed, [edit], wrong);
+  }, 30_000);

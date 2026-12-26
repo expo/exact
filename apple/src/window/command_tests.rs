@@ -221,12 +221,27 @@ fn selection_and_document_clear_leave_replacement_words_to_both_apple_hosts() {
         mode: RangeMode::Backward,
         generation: 17,
         revision: (2_u64 << 32) | 4,
+        ticket: 0,
+    };
+    let ticket = 6;
+    let answered = TextRange {
+        ticket,
+        ..range.clone()
     };
     let commands = [
         HostCommand::TextRange(9, Box::new(range)),
+        HostCommand::TextRange(9, Box::new(answered)),
         HostCommand::RemoveAllRanges,
     ];
     assert!(commands.into_iter().flat_map(host_command_wire).eq([
+        (67, 9),
+        (68, 17),
+        (69, 4),
+        (70, 2),
+        (71, 1),
+        (72, 3),
+        (73, 2),
+        (102, ticket),
         (67, 9),
         (68, 17),
         (69, 4),

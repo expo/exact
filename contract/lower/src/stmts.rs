@@ -337,21 +337,32 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    /// The command after a reveal that names the action its result runs, with the held values.
-    fn reveal_then(
+    /// The command after `name` that names the action its result runs, with the held values.
+    fn command_then(
         &mut self,
+        command: &str,
         action: ActionsId,
         asm: &mut Asm,
         (name, held, span): (&str, &[Expr], Span),
         scope: &Scope,
         locals: &mut u16,
     ) -> Result<(), LowerError> {
+        let selects = command == "setSelectionRange";
         let refuse = |name: &str| {
-            crate::error::err(
-                "type-scroll-into-view",
-                format!("`then=` runs an action with the values it is given and then how the scroll ended: declare `action {name}(…, outcome: string)` with one parameter for each value"),
-                span,
+            let (id, message) = if selects {
+                ("type-set-selection-range", format!("`then=` runs an action with the values it is given, then the outcome and the range that the field has selected: declare `action {name}(…, outcome: string, start: number, end: number)` with one parameter for each value"))
+            } else {
+                ("type-scroll-into-view", format!("`then=` runs an action with the values it is given and then how the scroll ended: declare `action {name}(…, outcome: string)` with one parameter for each value"))
+            };
+            crate::error::err(id, message, span)
+        };
+        let (prefix, result): (_, &[Ty]) = if selects {
+            (
+                exact_plan::SELECTION_THEN,
+                &[Ty::String, Ty::Number, Ty::Number],
             )
+        } else {
+            (exact_plan::REVEAL_THEN, &[Ty::String])
         };
         let shown = contract_syntax::inline::calls::shown(name);
         let types = &self.types.components[self.components.active_component];
@@ -360,7 +371,7 @@ impl Lowerer<'_> {
         else {
             return refuse(shown);
         };
-        let Some((Ty::String, wants)) = params.split_last() else {
+        let Some(wants) = params.strip_suffix(result) else {
             return refuse(shown);
         };
         if wants.len() != held.len() {
@@ -375,7 +386,7 @@ impl Lowerer<'_> {
         }
         let plan = self.b.plan();
         let target = plan.str(plan.action(self.actions[at]).name);
-        let command = format!("{}{target}", exact_plan::REVEAL_THEN);
+        let command = format!("{prefix}{target}");
         self.emit_command(asm, action, &command, held.len(), span)
     }
 
@@ -553,7 +564,7 @@ impl Lowerer<'_> {
                 }
                 let iframe = name == "postMessage"
                     && !matches!(args.get(1), Some(Expr::Str(target, _)) if self.canvas_targets.contains(target));
-                let then = expr::reveal_then(args);
+                let then = expr::command_then(args);
                 let args = expr::command_args(name, args);
                 let files = match (name.as_str(), args.as_slice()) {
                     ("share", [_, _, _, files, ..]) => *files,
@@ -585,7 +596,7 @@ impl Lowerer<'_> {
                 }
                 self.emit_command(asm, action, name, args.len() + usize::from(iframe), *span)?;
                 if let Some(then) = then {
-                    self.reveal_then(action, asm, then, scope, locals)?;
+                    self.command_then(name, action, asm, then, scope, locals)?;
                 }
             }
             Stmt::If {

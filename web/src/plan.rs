@@ -780,12 +780,13 @@ impl<'p> Plan<'p> {
     }
 
     /// The actions that a turn runs without an event of the page or a timer: those of the
-    /// mutations' replies and of the tools that the page offers.
+    /// mutations' replies, of the commands' results and of the tools that the page offers.
     pub(crate) fn eventless_actions(&self) -> impl Iterator<Item = ActionsId> + '_ {
         self.mutations
             .iter()
             .filter_map(|m| m.then)
             .chain(self.mutation_failures.iter().map(|row| row.action))
+            .chain(self.selection_actions())
             .chain(crate::webmcp::actions(self))
     }
 

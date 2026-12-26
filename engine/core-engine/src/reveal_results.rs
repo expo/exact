@@ -1,9 +1,9 @@
-//! Runs the action that a reveal names with `then=` once its host says how the scroll ended
-//! (LLP 1070.000 §1).
+//! Runs the action that a command names with `then=` once its host answers: how a reveal ended
+//! (LLP 1070.000 §1) or what a field has selected (LLP 1258.001 D3.3).
 use super::*;
 
 /// How a reveal can end.
-const OUTCOMES: [&str; 5] = [
+const REVEALS: [&str; 5] = [
     "arrived",
     "unchanged",
     "interrupted",
@@ -11,25 +11,36 @@ const OUTCOMES: [&str; 5] = [
     "removed",
 ];
 
+/// What became of a `setSelectionRange`. The range follows `selected`.
+const SELECTIONS: [&str; 3] = ["selected", "composing", "unavailable"];
+
 /// The ticket that a command after a reveal carries.
 pub(super) fn ticket(command: &str, args: &[Value]) -> Option<u32> {
+    ticket_after(exact_plan::REVEAL_THEN, command, args)
+}
+
+/// The ticket that a command after a `setSelectionRange` carries.
+pub(super) fn selection_ticket(command: &str, args: &[Value]) -> Option<u32> {
+    ticket_after(exact_plan::SELECTION_THEN, command, args)
+}
+
+fn ticket_after(then: &str, command: &str, args: &[Value]) -> Option<u32> {
     let ticket = args.first()?.as_number()?;
-    command
-        .starts_with(exact_plan::REVEAL_THEN)
-        .then_some(ticket as u32)
+    command.starts_with(then).then_some(ticket as u32)
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// Run the action of one reveal, unless it has run or can no longer run.
+    /// Run the action of one command, unless it has run or can no longer run.
     pub(super) fn finish_reveal(
         &mut self,
         ticket: u64,
         outcome: &str,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        if !OUTCOMES.contains(&outcome) {
+        let word = outcome.split(' ').next().unwrap_or_default();
+        if !REVEALS.contains(&outcome) && !SELECTIONS.contains(&word) {
             return Verdict::AppRefused;
         }
         let Some(&root) = self.view.sites.roots.first() else {

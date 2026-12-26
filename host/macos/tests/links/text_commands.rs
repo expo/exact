@@ -77,6 +77,41 @@ fn macos_selection_links_follow_the_owner() {
 }
 
 #[test]
+fn macos_answers_a_selection_only_for_a_plan_that_names_an_action() {
+    let dir = tempfile::tempdir().unwrap();
+    for (then, linked) in [("", false), (", then=picked", true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state last = ""
+  action picked(outcome: string, start: number, end: number):
+    last = outcome
+  action apply:
+    setSelectionRange("item", 1, 2{then})
+  view:
+    column:
+      button press=apply:
+        text last
+      input id="item" value="text" aria-label="Edit"
+"#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Selection"), true);
+        assert_eq!(selected.archive_plan.reveal_results, linked);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.matches("func answerMacSelection(").count(), 1);
+        assert_eq!(swift.contains("enum SelectionResult"), linked);
+        let refused = |origin| {
+            exact_macos::admit_plan(&plan, dir.path(), origin).is_err_and(|refusals| {
+                let key = Some("command.setSelectionRange.then");
+                refusals.iter().any(|r| r.key.as_deref() == key)
+            })
+        };
+        assert!(!refused(false));
+        assert_eq!(refused(true), linked);
+    }
+}
+
+#[test]
 fn macos_paragraph_selection_requires_a_selectable_owner() {
     let dir = tempfile::tempdir().unwrap();
     for (style, enabled) in [("", false), (r#" user-select="text""#, true)] {
