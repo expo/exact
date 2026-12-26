@@ -50,6 +50,10 @@ pub enum UnsentKind {
     Invalid,
 }
 
+/// The contacts one mount holds at a time, one for each `ContactSlot` of the build.
+#[cfg(exact_game_two_contacts)]
+pub const CONTACTS: u8 = if cfg!(exact_game_multi_touch) { 16 } else { 2 };
+
 /// A contact reserves its terminal transition when its opening sample is accepted.
 #[cfg(exact_game_two_contacts)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,7 +66,7 @@ pub enum ContactEdge {
 #[cfg(exact_game_two_contacts)]
 #[derive(Clone, Copy, Default)]
 struct ContactSlots {
-    held: u8,
+    held: u16,
     hidden: bool,
     suspended: bool,
 }
@@ -304,17 +308,17 @@ impl<E, W> Handle<E, W> {
         edge: ContactEdge,
     ) -> Result<(), Unsent<Posted<E>>> {
         let value = Posted::Device { at, event };
-        if slot > 1 || !self.focused || !self.contacts.available() {
+        if slot >= CONTACTS || !self.focused || !self.contacts.available() {
             return Err(Unsent {
                 value,
                 kind: UnsentKind::Invalid,
-                why: Refusal(
-                    "send a contact in slot 0 or 1 while the world is visible, active and focused"
-                        .into(),
-                ),
+                why: Refusal(format!(
+                    "send a contact in slots 0 to {} while the world is visible, active and focused",
+                    CONTACTS - 1
+                )),
             });
         }
-        let bit = 1u8 << slot;
+        let bit = 1u16 << slot;
         let held = self.contacts.held & bit != 0;
         if held == (edge == ContactEdge::Begin) {
             return Err(Unsent {

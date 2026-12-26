@@ -580,6 +580,7 @@ pub fn check_ios_plan(
         ));
         check(exact_apple_stamp::classify::unlinked_atom_faces(plan));
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
+        check(exact_apple_stamp::classify::unlinked_pane_choice(plan));
         refusals.extend(
             exact_module_schema::local::standalone_ios_refusals(plan)
                 .map(|(message, fix)| app_error(Some("modules.send".into()), message, Some(fix))),

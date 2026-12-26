@@ -1260,7 +1260,7 @@ The compiler has 105 tags, including the headings `h1` to `h6`. Other tags with 
 | `ul`, `ol`, `li` | A list and its items. | All five |
 | `list` | A list of rows. `virtualized=true` creates only rows near the visible area. Use `listStyle="inset-grouped"` for groups of sections. To virtualize a grouped list, repeat a single `section` in a keyed `for`. The list builds the sections near the visible area, and in an app only the nearby rows of a long section. | All five. A browser has no list cell, so the web draws the rows as written. |
 | `table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td` | A table. `colspan` and `rowspan` go on a cell, and `scope` on a `th`. A `rowspan` of 0 covers the rest of the row group. | All five. Linux refuses `colspan` and `rowspan`. |
-| `dl`, `dt`, `dd` | A list of terms and descriptions. | All five. Only the web accepts a `dd` directly inside a `for`. |
+| `dl`, `dt`, `dd` | A list of terms and descriptions. | All five. |
 | `dialog` | A modal dialog. | All five |
 | `head` | A page's `title`, `description`, `image`, `canonical`, `robots`, `status` and `edited`. | All five. The web refuses `edited`; Linux accepts only `title`, `description` and `status`. |
 
@@ -1349,13 +1349,13 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 
 State can change these values of a shape. A choice is one between literals, as in `stroke=(done ? "green" : "gray")`.
 
-| Value | Web | iOS, macOS | Android, Linux, Windows |
+| Value | Web | iOS, macOS, Linux, Windows | Android |
 | --- | --- | --- | --- |
 | `fill`, `stroke` | A choice | Yes | Yes |
 | `d`, `points`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry`, the `width` and `height` of a `rect`, the end points of a `line` | Yes | Yes | No |
 | `stroke-width`, `stroke-opacity`, `stroke-dasharray`, `stroke-dashoffset` | A choice | Yes | No |
 
-`pathLength` takes a literal on the web, iOS and macOS. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
+`pathLength` takes a literal everywhere except on Android. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
 
 To fill or stroke a shape with a gradient on the web and iOS, define the gradient in the same `svg` and name its `id`:
 
@@ -1538,7 +1538,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `select` | A Markdown editor | `selection: MarkdownSelection` | | Web |
 | `selectionchange` | A text field | | `InputEvent` | Web, iOS, macOS |
 | `selectionchange` | A plain text `input` or `textarea` | | `TextRange`, in place of the `InputEvent` | iOS, macOS |
-| `press` | A button with `-exact-menu="selection"` | | `MouseEvent` or [`TextRange`](#replace-a-range-later) | iOS, macOS |
+| `press` | A button with `-exact-menu="selection"` or `"selection only"` | | `MouseEvent` or [`TextRange`](#replace-a-range-later) | iOS, macOS |
 | `selectionchange` | A `text` | | `Selection` | Web, macOS |
 | `selectionchange` | A [preview column with `data-markdown-source`](../../@main/web/DATA.md#quote-across-a-markdown-preview) | | `Selection` | Web |
 | `atompress` | [Text or a field with `atoms`](#press-a-pill) | | `AtomEvent` | [Web](../../@main/web/DATA.md#open-something-from-a-label-in-a-message), iOS, macOS, Android (`text`) |

@@ -90,6 +90,19 @@ fn access_actions() {
 }
 
 #[test]
+#[ignore = "reads the speech and the details of elements in an AppKit window as they change"]
+fn spoken_details() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "SpokenDetails",
+            include_str!("spoken-details.contract"),
+            include_str!("SpokenDetailsWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "adjusts the app's own spinbutton in an AppKit window as VoiceOver does"]
 fn own_spinbutton() {
     for worker in [false, true] {
@@ -98,6 +111,19 @@ fn own_spinbutton() {
             "OwnSpinbutton",
             include_str!("spinbutton.contract"),
             include_str!("SpinbuttonWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "adjusts sliders in an AppKit window and reads their text as VoiceOver does"]
+fn slider_text() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "SliderText",
+            include_str!("slider-text.contract"),
+            include_str!("SliderTextWindow.swift"),
         );
     }
 }

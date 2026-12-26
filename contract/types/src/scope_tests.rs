@@ -915,6 +915,14 @@ const SPLIT_FNS: &str = r#"fn single(r: Router) -> bool = splitCollapsed(r, "hom
 fn narrow(r: Router) -> bool = single(r)"#;
 
 fn split_scope(functions: &str, bindings: &str, guard: &str, expected: &[&str]) {
+    for read in ["splitCollapsed", "paneHidden"] {
+        let [functions, bindings, guard] =
+            [functions, bindings, guard].map(|code| code.replace("splitCollapsed", read));
+        split_read_scope(read, &functions, &bindings, &guard, expected);
+    }
+}
+
+fn split_read_scope(read: &str, functions: &str, bindings: &str, guard: &str, expected: &[&str]) {
     let source = format!(
         r#"{functions}
 routes nav:
@@ -940,8 +948,8 @@ component Page:
     for error in errors {
         let line = source.lines().nth(error.span.line as usize - 1).unwrap();
         let token = &line[error.span.col as usize - 1..error.span.end_col as usize - 1];
-        assert_eq!(token, "splitCollapsed", "{error}");
-        for hint in ["splitCollapsed", "view", "derive", "no route guard"] {
+        assert_eq!(token, read, "{error}");
+        for hint in [read, "view", "derive", "no route guard"] {
             assert!(error.message.contains(hint), "{error}");
         }
     }
@@ -976,6 +984,78 @@ fn split_read_respects_function_shadowing() {
     let shadow = "fn splitCollapsed(r: Router, name: string) -> bool = true";
     let call = r#"splitCollapsed(nav, "home")"#;
     split_scope(shadow, &format!("state initial = {call}"), call, &[]);
+}
+
+/// The choice to hide a pane names a split that the app declares, so a refusal lists them.
+#[test]
+fn a_pane_is_the_literal_name_of_a_declared_split() {
+    let app = |split: &str, action: &str, view: &str| {
+        let source = format!(
+            r#"routes nav:
+  home "/"{split} Page:
+    item "/item" Page
+component App:
+  state which = "home"
+  action pick:
+    {action}
+  view:
+    column:
+      button "Pick" press=pick
+      text `${{{view}}}`
+      outlet
+component Page:
+  view:
+    text "Page"
+"#
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let errors = crate::check_all(&file, false, |_| false, None).err();
+        let errors = errors.unwrap_or_default();
+        errors
+            .into_iter()
+            .map(|e| (e.id, e.span.line, e.message))
+            .collect::<Vec<_>>()
+    };
+    let (hide, read) = (r#"hidePane("home")"#, r#"paneHidden(nav, "home")"#);
+    assert_eq!(app(" split", hide, read), []);
+    assert_eq!(app(" split", r#"showPane("home")"#, "which"), []);
+    let some = "The app declares `home`.";
+    let none = "Declare one with `split` on a route's line.";
+    for (split, action, view, line, call, declared) in [
+        (" split", r#"hidePane("item")"#, read, 7, "hidePane", some),
+        (" split", "showPane(which)", read, 7, "showPane", some),
+        (
+            " split",
+            hide,
+            r#"paneHidden(nav, "item")"#,
+            11,
+            "paneHidden",
+            some,
+        ),
+        (
+            " split",
+            hide,
+            "paneHidden(nav, which)",
+            11,
+            "paneHidden",
+            some,
+        ),
+        ("", hide, "which", 7, "hidePane", none),
+    ] {
+        let message = format!("{call} takes the literal name of a declared split. {declared}");
+        assert_eq!(app(split, action, view), [("type-argument", line, message)]);
+    }
+    for (action, view) in [
+        ("hidePane()", read),
+        (hide, "paneHidden(nav)"),
+        (hide, "paneHidden(which, \"home\")"),
+    ] {
+        let found = app(" split", action, view);
+        assert!(
+            matches!(&found[..], [("type-argument", ..)]),
+            "{action} {view}: {found:?}"
+        );
+    }
 }
 
 #[test]

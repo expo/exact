@@ -14,7 +14,7 @@ use exact_auth_door::AccountEngine as ViewEngine;
 #[cfg(exact_native)]
 use exact_engine_api::ShownInputs;
 use exact_engine_api::{Engine, Event, Verdict, Viewport};
-use exact_scene::{Acknowledgement, Target};
+use exact_scene::{Acknowledgement, Revision, Target};
 use exact_secrets::LeasedBackend;
 use exact_store_api::StoreDirectory;
 use std::{
@@ -93,6 +93,16 @@ impl View {
             self.origin().woke();
         }
         ran
+    }
+
+    /// The next revision. The scene of an account is the app's only one, so a location that the app
+    /// asked another window for opens here first.
+    fn take_revision(&mut self) -> Option<Revision> {
+        if self.call(|engine| Ok(engine.open_windows_here())) == Some(true) {
+            self.prune();
+            self.origin().woke();
+        }
+        self.call(Engine::take_revision).flatten()
     }
 
     /// Forget every turn the engine recorded: the host reads none back.

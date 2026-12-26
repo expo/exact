@@ -149,7 +149,7 @@ pub fn compile_drawn(app: &Path, entry: &WatchEntry) -> Result<Plan, Vec<Compile
     let capture = contract_lower::CaptureSites::Mapped;
     let (plan, map) = compile_loaded_watch(app, entry, capture, file, sources)?;
     // Lowering decides which buttons are the platform's; the driver draws no other.
-    let errors: Vec<_> = map
+    let mut errors: Vec<_> = map
         .iter()
         .flat_map(crate::SourceMap::bare_buttons)
         .map(|(file, span, reason)| CompileError {
@@ -158,11 +158,31 @@ pub fn compile_drawn(app: &Path, entry: &WatchEntry) -> Result<Plan, Vec<Compile
         })
         .filter(|e| seen.insert((e.span, e.message.clone())))
         .collect();
+    let sources = plan.sources.iter().map(|source| plan.str(source.name));
+    for name in sources.filter(|name| !exact_plan::host_owned_source(name)) {
+        let asks = |row: &exact_plan::ResourcesRow| plan.str(row.source) == name;
+        let row = plan.resources.iter().position(asks);
+        let place = row.and_then(|row| {
+            map.as_ref()?
+                .resource_source(exact_plan::ResourcesId(row as u32))
+        });
+        let entry = app.join(&entry.source);
+        let (file, span) = place.unwrap_or((&entry, Span::default()));
+        errors.push(CompileError {
+            file: Some(file.into()),
+            ..refusal("watch-unanswered", unanswered(name), span)
+        });
+    }
     if errors.is_empty() {
         Ok(plan)
     } else {
         Err(errors)
     }
+}
+
+/// Why the watch app cannot ask for `name`.
+fn unanswered(name: &str) -> String {
+    format!("the watch app sends no requests and carries no `app.ts` or Rust crate, so nothing answers `{name}`; keep the value in a `state`, and name that state in `watch.sync` to send it from the iPhone")
 }
 
 /// Why the platform does not draw this button, without lowering's advice to draw a custom one.
@@ -206,6 +226,29 @@ mod tests {
         ] {
             assert_eq!(refusals(view), [], "{view}");
         }
+    }
+
+    #[test]
+    fn a_value_that_nothing_on_the_watch_answers_is_refused_at_its_line() {
+        let refused = |call: &str| {
+            let source = format!("type Clock = {{ epochAtZero: number }}\ncomponent A\n  resource clock = {call} as shape Clock\n  view\n    text `${{clock.epochAtZero}}`\n");
+            let app = App::new(&[("watch.contract", &source)]);
+            let entry = WatchEntry {
+                source: "watch.contract".into(),
+                component: "A".into(),
+                sync: Vec::new(),
+            };
+            let errors = compile_drawn(&app.0, &entry).err().unwrap_or_default();
+            let errors = errors.into_iter().map(|e| (e.id, e.span.line, e.message));
+            errors.collect::<Vec<_>>()
+        };
+        let found = refused("trains(1)");
+        let [(id, 3, message)] = &found[..] else {
+            panic!("{found:?}");
+        };
+        assert_eq!(id, "watch-unanswered");
+        assert!(message.contains("nothing answers `trains`"), "{message}");
+        assert_eq!(refused("exactTime()"), []);
     }
 
     #[test]
