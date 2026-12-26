@@ -106,10 +106,14 @@ pub use host_commands::{
 mod feeds;
 mod input;
 mod journal;
+#[cfg(exact_later_rows)]
+mod later;
 #[cfg(not(exact_core_no_std))]
 mod lifecycle;
 #[cfg(not(exact_core_no_std))]
 pub use lifecycle::{CoreLifecycle, Lifecycle, LifecycleDialogs, LifecyclePublisher};
+#[cfg(any(all(exact_native, exact_popover_anchor), not(exact_core_no_std)))]
+mod anchors;
 #[cfg(exact_native)]
 mod native;
 #[cfg(any(exact_orientationlock, feature = "development"))]

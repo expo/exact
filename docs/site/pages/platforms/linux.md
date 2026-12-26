@@ -29,7 +29,7 @@ sudo apt install build-essential pkg-config libgtk-4-dev
 Follow [Install Exact](../start.md#install-exact). The `exact` command looks beside itself for programs called presenters, which show the app. Install the core presenters from the clone.
 
 ```sh
-cargo install --locked --profile linux --path host/linux --features local,sends,commands,script,wayland-desktop --bins
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,wayland-desktop --bins
 ```
 
 The `linux` profile makes the presenters smaller, and an app with a smaller presenter opens sooner the first time it runs. The `wayland-desktop` feature lets a [plain app draw its own window](#run-and-build-the-app) and adds about 2 MB to every app you build. Leave it out if your apps open in GTK windows.
@@ -101,10 +101,23 @@ The item belongs to the window that the launch opens, and only that window can h
 An app with a status item needs presenters with the `tray` feature. Install the core presenters again with it:
 
 ```sh
-cargo install --locked --profile linux --path host/linux --features local,sends,commands,script,tray,wayland-desktop --bins
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,tray,wayland-desktop --bins
 ```
 
 It adds about 85 KB to every app you build that opens a window with commands. Leave it out if none of your apps has a status item.
+
+## Show large photos
+
+An `image` can show a JPEG straight from a phone or a camera, from the web, from the app's package or from a file that the person chose. Nothing needs to be set. Linux reads it at 1/2, 1/4 or 1/8 of its size, the smallest that still covers the box on the display, and reads it again when the box grows. The layout keeps the size of the original, and the photo is turned as the camera recorded.
+
+| Picture | Largest file | Most pixels |
+| --- | --- | --- |
+| Baseline JPEG, the usual kind, in color or gray | 32 MiB | 64 megapixels |
+| Progressive or CMYK JPEG, PNG and static WebP | 8 MiB | 4 megapixels |
+
+A picture above 4 megapixels uses at most 8 megapixels in the window, so a larger box stretches it. The build reduces a photo in the app's package to at most 4 megapixels, and all packaged pictures share 16 MiB and 8 megapixels.
+
+When a picture cannot be shown, its `error` action runs once. The action's `string` parameter names the limit that the picture exceeds, and `exact dev linux` prints the same reason.
 
 ## Show HEIC and AVIF photos
 

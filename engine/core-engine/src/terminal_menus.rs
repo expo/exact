@@ -9,6 +9,8 @@ pub struct Popover {
     pub target: Option<String>,
     pub hide: bool,
     pub area: exact_schema::PositionArea,
+    /// The box that `position-anchor` names.
+    pub anchor: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Eq)]
@@ -75,6 +77,11 @@ impl TerminalCompanion {
                             .is_some_and(|name| self.open_modals.contains(name))
                 })
         })
+    }
+
+    /// The box that the `position-anchor` of this menu names.
+    pub fn anchor(&self, menu: u32) -> Option<u32> {
+        self.nodes.get(&menu)?.popover.as_ref()?.anchor
     }
 
     pub fn menu_root(&self, node: u32) -> bool {
@@ -424,34 +431,5 @@ impl Binding {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_menu_that_only_turns_is_the_menu_already_shown() {
-        let at = |node| Occurrence {
-            node,
-            generation: 1,
-            visit: None,
-            surface: None,
-        };
-        let menu = |root, rtl| Binding {
-            opener: at(1),
-            root: at(root),
-            area: Default::default(),
-            rtl,
-            hide: false,
-            anchor: None,
-            name: "menu".into(),
-            site: 1,
-            parent: None,
-            label: Default::default(),
-        };
-        let mut shown = [menu(2, false)];
-        assert!(turn(&mut shown, &[menu(2, true)]));
-        assert!(shown == [menu(2, true)]);
-        assert!(!turn(&mut shown, &[menu(2, true)]));
-        turn(&mut shown, &[menu(3, true)]);
-        assert!(shown != [menu(3, true)]);
-    }
-}
+#[path = "terminal_menus_tests.rs"]
+mod tests;

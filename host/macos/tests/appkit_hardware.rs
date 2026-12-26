@@ -541,6 +541,10 @@ fn build_window_fixture(
             "FormControls",
         ),
         (chrome, "Chrome"),
+        (
+            selected.context_menus && selected.native_hints && chrome,
+            "ToolbarMenu",
+        ),
         (selected.archive_plan.images, "Images"),
         (selected.tier2, "GlyphText"),
         (selected.character_ranges, "CharacterRange"),
@@ -599,7 +603,7 @@ fn build_window_fixture(
     }
     if let Some(provider) = match name {
         "ProcessIdentity" => Some("-lLocalDiagnostics"),
-        "ListFileDrop" => Some("-lLocalReader"),
+        "ListFileDrop" | "Paste" | "PasteDirect" => Some("-lLocalReader"),
         "Activation" => Some("-lLocalAsker"),
         "Streams" => Some("-lLocalDeck"),
         _ => None,
