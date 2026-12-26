@@ -45,8 +45,9 @@ func configureMacButtonSymbol(
     switch view.faceSpec.imagePlacement {
     case 1: cell.imagePosition = .imageLeading
     case 2: cell.imagePosition = .imageTrailing
-    case 3: cell.imagePosition = .imageAbove
-    case 4: cell.imagePosition = .imageBelow
+    // The face is not flipped, so AppKit's "above" is under the title.
+    case 3: cell.imagePosition = .imageBelow
+    case 4: cell.imagePosition = .imageAbove
     default: cell.imagePosition = leading ? .imageLeading : .imageTrailing
     }
   }

@@ -327,7 +327,8 @@ impl Lowerer<'_> {
         let faces = crate::controls::face_counts(self, face.as_deref().unwrap_or(children), tab)?;
         if faces.iter().any(|face| face.0 > 1) {
             let sites = self.sites.as_mut().unwrap();
-            sites.button_subtitles.insert(direction.span);
+            let reversed = matches!(&direction.value, Expr::Str(v, _) if v.ends_with("-reverse"));
+            sites.button_subtitles.insert(direction.span, reversed);
         }
         Ok(())
     }

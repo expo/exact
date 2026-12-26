@@ -56,6 +56,9 @@ pub(crate) fn render_plan_plist(
         }
         menus.push_str("  </array>\n");
     }
+    if let Some([light, dark]) = exact_core_link::app_accent(plan) {
+        writeln!(menus, "  <key>ExactAccentColor</key><array><integer>{light}</integer><integer>{dark}</integer></array>").unwrap();
+    }
     for (name, value) in &packages.purposes {
         string_entry(&mut menus, name, value);
     }

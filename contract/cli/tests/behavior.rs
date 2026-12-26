@@ -714,7 +714,7 @@ fn a_button_with_a_symbol_names_its_titles_except_on_apple_hosts() {
 }
 
 #[test]
-fn only_web_and_ios_stack_the_two_texts_of_a_native_button() {
+fn only_web_and_apple_hosts_stack_the_two_texts_of_a_native_button() {
     let path = std::path::Path::new("grade.contract");
     let check = |button: &str| {
         let source = format!(
@@ -727,12 +727,13 @@ fn only_web_and_ios_stack_the_two_texts_of_a_native_button() {
                 .unwrap_or_default();
             assert!(errors
                 .iter()
-                .all(|e| e.message.contains("cannot stack them")));
+                .all(|e| e.message.contains("cannot stack them")
+                    || host == "macos" && e.message.contains("in the order they are written")));
             errors.len()
         });
         (exact_core_plan::button_subtitles(&plan), refusals)
     };
-    let stacks = (true, [0, 0, 1, 1, 1, 1]);
+    let stacks = (true, [0, 0, 0, 1, 1, 1]);
     for button in [
         "    button press=grade flex-direction=\"column\":\n      text \"Good\"\n      text next\n",
         "    button press=grade flex-direction=(next == \"\" ? \"row\" : \"column\"):\n      text \"Good\"\n      if next != \"\":\n        text next\n",
@@ -740,6 +741,8 @@ fn only_web_and_ios_stack_the_two_texts_of_a_native_button() {
     ] {
         assert_eq!(check(button), stacks, "{button}");
     }
+    let reversed = "    button press=grade flex-direction=\"column-reverse\":\n      text \"Good\"\n      text next\n";
+    assert_eq!(check(reversed), (true, [0, 0, 1, 1, 1, 1]));
     for button in [
         "    button press=grade:\n      text \"Good\"\n      text next\n",
         "    button press=grade flex-direction=\"column\":\n      image \"symbol:close\"\n      text \"Good\"\n",

@@ -605,14 +605,14 @@ impl SourceMap {
                 ),
             ));
         }
-        if target != "ios" {
-            for &span in &sites.button_subtitles {
-                errors.push(refusal(
-                    "lower-button-style-attr",
-                    span,
-                    format!("`{target}` shows the two `text`s of a native button on one line and cannot stack them. Write one `text`, or a custom button (`appearance=\"none\"`) with both, or target web or iOS."),
-                ));
-            }
+        for (&span, &reversed) in &sites.button_subtitles {
+            let message = match target {
+                "ios" => continue,
+                "macos" if !reversed => continue,
+                "macos" => "`macos` stacks the two `text`s of a native button in the order they are written. Write them in the order to show, with `flex-direction=\"column\"`.".into(),
+                _ => format!("`{target}` shows the two `text`s of a native button on one line and cannot stack them. Write one `text`, or a custom button (`appearance=\"none\"`) with both, or target web, iOS or macOS."),
+            };
+            errors.push(refusal("lower-button-style-attr", span, message));
         }
         if matches!(target, "ios" | "macos") {
             for &span in &sites.titles_beside_symbol {
