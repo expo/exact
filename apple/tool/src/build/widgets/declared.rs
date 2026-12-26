@@ -1,4 +1,4 @@
-//! The extension that draws the `widgets` of app.json (LLP 1126.000).
+//! The extension that draws the `widgets` and `live_activities` of app.json (LLP 1126.000).
 use super::*;
 use contract::snapshot::{compile_drawn, Declaration, Entry};
 use exact_apple_stamp::plist::{Entitlements, PlistOptions};
@@ -16,7 +16,14 @@ pub(crate) fn entries(app_dir: &Path, manifest: &contract::Manifest) -> Result<E
 }
 
 /// The `WidgetBundle` that names each entry of app.json.
-fn bundle(widgets: &[&contract::Widget]) -> String {
+fn bundle(entries: &Entries) -> String {
+    let widgets = entries
+        .values()
+        .filter_map(|entry| match &entry.declaration {
+            Declaration::Widget(widget) => Some(widget),
+            _ => None,
+        });
+    let widgets: Vec<_> = widgets.collect();
     let hidden = exact_scene::state::HIDDEN;
     let mut swift =
         format!("import SwiftUI\nimport WidgetKit\nlet hiddenState: UInt32 = {hidden}\n");
@@ -51,11 +58,30 @@ fn bundle(widgets: &[&contract::Widget]) -> String {
         );
         let _ = writeln!(body, "    Group{index}().body");
     }
+    if shows_activities(entries) {
+        body += "    ActivityWidget()\n";
+        swift += "let declaredActivities: [String: DeclaredActivity] = [\n";
+        for (kind, entry) in entries {
+            if let Declaration::Activity(_) = entry.declaration {
+                let (shape, shown) = (contract::snapshot::shape_digest(&entry.plan), entry.public);
+                let _ = writeln!(
+                    swift,
+                    "  {kind:?}: DeclaredActivity(shape: {shape:?}, shown: {shown:?}),"
+                );
+            }
+        }
+        swift += "]\n";
+    }
     let _ = write!(
         swift,
         "@main struct {NAME}: WidgetBundle {{\n\x20 var body: some Widget {{\n{body}\x20 }}\n}}\n"
     );
     swift
+}
+
+fn shows_activities(entries: &Entries) -> bool {
+    let mut all = entries.values();
+    all.any(|entry| matches!(entry.declaration, Declaration::Activity(_)))
 }
 
 /// `next-trains` as `Next Trains`.
@@ -78,6 +104,7 @@ fn plan(entry: &Entry) -> Vec<u8> {
     let mut plan = entry.plan.clone();
     plan.snapshot_entry.clear();
     plan.snapshot_refresh = None;
+    plan.activity_slots.clear();
     plan.encode()
 }
 
@@ -93,14 +120,7 @@ fn module(
     let (header, scene) = scene_headers(false, false, true, true, true, false);
     fs::write(work.join("Scene.h"), header)?;
     fs::write(work.join("Scene.swift"), scene)?;
-    let widgets: Vec<_> = entries
-        .values()
-        .filter_map(|entry| match &entry.declaration {
-            Declaration::Widget(widget) => Some(widget),
-            _ => None,
-        })
-        .collect();
-    fs::write(work.join("Declared.swift"), bundle(&widgets))?;
+    fs::write(work.join("Declared.swift"), bundle(entries))?;
 
     let mut args = strings(&["--sdk", sdk_name]);
     args.extend(swift_link::optimized_module(NAME, "6", sdk, triple));
@@ -112,18 +132,29 @@ fn module(
         let file = root().join(format!("apple/widget/{name}.swift"));
         args.push(file.display().to_string());
     }
+    if shows_activities(entries) {
+        for name in ["activities/Attributes", "widget/ActivityView"] {
+            let file = root().join(format!("apple/{name}.swift"));
+            args.push(file.display().to_string());
+        }
+    }
     for name in ["Scene.swift", "Declared.swift"] {
         args.push(work.join(name).display().to_string());
     }
     Ok(args)
 }
 
-/// The session library that lays the widgets out.
-fn session(simulator: bool) -> Result<PathBuf> {
+/// The session library that lays the widgets out. An activity's state arrives as JSON.
+fn session(simulator: bool, activities: bool) -> Result<PathBuf> {
     let target = catalogue::target(simulator);
     let base = Path::new("target/skelios");
-    let mut args = rust_archive_in(target, "target/skelios/rust-widget", "exact-apple-session");
     let mut flags = Vec::new();
+    let mut dir = "target/skelios/rust-widget".to_owned();
+    if activities {
+        dir += "-activities";
+        flags.extend(["--cfg", "exact_activities"]);
+    }
+    let mut args = rust_archive_in(target, &dir, "exact-apple-session");
     catalogue_flags(&mut flags, "rust-native", true);
     flags.extend_from_slice(release_size_flags(target, false));
     push_rustflags(&mut args, &flags);
@@ -138,7 +169,8 @@ pub(super) fn package(
     opts: &PlistOptions,
     app: &Entitlements,
 ) -> Result<()> {
-    return_if!(ctx.manifest.json.pointer("/widgets/0").is_none() => Ok(()));
+    let declared = |key: &str| ctx.manifest.json[key].get(0).is_some();
+    return_if!(!declared("widgets") && !declared("live_activities") => Ok(()));
     let entries = entries(ctx.app_dir, ctx.manifest)?;
     let extension = ctx.bundle.join(EXTENSION);
     let newer = opts
@@ -162,7 +194,8 @@ pub(super) fn package(
     let work = ctx.out.join("widgets");
     let triple = ctx.triple.replace(ctx.minimum_os, minimum_os);
     let mut args = module(&work, &entries, ctx.sdk_name, ctx.sdk, &triple)?;
-    args.push(session(ctx.options.simulator)?.display().to_string());
+    let session = session(ctx.options.simulator, shows_activities(&entries))?;
+    args.push(session.display().to_string());
     let executable = extension.join(NAME);
     args.extend(strings(&["-Xlinker", "-dead_strip", "-o"]));
     args.push(executable.display().to_string());

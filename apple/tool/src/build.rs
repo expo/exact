@@ -837,7 +837,7 @@ fn build_at(
         );
         let worker_engine = hooks.worker_engine_enabled(
             app_dir,
-            own.is_core() && own.watch_state.is_none() && !own.config.uikit.widget_values,
+            own.is_core() && !own.has_companions(&manifest),
             own.config.uikit.button_metrics,
             simulator,
         ) && !is_resident
@@ -901,13 +901,7 @@ fn build_at(
         own.emit_page(page, worker_engine, &mut header, &mut registry);
         let activities = session_archive.is_some_and(|archive| archive.activities)
             || canvas_config.is_some_and(|canvas| canvas.activities);
-        own.emit_activities(
-            activities,
-            worker_engine,
-            app_dir,
-            &manifest,
-            (&mut header, &mut registry),
-        )?;
+        own.emit_activities(activities, app_dir, &manifest, (&mut header, &mut registry))?;
         if hooks.field && own.config.range_frames {
             let prefix = origin.as_ref().map(origin::Origin::view_prefix);
             let prefix = prefix

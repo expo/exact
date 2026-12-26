@@ -701,8 +701,9 @@ impl Packages {
         entitlements
     }
 
-    pub(in crate::build) fn start_activities_by_push(&mut self, frequent: bool) {
-        (self.push_start, self.live_activities) = (true, true);
+    pub(in crate::build) fn show_activities(&mut self, push: bool, frequent: bool) {
+        self.live_activities = true;
+        self.push_start = push;
         if frequent {
             self.flags.insert("NSSupportsLiveActivitiesFrequentUpdates");
         }

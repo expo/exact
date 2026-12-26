@@ -1,4 +1,4 @@
-//! Tell an app what its server needs to start a Live Activity by push (LLP 1126.001 WP9).
+//! Link ActivityKit into an app with `live_activities` (LLP 1126.001 WP9).
 use super::core_product::Selected;
 use crate::{Failure, Result};
 use contract::snapshot::{self, Declaration};
@@ -7,52 +7,58 @@ use sha2::{Digest, Sha256};
 use std::fmt::Write;
 use std::path::Path;
 
-/// What the installed binary knows of each `live_activities` entry with `push`.
-fn entries(app: &Path, manifest: &contract::Manifest) -> Result<Vec<Value>> {
+const HEADER: &str = "\
+int32_t exact_session_activities(void *, const uint8_t *, size_t);
+bool exact_session_activity_sends(void *, const uint8_t **, size_t *);
+bool exact_session_activity_answer(void *, uint64_t, bool, const uint8_t *, size_t);
+";
+
+/// What starts an activity of each entry, and whether a push may start it.
+fn entries(app: &Path, manifest: &contract::Manifest) -> Result<Vec<(Value, bool)>> {
     let entries = snapshot::compile_entries(app, manifest)
         .map_err(|errors| Failure::check(contract::format_compile_errors(&errors)))?;
-    let pushed = |entry: &snapshot::Entry| match &entry.declaration {
-        Declaration::Activity(activity) => activity.push,
-        _ => false,
-    };
     Ok(entries
         .iter()
-        .filter(|(_, entry)| pushed(entry))
-        .map(|(kind, entry)| {
-            json!({
+        .filter_map(|(kind, entry)| {
+            let Declaration::Activity(activity) = &entry.declaration else {
+                return None;
+            };
+            let attributes = json!({
                 "kind": kind,
                 "generation": format!("{:x}", Sha256::digest(entry.plan.encode())),
                 "shape": snapshot::shape_digest(&entry.plan),
-            })
+            });
+            Some((attributes, activity.push))
         })
         .collect())
 }
 
 impl Selected {
-    /// Link ActivityKit's token where the plan reads it and an entry takes pushes. Every other app
-    /// answers `exactActivities()` without a token.
+    /// Link ActivityKit where the plan uses an activity and app.json declares one.
     pub(super) fn emit_activities(
         &mut self,
         selected: bool,
-        worker: bool,
         app: &Path,
         manifest: &contract::Manifest,
         (header, registry): (&mut String, &mut String),
     ) -> Result<()> {
         return_if!(!selected && !self.config.uikit.activities => Ok(()));
-        return_if!(!manifest.takes_activity_pushes() => Ok(()));
-        let owner = if worker { "worker" } else { "session" };
-        let entry = format!("exact_{owner}_activities");
-        writeln!(header, "int32_t {entry}(void *, const uint8_t *, size_t);").unwrap();
-        writeln!(registry, "let setSessionActivities = {entry}").unwrap();
-        let entries = json!(entries(app, manifest)?).to_string();
-        writeln!(registry, "let pushStartEntries = {entries:?}").unwrap();
-        registry.push_str(include_str!("../../../activities/Attributes.swift"));
-        registry.push_str(include_str!("../../../activities/PushStart.swift"));
         let declared = manifest.live_activities()?;
+        return_if!(declared.is_empty() => Ok(()));
+        header.push_str(HEADER);
+        let entries = entries(app, manifest)?;
+        let all: Vec<_> = entries.iter().map(|(entry, _)| entry).collect();
+        let pushed: Vec<_> = entries.iter().filter(|(_, push)| *push).collect();
+        let pushed: Vec<_> = pushed.into_iter().map(|(entry, _)| entry).collect();
+        for (name, entries) in [("activityEntries", all), ("pushStartEntries", pushed)] {
+            writeln!(registry, "let {name} = {:?}", json!(entries).to_string()).unwrap();
+        }
+        registry.push_str(include_str!("../../../activities/Attributes.swift"));
+        registry.push_str(include_str!("../../../activities/Activities.swift"));
         let mut pushed = declared.iter().filter(|activity| activity.push);
-        let frequent = pushed.any(|activity| activity.frequent);
-        self.packages.start_activities_by_push(frequent);
+        let frequent = pushed.clone().any(|activity| activity.frequent);
+        self.packages
+            .show_activities(pushed.next().is_some(), frequent);
         Ok(())
     }
 }

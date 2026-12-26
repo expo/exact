@@ -1,0 +1,223 @@
+import ActivityKit
+import ObjectiveC
+import UIKit
+
+extension ExactActivityAttributes: ActivityAttributes {}
+
+/// Tell the session what ActivityKit knows before it opens, then each change.
+@MainActor func followActivities(_ view: SessionView) {
+  guard #available(iOS 17.0, *) else { return }
+  objc_setAssociatedObject(
+    view, LiveActivities.key, LiveActivities(view), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+}
+
+/// Runs after each turn: give ActivityKit the sends of the turn.
+@MainActor func sendActivities(_ view: SessionView) {
+  guard let session = view.session else { return }
+  var (bytes, count) = (nil as UnsafePointer<UInt8>?, 0)
+  guard exact_session_activity_sends(session, &bytes, &count) else { return }
+  let sends = Data(bytes: bytes!, count: count)
+  let rows = try! JSONDecoder().decode([[ActivityJSON]].self, from: sends)
+  if #available(iOS 17.0, *),
+    let live = objc_getAssociatedObject(view, LiveActivities.key) as? LiveActivities
+  {
+    live.send(rows)
+  } else {
+    for row in rows { answerActivity(view, row[0], .failure(.init(code: "unsupported"))) }
+  }
+}
+
+private struct ActivityRefusal: Error { let code: String }
+
+/// The answer runs after the turn that sent, so that it can start the next one.
+@MainActor private func answerActivity(
+  _ view: SessionView?, _ ticket: ActivityJSON, _ answer: Result<String, ActivityRefusal>
+) {
+  Task { @MainActor [weak view] in
+    guard let view, let session = view.session, let ticket = ticket.text.flatMap(UInt64.init)
+    else { return }
+    let (done, text) =
+      switch answer {
+      case .success(let id): (true, Array(id.utf8))
+      case .failure(let refusal): (false, Array(refusal.code.utf8))
+      }
+    if exact_session_activity_answer(session, ticket, done, text, text.count) { view.take() }
+  }
+}
+
+extension ActivityJSON {
+  fileprivate var text: String? { if case .string(let text) = self { text } else { nil } }
+
+  /// Unix milliseconds.
+  fileprivate var date: Date? {
+    if case .number(let ms) = self { Date(timeIntervalSince1970: ms / 1000) } else { nil }
+  }
+}
+
+@available(iOS 17.0, *)
+@MainActor private final class LiveActivities {
+  private typealias Live = Activity<ExactActivityAttributes>
+  static let key = unsafeBitCast(LiveActivities.self, to: UnsafeRawPointer.self)
+  private weak var view: SessionView?
+  private let entries = try! JSONDecoder().decode(
+    [ExactActivityAttributes].self, from: Data(activityEntries.utf8))
+  private let permission = ActivityAuthorizationInfo()
+  private var token: Data?
+  private var following: [Task<Void, Never>] = []
+  private var followed: Set<String> = []
+  private var sending: Task<Void, Never>?
+
+  init(_ view: SessionView) {
+    self.view = view
+    if #available(iOS 17.2, *) { token = Live.pushToStartToken }
+    for activity in Live.activities { follow(activity) }
+    publish()
+    let (changes, frequent) = (
+      permission.activityEnablementUpdates, permission.frequentPushEnablementUpdates
+    )
+    following += [
+      Task { [weak self] in
+        for await activity in Live.activityUpdates {
+          self?.follow(activity)
+          self?.publish()
+        }
+      },
+      Task { [weak self] in
+        for await _ in changes { self?.publish() }
+      },
+      Task { [weak self] in
+        for await _ in frequent { self?.publish() }
+      },
+    ]
+    if #available(iOS 17.2, *) {
+      following.append(
+        Task { [weak self] in
+          for await token in Live.pushToStartTokenUpdates {
+            self?.token = token
+            self?.publish()
+          }
+        })
+    }
+  }
+
+  deinit {
+    for task in following { task.cancel() }
+  }
+
+  private func follow(_ activity: Live) {
+    guard followed.insert(activity.id).inserted else { return }
+    following += [
+      Task { [weak self] in
+        for await _ in activity.activityStateUpdates { self?.publish() }
+      },
+      Task { [weak self] in
+        for await _ in activity.contentUpdates { self?.publish() }
+      },
+    ]
+  }
+
+  private struct Row: Encodable {
+    let id, kind, state, activityState: String
+    let token: ActivityJSON
+  }
+
+  private func row(_ activity: Live) -> Row? {
+    let state =
+      switch activity.activityState {
+      case .active: "active"
+      case .stale: "stale"
+      case .ended: "ended"
+      case .dismissed: "dismissed"
+      default: "pending"
+      }
+    guard let content = try? JSONEncoder().encode(activity.content.state.state) else { return nil }
+    return Row(
+      id: activity.id, kind: activity.attributes.kind,
+      state: String(decoding: content, as: UTF8.self),
+      activityState: state, token: .null)
+  }
+
+  private func publish() {
+    guard let view, let session = view.session else { return }
+    let rows = try? JSONEncoder().encode(Live.activities.compactMap(row))
+    // A token from before the person turned Live Activities off starts nothing.
+    let token = permission.areActivitiesEnabled ? token : nil
+    let hex = token?.map { String(format: "%02x", $0) }.joined()
+    let text = """
+      {"activities":\(String(decoding: rows ?? Data("[]".utf8), as: UTF8.self)),\
+      "frequentPushesEnabled":\(permission.frequentPushesEnabled),\
+      "pushToStartActivities":\(pushStartEntries),\
+      "pushToStartToken":\(hex.map { "\"\($0)\"" } ?? "null")}
+      """
+    var facts = Array(text.utf8)
+    switch exact_session_activities(session, &facts, facts.count) {
+    case 0: break
+    case 1: view.take()
+    default: view.refuse(view.sessionError())
+    }
+  }
+
+  /// One send at a time: an end waits for the update before it.
+  func send(_ rows: [[ActivityJSON]]) {
+    sending = Task { [weak self, weak view = self.view, sending] in
+      await sending?.value
+      for row in rows {
+        guard let self else { return }
+        answerActivity(view, row[0], await self.perform(row[1].text, Array(row[2...])))
+      }
+    }
+  }
+
+  private func perform(_ name: String?, _ args: [ActivityJSON]) async
+    -> Result<String, ActivityRefusal>
+  {
+    let id = args[0].text
+    let live = Live.activities.first { $0.id == id }
+    let kind = name == "startActivity" ? id : live?.attributes.kind
+    guard let entry = entries.first(where: { $0.kind == kind }) else {
+      return .failure(.init(code: "unknown"))
+    }
+    let state = ExactActivityAttributes.ContentState(shape: entry.shape, state: args[1])
+    let stale = name == "updateActivity" ? args[3].date : nil
+    let content = ActivityContent(state: state, staleDate: stale)
+    let sizes = [try? JSONEncoder().encode(entry).count, try? JSONEncoder().encode(state).count]
+    guard sizes.compactMap(\.self).reduce(0, +) <= 4096 else {
+      return .failure(.init(code: "size"))
+    }
+    guard let live else { return start(entry, content) }
+    if name == "endActivity" {
+      let dismissal: ActivityUIDismissalPolicy =
+        args[2].date.map { .after($0) } ?? (args[2].text == "immediate" ? .immediate : .default)
+      await live.end(content, dismissalPolicy: dismissal)
+    } else {
+      let alert = args[2].text.map {
+        AlertConfiguration(title: "\($0)", body: "", sound: .default)
+      }
+      await live.update(content, alertConfiguration: alert)
+    }
+    return .success(live.id)
+  }
+
+  private func start(
+    _ entry: ExactActivityAttributes, _ content: ActivityContent<Live.ContentState>
+  ) -> Result<String, ActivityRefusal> {
+    do {
+      let live = try Live.request(attributes: entry, content: content, pushType: nil)
+      follow(live)
+      publish()
+      return .success(live.id)
+    } catch {
+      let code =
+        switch error as? ActivityAuthorizationError {
+        case .denied: "denied"
+        case .visibility: "visibility"
+        case .globalMaximumExceeded, .targetMaximumExceeded: "limit"
+        case .attributesTooLarge: "size"
+        case .unsupported, .unsupportedTarget: "unsupported"
+        default: "refused"
+        }
+      NSLog("The activity %@ did not start: %@", entry.kind, String(describing: error))
+      return .failure(.init(code: code))
+    }
+  }
+}

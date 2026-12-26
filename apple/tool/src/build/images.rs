@@ -234,7 +234,8 @@ fn image_api_from(source: &str, admission: bool) -> Result<(String, String)> {
 
 /// Whether app.json names assets, or widgets that can draw them.
 pub(super) fn declared(manifest: &contract::Manifest) -> bool {
-    manifest.json.get("assets").is_some() || manifest.json.pointer("/widgets/0").is_some()
+    let declares = |key: &str| manifest.json[key].get(0).is_some();
+    manifest.json.get("assets").is_some() || declares("widgets") || declares("live_activities")
 }
 
 pub(super) fn copy_assets(from: &Path, to: &Path) -> Result<()> {

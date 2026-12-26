@@ -317,16 +317,24 @@ fn uses_midi(plan: &Plan) -> bool {
         })
 }
 
+fn sends_activity(name: &str) -> bool {
+    matches!(name, "startActivity" | "updateActivity" | "endActivity")
+}
+
+/// Whether the plan reads `exactActivities()`, or starts, updates or ends a Live Activity.
+pub fn uses_activities(plan: &Plan) -> bool {
+    let mut sources = plan.resources.iter().map(|row| plan.str(row.source));
+    sources.any(|source| source == "exactActivities")
+        || any_instruction(plan, |ins| {
+            ins.op == Opcode::Send && sends_activity(plan.str(StrId(ins.args[1] as u32)))
+        })
+}
+
 /// True only when no input, reply or frame can ever make this plan report a due
 /// time: a host may link it with no clock receiver.
 pub fn never_wakes(plan: &Plan) -> bool {
     let fetched = |name| plan.fetch_named(name).is_some();
-    let activity = |name| {
-        matches!(
-            name,
-            "startActivity" | "updateActivity" | "endActivity" | exact_plan::COMMIT_TEXT_RANGE
-        )
-    };
+    let activity = |name| sends_activity(name) || name == exact_plan::COMMIT_TEXT_RANGE;
     let quiet_read =
         |name| fetched(name) || (exact_plan::runner_owned_source(name) && !activity(name));
     let actions_quiet = plan.actions.iter().all(|row| {

@@ -123,7 +123,7 @@ impl Configuration {
             clock: crate::selection::clock(plan),
             localized: exact_origin_state::time::reads_region(plan),
             page: resident || exact_core_plan::host_facts::reads_window_visibility(plan),
-            activities: !resident && exact_core_plan::host_facts::reads_push_start(plan),
+            activities: !resident && exact_core_plan::uses_activities(plan),
             system_spacing: exact_core_plan::needs_system_spacing(plan),
             markdown: crate::selection::markdown_labels(plan),
             app_http: false,

@@ -27,8 +27,8 @@ pub unsafe extern "C" fn exact_widget_time(raw: *mut c_void, node: u32, unix_ms:
     }
 }
 
-/// Show the props in `bytes`, one entry that the app saved. False when they have another shape,
-/// as those of another version of the app.
+/// Show the props in `bytes`, one entry that the app saved, or the state of a Live Activity as
+/// JSON. False when they have another shape, as those of another version of the app.
 ///
 /// # Safety
 /// The session is live, open and exclusive. `bytes` is readable for `len`.
@@ -41,6 +41,10 @@ pub unsafe extern "C" fn exact_widget_settle(
     let session = &mut *raw.cast::<Session>();
     let text = std::slice::from_raw_parts(bytes, len);
     crate::watch_state::settle(session, |plan| {
+        #[cfg(any(exact_activities, test))]
+        if let Some(state) = crate::activities::state(plan, text) {
+            return Ok(vec![state?]);
+        }
         let mut slots = plan.slots.iter();
         let props = |slot: &SlotsRow| plan.str(slot.name) == "snapshot_props";
         let index = slots.position(props).ok_or("the plan is no widget")?;
