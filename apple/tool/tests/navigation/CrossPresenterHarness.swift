@@ -101,7 +101,9 @@ final class Snapshot {
   }
 }
 
+func sheetKeyboardDepth(_: SessionView, _: CGRect, in _: UIView?) -> CGFloat { 0 }
 final class SessionView: UIView {
+  var viewport: CGSize { bounds.size }
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]

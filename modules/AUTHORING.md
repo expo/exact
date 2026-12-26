@@ -131,6 +131,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`audio`](#schedule-short-sounds) | Standalone iOS, Android, web | None | None |
 | `camera` | iOS, macOS, web | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
+| [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
 | [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
@@ -304,6 +305,93 @@ Use positive widths in CSS pixels and `#rrggbb` or `#rrggbbaa` colors.
 Higher `zIndex` paints later. Ties follow list order, polygons first.
 Each list needs unique, nonempty IDs. Keep the ID to edit an item and
 remove it from the list to hide it. Markers stay above both layers.
+
+### Move the window and hold its shape
+
+A video app docks its window in a corner, expands it to read a page and
+puts it back. Run `exact module install desktop-window` for macOS and
+Windows. This page expands the window and keeps the frame it had before. If
+the app quits while expanded, the next launch puts the window back:
+
+```contract
+use { WindowBounds, getWindowBounds, setAspectRatio, setBounds } from "local/desktop-window"
+
+component App:
+  state small = none persist
+  mutation bounds as shape WindowBounds then place
+  mutation moved as shape bool
+  mutation held as shape bool
+  action expand:
+    send bounds = getWindowBounds()
+  action place:
+    match bounds:
+      some(b):
+        if small.isNone():
+          small = some(b)
+        send moved = setBounds(x=b.availLeft, y=b.availTop, width=b.availWidth, height=b.availHeight, animate=true)
+      none:
+  action restore:
+    match small:
+      some(s):
+        send moved = setBounds(x=s.screenX, y=s.screenY, width=s.outerWidth, height=s.outerHeight, animate=false)
+      none:
+    small = none
+  action hold:
+    send held = setAspectRatio(ratio=16 / 9)
+  task launch mount:
+    after(1ms, restore)
+  view:
+    row(gap=8):
+      button "Expand" press=expand
+      button "Restore" press=restore
+      button "Hold 16:9" press=hold
+```
+
+- `getWindowBounds()` answers the frame of the window as `screenX`,
+  `screenY`, `outerWidth` and `outerHeight`. `availLeft`, `availTop`,
+  `availWidth` and `availHeight` are the part of its display that the menu
+  bar and the Dock, or the taskbar, leave free. All are CSS pixels from the
+  top left of the primary display. On a display to the left of it or above it
+  they are negative.
+- `setBounds(…)` moves and resizes in one step. macOS puts a window on
+  whole pixels. With `animate=true` the page lays out at each step. The move
+  is immediate if the person has
+  [Reduce Motion](https://support.apple.com/guide/mac-help/mchlc03f57a1/mac)
+  on, or the
+  [animation effects](https://support.microsoft.com/en-us/accessibility/windows/make-it-easier-to-focus-on-tasks)
+  of Windows off. The answer is `false` in full screen, while the person drags
+  an edge, and if a newer call or the person's hand ended the move early.
+- `setAspectRatio(ratio=16 / 9)` resizes the page at once and keeps its
+  width at 16 to 9 of its height while the person drags an edge. `ratio=0`
+  lets go. The answer is `false` in full screen, while the person drags an
+  edge, and if the display has no room for the shape. A later `setBounds` can
+  give the window another shape until the person drags again.
+
+The calls need no press, so an action that runs after a reply can use them.
+A window stays where a person can reach it: if a frame would take its title
+bar off every display, it moves to the nearest place where the title bar
+shows. On a Mac the calls never bring the window to the front, and a window
+without a title bar keeps 40 pixels in reach.
+
+By default, Exact opens the main window in the middle of a Mac's display, so
+keep the frame in the app if it should return, as this page does.
+
+On Windows:
+
+- The build needs the tools that
+  [an app's own module](https://exact.expo.dev/docs/platforms/windows#call-win32)
+  needs.
+- The answers are also `false` for a minimized window and for an overlay.
+- `setBounds` and `setAspectRatio` take a maximized window back to normal and
+  answer `true`. If the display has no room for the shape, the window stays
+  maximized and `setAspectRatio` answers `false`.
+- Displays can have different scales. The CSS pixels of each display start at
+  its own top left corner, so there can be numbers between two displays that
+  belong to neither. Count from `availLeft` and `availTop`, as this page does.
+- `setAspectRatio` answers `false` for a ratio below 0.1 or above 10.
+
+On Linux `exact check linux` refuses the module, since Wayland does not let
+an app place its window.
 
 ## Highlight the spoken text
 
@@ -660,10 +748,35 @@ module:
   async move(card: Id<Card>, destination: Id<Deck>) -> Moved
 ```
 
-In Contract, use `parseId<Card>("01")` to create a card ID. In Swift, use
-`ExactId_Card(rawValue: "01")` and read its `rawValue` to get the original string.
-Both compilers reject a card ID passed as the destination. JSON, Kotlin,
-Rust and TypeScript keep the string `"01"`. Local modules require string IDs.
+Each language has a type for each kind of ID, and its compiler rejects a card ID
+passed as the destination. Local modules require string IDs, and JSON has the
+string `"01"`.
+
+| Language | Make a card ID | Get its string |
+|---|---|---|
+| Contract | `parseId<Card>("01")` | `formatId(card)` |
+| Swift | `ExactId_Card(rawValue: "01")` | `card.rawValue` |
+| Kotlin | `ExactId_Card("01")` | `card.value` |
+| Rust | `ExactId_Card("01".into())` | `card.0` |
+| TypeScript in `app.ts` | `"01" as ExactId_Card` | `card` |
+
+In `app.ts`, import the types with the calls:
+
+```ts
+import { move, type ExactId_Card, type ExactId_Deck } from "local/cards";
+
+export async function file(card: string, deck: string): Promise<string> {
+  const moved = await move({
+    card: card as ExactId_Card,
+    destination: deck as ExactId_Deck,
+  });
+  return moved.deck;
+}
+```
+
+The build does not check the types of a provider in `web/`, which gets strings.
+A view in Kotlin gets the IDs in its props and commands as strings, and sends
+strings in its events.
 
 For a view prop, you can declare a default in `module.contract` with
 `prop card: Id<Card> = "01"`. Omit the prop to use that ID or pass a typed
@@ -2915,6 +3028,71 @@ The provider reports the selection only. Each element has the bounds of the
 list, because a selected row may have no view. For number keys, declare the
 prop as `int[]` and convert each key to your entity's identifier.
 
+The system can also ask which rows are
+[in a rectangle](https://developer.apple.com/documentation/appintents/appentityuielementscontext/elementsrequest/visible(rect:)).
+Let each row answer for itself. Add a second view to `module.contract`.
+
+```text
+  view article-row:
+    prop article: string
+    prop selected: bool
+```
+
+Let it fill each row. The row itself cannot be positioned, so the view goes
+into a positioned box inside the row.
+
+```contract
+use article-selection, article-row from "local/library"
+
+component App:
+  state articles: string[100] = ["A", "B", "C"]
+  state selected: string[100]? = some([])
+  derive keys = match selected { case some(ids) => ids, case none => [] }
+  view:
+    column position="relative":
+      list virtualized=true bind=selected height=290 estimated-item-height=48:
+        for article in articles key=article:
+          button padding=0:
+            column position="relative" padding=14:
+              text article
+              article-row article=article selected=keys.includes(article) position="absolute" inset=0 pointer-events="none"
+      article-selection keys=keys position="absolute" inset=0 pointer-events="none"
+```
+
+In `Library.swift`, add `Row.tag: Row.factory { _, events in Row(events: events) }`
+to `views`, and this class.
+
+```swift
+/// Each row makes one of these and drops it when the row leaves the list.
+private final class Row: LocalLibrary_ArticleRow {
+  private let anchor = ExactNativeView()
+  override var view: ExactNativeView { anchor }
+
+  override func update(_ props: Props) {
+    guard #available(iOS 18.4, macOS 15.4, *) else { return }
+    let (article, selected) = (props.article, props.selected)
+    anchor.appEntityUIElementProvider = { view, context in
+      let visible = context.requests.contains { request in
+        guard case .visible(let rect) = request else { return false }
+        return rect.intersects(view.bounds)
+      }
+      guard visible else { return [] }
+      return [
+        AppEntityUIElement(
+          identifier: EntityIdentifier(for: ArticleEntity.self, identifier: article),
+          bounds: view.bounds, state: .init(isSelected: selected))
+      ]
+    }
+  }
+}
+```
+
+The rectangle and the bounds are in the coordinates of the row's own view, so
+they stay right when the list scrolls or a row changes its height. The list
+keeps some rows ready outside the screen. They answer only if the rectangle
+reaches them. If the system asks for the selection and a rectangle at once, a
+selected row in the rectangle is in the answer twice, once from each view.
+
 On iOS, `bind` on a list needs a standalone app, so
 [build one from a clone of Exact](https://exact.expo.dev/docs/platforms/ios#build-a-standalone-simulator-app)
 to try this in Simulator. Siri also needs your entity type in the app's App
@@ -3287,15 +3465,21 @@ only the picker before sending the reply. The pending state can disable
 the button or replace its row with a progress indicator. The same action
 can also make the button's screen `inert`, for example to open a recorder
 over it. The picker stays with the nearest container from the press that
-is still mounted.
-Give each draft its own mounted container so replacing the draft
-dismisses the picker and discards its reply.
+is still mounted. Give each draft its own mounted container so replacing
+the draft dismisses the picker and discards its reply.
 
-If the sheet closes before presentation, another page or sheet covers
-the button's page or the sheet is in transition, `failure(result)`
-reports the code `busy` for a send named `result`. Start the call from
-a regular button in the page or in a native bar. Native alert actions do
-not grant user activation.
+The same action can also open or close a `dialog`, an alert, a popover or
+a menu. The call waits for that first. The picker then appears in front
+of a dialog that the action opened and leaves with that dialog, not with
+the container of the button. After a dialog closes, the picker appears over
+the screen behind it. A second call during the wait fails with `busy`, as
+does a wait longer than two seconds.
+
+If a modal route closes before presentation, another page or sheet covers
+the button's page or the sheet is in transition, `failure(result)` reports
+the code `busy` for a send named `result`. The action must not push a page
+or open a modal route in the same turn. Start the call from a button in
+the page, a native bar, a dialog, an alert or a menu.
 
 For browser authentication, declare `requires auth.redirect` and register
 a dedicated callback scheme in `host.ios.urlSchemes` or
@@ -3455,13 +3639,21 @@ Adding recording or changing the purpose requires a new binary.
 
 Use a `present` operation for Start. Check the live foreground session with
 `self.context.present(call)` and recheck authorization before starting
-updates. Never start on a scheduled wake or resume after termination.
+updates. Never start on a scheduled wake. After termination, resume only
+a recording that the user started, from
+[`launch()`](#run-a-module-at-launch-on-ios).
 Always authorization is refused. Stop updates on Stop, permission
 revocation and `destroy()`.
 
+Hold a [`CLBackgroundActivitySession`](https://developer.apple.com/documentation/corelocation/clbackgroundactivitysession)
+and read [`CLLocationUpdate.liveUpdates`](https://developer.apple.com/documentation/corelocation/cllocationupdate)
+while recording, as TrackProbe does. iOS then starts the app again if it ends
+the process during a recording. It does not for `startUpdatingLocation()`.
+Both types need `"minimumOS": "17.0"` under `host.ios`.
+
 The mode applies to the whole app. Only the approved recorder should
-enable it. Guard the assignment even when reusing the same Swift source
-in a foreground build. [Core Location terminates the app](https://developer.apple.com/documentation/corelocation/cllocationmanager/allowsbackgroundlocationupdates)
+enable it. With `startUpdatingLocation()`, guard the assignment even when
+reusing the same Swift source in a foreground build. [Core Location terminates the app](https://developer.apple.com/documentation/corelocation/cllocationmanager/allowsbackgroundlocationupdates)
 if the flag is true without the mode. `exact check ios` checks declarations
 and cannot detect every Swift assignment.
 
@@ -3474,6 +3666,44 @@ Use a bounded `lossless(n)` stream or buffer in the provider when every
 sample matters. Use `loss-tolerant(n)` if dropping samples is acceptable.
 A `latest-value` stream flushes on `CADisplayLink`, which pauses while the
 screen is locked.
+
+### Run a module at launch on iOS
+
+A module can rejoin work that outlived the process, such as a recording,
+before a window opens. Declare `requires app.launch` in `module.contract`,
+approve `app.launch` in the app's `grants` and add `launch()` to the module.
+Write the module in Swift, and use one of its operations, streams or views in
+the app, because an unused module is not linked.
+
+```swift
+final class RecorderModule: ExactModule {
+  func launch() {
+    guard UserDefaults.standard.bool(forKey: Track.recording) else { return }
+    if track.manager.authorizationStatus == .authorizedWhenInUse {
+      track.record()
+    } else {
+      track.stop()
+    }
+  }
+}
+```
+
+The app calls `launch()` once for each process, on the main actor, from
+[`application(_:willFinishLaunchingWithOptions:)`](https://developer.apple.com/documentation/uikit/uiapplicationdelegate/application(_:willfinishlaunchingwithoptions:)).
+That includes a launch in the background, where no window may follow. The
+first window takes over the same instance, so its calls and streams reach what
+`launch()` started. Closing that window calls `destroy()`. A later window makes
+a new instance without a call to `launch()`.
+
+Return quickly, because the app's first frame waits for `launch()`. Don't ask
+for a permission there: no window can show the prompt. A module that requires
+the grant and has no `launch()` does not compile. Adding the grant requires a
+new binary. `exact check` refuses a module that requires it on other hosts.
+
+The prebuilt iOS hosts have no launch hook. From an Exact checkout, run
+`exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`
+without a host pack, which links a standalone app. [Sign a device
+build](#sign-externally) separately.
 
 ## Open a link in the app
 

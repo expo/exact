@@ -2,7 +2,9 @@
 //! Kotlin checks the generated references against isolated provider sources.
 mod account;
 use crate::Result;
+use exact_module_schema::codegen::{declared_ids, id_type, kotlin_id};
 use exact_module_schema::{local, BundleContribution, ModuleSchema, Target, TypeRef};
+use exact_pkg_contacts as contacts;
 use exact_pkg_device as device;
 use exact_pkg_in_app_browser as browser;
 use exact_pkg_local_auth as local_auth;
@@ -11,6 +13,7 @@ use exact_pkg_notifications as notifications;
 use exact_pkg_passkeys as passkeys;
 use library::Library;
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::Path;
@@ -35,7 +38,12 @@ fn codec(t: &TypeRef, value: &str, depth: usize) -> Result<(String, String, Stri
         Bool => scalar("Boolean", "boolean"),
         Int { .. } => scalar("Long", "integer"),
         Float { .. } => scalar("Double", "number"),
-        Id { .. } | String { .. } => scalar("String", "text"),
+        Id { entity } => {
+            let ty = id_type(entity).to_string();
+            let read = format!("{ty}(args.text())");
+            (ty, read, format!("out.text({value}.value)"))
+        }
+        String { .. } => scalar("String", "text"),
         Bytes { .. } => scalar("ByteArray", "bytes"),
         Handle { .. } => return Err("Android local calls cannot encode handles".into()),
         Named { name } => (
@@ -73,8 +81,8 @@ fn bindings(
     provider: Option<(&str, &str)>,
 ) -> Result<Option<String>> {
     // Generate the whole selected slice in wire name order, including unused operations.
-    fn arg(f: &exact_module_schema::FieldDecl) -> (&str, &TypeRef) {
-        (&f.name, &f.ty)
+    fn arg(f: &exact_module_schema::FieldDecl) -> (&str, Cow<'_, TypeRef>) {
+        (&f.name, Cow::Borrowed(&f.ty))
     }
     let receiver = if provider.is_some() { "this" } else { pkg };
     let mut calls = BTreeMap::new();
@@ -98,7 +106,9 @@ fn bindings(
     for view in &schema.views {
         let tag = local::view_tag(&schema.package_id, &view.name);
         for cmd in &view.commands {
-            let mut fields: Vec<_> = cmd.args.iter().map(arg).collect();
+            // The view gets a map of names to values, where an ID is its string.
+            let wire = |f| (arg(f).0, Cow::Owned(f.ty.wire()));
+            let mut fields: Vec<_> = cmd.args.iter().map(wire).collect();
             let pairs = fields
                 .iter()
                 .enumerate()
@@ -108,7 +118,8 @@ fn bindings(
             let operation = &cmd.name;
             let target = fields.len();
             let call = format!("command(\"{tag}\", a{target}, \"{operation}\", mapOf({pairs}))");
-            fields.push(("target", &TypeRef::String { max_bytes: None }));
+            let target = TypeRef::String { max_bytes: None };
+            fields.push(("target", Cow::Owned(target)));
             let name = format!("{}.{}", view.name, cmd.name);
             calls.insert(name, (fields, &TypeRef::Unit, Some(call)));
         }
@@ -132,6 +143,9 @@ fn bindings(
             ));
         }
     } else {
+        for entity in declared_ids(schema) {
+            src.push_str(&kotlin_id(entity));
+        }
         for name in schema.enums.iter().map(|e| &e.name) {
             src.push_str(&format!("private fun put_{name}(out: Answer, v: String) = out.text(v)\nprivate fun get_{name}(args: Arguments) = args.text()\ninternal typealias `{name}` = String\n"));
         }
@@ -282,6 +296,7 @@ fn granted(
     root: &Path,
 ) -> Result<(ModuleSchema, Option<String>)> {
     let mut schema = match local::provider_interface(id) {
+        contacts::PACKAGE_ID => local::contacts_provider(plan, id, contacts::schema()),
         device::PACKAGE_ID => local::device_provider(plan, id, device::schema()),
         local_auth::PACKAGE_ID => local::local_auth_provider(plan, id, local_auth::schema()),
         location::PACKAGE_ID => local::location_provider(plan, id, location::schema()),
@@ -337,6 +352,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     };
     for id in packages.into_values().filter(|id| id.starts_with("local/")) {
         if let local::media::PACKAGE_ID
+        | contacts::PACKAGE_ID
         | device::PACKAGE_ID
         | local_auth::PACKAGE_ID
         | location::PACKAGE_ID
@@ -552,6 +568,11 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             custom_tabs = true;
             sources += 1;
             (schema, browser::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if local::provider_interface(id) == contacts::PACKAGE_ID {
+            let (schema, _) = granted(plan, id, &root)?;
+            write(dir, "Contacts.kt", contacts::ANDROID_SOURCE)?;
+            sources += 1;
+            (schema, contacts::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == local_auth::PACKAGE_ID {
             let (schema, permission) = permitted(plan, id, &root)?;
             // The permission is granted at install, so no call asks for it.

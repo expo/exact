@@ -205,7 +205,8 @@ pub(super) struct Native {
     mouse_press: bool,
     asks_context: bool,
     pressed_state: bool,
-    expanded_state: bool,
+    /// None until the control first says whether it is expanded.
+    expanded_state: Option<bool>,
     described: bool,
     applying: LazyCell<Rc<Cell<bool>>>,
     edit: Option<Rc<FieldEdit>>,
@@ -465,7 +466,6 @@ pub(super) use roles::structure;
 pub(super) use roles::structures;
 use roles::{role, standalone_image};
 pub(super) use rows::{plain as plain_row, Mounts};
-#[cfg(feature = "commands")]
 pub(super) mod history;
 
 impl Native {
@@ -475,6 +475,10 @@ impl Native {
             .map(|scroll| &scroll.content)
             .or(self.content.as_ref())
             .unwrap_or_else(|| self.widget.downcast_ref().unwrap())
+    }
+
+    pub fn holds_text(&self) -> bool {
+        self.edit.is_some()
     }
 
     pub fn reusable(&self, c: &Control) -> bool {
@@ -584,6 +588,16 @@ impl Native {
                 let observe = editor.observe(tx.clone(), field.upcast_ref(), applying.clone());
                 let changed = editor.changed(applying.clone());
                 field.connect_preedit_changed(move |_, text| observe(text));
+                let (weak, writes) = (Rc::downgrade(editor), applying.clone());
+                field.buffer().connect_insert_text(move |b, at, text| {
+                    let Some(edit) = weak.upgrade() else { return };
+                    let value = || b.text(&b.start_iter(), &b.end_iter(), true);
+                    let Some(fits) = edit.cut(value, text, &writes) else {
+                        return;
+                    };
+                    b.stop_signal_emission_by_name("insert-text");
+                    b.insert(at, &text[..fits]);
+                });
                 field.buffer().connect_changed(move |b| {
                     let (start, end) = b.bounds();
                     changed(b.text(&start, &end, true).into());
@@ -607,6 +621,15 @@ impl Native {
                 let editor = edit.as_ref().unwrap();
                 let observe = editor.observe(tx.clone(), text.upcast_ref(), applying.clone());
                 text.connect_preedit_changed(move |_, text| observe(text));
+                let (weak, writes) = (Rc::downgrade(editor), applying.clone());
+                text.connect_insert_text(move |field, text, at| {
+                    let Some(edit) = weak.upgrade() else { return };
+                    let Some(fits) = edit.cut(|| field.text(), text, &writes) else {
+                        return;
+                    };
+                    field.stop_signal_emission_by_name("insert-text");
+                    field.insert_text(&text[..fits], at);
+                });
                 let changed = editor.changed(applying.clone());
                 field.connect_changed(move |v| changed(v.text().into()));
                 let submit = tx.clone();
@@ -740,7 +763,7 @@ impl Native {
             link: c.link.clone(),
             role: c.role,
             pressed_state: false,
-            expanded_state: false,
+            expanded_state: None,
             described: false,
             applying,
             edit,
@@ -784,7 +807,15 @@ impl Native {
             }
         }
         if let Some(icon) = w.downcast_ref::<gtk4::Image>() {
+            if icon.icon_name().as_deref() != c.symbol {
+                icon.set_icon_name(c.symbol);
+            }
             icon.set_pixel_size(c.rect.w.min(c.rect.h));
+            icon.set_direction(if c.rtl {
+                gtk4::TextDirection::Rtl
+            } else {
+                gtk4::TextDirection::None
+            });
         }
         if self.content.is_some() {
             properties.push_str("padding: 0; border: 0;");
@@ -902,11 +933,13 @@ impl Native {
         let pressed = c.state & state::PRESSED != 0;
         let tri = |yes| if yes { Tri::True } else { Tri::False };
         if c.state & (state::EXPANDED | state::COLLAPSED) != 0 {
-            self.expanded_state = true;
+            if self.expanded_state.replace(true).is_none() && w.is::<Button>() {
+                disclosure::press_once(w);
+            }
             w.update_state(&[State::Expanded(Some(c.state & state::EXPANDED != 0))]);
-        } else if self.expanded_state {
+        } else if self.expanded_state == Some(true) {
             w.reset_state(gtk4::AccessibleState::Expanded);
-            self.expanded_state = false;
+            self.expanded_state = Some(false);
         }
         match c.role {
             Role::Tab | Role::Treeitem | Role::Option => {
@@ -962,6 +995,7 @@ impl Native {
             field.set_input_purpose(purpose);
             field.set_input_hints(hints);
             let edit = self.edit.as_ref().unwrap();
+            edit.limit.set(c.meta.maxlength());
             edit.advance.set(
                 c.meta
                     .preferences
@@ -972,7 +1006,6 @@ impl Native {
             let differs = || field.text().as_str() != c.title;
             if edit.ready(ack, differs) && differs() {
                 self.applying.set(true);
-                #[cfg(feature = "commands")]
                 history::invalidate(edit);
                 replace_entry(field, &c.title);
                 self.applying.set(false);
@@ -1006,6 +1039,7 @@ impl Native {
             field.set_input_hints(hints);
             field.update_property(&[Property::Label(name), Property::MultiLine(true)]);
             let edit = self.edit.as_ref().unwrap();
+            edit.limit.set(c.meta.maxlength());
             hints::apply(field, c, edit);
             let buffer = field.buffer();
             let differs = || {

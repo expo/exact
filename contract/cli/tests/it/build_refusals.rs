@@ -785,6 +785,86 @@ component App:
     }
 }
 
+#[test]
+fn a_loop_and_its_conditions_give_a_map_their_children() {
+    let app = App::new("map-loop");
+    let manifest = r#"{"app":{"id":"example.shops","name":"Shops"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"/style.json"}}}"#;
+    app.write("app.json", manifest);
+    fs::create_dir_all(app.0.join("assets")).unwrap();
+    for name in ["pin.png", "pin-on.png"] {
+        app.write(&format!("assets/{name}"), "picture");
+    }
+    let source = r##"use Map, MapCenter, MapMarker from "@exact/maps"
+type Shop = { id: string, name: string, at: MapCenter, near: MapCenter[], open: bool, picture: string? }
+fn map(n: number) -> number = n
+component App:
+  state shops: Shop[] = []
+  state chosen = ""
+  state old: MapMarker[] = []
+  action choose(id: string):
+    chosen = id
+    old = [MapMarker(id="old", coordinate=MapCenter(latitude=1, longitude=2), label="Old")]
+  view:
+    column:
+      map center=MapCenter(latitude=1, longitude=2) zoom=12 width=300 height=320 markerpress=choose:
+        map-marker id="home" coordinate=MapCenter(latitude=1, longitude=2) label="Home"
+        for shop, index in shops key=shop.id:
+          if shop.open:
+            map-marker coordinate=shop.at label=`${index + map(1)}` title=shop.name image=(shop.id == chosen ? "assets/pin-on.png" : "assets/pin.png") anchor="bottom"
+          else:
+            map-marker coordinate=shop.at label=shop.name image=shop.picture
+          for near in shop.near key=`${shop.id}-${near.latitude}`:
+            map-polyline coordinates=[shop.at, near] color="#d42e12" width=4 zIndex=1
+      map center=MapCenter(latitude=1, longitude=2) zoom=12 width=300 height=320 markers=old
+"##;
+    let path = app.0.join("app.contract");
+    let refusal = |source: &str, target: &str| {
+        app.write("app.contract", source);
+        let mut session = contract::CompileSession::default();
+        let checked = session.check_target(&path, Some(target), &mut Default::default());
+        let checked = checked.and_then(|app| {
+            let contract::PortCompiled::Ordinary(plan, map) = app else {
+                unreachable!("the app has no port");
+            };
+            contract::check_plan_target(&plan, target, Some(&map), &path)
+        });
+        checked.map_or_else(|errors| errors[0].to_string(), |()| String::new())
+    };
+    for target in ["ios", "macos", "web"] {
+        assert_eq!(refusal(source, target), "", "{target}");
+    }
+    for (from, to, says) in [
+        ("assets/pin.png", "assets/pun.png", "not a file of the app"),
+        (
+            "assets/pin.png",
+            "https://example.com/pin.png",
+            "not a file of the app",
+        ),
+        ("assets/pin.png", "symbol:heart", "symbol:sf/"),
+        (r#"anchor="bottom""#, r#"anchor="top""#, "anchor"),
+        ("image=shop.picture", "image=index", "image"),
+        ("key=shop.id", "key=shop.at", "id"),
+        (
+            "        for shop, index",
+            "        text \"No\"\n        for shop, index",
+            "under map",
+        ),
+        (
+            "zoom=12 width=300 height=320 markers=old",
+            "zoom=12 mapType=\"mute\" markers=old",
+            "mapType",
+        ),
+    ] {
+        let wrong = source.replacen(from, to, 1);
+        assert_ne!(wrong, source, "{from}");
+        let message = refusal(&wrong, "ios");
+        assert!(message.contains(says), "{to}: {message}");
+    }
+    let muted = source.replace("markers=old", "markers=old mapType=\"muted\"");
+    assert_eq!(refusal(&muted, "ios"), "");
+    assert!(refusal(&muted, "web").contains("styleUrl"));
+}
+
 fn conditional_markers(name: &str, declarations: &str, members: &str) {
     let app = App::new(name);
     app.write(
@@ -822,7 +902,7 @@ fn conditional_markers_with_action_flat() {
 }
 
 #[test]
-fn barcode_scanner_needs_ios_its_grant_and_known_formats() {
+fn barcode_scanner_needs_a_host_its_grant_and_known_formats() {
     let app = App::new("barcode-scanner");
     let manifest = |rest: &str| {
         app.write(
@@ -863,8 +943,11 @@ component App:
         contract::reached_module_slices(&plan),
         [("@exact/barcode-scanner".into(), "core".into())]
     );
-    contract::check_plan_target(&plan, "ios", None, &file).unwrap();
-    for target in ["android", "macos", "web", "linux", "windows", "tvos"] {
+    for target in ["ios", "web"] {
+        contract::check_plan_target(&plan, target, None, &file).unwrap();
+        contract::preflight(&app.0, Some(target)).unwrap();
+    }
+    for target in ["android", "macos", "linux", "windows", "tvos"] {
         let errors = contract::preflight(&app.0, Some(target)).unwrap_err();
         assert_eq!(errors.len(), 1, "{target}: {errors:?}");
         assert_eq!(errors[0].code, "contract-module-target-unsupported");

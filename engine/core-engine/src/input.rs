@@ -28,6 +28,8 @@ pub(super) fn field_kind(action: &FieldAction) -> EventKind {
     match action {
         Focus => EventKind::Focus,
         Hover(_) => EventKind::Hover,
+        #[cfg(feature = "context-input")]
+        ContextMenu => EventKind::Contextmenu,
         Dialog(input) if input.command.is_none() => EventKind::Cancel,
         Dialog(_) => EventKind::Press,
         Control(ControlEdit::Adjust { commit: false, .. }) => EventKind::Input,
@@ -338,6 +340,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if self.recorded_blur(target, kind).is_some() {
                 return true;
             }
+            #[cfg(exact_tab_images)]
+            if super::tab_bar::owns_image(scene, t.node, kind) {
+                return true;
+            }
             let field_event = matches!(
                 kind,
                 E::Focus | E::Blur | E::Key | E::RequestClose | E::MarkedInput | E::CompositionEnd
@@ -367,11 +373,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let accepts = |scene: &Snapshot, t: &Target| {
             scene.accepts_target_with(t, |node| self.scene_inert(scene, node))
         };
-        #[cfg(all(feature = "form-controls", exact_dynamic_host, not(exact_native)))]
+        #[cfg(all(
+            any(feature = "form-controls", feature = "context-input"),
+            exact_dynamic_host,
+            not(exact_native)
+        ))]
         if let Event::Field { action, .. } = input {
-            // Receiving a crossing or a control action need not grant a press.
+            // Receiving a crossing, a secondary click or a control action need not grant a press.
             use exact_engine_api::{ControlEdit, FieldAction};
             let kind = match action {
+                #[cfg(feature = "context-input")]
+                FieldAction::ContextMenu => None,
                 FieldAction::Hover(_) => None,
                 FieldAction::Control(ControlEdit::Adjust { .. }) => Some(Kind::Range),
                 FieldAction::Dialog(d) if d.command.is_none() => Some(Kind::Box),
@@ -1052,11 +1064,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             #[cfg(exact_host_appkit)]
             NativeEvent::HistorySwipe => self.history_swipe(target, request, value, writes),
-            #[cfg(exact_mac_paste)]
+            #[cfg(exact_paste)]
             NativeEvent::Paste => {
-                #[cfg(not(exact_mac_paste_html))]
+                #[cfg(not(exact_paste_html))]
                 let record = controls::clipboard_event(value).filter(|_| request == 0);
-                #[cfg(exact_mac_paste_html)]
+                #[cfg(exact_paste_html)]
                 let record = controls::clipboard_html_event(
                     value,
                     request,

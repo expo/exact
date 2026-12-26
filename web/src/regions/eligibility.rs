@@ -1,6 +1,6 @@
 //! Which routed apps split, and which cold documents keep their whole activation.
 use super::*;
-use crate::route_loading::{holding, HEIGHT_DRAG, ROUTE_TESTS, WINDOW_MODE};
+use crate::route_loading::{holding, HEIGHT_DRAG, ROUTE_TESTS, TOOLS, WINDOW_MODE};
 
 pub(crate) fn can_defer(plan: &Plan) -> bool {
     // A local route move or stack expression can use earlier entries.
@@ -28,7 +28,7 @@ pub(crate) fn own_selection(
     }
     let arms = selection(plan, runner);
     let mut selected = plan.selection();
-    selected.facts.route_arms = Some(arms.clone());
+    selected.facts.route_arms = Some(arms.clone()).into();
     let views = stack_views(&selected);
     let timers: Vec<_> = plan.timers.indices().collect();
     (views.is_empty() && !needs_router(&selected, &timers, &views)).then_some(arms)
@@ -126,6 +126,7 @@ pub(crate) fn data_blockers(plan: &Plan) -> Vec<&'static str> {
         ),
         (!shell && crate::window_mode::enabled(plan), WINDOW_MODE),
         (crate::height_drag::releases(plan), HEIGHT_DRAG),
+        (crate::webmcp::enabled(plan), TOOLS),
     ])
 }
 
@@ -153,6 +154,7 @@ pub(super) fn supports_deferred_regions(plan: &Plan) -> bool {
         && plan.resources.is_empty()
         && plan.mutations.is_empty()
         && !crate::commands::browser(plan)
+        && !crate::webmcp::enabled(plan)
         // The scalar handoff cannot carry a language choice or a pending table.
         && !crate::commands::selected(plan).locale
         && !crate::window_mode::enabled(plan)

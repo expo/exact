@@ -143,7 +143,7 @@ pub(crate) fn picked_values(
     not(exact_core_product),
     exact_file_input,
     feature = "form-controls",
-    all(exact_native, any(exact_mac_paste, exact_mac_file_drops))
+    all(exact_native, any(exact_paste, exact_mac_file_drops))
 ))]
 fn picked_path(path: &str) -> bool {
     path.strip_prefix("app:/tmp/picked/")
@@ -151,7 +151,7 @@ fn picked_path(path: &str) -> bool {
 }
 
 /// A host sends the copied files, one path a line, then a NUL and the pasted text.
-#[cfg(any(test, all(exact_native, exact_mac_paste)))]
+#[cfg(any(test, all(exact_native, exact_paste)))]
 pub(super) fn clipboard_event(wire: &str) -> Option<exact_plan::Value> {
     use exact_plan::Value;
     let (paths, text) = wire.split_once('\0')?;
@@ -166,7 +166,7 @@ pub(super) fn clipboard_event(wire: &str) -> Option<exact_plan::Value> {
 
 /// The host sends `bytes` of HTML before the text. A plan whose handlers do not read it has no
 /// field for it.
-#[cfg(any(test, all(exact_native, exact_mac_paste_html)))]
+#[cfg(any(test, all(exact_native, exact_paste_html)))]
 pub(super) fn clipboard_html_event(
     wire: &str,
     bytes: u64,
@@ -422,6 +422,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Verdict::Dropped;
                 }
                 return self.deliver_action(id, kind, Some(Value::Bool(*entered)), writes);
+            }
+            #[cfg(feature = "context-input")]
+            ContextMenu => {
+                let kind = exact_plan::EventKind::Contextmenu;
+                return match session.handler(id, kind) {
+                    Some(_) => self.deliver_action(id, kind, None, writes),
+                    None => Verdict::Dropped,
+                };
             }
             #[cfg(feature = "form-controls")]
             Dialog(input) => {

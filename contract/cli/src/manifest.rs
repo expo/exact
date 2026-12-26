@@ -96,6 +96,9 @@ pub struct EventStream {
     pub on_end: Option<String>,
     /// Maximum interval between incoming bytes.
     pub idle_ms: Option<u64>,
+    /// Open another connection when one drops, after a growing delay.
+    #[serde(default)]
+    pub reconnect: bool,
 }
 
 /// A stream bound to the plan that issues the request.
@@ -113,6 +116,8 @@ pub struct ResolvedStream {
     pub on_end: Option<exact_plan::ActionsId>,
     /// Transport idle deadline in milliseconds.
     pub idle: u64,
+    /// Whether a dropped connection opens again.
+    pub reconnect: bool,
 }
 
 impl EventStream {
@@ -185,6 +190,7 @@ impl EventStream {
             on_open: self.on_open.as_deref().map(callback).transpose()?,
             on_end: self.on_end.as_deref().map(callback).transpose()?,
             idle,
+            reconnect: self.reconnect,
         })
     }
 }
@@ -223,6 +229,14 @@ impl Manifest {
         self.json["frame_health"]["mode"] == "core"
     }
 
+    /// Whether the app lets a module run at each start of the process.
+    pub fn runs_at_launch(&self) -> bool {
+        let grants = self.json["grants"].as_array();
+        grants.is_some_and(|grants| {
+            (grants.iter()).any(|grant| grant == exact_module_schema::local::LAUNCH)
+        })
+    }
+
     /// Check standalone features before dispatch to a linker or desktop packager.
     pub fn needs_standalone_build(
         manifest: &Result<Self, Vec<crate::PreflightDiagnostic>>,
@@ -234,11 +248,12 @@ impl Manifest {
             Ok(m) => {
                 m.json.get("controls").is_some()
                     || !m.data_actor().is_empty()
-                    // The prebuilt iOS hosts link no sign-in, account collection or watch app.
+                    // The prebuilt iOS hosts link no sign-in, account collection, watch app or launch hook.
                     || (ios_development
                         && (m.frame_health_core()
                             || m.json.get("auth").is_some()
-                            || m.json.get("watch").is_some()))
+                            || m.json.get("watch").is_some()
+                            || m.runs_at_launch()))
                     || ((ios_development || matches!(host, "macos" | "linux" | "windows"))
                         && m.json.get("share_target").is_some())
             }
@@ -267,6 +282,14 @@ impl Manifest {
             .flatten()
             .filter_map(|name| name.as_str().map(str::to_owned))
             .collect()
+    }
+
+    /// Whether a `canvas` can hold the app's own Rust, a game world or a surface.
+    pub fn draws_in_rust(&self) -> bool {
+        ["worlds", "surfaces"].iter().any(|key| {
+            let rows = self.json[*key].as_object();
+            rows.is_some_and(|rows| !rows.is_empty())
+        })
     }
 
     /// Restrict retained realms to standalone development hosts (LLP 1192 D1).
@@ -437,6 +460,21 @@ impl Manifest {
             ("auto", "android") if !development => Ok("wasm"),
             _ => Ok("native"),
         }
+    }
+
+    /// Whether `host.<platform>.updates` asks for every expression in the release, so that a
+    /// signed update can use one that the build's own plan lacks (LLP 1172.014 E2).
+    pub fn updates_use_any_expression(&self, platform: &str) -> Result<bool, String> {
+        let path = format!("/host/{platform}/updates");
+        let Some(updates) = self.json.pointer(&path) else {
+            return Ok(false);
+        };
+        if *updates == serde_json::json!({"expressions": "any"}) {
+            return Ok(true);
+        }
+        Err(format!(
+            "host.{platform}.updates takes {{\"expressions\": \"any\"}}. Omit it to link only the expressions of the app."
+        ))
     }
 
     /// Where a language's module runs on `platform` (LLP 1027.002 D1, §6):

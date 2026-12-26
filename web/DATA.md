@@ -61,7 +61,7 @@ Use `on failed(e)` to act once per accepted failure. The handler gets that send'
 
 When a resource's or mutation's TypeScript export throws or rejects, the `code` of its `Failure` is the error's `code` data property, such as `"E_CONFLICT"`, if that is a string of 1 to 64 printable ASCII characters without spaces. Otherwise the code is `"error"`. Read it with `match failure(saved) { case some(x) => x.code, case none => "" }`.
 
-On an HTTP status outside 200–299, Exact checks the JSON object's own top-level `reason` first, then the field named by `refusal` on the source or its `api`. The first nonempty string supplies both `Failure.code` and `Failure.reason`. For example, with `refusal "error"`, a 409 with `{"error":"duplicate_post"}` gives `"duplicate_post"` for both. If neither field qualifies, `code` is `"error"` and `reason` is `""`. Only successful replies use `pointer`.
+On an HTTP status outside 200–299, Exact checks the JSON object's own top-level `reason` first, then the member that `refusal` names on the source or its `api`, or the nested one at its JSON Pointer. The first nonempty string supplies both `Failure.code` and `Failure.reason`. For example, with `refusal "error"`, a 409 with `{"error":"duplicate_post"}` gives `"duplicate_post"` for both. If neither field qualifies, `code` is `"error"` and `reason` is `""`. Only successful replies use `pointer`.
 
 Move each authenticated write from the old `answer` dispatcher to a declared HTTP source. The source owns the method, URL, headers and body. The action sends the mutation and its `refreshes` clause names the reads to reload. Express an optimistic local change on the web as a Contract state write and handle the mutation's pending and failure states in the UI.
 
@@ -270,7 +270,17 @@ If each event wraps the value, name its place with `pointer "/data/message"` in 
 
 A stream takes no `keep`, because an old event would look live. It takes no `pages`, because a page has one reply. It takes no `for`, because a browser allows six connections to a host over HTTP/1.1 and each row would hold one. Ask your server for one stream that carries every row.
 
-A stream that ends stays closed. To open it again after a growing delay, set a state in `on_end` and wait in a [task](../docs/site/pages/contract.md):
+To open a dropped connection again, set `reconnect` in `app.json`:
+
+```json
+{"event_streams": {"event": {"on_event": "record", "on_open": "opened", "reconnect": true}}}
+```
+
+Exact waits 1, 2, 4, 8, 16 and then 30 seconds between attempts. An event, or a connection that lasted 30 seconds, starts the delay at 1 second again. While Exact waits and connects, `event` keeps its last value and `pending(event)` is true, so a page can show “Reconnecting”. Each new connection runs `on_open`. `refresh event` connects at once.
+
+A connection counts as dropped when the network fails, `idle_ms` passes in silence, the server closes it for any reason, or the server answers with status 429 or 5xx. To stop a stream that has finished, close its gate from `on_event`. A malformed event, another status or a wrong content type ends the stream, because a new connection would not repair it. Only then does `on_end` run.
+
+Without `reconnect`, a stream that ends stays closed. For another schedule, set a state in `on_end` and wait in a [task](../docs/site/pages/contract.md):
 
 ```contract
   action record:
@@ -287,7 +297,7 @@ A stream that ends stays closed. To open it again after a growing delay, set a s
 
 An `on_end` action that changes an argument opens the next connection at once, so do not count tries in an argument.
 
-A malformed event stops this reader. Earlier commits remain visible. Refresh explicitly to reconnect. Use a new snapshot or a separate history request to recover a gap. The example preserves order within one connection. It offers no replay guarantee. Other targets refuse the stream declaration. Use the static web build to check this entry.
+A malformed event stops this reader. Earlier commits remain visible. Refresh the resource to open the stream again. Use a new snapshot or a separate history request to recover a gap. The example preserves order within one connection. It offers no replay guarantee. Other targets refuse the stream declaration. Use the static web build to check this entry.
 
 ## Preview a selected Markdown document
 

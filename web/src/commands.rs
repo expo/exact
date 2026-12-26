@@ -49,6 +49,8 @@ pub(crate) struct Selection {
     geometry: bool,
     range: bool,
     metrics: bool,
+    /// Whether an action calls `elementFromPoint`, and `elementsFromPoint`.
+    point: (bool, bool),
     popover: bool,
     pub(crate) context: bool,
     pub(crate) picture: bool,
@@ -67,6 +69,8 @@ pub(crate) struct Selection {
     pub(crate) root_font: bool,
     haptic: bool,
     sounds: bool,
+    /// A sound that repeats until it is stopped or its page is left.
+    sound_loops: bool,
     pub window: bool,
     pub(crate) open_window: bool,
     /// True only when a synchronous user-input handler reaches a command requiring
@@ -206,7 +210,7 @@ pub(crate) fn command_roots(plan: &Plan) -> Vec<Code> {
         return crate::regions::codes(plan);
     }
     let mut roots = crate::active::handler_roots(plan, |_| true);
-    let replies = plan.mutation_actions();
+    let replies = plan.eventless_actions();
     let timers = plan.timers.iter().map(|t| t.action);
     let actions = replies.chain(timers).chain(plan.facts.replies.actions());
     roots.extend(actions.map(|id| plan.action(id).body));
@@ -337,6 +341,8 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     Some(Stdlib::Frame | Stdlib::Measure) => seen.geometry = true,
                     Some(Stdlib::RangeFrame) => seen.range = true,
                     Some(Stdlib::ScrollMetrics) => seen.metrics = true,
+                    Some(Stdlib::ElementFromPoint) => seen.point.0 = true,
+                    Some(Stdlib::ElementsFromPoint) => seen.point.1 = true,
                     Some(Stdlib::QuerySelectorAll) => seen.browser = true,
                     _ => {}
                 }
@@ -394,6 +400,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.root_font |= name == "setRootFontSize";
                     seen.haptic |= name == "haptic";
                     seen.sounds |= exact_plan::SOUND_COMMANDS.contains(&name);
+                    seen.sound_loops |= name == "playSound" && instruction.args[1] == 7;
                     seen.event_commands |= matches!(name, "preventDefault" | "stopPropagation");
                 }
             }
@@ -403,6 +410,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             || seen.geometry
             || seen.range
             || seen.metrics
+            || seen.point != (false, false)
             || seen.popover
             || seen.element_command
             || seen.fields;
@@ -1074,6 +1082,12 @@ pub(crate) fn wire(
             let metrics = include_str!("scroll-metrics.js");
             script.push_str(&crate::page_scroll::select(plan, "page", metrics));
         }
+        let (one, all) = selection.point;
+        if one || all {
+            let point = select_template(include_str!("element-from-point.js"), "one", one);
+            let point = select_template(&point, "all", all);
+            script.push_str(&crate::events::compact_script(&point));
+        }
         script.push_if(selection.fields, "/*field-command*/");
         script.push_if(
             selection.request_fullscreen,
@@ -1106,21 +1120,28 @@ pub(crate) fn wire(
     }
     script.push_if(selection.root_font, include_str!("root-font.js"));
     if selection.sounds {
+        let loops = selection.sound_loops;
         let files: Vec<_> = played_sounds(plan)
             .into_iter()
             .map(|sound| {
                 let path = plan.str(sound.src);
-                (
-                    path,
-                    (
-                        crate::assets::url_for(plan, path),
-                        sound.frames as f64 / sound.rate as f64,
-                    ),
-                )
+                let url = crate::assets::url_for(plan, path);
+                let mut file = vec![
+                    serde_json::json!(url),
+                    serde_json::json!(sound.frames as f64 / sound.rate as f64),
+                ];
+                if loops {
+                    file.push(serde_json::json!(sound.rate));
+                }
+                (path, file)
             })
             .collect();
         let files = crate::sanitize::escape_inline_script(&serde_json::to_string(&files).unwrap());
-        script.push_str(&include_str!("sounds.js").replace("SOUND_FILES", &files));
+        let modal = crate::routes::split::has_presentation(plan);
+        let source = select_template(include_str!("sounds.js"), "loop-modal", modal);
+        let source = select_template(&source, "loop-routes", activated);
+        let source = select_template(&source, "loop", loops);
+        script.push_str(&source.replace("SOUND_FILES", &files));
     }
     if selection.haptic {
         let kinds = serde_json::to_string(&exact_plan::HAPTIC_KINDS).unwrap();
@@ -1142,9 +1163,13 @@ pub(crate) fn wire(
         if selection.locale {
             crate::texts::publish(plan, &mut turn)?;
         }
+        let turn = select_template(&turn, "loop", selection.sound_loops);
         let kept = activated && scrolls_placed(plan);
         let turn = select_template(&turn, "kept", kept);
         let turn = select_template(&turn, "covered", covers);
+        // A `behavior` or a `scroll-behavior` names a smooth scroll.
+        let glides = selection.scrolls && plan.strings.iter().any(|s| s == "smooth");
+        let turn = select_template(&turn, "glides", glides);
         script.push_str(&select_template(
             &turn,
             "commit-blur",

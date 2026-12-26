@@ -583,24 +583,11 @@ fn reached(
     regions
 }
 
-pub(crate) fn owns_intersection(plan: &Plan, node: &NodesRow) -> bool {
-    contains(plan, node, true) || first_prop(plan, node, PropId::IntersectMargin).is_some()
-}
-
 pub(crate) fn contains_node(plan: &Plan, node: &NodesRow) -> bool {
-    contains(plan, node, false)
-}
-
-fn contains(plan: &Plan, node: &NodesRow, stop_at_list: bool) -> bool {
-    for site in crate::mode::ancestry(plan, crate::mode::parent(plan, node)) {
-        if NodeType::from_wire(plan.node(site).node_type) == Some(NodeType::List) {
-            let window = pitch(plan, site).is_some();
-            if window || stop_at_list {
-                return window;
-            }
-        }
-    }
-    false
+    crate::mode::ancestry(plan, crate::mode::parent(plan, node)).any(|site| {
+        NodeType::from_wire(plan.node(site).node_type) == Some(NodeType::List)
+            && pitch(plan, site).is_some()
+    })
 }
 
 pub(crate) fn widgets(plan: &Plan) -> bool {
@@ -962,12 +949,12 @@ pub(crate) fn runtime(
     // A slot that the first script made or adopted has a key. Its published item can be stale.
     let baked = publication.is_some();
     source.push_if(baked, include_str!("list-window-baked.js"));
-    let keyed = baked || selection.scroll || selection.keep;
+    // A development host finds a row by its key (`revealRow`).
+    let keyed = development || baked || selection.scroll || selection.keep;
     source.push_if(keyed, include_str!("list-window-item.js"));
     source.push_if(selection.scroll, include_str!("list-window-scroll.js"));
     source.push_if(selection.keep, include_str!("list-window-keep.js"));
     source.push_if(selection.holds_end, include_str!("list-window-end.js"));
-    source.push_if(intersection, include_str!("list-window-intersection.js"));
     if selection.lazy {
         source.push_str(include_str!("list-window-lazy.js"));
         source.push_if(selection.recycle, include_str!("list-window-reuse.js"));

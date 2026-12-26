@@ -663,13 +663,15 @@ impl Emitter<'_> {
                 *span,
             ));
         }
-        let receives = |m: &&contract_syntax::MutationDecl| {
-            m.mode == contract_syntax::MutationMode::Parallel && m.then.is_some()
+        let takes = |name: &str| {
+            let action = self.root.actions.iter().find(|a| a.name == name);
+            action.is_some_and(|a| !a.params.is_empty())
         };
-        if let Some(m) = self.root.mutations.iter().find(receives) {
+        let mut thens = self.root.mutations.iter().filter_map(|m| m.then.as_ref());
+        if let Some((_, span)) = thens.find(|(name, _)| takes(name)) {
             return Err(refuse(
-                "Lean cannot represent `then` on a `parallel` mutation. Check the action with a hostless test",
-                m.span,
+                "Lean cannot represent a `then` action that takes the answer. Check the handler with a hostless test",
+                *span,
             ));
         }
         Ok(())
@@ -739,6 +741,15 @@ impl Emitter<'_> {
     fn tasks_list(&self, root: &Component) -> Result<String, CompileError> {
         let mut tasks = Vec::new();
         for t in &root.tasks {
+            let mount = t.gate.is_none() && t.key.is_none();
+            let delay = &t.timer.0;
+            let computed = !matches!(delay, Expr::Number(..));
+            if computed && (t.kind == TaskKind::Every || t.kind == TaskKind::After && mount) {
+                return Err(refuse(
+                    "Lean represents a computed delay only in `after` on a task with `when` or `key=`. Check this task with a hostless test",
+                    delay.span(),
+                ));
+            }
             let kind = match t.kind {
                 TaskKind::Every => ".every",
                 TaskKind::After => ".after",

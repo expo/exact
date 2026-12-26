@@ -296,6 +296,11 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   #endif
   var waitingForRow: SheetOpener?
   var moving: Bool { controllers.values.contains { $0.isBeingPresented || $0.isBeingDismissed } }
+  /// No dialog is opening, closing or waiting to do so.
+  var settled: Bool {
+    !moving && pendingShowOrder.isEmpty && replacing.isEmpty
+      && dismissEpochs.values.allSatisfy { $0.controller()?.presentingViewController == nil }
+  }
   init(_ host: SessionView) { self.host = host }
   func row(_ id: UInt32) -> ExactSceneDialog? {
     let dialog: ExactSceneDialog? = host?.snapshot?.row(id, .dialog)
@@ -1139,7 +1144,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       }
     }
   }
-  @discardableResult func activate(_ id: UInt32, value: String = "") -> Bool {
+  /// `opener` replaces a menu item as the place of the dialog. UIKit shows no view for the item.
+  @discardableResult func activate(
+    _ id: UInt32, value: String = "", from opener: UInt32? = nil
+  ) -> Bool {
     guard let host = host, let s = host.snapshot else { return false }
     let part: ExactSceneDialogPart? = s.row(id, .dialogpart)
     let invocation: ExactSceneInvocation? = s.row(id, .invocation)
@@ -1152,7 +1160,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     guard let captured = s.nativeTarget(id) else { return false }
     host.nativeInput(captured, .activate, value: value)
     switch i.command {
-    case 1, 4: show(i.target, invoker: id)
+    case 1, 4: show(i.target, invoker: opener ?? id)
     case 2, 5:
       removePendingShow(i.target)
       if controllers[i.target].map(isRetiring) != true { close(i.target) }

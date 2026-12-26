@@ -180,6 +180,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "command.requestFullscreen" | "handlers.event.fullscreenchange" => "Remove this use from the native entry. Only the web can show an individual element full screen.",
         "command.exitFullscreen" => "Remove this call from this entry. Only the web and macOS support it.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
+        "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => "Only the web answers what is under a point. Put the handler on each element that can be under it, or compare the point with `frame(id)`.",
         "command.format" => FORMAT_REPAIR,
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.fit" => "Omit `text-fit`. `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"` cuts off a long line at its font size.",
@@ -457,10 +458,6 @@ pub(super) fn push_admission_missing(
         })) {
             let hint = "Keep `user-select=\"text\"` and put the action on a separate button on iOS. macOS and the web support both on the same paragraph.";
             (format!("On iOS, a context menu (`contextmenu` or `contextPopover`) and `user-select=\"text\"` need the same long press to open the context menu and the edit menu. {hint}"), Some(hint.into()))
-        } else if host == "ios" && key == "handlers.event.paste" {
-            let repair = format!("{} For attachments from Files, use a separate image picker (`input type=\"file\" accept=\"image/*\" change=picked`).", binding_repair(key).unwrap_or_default());
-            let message = format!("iOS does not support `paste=` handlers ({uses}). {repair}");
-            (message, Some(repair))
         } else {
             let hint = guidance_for(key, count, sites).or_else(|| binding_repair(key).map(String::from));
             let mut msg = format!("{host} host does not admit `{key}` ({uses})");
@@ -700,6 +697,11 @@ fn span_to_range(
 
 #[test]
 fn select_repairs_distinguish_host_support_from_invalid_children() {
+    for name in ["elementFromPoint", "elementsFromPoint"] {
+        assert!(binding_repair(&format!("stdlib.{name}"))
+            .unwrap()
+            .contains("Only the web"));
+    }
     assert!(binding_repair("select.options")
         .unwrap()
         .contains("button for each choice"));

@@ -64,6 +64,8 @@ pub const MAX_LAYOUT_DEPTH: u16 = 256;
 /// Whether a native button's text reservation, the titles named by `-exact-sizing-titles`,
 /// takes part in its size.
 pub const SIZING_TITLES: bool = cfg!(any(not(exact_core_product), exact_sizing_titles));
+/// Whether the second of two texts in a native button's column takes a line of its own.
+pub const BUTTON_SUBTITLES: bool = cfg!(any(not(exact_core_product), exact_button_subtitles));
 /// The grid solver's limit on the tracks of one axis (LLP 1186): a bare grid takes a
 /// row for each in-flow child.
 pub const GRID_TRACK_LIMIT: usize = 4096;
@@ -243,6 +245,8 @@ impl<M: GridMeasure> TextMeasurer for Grid<M> {
     }
 }
 /// `white-space` values that suppress soft wrapping, in the kernel's wire order.
+#[cfg(any(exact_host_appkit, exact_run_room))]
+const WHITE_SPACE_PRE_WRAP: u8 = 1;
 const WHITE_SPACE_NOWRAP: u8 = 2;
 const WHITE_SPACE_PRE: u8 = 4;
 /// The grid measurer hostless fixtures link as their text measurer.
@@ -392,6 +396,9 @@ pub(crate) struct LayoutRow {
     rect: Rect,
     baseline: i32,
     interior: Option<Box<[LayoutInterior; 1]>>,
+    /// The room before and after a run inside a paragraph, in 1/64 px.
+    #[cfg(exact_run_room)]
+    room: [i32; 2],
     participates: bool,
 }
 #[cfg(target_pointer_width = "64")]
@@ -400,7 +407,8 @@ const _: () = {
         216
     } else {
         208
-    } + if cfg!(exact_inline_atoms) { 8 } else { 0 };
+    } + if cfg!(exact_inline_atoms) { 8 } else { 0 }
+        + if cfg!(exact_run_room) { 8 } else { 0 };
     assert!(core::mem::size_of::<LayoutRow>() <= layout);
     assert!(core::mem::size_of::<Extended>() <= 120);
 };
@@ -440,6 +448,8 @@ pub struct LayoutSeam {
     insets: Option<Box<insets::Insets>>,
     needs_flush: bool,
     has_mount_memo: bool,
+    /// `CoreSession::set_native_button_sizing`, for a layout driver that is installed later.
+    native_button_sizing: bool,
     /// The pool every row's style is an entry of, the styles of the boxes most recently
     /// styled, and the place of the oldest of them. A turn's replacements are journaled:
     /// a refused turn leaves the committed list. The place of the style last found is where
@@ -815,11 +825,13 @@ impl LayoutSeam {
             rect: Rect::default(),
             baseline: 0,
             interior: None,
+            #[cfg(exact_run_room)]
+            room: [0; 2],
             participates: false,
         };
         self.rows.insert(id, row)?;
         self.subscribe(id, 0, inherits, j)?;
-        self.sync_paragraph_runs(id, parent, driver)?;
+        self.sync_paragraph_runs(id, parent, j, driver)?;
         self.needs_flush = true;
         Ok(())
     }
@@ -847,7 +859,7 @@ impl LayoutSeam {
                     Ok::<_, CoreFault>(())
                 })?;
             }
-            self.sync_paragraph_runs(id, None, driver)?;
+            self.sync_paragraph_runs(id, None, j, driver)?;
             self.needs_flush = true;
         }
         Ok(())
@@ -1032,7 +1044,7 @@ impl LayoutSeam {
             let new = shared.map_or_else(|| self.shared(fresh.unwrap(), None, retained, j), Ok)?;
             self.edit(id, j)?.style = new;
             self.needs_flush |= relayout;
-            self.sync_paragraph_runs(id, None, driver)?;
+            self.sync_paragraph_runs(id, None, j, driver)?;
         }
         Ok(())
     }

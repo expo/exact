@@ -41,7 +41,9 @@ func scheduleModalBoundsSyncHook(_ view: SessionView) {
   view.scheduleModalBoundsSync()
 }
 
+func sheetKeyboardDepth(_: SessionView, _: CGRect, in _: UIView?) -> CGFloat { 0 }
 final class SessionView: UIView {
+  var viewport: CGSize { bounds.size }
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]

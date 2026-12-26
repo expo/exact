@@ -213,19 +213,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
     /// Pair the wall sample with the session's elapsed reading without advancing
-    /// the session clock or spending its armed deadline. iOS calls this when the app returns
-    /// and sends no page then, so the call also counts as the page coming back.
+    /// the session clock or spending its armed deadline.
     #[cfg(any(exact_wall_clock, feature = "development"))]
     pub fn refresh_wall_clock(&mut self) -> Result<(), &'static str> {
-        #[cfg(exact_live_reads)]
-        let page = self.window_page();
-        let Some(session) = &mut self.session else {
+        let Some(session) = &self.session else {
             return Ok(());
         };
-        #[cfg(exact_live_reads)]
-        for (hidden, focused) in [(true, false), (page.hidden, page.has_focus)] {
-            session.show_feeds(hidden, focused);
-        }
         let now = session.now();
         #[cfg(not(exact_core_no_std))]
         let now = self.read_live_now().unwrap_or(now);
@@ -1068,16 +1061,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         let seen = other.map_or_else(
                             |e| e.to_string(),
                             |v| {
-                                let mut text = String::new();
-                                exact_core_plan::untyped(&v, &mut text);
-                                text
+                                use exact_plan::{TypeKind, Value};
+                                let told = match &v {
+                                    Value::Option(Some(told)) => told.as_str(),
+                                    v => v.as_str(),
+                                };
+                                let row = self.plan.type_(ty);
+                                let present = row.elem.filter(|_| row.kind == TypeKind::Option);
+                                let kind = self.plan.type_(present.unwrap_or(ty)).kind;
+                                // A string where none was declared is a carrier's explanation.
+                                told.filter(|_| kind != TypeKind::String).map_or_else(
+                                    || exact_plan::mismatch(&self.plan, &v, ty),
+                                    Into::into,
+                                )
                             },
                         );
-                        let why = format!(
-                            "{source} answered a value that is not its declared type: {seen}"
-                        );
+                        let why = format!("{source}: the answer does not fit its type: {seen}");
                         invalid_cause = Some(why.clone());
-                        Err(WorkFailure::new("error", &why, ""))
+                        Err(WorkFailure::new("shape", &why, ""))
                     }
                 }
             }

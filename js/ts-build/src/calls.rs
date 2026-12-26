@@ -1,5 +1,6 @@
 //! Resolve app source ownership before compiling a desktop TypeScript module.
 use super::*;
+pub use exact_js_admit::secrets::Reservations;
 use native::Publication;
 
 /// Include transitive imports and probes for package resolution in development.
@@ -8,21 +9,6 @@ pub fn watch_inputs(dir: &Path) -> BTreeSet<PathBuf> {
         return BTreeSet::new();
     }
     watch_hoisted_inputs(dir, "app.ts")
-}
-
-/// Contract follows app-owned imports. Package exports need the native build's resolver.
-pub fn check_android(dir: &Path) -> Result<(), String> {
-    if dir.join("app.ts").is_file() {
-        let mut roots = snapshot::PackageRoots::default();
-        let staged = snapshot::stage(dir, "app.ts", None, Some(&mut roots), None)
-            .map_err(|e| e.to_string())?;
-        if staged.work.http {
-            return Err(
-                "Android cannot load `exact:http`. Use a Contract HTTP source instead.".into(),
-            );
-        }
-    }
-    Ok(())
 }
 
 /// Remove each native source once. An omitted or repeated owner would
@@ -52,7 +38,7 @@ fn build_mode(release: bool) -> BuildMode {
     }
 }
 
-/// Linux and hostless sessions use the portable product.
+/// Linux uses the portable product.
 pub fn compile(
     dir: &Path,
     declarations: &str,
@@ -72,28 +58,24 @@ pub fn compile(
     .map(|(bytes, _)| bytes)
 }
 
-/// As [`compile`], for a hostless session with a secret store: the bytecode carries the
-/// `secret.keep` lines that neither `auth_secret` nor a `{secret:name}` header reserves.
-pub fn compile_keeping_secrets(
+/// For a session without a host. Exact's own Ibex carrier runs the calls there, and it
+/// enforces stateless confinement (LLP 1192.001 D2). With `kept`, the session has a store for
+/// `exact:secrets`, and the bytecode carries the `secret.keep` names that `kept` leaves free.
+pub fn compile_hostless(
     dir: &Path,
     declarations: &str,
     sources: &[String],
     env: &PublicEnv,
-    auth_secret: Option<String>,
-    header_secrets: std::collections::BTreeSet<String>,
+    kept: Option<&Reservations>,
 ) -> Result<Vec<u8>, String> {
-    let reserved = exact_js_admit::secrets::Reservations {
-        auth: auth_secret,
-        headers: header_secrets,
-    };
     app_bytecode_with_env(
         dir,
         declarations,
         sources,
         build_mode(false),
         env,
-        Publication::Shared,
-        Some(&reserved),
+        Publication::Stateless,
+        kept,
     )
     .map(|(bytes, _)| bytes)
 }

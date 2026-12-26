@@ -258,7 +258,10 @@ fn appkit_reports_title_and_toolbar_bands_at_fixed_size() {
         include_str!("../swift/ViewInsets.swift"),
         include_str!("Viewport.swift"),
     ]);
-    let leaked = source.replace(", window.contentView === view", "");
+    let leaked = source.replace(
+        "window.contentView === view || pageBesideSidebar(window) === view",
+        "true",
+    );
     assert_ne!(leaked, source);
     let result = Command::new("xcrun")
         .args(["swift", "-e", &leaked])
@@ -554,6 +557,7 @@ fn build_window_fixture(
         (selected.transport, "TransportHost"),
         (selected.video_controls, "VideoControls"),
         (selected.video_picture, "MacVideoPicture"),
+        (selected.video_reports, "MacVideoReports"),
     ] {
         if enabled {
             compile.arg(host.join(format!("{file}.swift")));
@@ -584,6 +588,9 @@ fn build_window_fixture(
     if selected.video_picture {
         compile.arg(ws.join("apple/video/VideoPicture.swift"));
     }
+    if selected.video_reports {
+        compile.arg(ws.join("apple/video/VideoReports.swift"));
+    }
     if selected.video {
         compile
             .arg(host.join("VideoView.swift"))
@@ -603,7 +610,7 @@ fn build_window_fixture(
     }
     if let Some(provider) = match name {
         "ProcessIdentity" => Some("-lLocalDiagnostics"),
-        "ListFileDrop" => Some("-lLocalReader"),
+        "ListFileDrop" | "Paste" | "PasteDirect" => Some("-lLocalReader"),
         "Activation" => Some("-lLocalAsker"),
         "Streams" => Some("-lLocalDeck"),
         _ => None,

@@ -478,6 +478,8 @@ const CASES: &[(Of, Ty, &str)] = &[
     (F(Stdlib::Exp), Ty::N, "exp(r.n)"),
     (F(Stdlib::Log), Ty::N, "log(r.n)"),
     (F(Stdlib::Pow), Ty::N, "pow(r.n, r.m)"),
+    (F(Stdlib::FormatDecimal), Ty::S, "formatDecimal(r.n, 0)"),
+    (F(Stdlib::FormatDecimal), Ty::S, "formatDecimal(r.n * 9007199254740991, 20)"),
 ];
 
 /// The view each data row repeats, beside its cases: an inner list's item
@@ -916,8 +918,9 @@ fn expr_cases_for_the_browser() {
         .map(|(seed, at, from, to)| json!({"seed": seed, "id": seeded(at), "from": from, "to": to}))
         .collect();
     let path = std::path::PathBuf::from(std::env::var_os("EXACT_EXPR_CASES").unwrap());
-    let days = days::source();
-    let day_ids = days::ids();
+    let days = [(days::source(), days::ids()), days::zoned()].map(|(source, ids)| {
+        json!({"html": build(&source).unwrap(), "ids": ids, "engine": engine(&source, &ids)})
+    });
     let out = json!({
         "html": html, "script": script_hash(&html), "rows": serde_json::to_string(&rows()).unwrap(),
         "ids": ids, "engine": engine(&source, &ids), "seeds": seeds,
@@ -928,7 +931,7 @@ fn expr_cases_for_the_browser() {
         "fns": crate::expr::shared_fn_tests::browser_cases(),
         "live": crate::regressions_tests::math_tests::browser_cases(&path),
         "offsets": days::offset_pages(),
-        "days": {"html": build(&days).unwrap(), "ids": day_ids, "engine": engine(&days, &day_ids)},
+        "days": days,
     });
     std::fs::write(path, out.to_string()).unwrap();
 }

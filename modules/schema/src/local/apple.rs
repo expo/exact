@@ -66,6 +66,8 @@ pub(super) const NO_PUSH: &str =
     "Remove device.calls-push. Exact cannot wake the app for a VoIP push. \
     On iOS, use device.calls only for calls while the app is running.";
 const RECORDING: &str = "geolocation.background-updates";
+/// The provider runs at each start of the process, before a window opens.
+pub const LAUNCH: &str = "app.launch";
 const PURPOSE: &str = "NSLocationWhenInUseUsageDescription";
 
 pub(super) fn check_background_requirements(
@@ -77,7 +79,11 @@ pub(super) fn check_background_requirements(
             .iter()
             .any(|grant| matches!(grant, GrantSpec::Capability { name } if name == key))
     };
-    for (capability, base) in [(RECORDING, "geolocation"), (CALLS, "media.microphone")] {
+    for (capability, base) in [
+        (RECORDING, Some("geolocation")),
+        (CALLS, Some("media.microphone")),
+        (LAUNCH, None),
+    ] {
         if !requires(capability) {
             continue;
         }
@@ -87,7 +93,7 @@ pub(super) fn check_background_requirements(
                 target.as_str()
             ));
         }
-        if !requires(base) {
+        if let Some(base) = base.filter(|base| !requires(base)) {
             return Err(format!(
                 "Declare requires {base} alongside requires {capability} in module.contract."
             ));
@@ -283,11 +289,13 @@ pub fn check_ios_background(
 ) -> Result<(), String> {
     location_keys(manifest)?;
     granted_modes(manifest)?;
-    let recording = manifest["grants"]
-        .as_array()
-        .is_some_and(|grants| grants.iter().any(|grant| grant == RECORDING));
+    let granted = |name| {
+        let grants = manifest["grants"].as_array();
+        grants.is_some_and(|grants| grants.iter().any(|grant| grant == name))
+    };
     for (name, requested) in [
-        (RECORDING, recording),
+        (RECORDING, granted(RECORDING)),
+        (LAUNCH, granted(LAUNCH)),
         (CALLS, ios_calls_requested(manifest)?),
     ] {
         if requested && !selected.contains(&GrantSpec::Capability { name: name.into() }) {
@@ -452,11 +460,13 @@ pub fn apple_provider(
         media_schema,
         notification_schema,
         browser_schema,
+        contacts_schema,
         device_schema,
         local_auth_schema,
         location_schema,
         passkeys_schema,
     ): (
+        impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
@@ -512,12 +522,14 @@ pub fn apple_provider(
             .ok_or_else(|| format!("No browser provider for {}", target.as_str()))?;
         let sources = paths.iter().map(|path| folder.join(path)).collect();
         (schema, folder, sources)
-    } else if let package @ (device::PACKAGE_ID
+    } else if let package @ (contacts::PACKAGE_ID
+    | device::PACKAGE_ID
     | local_auth::PACKAGE_ID
     | location::PACKAGE_ID
     | passkeys::PACKAGE_ID) = provider_interface(id)
     {
         let schema = match package {
+            contacts::PACKAGE_ID => contacts_provider(plan, id, contacts_schema()),
             device::PACKAGE_ID => device_provider(plan, id, device_schema()),
             local_auth::PACKAGE_ID => local_auth_provider(plan, id, local_auth_schema()),
             location::PACKAGE_ID => location_provider(plan, id, location_schema()),

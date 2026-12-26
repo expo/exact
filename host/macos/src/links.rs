@@ -100,7 +100,8 @@ func workerTextFrame(
 }
 "#, optional(selected.inline_paragraphs, include_str!("../swift/WorkerFirstLine.swift"))]);
     }
-    updates::emit(&mut swift, delivery, ibex, framed);
+    let vectors = selected.vectors || selected.template_icons;
+    updates::emit(&mut swift, delivery, ibex, framed, vectors);
     if delivery && selected.archive_plan.mac_table {
         writeln!(
             swift,
@@ -246,18 +247,12 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
             );
             area
         };
-        if selected.archive_plan.mac_paste {
+        if selected.archive_plan.paste {
             swift.push_str(&format!("typealias MacPasteBase = {area}\n"));
             swift.push_str(include_str!("../swift/FieldPaste.swift"));
-            swift_sources!(swift; selected.archive_plan.mac_paste_html => [include_str!("../swift/PasteHTML.swift")] else r#"
-struct MacPasteHTML: Sendable {
-  @MainActor @inline(__always) static func read<T>(_: NSPasteboard, plain _: Bool, _ contents: () -> T) -> (T, Self) {
-    (contents(), Self())
-  }
-  @inline(__always) var request: UInt64 { 0 }
-  @inline(__always) func payload(_ text: String) -> String { text }
-}
-"#);
+            swift.push_str(include_str!("../../../apple/scene/PasteOrder.swift"));
+            swift_sources!(swift; selected.archive_plan.paste_html => [include_str!("../../../apple/scene/PasteHTML.swift")]
+                else include_str!("../../../apple/scene/PastePlain.swift"));
         } else {
             swift.push_str(&format!(
                 "typealias MacAreaView = {area}\ntypealias MacLineCell = SceneTextFieldCell\n"
@@ -891,7 +886,7 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
 "#;
     swift_sources! { swift;
         selected.field => [
-            optional(!selected.archive_plan.mac_paste, "final "),
+            optional(!selected.archive_plan.paste, "final "),
             r#"class SceneTextFieldCell: NSTextFieldCell, MacInsetCell {
 "#, optional(selected.spaced_field, SPACING), r#"
   // The first keystroke can precede controlTextDidBeginEditing.
@@ -1254,6 +1249,9 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
   let paint: ExactScenePaint? = snapshot.row(id, .paint)
   imgView.axHidden = snapshot.isAccessibilityHidden(id)
   imgView.symbolPaintConfiguration = symbolPaint(style, tint)
+  // Without a direction of its own, a symbol points as the app runs.
+  imgView.userInterfaceLayoutDirection =
+    node.flags & SceneFlag.layoutRtl != 0 ? .rightToLeft : NSApp.userInterfaceLayoutDirection
   {sync}
   imgView.imageEdges = style?.extend ?? 0
   imgView.applyBoxChrome(paint, dark: dark)
@@ -1300,7 +1298,7 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
     }
     swift_sources!(swift; selected.vectors => [
         r#"func macVectorStore(_ host: SessionView) -> MacVectorStore {
-  let store = (host.vectorStoreStorage as? MacVectorStore) ?? MacVectorStore()
+  let store = (host.vectorStoreStorage as? MacVectorStore) ?? MacVectorStore(data: macVectorData())
   host.vectorStoreStorage = store
   return store
 }

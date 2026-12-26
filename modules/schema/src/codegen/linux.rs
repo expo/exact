@@ -81,9 +81,10 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
         let mut values = String::new();
         for field in &view.props {
             let ty = match field.ty {
-                TypeRef::Id { .. } | TypeRef::String { .. } => "String",
-                TypeRef::Bool => "bool",
-                TypeRef::Float { .. } => "f64",
+                TypeRef::Id { .. }
+                | TypeRef::String { .. }
+                | TypeRef::Bool
+                | TypeRef::Float { .. } => rust_type(&field.ty, false),
                 _ => return Err(format!("unsupported Linux view property {}", field.name)),
             };
             if field.optional {
@@ -95,7 +96,15 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
             let key = snake_case(&field.name);
             let (name, label) = rust_field(&field.name, &key);
             writeln!(fields, "pub {name}: {ty},").unwrap();
-            writeln!(values, r#"{name}: props.get({0:?}).ok_or("missing {label}")?.parse().map_err(|_| "invalid {label}")?,"#,field.name).unwrap();
+            let value = format!(
+                r#"props.get({:?}).ok_or("missing {label}")?.parse().map_err(|_| "invalid {label}")?"#,
+                field.name
+            );
+            match field.ty {
+                TypeRef::Id { .. } => writeln!(values, "{name}: {ty}({value}),"),
+                _ => writeln!(values, "{name}: {value},"),
+            }
+            .unwrap();
         }
         let mut methods = String::new();
         if linux_access(schema)? == LinuxAccess::Camera {
@@ -110,12 +119,14 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
         }
         for event in &view.events {
             let (arg, payload) = match event.payload {
-                TypeRef::Unit => ("", "None"),
-                TypeRef::Id { .. } | TypeRef::String { .. } => {
-                    (", value: String", "Some(value.into())")
+                TypeRef::Unit => (String::new(), "None"),
+                TypeRef::Id { .. }
+                | TypeRef::String { .. }
+                | TypeRef::Bool
+                | TypeRef::Float { .. } => {
+                    let ty = rust_type(&event.payload, false);
+                    (format!(", value: {ty}"), "Some(value.into())")
                 }
-                TypeRef::Bool => (", value: bool", "Some(value.into())"),
-                TypeRef::Float { .. } => (", value: f64", "Some(value.into())"),
                 _ => return Err(format!("unsupported Linux view event {}", event.name)),
             };
             writeln!(
@@ -126,9 +137,18 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
             )
             .unwrap();
         }
+        let ids: BTreeSet<_> = view_types(view)
+            .filter_map(|ty| match ty {
+                TypeRef::Id { entity } => Some(entity),
+                _ => None,
+            })
+            .collect();
+        let ids: String = (ids.into_iter())
+            .map(|entity| format!("\n    use super::{};", id_type(entity)))
+            .collect();
         writeln!(
             out,
-            r#"pub mod {module} {{
+            r#"pub mod {module} {{{ids}
     use exact_linux::desktop::views::{{self, gtk}};
     use super::super::implementation::{class};
     pub struct Props {{

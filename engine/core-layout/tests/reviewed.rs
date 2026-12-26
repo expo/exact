@@ -1237,9 +1237,23 @@ fn sticky_position_preserves_sticky_style_insets_and_constraints_without_relativ
     assert_eq!(abs_rect, in_px(7, 5, 20, 10));
 }
 
+fn tier2_session(plan: exact_plan::Plan) -> exact_core_plan::Session<true, { u32::MAX }> {
+    use exact_core_plan::{Admitted, StyleColumn};
+    assert!(exact_core_link::plan_needs_tier2_text(&plan));
+    let mut links = exact_core_link::dynamic(StyleColumn::Web);
+    links.layout = Some(|| {
+        let shaper = Rc::new(RefCell::new(exact_layout::DeterministicShaper::default()));
+        exact_core_layout::attach_shaper(exact_core_layout::driver_flex_buttons_tier2(), shaper)
+            .unwrap()
+    });
+    Admitted::<true, { u32::MAX }>::new(plan, links)
+        .unwrap()
+        .boot(1, Constraints::new(390 * 64, 844 * 64), "/", 0.0)
+        .unwrap()
+}
+
 #[test]
 fn tier2_reveals_a_button_with_sized_labels() {
-    use exact_core_plan::{Admitted, StyleColumn};
     use exact_plan::EventKind;
 
     let plan = contract::compile(
@@ -1260,20 +1274,26 @@ fn tier2_reveals_a_button_with_sized_labels() {
           column width="100%" align-items="flex-start":
             text "Item"
             text "A long note" width="50%" white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="note"
+        button width="100%" appearance="none":
+          row gap=8 align-items="center" width="100%":
+            column flex=1 min-width=0 align-items="flex-start":
+              text "Name"
+              text "from a branch with a long name" width="100%" white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="from"
+            view width=22 height=10
+        row align-items="baseline":
+          view testId="shifted-item":
+            button appearance="none" display="flex" position="relative" top=4 overflow="hidden" testId="shifted":
+              text "Shifted"
+          text "A" padding-top=10 testId="shifted-beside"
+        row align-items="baseline":
+          view testId="still-item":
+            button appearance="none" display="flex" testId="still":
+              text "Still"
+          text "A" padding-top=10 testId="still-beside"
 "#,
     )
     .unwrap();
-    assert!(exact_core_link::plan_needs_tier2_text(&plan));
-    let mut links = exact_core_link::dynamic(StyleColumn::Web);
-    links.layout = Some(|| {
-        let shaper = Rc::new(RefCell::new(exact_layout::DeterministicShaper::default()));
-        exact_core_layout::attach_shaper(exact_core_layout::driver_flex_buttons_tier2(), shaper)
-            .unwrap()
-    });
-    let mut session = Admitted::<true, { u32::MAX }>::new(plan, links)
-        .unwrap()
-        .boot(1, Constraints::new(390 * 64, 844 * 64), "/", 0.0)
-        .unwrap();
+    let mut session = tier2_session(plan);
     assert!(session.target("card").is_none());
     let reveal = session.target("reveal").unwrap();
     session.dispatch(reveal, EventKind::Press, None).unwrap();
@@ -1281,10 +1301,22 @@ fn tier2_reveals_a_button_with_sized_labels() {
     let tag = session.target("tag").unwrap();
     assert!(card.width > 0 && card.height > 0);
     let note = session.target("note").unwrap();
-    for (label, width) in [(tag, 18), (note, (390 - 2 * 12) / 2)] {
+    let from = session.target("from").unwrap();
+    let labels = [(tag, 18), (note, (390 - 2 * 12) / 2), (from, 390 - 8 - 22)];
+    for (label, width) in labels {
         assert_eq!(rect(session.core(), label).width, width * 64);
         assert!(session.core().glyph_lines(label).is_some());
     }
+    // The button stands below the padding of the text beside it. A shift moves it from there
+    // and leaves the row's baseline.
+    let y = |id| rect(session.core(), session.target(id).unwrap()).y;
+    let below = |button, item, beside| y(item) + y(button) - y(beside);
+    let still = below("still", "still-item", "still-beside");
+    assert_eq!(still, 10 * 64);
+    assert_eq!(
+        below("shifted", "shifted-item", "shifted-beside"),
+        still + 4 * 64
+    );
 }
 
 #[test]

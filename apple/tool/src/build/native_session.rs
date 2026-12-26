@@ -253,6 +253,7 @@ impl Host {
             || commands.share
             || commands.open_url
             || commands.player
+            || commands.key_surface
             || owner.element_scroll
             || scheme;
 
@@ -372,6 +373,11 @@ impl Host {
         let submit = selection::field_submit(plan);
         let separator = selection::separator_keys(plan);
         files.swift(separator, "swift/Separator");
+        files.swift(selection::key_box(plan), "keyboard/KeySurface");
+        files.focus(selection::key_box(plan));
+        let disclosures = selection::disclosures(plan);
+        files.swift(disclosures, "swift/Disclosure");
+        files.swift(disclosures && hooks.field, "swift/HiddenEditor");
         let keys = selection::window_keys(plan) || separator;
         let receiver = hooks.gesture_commits || hooks.layout_pan.is_some();
         let receivers = [flags.field_policy, submit, keys, hooks.hover, receiver];
@@ -384,6 +390,7 @@ impl Host {
             swift_hooks::measurement(true).1,
             false,
         );
+        hooks.select_paste(plan, false, files);
         hooks.emit(swift);
         let commands = Commands {
             field_drain: hooks.field,
@@ -395,7 +402,13 @@ impl Host {
         sharing::emit(Some(carrier), commands, files, header, swift);
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);
-        let native = receiver || keys || hooks.hover || hooks.alerts || composition || answers;
+        let native = receiver
+            || keys
+            || hooks.hover
+            || hooks.alerts
+            || composition
+            || answers
+            || hooks.paste;
         captured_inputs::add_event_sources(files, plan, hooks.field, false, native);
         if hooks.field {
             files.swift(hooks.field_length, "controls/FieldLength");

@@ -300,6 +300,7 @@ impl PackageRequirements {
 pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
     package.starts_with("local/")
         || group == "views" && local::standard_view(package).is_some_and(|v| v.name == name)
+        || (package, group, name) == (local::shader::PACKAGE_ID, "views", local::shader::SURFACE)
         || group == "streams"
             && matches!(
                 (package, name),
@@ -427,6 +428,15 @@ pub(crate) struct PackageUse<'a> {
     pub(crate) operations: BTreeMap<&'a str, Option<(&'a Path, Span)>>,
 }
 
+/// The listed packages outside `used`. A `local/` package can be listed without a use.
+pub(crate) fn unused_packages(manifest: &Manifest, used: &BTreeSet<&str>) -> BTreeSet<String> {
+    let packages = roster(&manifest.json["packages"]).into_keys();
+    packages
+        .filter(|name| !name.starts_with("local/") && !used.contains(name))
+        .map(str::to_owned)
+        .collect()
+}
+
 pub(crate) fn check_packages<'a>(
     app: &Path,
     issues: &mut Issues<'_>,
@@ -434,7 +444,7 @@ pub(crate) fn check_packages<'a>(
     target: Option<&str>,
     used: &[PackageUse<'a>],
     saved: &[PackageUse<'a>],
-    complete: bool,
+    unused: &BTreeSet<String>,
 ) {
     let json = &manifest.json;
     let packages = roster(&json["packages"]);
@@ -449,7 +459,7 @@ pub(crate) fn check_packages<'a>(
             if let Err(why) = exact_module_schema::local::slug(name) {
                 issues.named("contract-use-local", &entry.pointer, name, why);
             }
-        } else if complete && !names.contains(name) {
+        } else if unused.contains(*name) {
             issues.named(
                 "manifest-package-unused",
                 &entry.pointer,
@@ -785,6 +795,9 @@ impl ModuleRequirements {
                 }
             }
         }
+        if name == local::contacts::PACKAGE_ID {
+            check_contacts_access(issues, manifest);
+        }
         let config_path = format!("/config/{}", segment(name));
         if name == local::NOTIFICATIONS {
             let key = local::WEB_VAPID;
@@ -885,6 +898,40 @@ fn check_temporary_files(issues: &mut Issues<'_>, manifest: &Value, name: &str) 
             "/grants/-",
             name,
             format!("Add `{name} app:/tmp` to grants."),
+        );
+    }
+}
+
+/// The system's picker needs no access to the address book. An app-owned module can need it.
+fn check_contacts_access(issues: &mut Issues<'_>, manifest: &Value) {
+    let packages = roster(&manifest["packages"]);
+    if packages.keys().any(|name| name.starts_with("local/")) {
+        return;
+    }
+    let keys = [
+        ("/apple/permissions", "NSContactsUsageDescription"),
+        ("/permissions", "android.permission.READ_CONTACTS"),
+    ];
+    let entries = keys.into_iter().filter_map(|(parent, name)| {
+        manifest.pointer(parent)?.get(name)?;
+        Some((format!("{parent}/{name}"), name))
+    });
+    let grants = manifest["grants"].as_array().into_iter().flatten();
+    let grants = grants.enumerate().filter_map(|(index, grant)| {
+        let name = grant.as_str()?;
+        let line = name.split_whitespace().next()?;
+        (matches!(line, "contacts" | "device.contacts") || line.starts_with("contacts."))
+            .then(|| (format!("/grants/{index}"), name))
+    });
+    for (pointer, name) in entries.chain(grants) {
+        issues.named(
+            "manifest-value",
+            pointer,
+            name,
+            format!(
+                "Remove `{name}`. `{}` opens the system's picker, which gives the app only the contacts that a person chooses and needs no permission.",
+                local::contacts::SELECT
+            ),
         );
     }
 }

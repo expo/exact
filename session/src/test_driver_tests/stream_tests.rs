@@ -268,27 +268,136 @@ test "Another room behind a closed gate":
 }
 
 #[test]
-fn a_local_module_stream_uses_the_same_schedule_and_its_own_type() {
-    let dir = Dir::fresh().unwrap();
+fn a_dropped_connection_opens_again_after_a_growing_delay() {
+    let dir = refusing_app();
     let app = &dir.0;
-    std::fs::create_dir_all(app.join("modules/meter/apple")).unwrap();
     std::fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"test.meter","name":"Meter"},"packages":["local/meter"]}"#,
+        r#"{"app":{"id":"dev.exact.chat","name":"Chat"},
+        "event_streams":{"message":{"on_open":"opened","on_event":"received","on_end":"ended","reconnect":true}}}"#,
     )
     .unwrap();
-    std::fs::write(
-        app.join("modules/meter/apple/Meter.swift"),
-        "struct Meter {}",
-    )
-    .unwrap();
-    std::fs::write(
-        app.join("modules/meter/module.contract"),
-        "module:\n  stream samples(sensor: string): number latest-value\n",
-    )
-    .unwrap();
+    let source = REFUSING
+        .replace("  state seen", "  state opens = 0\n  state seen")
+        .replace(
+            "  action received",
+            "  action opened:\n    opens = opens + 1\n  action received",
+        );
+    std::fs::write(app.join("app.contract"), &source).unwrap();
+    run(
+        app,
+        r#"test "Two drops and an event":
+  answer events "message" with [at 1 {"text":"a"}] error at 5
+  clock +5
+  expect text "status" == "waiting"
+  expect text "current" == "current"
+  expect state seen == "a"
+  answer events "message" with [] close at 5
+  clock +999
+  expect fetch "https://chat.example/messages" times == 1
+  expect state opens == 1
+  clock +1
+  expect fetch "https://chat.example/messages" times == 2
+  expect state opens == 2
+  clock +5
+  answer events "message" with [at 1 {"text":"b"}] close at 2
+  clock +1999
+  expect fetch "https://chat.example/messages" times == 2
+  clock +2
+  expect text "status" == "ready"
+  expect state seen == "ab"
+  clock +1
+  expect text "status" == "waiting"
+  clock +1000
+  expect fetch "https://chat.example/messages" times == 4
+  expect state opens == 4
+  expect state atEnd == "none"
+  expect no failures
+test "A connection that stayed open starts the delay again":
+  answer events "message" with [] close at 30000
+  clock +31000
+  expect fetch "https://chat.example/messages" times == 2
+  clock +31000
+  expect fetch "https://chat.example/messages" times == 3
+test "A refresh does not wait":
+  answer events "message" with [] error at 5
+  clock +5
+  tap "reconnect"
+  expect fetch "https://chat.example/messages" times == 2
+  clock +1004
+  expect fetch "https://chat.example/messages" times == 2
+  clock +1
+  expect fetch "https://chat.example/messages" times == 3
+test "The delay doubles up to half a minute":
+  answer events "message" with [] error at 1
+  clock +7003
+  expect fetch "https://chat.example/messages" times == 4
+  clock +8000
+  expect fetch "https://chat.example/messages" times == 4
+  clock +1
+  expect fetch "https://chat.example/messages" times == 5
+  clock +16000
+  expect fetch "https://chat.example/messages" times == 5
+  clock +1
+  expect fetch "https://chat.example/messages" times == 6
+  clock +30000
+  expect fetch "https://chat.example/messages" times == 6
+  clock +1
+  expect fetch "https://chat.example/messages" times == 7
+  clock +30001
+  expect fetch "https://chat.example/messages" times == 8
+test "A bad value ends the stream":
+  answer events "message" with [at 1 {"text":1}]
+  clock +60000
+  expect text "status" == "failed"
+  expect state atEnd == "placeholder"
+  expect fetch "https://chat.example/messages" times == 1
+"#,
+        "5 tests, 0 failed",
+    );
+    let refuses_wait = "10 / (pending(message) && current(message) ? 0 : ratio)";
     std::fs::write(
         app.join("app.contract"),
+        source.replace("10 / ratio", refuses_wait),
+    )
+    .unwrap();
+    run(
+        app,
+        r#"test "An app that refuses to wait ends the stream":
+  answer events "message" with [at 1 {"text":"a"}] close at 2
+  clock +60000
+  expect text "status" == "failed"
+  expect state atEnd == "current"
+  expect fetch "https://chat.example/messages" times == 1
+"#,
+        "1 tests, 0 failed",
+    );
+}
+
+/// An app with `contract` and a local module that has the stream `samples`.
+fn meter(contract: &str) -> Dir {
+    let dir = Dir::fresh().unwrap();
+    std::fs::create_dir_all(dir.0.join("modules/meter/apple")).unwrap();
+    for (name, text) in [
+        (
+            "app.json",
+            r#"{"app":{"id":"test.meter","name":"Meter"},"packages":["local/meter"]}"#,
+        ),
+        ("modules/meter/apple/Meter.swift", "struct Meter {}"),
+        (
+            "modules/meter/module.contract",
+            "module:\n  stream samples(sensor: string): number latest-value\n",
+        ),
+        ("app.contract", contract),
+    ] {
+        std::fs::write(dir.0.join(name), text).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn a_local_module_stream_uses_the_same_schedule_and_its_own_type() {
+    let dir = meter(
         r#"use samples from "local/meter"
 component Meter:
   state sensor = "left"
@@ -304,8 +413,8 @@ component Meter:
       button "Retry" testId="retry" press=retry
       button "Change" testId="change" press=change
 "#,
-    )
-    .unwrap();
+    );
+    let app = &dir.0;
     run(
         app,
         r#"test "A disconnected meter keeps its last reading":
@@ -354,6 +463,127 @@ test "Changing sensors retires pending samples and errors":
         "{:?}",
         out.findings
     );
+}
+
+#[test]
+fn a_stream_that_another_ones_event_opens_plays_its_own_schedule() {
+    let dir = meter(
+        r#"use samples from "local/meter"
+component Meter:
+  resource reading = samples(sensor="left") as shape number else empty()
+  resource detail = samples(sensor="right") when reading > 1 as shape number else empty()
+  view:
+    column:
+      text `${detail} ${failed(detail) ? "failed" : current(detail) ? "current" : "waiting"}` testId="detail"
+"#,
+    );
+    let app = &dir.0;
+    run(
+        app,
+        r#"test "At once":
+  answer events "reading" with [at 0 2]
+  answer events "detail" with [at 0 7]
+  expect text "detail" == "7 current"
+test "Later":
+  answer events "reading" with [at 10 2, at 40 1, at 50 3]
+  answer events "detail" with [at 5 7, at 30 8]
+  clock +10
+  expect text "detail" == "0 waiting"
+  clock +5
+  expect text "detail" == "7 current"
+  clock +25
+  expect text "detail" == "0 waiting"
+  clock +15
+  expect text "detail" == "7 current"
+  expect sent samples times == 3
+"#,
+        "2 tests, 0 failed",
+    );
+}
+
+#[test]
+fn a_stream_that_a_released_reply_opens_plays_its_schedule() {
+    let dir = meter(
+        r#"use samples from "local/meter"
+component Meter:
+  state open = false
+  mutation gate as shape string then opened
+  resource detail = samples(sensor="right") when open as shape number else empty()
+  action ask:
+    send gate = load()
+  action opened:
+    open = true
+  view:
+    column:
+      text `${detail} ${failed(detail) ? "failed" : current(detail) ? "current" : "waiting"}` testId="detail"
+      button "Ask" press=ask testId="ask"
+"#,
+    );
+    run(
+        &dir.0,
+        r#"test "The gate opens":
+  answer source "load" with "yes"
+  defer call "load"
+  answer events "detail" with [at 0 7, at 10 8]
+  tap "ask"
+  expect text "detail" == "0 waiting"
+  release call "load"
+  expect text "detail" == "7 current"
+  clock +10
+  expect text "detail" == "8 current"
+"#,
+        "1 tests, 0 failed",
+    );
+}
+
+#[test]
+fn streams_that_open_each_other_without_end_fail_the_test() {
+    let dir = meter(
+        r#"use samples from "local/meter"
+type Message = { text: string }
+source chat() -> Message:
+  url "https://chat.example/messages"
+component Meter:
+  state sensor = "left"
+  resource reading = samples(sensor=sensor) as shape number else empty()
+  resource message = chat() when current(reading) as shape Message else empty()
+  action received:
+    sensor = sensor == "left" ? "right" : "left"
+  view:
+    column:
+      text sensor
+      text `${reading} ${message.text}`
+"#,
+    );
+    let app = &dir.0;
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"test.meter","name":"Meter"},"packages":["local/meter"],
+        "event_streams":{"message":{"on_event":"received"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.test.contract"),
+        r#"test "Each opens the other":
+  answer events "reading" with [at 0 1]
+  answer events "message" with [at 0 {"text":"a"}]
+  clock +1
+test "A test after it":
+  answer events "reading" with [at 0 1]
+  expect state sensor == "left"
+"#,
+    )
+    .unwrap();
+    let out = exact_test(app, "app.test.contract");
+    let failed = failures(&out);
+    assert!(
+        failed[0]
+            .1
+            .iter()
+            .any(|why| why.contains("Streams started more than 1000 times")),
+        "{failed:?}"
+    );
+    assert!(failed[1].1.is_empty(), "{failed:?}");
 }
 
 /// `share` cannot be computed once `ratio` is zero, so a callback that writes zero refuses.

@@ -394,7 +394,7 @@ fn classify(plan: &Plan) -> Admission {
     let mut live = BTreeSet::new();
     // An action triggered only on another route or by a mutation reply
     // cannot run during cold adoption and drain.
-    let mut deferred: BTreeSet<_> = plan.mutation_actions().map(|a| a.0).collect();
+    let mut deferred: BTreeSet<_> = plan.eventless_actions().map(|a| a.0).collect();
     for (site, node) in plan.nodes.iter().enumerate() {
         let actions = node.handlers.iter().map(|id| plan.handler(id).action.0);
         if !in_doc(node.parent, node.arm) {
@@ -646,8 +646,8 @@ fn classify(plan: &Plan) -> Admission {
         if !in_doc(region.parent, region.arm) {
             continue;
         }
-        if inside_control(region.parent, region.arm)
-            && (changes(region.subject) || changes(region.key))
+        if (changes(region.subject) || changes(region.key))
+            && inside_control(region.parent, region.arm)
         {
             facts
                 .entry("dependent-children")

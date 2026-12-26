@@ -513,11 +513,10 @@ names: day, today, clock, time, Date, exactTime
 
 With `resource time = exactTime()`, read `time.epochAtZero + performanceNow()` when
 writing an entry. A display clock can be a minute behind at midnight. `time.utcOffset`
-is the offset now. For a stored or imported time, `utcOffsetAt(at, time.timeZone)` gives
-the reader’s offset at that instant in minutes east of UTC, so a time in July reads the
-same in December. It returns `none` for an unknown zone or invalid instant. Use the
-result in `formatTime(at, offset, "short")`, and in `formatDate(at, offset, "iso")` for
-a day key such as `"2026-03-14"`.
+is the offset now. For a stored or imported time, pass `time.timeZone` in its place, so a
+time in July reads the same in December: `formatTime(at, time.timeZone, "short")`,
+`formatDay(at, shown, time.timeZone, "day")`, and `formatDate(at, time.timeZone, "iso")` for
+a day key such as `"2026-03-14"`. An unknown zone or invalid instant prints `""`.
 
 ```contract
 component App
@@ -548,6 +547,8 @@ component App
   follows daylight saving and zone changes.
 - In tests, pin `epoch "2026-03-15T06:30:00Z"` and `time-zone "America/Los_Angeles"`.
   Advance an hour with `clock +3600000`.
+- Without a `strings/<locale>.json` table, dates, times and numbers are as in American English
+  on every device. `{}` in `strings/en.json` and `strings/en-GB.json` gives British devices theirs.
 
 More: docs/recipes/dates-and-days.md, docs/recipes/timers.md
 
@@ -733,8 +734,8 @@ More: docs/recipes/list-rows.md (search, filter, the long-press menu)
 names: every, after, timer, interval, setInterval, setTimeout, debounce
 
 `every(ms, action)` repeats, `after(ms, action)` fires once and `every(frame, action)`
-ticks each frame. The action takes no parameters. Use literal milliseconds except
-for a gated or keyed `after`. `mount` starts at launch, `when cond` runs while
+ticks each frame. The action takes no parameters. A computed `ms` is read when the
+task arms or its `key=` changes. `mount` starts at launch, `when cond` runs while
 `cond` holds and `key=x` restarts the task when `x` changes.
 
 ```contract
@@ -760,10 +761,11 @@ More: docs/recipes/timers.md, docs/recipes/timer-in-a-component.md
 ## mutation: send a write and observe its reply
 names: send, mutate, post, put, patch, request
 
-A reply calls the action in `then`. A failed request calls `on failed(e):` instead. Both
-rerun the reads in `refreshes`. `added` keeps its last reply (`none` at first) until the
-next one, so test `pending(added)` before you read it. A new send replaces the pending
-request. Use `queue` for one at a time or `parallel` for replies in arrival order (`then act` takes each: `act(reply)`).
+`then` calls an action, which can take the reply (`r: Reply`). A failed request calls
+`on failed(e):` instead. Both rerun the reads in `refreshes`. `added` keeps its last
+reply (`none` at first) until the next one, so test `pending(added)` before you read it.
+A new send replaces the pending request. `queue` sends one at a time. `parallel` gives
+each reply to `then`, in arrival order.
 
 ```contract
 type Reply = {
@@ -851,9 +853,10 @@ component App
 ```
 
 - For a status outside 200–299, a nonempty top-level string `reason` supplies both
-  `code` and `reason`. Add `refusal "error"` to try `error` second. An `api` sets a default
-  that a source can override or clear with `refusal none`. Without a matching string,
-  `code` is `"error"` and `reason` is `""`.
+  `code` and `reason`. Add `refusal "error"` to try `error` second, or a JSON Pointer such as
+  `refusal "/error/code"` for a nested member. An `api` sets a default that a source can
+  override or clear with `refusal none`. Without a matching string, `code` is `"error"` and
+  `reason` is `""`.
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
   second, unseen unless the answer differs, and after each `send` over a declared source. Another
   `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. A server that
@@ -1218,7 +1221,8 @@ A menu is HTML's: a `column popover="auto" role="menu"` of `button`s, opened by 
 `popovertarget` (on iOS a `UIMenu`; in a `header`, the bar item's pull-down). A long-press
 menu is the same column, named by `contextPopover` on what is pressed, with
 `contextmenu=` an action that notes which item it was. Each button closes it with
-`popovertarget="<menu id>" popovertargetaction="hide"`.
+`popovertarget="<menu id>" popovertargetaction="hide"`. A button that asks first has
+`commandfor="<dialog id>" command="show-modal"` instead: the menu closes and the dialog opens.
 
 ```contract
 component App
@@ -1890,10 +1894,13 @@ component App
 build for iOS reads `sections.ios.contract` when it exists beside the named file, and
 `sections.contract` when it does not. The suffix is `ios`, `macos`, `tvos`, `android`, `web`,
 `linux` or `windows`; a check without a target reads the named file. Only the chosen file's own
-`use` lines load, so another target needs no stub for a `local/` package it does not use. The
-named file must exist. Its components are the interface: the chosen file declares each one the
-line names with the same props, callbacks and slot, and may add a prop that has a default. Put
-shared types and functions in a file both `use`.
+`use` lines load, so another target needs no stub for a `local/` package it does not use. List a
+package that one platform's file uses in `packages` as usual: the other targets accept it and link
+nothing for it. The named file must exist. Both files declare each name of the line. A component keeps its props,
+callbacks and slot, and may add a prop that has a default. A style keeps its parameters, a `fn`
+its parameters and result, a type its fields and an enum its values; a style's rows, a `fn`'s
+body and the content of `data` can differ. Put the types and functions that both files need in a
+third file that both `use`.
 
 More: docs/contract-grammar.md (`use`, its paths and packages)
 
@@ -1935,11 +1942,13 @@ More: docs/contract-grammar.md (members files)
 ## camera: the live camera, and reading a QR code or barcode
 names: qr, qr code, qr-code, qrcode, barcode, barcodes, scan, scanner, webcam, take a picture, getUserMedia, media.camera
 
-Contract has no camera tag. A camera is a native module in the app.
+Contract has no camera tag. A camera is a view of a package.
 
 - For a live picture on iOS, macOS and the web, run `exact module install camera`. It adds
   `requestCamera()` and the view `camera-preview` as `local/camera`.
-- To read a QR code or barcode from the live picture, copy `modules/camera` from
+- To read a QR code or barcode from the live picture on iOS and the web, list
+  `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`.
+- To read one on more hosts, copy `modules/camera` from
   `apps/stocktake`. It works on iOS, macOS, Android, the web and Linux, and also needs the
   libraries that the README there names.
 - To read codes from the bytes of a picture on iOS and macOS, run
@@ -2040,8 +2049,8 @@ scroller's end clear of the home indicator, as a hand-built screen is. `env()` i
 any length (`padding-bottom="calc(env(safe-area-inset-bottom) + 16px)"`). On a native host
 under the default `viewport-fit="auto"` it is 0, so `env()` padding inside a route adds
 nothing; under the root's `viewport-fit="cover"` it is the device's insets, and a route's
-content goes under the bar unless its column pads `env(safe-area-inset-top)`. On the web it is
-the browser's. `env(-exact-layout-margins-inset-left)` is UIKit's layout margin.
+content goes under the bar unless its column pads `var(--exact-safe-area-inset-top)`, as
+`env()` leaves out the navigation bar. On the web it is the browser's. `env(-exact-layout-margins-inset-left)` is UIKit's layout margin.
 
 `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`, `-left`) is the safe area where
 the box is (LLP 1123 D9): inside a route, a tab or a sheet its own, the status bar, the bars
