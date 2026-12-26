@@ -386,6 +386,24 @@ fn seeded_label_of_a_native_button_keeps_a_widget_to_fade() {
 }
 
 #[test]
+fn seeded_change_between_two_lists_with_steps_reaches_the_player() {
+    let list = r#"(busy ? "turn 1s linear COUNT" : "none")"#;
+    let steps = r#"(busy ? "turn 2s steps(4) infinite" : "turn 1s steps(4) infinite")"#;
+    let host = boot(&KEYFRAMES.replace(list, steps));
+    let press = Action::Press(target(&host, "go"));
+    let spinner = target(&host, "spinner");
+    let actions = [Action::Presented(1), press, Action::End];
+    let frames = replies_with::<true>(host, actions, Options::default());
+    assert_eq!(frames.len(), 2);
+    let [slow, quick] = [0, 1].map(|n: usize| {
+        let mut controls = frames[n].controls.iter();
+        let spinner = controls.find(|c| c.target == spinner).unwrap();
+        spinner.motion.clone()
+    });
+    assert!(slow != quick);
+}
+
+#[test]
 fn seeded_page_without_state_plays_and_its_ground_keeps_no_copy() {
     let source = r##"component App:
   view:
