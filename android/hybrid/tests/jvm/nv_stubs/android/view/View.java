@@ -193,7 +193,10 @@ public class View {
     public void layout(int l, int t, int r, int b) {
         setPositionForTest(l, t);
         setSizeForTest(r - l, b - t);
+        layoutForTest = false;
+        onLayout(true, l, t, r, b);
     }
+    protected void onLayout(boolean changed, int l, int t, int r, int b) {}
     public void setFocusableInTouchMode(boolean value) {}
     private boolean focusHighlight = true;
     public void setDefaultFocusHighlightEnabled(boolean value) { focusHighlight = value; }
@@ -203,7 +206,31 @@ public class View {
     public boolean isHardwareAccelerated() { return hardwareForTest; }
     public void postOnAnimation(Runnable task) { frameForTest = task; }
     public void invalidate() { invalidateCount++; }
-    public void requestLayout() {}
+    public boolean layoutForTest;
+    public void requestLayout() {
+        layoutForTest = true;
+        if (parent instanceof View) ((View) parent).requestLayout();
+    }
+    public static class MeasureSpec {
+        public static final int UNSPECIFIED = 0;
+        public static final int EXACTLY = 1 << 30;
+        public static int makeMeasureSpec(int size, int mode) { return size | mode; }
+        public static int getMode(int spec) { return spec & (3 << 30); }
+        public static int getSize(int spec) { return spec & ~(3 << 30); }
+    }
+    private int measuredWidth, measuredHeight;
+    public final void measure(int widthSpec, int heightSpec) { onMeasure(widthSpec, heightSpec); }
+    protected void onMeasure(int widthSpec, int heightSpec) {
+        setMeasuredDimension(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec));
+    }
+    protected final void setMeasuredDimension(int width, int height) {
+        measuredWidth = width;
+        measuredHeight = height;
+    }
+    public final int getMeasuredWidth() { return measuredWidth; }
+    public final int getMeasuredHeight() { return measuredHeight; }
+    public boolean canScrollVertically(int direction) { return false; }
+    public boolean canScrollHorizontally(int direction) { return false; }
     public void clearFocus() { clearFocusCount++; }
     public boolean post(Runnable r) {
         if (r != null) r.run();

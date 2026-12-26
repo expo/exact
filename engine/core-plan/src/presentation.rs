@@ -903,6 +903,12 @@ fn gesture_owner<const PRESENCE: bool>(plan: &Plan, node: &NodesRow) -> Option<D
 const GESTURE: &str = "exact-gesture";
 const MARKDOWN_LINKS: &str = "markdown-links";
 
+/// Whether an `iframe` takes the height of its document, with `frame-sizing="content-height"`.
+pub fn fits_document(plan: &Plan, node: &NodesRow) -> bool {
+    let sizing = dataset_key::<false>(plan, node, "exact-frame-sizing", Some("content-height"));
+    sizing == Some(DatasetKey::Present)
+}
+
 pub fn uses_paragraph_links(plan: &Plan, host: AdmissionHost) -> bool {
     plan.nodes.iter().enumerate().any(|(i, node)| {
         crate::selectable_text::<{ u32::MAX }>(plan, NodesId(i as u32), host)

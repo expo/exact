@@ -198,7 +198,8 @@ In the message’s initial HTML, [allow the embedding page’s origin](https://d
 For a reader at `https://reader.example.org`, include
 `<meta name="responsive-embedded-sizing" content="allow-origins=https://reader.example.org">`.
 Without permission or browser support, the frame keeps its usual sizing, as with `frame-sizing="auto"`.
-Both values are web-only literals. Use an HTTPS URL or loopback HTTP for local testing.
+Both values are literals. On web, use an HTTPS URL or loopback HTTP for local testing.
+Android accepts the same declaration and needs no permission from the message.
 
 For a bound URL or a frame with `allow-same-origin`, declare the preview server in `app.json`, for example `"web_previews": {"origin": "http://localhost:4911"}`. For multiple servers, use `"web_previews": {"origins": ["http://localhost:4911", "http://localhost:4912"]}`. Publish again to change the list.
 
