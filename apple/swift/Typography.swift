@@ -64,7 +64,8 @@ func lineAttributes(
 func editorLineAttributes(
   _ font: UIFont, _ height: CGFloat?, _ alignment: NSTextAlignment, _ spacing: CGFloat
 ) -> [NSAttributedString.Key: Any] {
-  let line = height.flatMap { fixedLine($0) ?? normalLineHeight(font) }
+  guard height != nil, fixedLine(height) == nil, let line = normalLineHeight(font)
+  else { return lineAttributes(font, height, alignment, .byWordWrapping, spacing) }
   let attributes = lineAttributes(font, line, alignment, .byWordWrapping, spacing)
   (attributes[.paragraphStyle] as? NSMutableParagraphStyle)?.lineSpacing = lineRoom(height)
   return attributes
