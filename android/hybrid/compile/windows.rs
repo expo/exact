@@ -272,7 +272,11 @@ impl Features {
             (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),
             (self.key_routes, "keyboard", "KeySurface"),
             (self.key_shortcuts, "keyboard", "Shortcuts"),
-            (self.key_routes || self.key_shortcuts, "keyboard", "KeyNames"),
+            (
+                self.key_routes || self.key_shortcuts,
+                "keyboard",
+                "KeyNames",
+            ),
             (self.tap_positions, "gestures", "TapPositions"),
             (self.field_length, "fields", "FieldLength"),
             (self.field_scheme, "fields", "FieldScheme"),
