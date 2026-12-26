@@ -5,6 +5,8 @@ object Build {
     object VERSION_CODES { const val UPSIDE_DOWN_CAKE = 34 }
 }
 
+object Process { fun myUid() = 10_001 }
+
 class Looper {
     companion object {
         private val main = Looper()

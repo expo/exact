@@ -1,9 +1,9 @@
 package exact.modules.exact_local_network
 
 import android.app.Activity
+import android.app.AppOpsManager
 import android.app.Application
 import android.content.Context
-import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import exact.android.ExactModuleContext
 import java.net.Inet4Address
 import java.net.Inet6Address
@@ -145,11 +146,17 @@ private class NearbySearch(
         publish()
     }
 
+    /** An app for Android 16 keeps the permission in name when a person takes it away, so this asks for its use. */
+    private fun refused(): Boolean {
+        if (Build.VERSION.SDK_INT < 37) return false
+        val operations = activity.getSystemService(AppOpsManager::class.java)
+        val use = checkNotNull(AppOpsManager.permissionToOp(PERMISSION))
+        return operations.unsafeCheckOpNoThrow(use, Process.myUid(), activity.packageName) != AppOpsManager.MODE_ALLOWED
+    }
+
     private fun publish() {
         val status = when {
-            // Android gives this permission to an app for Android 16, and the person can take it away.
-            Build.VERSION.SDK_INT >= 37 && activity.checkSelfPermission(PERMISSION) !=
-                PackageManager.PERMISSION_GRANTED -> "denied"
+            refused() -> "denied"
             networks.isEmpty() && found.isEmpty() -> "unavailable"
             else -> "searching"
         }

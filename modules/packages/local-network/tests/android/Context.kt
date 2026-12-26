@@ -1,5 +1,6 @@
 package android.content
 
+import android.app.AppOpsManager
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.nsd.NsdManager
@@ -11,7 +12,8 @@ class Configuration
 class Resources { val configuration = Configuration() }
 
 open class Context {
-    var allowed = true
+    val operations = AppOpsManager()
+    val packageName = "dev.exact.speakers"
     val resources = Resources()
     val mainExecutor = Executor { it.run() }
     val applicationContext get() = this
@@ -22,10 +24,8 @@ open class Context {
     val others = mutableListOf<Context>()
 
     fun createConfigurationContext(configuration: Configuration) = Context().also { others.add(it) }
-    fun checkSelfPermission(name: String): Int {
-        check(name == "android.permission.ACCESS_LOCAL_NETWORK")
-        return if (allowed) PackageManager.PERMISSION_GRANTED else PackageManager.PERMISSION_DENIED
-    }
+    /** An app for Android 16 always hears that it holds the permission of the local network. */
+    fun checkSelfPermission(name: String) = PackageManager.PERMISSION_GRANTED
     @Suppress("UNCHECKED_CAST")
-    fun <T> getSystemService(type: Class<T>): T = listOf(nsd, connectivity, wifi).single { type.isInstance(it) } as T
+    fun <T> getSystemService(type: Class<T>): T = listOf(nsd, connectivity, wifi, operations).single { type.isInstance(it) } as T
 }

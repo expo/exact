@@ -214,7 +214,7 @@ private fun beforeAndroid14() {
 
 private fun withoutPermission() {
     Build.VERSION.SDK_INT = 37
-    val page = Page(home().also { it.allowed = false })
+    val page = Page(home().also { it.operations.allowed = false })
     page.shows("denied")
     page.leave()
     val allowed = Page(home())

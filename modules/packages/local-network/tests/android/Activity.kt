@@ -16,6 +16,22 @@ class Application {
     }
 }
 
+/** Knows what the person allows. */
+class AppOpsManager {
+    var allowed = true
+
+    companion object {
+        const val MODE_ALLOWED = 0
+        const val MODE_IGNORED = 1
+        fun permissionToOp(name: String): String? = "android:access_local_network".takeIf { name == "android.permission.ACCESS_LOCAL_NETWORK" }
+    }
+
+    fun unsafeCheckOpNoThrow(use: String, uid: Int, app: String): Int {
+        check(use == "android:access_local_network" && uid == 10_001 && app == "dev.exact.speakers")
+        return if (allowed) MODE_ALLOWED else MODE_IGNORED
+    }
+}
+
 class Activity : Context() {
     val isDestroyed = false
     val isFinishing = false
