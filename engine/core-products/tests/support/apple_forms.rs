@@ -84,9 +84,10 @@ fn grouped_button_uses_both_colours_of_a_computed_disabled_or_destructive() {
             engine.open("/").unwrap();
             let mut scene = Snapshot::default();
             let disabled = "-exact-tertiary-label";
+            let mut heights = Vec::new();
             for (step, name) in [disabled, "AccentColor", disabled].into_iter().enumerate() {
                 if step > 0 {
-                    let node = find(&mut engine, "toggle");
+                    let node = find(&mut engine, ["toggle", "remove"][step - 1]);
                     assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
                     assert_eq!(engine.run(), Verdict::Accepted);
                 }
@@ -105,12 +106,15 @@ fn grouped_button_uses_both_colours_of_a_computed_disabled_or_destructive() {
                 assert_eq!(remove, expected, "{} {step}", $links);
                 let mut height = |id| scene.item(find(&mut engine, id)).unwrap().node.height;
                 assert_eq!(height("remove"), height("toggle"), "{} {step}", $links);
+                heights.push(height("remove"));
             }
+            heights
         }};
     }
     check!("/grouped-button.links.rs", StyleColumn::Ios);
-    check!("/grouped-button.mac.rs", StyleColumn::Web);
-    check!("/grouped-button.mac-development.rs", StyleColumn::Web);
+    let release = check!("/grouped-button.mac.rs", StyleColumn::Web);
+    let development = check!("/grouped-button.mac-development.rs", StyleColumn::Web);
+    assert_eq!(development, release);
 }
 
 #[test]
