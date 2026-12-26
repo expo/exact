@@ -11,7 +11,8 @@ const named = (module, node) => {
   if (module && typeof module === "object" || typeof module === "function") {
     for (const key of Object.getOwnPropertyNames(module)) {
       if (Object.hasOwnProperty.call(names, key)) continue;
-      const {enumerable} = Object.getOwnPropertyDescriptor(module, key);
+      // A `Proxy` can name a property that it does not describe.
+      const {enumerable} = Object.getOwnPropertyDescriptor(module, key) ?? {enumerable: true};
       Object.defineProperty(names, key, {get: () => module[key], enumerable});
     }
   }

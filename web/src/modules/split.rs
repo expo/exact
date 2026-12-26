@@ -25,6 +25,7 @@ pub(crate) fn pinned(split: bool) -> String {
 pub(super) struct Links {
     fixed: Vec<(Span, String)>,
     lazy: Vec<(Span, String)>,
+    comments: Vec<Span>,
     /// The file exports only what a CommonJS module exports, as `default`.
     common: bool,
 }
@@ -59,6 +60,7 @@ pub(super) fn links(files: &BTreeMap<String, String>) -> Option<BTreeMap<String,
             let from = from.strip_prefix("\"./")?.strip_suffix('"')?;
             links.lazy.push((import.span, from.into()));
         }
+        links.comments = parsed.program.comments.iter().map(|c| c.span).collect();
         links.common = parsed.program.body.iter().any(is_common);
         let found = links.fixed.iter().chain(&links.lazy);
         next.extend(found.map(|(_, from)| from.clone()));
@@ -110,6 +112,9 @@ fn follows_node(app: &Path, source: &str) -> bool {
     if source.ends_with(".mjs") || source.ends_with(".mts") {
         return true;
     }
+    if source.ends_with(".cjs") || source.ends_with(".cts") {
+        return false;
+    }
     let source = app.join(source);
     let nearest = source.ancestors().skip(1).find_map(|dir| {
         let text = std::fs::read(dir.join("package.json")).ok()?;
@@ -119,9 +124,9 @@ fn follows_node(app: &Path, source: &str) -> bool {
 }
 
 /// The source file of the code at `at`. The bundler writes a comment with its path before it.
-fn source<'a>(graph: &Value, text: &'a str, at: u32) -> Option<&'a str> {
-    let paths = text[..at as usize].lines().rev();
-    let mut paths = paths.filter_map(|line| line.strip_prefix("// "));
+fn source<'a>(graph: &Value, text: &'a str, comments: &[Span], at: u32) -> Option<&'a str> {
+    let before = comments.iter().rev().filter(|span| span.start < at);
+    let mut paths = before.filter_map(|span| span.source_text(text).strip_prefix("// "));
     paths.find(|path| graph["inputs"].get(path).is_some())
 }
 
@@ -173,7 +178,12 @@ pub(super) fn publish(
     }
     let mut published = BTreeMap::new();
     for file in &order {
-        let Links { fixed, lazy, .. } = &links[*file];
+        let Links {
+            fixed,
+            lazy,
+            comments,
+            ..
+        } = &links[*file];
         let fixed = fixed.iter().map(|(span, from)| {
             let name = quote(&format!("./{}", names[from.as_str()]));
             (*span, name)
@@ -181,7 +191,7 @@ pub(super) fn publish(
         let calls = lazy.iter().map(|(span, from)| {
             let mut call = format!("{import}({}", quote(&names[from.as_str()]));
             if links[from].common {
-                let source = source(graph, &files[*file], span.start);
+                let source = source(graph, &files[*file], comments, span.start);
                 let node = source.is_some_and(|source| follows_node(app, source));
                 call += &format!(", {node}");
             }
@@ -251,4 +261,5 @@ fn an_import_follows_node_by_its_extension_or_package() {
     assert!(!follows_node(app, "web/index.ts"));
     std::fs::write(app.join("web/package.json"), r#"{"type":"module"}"#).unwrap();
     assert!(follows_node(app, "web/index.ts"));
+    assert!(!follows_node(app, "web/index.cjs"));
 }

@@ -155,6 +155,8 @@ const caller = {
   'modules/viewer/web/index.mjs': `import { count } from "./count.mjs";
 import { moduleURL } from "exact:modules";
 import { byTypes } from "./typed.ts";
+import { byQuoted } from "./quoted.ts";
+import { byCommon } from "./package/index.cjs";
 const __exactImport = "kept";
 export const roster = {"viewer-view": {view: class {
   constructor({element}) {
@@ -172,6 +174,10 @@ export const roster = {"viewer-view": {view: class {
     show("Other", async () => (await import("./other.mjs")).other());
     show("Both", async () => (await Promise.all([import("./other.mjs"), import("./caller.mjs")])).length);
     show("Typed", async () => await byTypes() + " " + __exactImport);
+    show("Quoted", byQuoted);
+    show("Common", byCommon);
+    show("Proxy", async () => (await import("./proxy.cjs")).answer);
+    show("Again", async () => (await import("./again.mjs")).again());
     show("Address", async () => moduleURL("model.bin").split("/").pop());
   }
 }}};
@@ -184,6 +190,16 @@ export const call = () => common + count();
 `,
   'modules/viewer/web/other.mjs': 'import { common } from "./common.mjs";\nexport const other = () => common;\n',
   'modules/viewer/web/typed.ts': 'export const byTypes = async () => (await import("./format.cjs")).default;\n',
+  // The bundler writes such a line before the code of each source file.
+  'modules/viewer/web/quoted.ts': `const text = \`
+// modules/viewer/web/index.mjs
+\`;
+export const byQuoted = async () => (await import("./format.cjs")).default + text.length;
+`,
+  'modules/viewer/web/package/package.json': '{"type": "module"}',
+  'modules/viewer/web/package/index.cjs': 'exports.byCommon = async () => (await import("../format.cjs")).default;\n',
+  'modules/viewer/web/proxy.cjs': 'module.exports = new Proxy({}, {ownKeys: () => ["answer"], get: (_, key) => key === "answer" ? 42 : undefined});\n',
+  'modules/viewer/web/again.mjs': 'export const again = async () => Object.keys(await import("./index.mjs")).join();\n',
   'modules/viewer/web/format.cjs': `/*! A license, which the bundler moves to the end. */
 exports.__esModule = true;
 exports.default = "own default";
@@ -233,6 +249,11 @@ test('a provider fetches a lazy import at its first use and runs only the publis
     expect(new Set(requests).size).toBe(requests.length);
     expect(await page.evaluate(() => commonRuns)).toBe(1);
     await press(page, 'Typed', 'own default kept');
+    await press(page, 'Quoted', 'own default33');
+    await press(page, 'Common', 'own default');
+    await press(page, 'Proxy', '42');
+    await press(page, 'Again', '__exact,roster');
+    expect(new Set(requests).size).toBe(requests.length);
 
     page = await open();
     await press(page, 'Both', '2');
