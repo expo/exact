@@ -19,6 +19,24 @@ pub(crate) const AUTHOR_OPTIONS: [&str; 6] = [
     "tables",
 ];
 
+/// The lines of a styled Markdown field. An author's sheet overrides the layer.
+const LINES: &str = "@layer{\
+[data-exact-editor]:empty::before{display:inline-block}\
+[data-exact-line]{--exact-bars:calc(14px*var(--exact-quote,0));\
+padding-inline-start:calc(var(--exact-bars) + 40px*var(--exact-level,0));\
+background:var(--exact-bar,none 0)/var(--exact-bars) 100% no-repeat,\
+var(--exact-rule,none) 0/100% 1px no-repeat content-box}\
+[data-exact-level]{--exact-hang:1.5em;text-indent:calc(-1*var(--exact-hang))}\
+[data-exact-line=ordered]{--exact-hang:2.5em}\
+[data-exact-line]:not([data-exact-quote])>[data-exact-marker]{opacity:.62}\
+[data-exact-marker]::after{content:'\\9';tab-size:var(--exact-hang)}\
+[data-exact-quote]{opacity:.62;--exact-bar:repeating-linear-gradient(90deg,currentColor 0 3px,transparent 3px 14px) 0}\
+[data-exact-quote]:dir(rtl){--exact-bar:repeating-linear-gradient(-90deg,currentColor 0 3px,transparent 3px 14px) 100%}\
+[data-exact-line=done]>:not([data-exact-marker]){text-decoration:line-through}\
+[data-exact-line=fence],[data-exact-line=code]{background-color:color-mix(in srgb,currentColor 8%,transparent)}\
+[data-exact-line=rule]{--exact-rule:linear-gradient(currentColor,currentColor)}\
+[data-exact-line=rule]>span{color:transparent}}";
+
 #[derive(Default, Clone)]
 pub(crate) struct Replies {
     pub live: bool,
@@ -104,7 +122,11 @@ impl Replies {
     }
 
     pub fn enabled(&self) -> bool {
-        self.editor || !self.streams.is_empty() || !self.sites.is_empty()
+        self.reads() || !self.streams.is_empty()
+    }
+    /// Whether the page runs the live Markdown reader, whose Wasm its policy admits.
+    pub fn reads(&self) -> bool {
+        self.editor || !self.sites.is_empty()
     }
     pub fn streams(&self, name: StrId) -> bool {
         self.streams.contains_key(&name)
@@ -252,6 +274,10 @@ pub fn editor(plan: &Plan, site: usize, tag: &str, attrs: &mut Vec<String>) -> S
         if atoms || markup {
             attrs.push("'data-exact-editor':''".into());
         }
+        let replies = &plan.facts.replies;
+        if markup && (replies.styled || replies.upgrades()) {
+            plan.facts.part_rules.borrow_mut().insert(LINES.into());
+        }
         if plan.facts.replies.handle_sites.contains(&site) {
             return ",handles:true".into();
         }
@@ -392,7 +418,7 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             replies.streams.values().any(|s| s.socket_url.is_none()),
         ));
     }
-    if replies.editor || !replies.sites.is_empty() {
+    if replies.reads() {
         let preview = replies
             .sites
             .iter()
