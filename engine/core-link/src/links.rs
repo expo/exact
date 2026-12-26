@@ -102,6 +102,20 @@ pub const DYNAMIC: Links = Links {
     native: Some(&NativeTables::DYNAMIC),
 };
 
+/// The links of an authored test with no host. The test carries `visibility` and ignores
+/// what only a host shows or performs.
+#[cfg(not(exact_core_product))]
+pub fn authored(mut links: Links) -> Links {
+    links.columns = Some(
+        &const {
+            let mut columns = *DYNAMIC.columns.unwrap();
+            columns.authored = true;
+            columns
+        },
+    );
+    links
+}
+
 // A dynamic session can evaluate the full condition. Product admission must
 // also prove that the selected filter reader can evaluate it.
 const fn product_styles<const ROWS: u32>(base: StyleUnit) -> StyleUnit {

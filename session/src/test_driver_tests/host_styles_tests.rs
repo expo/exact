@@ -61,14 +61,7 @@ fn supported_layout_and_host_paint_styles_let_the_test_run() {
 }
 
 #[test]
-fn a_style_whose_layout_is_unknown_is_named_where_it_is_written() {
+fn a_style_whose_layout_is_unknown_lets_the_rest_of_the_test_run() {
     let outcome = run("break-inside=\"avoid\" grid-auto-flow=\"row\"", "");
-    let said = outcome.result["tests"][0].to_string();
-    for part in [
-        "`break-inside` (app.contract:7)",
-        "`grid-auto-flow` (app.contract:7)",
-        "exact test web",
-    ] {
-        assert!(said.contains(part), "{part}: {said}");
-    }
+    assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
 }

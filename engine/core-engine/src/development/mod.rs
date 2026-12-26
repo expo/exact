@@ -140,7 +140,7 @@ impl Locations {
     }
 }
 
-type Admissions = [std::cell::OnceCell<Result<Admitted<true, { u32::MAX }>, String>>; 3];
+type Admissions = [std::cell::OnceCell<Result<Admitted<true, { u32::MAX }>, String>>; 5];
 
 /// An app compiled once: its plan and its development source map, from which
 /// [`CoreEngine::compiled`] builds each engine without recompiling.
@@ -150,7 +150,7 @@ pub struct Compiled {
     portable: Admissions,
     native: Admissions,
     dev: DevState,
-    view_map: Option<Box<SourceMap>>,
+    map: Box<SourceMap>,
 }
 
 impl Compiled {
@@ -236,10 +236,9 @@ impl Compiled {
         dev.directory = directory.into();
         dev.declarations = declarations.into();
         let manifest = map.compiled_app_root().join("app.json");
-        let view_map = views::packages(&plan).next().map(|_| Box::new(map.clone()));
         Ok(Self {
             clipboard_writer: exact_core_link::app_clipboard_writer(&plan, &manifest),
-            view_map,
+            map: Box::new(map.clone()),
             plan: plan.into(),
             portable: Default::default(),
             native: Default::default(),
@@ -256,6 +255,8 @@ pub(super) struct DevState {
     autofocus: Option<Box<focus::Autofocus>>,
     pub(super) tracks_context: bool,
     pub(super) open_menu: Option<(exact_core::SlotId, u32)>,
+    /// Open popovers other than menus, outermost first.
+    open_panels: Vec<Mount>,
     directory: PathBuf,
     locations: Rc<Locations>,
     declarations: Rc<Declarations>,
@@ -267,6 +268,8 @@ pub(super) struct DevState {
     list_error: Option<String>,
     offline_images: Option<Box<offline_images::Images>>,
     sizes: Option<Box<viewport::Sizes>>,
+    /// What this test ignores and a layout step cannot measure around.
+    unlaid: Rc<[unlaid::Unlaid]>,
     #[cfg(debug_assertions)]
     visits: core::cell::Cell<usize>,
 }
@@ -280,6 +283,7 @@ impl DevState {
             autofocus: None,
             tracks_context: false,
             open_menu: None,
+            open_panels: Vec::new(),
             directory: PathBuf::from("."),
             locations: locations.into(),
             declarations: Rc::default(),
@@ -290,6 +294,7 @@ impl DevState {
             list_error: None,
             offline_images: None,
             sizes: None,
+            unlaid: Rc::default(),
             #[cfg(debug_assertions)]
             visits: Default::default(),
         }
@@ -302,6 +307,7 @@ impl DevState {
         }
         self.tracks_context = false;
         self.open_menu = None;
+        self.open_panels.clear();
         if let Some(images) = self.offline_images.as_mut() {
             **images = Default::default();
         }
@@ -545,8 +551,19 @@ impl CoreEngine {
             links.native = Some(native);
             links
         };
-        let start = |column, native, cache: &Admissions| {
+        let hides = test && exact_core_plan::visibility::declared(plan);
+        // `ignoring` admits what only a host shows or performs. The first two attempts leave it
+        // out, so an app that needs none of it keeps the metrics of the model that admits it.
+        let start = |column, native, cache: &Admissions, ignoring: bool| {
             let mut links = links(column, native);
+            let mut index = index;
+            if hides || ignoring {
+                if !ignoring {
+                    exact_core_plan::require_supported::<{ u32::MAX }>(&links.admit(plan)?)?;
+                }
+                links = exact_core_link::authored(links);
+                index = 3 + usize::from(ignoring);
+            }
             if let Some(regions) = &mut links.regions {
                 regions.hostless_lists = hostless;
             }
@@ -564,13 +581,38 @@ impl CoreEngine {
                     .clone()
             })
         };
-        let portable = start(StyleColumn::Web, tables, &app.portable);
+        const UIKIT: &NativeTables = &NativeTables::UIKIT_TEST;
+        let portable = start(StyleColumn::Web, tables, &app.portable, false);
         // A failed boot after successful admission must remain visible to the verifier.
         let refused = matches!(mode, Mode::Verification) && app.preview_refused();
+        let mut unlaid = Rc::default();
         let mut engine = match portable {
-            Err(_) if test || refused => {
-                start(StyleColumn::Ios, &NativeTables::UIKIT_TEST, &app.native)
-                    .map_err(|why| app.unlaid_styles(links(StyleColumn::Web, tables), why))?
+            Err(mut web) if test || refused => {
+                let uikit = |ignoring| start(StyleColumn::Ios, UIKIT, &app.native, ignoring);
+                let strict = [
+                    links(StyleColumn::Web, tables),
+                    links(StyleColumn::Ios, UIKIT),
+                ];
+                let mut engine = uikit(false);
+                if test && engine.is_err() {
+                    engine = start(StyleColumn::Web, tables, &app.portable, true);
+                    if let Err(why) = engine {
+                        web = why;
+                        engine = uikit(true);
+                    }
+                    if let Ok(engine) = &engine {
+                        let ios = engine.admitted.links().style_column == Some(StyleColumn::Ios);
+                        let host = if ios { "ios" } else { "web" };
+                        unlaid = app.unlaid(strict[usize::from(ios)], host);
+                    }
+                }
+                engine.map_err(|ios| {
+                    let [on_web, on_ios] = strict.map(|links| match test {
+                        true => exact_core_link::authored(links),
+                        false => links,
+                    });
+                    app.refusal([("web", on_web, web), ("ios", on_ios, ios)])
+                })?
             }
             result => result?,
         };
@@ -581,9 +623,10 @@ impl CoreEngine {
         }
         let mut dev = app.dev.clone();
         dev.authored = test;
+        dev.unlaid = unlaid;
         if test {
-            if let Some(map) = &app.view_map {
-                let views = views::load(map, plan)?;
+            if views::packages(plan).next().is_some() {
+                let views = views::load(&app.map, plan)?;
                 if !views.is_empty() {
                     dev.views = Some(Rc::new(views));
                 }
@@ -1021,7 +1064,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .session
             .as_ref()
             .ok_or("open the app before reading the screen")?;
-        let tables = self.walk()?.expect("open session");
+        let mut tables = self.walk()?.expect("open session");
+        self.hide_names(session, &mut tables);
         let scene = exact_scene::Snapshot::for_reading(tables, self.selected_tab_orders())?;
         Ok((session, scene))
     }

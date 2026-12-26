@@ -692,7 +692,15 @@ exact test failure.test.contract
 
 From another directory, name the app's folder: `exact test apps/counter`. `exact check` and `exact verify` take a folder the same way.
 
-The app can use styles that only a host paints, such as `caret-color`. If it uses one that changes the layout and that `exact test` cannot apply, such as `grid-auto-flow`, the refusal names the style and its line. Run that file with `exact test web`.
+The app can use anything that only a host shows or performs, such as an SVG filter, `showPicker` or a `drop` handler. The test starts, and that part does nothing:
+
+- A style that only paints has no effect. A style that changes the layout and that `exact test` cannot apply, such as `field-sizing`, keeps its initial value. `expect layout` on a box that the style can move is `unknown`, and names the style and its line.
+- `visibility="hidden"` works. The control takes no tap or focus and has no name, and a visible element inside it still works.
+- A command such as `showPicker`, `saveFile` or `setMode` asks a host for something, so it does nothing. The rest of the action runs.
+- `toggle` runs when a step or a command opens or closes a popover. `beforeinput`, `playing`, `waiting` and `drop` never run.
+- `stopPropagation()` keeps a key or a focus change from the elements around the control.
+
+A few apps still cannot start, such as one with a virtualized list inside a row of another. The error says what stops the test in the web's model and in iOS's, with each line. Run that file with `exact test web`.
 
 When a step fails, `exact test` reports the test name, what it found and the step's file, line and column. The command exits with status 1.
 

@@ -414,6 +414,13 @@ pub(super) fn scene<'a, const SELECT: u32>(
         let kind = match lookup(&key) {
             Some(Lower::Node(kind)) => kind,
             _ if links.property_mask & crate::CONTROLS != 0 => LayoutKind::Container,
+            // The row another host has, so that definitions take no room in an authored test.
+            _ if links.columns.is_some_and(crate::ColumnLink::authored) => {
+                match crate::support::node(n.node_type) {
+                    Some(Lower::Node(kind)) => kind,
+                    _ => LayoutKind::Container,
+                }
+            }
             _ => return Err(key),
         };
         indices[id.0 as usize] = index as u32;

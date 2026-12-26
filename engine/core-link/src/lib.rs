@@ -35,6 +35,8 @@ pub(crate) use exact_core_plan::literal_value;
 use layout::driver;
 pub use layout::layout_link;
 mod links;
+#[cfg(not(exact_core_product))]
+pub use links::authored;
 pub use links::{android_accounts, dynamic, dynamic_images, ios_target, DYNAMIC};
 use links::{
     column_links, parse_in, APPKIT_LITERAL_COLOURS, BOUND_ROWS, DYNAMIC_LITERAL_COLOURS,

@@ -64,7 +64,48 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::Dropped;
         };
         let (key, record) = crate::carried::keyboard_event(key, None);
-        self.deliver_key(id, EventKind::Key, (key.to_owned(), record), writes)
+        let event = (key.to_owned(), record);
+        let mut route = self.key_route(id).into_iter().peekable();
+        if route.peek().is_none() {
+            return self.deliver_key(id, EventKind::Key, event, writes);
+        }
+        for (slot, kind) in route {
+            if !self.focus_listener_live(slot) {
+                continue;
+            }
+            let verdict = self.deliver_key(slot, kind, event.clone(), writes);
+            if verdict != Verdict::Accepted
+                || self.session.as_ref().is_some_and(|s| s.stopped_key())
+            {
+                return verdict;
+            }
+        }
+        Verdict::Accepted
+    }
+
+    /// The handlers that hear a key: `keycapture` from the outside in, then `keydown` from
+    /// the focused element out, up to the open dialog.
+    fn key_route(&self, id: SlotId) -> Vec<(SlotId, EventKind)> {
+        let session = self.session.as_ref().expect("focused element");
+        let reader = session.reader();
+        let continues = exact_core_plan::bubbling_keys(self.plan());
+        let (mut capture, mut bubble) = (Vec::new(), Vec::new());
+        let mut listen = true;
+        reader.ancestor(id, |slot| {
+            if !self.view.slot_disabled(&reader, slot) {
+                if session.handler(slot, EventKind::Keycapture).is_some() {
+                    capture.push((slot, EventKind::Keycapture));
+                }
+                if let Some(action) = session.handler(slot, EventKind::Key).filter(|_| listen) {
+                    bubble.push((slot, EventKind::Key));
+                    listen = continues.contains(&action);
+                }
+            }
+            self.view.is_active_modal_slot(&reader, slot)
+        });
+        capture.reverse();
+        capture.extend(bubble);
+        capture
     }
 
     pub(super) fn transfer_focus(

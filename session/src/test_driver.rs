@@ -1,5 +1,5 @@
 //! Run an authored hostless test against an isolated session.
-use crate::api::{Answer, Commit, Op, Range, Recorded, TestOrientation, Until};
+use crate::api::{Answer, Commit, Op, Range, Recorded, TestOrientation, Unmeasured, Until};
 use crate::client::Client;
 use crate::startup::AppPlan;
 use crate::test_faults::Faults;
@@ -35,6 +35,13 @@ pub(crate) mod secrets;
 mod unarranged;
 
 use calls::*;
+
+fn unmeasured(span: Span, reason: &str, target: &str) -> String {
+    format!(
+        "line {}: {reason}. Measure {target:?} in a browser with `exact test web`.",
+        span.line
+    )
+}
 
 /// The source records kept by the hostless test session.
 #[derive(Clone, Copy)]
@@ -829,7 +836,16 @@ fn run_lines(
                         settle(client)?;
                         continue;
                     }
-                    Answer::TestPointerMount(Some(mount)) => drag::run(client, step, node, mount)?,
+                    Answer::TestPointerMount(Some(mount)) => {
+                        match drag::run(client, step, node, mount)? {
+                            Some(Unmeasured::Unknown(reason)) => {
+                                result.unknown = Some((*span, unmeasured(*span, &reason, target)));
+                                break;
+                            }
+                            Some(Unmeasured::Absent(why)) => Some(why),
+                            None => None,
+                        }
+                    }
                     Answer::TestPointerMount(None) => {
                         let reason =
                             format!("drag on {target:?} needs a host, explicit pointer handlers or a local view drag in views.test.json");
@@ -934,7 +950,7 @@ fn run_lines(
                 comparison,
                 value,
                 tolerance,
-                ..
+                span,
             } => {
                 let mut measures = vec![(target.clone(), dimension.clone())];
                 if let LayoutOperand::BoxMeasure {
@@ -948,9 +964,13 @@ fn run_lines(
                 };
                 let observed = match read {
                     Ok(values) => values,
-                    Err(reason) => {
+                    Err(Unmeasured::Absent(reason)) => {
                         fail(reason);
                         continue;
+                    }
+                    Err(Unmeasured::Unknown(reason)) => {
+                        result.unknown = Some((*span, unmeasured(*span, &reason, target)));
+                        break;
                     }
                 };
                 let (actual, expected) = match (observed.as_slice(), value) {

@@ -795,7 +795,11 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 && (paint || matches!(field, Field::Style(..)))
                 && crate::code::Scan::scalar(&p.code_at(b.expr)).is_none()
             {
-                Some(prepare_style(&links, p, &b, paint, at)?)
+                match prepare_style(&links, p, &b, paint, at) {
+                    #[cfg(not(exact_core_product))]
+                    Err(_) if links.authored() => continue,
+                    forms => Some(forms?),
+                }
             } else {
                 None
             };
