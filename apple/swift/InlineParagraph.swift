@@ -105,12 +105,14 @@ func inlineParagraph(
       content.mutableString.append(text)
       continue
     }
-    let run = host.textStyle(child)
+    // An image has no text style. Its sign takes that of the text around it, but no underline.
+    let styled = symbol ? UInt32(exactly: snapshot.parent(child)) ?? child : child
+    let run = host.textStyle(styled)
     let spacing = CGFloat(run?.spacing ?? 0)
     var attributes = lineAttributes(
-      host.platformFont(child), height, label.textAlignment, label.lineBreakMode,
+      host.platformFont(styled), height, label.textAlignment, label.lineBreakMode,
       spacing, direction, hyphenate: hyphenate)
-    attributes.merge(textDecoration(run?.decoration ?? 0)) { _, new in new }
+    attributes.merge(textDecoration(symbol ? 0 : run?.decoration ?? 0)) { _, new in new }
     attributes[.foregroundColor] = ink(child, linked)
     if let pill { attributes[inlinePillKey] = pill }
     // Keep ownership through whitespace collapse, styled descendants and repeated words.
