@@ -160,7 +160,9 @@ fn carrier_inputs_use_cargos_paths_with_literal_and_escaped_names() {
     let app = Path::new("wallet");
     let own = "[patch.crates-io]\ncrate_a = {path='other'}\ncrate_b = {path='b'}\n";
     let patched = [(manifest.to_owned(), tree), (own.to_owned(), app)];
-    let carrier = carrier_manifest(&data, "my-data", tree, &patched).unwrap();
+    let carrier = CARRIER
+        .manifest((&data, "my-data"), tree, &patched)
+        .unwrap();
     let parsed = carrier.parse::<toml::Table>().unwrap();
     let deps = &parsed["dependencies"];
     assert_eq!(Path::new(deps["app-data"]["path"].as_str().unwrap()), data);
