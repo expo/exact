@@ -108,6 +108,13 @@ component App:
         circle cx=10 cy=10 r=8
       text "Send times"
 ---
+== lower-align-self-on-block
+component App:
+  view:
+    scroll flex=1:
+      column max-width=860 align-self="center":
+        text "Tools"
+---
 == lower-flex-on-block
 component App:
   view:

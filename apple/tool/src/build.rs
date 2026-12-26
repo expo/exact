@@ -481,8 +481,8 @@ fn build_at(
         own.config.date_picker = hooks.date_picker.any();
         own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
-        own.config.uikit.button_subtitles = enabled(exact_core_plan::button_subtitles);
-        sources.swift(own.config.uikit.button_subtitles, "glass/ButtonSubtitle");
+        own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
+        sources.swift(own.config.button_subtitles, "glass/ButtonSubtitle");
         sources.swift(
             enabled(exact_core_link::plan_uses_prominent_glass),
             "glass/ButtonInk",

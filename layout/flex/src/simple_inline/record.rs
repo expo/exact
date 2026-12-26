@@ -1,5 +1,6 @@
 //! What a flex container records of each item it read, for a later edit to ask again.
-use super::support::SimpleItem;
+use super::support::{SimpleItem, SimpleLine};
+use crate::distribution::factor;
 use crate::geometry::*;
 use crate::simple_inline::cold_path;
 use core::num::NonZeroU64;
@@ -14,7 +15,8 @@ pub(super) fn record_flex_child_obs(
     keeps_run: bool,
     a: usize,
     b: usize,
-    single_line: bool,
+    (line, single_line): (&SimpleLine, bool),
+    room: i64,
     c_inner: [Option<U>; 2],
     c_definite: [bool; 2],
     it: &SimpleItem,
@@ -60,14 +62,25 @@ pub(super) fn record_flex_child_obs(
     let base_hidden = || {
         let natural = it.nat_w + it.edges[0];
         let held = it.min[0] > it.edges[0] && natural <= it.min[0];
-        (it.shrinks() && (held || it.max[0].get().is_some_and(|max| natural >= max)))
-            || (it.grow > 0. && natural <= it.min[0])
+        let limited = |most| it.max[0].get().is_some_and(|max| max <= most);
+        // Content as wide as the maximum has a share of the line's `room`, and wider content has
+        // none. The line comes out the same if that share is more than a rounding and no other
+        // limit counts: the item is then held at its maximum before the others get theirs.
+        let grow = factor(it.grow);
+        let held_at_once =
+            || line.grow_clamped == 1 && room as f64 * grow >= 2. * line.grow_total.max(1.);
+        it.shrinks() && (held || limited(natural))
+            || grow > 0.
+                && (natural <= it.min[0]
+                    || limited(it.min[0])
+                    || limited(natural) && !held_at_once())
     };
+    let is_image = || ctx.tree.style(it.node).leaf_sizing.is_replaced();
     let intrinsic_main = a == 0
         && it.is_leaf()
         && !main_ok
         && (given[0] || reads_minimum)
-        && it.measured_unconstrained()
+        && (it.measured_unconstrained() || !it.basis_definite() && is_image())
         && !it.has_ratio()
         && !it.nat_block_cap.is_some()
         && !it.size[0].is_some()
@@ -105,9 +118,19 @@ pub(super) fn record_flex_child_obs(
             && !it.size[0].is_some()
             && !widest
     };
+    // Laid out at both sizes, an image does not show that its height gave its width.
+    let width_from_height = || {
+        a == 1
+            && it.is_leaf()
+            && it.basis_definite()
+            && !it.stretch()
+            && !it.size[0].is_some()
+            && is_image()
+    };
     let cross_ok = !given[b]
         || (!fitted_container()
-            && (it.cross_known.is_some() || fitted_cross || (single_line && c_inner[b].is_some())));
+            && (it.cross_known.is_some() || fitted_cross || (single_line && c_inner[b].is_some()))
+            && !width_from_height());
     // The content height an item was laid out at becomes definite in a column of a definite
     // height, and stretched in a row. Its layout must then stand.
     let height_is_definite = if a == 1 { c_definite[1] } else { it.stretch() };
