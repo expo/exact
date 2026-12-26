@@ -404,6 +404,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
         || exact_core_link::plan_uses_gradient(plan)
         || window_keys(plan)
         || fields::content_insets(plan, NodeType::Text)
+        || exact_core_plan::symbol_runs(plan)
         || exact_core_link::plan_uses_foreground_blur(plan)
         || plan
             .bindings
@@ -916,6 +917,7 @@ pub fn accessibility(plan: &Plan) -> bool {
         || accessibility_rows(plan, None)
         || exact_core_plan::presentation::has_swipe_groups(plan)
         || exact_core_plan::access_actions(plan)
+        || separator_keys(plan)
 }
 
 /// Whether an element says that the content it opens is shown.
@@ -928,7 +930,9 @@ pub fn landmarks(plan: &Plan) -> bool {
 }
 
 mod keys;
-pub(crate) use keys::{canvas_keyboard, key_box, key_canvas, separator_keys, window_keys};
+pub(crate) use keys::{
+    canvas_keyboard, key_box, key_canvas, separator_base, separator_keys, window_keys,
+};
 
 pub(crate) fn status_announcements(plan: &Plan) -> bool {
     accessibility_rows(plan, Some("STATUS_ANNOUNCEMENTS"))
@@ -1124,12 +1128,7 @@ pub fn appearance_effects(plan: &Plan) -> bool {
     visual_effects(plan) || snap(plan)
 }
 
-pub fn route_sheets(plan: &Plan) -> bool {
-    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
-    plan.routes
-        .iter()
-        .any(|r| matches!(r.presentation, Sheet | ModalOnCompact))
-}
+pub use exact_core_plan::route_sheets;
 
 /// An inspector attaches beside a page of a split. Without one it is only a sheet.
 pub fn attached_inspectors(plan: &Plan) -> bool {
@@ -1261,6 +1260,18 @@ pub fn appkit_viewport(plan: &Plan) -> bool {
 
 pub fn keyboard_geometry(plan: &Plan) -> bool {
     listens(plan, EventKind::Keyboardgeometrychange)
+}
+
+/// Whether a scroller can move the docked keyboard with the finger (`keyboardDismissMode`).
+pub(crate) fn keyboard_drag(plan: &Plan) -> bool {
+    let mode = PropId::KeyboardDismissMode;
+    plan.nodes.iter().any(|node| {
+        has_prop(plan, &node, mode)
+            && !matches!(
+                exact_core_plan::literal_text(plan, &node, mode),
+                Some("none" | "on-drag" | "on-drag-with-accessory")
+            )
+    })
 }
 
 fn reads_viewport(plan: &Plan, names: &[&str]) -> bool {

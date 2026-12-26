@@ -5,8 +5,8 @@
 //! grouped list's row with its inset inside it.
 
 use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
-use crate::exact_runner::{Kernel, Offer};
-use exact_kernel_style::PropId;
+use crate::exact_runner::{Frame, Kernel, Offer};
+use exact_kernel_style::{PropId, StyleId};
 
 struct NoData;
 impl DataSource for NoData {
@@ -27,8 +27,12 @@ fn app(list: &str) -> String {
 }
 
 fn boot(list: &str) -> Runner<NoData> {
+    boot_source(&app(list))
+}
+
+fn boot_source(source: &str) -> Runner<NoData> {
     let plan = contract::bake(
-        contract::compile(&app(list)).unwrap_or_else(|e| panic!("{e}")),
+        contract::compile(source).unwrap_or_else(|e| panic!("{e}\n{source}")),
         NoData,
     )
     .unwrap();
@@ -265,6 +269,136 @@ fn a_cells_delete_is_its_swipe() {
     assert!(id(&r, "note-1").is_none());
 }
 
+/// A section's rows are no cards: a swipe of the author's own there takes no second Delete.
+#[test]
+fn an_authored_swipe_in_a_section_keeps_its_own_buttons() {
+    for list in ["listStyle=\"inset-grouped\"", "listStyle=\"plain\""] {
+        let r = boot(&format!(
+            "list {list} flex=1\n  section\n    header delete=remove(\"1\") testId=\"header\"\n      text \"Queue\"\n    scroll swipeContent=\"word\" swipeTrailing=\"flag\" delete=remove(\"1\") testId=\"own\" overflow-x=\"scroll\" overflow-y=\"hidden\"\n      row id=\"word\"\n        text \"Word\"\n      button \"Flag\" id=\"flag\" press=remove(\"1\") testId=\"flag\""
+        ));
+        assert!(
+            id(&r, "own").is_some() && id(&r, "flag").is_some(),
+            "{list}"
+        );
+        for name in ["own-delete", "header-delete"] {
+            assert_eq!(id(&r, name), None, "{list} {name}");
+        }
+    }
+}
+
+/// LLP 1263.004 D13: a card stands where it stood without `delete=`, and Delete waits past its
+/// trailing edge, inside its corners.
+#[test]
+fn a_cards_delete_leaves_the_card_in_its_place() {
+    let styles = [
+        "",
+        "margin=\"4px 12px\"",
+        "margin-left=\"40px\" width=200 box-sizing=\"border-box\"",
+        "width=\"100%\" max-width=300 align-self=\"center\" box-sizing=\"border-box\"",
+        "flex=1",
+        "height=120 margin-bottom=8 box-sizing=\"border-box\"",
+        "box-sizing=\"border-box\" min-width=390 border-radius=20 border-width=2 border-style=\"solid\"",
+        "position=\"relative\" top=6 box-shadow=\"0px 2px 8px black\"",
+        "position=\"absolute\" left=20 top=90 width=200 box-sizing=\"border-box\"",
+        "flex-direction=\"row\" margin-top=8",
+        "height=\"40%\" margin-top=8 box-sizing=\"border-box\"",
+        "min-height=\"30%\" margin-top=8 box-sizing=\"border-box\"",
+        "max-height=\"5%\" margin-top=8 box-sizing=\"border-box\"",
+    ];
+    let boxes = [
+        "column gap=16 padding=16 height=700",
+        "scroll height=700",
+        "section display=\"flex\" flex-direction=\"column\" height=700",
+        "list listStyle=\"none\" height=700",
+    ];
+    for inside in boxes {
+        for style in styles {
+            // The second note is locked, so a chosen class gives the cards different styles.
+            for class in ["", "class=Card", "class=(n.locked ? Plain : Card)"] {
+                let at = |delete: &str| {
+                    let own = if class.is_empty() { style } else { class };
+                    let view = format!("{inside} position=\"relative\"\n  text \"Queue\"\n  for n in notes key=n.id\n    column {own}{delete} testId=`note-${{n.id}}` padding=16\n      text \"New\"\n      text n.title testId=`title-${{n.id}}`\n  text \"End\" testId=\"end\"");
+                    let mut source = app(&view);
+                    let rows = style.replace("\" ", "\"\n  ").replace("0 ", "0\n  ");
+                    let rows = if style.is_empty() { "opacity=1" } else { &rows };
+                    source += &format!("style Card\n  {rows}\nstyle Plain\n  opacity=1\n");
+                    boot_source(&source)
+                };
+                let (plain, swiped) = (at(""), at(" delete=remove(n.id) disabled=n.locked"));
+                let what = format!("{inside} / {style} / class {class}");
+                let place = |f: Frame| (f.x, f.y, f.width, f.height);
+                let frame = |r: &Runner<NoData>, name: &str| {
+                    place(r.kernel().node(id(r, name).unwrap()).unwrap().frame)
+                };
+                for name in ["note-1", "title-1", "note-2", "title-2", "end"] {
+                    assert_eq!(frame(&swiped, name), frame(&plain, name), "{what}: {name}");
+                }
+                let (x, _, width, _) = frame(&swiped, "note-1");
+                let delete = frame(&swiped, "note-1-delete");
+                assert_eq!(delete.0, x + width, "{what}: Delete");
+                let k = swiped.kernel();
+                let card = k.node(id(&swiped, "note-1").unwrap()).unwrap();
+                let scroll = k.node(card.parent.unwrap()).unwrap();
+                assert_eq!(place(scroll.frame), place(card.frame), "{what}: the scroll");
+                assert_eq!(
+                    scroll.props.str(PropId::SwipeTrailing),
+                    Some("delete exact-swipe-delete")
+                );
+                let corners = [&scroll, &card].map(|n| n.style.border_radius_top_left.clone());
+                assert_eq!(corners[0], corners[1], "{what}");
+                // The scroll clips the card, so a shadow has to be its own.
+                let shadow = [&scroll, &card].map(|n| n.style.mask.has(StyleId::BoxShadow));
+                assert_eq!(shadow, [style.contains("box-shadow"), false], "{what}");
+            }
+        }
+    }
+}
+
+/// The swipe leaves the page with a card that is not displayed, stands in the card's order, and
+/// takes only the layers of a shadow that fall outside the card.
+#[test]
+fn a_cards_swipe_hides_orders_and_shades_with_the_card() {
+    let boot = |style: &str, delete: &str| {
+        boot(&format!("column gap=16\n  for n in notes key=n.id\n    column {style}{delete} testId=`note-${{n.id}}`\n      text n.title\n  text \"End\" testId=\"end\""))
+    };
+    let delete = " delete=remove(n.id)";
+    let y = |r: &Runner<NoData>, name: &str| r.kernel().node(id(r, name).unwrap()).unwrap().frame.y;
+    for style in [
+        "display=(n.locked ? \"none\" : \"flex\")",
+        "display=\"none\"",
+        "display=\"block\"",
+        "order=(n.locked ? -1 : 0)",
+        "position=\"static\"",
+    ] {
+        let (plain, swiped) = (boot(style, ""), boot(style, delete));
+        for name in ["note-1", "note-2", "end"] {
+            assert_eq!(y(&swiped, name), y(&plain, name), "{style}: {name}");
+        }
+    }
+    let shadow = |style: &str, row: &str| {
+        let r = boot(style, delete);
+        let k = r.kernel();
+        let card = k.node(id(&r, row).unwrap()).unwrap();
+        let scroll = k.node(card.parent.unwrap()).unwrap();
+        [&scroll, &card].map(|n| n.style.box_shadow.clone())
+    };
+    let (outer, inner) = (
+        "0px 2px 8px rgba(0, 0, 0, 0.2)",
+        "inset 0px 1px 0px rgba(9, 9, 9, 1)",
+    );
+    let [both, only] = [format!("{outer}, {inner}"), format!("\"{outer}\"")];
+    let want = [
+        shadow(&format!("box-shadow={only}"), "note-1")[0].clone(),
+        shadow(&format!("box-shadow=\"{inner}\""), "note-1")[1].clone(),
+    ];
+    assert_ne!(want[0], want[1]);
+    assert_eq!(shadow(&format!("box-shadow=\"{both}\""), "note-1"), want);
+    let chosen = format!("box-shadow=(n.locked ? \"{inner}\" : {only})");
+    assert_eq!(shadow(&chosen, "note-1")[0], want[0]);
+    assert_eq!(shadow(&chosen, "note-2")[1], want[1]);
+    assert_eq!(shadow(&chosen, "note-1")[1], shadow(&chosen, "note-2")[0]);
+}
+
 #[test]
 fn an_embedded_rows_lock_belongs_only_to_its_delete_button() {
     use contract_syntax::{Attr, Expr, Node};
@@ -334,9 +468,29 @@ fn a_delete_no_list_row_holds_is_named() {
         "list flex=1\n  for n in notes key=n.id\n    row delete=remove(n.id)\n      text n.title"
     )
     .is_empty());
-    let stray = warned("for n in notes key=n.id\n  row delete=remove(n.id)\n    text n.title");
-    assert_eq!(stray.len(), 1, "{stray:?}");
-    assert!(stray[0].contains("no row of a `list`"), "{}", stray[0]);
+    // A card in a box whose children go down the page.
+    let card = "for n in notes key=n.id\n    row delete=remove(n.id)\n      text n.title";
+    for (inside, stray) in [
+        ("column", 0),
+        ("scroll", 0),
+        ("section", 0),
+        ("list listStyle=\"none\"", 0),
+        ("row display=\"flex\" flex-direction=\"column\"", 0),
+        ("row", 1),
+        ("view display=\"flex\"", 1),
+        ("column flex-direction=\"row\"", 1),
+        (
+            "column flex-direction=(opened == \"\" ? \"column\" : \"row\")",
+            1,
+        ),
+        ("view display=\"grid\"", 1),
+        ("scroll overflow-x=\"scroll\" overflow-y=\"hidden\"", 1),
+        ("button press=open(\"1\")", 1),
+    ] {
+        let found = warned(&format!("{inside}\n  {card}"));
+        assert_eq!(found.len(), stray, "{inside}: {found:?}");
+        assert!(found.iter().all(|w| w.contains("this element is neither")));
+    }
     // A section's header is no row.
     assert_eq!(warned("list listStyle=\"inset-grouped\" flex=1\n  section\n    header delete=remove(\"1\")\n      text \"Notes\"\n    row\n      text \"One\"").len(), 1);
     // A list used as a grouped row takes that row's layout before its own admission.
@@ -585,28 +739,18 @@ fn a_sectioned_list_with_no_appearance_is_named() {
         listed("Look", "listStyle=\"inset-grouped\"", "padding=8"),
         Vec::<String>::new()
     );
-    assert_eq!(classed("listStyle=\"none\""), ["lower-delete-row"]);
-    // In rank order (`contract_lower::warning_rank`): the row that cannot delete first.
-    assert_eq!(
-        classed("padding=8"),
-        ["lower-delete-row", "lower-list-section"]
-    );
+    // Rows of the author's own drawing are cards, whose `delete=` swipes too.
+    assert_eq!(classed("listStyle=\"none\""), Vec::<String>::new());
+    assert_eq!(classed("padding=8"), ["lower-list-section"]);
     // A class chosen between two styles is read as lowering reads it (`class::rows`):
     // a row both set alike is that row, and one they set differently is a choice,
     // which says no layout the cell rule can read.
     let chosen = "(opened == \"\" ? Look : Plain)";
-    assert_eq!(
-        listed(chosen, "", "padding=8"),
-        ["lower-delete-row", "lower-list-section"]
-    );
-    assert_eq!(
-        listed(chosen, "listStyle=\"none\"", "padding=8"),
-        ["lower-delete-row"]
-    );
-    assert_eq!(
-        listed(chosen, "", "display=\"flex\"\n  flex-direction=\"row\""),
-        ["lower-delete-row"]
-    );
+    assert_eq!(listed(chosen, "", "padding=8"), ["lower-list-section"]);
+    for own in ["listStyle=\"none\"", ""] {
+        let style = "display=\"flex\"\n  flex-direction=\"row\"";
+        assert_eq!(listed(chosen, own, style), Vec::<String>::new(), "{own}");
+    }
     // Two styles that agree on a cell list's layout and differ on the rest: its rows
     // are cells and their `delete=` swipes; two that differ on `display` make no cell
     // list, so no section is named and a row's `delete=` is.
@@ -641,7 +785,7 @@ fn a_sectioned_list_with_no_appearance_is_named() {
             "display=\"flex\"\n  flex-direction=\"column\"",
             section_rows
         ),
-        ["lower-delete-row"]
+        Vec::<String>::new()
     );
     assert!(
         warned("list flex=1\n  for n in notes key=n.id\n    row\n      text n.title").is_empty()

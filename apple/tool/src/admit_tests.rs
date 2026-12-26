@@ -956,6 +956,46 @@ component App:
 }
 
 #[test]
+fn an_own_spinbutton_needs_the_focus_and_the_arrow_keys() {
+    let spinbutton = r#"role="spinbutton""#;
+    let choice = r#"role=(on ? "spinbutton" : "group")"#;
+    for (role, attributes, admitted) in [
+        (spinbutton, "tabindex=0 keydown=adjust", true),
+        (choice, "tabindex=0 keydown=adjust", true),
+        (spinbutton, "keydown=adjust", false),
+        (choice, "tabindex=0", false),
+        (spinbutton, "tabindex=0 keydown=adjust press=reset", false),
+    ] {
+        let (dir, plan) = compile_ios_plan(&format!(
+            r#"component App:
+  state on = true
+  state quantity = 1
+  action adjust(key: string):
+    quantity = key == "ArrowUp" ? quantity + 1 : quantity - 1
+  action reset:
+    on = !on
+  view:
+    column {role} {attributes} aria-label="Boxes" aria-valuenow=quantity:
+      text `${{quantity}}`
+"#
+        ));
+        let refused = admit_ios_plan(&plan, dir.path(), false)
+            .err()
+            .unwrap_or_default();
+        assert_eq!(
+            refused.is_empty(),
+            admitted,
+            "{role} {attributes}: {refused:?}"
+        );
+        for refusal in refused {
+            let key = refusal.key.as_deref();
+            assert_eq!(key, Some("host.ios.unpresented-role.spinbutton"));
+            assert_eq!(refusal.guidance.as_deref(), Some(SPINBUTTON_REPAIR));
+        }
+    }
+}
+
+#[test]
 fn range_requires_the_native_slider_and_its_own_role() {
     let (dir, plan) = compile_ios_plan(
         r#"component App:

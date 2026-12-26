@@ -13,7 +13,7 @@
 //!   (`$p[idx]`) and def-local derives.
 
 use crate::control::submit;
-use crate::control_emission::pick;
+use crate::control_emission::{choose, pick};
 use crate::events::Template;
 use crate::{
     census::Census,
@@ -281,7 +281,18 @@ fn emit_action_prop_arg(
     }
     let mut inner = checks + &call_body;
     if stops {
-        inner.insert_str(0, "e?.stopPropagation();");
+        // A focus event goes on to an element around this one that reads `within`.
+        let targets = plan.action_targets(vec![ua.target]);
+        let focus = plan.focus_paths().iter().any(|id| {
+            let heard = plan.action_targets(vec![plan.handler(*id).action]);
+            targets.iter().any(|target| heard.contains(target))
+        });
+        let stop = choose(
+            focus,
+            "e?.key&&e.stopPropagation();",
+            "e?.stopPropagation();",
+        );
+        inner.insert_str(0, stop);
     }
     for (ci, val) in curried_vals.into_iter().enumerate().rev() {
         inner = format!("((p{ci})=>{{{inner}}})({val});");
@@ -456,8 +467,7 @@ pub(crate) fn emit_use_call(
                 // and item bindings) and hoist to a top-level view function when `scope.flat` is
                 // active so nested closures never accumulate across deep slot-wrapper chains.
                 let slot_body = emit_body(plan, slot_arm, census, scope, split)?;
-                let param =
-                    crate::control_emission::choose(plan.keyed_fills().contains(&u.def), "k", "()");
+                let param = choose(plan.keyed_fills().contains(&u.def), "k", "()");
                 if scope.flat {
                     let env = crate::shapes::environment(plan, scope);
                     let params = crate::resource::comma(

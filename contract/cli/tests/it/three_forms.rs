@@ -61,14 +61,104 @@ fn a_footer_that_chooses_its_text_is_one_text() {
         &headed("header\n  if on\n    text \"On\"\n  else\n    text \"Off\""),
         &headed("header\n  text (on ? \"On\" : \"Off\")"),
     );
-    // Arms that differ in more than their words, and a footer that comes and
-    // goes, stay refused.
-    for footer in [
-        "footer\n  if on\n    text \"On\" testId=\"a\"\n  else\n    text \"Off\" testId=\"b\"",
-        "footer\n  if on\n    text \"On\"",
+    // Each arm keeps its own `testId`, and one without it has none.
+    same(
+        &list("footer\n  if on\n    text \"On\" testId=\"a\" color=\"red\"\n  elif busy\n    text \"Busy\" color=\"red\"\n  else\n    text \"Off\" color=\"red\" testId=\"b\""),
+        &list("footer\n  text (on ? \"On\" : busy ? \"Busy\" : \"Off\") testId=(on ? \"a\" : busy ? \"\" : \"b\") color=\"red\""),
+    );
+    // A condition around the whole chain, or a last case left out, keeps the one text.
+    same(
+        &list("footer\n  if busy\n    if on\n      text \"On\"\n    else\n      text \"Off\""),
+        &list("footer\n  if busy\n    text (on ? \"On\" : \"Off\")"),
+    );
+    // A header that comes and goes stays refused, and so does a condition around more than a text.
+    for refused in [
+        headed("header\n  if on\n    text \"On\""),
+        list("footer\n  if on\n    text \"On\"\n    text \"Two\""),
+        list("footer\n  if on\n    text \"On\" color=\"red\"\n  elif busy\n    text \"Busy\""),
     ] {
-        let e = contract::compile(&list(footer)).unwrap_err();
+        let e = contract::compile(&refused).unwrap_err();
         assert_eq!(e.id, "lower-grouped-list", "{e}");
+    }
+    // A component's state keeps two cases from being one text.
+    let source = list("footer\n  if on\n    Hint()\n  elif busy\n    text \"Busy\"")
+        + "component Hint\n  state word = \"On\"\n  view\n    text word\n";
+    let e = contract::compile(&source).unwrap_err();
+    assert_eq!(e.id, "lower-grouped-list", "{e}");
+    assert!(e.message.contains("have no `state`"), "{e}");
+}
+
+/// A windowed list gives its sections one spacing, so there only a list without section margins
+/// takes a footer that comes and goes.
+#[test]
+fn a_windowed_list_refuses_a_footer_that_changes_its_spacing() {
+    let windowed = |style: &str, margin: &str| {
+        contract::compile(&view(&format!(
+            "list listStyle=\"{style}\" virtualized=true height=400\n  for s in [1, 2] key=s\n    section{margin}\n      row\n        text \"x\"\n      footer\n        if on\n          text \"On\""
+        )))
+    };
+    for style in ["inset-grouped", "grouped"] {
+        let e = windowed(style, "").unwrap_err();
+        assert_eq!(e.id, "lower-grouped-list", "{e}");
+        assert!(e.message.contains("remove `virtualized`"), "{e}");
+        windowed(style, " margin-bottom=4").unwrap();
+    }
+    windowed("plain", "").unwrap();
+}
+
+/// The refusal names the attribute that keeps the texts apart and points at it.
+#[test]
+fn a_label_of_texts_that_differ_names_the_attribute() {
+    let on = r#"text "On" color="red" opacity=1"#;
+    for (off, at, why) in [
+        (r#"text "Off" color="red""#, "opacity=1", "not on every"),
+        (
+            r#"text "Off" color="red" opacity=1 font-weight=700"#,
+            "font-weight",
+            "not on every",
+        ),
+        (
+            r#"text "Off" color="blue" opacity=1"#,
+            "color=\"blue\"",
+            "another value",
+        ),
+        (
+            r#"text "Off" color="red" opacity=(busy ? 1 : 0)"#,
+            "opacity=(",
+            "is computed",
+        ),
+        (
+            r#"text "Off" opacity=1 color="red""#,
+            "opacity=1 color",
+            "another place",
+        ),
+    ] {
+        for tag in ["header", "footer"] {
+            let label = format!(
+                "        {tag}\n          if on\n            {on}\n          else\n            {off}\n"
+            );
+            let row = "        row\n          text \"x\"\n";
+            let body = if tag == "header" {
+                label + row
+            } else {
+                row.to_owned() + &label
+            };
+            let source = format!("component App\n  state on = true\n  state busy = false\n  view\n    list listStyle=\"inset-grouped\"\n      section\n{body}");
+            let e = contract::compile(&source).unwrap_err();
+            let before = &source[..source.find(at).unwrap()];
+            let line = before.lines().count();
+            let column = before.lines().last().unwrap().len() + 1;
+            assert_eq!(
+                (e.span.line as usize, e.span.col as usize),
+                (line, column),
+                "{off}: {e}"
+            );
+            let name = at.split(['=', ' ']).next().unwrap();
+            assert_eq!(e.id, "lower-grouped-list", "{e}");
+            assert!(e.message.starts_with(&format!("`{name}` ")), "{off}: {e}");
+            assert!(e.message.contains(why), "{off}: {e}");
+            assert!(e.message.contains(&format!("section's `{tag}`")), "{e}");
+        }
     }
 }
 
@@ -81,5 +171,9 @@ fn a_footer_that_chooses_its_text_by_a_match_is_one_text() {
     same(
         &list("footer\n  match who\n    case some(n)\n      text `Signed in as ${n}` testId=\"f\"\n    case none\n      text \"Signed out\" testId=\"f\""),
         &list("footer\n  text (match who { case some(n) => `Signed in as ${n}`, case none => \"Signed out\" }) testId=\"f\""),
+    );
+    same(
+        &list("footer\n  match who\n    case some(n)\n      text `Signed in as ${n}` testId=`user-${n}`\n    case none\n      text \"Signed out\""),
+        &list("footer\n  text (match who { case some(n) => `Signed in as ${n}`, case none => \"Signed out\" }) testId=(match who { case some(n) => `user-${n}`, case none => \"\" })"),
     );
 }

@@ -20,7 +20,7 @@ mod appkit;
 pub use appkit::appkit_workspace_refusal;
 pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale_pairs};
 mod atoms;
-pub use atoms::check_atoms;
+pub use atoms::{check_atoms, check_canvas_atoms};
 mod decorations;
 pub use decorations::check_uikit_decorations;
 mod development;
@@ -35,7 +35,7 @@ pub(crate) use exact_core_plan::literal_value;
 use layout::driver;
 pub use layout::layout_link;
 mod links;
-pub use links::{android_accounts, dynamic, dynamic_images, ios_target, DYNAMIC};
+pub use links::{android_accounts, dynamic, dynamic_images, ios_target, DYNAMIC, STATUS_COLUMNS};
 #[cfg(not(exact_core_product))]
 pub use links::{authored, lenient};
 use links::{
@@ -45,14 +45,15 @@ use links::{
 mod native;
 pub use native::{
     admit_appkit, admit_appkit_with_sites, admit_ios, admit_ios_account, admit_ios_with_sites,
-    android_presenter_refusals, app_clipboard_writer, check_android_commands,
+    android_presenter_refusals, android_target, app_clipboard_writer, check_android_commands,
     check_android_source_plan, clipboard_writer, each_uikit_style, emit, emit_android, emit_appkit,
     emit_appkit_development, emit_apple_with_sites, emit_images, emit_images_tier2,
     emit_module_development, emit_native, emit_native_with_colours, emit_tier2, emit_uikit,
     emit_uikit_development, enable_plan_updates, length_refusals, linked_styles, paint_refusal,
     refused_filter, uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, AppkitGaps,
     IosArchive, PaintGap, PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal,
-    ProductGaps, ANDROID_STYLES, COMPUTED, FILTER_VALUE, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
+    ProductGaps, ANDROID_FILTER_REPAIR, ANDROID_STYLES, COMPUTED, FILTER_VALUE,
+    UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod post_stream;
@@ -68,7 +69,9 @@ use style_entries::style_entries;
 mod terminal;
 pub mod tier2;
 
-pub use development::{appkit_development, development, dynamic_window, split_readers};
+pub use development::{
+    appkit_development, development, dynamic_window, split_readers, DATA as DEVELOPMENT_SOURCES,
+};
 pub use fonts::*;
 pub use predicates::*;
 pub use style::paint_values::*;
@@ -496,6 +499,10 @@ fn link_product<const EMIT: bool>(
     if host == AdmissionHost::UIKit && !sites.paint.is_empty() {
         return Err(native::paint_refusal(p, &sites.paint).0);
     }
+    let unread_filter = (sites.paint.iter()).any(|(_, site)| native::is_filter(p, site));
+    if android && unread_filter {
+        return Err(ANDROID_FILTER_REPAIR.into());
+    }
     let mut data = "None".to_owned();
     if uses_data {
         let local = p
@@ -612,7 +619,13 @@ fn link_product<const EMIT: bool>(
     if host == AdmissionHost::UIKit && plan::field_decorations(p) {
         own += &decorations::field(p)?;
     }
-    if matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) && plan::atom_faces(p) {
+    let canvas = host == AdmissionHost::AndroidCanvas;
+    if (canvas || matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit))
+        && plan::atom_faces(p)
+    {
+        if canvas {
+            atoms::check_canvas_atoms(p, tier2)?;
+        }
         own += &atoms::field(p)?;
     }
     if !own.is_empty() {

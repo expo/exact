@@ -48,7 +48,7 @@ mod markdown;
 mod native;
 mod photo;
 mod raster;
-#[cfg(feature = "reader-trial")]
+#[cfg(feature = "reader")]
 pub mod reader;
 #[cfg(feature = "showcase")]
 pub mod regions;
@@ -118,6 +118,25 @@ fn drawing_area(widget: &Widget) -> DrawingArea {
             })
     } else {
         widget.clone().downcast::<DrawingArea>().unwrap()
+    }
+}
+
+/// Ask the screen reader to say `message`. A window that no screen reader can reach says nothing.
+fn announce(
+    from: &impl IsA<gtk4::Accessible>,
+    message: &str,
+    priority: gtk4::AccessibleAnnouncementPriority,
+) {
+    use glib::translate::{from_glib_full, ToGlibPtr};
+    // `at_context` does not allow for the null that GTK returns with `GTK_A11Y=none`.
+    let context: Option<gtk4::ATContext> = unsafe {
+        let from = from.as_ref().to_glib_none();
+        from_glib_full(gtk4::ffi::gtk_accessible_get_at_context(from.0))
+    };
+    // Without an accessibility bus GTK uses its test context, whose class has no `announce`.
+    // GTK calls the missing function (4.14 to 4.20).
+    if context.is_some_and(|context| context.type_().name() != "GtkTestATContext") {
+        from.announce(message, priority);
     }
 }
 
@@ -589,12 +608,17 @@ impl WindowState {
                 back.grab_focus();
             }
         }
+        #[cfg(feature = "reader")]
+        for (node, ask) in frame.asks {
+            let mut shown = self.widgets.iter_mut();
+            if let Some((_, native)) = shown.find(|(target, _)| target.node == node) {
+                native.ask(ask);
+            }
+        }
         for (target, urgent, message) in frame.live {
             use gtk4::AccessibleAnnouncementPriority::{High, Medium};
             if let Some(native) = self.widgets.get(&target) {
-                native
-                    .widget
-                    .announce(&message, if urgent { High } else { Medium });
+                announce(&native.widget, &message, if urgent { High } else { Medium });
             }
         }
         ground.aim.replace(native::aim::mount(
@@ -682,6 +706,8 @@ struct Options {
     member: Option<windows::Member>,
     #[cfg(feature = "origin")]
     collection: Option<opening::Collection>,
+    #[cfg(feature = "reader")]
+    pages: Rc<reader::App>,
     dev: bool,
     /// The app's hover and focus delays for `interestfor`, in milliseconds.
     hint_delays: [Option<u16>; 2],
@@ -749,6 +775,8 @@ impl Options {
             #[cfg(feature = "transfers")]
             photos: app.images.photos.clone(),
             settings: settings::open(plan, || data_dir(app)),
+            #[cfg(feature = "reader")]
+            pages: reader::App::shared(app),
             system_titlebar: entry::system_titlebar(plan),
             skip_theme_row: plan.nodes.iter().all(visual),
             drain_on_close: cfg!(feature = "local") && app.binding.is_some(),
@@ -797,8 +825,6 @@ async fn session(
     };
     #[cfg(not(feature = "commands"))]
     let window = new_window(&name);
-    #[cfg(feature = "reader-trial")]
-    reader::traversal(&window);
     let ground: Ground = glib::Object::new();
     ground.set_size_request(320, 360);
     let fixed = Fixed::new();
@@ -964,7 +990,7 @@ async fn session(
     let channels = worker::Channels {
         opening: None,
         open_web: Box::new(|url| {
-            glib::idle_add_once(move || entry::launch(&url, None));
+            glib::idle_add_once(move || entry::launch(&url));
         }),
         scale: window.scale_factor(),
         whole: false,
@@ -986,6 +1012,12 @@ async fn session(
         }
     });
     let mounted = ground.downgrade();
+    #[cfg_attr(not(feature = "reader"), allow(unused_mut))]
+    let mut mounts = native::Mounts::default();
+    #[cfg(feature = "reader")]
+    {
+        mounts.pages = options.pages;
+    }
     let mut state = WindowState {
         #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
         projected,
@@ -1014,7 +1046,7 @@ async fn session(
         body: scroll,
         card,
         card_background: native::Background::default(),
-        mounts: Default::default(),
+        mounts,
         return_to: None,
         back,
         visit,

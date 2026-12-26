@@ -127,6 +127,16 @@ fn a_button_carries_its_other_titles_only_when_it_names_them() {
         .replace("shown = false", "shown = true");
     let html = publish_one("sizing-titles-hidden", &hidden, false);
     assert!(html.contains("data-exact-titles"), "{html}");
+    let beside = |titles: &str| {
+        let source = button(&format!("{titles} gap=12"), "");
+        source.replace(
+            "        text (",
+            "        image \"symbol:search\"\n        text (",
+        )
+    };
+    let titles = " -exact-sizing-titles=titles";
+    publish_one("sizing-titles-symbol", &beside(titles), false);
+    publish_one("no-sizing-titles-symbol", &beside(""), false);
     for none in [
         r#" -exact-sizing-titles=["", ` `]"#,
         " -exact-sizing-titles=[]",

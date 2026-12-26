@@ -381,13 +381,15 @@ impl std::fmt::Display for TypeExpr {
 /// [`ast::payload_control`] is `control`: a text field's `selectionchange` and
 /// the `press` of a button in a field's selection menu can carry a `TextRange`,
 /// and an iframe's `navigate` is `framenavigate`, a `FrameNavigation` with no
-/// location (LLP 1020.002 D2).
+/// location (LLP 1020.002 D2). An image's `load` is `imageload`, which carries an
+/// `ImageLoadEvent`.
 /// Every other event is itself.
 pub fn typed_event<'a>(event: &'a str, control: Option<&str>) -> &'a str {
     match event {
         "selectionchange" if ast::edits_text(control) => "fieldselection",
         "press" if control == Some("selection") => "selectionpress",
         "navigate" if control == Some("iframe") => "framenavigate",
+        "load" if control == Some("image") => "imageload",
         _ => event,
     }
 }

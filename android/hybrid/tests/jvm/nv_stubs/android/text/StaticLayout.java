@@ -12,6 +12,8 @@ public class StaticLayout extends Layout {
             return builder;
         }
 
+        public Builder setAlignment(Layout.Alignment alignment) { return this; }
+        public Builder setIncludePad(boolean pad) { return this; }
         public StaticLayout build() { return layout; }
     }
 }

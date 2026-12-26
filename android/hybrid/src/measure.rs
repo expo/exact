@@ -177,8 +177,12 @@ impl<M: AndroidMeasure> CachedMeasure<M> {
 
     fn cached(&self, r: &Measurement<'_>, max_width: f32, max_lines: u32) -> Metrics {
         let mut runs = Vec::new();
+        // A pill's run starts with this character, also when it is the whole text.
+        let styled = r.runs.len() > 1
+            || cfg!(exact_inline_atoms)
+                && r.runs.iter().any(|run| run.text.starts_with('\u{FFFC}'));
         let (mut combined, style) =
-            if cfg!(any(feature = "inline-text", not(exact_native))) && r.runs.len() > 1 {
+            if cfg!(any(feature = "inline-text", not(exact_native))) && styled {
                 let mut combined = String::new();
                 let mut end = 0u32;
                 for run in r.runs {
@@ -266,17 +270,6 @@ impl<M: AndroidMeasure> CachedMeasure<M> {
 }
 
 impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
-    // Android editors draw without the font's line gap. A negative height asks for their line.
-    fn measure_field(&self, r: &Measurement<'_>) -> Metrics {
-        let [run] = r.runs else {
-            return self.measure(r);
-        };
-        let mut style = run.style;
-        style.line_height = style.line_height.or(Some(-1.));
-        let runs = [exact_scene::text::TextRun::new(run.text.as_ref(), style)];
-        self.measure(&Measurement { runs: &runs, ..*r })
-    }
-
     fn measure(&self, r: &Measurement<'_>) -> Metrics {
         // A clamp limits the displayed lines but leaves min-content breakable.
         let p = &r.paragraph;

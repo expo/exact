@@ -46,7 +46,12 @@ pub(super) fn activate(
     let waits = crate::resource::sources::guards_wait(plan);
     let part = crate::routes::codec::keeps_part(plan);
     let opening = guards.then(|| crate::routes::requests::guard_opening(foreign, waits, part));
-    let opening = opening.unwrap_or_default();
+    let mut opening = opening.unwrap_or_default();
+    if crate::request_answers::enabled(plan, census) {
+        let reader = crate::request_answers::reader(plan, js);
+        let read = crate::request_answers::READ;
+        opening = format!("{reader}{read}{opening}{}", pick(guards, read));
+    }
     let asks = js.len();
     if guards && data_module && plan.facts.route_options.client_shell {
         js.push_str(&crate::routes::requests::opening_views(plan, startup));

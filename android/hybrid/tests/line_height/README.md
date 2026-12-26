@@ -12,10 +12,13 @@ requires. At 420 and 460 dpi the last word of the twenty-line Poppins label
 must fit, allowing antialiasing below half coverage. Tight labels must match
 Android’s layout with the original negative spacing, pixel for pixel.
 
-Paragraphs of two runs are measured and drawn without the library. Runs that
-agree on a normal line must keep it, also when the paragraph’s own font has
-another size, when a clamp limits the lines and when `text-box-trim` ends the
-box at the last baseline. Runs that disagree must keep Android’s own lines.
+Paragraphs of several runs are measured and drawn without the library. Each
+line must have the height and the baseline that CSS gives its fonts, also when
+the paragraph’s own font has another size, when a clamp hides the largest word
+and when `text-box-trim` ends the box at the last baseline. Editors are laid
+out by the app’s field host. Their lines must stand where a label’s do, also
+with a glyph of a taller font, and must fill the box without scrolling. Their
+caret must keep the height that Android gives it.
 
 To run the frames through the paragraph measurer too, add
 `--features inline-text` to the library build.

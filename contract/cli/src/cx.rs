@@ -27,6 +27,9 @@ pub(crate) struct CompileCx<'a> {
     pub(crate) cache: Option<&'a mut SessionCache>,
     pub(crate) retention: Option<RetentionState>,
     pub(crate) authored_test: bool,
+    /// The program runs without a host. Unless `page_target` names a platform, it answers as the
+    /// web on every machine.
+    pub(crate) hostless: bool,
     pub(crate) page_target: Option<String>,
     /// While the whole program is compiled: the program for `page_target` alone, which takes the
     /// types that the other arms settle.

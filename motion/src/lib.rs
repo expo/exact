@@ -29,6 +29,7 @@
 //!   UIKit builds (LLP 1099).
 //! - [`velocity`] — a pointer-velocity estimate for hosts without one.
 //! - [`math`] — pinned transcendentals, so the same input yields the same bits.
+//! - [`native`] — a declaration as the numbers a native presenter reads.
 //! - [`word`] — the words of a `transition` or `animation` value, read in any
 //!   ASCII case where CSS reads them so.
 //!
@@ -45,6 +46,7 @@ pub mod easing;
 pub mod engine;
 pub mod gesture;
 pub mod math;
+pub mod native;
 pub mod parse;
 pub mod path;
 pub mod property;
@@ -65,6 +67,7 @@ pub use engine::{
     LayoutCause, NamedTimeline, PlayedCurve, PlayedTransition, Presentation, SpringDescriptor,
     SpringFrames, TransformHold, TransitionEnds,
 };
+pub use native::NativeTiming;
 pub use parse::ParseError;
 pub use path::{PathCommand, PathValue};
 pub use property::{Property, Value};
