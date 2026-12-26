@@ -62,6 +62,7 @@ fn runtime(
     deferred: bool,
     shell: bool,
     guarded: bool,
+    every_tab: bool,
     contexts: &BTreeMap<String, &str>,
     late: &[String; 3],
     inert: Inert,
@@ -96,14 +97,17 @@ fn runtime(
     } else {
         format!("m.default(r{argument})")
     };
-    let saved = pick(
-        !guarded,
-        concat!(
-            "function add(stack){if(Array.isArray(stack))for(const e of stack)",
-            "if(Object.hasOwn(regionPaths,e?.[1])&&!routes.includes(e[1]))routes.push(e[1])}",
-            "add(rs?.stack);if(Array.isArray(rs?.tabs))for(const t of rs.tabs)if(t?.[0]===rs.tab)add(t?.[1]);",
-        ),
-    );
+    let saved = optional(!guarded, || {
+        let shown = pick(!every_tab, "if(t?.[0]===rs.tab)");
+        format!(
+            concat!(
+                "function add(stack){{if(Array.isArray(stack))for(const e of stack)",
+                "if(Object.hasOwn(regionPaths,e?.[1])&&!routes.includes(e[1]))routes.push(e[1])}}",
+                "add(rs?.stack);if(Array.isArray(rs?.tabs))for(const t of rs.tabs){shown}add(t?.[1]);",
+            ),
+            shown = shown
+        )
+    });
     let wait = pick(cooperative, "async");
     let (views, root) = if guarded {
         let grouped = pick(
@@ -438,12 +442,13 @@ fn shell_boot(
     cold: ColdControls,
     markup: &[u8],
     hides: bool,
+    below: &Below,
 ) -> String {
     let continuation = super::continuation_declaration(runtime);
     let manifest = crate::sanitize::escape_inline_script(manifest);
     let mut setup = format!("{continuation}const regionPaths={manifest};const codec={codec};");
     // Only stack views can draw an ancestor on a direct visit.
-    let parents = if !crate::active::reached(plan).stack {
+    let parents = if !super::draws_stack(plan) {
         String::new()
     } else {
         let root = crate::routes::first_root(plan).unwrap();
@@ -454,6 +459,10 @@ fn shell_boot(
         );
         format!("const rows=codec.routeRows;for(let p=d.row.notfound?rows[{root}]:rows[d.row.parent];p;p=rows[p.parent]){{{check}names.push(p.name)}}")
     };
+    let roots: String = below
+        .drawn_roots()
+        .map(|name| format!("names.push({});", resource::quote(name)))
+        .collect();
     // Only the session can tell whether a guard allows the page.
     let refusable: Vec<_> = plan
         .routes
@@ -466,7 +475,7 @@ fn shell_boot(
         format!("if({names}.includes(d.row.name))return[];")
     });
     setup.push_str(&format!(
-        "const opening=()=>{{const d=codec.routeURL(location.pathname+location.search,true),names=[d.row.name];{asks}{parents}return names}};"
+        "const opening=()=>{{const d=codec.routeURL(location.pathname+location.search,true),names=[d.row.name];{asks}{parents}{roots}return names}};"
     ));
     let start = pick(hides, "document.body.exactStart=");
     let open = concat!(
@@ -528,10 +537,6 @@ pub(crate) fn shell_blockers(plan: &Plan, documents: &[(String, String)]) -> Vec
         (
             documents.len() != 1,
             "A route has a document of its own for its head or web_entries",
-        ),
-        (
-            plan.routes.iter().any(|r| r.tab),
-            "The routes table declares tabs",
         ),
         (
             plan.routes.iter().filter(|r| !r.notfound).nth(1).is_none(),
@@ -775,6 +780,7 @@ pub(crate) fn split(
         deferred,
         shell,
         guarded,
+        shell && super::every_tab(plan),
         &contexts,
         &late.unwrap_or_default(),
         Inert::for_plan(plan),
@@ -854,7 +860,7 @@ pub(crate) fn split(
             && String::from_utf8_lossy(markup).contains(crate::routes::requests::GUARDED_HEAD);
         let boot = if let Some(codec) = &census.shell_codec {
             shell_boot(
-                plan, &runtime, &manifest, codec, mouse, drawings, cold, markup, guarded,
+                plan, &runtime, &manifest, codec, mouse, drawings, cold, markup, guarded, &below,
             )
         } else {
             boot(&runtime, &routes, mouse, drawings, cold, markup, guarded)

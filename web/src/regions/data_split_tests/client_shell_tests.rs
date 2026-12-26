@@ -155,6 +155,40 @@ fn a_client_shell_with_guards_splits_and_asks_only_for_views_no_guard_refuses() 
     assert_cached_session(guarded(1, "count = 0\n").path());
 }
 
+/// A page draws the first page of its own tab, unless a loop shows all the tabs at once.
+#[test]
+fn a_client_shell_with_tabs_starts_with_the_tabs_that_it_draws() {
+    let app = local_routes(true, 48);
+    let path = app.path().join("app.contract");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let source = source.replace("  home \"", "  tab home \"");
+    let source = source.replace("  page1 \"", "  tab page1 \"");
+    let drawn = r#"      for tab in nav.tabs key=tab.name:
+        column ROLE:
+          for e in tab.stack key=e.id:
+            column:
+"#;
+    for (loops, role, roots) in [
+        (false, "", false),
+        (true, r#"role="tabpanel""#, false),
+        (true, "gap=1", true),
+    ] {
+        let mut source = source.clone();
+        if loops {
+            let at = source.find("      if top(nav).name").unwrap();
+            let views = source.split_off(at).replace("top(nav).name", "e.name");
+            let views = views.lines().map(|line| format!("        {line}\n"));
+            source.push_str(&drawn.replace("ROLE", role));
+            source.extend(views);
+        }
+        std::fs::write(&path, source).unwrap();
+        let (regions, files) = published(app.path(), Default::default());
+        assert!(regions["client_shell"] == true, "{role}");
+        let html = std::str::from_utf8(&files[Path::new("index.html")]).unwrap();
+        assert_eq!(html.contains(r#"names.push("page1");"#), roots, "{role}");
+    }
+}
+
 /// The compiler writes a `notfound` route for an app that draws its stack. The report lists only
 /// the routes of the author.
 #[test]

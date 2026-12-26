@@ -450,8 +450,9 @@ identify a route's view without rendering it. A derived condition can
 leave that view in the shared script. An app with fewer than eight routes
 splits only if it sends data or a request reads the route. A guard is asked
 before its page's view loads, so the browser requests no view that a guard
-refuses. The file of that view stays public. Shells with extra
-documents, declared tabs, a drawing, a world, a height drag or
+refuses. The file of that view stays public. The first page of a tab loads
+when the tab first shows. A list that shows every tab at once needs all of
+them at the start. Shells with extra documents, a drawing, a world, a height drag or
 no qualifying views keep one script. So does an app whose own module or
 installed provider has code that can start a worker, run Wasm or `eval`, or
 load a script. An app with a live Markdown reader splits in that case too,

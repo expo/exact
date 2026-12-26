@@ -615,20 +615,39 @@ fn ask_guards(hash: &str) -> String {
 /// again at every start, and any other activation follows it here.
 pub(crate) fn opening_views(plan: &crate::plan::Plan, startup: bool) -> String {
     let ask = ask_guards("location.hash");
-    let visits = if crate::active::reached(plan).stack {
+    let visits = if crate::regions::every_tab(plan) {
+        "nav.tabs.flatMap(t=>t[1])"
+    } else if crate::regions::draws_stack(plan) {
         "nav.stack"
     } else {
         "[routeTop()]"
     };
-    let held = pick(
-        crate::resource::sources::guards_wait(plan),
-        "if(routeHolding)return routeGuards.get(top[1])?.some(g=>g[3].length)?[]:[top[1]];",
+    let (waits, allowed) = if crate::resource::sources::guards_wait(plan) {
+        (
+            "const waits=e=>routeHolding&&routeGuards.get(e[1])?.some(g=>g[3].length);if(waits(top))return[];",
+            ".filter(e=>!waits(e))",
+        )
+    } else {
+        ("", "")
+    };
+    let names = format!("{ask}{waits}return {visits}{allowed}.map(e=>e[1]);");
+    // A refusal can reset the router, which tells the other windows once the page is drawn.
+    let resets = crate::routes::operations(plan).reset;
+    let signals = resets && crate::routes::refusable_tabs(plan);
+    let keep = format!(
+        "const kept=nav{}{};",
+        pick(resets, ",sent=routeFenceNext"),
+        pick(signals, ",told=routeRefused")
     );
-    let names = format!("{ask}{held}return {visits}.map(e=>e[1]);");
+    let restore = format!(
+        "nav=kept;{}{}",
+        pick(resets, "routeFenceNext=sent;"),
+        pick(signals, "routeRefused=told;")
+    );
     if startup {
-        return format!("regionPause(()=>{{const kept=nav;try{{if(routeOpen())return[];{names}}}finally{{nav=kept;}}}});");
+        return format!("regionPause(()=>{{{keep}try{{if(routeOpen())return[];{names}}}finally{{{restore}}}}});");
     }
-    format!("let viewsAt=routeAddress();regionPause(()=>{{if(viewsAt!==(viewsAt=routeAddress())&&!published)nav=routeMove('go',nav,viewsAt,undefined,current().router);const kept=nav;try{{{names}}}finally{{nav=kept;}}}});")
+    format!("let viewsAt=routeAddress();regionPause(()=>{{if(viewsAt!==(viewsAt=routeAddress())&&!published)nav=routeMove('go',nav,viewsAt,undefined,current().router);{keep}try{{{names}}}finally{{{restore}}}}});")
 }
 
 /// Keeps a guarded page out of sight until its guard is asked. It keeps its layout, for the scroll

@@ -2,6 +2,8 @@
 // document asks for a view that no guard can refuse beside the runtime. Any other view waits until
 // the session has asked its guard, so the module of a refused view is never requested. A press on
 // an allowed page still counts once if it comes early, and a view that fails to load is tried again.
+// In a shell with tabs a page brings the views that it draws: its own, those under it in a stack,
+// and the first page of every tab where all tabs show at once.
 import assert from 'node:assert/strict';
 import {beforeAll, test} from 'bun:test';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -38,8 +40,49 @@ ${read}  action enter:
         text "Open"
 ${names.map(view).join('')}`;
 
+const tabs = ['home', 'find', 'cart', 'account'];
+const screens = [...tabs, 'item', 'order', 'terms', 'about', 'verify'];
+const shown = (test, pad) => screens.map(name => `${pad}if ${test} == "${name}":
+${pad}  h1 "${name}" testId="title"
+${Array.from({length: 24}, (_, row) => `${pad}  text "Screen ${name} row ${row}"`).join('\n')}
+`).join('');
+const stacks = role => `      for tab in nav.tabs key=tab.name:
+        column${role} inert=(tab.name != nav.tab):
+          for e in tab.stack key=e.id:
+            column inert=(e.id != top(nav).id):
+${shown('e.name', '              ')}`;
+const tabbed = (view, guard = '') => `routes nav:
+  tab home "/" render=client:
+    item "/item" render=client
+  tab find "/find" render=client
+  tab cart "/cart" render=client
+  tab account "/account" render=client:
+${guard}    order "/account/order" render=client
+  terms "/terms" render=client
+  about "/about" render=client
+  verify "/verify" ?next: string = "" render=client
+component App:
+  state session = "" persist
+  state count = 0
+  action enter:
+    session = "in"
+    nav = select(nav, "account")
+  action add:
+    count = count + 1
+  action pick(name: string):
+    nav = select(nav, name)
+  action visit(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=visit:
+      button count.toString() press=add testId="add"
+      button "Enter" press=enter testId="enter"
+${tabs.map(name => `      button "${name}" press=pick("${name}") testId="tab-${name}"\n`).join('')}      link href="/account/order" testId="open":
+        text "Open"
+${view}`;
+
 // `publish` writes the app at a directory beside `work()` and returns where and its regions.
-export function guardedShellTests(engines, work, publish) {
+export function clientShellTests(engines, work, publish) {
   let sites;
   beforeAll(() => {
     const site = (name, text) => {
@@ -53,6 +96,10 @@ export function guardedShellTests(engines, work, publish) {
     };
     sites = {
       kept: site('kept', source('session == "in"')),
+      top: site('top', tabbed(shown('top(nav).name', '      '))),
+      panel: site('panel', tabbed(stacks(' role="tabpanel"'))),
+      list: site('list', tabbed(stacks(''))),
+      members: site('members', tabbed(stacks(' role="tabpanel"'), '    when session == "in" else redirect verify\n')),
       asked: site('asked', source('who.id == "me"', '  resource who = whoami() as shape Who else empty()\n')),
     };
   });
@@ -61,7 +108,7 @@ export function guardedShellTests(engines, work, publish) {
     // Runs `check` on a page that records the modules it requests by the screens they hold.
     const run = (title, site, check) => test(`${engine} ${title}`, async () => {
       const {out, regions} = sites[site], browser = await suiteBrowser(engine, options);
-      const shown = new Map(names.map(name => [regions.templates[name], name]));
+      const holds = new Map(Object.entries(regions.templates).map(([name, url]) => [url, name]));
       const context = await browser.newContext();
       try {
         await withPublicationHost(out, async origin => {
@@ -70,10 +117,10 @@ export function guardedShellTests(engines, work, publish) {
             page.on('pageerror', error => errors.push(error.message));
             page.on('request', request => {
               const {pathname} = new URL(request.url());
-              if (pathname.startsWith('/regions/')) asked.push(shown.get(pathname) ?? 'runtime');
+              if (pathname.startsWith('/regions/')) asked.push(holds.get(pathname) ?? 'runtime');
             });
             const at = async (name, path = '/' + name) => {
-              await page.getByTestId('title').filter({hasText: new RegExp(`^${name}$`)}).waitFor();
+              await page.locator('[data-testid=title]:not([inert] *)').filter({hasText: new RegExp(`^${name}$`)}).waitFor();
               const url = new URL(page.url());
               assert.equal(url.pathname + url.search, path);
             };
@@ -171,6 +218,59 @@ export function guardedShellTests(engines, work, publish) {
       await page.waitForFunction(() => Object.values(localStorage).some(value => value.includes('in')));
       held.resolve();
       await at('page2');
+    });
+
+    for (const site of ['top', 'panel']) run(`fetches the view of a tab when it first shows it (${site})`, site, async ({page, asked, errors, at, origin}) => {
+      await page.goto(origin + 'find');
+      await at('find');
+      assert.deepEqual(asked.sort(), ['find', 'runtime']);
+      asked.length = 0;
+      await page.getByTestId('add').click();
+      for (const name of ['cart', 'find', 'cart']) {
+        await page.getByTestId('tab-' + name).click();
+        await at(name);
+      }
+      assert.deepEqual(asked, ['cart']);
+      await page.goBack();
+      await at('find');
+      await page.getByTestId('open').click();
+      await at('order', '/account/order');
+      assert.equal(await page.getByTestId('add').textContent(), '1');
+      assert.deepEqual(errors, []);
+    });
+
+    run('starts with every view that a list of all tabs draws', 'list', async ({page, asked, errors, at, origin}) => {
+      await page.goto(origin + 'verify');
+      await at('verify');
+      assert.deepEqual(asked.sort(), ['runtime', 'verify', ...tabs].sort());
+      await page.goto(origin + 'find');
+      await at('find');
+      await page.getByTestId('open').click();
+      await at('order', '/account/order');
+      await page.getByTestId('tab-home').click();
+      await at('home', '/');
+      // The other tab still has two pages after a reload.
+      asked.length = 0;
+      await page.reload();
+      await at('home', '/');
+      await page.locator('[data-testid=title]').filter({hasText: 'order'}).waitFor({state: 'attached'});
+      assert.deepEqual(asked.sort(), ['order', 'runtime', ...tabs].sort());
+      assert.deepEqual(errors, []);
+    });
+
+    run('asks the guard of a tab before the view of any page', 'members', async ({page, asked, errors, at, origin}) => {
+      await page.goto(origin + 'find');
+      await at('verify', '/verify?next=%2Ffind');
+      // The page that the guard names opens above the first page.
+      assert.deepEqual(asked.sort(), ['home', 'runtime', 'verify']);
+      asked.length = 0;
+      await page.getByTestId('enter').click();
+      await at('account');
+      assert.deepEqual(asked, ['account']);
+      await page.reload();
+      await at('account');
+      assert.deepEqual(asked, ['account', 'runtime', 'account']);
+      assert.deepEqual(errors, []);
     });
 
     run('fetches no view while a guard waits for its answer', 'asked', async ({page, asked, errors, at, origin}) => {

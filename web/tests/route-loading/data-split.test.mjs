@@ -23,7 +23,7 @@ import {afterAll, beforeAll, test} from 'bun:test';
 import {createHash} from 'node:crypto';
 import {mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {join, relative, resolve} from 'node:path';
-import {guardedShellTests} from './guarded-shell.mjs';
+import {clientShellTests} from './client-shell.mjs';
 import {listedRouteTests} from './listed-route.mjs';
 import {policyOf, refusesToListen, withPublicationHost} from './publication-host.mjs';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
@@ -171,7 +171,7 @@ component App:
 }, 300000);
 afterAll(() => { if (work) rmSync(work, {force: true, recursive: true}); });
 
-for (const tests of [listedRouteTests, guardedShellTests])
+for (const tests of [listedRouteTests, clientShellTests])
   tests(engines, () => work, (name, app) => publish(name, relative(root, app)));
 
 const json = body => ({json: body, headers: {'access-control-allow-origin': '*'}});
