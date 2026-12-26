@@ -209,6 +209,7 @@ const DIALOG_TYPES: &str = r##"
 import Foundation
 import UIKit
 
+@MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
 enum SceneTable: UInt32 { case dialog = 1, dialogpart = 2, invocation = 3, paint = 4 }
 struct ExactScenePaint {
   var background_light: UInt32 = 0

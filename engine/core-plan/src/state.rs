@@ -143,6 +143,8 @@ struct State {
     #[cfg(any(not(exact_core_product), exact_reveal_results))]
     reveals: reveals::Waiting,
     dialog_host: Option<crate::AdmissionHost>,
+    /// Whether an id can name a search field, which `close` ends like a dialog.
+    names_search: Option<fn(&Plan, &str) -> bool>,
     #[cfg(not(exact_core_product))]
     sent: Option<Box<BTreeMap<u32, (u64, Vec<Value>)>>>,
     last_turn_reset: bool,

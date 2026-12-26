@@ -15,6 +15,7 @@
 mod arity;
 pub mod footprint;
 mod gates;
+pub use gates::statements;
 mod properties;
 pub use footprint::{
     check_locality, check_only_writes, compute_footprints, expr_read_slots, ActionFootprint,

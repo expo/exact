@@ -917,6 +917,11 @@ fn toggle_frames(style: &str) -> [wire::Node; 3] {
 /// The "box" node before and after two presses of a button that flips `on`.
 #[cfg(exact_native)]
 fn frames(main: &str, child: &str) -> [wire::Node; 3] {
+    frames_of("box", main, child)
+}
+
+#[cfg(exact_native)]
+fn frames_of(node: &str, main: &str, child: &str) -> [wire::Node; 3] {
     let plan = compile_plan(&format!(
         r#"component App:
   state on = true
@@ -938,7 +943,7 @@ fn frames(main: &str, child: &str) -> [wire::Node; 3] {
         }
         let delta = scene.apply(&session.take_and_acknowledge_delta().unwrap());
         assert_eq!(delta.whole, step == 0);
-        scene.nodes[&scene.by_test_id("box").unwrap()].clone()
+        scene.nodes[&scene.by_test_id(node).unwrap()].clone()
     })
 }
 
@@ -997,6 +1002,16 @@ fn a_solid_border_clears_its_pattern() {
     );
     let dotted = 0x04040404;
     assert_eq!(frames.map(|n| n.border_patterns), [dotted, 0, dotted]);
+}
+
+#[test]
+#[cfg(all(exact_native, exact_canvas_images))]
+fn an_image_blur_arrives_after_the_shadow_and_returns_to_zero() {
+    let image = r##"      image "assets/a.png" testId="photo" box-shadow="0 1px 2px #000000" filter=(on ? "blur(6px)" : "none")
+"##;
+    let frames = frames_of("photo", "", image);
+    assert!(frames.iter().all(|n| n.shadows.len() == 1));
+    assert_eq!(frames.map(|n| n.image_blur), [Some(6.), Some(0.), Some(6.)]);
 }
 
 #[cfg(all(exact_native, exact_scene_admission))]

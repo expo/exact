@@ -622,7 +622,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     opt_outs.preview = preview;
     let leaf = |id: NodesId| is_leaf(id.0 as usize);
     let hidden_content = opt_outs.mounts.hidden_content(&leaf);
-    let filters = filters.filter(|_| (styled || controls()) && host == UIKit);
+    let filters =
+        filters.filter(|_| (styled || controls()) && matches!(host, UIKit | AndroidCanvas));
     let has_semantic_tag = words && has_prop(PropId::SemanticTag);
     let has_refreshing = has_prop(PropId::Refreshing);
     let has_submit = lookup("handlers.event.submit").is_some();
@@ -797,6 +798,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 E::Selectionchange if uikit && !native_tables::editor(p, &n, Site::SELECTION) => {
                     Some("handlers.selectionchange-target")
                 }
+                // UIKit reports the search of a header, and no popover.
+                E::Toggle if uikit && name != Some("TextInput") => Some("handlers.toggle-target"),
                 E::Submit
                     if has_submit
                         && name != Some("NativeView")

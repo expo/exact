@@ -697,6 +697,7 @@ func takeDialogCommands(_ s: UnsafeMutableRawPointer, _ ack: UnsafePointer<Exact
     for (node, opens) in pending { recv(ctx, node, opens ? 1 : 2, 0, 0, 0) }
     return true
 }
+@MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
 func publishDialogStack(_ s: UnsafeMutableRawPointer, _ ptr: UnsafePointer<UInt32>?, _ count: Int) {
     if let ptr, count > 0 { reportedStacks.append(Array(UnsafeBufferPointer(start: ptr, count: count))) }
     else { reportedStacks.append([]) }

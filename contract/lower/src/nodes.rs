@@ -455,7 +455,9 @@ impl Lowerer<'_> {
         let authored_children = children;
         let children: &[Node] = face.as_deref().unwrap_or(authored_children.as_slice());
         controls::check_nesting(tag, parent_tag, *span)?;
-        controls::check_search_results(tag, parent_tag, expanded)?;
+        search::check_results(tag, parent_tag, expanded)?;
+        search::check_placement(tag, self.in_header, expanded)?;
+        search::check_scopes(tag, self.in_header, expanded)?;
         controls::check_neutral_value(kind, expanded)?;
         controls::check_link_interactions(tag, t.node_type, expanded)?;
         crate::tables::check(tag, parent_tag, self.in_dl_group, expanded, children, *span)?;
@@ -858,7 +860,7 @@ impl Lowerer<'_> {
                 }
                 None => a,
             };
-            if let Some(e) = crate::handlers::unheard_toggle(tag, expanded, a) {
+            if let Some(e) = crate::handlers::unheard_toggle(tag, expanded, a, self.in_header) {
                 self.errors.push(e);
                 continue;
             }
