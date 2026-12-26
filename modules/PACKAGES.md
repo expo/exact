@@ -246,9 +246,10 @@ component App:
   resource page = exactPage() as shape Page
   state due = 3
   action review:
-    due = due - 1
+    let left = due - 1
+    due = left
     if page.platform == "ios" || page.platform == "macos":
-      setAppBadge(count=due - 1)
+      setAppBadge(count=left)
   view:
     button "Review" press=review disabled=(due == 0)
 ```

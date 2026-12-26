@@ -349,7 +349,7 @@ fn needs_standalone(issues: &mut Issues<'_>, call: &str, package: &str, host: &s
 }
 
 impl Loader<'_, '_> {
-    fn admit_document(
+    pub(super) fn admit_document(
         &mut self,
         app_root: &Path,
         key: &Path,
@@ -783,6 +783,18 @@ impl Loader<'_, '_> {
         );
         diagnostics.sort_unstable();
         diagnostics.dedup();
+        if let (None, Some(src)) = (target, src) {
+            let entry = Entry {
+                root: self.app_root,
+                path: &self.root_given.clone(),
+                key,
+                src,
+                roots: roots(key),
+                data_module,
+            };
+            let document = (manifest.clone(), path.clone(), Vec::new(), bytes.clone());
+            self.keep_refusals_of_hosts(&entry, app_root, &document, check_watch, &mut diagnostics);
+        }
         if let (Some(paths), Some(lookups)) = (&mut self.cx.observed_paths, provider_lookups) {
             paths.extend(lookups);
         }

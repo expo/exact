@@ -274,7 +274,30 @@ fn a_call_in_a_condition_that_the_platform_does_not_settle_stays_refused() {
         assert_eq!(errors[0].code, UNSUPPORTED);
         let form = "under `if page.platform == \"ios\":`";
         assert!(errors[0].remedy.contains(form), "{errors:?}");
+        // A check without a host judges the app for each one that it lists.
+        assert!(!refusals(&app, None).is_empty(), "{body}");
     }
+}
+
+#[test]
+fn a_check_without_a_host_judges_the_file_of_each_listed_platform() {
+    let app = App::new();
+    let main =
+        "use Count from \"./count.contract\" by platform\ncomponent App:\n  view:\n    Count()\n";
+    app.write("app.contract", main);
+    let count = "component Count():\n  view:\n    text \"Due\"\n";
+    app.write("count.android.contract", count);
+    let badge = "use setAppBadge from \"@exact/notifications\"\ncomponent Count():\n  action show:\n    setAppBadge(count=2)\n  view:\n    button \"Due\" press=show\n";
+    app.write("count.contract", badge);
+    let mut manifest = listed(&["@exact/notifications"]);
+    manifest["grants"] = json!(["notifications.deliver"]);
+    manifest["host"]["android"] = json!({});
+    app.manifest(&manifest);
+    assert_eq!(refusals(&app, None), []);
+    manifest["host"]["linux"] = json!({});
+    app.manifest(&manifest);
+    let refused = [(UNSUPPORTED.to_owned(), "@exact/notifications".to_owned())];
+    assert_eq!(refusals(&app, None)[..1], refused);
 }
 
 #[test]

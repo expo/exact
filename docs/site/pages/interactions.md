@@ -558,7 +558,7 @@ To show the action in that menu alone, write `selection only`, as in `button "Lo
 
 With `-exact-menu="selection"`, a button that `display="none"` hides is not in the menu either.
 
-The web, Android, Linux and Windows refuse both values, except in a branch that a build for them leaves out, such as `if page.platform == "ios":` with `page` from `exactPage()`. They refuse an action that takes a `TextRange` even then. For an app that also runs there, put the field and its button in a component and import it `by platform`, as in `use WordField from "./word.contract" by platform`. Keep an ordinary button in `word.contract`, and add `-exact-menu="selection"` in `word.ios.contract` and `word.macos.contract`. [Use another file on one platform](contract.md#use-another-file-on-one-platform) explains these files.
+The web, Android, Linux and Windows refuse both values. For an app that also runs there, put the field and its button under `if page.platform == "ios" || page.platform == "macos":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md), and a field with an ordinary button in the `else`. A build for each platform has only its own branch.
 
 ### External links on macOS
 

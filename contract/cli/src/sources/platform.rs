@@ -3,8 +3,10 @@
 
 use super::helpers::declarations;
 use super::{described, name_error, use_error, Loader};
+use crate::manifest::Inspected;
+use crate::preflight::selected_targets;
 use crate::resolve::{resolve_reading_in, Origin, Refusal, ResolveInputs, Resolved, Unreadable};
-use crate::{CompileError, Manifest, RelatedLocation, MODULE_TARGETS};
+use crate::{CompileError, Manifest, PreflightDiagnostic, RelatedLocation, MODULE_TARGETS};
 use contract_syntax::ast::vnext::{RefinementKind, RefinementTarget};
 use contract_syntax::scope::Kind;
 use contract_syntax::{Component, File, Node, Span, TypeExpr, UseDecl, UseName};
@@ -84,6 +86,52 @@ impl Loader<'_, '_> {
             self.declaration_files = files;
         }
         self.cx.page_target = target;
+    }
+
+    /// Without a target, the packages are judged for each host that app.json lists, with every arm
+    /// of a condition on the platform. Keep such a refusal only if the check of one of these hosts
+    /// has it too (LLP 1258.003 D4).
+    pub(super) fn keep_refusals_of_hosts(
+        &mut self,
+        entry: &Entry<'_>,
+        app: &Path,
+        document: &Inspected,
+        check_watch: bool,
+        diagnostics: &mut Vec<PreflightDiagnostic>,
+    ) {
+        let of_manifest = |issue: &PreflightDiagnostic| !issue.pointer.is_empty();
+        let hosts = selected_targets(&document.0.json, None);
+        if hosts.is_empty() || !diagnostics.iter().any(of_manifest) {
+            return;
+        }
+        let mut refused = Vec::new();
+        for host in hosts {
+            self.cx.page_target = Some(host.to_owned());
+            let path = entry.path.to_path_buf();
+            let mut loader =
+                Loader::new(self.cx, entry.root, entry.path, path, entry.src, entry.key);
+            loader.manifest_root = self.manifest_root;
+            refused.extend(loader.admit_document(
+                app,
+                entry.key,
+                Some(entry.src),
+                entry.data_module,
+                Some(host),
+                document.clone(),
+                &[],
+                false,
+                check_watch,
+            ));
+            loader.observe_paths();
+        }
+        self.cx.page_target = None;
+        diagnostics.retain(|issue| {
+            let same = |other: &PreflightDiagnostic| {
+                (&issue.code, &issue.pointer, &issue.name)
+                    == (&other.code, &other.pointer, &other.name)
+            };
+            !of_manifest(issue) || refused.iter().any(same)
+        });
     }
 
     fn resolve_line(
