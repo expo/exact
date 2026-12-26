@@ -540,6 +540,11 @@ refreshes it if needed and saves the new credentials before the insert.
 Only a login identifier crosses into app code. A `secret.keep` grant alone
 doesn't give a TypeScript function a store.
 
+The same module lists, updates, upserts and deletes notes, uploads, lists and
+removes photos, and calls two Edge Functions. A photo from the system picker
+stays in the provider, and the app passes its name to `uploadPhoto`. The bytes
+would otherwise have to fit in the memory of the TypeScript worker.
+
 ## Tell a refresh from a relaunch
 
 If your app saves a marker to detect an interrupted run, save the process
@@ -1907,9 +1912,11 @@ component App:
 ### Share one observation between a list and its count
 
 Resources that read a `latest-value` stream with the same arguments share one
-call of your provider. The list and the count below both ask for every bird, so
-Exact calls `observeDeck` once. A search gives the list a call of its own, and
-the count keeps the first one. The first call ends when neither reads it.
+call of your provider and take each value together. This holds on iOS, macOS,
+tvOS, Android, Windows and the web, and in `exact test`. Linux has no module
+streams. The list and the count below both ask for every bird, so Exact calls
+`observeDeck` once. A search gives the list a call of its own, and the count
+keeps the first one. The first call ends when neither reads it.
 
 Declare the stream in `modules/cards/module.contract`.
 
@@ -2013,13 +2020,16 @@ component App:
         text row
 ```
 
+- The list and the count never show different values of one call, and a
+  resource that waits for them to agree is not closed in between.
 - A resource that joins a running call shows its latest value at once.
 - An error reaches every resource that reads the call. `refresh` then opens a new
   call for the resource that you name.
 - While a call runs, `refresh` replaces it for every resource that reads it. The
   others keep their value until the new call answers.
-- A `lossless(n)` or `loss-tolerant(n)` stream is never shared. On the web, each
-  resource has its own call.
+- A `lossless(n)` or `loss-tolerant(n)` stream is never shared.
+- In a test, one [`answer events`](https://github.com/expo/exact/blob/main/docs/site/pages/testing.md#answer-a-stream)
+  for either resource answers both.
 
 ### Rebuild the Swift adapter with the app
 

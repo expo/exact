@@ -96,21 +96,16 @@ extension SessionView {
       let (imageKey, hasSymbolTint) = (ButtonImageKey.none, false)
     #endif
     let traits = traitCollection
+    var signature = ButtonFaceSignature(
+      face: face, disabledStyled: disabledStyled, isSelected: isSelected, isRtl: isRtl,
+      title: title.map(ButtonText.init), titleFont: explicitFont, titleInk: inkKey,
+      contentSizeCategory: traits.preferredContentSizeCategory,
+      legibilityWeight: traits.legibilityWeight, image: imageKey)
+    signature.subtitle = subtitle?.key
     #if TEXT_STYLES
       let textRow = textStyle(titleNode)
-      var signature = ButtonFaceSignature(
-        face: face, disabledStyled: disabledStyled, isSelected: isSelected, isRtl: isRtl,
-        title: title.map(ButtonText.init), titleFont: explicitFont, titleInk: inkKey,
-        contentSizeCategory: traits.preferredContentSizeCategory,
-        legibilityWeight: traits.legibilityWeight, image: imageKey, textStyle: textRow)
-    #else
-      var signature = ButtonFaceSignature(
-        face: face, disabledStyled: disabledStyled, isSelected: isSelected, isRtl: isRtl,
-        title: title.map(ButtonText.init), titleFont: explicitFont, titleInk: inkKey,
-        contentSizeCategory: traits.preferredContentSizeCategory,
-        legibilityWeight: traits.legibilityWeight, image: imageKey)
+      signature.textStyle = textRow
     #endif
-    signature.subtitle = subtitle?.key
     if button.configuration != nil, button.faceSignature == signature { return }
     button.faceSignature = signature
     var config = buttonConfiguration(style: style, size: size)
@@ -128,10 +123,7 @@ extension SessionView {
         familyFont: { platformFont(titleNode) },
         styledFont: { [weak self] base in self?.styledFont(titleNode, base) ?? base })
     #else
-      applyButtonTitleAttributes(
-        &config, explicitFont: explicitFont, hasFontDelta: false, deco: 0, kern: 0,
-        fallbackFont: UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits),
-        customFamilyFont: nil, styledFont: nil)
+      applyButtonTitleAttributes(&config, explicitFont: explicitFont)
     #endif
     if let ink {
       config.baseForegroundColor = packedControlColour(ink.light, ink.dark)
@@ -179,18 +171,13 @@ extension SessionView {
     }
 
     func reportButtonFace(_ id: UInt32, _ button: SceneButton) {
-      guard let (node, generation, source) = buttonSymbolIdentityHook(self, button),
-        let size = measuredButtonFace(id, button)
-      else {
-        if let previous = button.reportedFace {
-          queueButtonFaceSizeHook(self, previous.node, previous.generation, previous.source, nil)
-          button.reportedFace = nil
-        }
-        return
-      }
-      if let previous = button.reportedFace, previous.node != node {
+      let face = buttonSymbolIdentityHook(self, button)
+      let size = face.flatMap { _ in measuredButtonFace(id, button) }
+      if let previous = button.reportedFace, size == nil || previous.node != face?.0 {
         queueButtonFaceSizeHook(self, previous.node, previous.generation, previous.source, nil)
+        button.reportedFace = nil
       }
+      guard let (node, generation, source) = face, let size else { return }
       let measured = (node, generation, source, Float(size.width), Float(size.height))
       if let previous = button.reportedFace, previous == measured { return }
       button.reportedFace = measured

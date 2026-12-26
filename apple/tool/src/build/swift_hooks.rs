@@ -332,6 +332,7 @@ pub(super) struct SwiftHooks {
     pub vectors: bool,
     /// The system colours that the drawings name, as their records number them.
     pub vector_colours: std::collections::BTreeSet<u8>,
+    pub vector_motion: bool,
     /// The system colours that the backgrounds of boxes name.
     pub background_colours: std::collections::BTreeSet<u8>,
     pub hrefs: bool,
@@ -425,6 +426,8 @@ pub(super) struct SwiftHooks {
     pub worlds: bool,
     pub world_selector: String,
     pub contact_surfaces: Vec<String>,
+    pub surfaces: bool,
+    pub surface_events: bool,
     pub sdui: bool,
     pub canvas_field_events: bool,
     pub resident: bool,

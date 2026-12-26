@@ -111,10 +111,11 @@ pub(crate) fn compile_path_warned_inline(
     .map(ordinary)
 }
 
-/// Whether an authored test can answer this operation of an Exact package.
-pub fn answers_in_tests(package: &str, request: &str) -> bool {
+/// Whether an authored test can answer this operation of an Exact package. Contract compiles
+/// `writeText` to a command, which a session runs itself.
+pub fn answers_in_tests(package: &str, operation: &str, request: &str) -> bool {
     package.starts_with("@exact/")
-        && package != "@exact/clipboard"
+        && (package, operation) != ("@exact/clipboard", "writeText")
         && request.starts_with("schema:")
 }
 
@@ -156,7 +157,7 @@ fn compile_path_lowered(
             // No package runs without a host, so its calls wait on the session's call carrier.
             // Unit commands need a private mutation to receive a test reply.
             for m in &mut file.modules {
-                if answers_in_tests(&m.package, &m.request)
+                if answers_in_tests(&m.package, &m.declared, &m.request)
                     && !matches!(m.kind, ModuleKind::Event | ModuleKind::Surface)
                 {
                     m.package.insert_str(0, "local/");
@@ -169,8 +170,8 @@ fn compile_path_lowered(
             PathMode::Compile(tier) => (tier, false, None),
             PathMode::Check(checked) => (ComponentTier::Frames, true, Some(&mut checked.holes)),
         };
-        sources.allow_web_options = checking;
         let host = cx.page_target.clone();
+        sources.allow_web_options = checking || cx.authored_test && host.as_deref() == Some("web");
         let target = (capture, surfaces, profile, checking, tier, host.as_deref());
         compile_loaded_lowered_with_holes(
             cx,
@@ -402,8 +403,8 @@ fn compile_loaded_once(
             return Err(vec![sources.resolve(error.into())]);
         }
     }
-    if let Some(target @ ("ios" | "macos" | "android" | "linux")) = host {
-        if target == "linux" || file.collections().is_empty() {
+    if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web")) = host {
+        if matches!(target, "linux" | "web") || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
         }
     }
@@ -599,6 +600,7 @@ fn compile_loaded_once(
     }
     let strings = strings::load_with_manifest(&app_root, manifest).map_err(joined)?;
     let checking = holes_out.is_some();
+    let answers = host.or(cx.hostless.then_some("web"));
     let finish = |plan: &mut Plan| -> Result<(), Vec<CompileError>> {
         if matches!(
             host,
@@ -701,7 +703,7 @@ fn compile_loaded_once(
                 return Err(vec![sources.resolve(err.into())]);
             }
         }
-        if let Some(target) = host {
+        if let Some(target) = answers {
             plan.bind_page_target(target)
                 .map_err(|why| invalid_manifest(why.to_owned(), path))?;
         }
@@ -1177,6 +1179,7 @@ fn compile_file_as_shared<'a>(
         .find(|&p| Some(p) == host);
     let mut lower_options = LowerOptions {
         shortcut_platform: platform,
+        hostless: cx.hostless,
         android_target: host == Some("android"),
         ios_target: host == Some("ios"),
         web_target,
@@ -1270,8 +1273,28 @@ fn compile_file_as_shared<'a>(
             Err(with_lint(symbols::authored_action_hints(file, all)))
         }
     };
+    let calls = std::mem::take(&mut captured.unnamed_calls);
+    let included = |mut error: CompileError| {
+        if let (Some(element), Some(calls)) = (
+            contract_lower::undescribed(&error.id),
+            calls.get(&error.span),
+        ) {
+            let call = |&span| RelatedLocation {
+                span,
+                file: None,
+                note: format!("This call includes the {element}"),
+            };
+            error.related = calls.iter().map(call).collect();
+        }
+        error
+    };
+    let result = result.map_err(|errors| errors.into_iter().map(included).collect());
     if let Some(warned) = warned {
-        warned.extend(lower_warnings.into_iter().map(CompileError::warning));
+        warned.extend(
+            lower_warnings
+                .into_iter()
+                .map(|e| included(CompileError::warning(e))),
+        );
     }
     if let (Some(key), Ok((LoweredPlan::Ordinary(plan), sites))) = (cache_key, &result) {
         if let (Some(cache), Some(reads)) = (cx.cache.as_deref_mut(), captured.reads.take()) {
@@ -1293,11 +1316,4 @@ fn compile_file_as_shared<'a>(
         ret.keep(file, &held, mapped, checked);
     }
     result
-}
-
-/// Lower one-shot module operations onto the test session's call carrier.
-pub fn compile_path_for_authored_test(path: &Path) -> Result<(Plan, SourceMap), CompileError> {
-    let mut cx = CompileCx::empty();
-    cx.authored_test = true;
-    compile_path_mapped_in(&mut cx, path)
 }

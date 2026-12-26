@@ -6,6 +6,7 @@ use windows_sys::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
 
 const HIDE: u32 = WM_APP + 46;
 const SHOW: u32 = WM_APP + 47;
+const FILL: u32 = WM_APP + 53;
 
 /// How often the window was hidden or came back. The number is odd while it is hidden.
 #[derive(Default)]
@@ -27,6 +28,21 @@ impl Kept {
 pub(super) fn ask(window: usize, show: bool) {
     let message = if show { SHOW } else { HIDE };
     unsafe { PostMessageW(window as HWND, message, 0, 0) };
+}
+
+/// Pass on that the app wants its window to fill the monitor, or to have it back.
+pub(super) fn fill(window: usize, full: bool) {
+    unsafe { PostMessageW(window as HWND, FILL, full.into(), 0) };
+}
+
+/// As in a browser, Escape leaves the full screen before anything on the page hears it.
+pub(super) fn escape(look: &super::appearance::Look, window: HWND, repeat: bool) -> bool {
+    // A drag ends first.
+    let leaves = unsafe { super::GetCapture() } != window && look.leaves(repeat);
+    if leaves && !repeat {
+        fill(window as usize, false);
+    }
+    leaves
 }
 
 /// Whether the app goes on without its window.
@@ -63,6 +79,11 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize) -> Option<isize
                 let _ = shell::cover(hwnd);
             }
             SetForegroundWindow(hwnd);
+        }
+        FILL => {
+            if let Some(screen) = &port.screen {
+                screen.show(port, w != 0);
+            }
         }
         _ => return None,
     }

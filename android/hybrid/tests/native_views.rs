@@ -967,6 +967,8 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     fun hasActiveGestureTransforms(): Boolean = samples.isNotEmpty()
     fun hiddenReorderRowId(): Int = 0
     fun setNativeViewTransformListener(listener: (() -> Unit)?) {}
+    val inputs = ArrayList<String>()
+    fun commitGesture(id: Int, kind: Int, payload: String) { inputs += "$id $kind $payload" }
     fun acquireHardwareLayer() { hardwareLayerAcquireCount++ }
     fun releaseHardwareLayer() { if (hardwareLayerAcquireCount > 0) hardwareLayerAcquireCount-- }
     fun exposedAccessibilityIds(): Set<Int> = exposedIdsForTest
@@ -1018,6 +1020,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/HitSlopStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/PressFeedbackStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/press/ElementActions.kt"))
+            .arg(root.join("app/src/main/java/exact/android/controls/Spinbutton.kt"))
             .arg(root.join("app/src/main/java/exact/android/StatusBarStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldLengthStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneCommands.kt"))
@@ -1042,6 +1045,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/WindowFont.kt"))
             .arg(root.join("app/src/main/java/exact/android/ListRevealsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/PlacementStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/DisclosureStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldCommandsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ParagraphStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/InlineControlsStub.kt"))
@@ -1128,6 +1132,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("tests/jvm/NativeStretchTest.kt"))
             .arg(root.join("tests/jvm/ToggleStateTest.kt"))
             .arg(root.join("tests/jvm/ElementActionsTest.kt"))
+            .arg(root.join("tests/jvm/SpinbuttonTest.kt"))
             .output()
             .expect("invoke kotlinc for JVM tests");
         assert!(

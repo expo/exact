@@ -297,6 +297,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.video_reports, "apple/video/VideoReports.swift"),
         (s.worlds, "apple/world/swift/WorldAudio.swift"),
         (s.worlds, "apple/world/swift/WorldGamepads.swift"),
+        (s.surfaces, "apple/surface/swift/SurfaceView.swift"),
         (
             s.vectors || s.template_icons,
             "apple/vectors/swift/VectorRecord.swift",
@@ -357,6 +358,9 @@ fn write_host_headers(
     };
     if selected.worlds {
         copy("apple/world/include", "exact_world.h")?;
+        if selected.surfaces {
+            copy("apple/world/include", "exact_world_surface.h")?;
+        }
         if plan.development {
             copy("apple/world/include", "exact_world_snapshot.h")?;
         }
@@ -812,9 +816,13 @@ fn build_compiled(
     let world_archive = if selected.origin {
         None
     } else {
+        let calls = exact_apple_tool::build::surface_calls(plan, &compiled.map);
         let world = apple_tool!("build macOS Metal world archive" =>
-            build_world(app_dir, macos_target_triple(), &work_dir, options.release, !options.release));
-        world.map(|(archive, _)| archive)
+            build_world(app_dir, &calls, macos_target_triple(), &work_dir, options.release, !options.release));
+        world.map(|(archive, rows)| {
+            selected.surfaces = exact_apple_tool::build::has_drawer(&rows);
+            archive
+        })
     };
     if world_archive.is_some() {
         selected.worlds = true;

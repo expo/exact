@@ -79,6 +79,12 @@ component App:
   view:
     box role="dialog" aria-label="dialog"
 ---
+== lower-dialog-unnamed
+component App:
+  view:
+    dialog:
+      h2 "Settings"
+---
 == lower-empty-path-parameter
 routes nav:
   home "/"
@@ -160,6 +166,11 @@ component App:
               text "● Clock"
           column:
             text e.name
+---
+== lower-image-unnamed
+component App:
+  view:
+    image "/harbour.png"
 ---
 == lower-key-position
 component App:
@@ -513,12 +524,12 @@ component App:
 == lower-symbol-alias
 component A:
   view:
-    image "symbol:x" width="2em"
+    image "symbol:x" width="2em" alt="Close"
 ---
 == lower-symbol-tint
 component App:
   view:
-    image "symbol:add" -exact-tint-color="light-dark(#123456,#abcdef)"
+    image "symbol:add" -exact-tint-color="light-dark(#123456,#abcdef)" alt="Add"
 ---
 == lower-symbol-unknown
 type Action = { label: string, icon: string }

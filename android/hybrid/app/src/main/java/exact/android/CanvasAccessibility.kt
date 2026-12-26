@@ -276,6 +276,11 @@ internal class CanvasAccessibility(
     }
 
     private fun reconcileSavedVisitFocus() {
+        // A section can close in a sheet too, which saves no visits.
+        if (DISCLOSURES && enabled && stale && axFocusedId != HOST_VIEW_ID && isRestoreSurfaceReady()) {
+            refresh()
+            maybeRestorePendingAxFocus()
+        }
         if (!enabled || view.renderRootOverride != 0 || !isRestoreSurfaceReady()) return
         if (stale && (axFocusedId != HOST_VIEW_ID || savedAxFocusByVisit.isNotEmpty())) {
             refresh()
@@ -376,11 +381,8 @@ internal class CanvasAccessibility(
                 }
             }
             if ((changeBits and AX_CHANGE_VALUE) != 0) {
-                types = types or if (Build.VERSION.SDK_INT >= 30) {
-                    AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
-                } else {
-                    AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED
-                }
+                // TalkBack hears this type on earlier versions of Android too.
+                types = types or AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
             }
             sendVirtual(id, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) { event ->
                 event.contentChangeTypes = types
@@ -439,6 +441,11 @@ internal class CanvasAccessibility(
             axFocusedId = HOST_VIEW_ID
             axFocusedGeneration = 0
             sendVirtual(lost, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED)
+            val opener = if (DISCLOSURES) scene.openerOf(lost) else null
+            if (DISCLOSURES && opener != null) {
+                savedAxFocusByVisit.remove(scene.enclosingEntryVisit(lost))
+                pendingRestoreAxTarget = packTarget(opener.id, opener.generation)
+            }
         }
         if (savedAxFocusByVisit.isNotEmpty()) {
             savedAxFocusByVisit.entries.removeIf { (visit, packed) ->
@@ -629,6 +636,7 @@ internal class CanvasAccessibility(
         } else {
             axParent
         }
+        if (SPINBUTTONS && node.hearsArrows) return
         if (INLINE_CONTROLS && expose && collectInline(view, scene, node, nodeMatrix, vl, vt, vr, vb)) return
         var nextClipL = ownL
         var nextClipT = ownT
@@ -667,7 +675,7 @@ internal class CanvasAccessibility(
 
     private fun rawVirtualViewAt(xPx: Float, yPx: Float, includeSentinels: Boolean): Int {
         refresh()
-        return hitVirtualAt(
+        val hit = hitVirtualAt(
             scene = scene,
             xDp = xPx / density,
             yDp = yPx / density,
@@ -679,6 +687,7 @@ internal class CanvasAccessibility(
             nativeViewsEnabled = EXACT_NATIVE_VIEWS_ENABLED && (view.nativeViewAncestorCheck != null || scene.trackNativeViews),
             includeSentinels = includeSentinels,
         )
+        return if (SPINBUTTONS) scene.spinbuttonAround(hit) else hit
     }
 
     fun exposedVirtualIds(): Set<Int> {
@@ -840,6 +849,7 @@ internal class CanvasAccessibility(
             )
             if (sb.isNotEmpty()) info.text = sb.toString()
         }
+        if (SPINBUTTONS) node.describeSpinbutton(info)
         if (node.label.isNotEmpty()) {
             info.contentDescription = node.label
         }
@@ -982,6 +992,7 @@ internal class CanvasAccessibility(
         if (actionable(virtualViewId) == null) return false
         if (CONTEXT_MENUS && action == AccessibilityNodeInfo.ACTION_LONG_CLICK) return view.askContext(node)
         if (SLIDERS && node.kind == KIND_RANGE) return scene.adjustSlider(view, node, action, arguments)
+        if (SPINBUTTONS && view.adjustSpinbutton(node, action)) return true
         val expAction = expandCollapseActionOf(node)
         if (action == AccessibilityNodeInfo.ACTION_CLICK || (expAction != 0 && action == expAction)) {
             if (DATE_PICKERS && node.kind == KIND_BUTTON && node.isFieldReadonly) return false

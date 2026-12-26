@@ -1,0 +1,90 @@
+use crate::Refusal;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+/// The most messages that wait for the app at once.
+pub const MAX_MESSAGES: usize = 64;
+/// The most bytes that they hold together.
+pub const MAX_MESSAGE_BYTES: usize = 65_536;
+
+/// The app has not taken the messages before this one, and there is no room for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Full;
+impl std::fmt::Display for Full {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "At most {MAX_MESSAGES} messages and {MAX_MESSAGE_BYTES} bytes wait for the app. Send this one later."
+        )
+    }
+}
+impl std::error::Error for Full {}
+impl From<Full> for Refusal {
+    fn from(full: Full) -> Self {
+        full.to_string().into()
+    }
+}
+
+/// What a mount's host and its frame thread pass each other. Neither waits for the other.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct Link {
+    passed: Arc<Mutex<Passed>>,
+    /// Tells the host that a message waits.
+    tell: Arc<dyn Fn() + Send + Sync>,
+}
+#[derive(Default)]
+struct Passed {
+    /// The newest arguments, as [`Args::read`](crate::Args::read) takes them.
+    args: Option<Vec<u8>>,
+    /// Whether the frame thread has yet to take them.
+    fresh: bool,
+    messages: VecDeque<String>,
+    bytes: usize,
+}
+impl Link {
+    pub fn new(tell: Arc<dyn Fn() + Send + Sync>) -> Self {
+        let passed = Arc::default();
+        Self { passed, tell }
+    }
+    fn passed(&self) -> MutexGuard<'_, Passed> {
+        self.passed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    /// Keeps the newest arguments, and answers whether they differ from the ones before.
+    pub fn set_args(&self, args: &[u8]) -> bool {
+        let mut passed = self.passed();
+        let differ = passed.args.as_deref() != Some(args);
+        if differ {
+            passed.args = Some(args.into());
+            passed.fresh = true;
+        }
+        differ
+    }
+    /// The arguments that came since the last call.
+    pub fn take_args(&self) -> Option<Vec<u8>> {
+        let mut passed = self.passed();
+        std::mem::take(&mut passed.fresh).then(|| passed.args.clone())?
+    }
+    pub(crate) fn send(&self, text: String) -> Result<(), Full> {
+        let mut passed = self.passed();
+        let bytes = passed.bytes + text.len();
+        if passed.messages.len() == MAX_MESSAGES || bytes > MAX_MESSAGE_BYTES {
+            return Err(Full);
+        }
+        passed.bytes = bytes;
+        passed.messages.push_back(text);
+        drop(passed);
+        (self.tell)();
+        Ok(())
+    }
+    pub fn has_message(&self) -> bool {
+        !self.passed().messages.is_empty()
+    }
+    /// The oldest message that waits.
+    pub fn take_message(&self) -> Option<String> {
+        let mut passed = self.passed();
+        let text = passed.messages.pop_front()?;
+        passed.bytes -= text.len();
+        Some(text)
+    }
+}

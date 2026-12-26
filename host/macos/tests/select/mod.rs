@@ -119,7 +119,7 @@ fn range_actions_follow_the_authored_step() {
 
 #[test]
 #[ignore = "builds a stepper and exercises native actions offscreen"]
-fn stepper_holds_at_its_last_step() {
+fn stepper_previews_while_held_and_saves_on_release() {
     let app = tempfile::tempdir().unwrap();
     std::fs::write(
         app.path().join("app.json"),
@@ -132,8 +132,10 @@ fn stepper_holds_at_its_last_step() {
   state perDay = 10
   state locked = false
   state log = ""
+  state previews = 0
   action choose(n: number):
     perDay = n
+    previews = previews + 1
   action commit(n: number):
     log = `${log}${n} `
   action lock:
@@ -143,6 +145,7 @@ fn stepper_holds_at_its_last_step() {
       input type="range" appearance="-exact-stepper" min=5 max=32 step=5 value=perDay input=choose change=commit disabled=locked aria-label="New cards"
       button "Lock" press=lock aria-label="Lock"
       text `${perDay}: ${log}`
+      text `Previews ${previews}`
 "#,
     )
     .unwrap();

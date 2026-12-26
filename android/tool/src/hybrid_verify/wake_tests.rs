@@ -71,6 +71,16 @@ fn only_apps_with_a_drawn_control_ship_its_drawing() {
     }
 }
 
+/// The verifier finds a control by its class name, which R8 would otherwise merge into another.
+#[test]
+fn a_release_build_keeps_the_class_of_each_drawn_control() {
+    let rules = include_str!("../../../hybrid/app/proguard-rules.pro");
+    for class in ["ProgressKt", "TogglesKt", "SliderKt", "SpinbuttonKt"] {
+        let rule = format!("-keep class exact.android.{class}");
+        assert!(rules.lines().any(|line| line == rule), "{class}");
+    }
+}
+
 #[test]
 fn only_apps_with_a_date_or_a_select_ship_its_picker() {
     let select = "select aria-label=\"Size\":\n      option \"Small\" value=\"s\"";

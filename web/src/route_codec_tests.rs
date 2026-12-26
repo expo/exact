@@ -823,7 +823,6 @@ globalThis.location = {{ pathname: '/', search: '', hash: '', href: 'https://exa
 globalThis.history = {{ get state() {{ return hState; }}, pushState(s, _, u) {{ hState = s; }}, replaceState(s, _, u) {{ hState = s; }} }};
 globalThis.document = {{ activeElement: null }};
 globalThis.addEventListener = () => {{}};
-globalThis.crypto = {{ randomUUID: () => 'u1' }};
 const r = {{ textContent: '', dataset: {{}} }};
 const routeRetire = () => {{}};
 const routeAdmit = d => d;

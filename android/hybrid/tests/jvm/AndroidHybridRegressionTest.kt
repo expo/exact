@@ -1,9 +1,13 @@
 package exact.android
 
+import android.content.res.Resources
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
 import android.text.TextPaint
 import android.view.Display
 import android.view.Window
-
 import com.sun.management.ThreadMXBean
 import exact.android.images.ImageCacheKey
 import exact.android.images.ImageStore
@@ -106,6 +110,7 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(null, exactProtocolRoute(raw, null, false), "unclaimed scheme")
         requireHybridEquals(null, exactProtocolRoute(raw, template, true), "restoration cannot replay a launch")
         testNativeButtonCaption()
+        testButtonCaptionPlaces()
         testPickerButtons { emptyScene().bytes() }
         testSelectMenus { emptyScene().bytes() }
         testToggles()
@@ -535,6 +540,60 @@ object AndroidHybridRegressionTest {
         requireHybridEquals("", scene.buttonCaption(button).title.toString(), "field subtree excluded from paint")
         scene.descendantText(field, name.clear())
         requireHybridEquals("", name.toString(), "field root excluded from descendant text")
+    }
+
+    /** At 2 px per dp, "Save" is 40 by 16 px and its symbol 32 px in a button of 200 by 120 px. */
+    private fun testButtonCaptionPlaces() {
+        val scene = SceneState()
+        val button = SceneNode(1).apply { kind = KIND_BUTTON; children = intArrayOf(2, 3) }
+        scene.nodes[1] = button
+        scene.nodes[2] = SceneNode(2).apply {
+            kind = KIND_IMAGE
+            imageUrl = "exact-vec:0,0,24,24,1:"
+            fontSize = 16f
+        }
+        scene.nodes[3] = SceneNode(3).apply { kind = KIND_TEXT; text = "Save" }
+        val primitives = CanvasPrimitives(
+            2f,
+            TextMeasurer(2f),
+            ExactVectorRenderer(Resources.getSystem().assets),
+            ExactThemeState(),
+        )
+        val column = 3
+        val written = 16 shl 3
+        val start = 1 shl 10
+        val right = 1 shl (3 + 1)
+        fun places(traits: Int, gap: Float = 0f, flags: Int = 0, inset: Float = 0f): List<Float> {
+            button.flags = flags
+            button.fieldHints = FieldHints(traits, 0, right = inset, scrollMarginTop = gap)
+            val at = mutableListOf<Float>()
+            val canvas = object : Canvas() {
+                override fun drawText(text: String, x: Float, y: Float, paint: Paint) {
+                    requireHybridEquals("Save", text, "the title fits")
+                    at += listOf(x, y + paint.ascent())
+                }
+
+                override fun drawPath(path: Path, paint: Paint) {
+                    val values = FloatArray(9)
+                    @Suppress("DEPRECATION")
+                    Matrix().also { getMatrix(it) }.getValues(values)
+                    at += listOf(values[Matrix.MTRANS_X], values[Matrix.MTRANS_Y])
+                }
+            }
+            primitives.drawButtonCaption(canvas, scene, button, 200f, 120f, ExactSymbolRenderer(), -1)
+            return at
+        }
+        // The title's left and top, then the symbol's.
+        requireHybridEquals(listOf(96f, 52f, 64f, 44f), places(0), "no distance without a gap")
+        requireHybridEquals(listOf(102f, 52f, 58f, 44f), places(written, 6f), "the written gap")
+        requireHybridEquals(listOf(80f, 68f, 84f, 36f), places(column), "a column without a gap")
+        requireHybridEquals(listOf(80f, 74f, 84f, 30f), places(column or written, 6f), "a column with a gap")
+        requireHybridEquals(listOf(32f, 52f, 0f, 44f), places(start), "the start is the left side")
+        requireHybridEquals(
+            listOf(120f, 52f, 160f, 44f),
+            places(start or right, flags = FLAG_LAYOUT_RTL, inset = 4f),
+            "the start of a page from right to left is the right side",
+        )
     }
 
     private fun testRecycledNodeDropsText() {

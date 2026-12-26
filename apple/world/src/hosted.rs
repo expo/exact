@@ -241,18 +241,9 @@ impl<S: WorldSurface> HostedWorld<S> {
         let sim = Sim::new::<G>(args, seed, identity)
             .map_err(|err| Refusal(format!("world boot refused: {err:?}")))?;
         let sides = Sides {
-            status: Arc::default(),
             anchors: anchors_slot,
             haptics: haptics_queue,
-            audio: Arc::default(),
-            wake,
-            fault_sink: None,
-            shaders: None,
-            assets: None,
-            capabilities: exact_gpu_device::Capabilities::default(),
-            draw: Default::default(),
-            #[cfg(test)]
-            seed: tests::Seed::None,
+            ..Sides::new(wake)
         };
         Ok(Self::assemble(
             sim,

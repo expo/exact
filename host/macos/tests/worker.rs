@@ -400,7 +400,7 @@ fn element_reveal_only_links_with_a_scroll_command() {
         assert_eq!(selected.host_commands, enabled);
         assert_eq!(selected.reveal, enabled);
         let (_, swift) = emit_links(&selected);
-        assert_eq!(swift.contains("macRevealOrigin("), enabled);
+        assert_eq!(swift.contains("func revealOffset("), enabled);
         let product =
             exact_core_link::emit_appkit(&plan, false, false, true, selected.scene_admission)
                 .unwrap();
@@ -438,7 +438,7 @@ fn a_reveal_that_names_an_action_is_answered_where_nothing_scrolls() {
         let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Reveal"), true);
         let (_, swift) = emit_links(&selected);
         assert_eq!(swift.contains("final class RevealResults"), observer);
-        assert_eq!(swift.contains("macRevealOrigin("), observer);
+        assert_eq!(swift.contains("func revealOffset("), observer);
     }
 }
 

@@ -1,0 +1,193 @@
+//! Arguments into a surface and messages out of it (LLP 1009).
+use exact_gpu_surface::*;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::time::Duration;
+
+const FRAME: Duration = Duration::from_millis(20);
+const DECLARED: &[Arg] = &[Arg::string("frame"), Arg::number("font")];
+
+/// Keeps every set of arguments, and sends the parts of each message that it hears.
+#[derive(Default)]
+struct Terminal {
+    argued: Vec<Args>,
+    unsent: usize,
+    draws: usize,
+}
+impl Surface for Terminal {
+    const ARGS: &'static [Arg] = DECLARED;
+    const PIPELINES: &'static [Pipeline] = &[];
+    fn new(_cx: &mut Cx) -> Result<Self, Refusal> {
+        Ok(Self::default())
+    }
+    fn device(&mut self, _gpu: &mut Gpu<'_>) -> Result<(), Refusal> {
+        Ok(())
+    }
+    fn args(&mut self, args: &Args, _cx: &mut Cx) -> Result<(), Refusal> {
+        self.argued.push(args.clone());
+        Ok(())
+    }
+    fn input(&mut self, input: Input<'_>, cx: &mut Cx) {
+        if let Input::Message(text) = input {
+            let sent = text.split(',').map(|part| cx.send(part));
+            self.unsent += sent.filter(|answer| *answer == Err(Full)).count();
+        }
+    }
+    fn draw(&mut self, _view: &View, _gpu: &mut Gpu<'_>) -> Result<Next, Refusal> {
+        self.draws += 1;
+        Ok(Next::Rest)
+    }
+}
+fn args(font: f64) -> Args {
+    Args::default()
+        .with_string("frame", "thin")
+        .with_number("font", font)
+}
+fn mounted() -> Stage<Terminal> {
+    let mut stage = Stage::new().unwrap();
+    stage.args(&args(12.0)).unwrap();
+    stage.run(FRAME).unwrap();
+    stage
+}
+fn messages(stage: &mut Stage<Terminal>) -> Vec<String> {
+    std::iter::from_fn(|| stage.message()).collect()
+}
+
+/// What an engine writes for `rows` of a name, a type and a value.
+fn wire(rows: &[(&str, &str, &[u8])]) -> Vec<u8> {
+    let mut out = vec![];
+    for field in rows
+        .iter()
+        .flat_map(|(name, kind, value)| [name.as_bytes(), kind.as_bytes(), value])
+    {
+        out.extend((field.len() as u32).to_le_bytes());
+        out.extend(field);
+    }
+    out
+}
+
+#[test]
+fn a_surface_draws_when_it_has_the_arguments_that_it_declares() {
+    let mut stage = Stage::<Terminal>::new().unwrap();
+    let why = stage.run(FRAME).unwrap_err();
+    assert_eq!(
+        why.0,
+        "Call args before run, since the surface declares ARGS."
+    );
+    assert_eq!(stage.surface().draws, 0);
+    stage.args(&args(12.0)).unwrap();
+    stage.run(FRAME).unwrap();
+    assert_eq!(stage.surface().argued, [args(12.0)]);
+    assert_eq!(stage.surface().draws, 1);
+}
+
+#[test]
+fn messages_arrive_in_the_order_sent() {
+    let mut stage = mounted();
+    stage.input(Input::Message("one,two"));
+    stage.input(Input::Message("three"));
+    assert_eq!(messages(&mut stage), ["one", "two", "three"]);
+}
+
+#[test]
+fn a_message_without_room_is_full_and_the_ones_before_it_arrive() {
+    let mut stage = mounted();
+    let numbers: Vec<_> = (0..MAX_MESSAGES).map(|n| n.to_string()).collect();
+    stage.input(Input::Message(&numbers.join(",")));
+    assert_eq!(stage.surface().unsent, 0);
+    stage.input(Input::Message("one more"));
+    assert_eq!(stage.surface().unsent, 1);
+    assert_eq!(messages(&mut stage), numbers);
+
+    let half = "x".repeat(MAX_MESSAGE_BYTES / 2);
+    stage.input(Input::Message(&format!("{half},{half},x")));
+    assert_eq!(stage.surface().unsent, 2);
+    assert_eq!(messages(&mut stage), [half.clone(), half]);
+    stage.input(Input::Message("room"));
+    assert_eq!(messages(&mut stage), ["room"]);
+}
+
+#[test]
+fn a_host_that_takes_no_message_holds_up_no_send() {
+    let told = Arc::new(AtomicUsize::new(0));
+    let count = told.clone();
+    let link = Link::new(Arc::new(move || {
+        count.fetch_add(1, SeqCst);
+    }));
+    let mut runner = Runner::<Terminal>::new(|| {}, link.clone()).unwrap();
+    let (done, unsent) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        runner.input(Input::Message(&",".repeat(MAX_MESSAGES)));
+        done.send(runner.surface.unsent).unwrap();
+    });
+    // This thread holds the link's other end, and does nothing until the sends are done.
+    assert_eq!(unsent.recv_timeout(Duration::from_secs(10)), Ok(1));
+    assert_eq!(told.load(SeqCst), MAX_MESSAGES);
+    assert!(std::iter::from_fn(|| link.take_message()).eq(vec![""; MAX_MESSAGES]));
+}
+
+#[test]
+fn a_link_holds_the_newest_arguments_and_tells_a_change() {
+    let link = Link::new(Arc::new(|| {}));
+    assert_eq!(link.take_args(), None);
+    // An edit of the Contract can leave a canvas without arguments.
+    assert!(link.set_args(&[]));
+    let changes: Vec<_> = [1, 1, 2, 3].map(|n| link.set_args(&[n])).into();
+    assert_eq!(changes, [true, false, true, true]);
+    assert_eq!(link.take_args(), Some(vec![3]));
+    assert!(!link.set_args(&[3]));
+    assert_eq!(link.take_args(), None);
+}
+
+#[test]
+fn the_wire_form_gives_the_declared_values() {
+    let font = 13.5f64.to_le_bytes();
+    let bytes = wire(&[
+        ("font", "number", &font),
+        ("frame", "string", b"d\xc3\xbcnn"),
+    ]);
+    let read = Args::read("terminal", DECLARED, &bytes).unwrap();
+    assert_eq!(read.number("font").unwrap(), 13.5);
+    assert_eq!(read.string("frame").unwrap(), "d\u{fc}nn");
+    let why = Args::read("terminal", DECLARED, &bytes[..bytes.len() - 1]).unwrap_err();
+    assert_eq!(why.0, "surface terminal takes frame and font. Pass frame.");
+}
+
+#[test]
+fn arguments_that_a_surface_does_not_declare_are_refused() {
+    let refused = |declared: &[Arg], passed: &[(&str, &str)]| {
+        check("terminal", declared, passed.iter().copied()).map_err(|why| why.0)
+    };
+    let string = ("frame", "string");
+    for (declared, passed, expected) in [
+        (
+            DECLARED,
+            vec![string, ("fnt", "number")],
+            "frame and font, not fnt.",
+        ),
+        (
+            DECLARED,
+            vec![string, ("font", "string")],
+            "font as a number, not a string.",
+        ),
+        (
+            DECLARED,
+            vec![("frame", "boolean")],
+            "frame as a string, not a boolean.",
+        ),
+        (DECLARED, vec![string, string], "frame once."),
+        (DECLARED, vec![string], "frame and font. Pass font."),
+        (
+            DECLARED,
+            vec![("", "number")],
+            "frame and font, each by its name.",
+        ),
+        (&DECLARED[..1], vec![], "frame. Pass frame."),
+        (&[], vec![string], "no arguments, not frame."),
+    ] {
+        let why = refused(declared, &passed).unwrap_err();
+        assert_eq!(why, format!("surface terminal takes {expected}"));
+    }
+    // The compiler does not know the type of every expression.
+    assert_eq!(refused(DECLARED, &[string, ("font", "")]), Ok(()));
+}

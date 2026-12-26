@@ -36,6 +36,8 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
     for (index, node) in plan.nodes.iter().enumerate() {
         for id in node.handlers.iter() {
             let event = match plan.handler(id).event {
+                // TalkBack sends it the arrow keys.
+                EventKind::Key if exact_core_plan::is_own_spinbutton(plan, &node) => continue,
                 EventKind::Key => "keydown",
                 EventKind::Keycapture => "keycapture",
                 EventKind::Keyup => "keyup",
@@ -625,21 +627,12 @@ impl SourceMap {
                 ));
             }
         }
-        if matches!(target, "ios" | "macos") {
-            for &span in &sites.titles_beside_symbol {
-                errors.push(refusal(
-                    "lower-button-style-attr",
-                    span,
-                    format!("`{target}` does not yet keep a button as wide as its longest title when an `image` stands beside the title. The web, Android, Linux and Windows do. Here, give the button a `width` instead of `-exact-sizing-titles`, or remove its `image`."),
-                ));
-            }
-        }
-        let plays_axes = matches!(target, "ios" | "macos");
+        let plays_axes = matches!(target, "ios" | "macos" | "linux");
         if let Some(span) = sites.scale_pair.filter(|_| !plays_axes) {
             errors.push(refusal(
                 "lower-keyframes",
                 span,
-                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS or macOS."),
+                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS, macOS or Linux."),
             ));
         }
         if let Some((span, name)) = sites.transform.as_ref().filter(|_| target != "web") {

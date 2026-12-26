@@ -303,12 +303,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             emit(&format!("value.{key}"));
         }
         #[cfg(not(exact_core_no_std))]
-        if apple
+        let refused_transition = apple
             && matches!(key.as_str(), "style.transition" | "style.layout_transition")
-            && styles.is_none_or(|s| !presentation::transition_supported(p, &b, host, s.parse))
-        {
-            emit(&format!("value.{key}"));
-        }
+            && styles.is_none_or(|s| !presentation::transition_supported(p, &b, host, s.parse));
         let style = rule.and_then(Lower::style);
         // A style row nothing lowers asks no style link of its product.
         let lowered = b.kind == BindingKind::Style && !matches!(rule, Some(Lower::Metadata));
@@ -329,6 +326,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         let mut c = CheckedBinding {
             rule_idx,
             written: b.written,
+            #[cfg(not(exact_core_no_std))]
+            refused_transition,
+            #[cfg(not(exact_core_no_std))]
+            svg_transition: apple && key == "style.transition" && presentation::names_svg(p, &b),
             ..Default::default()
         };
         let mut closed = false;
@@ -524,6 +525,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             styled && b.is_style(StyleId::FlexDirection) && sites::reverses_scroll(p, &b);
         c.node_check |= c.reverse_scroll
             || c.check_press_target
+            || c.refused_transition
+            || c.svg_transition
             || c.refused_axis.is_some()
             || selected::needs_node_check::<SELECT>(&b, rule, c.computed);
         next += 1;
@@ -599,10 +602,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         || has_prop(PropId::ReachMargin);
     let fixed_children = |i: usize, count| children[i] == count;
     let is_leaf = |i| fixed_children(i, 0);
+    // Android draws a native button's caption by the button's own alignment and direction.
+    let directed_buttons = host == AndroidCanvas;
     let control_ancestors = (SELECT & BOUND_STYLE != 0
         && has_computed
         && (has_style(StyleId::Direction) || has_style(StyleId::Appearance)))
-    .then(|| computed::control_ancestors(p))
+    .then(|| computed::control_ancestors(p, directed_buttons))
     .unwrap_or_default();
     let mut region_span = None;
     let mut in_region = |n| {
@@ -628,6 +633,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let has_refreshing = has_prop(PropId::Refreshing);
     let has_submit = lookup("handlers.event.submit").is_some();
     let has_error = lookup("handlers.event.error").is_some();
+    let surfaces = cfg!(any(not(exact_core_product), exact_apple_world)) && apple;
     let reports = AUDIO_REPORTS && (apple || host == AndroidCanvas);
     let no_images = reports && !apple && !IMAGE_NODES && SELECT & links.property_mask & IMAGES == 0;
     #[cfg(feature = "desktop-audio")]
@@ -669,7 +675,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 let b = binding(id);
                 b.computed
                     && match rules.by_index(b.rule_idx).1.and_then(Lower::style) {
-                        Some(P::DIRECTION) => true,
+                        Some(P::DIRECTION) => !(directed_buttons && sites::button(p, &n)),
                         Some(P::APPEARANCE) => matches!(
                             NodeType::from_wire(n.node_type),
                             Some(NodeType::Control | NodeType::Pressable | NodeType::TextInput)
@@ -845,6 +851,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     *a.missing.entry("handlers.event.error".into()).or_default() += 1;
                     None
                 }
+                // An app's surface can fail. The Apple tool refuses the handler of other canvases.
+                E::Error if surfaces && n.surface.is_some() => None,
                 E::Error if has_error && name != Some("Image") && !listening && !player => {
                     Some("handlers.error-target")
                 }
@@ -1034,6 +1042,13 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 && (name != Some("Text") || crate::has_press_action(p, &n))
             {
                 mark(location, "value.style.press_haptic", true);
+            }
+            #[cfg(not(exact_core_no_std))]
+            // The vector catalogue checks the lists on the elements of a drawing.
+            if !sites::in_svg(&n)
+                && (checked.refused_transition || checked.svg_transition && name != Some("Svg"))
+            {
+                mark(AdmissionSite::Binding(id), &format!("value.{bname}"), true);
             }
             if checked.reverse_scroll && matches!(name, Some("ScrollView" | "List")) {
                 mark(location, ReverseScroll.key(), true);
@@ -1253,8 +1268,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     // Keep the ordinary refusal separate so products without the caption check
     // share the existing row lookup and link none of the alignment proof.
     if SELECT & CENTERED_CAPTION == 0 {
-        caption_gaps(&boxes, layout_parent, |_, _| {
-            a.count_str("layout.button-text-direction", 1, true)
+        caption_gaps(&boxes, layout_parent, |button, _| {
+            if !(directed_buttons && boxes[button].button()) {
+                a.count_str("layout.button-text-direction", 1, true);
+            }
         });
     }
     style_selection::solver_gaps(
@@ -1307,6 +1324,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     a.count_str(POSITIONED_VIEWPORT_GEOMETRY, zero_minima, true);
     if SELECT & CENTERED_CAPTION != 0 {
         caption_gaps(&boxes, layout_parent, |button, text| {
+            if directed_buttons && boxes[button].button() {
+                return;
+            }
             let centered = links.property_mask & CENTERED_CAPTION != 0
                 && boxes[button].button()
                 && fixed_children(button, 1)

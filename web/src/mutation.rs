@@ -12,10 +12,6 @@ use crate::{
 use exact_plan::{Opcode, TypeKind};
 type Checked<T> = Result<T, String>;
 
-// Plain HTTP on a LAN lacks randomUUID. Route and request IDs are opaque strings.
-pub(crate) const PREVIEW_ID: &str =
-    "(crypto.randomUUID?.()??crypto.getRandomValues(new Uint32Array(4)).join('-'))";
-
 const COLD_TRANSPORT_MIN_VIEW_ROWS: usize = 1200;
 pub(crate) const BIND_STYLE: &str =
     "if(name==='style'){hostBindStyle(node,row.attrs['data-site'],value);continue;}";
@@ -564,9 +560,6 @@ pub(crate) fn script(
             template.after("function turn(body){", "const p=paths;try{paths={};")?;
             template.after("return verdict;/*}delivery*/", "}finally{paths=p}")?;
         }
-        if development && !crate::admission::auth::declared(plan) {
-            template.patch("crypto.randomUUID()", PREVIEW_ID)?;
-        }
         let template = crate::admission::auth::reply_fields(plan, &template)?;
         let template = reply_recovery(&template, reply_source, reply_cause)?;
         let template = crate::resource::request_mount(&template, plan)?;
@@ -774,6 +767,7 @@ pub(crate) fn script(
         return Err("Retained viewport rows need a binding cache for rollback".into());
     }
     runtime = crate::app_data::esm::wire(plan, runtime, delivery)?;
+    runtime = crate::modules::note_refreshes(plan, runtime);
     if has_kept {
         runtime.insert_str(
             0,

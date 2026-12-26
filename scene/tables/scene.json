@@ -3418,7 +3418,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 selected, bit 1 disabled, bit 2 search role (UISearchTab), bit 3 untitled (aria-label supplies the name). The spec carries title, icon and badge in order, each prefixed by its UTF-8 byte count and a colon."
+        "flags": "bit 0 selected, bit 1 disabled, bit 2 search role (UISearchTab), bit 3 untitled (aria-label supplies the name), bit 4 inert, by itself or through an ancestor. The spec carries title, icon and badge in order, each prefixed by its UTF-8 byte count and a colon."
       }
     },
     {
@@ -3812,6 +3812,10 @@
         ],
         [
           "stroke_opacity",
+          "f32"
+        ],
+        [
+          "dash_offset",
           "f32"
         ],
         [
@@ -6665,10 +6669,10 @@
       }
     ]
   },
-  "vector_version": 307,
-  "typography_vector_version": 308,
-  "native_vector_version": 336,
-  "admission_vector_version": 337,
+  "vector_version": 338,
+  "typography_vector_version": 339,
+  "native_vector_version": 340,
+  "admission_vector_version": 341,
   "vector_kinds": [
     {
       "name": "Svg",

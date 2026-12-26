@@ -81,6 +81,8 @@ pub struct Sites {
     pub(crate) capture_uses: bool,
     /// Checked argument types keyed by the plan's surface row index.
     pub surface_signatures: Option<std::collections::BTreeMap<u32, Vec<crate::SurfaceType>>>,
+    /// Whether a surface call whose argument types are unknown is refused.
+    pub(crate) needs_signatures: bool,
     /// Declaration choices, compiled separately from the release plan.
     pub selections: Vec<crate::Selection>,
     /// The development evaluator's plan, absent when no choice needs it.
@@ -176,8 +178,6 @@ pub struct Sites {
     pub button_role: Option<Span>,
     /// Native buttons outside a menu that can stack two texts, for host admission.
     pub button_subtitles: std::collections::BTreeSet<Span>,
-    /// The `-exact-sizing-titles` of each native button that shows a symbol beside its title.
-    pub titles_beside_symbol: std::collections::BTreeSet<Span>,
     /// First keyframe with independent horizontal and vertical scale.
     pub scale_pair: Option<Span>,
     /// First `transform` list on a box or in a keyframe that no row expresses,
@@ -561,6 +561,10 @@ impl Sites {
                 .map(|(_, component)| component.to_string());
             site
         };
+        let for_host = matches!(
+            capture,
+            CaptureSites::Admission | CaptureSites::Publication { .. }
+        );
         Sites {
             capture_omissions: matches!(
                 capture,
@@ -570,13 +574,9 @@ impl Sites {
                     | CaptureSites::Publication { omissions: true }
             ),
             capture_uses: capture != CaptureSites::Verification,
-            surface_signatures: matches!(capture, CaptureSites::Publication { .. })
-                .then(Default::default),
-            binding_spans: matches!(
-                capture,
-                CaptureSites::Admission | CaptureSites::Publication { .. }
-            )
-            .then(|| BindingSpans {
+            surface_signatures: for_host.then(Default::default),
+            needs_signatures: capture != CaptureSites::Admission,
+            binding_spans: for_host.then(|| BindingSpans {
                 literal_props: capture == CaptureSites::Admission,
                 ..Default::default()
             }),
@@ -615,7 +615,6 @@ impl Sites {
             return_default: None,
             button_role: None,
             button_subtitles: Default::default(),
-            titles_beside_symbol: Default::default(),
             scale_pair: None,
             transform: None,
             system_spacing: None,
