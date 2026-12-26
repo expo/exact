@@ -101,6 +101,10 @@ fn a_measured_button_keeps_the_size_of_the_largest_title_it_names() {
       button (revealed ? "Hide" : "Reveal character") width=80
         buttonStyle="bordered" -exact-control-size="regular"
         -exact-sizing-titles=["Hide", "Reveal character"]
+      button buttonStyle="bordered" -exact-control-size="regular"
+        -exact-sizing-titles=["Hide", "Reveal character"]
+        image "symbol:search"
+        text (revealed ? "Hide" : "Reveal character")
 "#,
     )
     .unwrap();
@@ -108,26 +112,34 @@ fn a_measured_button_keeps_the_size_of_the_largest_title_it_names() {
     inputs.column = exact_core_plan::StyleColumn::Ios;
     let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, inputs).unwrap();
     engine.set_native_button_sizing(true);
-    let capture = ButtonMetrics::new(1, |r| {
-        assert_eq!(r.configuration, [6, 3]);
-        let width = r.title.chars().count() as f32 * 7. + 23.;
-        match r.width.map(|w| w as f32 / 64.) {
-            Some(offered) if offered < width => [offered, 55., 24.],
-            _ => [width, 35., 24.],
-        }
-    });
+    let capture = ButtonMetrics::with_symbols(
+        1,
+        |r| {
+            assert_eq!(r.configuration, [6, 3]);
+            let symbol = if r.symbol[0] > 0 { 27. } else { 0. };
+            let width = r.title.chars().count() as f32 * 7. + 23. + symbol;
+            match r.width.map(|w| w as f32 / 64.) {
+                Some(offered) if offered < width => [offered, 55., 24.],
+                _ => [width, 35., 24.],
+            }
+        },
+        |_| Some((20., 20.)),
+    );
     assert_eq!(engine.set_button_metrics(capture), Verdict::Accepted);
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     present(&mut engine, &mut scene);
     let root = scene.item(scene.tables().roots[0]).unwrap();
     let (node, narrow) = (root.children[0], root.children[1]);
+    let symbol = root.children[2];
     for title in ["Reveal character", "Hide", "Reveal character"] {
         assert_eq!(scene.name(node).unwrap(), title);
         let button = scene.item(node).unwrap().node;
         assert_eq!((button.width, button.height), (135., 35.));
         let button = scene.item(narrow).unwrap().node;
         assert_eq!((button.width, button.height), (80., 55.));
+        let button = scene.item(symbol).unwrap().node;
+        assert_eq!((button.width, button.height), (162., 35.));
         assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
         assert_eq!(engine.run(), Verdict::Accepted);
         present(&mut engine, &mut scene);

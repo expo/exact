@@ -1,7 +1,9 @@
 // Capture runs before the listener of the Markdown editor, which still needs the event.
-function attachPaste(n, run) {
+/*clipboard{*/function readPaste(n, run) {
+  return e => {
+/*}else{*/function attachPaste(n, run) {
   n.addEventListener('paste', e => {
-    const data = e.clipboardData;
+/*}clipboard*/    const data = e.clipboardData;
     if (!data || n.readOnly || n.disabled) return;
     const text = data.getData('text/plain'), html = data.getData('text/html'), [file] = data.files;
     if (!text && !file) return;
@@ -16,5 +18,11 @@ function attachPaste(n, run) {
       /*html{*/html: html && html.length <= 1048576 ? html : null,/*}else{*//*}html*/
       preventDefault: () => e.preventDefault(), stopPropagation() {},
     });
-  }, true);
+/*clipboard{*/};
 }
+function attachPaste(n, run) {
+  n.addEventListener('paste', readPaste(n, run), true);
+}
+/*}else{*/  }, true);
+}
+/*}clipboard*/

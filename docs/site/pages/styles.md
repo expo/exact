@@ -363,8 +363,39 @@ This app passes `exact check` on the web, iOS, macOS and Android, so one style s
 | `:active` with `background-color` | Yes | Yes | Not yet | Yes | Refused |
 | `:active` with `opacity` or `scale` | Yes | Yes | Not yet | Yes | Refused |
 | `:active` with `color` or `cursor` | Yes | Refused | Refused | Refused | Refused |
+| `:active` with `#name:`, a child's rows | Yes | Refused | Not yet | Refused | Refused |
 | `:disabled`, `:checked` on a literal, such as `disabled=true` | Yes | Yes | Yes | Yes | Yes |
 | `:disabled`, `:checked` on state, such as `aria-pressed=bold` | Refused | Yes | Yes | Yes | Yes |
+
+### A child in its parent's state
+
+A state block under an element can also restyle something inside it, such as the dot of a row while the row is pressed. Give the child an `id`, and write its rows under `#` and that name:
+
+```contract
+component App:
+  state chosen = "Small"
+  action choose(size: string):
+    chosen = size
+  view:
+    column role="radiogroup" aria-label="Size":
+      for size in ["Small", "Large"] key=size:
+        row press=choose(size) role="radio" aria-checked=(chosen == size) aria-label=size gap=8:
+          :hover:
+            #dot:
+              opacity=0.7
+          :active:
+            #dot:
+              background-color="GrayText"
+              scale=0.8
+          view#dot width=16 height=16 border-radius=8 background-color=(chosen == size ? "AccentColor" : "ButtonFace")
+          text size
+```
+
+Each row restyles its own dot, and so does each use of a component. The child can be any depth inside the element, in an `if` too, but it is written in the same component and not in a `for` of its own. A name that isn't there is refused, with the names that are (`syntax-state`).
+
+A child takes the rows of `:hover`, `:focus-visible` and `:active` from the table above, as literals. `:disabled` and `:checked` are states your app knows, so choose the child's value there, as the dot's colour does here. If the child has the same state block itself, its own rows win. A native control's states restyle no child, a list's row takes `:active` only, and a named child can't be a native control, a run inside a paragraph or a shape in an `svg` (`lower-state-target`). Put one of those in a `view` with the name.
+
+A component that you use more than once needs a name that nothing else refers to: an `id` that `aria-labelledby` or a link points at has to be the only one on the page.
 
 A press eases `opacity` and `scale` in and out over 120 ms, or changes them at once with reduced motion. On the web, a `transition` on the element replaces that timing.
 
@@ -547,7 +578,7 @@ button (revealed ? "Hide" : "Reveal character") press=toggle
   -exact-sizing-titles=["Hide", "Reveal character"]
 ```
 
-The button is as wide as the longest of these titles and its own, in its current font, style and control size. On iOS, macOS, Android and Windows its height comes from the tallest. On the web, every space in a named title counts. An authored `width` wins. `text-align` places the shown title, except on Windows, which centers it. VoiceOver, copy and Find read only the shown title. The button must show one `text`, itself or in an `if`, and no `image`. A Linux button already has one size for every title, and iOS sizes a button in a native bar itself. See the [exercise row](../../@main/contract/reference/docs/recipes/content-design.md#keep-the-next-button-in-place). If the button can take all the remaining space in a full-width row, use `flex=1 min-width=0`.
+The button is as wide as the longest of these titles and its own, in its current font, style and control size. On iOS, macOS, Android and Windows its height comes from the tallest. On the web, every space in a named title counts. An authored `width` wins. `text-align` places the shown title, except on Windows, which centers it. VoiceOver, copy and Find read only the shown title. The button must show one `text`, itself or in an `if`. On the web, Android, Linux and Windows it can show one symbol beside the text, and the width holds the symbol and the `gap` you write once. The symbol has to stay the same: write the `image` outside every `if`, with one literal source. iOS and macOS refuse an `image` in such a button for now. A Linux button already has one size for every title, and iOS sizes a button in a native bar itself. See the [exercise row](../../@main/contract/reference/docs/recipes/content-design.md#keep-the-next-button-in-place). If the button can take all the remaining space in a full-width row, use `flex=1 min-width=0`.
 
 ## Icons and symbols
 
@@ -729,11 +760,9 @@ Native hosts refuse `position="fixed"`. Use `position="absolute"` directly insid
 
 An unknown name is refused with `lower-attr-value`, which lists the names. There is no `env(keyboard-inset-height)`: `exactViewport()` reports the keyboard's height as `keyboardHeight`, and the safe area as `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft`. On an iPhone these are 0 without `viewport-fit="cover"`, because the page and its dialogs already start inside the safe area.
 
-```contract
-type Viewport = {
-  keyboardHeight: number,
-}
+Do not add `keyboardHeight` to an iOS page as padding. The page already ends at the keyboard, and `keyboardHeight` still counts the whole keyboard, so the space would be there twice. Only a `modal` route needs it: in an app that reads `keyboardHeight`, that page keeps its height. To make the room yourself, write `interactive-widget="resizes-visual"` on the app's root. The page then keeps its height on iOS and Android, as in a browser, and `padding-bottom=viewport.keyboardHeight` lifts what stands at its end. Linux refuses that value. On an iPhone without `viewport-fit="cover"` that leaves 34 points more than needed, because the page ends above the home indicator.
 
+```contract
 style Screen:
   padding-top="env(-exact-safe-area-corners-inset-top)"
   padding-bottom="calc(env(safe-area-inset-bottom) + 16px)"
@@ -741,12 +770,9 @@ style Screen:
   padding-right="max(env(safe-area-inset-right), env(-exact-readable-content-inset-right))"
 
 component App:
-  resource viewport = exactViewport() as shape Viewport
   view:
     column class=Screen gap=8:
       text "Each line keeps to a width that is comfortable to read."
-      column padding-bottom=viewport.keyboardHeight:
-        text "Above the keyboard"
 ```
 
 This app passes `exact check` on the web, iOS, Android, macOS and Linux. iOS 26 and later report each region (earlier iOS versions fall back to the safe area). Android reports the window's insets as the safe area. On a host that reports no regions, every region is the safe area.

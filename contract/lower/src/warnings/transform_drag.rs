@@ -209,7 +209,8 @@ impl StaticStyle {
             }
         }
         // A state part may replace a base row at runtime, regardless of source order.
-        for attr in attrs {
+        let own = |a: &&Attr| contract_syntax::state::child_of(&a.name).is_none();
+        for attr in attrs.iter().filter(own) {
             if let Some((_, name)) = contract_syntax::state::state_of(&attr.name) {
                 let row = Attr {
                     name: name.into(),

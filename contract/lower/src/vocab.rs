@@ -35,7 +35,7 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             "On a macOS workspace table's selection button, `-exact-type-select=w.reading` supplies the string AppKit matches when typing. The cell text and accessible name stay unchanged. An empty or omitted reading uses column text.",
         ),
         "-exact-sizing-titles" => Some(
-            "The titles a native `button` can show. The button is as wide as the longest of them and its own title, so a title that changes moves nothing beside it. An authored `width` wins. Only the title it shows is read aloud, copied and found. The button holds one `text`, itself or in an `if`, and no `image`.",
+            "The titles a native `button` can show. The button is as wide as the longest of them and its own title, so a title that changes moves nothing beside it. An authored `width` wins. Only the title it shows is read aloud, copied and found. The button holds one `text`, itself or in an `if`. On the web, Android, Linux and Windows it can also show a symbol that stays the same, such as `image \"symbol:search\"` outside every `if`, which counts once in the width. iOS and macOS do not take the two together yet.",
         ),
         "text-fit" => Some(
             r#"`text-fit="shrink 90%"` draws a line that is too wide at the largest size that fits, down to 90% of its font size. The web, iOS, macOS, Android, Linux and Windows support it. Everywhere but on the web, put it on a `text` that has a literal `white-space="nowrap"` and no elements inside it. There, `text-overflow="ellipsis"` truncates only a line that is still too wide at the limit. Chrome 159 truncates before it shrinks. To truncate a line at its font size on every target, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#,
@@ -60,6 +60,12 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         ),
         "-exact-button-role" => Some(
             r#""close", "cancel" or "confirm" on a button directly in a route's `header`, on iOS and macOS. A button with no title gets the system's: iOS draws its own symbol, macOS shows the word, and both speak it in the app's language. A title replaces what the button shows. An `aria-label` replaces the word and leaves the symbol. "confirm" is prominent on iOS. For Return on a Mac add `-exact-return-presses="default"`. The button's `press` or command still decides what happens."#,
+        ),
+        "searchBarPlacement" => Some(
+            r#""stacked" on the `input type="search"` of a route's `header`, on iOS. The field gets a row of its own below the title on every width. "automatic" (the default) lets UIKit choose, which puts it beside the title on iPad and in the bottom toolbar on iPhone."#,
+        ),
+        "searchScopeActivation" => Some(
+            r#""text-entry" on the `select` with `toolbarPlacement="search"` in a route's `header`, on iOS. The scopes appear with the first character instead of with the search, and stay until Cancel."#,
         ),
         "wakelock" => Some(
             r#""screen" requests an awake display while the element is mounted and displayed on a visible route. An ancestor with `display: none`, a closed `dialog` or a route a stack keeps under its top hides it; a sheet over its route does not. "none" withdraws the request. Standalone UIKit apps and Android keep the display awake while a foreground window's session holds a request. In standalone AppKit apps, a visible window counts even when another app has focus. Hiding, fully covering or miniaturizing the window withdraws its contribution. Tests read the session request with `expect wakelock held` or `expect wakelock released`. The web refuses this property at target admission (LLP 1172.008.001)."#,

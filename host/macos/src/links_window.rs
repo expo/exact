@@ -172,6 +172,7 @@ pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, sw
   _ primary: Bool, _ rooted: Bool, _ w: Float, _ h: Float, _ font: Float, _ url: String
 ) -> UnsafeMutableRawPointer? {
 "#];
+            selected.archive_plan.switch_control => ["  _ = macSwitchSize\n"];
             selected.window_name => [r#"  guard let delegate = NSApp.delegate as? ExactMacAppDelegate,
     let registry = delegate.windowRegistryStorage as? MacWindowRegistry else { return nil }
   let launch = primary ? nil : Array(registry.windowName(id).utf8).withUnsafeBufferPointer {
@@ -217,7 +218,7 @@ pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, sw
             "exact_session_take_window_intent"
         };
         swift.extend([
-            r#"func drainAppWindowIntents(_ host: SessionView) {
+            r#"@MainActor func drainAppWindowIntents(_ host: SessionView) {
   guard let session = host.session, let app = NSApp.delegate as? ExactMacAppDelegate,
     let registry = app.windowRegistryStorage as? MacWindowRegistry,
     registry.checkOpening(host, epoch: exact_app_auth_epoch(host.appHandle))

@@ -19,10 +19,12 @@ pub(crate) fn window_keys(plan: &Plan) -> bool {
 
 // Keyboard-backed separators have no text editor. Select a key receiver without
 // bringing in the editing window or field handlers for a standalone divider.
+// VoiceOver adjusts an app's own spinbutton through the same receiver.
 pub(crate) fn separator_keys(plan: &Plan) -> bool {
     listeners(plan, EventKind::Key).any(|(_, node)| {
         node_bindings(plan, &node).any(|b| {
-            b.is_prop(PropId::AccessibilityRole) && names_role(plan, b.expr, &["separator"])
+            b.is_prop(PropId::AccessibilityRole)
+                && names_role(plan, b.expr, &["separator", "spinbutton"])
         })
     })
 }
@@ -54,6 +56,15 @@ pub(crate) fn canvas_keyboard(plan: &Plan) -> bool {
         .any(|node| node_bindings(plan, &node).any(|b| b.is_prop(PropId::InputMode)))
 }
 
+/// The class whose boxes VoiceOver can adjust. One that takes the focus also hears its keys.
+pub(crate) fn separator_base(key_surface: bool) -> &'static str {
+    if key_surface {
+        "typealias SeparatorBase = KeyBox\n"
+    } else {
+        "typealias SeparatorBase = PlatformBox\n"
+    }
+}
+
 #[test]
 fn separator_keys_follow_the_authored_handler_without_selecting_fields() {
     use super::{accessibility, field_handles};
@@ -73,6 +84,10 @@ fn separator_keys_follow_the_authored_handler_without_selecting_fields() {
     assert!(!separator_keys(&plan(
         "view role=\"separator\"\n      input aria-label=\"Edit\" keydown=move"
     )));
+    // A hardware keyboard also moves a spinbutton that has the focus.
+    let spinbutton = plan(r#"view role="spinbutton" aria-label="Boxes" tabindex=0 keydown=move"#);
+    assert!(accessibility(&spinbutton));
+    assert!(separator_keys(&spinbutton) && window_keys(&spinbutton));
     let region = plan(r#"view role="region" keydown=move"#);
     assert!(!separator_keys(&region));
     assert!(window_keys(&region));
