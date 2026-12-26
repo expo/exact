@@ -51,6 +51,8 @@ mod tests {
         let b = [110., 60., 80., 40.];
         assert!(observe(&mut engine, 3, a, None));
         assert_eq!(displayed(&engine), a);
+        assert!(observe(&mut engine, 3, a, timing()));
+        assert!(!engine.is_active(3, Property::Layout), "a box in its place");
         assert!(observe(&mut engine, 3, b, timing()));
         engine.advance(0.5).unwrap();
         let mid = [60., 40., 60., 30.];

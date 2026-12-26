@@ -141,7 +141,11 @@ fn typescript_requires_tools_and_names_the_entry_that_refuses_the_module() {
     let errors = diagnostics(&run(), 1);
     assert_eq!(errors[0]["id"], "contract-ts-tools-missing");
     let msg = errors[0]["message"].as_str().unwrap();
-    assert!(msg.contains("EXACT_TS_TOOLS_DIR") && msg.contains("bin/exact-ts-build"));
+    let install = format!(
+        "cargo install --locked --path js/ts-build --root \"{}\"",
+        app.0.join("missing").display()
+    );
+    assert!(msg.ends_with(&install), "{msg}");
     assert!(!msg.contains("toolchain install"));
     // A widget whose kind happens to be "watch" is still a snapshot.
     app.write(

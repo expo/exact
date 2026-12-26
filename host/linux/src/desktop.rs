@@ -610,9 +610,9 @@ impl WindowState {
         }
         #[cfg(feature = "providers")]
         if self.window.is_active() && frame.dialog.is_none() {
-            for command in frame.view_commands {
+            for mut command in frame.view_commands {
                 for child in self.widgets.values_mut().filter_map(|n| n.child.as_mut()) {
-                    if child.dispatch(&command) {
+                    if child.dispatch(&mut command) {
                         break;
                     }
                 }

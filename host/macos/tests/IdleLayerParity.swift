@@ -100,6 +100,7 @@ enum NativeGradient {
 }
 
 struct MacSmoothing: Hashable { func apply(to _: CGContext?) {} }
+struct TextLanguage: Hashable {}
 extension SceneTextView {
   func drawPills(
     _: MacLabel, _: NSAttributedString, _: [CTLine], _: [CGPoint], shortened: Bool, height: CGFloat,

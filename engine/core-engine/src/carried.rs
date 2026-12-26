@@ -818,9 +818,10 @@ pub(super) fn transform_row(
         // Scaling around P with a centre-anchored layer adds (P - centre) * (1 - scale).
         tx += x * (1. - scale);
         ty += y * (1. - scale_y);
-        // Recomputing the pivot on resize is not a translate transition.
+        // Recomputing the pivot on resize is not a translate transition. The pivot follows the
+        // clock of the scale or of the height.
         policy.transitions &= !4;
-        if policy.transitions & 1 != 0 {
+        if policy.transitions & 9 != 0 {
             policy.transitions |= 32;
         }
     }

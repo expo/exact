@@ -6,17 +6,20 @@ use crate::no_std_prelude::*;
 use crate::*;
 mod ask;
 mod cold;
+mod declined;
 mod registry;
+mod runs;
 mod shaping;
+mod widths;
 use crate::no_std_collections::HashMap;
 use alloc::{
     collections::{BTreeMap, LinkedList, VecDeque},
     rc::Rc,
 };
 pub(crate) use ask::Asking;
-pub(crate) use cold::Shared;
 pub use cold::{gives_height, ColdContext, ColdObs};
 use core::cell::RefCell;
+pub(crate) use runs::Shared;
 pub(crate) use shaping::ShapeStore;
 
 /// The current allowance of a suspended layout operation. Only its caller refills it.
@@ -367,9 +370,11 @@ pub(crate) struct Work {
     pub(crate) record_observations: bool,
     /// Nodes whose cold-inline path declined dynamically during this layout run.
     pub(crate) cold_declined: NodeMarks,
-    pub(crate) intrinsic_memos: cold::WidthMemos,
+    pub(crate) intrinsic_memos: widths::WidthMemos,
     /// The turn and the environment `intrinsic_memos` were read in.
     pub(crate) memos_of: (Epoch, EnvRevision),
+    /// Whether the next widths become a memo though they are asked in no layout.
+    pub(crate) keeps_widths: bool,
     pub(crate) cold_obs: cold::ColdObsSink,
     /// What the box of the frame on top saved, while it is read: that frame waits. Only
     /// a solver that resumes knows its type.
@@ -522,6 +527,9 @@ pub(crate) struct JobState {
     pub(crate) arena: FragmentArena,
     pub(crate) caches: crate::pages::Pages<NodeCache>,
     pub(crate) leaf_memos: crate::pages::Pages<LeafMemo>,
+    /// The first turn since memos were last dropped other than for an edit of their leaves, or
+    /// the largest one until it begins. An older leaf's memo may not hold all that was read.
+    pub(crate) memos_from: Epoch,
     pub(crate) accepted_roots: Pages<(SpaceId, Solver, FragmentId)>,
     pub(crate) patched_live: crate::receipt::PatchedLive,
     /// What [`LayoutJob::accepted_fragment`] found, which each operation that can change the
@@ -531,13 +539,15 @@ pub(crate) struct JobState {
     pub(crate) patched_above: Pages<u32>,
     pub(crate) any_patched_descendant: bool,
     pub(crate) refused: Option<(NodeKey, LayoutRefusal)>,
+    #[cfg(debug_assertions)]
+    pub(crate) widths_asked_alone: u32,
     /// Whether a record may hold what a measuring frame asked.
     pub(crate) any_standing: bool,
     /// Whether the general solver has answered a question.
     pub(crate) any_general: bool,
     /// Whether it did for a fast run that records.
     pub(crate) any_handed_over: bool,
-    pub(crate) declined: crate::pages::Pages<cold::Declined>,
+    pub(crate) declined: crate::pages::Pages<declined::Declined>,
     /// The generation of the styles that a box was last noted under in `declined`.
     pub(crate) declined_under: Option<u64>,
     /// The root, and the tree's generation (`LayoutTree::natural_gen`), of the last resize that

@@ -177,6 +177,11 @@ public class Canvas {
     /** A test that reads where a text stands overrides this. */
     public void drawText(String text, float x, float y, Paint paint) {}
 
+    /** A test that reads the glyphs overrides this. */
+    public void drawGlyphs(
+        int[] ids, int from, float[] positions, int at, int count, android.graphics.fonts.Font font, Paint paint
+    ) {}
+
     public void drawRect(float left, float top, float right, float bottom, Paint paint) {
         drawQuad(left, top, right, bottom, null, paint);
     }

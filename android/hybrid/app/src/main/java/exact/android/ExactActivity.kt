@@ -337,6 +337,10 @@ open class ExactActivity : PlaybackLevelActivity() {
             }
         }
         if (SHARED_ELEMENTS) scene.shared.view = canvasView
+        if (EXIT_MOTION) {
+            scene.exits.view = canvasView
+            scene.exits.sheet = { if (::dialogHost.isInitialized) dialogHost.sheetCanvasFor(it) else null }
+        }
         scene.layoutMotion.onFrame {
             canvasView.layoutFrame()
             if (::dialogHost.isInitialized) {
@@ -1394,6 +1398,10 @@ open class ExactActivity : PlaybackLevelActivity() {
         if (SHARED_ELEMENTS) {
             scene.shared.clear()
             scene.shared.view = null
+        }
+        if (EXIT_MOTION) {
+            scene.exits.clear()
+            scene.exits.view = null
         }
         deadlineWake.onDestroy()
         if (EXACT_WALL_CLOCK) wallClock?.onDestroy()

@@ -10,59 +10,86 @@ pub(super) const HOST: service::Host = service::Host {
 
 #[derive(Default)]
 struct Commands {
-    variants: String,
-    handler: &'static str,
+    /// The variants of `Command`, and an arguments record for each command that answers.
+    types: String,
+    methods: String,
     dispatch: String,
 }
 
+/// The type of an answer, named from inside the module of its view.
+fn answer_type(ty: &TypeRef) -> String {
+    match ty {
+        TypeRef::Option { inner } => format!("Option<{}>", answer_type(inner)),
+        TypeRef::List { item, .. } => format!("Vec<{}>", answer_type(item)),
+        TypeRef::Named { .. } | TypeRef::Id { .. } => format!("super::{}", rust_type(ty, false)),
+        _ => rust_type(ty, false),
+    }
+}
+
+/// A command that answers has a method of its own. The others share `command`.
 fn commands(view: &ViewDecl) -> Result<Commands, String> {
     if view.commands.is_empty() {
         return Ok(Commands::default());
     }
+    let mut out = Commands::default();
     let mut variants = String::new();
     let mut cases = String::new();
     for cmd in &view.commands {
+        let name = &cmd.name;
         if cmd.replay != ViewReplayPolicy::Once {
-            return Err(format!("Linux view command {} requires once", cmd.name));
+            return Err(format!("Linux view command {name} requires once"));
         }
-        let variant = rust_command(&cmd.name);
-        write!(variants, "{variant} {{").unwrap();
+        let mut fields = String::new();
         for field in &cmd.args {
             if field.name == "target" {
                 return Err("view commands reserve target for the view id".into());
             }
-            write!(
-                variants,
-                "{}: {},",
-                snake_ident(&field.name),
-                rust_type(&field.ty, false)
+            let visible = if cmd.answers() { "pub " } else { "" };
+            let ty = rust_type(&field.ty, false);
+            writeln!(fields, "{visible}{}: {ty},", snake_ident(&field.name)).unwrap();
+        }
+        let count = cmd.args.len();
+        write!(cases, "{name:?} if fields.len() == {count} => ").unwrap();
+        if cmd.answers() {
+            service::check(HOST, name, &cmd.result)?;
+            let method = snake_ident(name);
+            let args = rust_args(name);
+            let answer = answer_type(&cmd.result);
+            writeln!(out.types, "pub struct {args} {{ {fields} }}").unwrap();
+            writeln!(
+                out.methods,
+                "fn {method}(&mut self, args: {args}) -> Result<{answer}, String>;"
             )
             .unwrap();
+            writeln!(
+                cases,
+                "super::Json::from(Implementation::{method}(self, {args} {{"
+            )
+            .unwrap();
+            service::fields(HOST, &mut cases, name, &cmd.args)?;
+            cases.push_str("})?),\n");
+        } else {
+            let variant = rust_command(name);
+            writeln!(variants, "{variant} {{ {fields} }},").unwrap();
+            writeln!(cases, "{{ self.command(Command::{variant} {{").unwrap();
+            service::fields(HOST, &mut cases, name, &cmd.args)?;
+            cases.push_str("}); super::Json::Null },\n");
         }
-        variants.push_str("},\n");
-        writeln!(
-            cases,
-            "{:?} if fields.len() == {} => Command::{variant} {{",
-            cmd.name,
-            cmd.args.len()
-        )
-        .unwrap();
-        service::fields(HOST, &mut cases, &cmd.name, &cmd.args)?;
-        cases.push_str("},\n");
     }
-    Ok(Commands {
-        variants: format!("pub enum Command {{ {variants} }}"),
-        handler: "fn command(&mut self, command: Command);",
-        dispatch: format!(
-            r#"fn dispatch(&mut self, name: &str, fields: &super::Fields) -> Result<(), String> {{
-            self.command(match name {{
+    if !variants.is_empty() {
+        writeln!(out.types, "pub enum Command {{ {variants} }}").unwrap();
+        out.methods
+            .push_str("fn command(&mut self, command: Command);\n");
+    }
+    out.dispatch = format!(
+        r#"fn dispatch(&mut self, name: &str, fields: &super::Fields) -> Result<super::Json, String> {{
+            Ok(match name {{
                 {cases}
                 _ => return Err("invalid Linux view command".into()),
-            }});
-            Ok(())
+            }})
         }}"#
-        ),
-    })
+    );
+    Ok(out)
 }
 
 pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String> {
@@ -72,8 +99,8 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
             return Err(format!("Linux view {} cannot use grants", view.name));
         }
         let Commands {
-            variants,
-            handler,
+            types,
+            methods: handlers,
             dispatch,
         } = commands(view)?;
         let tag = crate::local::view_tag(&schema.package_id, &view.name);
@@ -147,7 +174,12 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
             })
             .collect();
         let ids: String = (ids.into_iter())
-            .map(|entity| format!("\n    use super::{};", id_type(entity)))
+            .map(|entity| {
+                format!(
+                    "\n    #[allow(unused_imports)]\n    use super::{};",
+                    id_type(entity)
+                )
+            })
             .collect();
         writeln!(
             out,
@@ -163,12 +195,12 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
         pub fn session(&self) -> &str {{ self.0.session() }}
         {methods}
     }}
-    {variants}
+    {types}
     pub trait Implementation {{
         fn new(events: Events) -> Self;
         fn widget(&self) -> gtk::Widget;
         fn update(&mut self, props: Props);
-        {handler}
+        {handlers}
     }}
     impl views::View for {class} {{
         {dispatch}

@@ -357,6 +357,7 @@ def stage_module_guide(core, tracked):
     guides = {
         "modules/AUTHORING.md", "apps/shop/app.contract",
         "modules/schema/src/local/install/audio/practice.contract",
+        "modules/schema/src/local/install/documents/editor.contract",
         "modules/schema/src/local/install/maps/metro.contract",
         "modules/schema/src/local/install/midi/play-along.contract",
         "modules/schema/src/local/install/reading-text/sentence.contract",
@@ -395,6 +396,7 @@ def stage_mac_sources(core):
         "modules/packages/webview/swift/BrowserProvider.swift",
         "modules/packages/barcode-scanner/swift/*.swift",
         "modules/packages/maps/swift/*.swift",
+        "modules/packages/clipboard/swift/ReadText.swift",
         "modules/packages/contacts/swift/Contacts.swift",
         "modules/packages/device/swift/*.swift",
         "modules/packages/dictionary/swift/*.swift",
