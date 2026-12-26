@@ -382,7 +382,6 @@ fn buttons_in_the_designs_accent_typecheck_without_an_accent_color() {
 
 #[cfg(target_os = "macos")]
 #[test]
-
 fn moving_dashes_typecheck_and_reach_the_view() {
     let config = super::MacosAppConfig::defaults_for("Strokes");
     let source = include_str!("../../../vector/tests/dashes/app.contract");
