@@ -146,8 +146,13 @@ import UIKit
       let passive = passiveGroup(id, in: snapshot)
       if passive { traits.insert(.staticText) }
       lazy var name = snapshot.name(id)
+      let rtl = n.flags & SceneFlag.layoutRtl != 0
       if let bar = view as? UIProgressView {
         bar.setProgress(accessValue(id), animated: false)
+        // UIKit fills a bar along the app's language and ignores its semanticContentAttribute.
+        let app = UIApplication.shared.userInterfaceLayoutDirection == .rightToLeft
+        bar.layer.sublayerTransform =
+          rtl == app ? CATransform3DIdentity : CATransform3DMakeScale(-1, 1, 1)
       } else if let spinner = view as? UIActivityIndicatorView {
         // UIKit's own name, "In progress", where the author gave none; no trait.
         traits = []
@@ -165,8 +170,11 @@ import UIKit
       }
       setSceneTraits(self, view, traits)
       syncExpanded(view, state)
+      // Under a language read from the right, UIKit mirrors a control and a symbol that have no
+      // direction.
+      let mirrors = view is UIImageView || view is UIControl && !(view is UITextField)
       view.semanticContentAttribute =
-        n.flags & SceneFlag.layoutRtl != 0 ? .forceRightToLeft : .unspecified
+        rtl ? .forceRightToLeft : mirrors ? .forceLeftToRight : .unspecified
       #if STATUS_ANNOUNCEMENTS
         if role == .status || role == .alert, view.accessibilityLabel?.isEmpty ?? true {
           view.accessibilityLabel = snapshot.text(id)
@@ -238,7 +246,7 @@ import UIKit
       defer {
         refreshAccessActions(self)
         refreshAccessDetails(self)
-        refreshSpokenText(self)
+        refreshSpokenText(self, nil)
       }
       let covered = coveredControllerRoots(self)
       // UIKit can request a sheet or route directly, below a hidden group.
@@ -315,6 +323,7 @@ import UIKit
               container, kids, forAutomation: forAutomation, modal: modal as? NSObject)
             return [container]
           }
+          if !forAutomation, role.access == nil, isStructure(id) { return children() }
           let element: NSObject
           if let view = views[id] {
             element = view
@@ -725,7 +734,7 @@ private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
 private func isSpokenSurface(_: some UIView, _: UIView) -> Bool { false }
 private func refreshAccessActions(_: some UIView) {}
 private func refreshAccessDetails(_: some UIView) {}
-private func refreshSpokenText(_: some UIView) {}
+private func refreshSpokenText(_: some UIView, _: Revision?) {}
 
 @MainActor @inline(__always)
 private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessibilityTraits) {

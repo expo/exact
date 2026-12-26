@@ -126,6 +126,7 @@ mod activities;
 mod page;
 mod products;
 pub mod range_frames;
+pub mod text_language;
 pub(crate) use products::build_preparing;
 use products::{app_product, app_product_at};
 pub use products::{
@@ -150,7 +151,7 @@ mod watch;
 #[cfg(test)]
 use launch_link_tests::plist;
 pub use paths::{build_scroll_only_automation_seed, catalogue_archive, fold_sdk_source};
-pub use publication::{build_app_with_launch_audit, one_account_window, outcome};
+pub use publication::{build_app_with_launch_audit, outcome};
 use publication::{development_sites, launch_link, worlds};
 pub use scene_headers::scene_headers;
 pub(crate) use swift_flags::swift_args;
@@ -355,6 +356,7 @@ fn build_at(
     let (mut delivery_json, mut auth) = (None, None);
     own.config.clipboard_writer |=
         (dynamic_core && !own.module_host) || resident.is_some_and(|recipe| recipe.live);
+    own.config.sounds |= resident.is_some_and(|recipe| recipe.live);
     let mut typography = reloadable;
     let mut catalogue = String::new();
     let mut piece = "session";
@@ -451,6 +453,7 @@ fn build_at(
         sources.swift(spinner, "scene/SpinnerWords");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
+        sources.swift(hooks.snap, "swift/SnapRests");
         sources.swift(hooks.appearance_acceptance, "tool/tests/appearance/Checks");
         flags.landmarks |= selection::landmarks(&plan);
         let scheme = exact_core_link::plan_uses_set_scheme(&plan);
@@ -525,6 +528,7 @@ fn build_at(
         hooks.field = commands.field;
         own.config.range_frames = enabled(exact_core_plan::uses_range_frame);
         own.config.scroll_metrics = enabled(exact_core_plan::uses_scroll_metrics);
+        own.config.text_language = enabled(exact_core_plan::text_language);
         hooks.canvas_keyboard = canvas_config.is_some_and(|config| config.canvas_keyboard);
         own.config.field_length = (origin.is_none() || account) && enabled(selection::field_length);
         hooks.field_length = hooks.field && own.config.field_length;
@@ -694,7 +698,9 @@ fn build_at(
         {
             return Err(message.into());
         }
-        multiple_scenes = publication::declares_multiple_scenes(&plan, origin.is_some());
+        // A collection without an account is built only to qualify its archive, over one scene.
+        multiple_scenes = publication::supports_multiple_scenes(&plan)
+            && origin.as_ref().is_none_or(|o| o.account.is_some());
         // A header that the bar shows needs a view to hide it in the page.
         let appearance = hooks.select_appearance(
             &plan,
@@ -815,6 +821,7 @@ fn build_at(
             app_upload,
             app_download,
             account_view: account,
+            account_windows: origin.as_ref().is_some_and(|o| o.account_windows),
             ..hooks
         };
         hooks.configure_window_hosts(
@@ -907,6 +914,9 @@ fn build_at(
                 .unwrap_or_else(|| CapturedInputs::session_prefix(selected_inputs, worker_engine));
             range_frames::emit(prefix, &mut header, &mut registry);
             sources.swift(true, "swift/RangeFrames");
+        }
+        if own.config.text_language {
+            text_language::emit(companion, &mut header, &mut registry);
         }
         registry += frame_health;
         own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
@@ -1019,7 +1029,7 @@ fn build_at(
                     simulator,
                     clock,
                     probe,
-                    origin.as_ref().and_then(|origin| origin.account.as_deref()),
+                    origin.as_ref().and_then(origin::Origin::signs_in),
                 );
             }
             None if worker_engine => {
@@ -1141,6 +1151,7 @@ fn build_at(
         sources.swift(hooks.heading, "swift/Heading");
         hooks.accessibility_acceptance =
             hooks.accessibility && development && (accessibility_fixture || is_resident && !canvas);
+        sources.swift(hooks.access_options, "accessibility/AccessOptions");
         if hooks.accessibility {
             let accessibility = swift(
                 images,

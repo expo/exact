@@ -65,6 +65,33 @@ fn only_interactive_pages_with_a_moving_element_pay_for_layout_transitions() {
 }
 
 #[test]
+fn only_an_app_that_skips_transitions_pays_for_it_and_none_loads_the_motion_library() {
+    let publish = |command: &str| {
+        let source = format!(
+            r#"component App:
+  state wide = false
+  action restore:
+    wide = !wide
+    {command}
+  view:
+    button press=restore width=(wide ? 80 : 40) -exact-layout-transition="200ms ease":
+      text "Restore"
+"#
+        );
+        let (_dir, request) = fixture(&source);
+        crate::prepare(&request).unwrap().files
+    };
+    for (command, still) in [("motion(transition=\"none\")", true), ("blur()", false)] {
+        let files = publish(command);
+        let page = files.iter().find(|(name, _)| name.ends_with("index.html"));
+        let page = String::from_utf8_lossy(&page.unwrap().1);
+        // The command dispatches it before and after the patch, and the layout script hears it.
+        assert_eq!(page.contains("exact-still"), still, "{command}");
+        assert!(files.iter().all(|(name, _)| !name.ends_with(".wasm")));
+    }
+}
+
+#[test]
 fn boxes_with_the_same_layout_timing_share_it() {
     let source = r#"style Slide:
   -exact-layout-transition="1s ease, 240ms cubic-bezier(0, 0, 0.58, 1) 45ms"

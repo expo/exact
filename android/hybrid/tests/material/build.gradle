@@ -38,7 +38,8 @@ android {
         java.srcDirs = ["$repo/android/shell/java"]
         kotlin.srcDirs = [layout.buildDirectory.dir('host').get().asFile]
     }
-    sourceSets.test.kotlin.srcDirs = [projectDir]
+    // DocumentsTest declares the types that a build generates for the provider.
+    sourceSets.test.kotlin.srcDirs = [projectDir, "$repo/modules/schema/src/local/install/documents"]
     testOptions.unitTests {
         includeAndroidResources = true
         all {

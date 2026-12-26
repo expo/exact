@@ -240,14 +240,15 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
         InlineControlsStubKt LinkRoleStubKt ExactControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
         StatusBarStubKt BorderPatternStubKt BoxShadowStubKt ImageBlurStubKt HitSlopStubKt KeyframesStubKt PressFeedbackStubKt ElementActionsStubKt AccessSetsStubKt SharedElementsStubKt SharedElementsStub NodeViewsStubKt TapPositionsStubKt
         PressDetailStubKt ContextPressStubKt ExactExternalLinkStubKt ExactProtocolStubKt
-        SettingsStubKt WheelScrollStubKt ScrollSnapStubKt PullRefreshStubKt LayoutPanStubKt PopoverAnchorStubKt PopoverStubKt RouteSheetsStubKt RouteZoomStubKt TextBoxStubKt TextSelectionStubKt TextDecorationStubKt TextDecorationKt TextLanguageStubKt
+        SettingsStubKt WheelScrollStubKt ScrollSnapStubKt PullRefreshStubKt LayoutPanStubKt PopoverAnchorStubKt PopoverStubKt RouteSheetsStubKt RouteZoomStubKt TextBoxStubKt TextSelectionStubKt TextDecorationStubKt TextDecorationKt TextLanguageStubKt ScrollClipStubKt
         ExactDocumentActivityStubKt orientation/ScreenActivityStubKt power/WakeActivityStubKt ShareStubKt HapticsStubKt SoundsStubKt OpenUrlStubKt ExactGradientsStubKt AtomsStubKt AppSchemeStubKt
          SelectMenuStubKt ExactBackdropBlurStubKt CanvasEffectsKt
          ExactPickerHostStubKt TimePickerStubKt CaretStubKt CompositionStubKt DisclosureStubKt FieldLengthStubKt FieldDecorationsStubKt FieldCommandsStubKt ProgressStubKt TogglesStubKt SliderStubKt SpinbuttonStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
         ScrollDragsStubKt FieldSchemeStubKt ExactDynamicPaletteStubKt
-         ExactLocalCallsStubKt ExactAudioHostStubKt ExactWallClockStubKt PreferredLanguagesStubKt OffsetWakeStubKt ExactPageStubKt PlayerReportsStubKt MediaSeekStubKt WindowSchemeStubKt MotionPreferenceStubKt KeyboardMotionStubKt KeyboardDismissalStubKt KeySurfaceStubKt ShortcutsStubKt
+         ExactLocalCallsStubKt ExactAudioHostStubKt PlaybackLevelStubKt ExactWallClockStubKt PreferredLanguagesStubKt OffsetWakeStubKt ExactPageStubKt PlayerReportsStubKt MediaSeekStubKt MotionTransactionStubKt WindowSchemeStubKt MotionPreferenceStubKt KeyboardMotionStubKt KeyboardDismissalStubKt KeySurfaceStubKt ShortcutsStubKt
+        SnapChangesStubKt
         RustSourcesStubKt AppHttpStubKt AppUploadStubKt AppDownloadStubKt
-         ExactNativeViewHostStubKt ExactFrameHostStubKt GrowingFieldStubKt InputEditTextStubKt DeliveryStubKt"
+         ExactNativeViewHostStubKt ExactFrameHostStubKt GrowingFieldStubKt VerticalInputStubKt InputEditTextStubKt DeliveryStubKt"
         .split_whitespace()
         .chain(src.join("ExactFrameHostStub.kt").is_file().then_some("ExactFrameHost"))
         .chain(placement.then_some("PlacementStub"))

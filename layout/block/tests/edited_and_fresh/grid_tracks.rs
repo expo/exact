@@ -190,6 +190,26 @@ fn a_column_as_wide_as_a_box_that_shrank_fits_the_grid_again() {
     }
 }
 
+/// The column is wide enough for the text of 120px, but the text's padding or margin of 13px is
+/// not in the width that sizes it. The text wraps, until it is one word that sticks out.
+#[test]
+fn a_text_beside_its_percentage_edge_shows_its_least_width() {
+    let [unbroken, broken] = wrapping_columns::UNBROKEN;
+    let mut s = style(Display::Grid);
+    s.size[0] = px(130.);
+    s.grid.columns = vec![GridTrackSize::Auto];
+    let tenth = LengthValue::Percent(0.1);
+    for (padding, margin) in [(tenth, px(0.)), (px(0.), tenth)] {
+        let mut item = style(Display::Block);
+        item.size[1] = px(60.);
+        item.padding[1] = padding;
+        item.margin[1] = margin;
+        item.grid_item.justify_self = GridAlignment::Standard(AlignSelf::End);
+        let edits = [6, broken, unbroken].map(|words| Edit::Text(1, words));
+        assert_fresh(node(s.clone(), vec![text(item, broken)]), &edits);
+    }
+}
+
 /// `align-content` puts space before the first row and between the rows, so an edited row
 /// alone in its row starts where the browsers have it, not at the edge or a gap from the next.
 #[test]

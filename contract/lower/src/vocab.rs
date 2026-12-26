@@ -52,6 +52,12 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "intersect" | "intersect-margin" => Some(
             "The web, macOS and standalone iOS apps deliver `intersect`. Use it on any element. For paging, use a keyed marker as in `contract vocab responsive-columns`. It reports once on mount, then on every entry and exit at threshold 0, relative to the nearest scroller or the viewport. An element that only touches the edge counts as visible, with ratio 0; a margin such as \"0px -1px\" excludes it. The optional final IntersectionObserverEntry has isIntersecting (bool) and intersectionRatio (number). `intersect-margin` sets rootMargin with one to four literal px or % lengths and defaults to 0px. For paging without per-row visibility, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. Use `scroll=` for offsets.",
         ),
+        "-exact-accessibility-activation-point" => Some(
+            "Where a double tap and hold of VoiceOver on iOS starts in this element, in the form of `transform-origin`: `-exact-accessibility-activation-point=\"80% 50%\"`. Without it, the touch starts in the middle.",
+        ),
+        "-exact-input-labels" => Some(
+            "The names that Voice Control takes for a button on iOS and macOS, in order: `-exact-input-labels=[\"Play pronunciation\", \"Listen\"]`. The first one is shown. VoiceOver keeps the button's own name, and an empty list gives that name back to Voice Control.",
+        ),
         "-exact-accessibility-default-focus" => Some(
             "Where VoiceOver starts when a window opens on iOS or macOS. The first marked element in the window's opening scene is suggested once. Keyboard focus stays where it is.",
         ),
@@ -63,6 +69,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         ),
         "-exact-neutral-value" => Some(
             "Where the fill of an `input type=\"range\"` starts on iOS and macOS 26, such as 1 for a playback speed from 0.5 to 2. The fill runs from there to the value, and at the neutral value there is none. The value, its bounds, its step and what VoiceOver reads stay the same. Earlier systems fill from `min`.",
+        ),
+        "-exact-scroll-clip-margin" => Some(
+            r#"How many pixels, from 0 to 64, a `scroll` shows past its edges, for the shadows of its cards. `scroll overflow-x="scroll" overflow-y="hidden" -exact-scroll-clip-margin=8` shows 8 above and 8 below. Its size, its snap positions and the area that takes touches stay the same, and a box around it that clips still does. The web and Android support it. On the web the cards are the scroll's own children, in `display="flex" flex-direction="row"` with `scrollbar-width="none"`. On the other targets leave room inside the scroll, such as `padding-top=8 padding-bottom=8`."#,
         ),
         "-exact-button-role" => Some(
             r#""close", "cancel" or "confirm" on a button directly in a route's `header`, on iOS and macOS. A button with no title gets the system's: iOS draws its own symbol, macOS shows the word, and both speak it in the app's language. A title replaces what the button shows. An `aria-label` replaces the word and leaves the symbol. "confirm" is prominent on iOS. For Return on a Mac add `-exact-return-presses="default"`. The button's `press` or command still decides what happens. The web, Android, Linux and Windows show an ordinary button with its title, or with its `-exact-fallback-title`, and refuse a role without either."#,
@@ -203,6 +212,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
         "`list virtualized=true` with one direct `for`",
     ),
     ("reachend", "`list virtualized=true` with one direct `for`"),
+    ("scrollsnapchange", "a `scroll` or `list` with `scroll-snap-type`"),
     ("text-transform", "any tag but `input` and `textarea`"),
     (
         "selectionchange",
@@ -283,7 +293,8 @@ pub const BUTTON_DEFAULT_NOTE: &str = button_default!();
 /// the web: `contract vocab <tag>` prints it under the tag.
 pub const TAG_NOTES: &[(&str, &str)] = &[
     ("source", "In a `video` or `audio` without a `src`, one of its files: `source \"assets/clip.webm\" type=\"video/webm; codecs=vp9\"`. The browser plays the first that it can, by `type`. Web only."),
-    ("optgroup", "In a `select`, options under a heading in the menu: `optgroup label=\"Installed\":` and its `option`s. `label` is required, and `disabled` disables them all. Web only."),
+    ("optgroup", "In a `select`, options under a heading in the menu: `optgroup label=\"Installed\":` and its `option`s. `label` is required, and `disabled` disables them all. Web, iOS and macOS."),
+    ("option", "One choice of a `select`: `option \"Team\" value=\"team\"`. On the web, iOS and macOS it can hold two `text`s, its title and the line under it in the menu, and then needs a `value`."),
     ("text", "A `text` can hold others, each with its own style, `href` or `press`: `contract vocab rich-text`."),
     (
         "iframe",
@@ -364,7 +375,7 @@ pub fn child(parent: &str, tag: &str) -> bool {
         return crate::svg::holds(parent, tag);
     }
     !crate::svg::is_element(tag)
-        && crate::controls::check_nesting(tag, Some(parent), Span::default()).is_ok()
+        && crate::options::check_nesting(tag, Some(parent), Span::default()).is_ok()
         && (tag != "legend" || parent == "fieldset")
         && (tag != "summary" || parent == "details")
         && (tag == "source") == matches!(parent, "video" | "audio")

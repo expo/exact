@@ -192,35 +192,21 @@ extension SessionView {
       view.current = current
       vector.textColor = row.current == 0 ? .label : vectorColour(row.light, row.dark)
     }
-    guard !record.rows.isEmpty else { return }
-    var values: [UInt32: ExactSceneVectorPaint] = [:]
-    values.reserveCapacity(record.rows.count)
-    for n in snapshot.subtree([id]) {
-      if let v: ExactSceneVectorPaint = snapshot.row(n, .vectorpaint) {
-        values[v.site - row.site] = v
-      }
-    }
-    for (index, binding) in record.rows.enumerated() {
-      guard let value = values[binding.site] else {
-        preconditionFailure("a vector row has no instance; publish its static subtree")
-      }
-      if let node = record.boundShapes[index] {
+    func set(_ index: Int, _ what: UInt8, _ shape: Int?, _ value: ExactSceneVectorPaint) {
+      if let node = shape {
         if index == view.paints.count { view.paints.append((0, 0, 0)) }
-        if binding.what == 3 || binding.what == 8 {
+        if what == 3 || what == 8 {
           let text = stringBytes {
             exact_snapshot_side_text(
               snapshot.raw, SceneTable.vectorpaint.rawValue, UInt64(value.node), $0)
           }
           #if VECTOR_MOTION
-            if binding.what == 8 {
-              vector.setDashes(node, text)
-              continue
-            }
+            if what == 8 { return vector.setDashes(node, text) }
           #endif
           vector.setPath(node, wire: text)
         } else {
           let scalar =
-            switch binding.what {
+            switch what {
             case 4: value.radius
             case 5: value.stroke_width
             case 6: value.stroke_opacity
@@ -228,15 +214,15 @@ extension SessionView {
             }
           vector.setMetric(index, value: CGFloat(scalar))
         }
-        continue
+        return
       }
       let paint =
-        binding.what == 0
+        what == 0
         ? (value.fill, value.fill_light, value.fill_dark)
-        : binding.what == 1
+        : what == 1
           ? (value.stroke, value.stroke_light, value.stroke_dark)
           : (value.current, value.light, value.dark)
-      if index < view.paints.count, view.paints[index] == paint { continue }
+      if index < view.paints.count, view.paints[index] == paint { return }
       if index == view.paints.count {
         view.paints.append(paint)
       } else {
@@ -244,6 +230,37 @@ extension SessionView {
       }
       vector.setRow(index, color: paint.0 == 0 ? .label : vectorColour(paint.1, paint.2))
     }
+    #if VECTOR_LOOPS
+      guard record.hasLoops || !record.rows.isEmpty else { return }
+      var (scene, values) = ([VectorPart](), [UInt32: ExactSceneVectorPaint]())
+      for n in snapshot.subtree([id]) {
+        guard let v: ExactSceneVectorPaint = snapshot.row(n, .vectorpaint) else { continue }
+        scene.append(VectorPart(id: n, parent: snapshot.parent(n), site: v.site - row.site))
+        values[n] = v
+      }
+      vector.follow(scene) { supply in
+        // No paint has these numbers, so the first value of a row is always set.
+        let none = (UInt32.max, UInt32.max, UInt32.max)
+        while view.paints.count <= supply.row { view.paints.append(none) }
+        if supply.isNew { view.paints[supply.row] = none }
+        set(supply.row, supply.what, supply.shape, values[supply.part]!)
+      }
+    #else
+      guard !record.rows.isEmpty else { return }
+      var values: [UInt32: ExactSceneVectorPaint] = [:]
+      values.reserveCapacity(record.rows.count)
+      for n in snapshot.subtree([id]) {
+        if let v: ExactSceneVectorPaint = snapshot.row(n, .vectorpaint) {
+          values[v.site - row.site] = v
+        }
+      }
+      for (index, binding) in record.rows.enumerated() {
+        guard let value = values[binding.site] else {
+          preconditionFailure("a vector row has no instance; publish its static subtree")
+        }
+        set(index, binding.what, record.boundShapes[index], value)
+      }
+    #endif
   }
   func runtimeVectorFace(
     _ id: UInt32,

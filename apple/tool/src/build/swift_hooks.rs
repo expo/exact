@@ -317,6 +317,7 @@ pub(super) struct SwiftHooks {
     /// `host.ios.infoPlist` gives that menu items of its own.
     pub icon_items: bool,
     pub button_hints: bool,
+    pub access_options: bool,
     pub textarea: bool,
     pub field_selection: bool,
     pub smart_typing: bool,
@@ -334,6 +335,7 @@ pub(super) struct SwiftHooks {
     pub atom_press_checks: bool,
     pub run_checks: bool,
     pub fit_checks: bool,
+    pub language_checks: bool,
     pub selected_run_checks: bool,
     pub measured_checks: bool,
     /// A label can own the selection of its paragraph.
@@ -345,6 +347,7 @@ pub(super) struct SwiftHooks {
     /// The system colours that the drawings name, as their records number them.
     pub vector_colours: std::collections::BTreeSet<u8>,
     pub vector_motion: bool,
+    pub vector_loops: bool,
     /// The system colours that the backgrounds of boxes name.
     pub background_colours: std::collections::BTreeSet<u8>,
     pub hrefs: bool,
@@ -370,6 +373,8 @@ pub(super) struct SwiftHooks {
     pub menu_interactions: bool,
     pub select_control: bool,
     pub live_options: bool,
+    pub option_groups: bool,
+    pub option_lines: bool,
     pub slider: bool,
     pub stepper: bool,
     pub color_well: bool,
@@ -484,10 +489,13 @@ pub(super) struct SwiftHooks {
     pub window_host: bool,
     pub back_history: bool,
     pub account_view: bool,
+    pub account_windows: bool,
     pub in_app_abi: bool,
     pub in_app_styled: bool,
     pub route_split: bool,
     pub modal_sheets: bool,
+    /// A page of a stack can continue its fill behind the bar and the safe areas.
+    pub page_grounds: bool,
     pub route_splits: Vec<(u32, u32, u32, u32)>,
     pub route_sheet_sizes: Vec<(exact_plan::RoutesId, bool, Option<f64>)>,
     pub route_detents: Vec<(u32, Vec<String>)>,
@@ -591,6 +599,7 @@ impl SwiftHooks {
             atom_press_checks, "press-atoms", "AtomPressChecks";
             run_checks, "runs", "RunChecks";
             fit_checks, "fitting", "FitChecks";
+            language_checks, "languages", "LanguageChecks";
             selected_run_checks, "selected-runs", "SelectedRunChecks";
             measured_checks, "measured", "MeasuredChecks";
             fields_acceptance, "fields", "FieldChecks";
@@ -822,7 +831,8 @@ struct HistoryPop {
             self.vectors, "loadVectorsIfNeeded() throws";
             self.vectors, "vectorFace(_ id: UInt32)";
             self.vectors, "addVectorTouched(_ touched: inout Set<UInt32>, _ revision: Revision, _ snapshot: Snapshot)" =>
-                &format!("\n    touched.formUnion(vectorRoots(revision.vectors.map {{ $0.node }}))\n{}  ",
+                &format!("\n    touched.formUnion(vectorRoots(revision.vectors.map {{ $0.node }}))\n{}{}  ",
+                    swift(self.vector_loops, "    touched.formUnion(vectorRoots(revision.nodes.filter { $0.kind == SceneKind.svgpart.rawValue }.map { $0.node }))\n", ""),
                     swift(self.vector_acceptance, "    if seeded(\"vector-extra-work\") { touched.formUnion(vectorRoots(snapshot.all)) }\n", ""));
             self.vector_acceptance, "vectorAccessibilitySeed(_ view: UIView)";
             self.hrefs, "hrefFace(_ id: UInt32)";
@@ -841,15 +851,17 @@ struct HistoryPop {
             self.document_head, "updateDocumentTitle(contextChanged: Bool, revision: Revision)";
             self.accessibility, "presentAccess(_ view: UIView, _ id: UInt32, inert: @autoclosure () -> Bool? = nil)";
             self.accessibility, "retireAccess(_ id: UInt32)";
-            self.button_hints, "controlHint(_ id: UInt32, _ scene: Snapshot) -> String?" => r"
+            self.button_hints, "controlHint(_ id: UInt32, _ scene: Snapshot) -> String?" =>
+                swift(self.access_options, "accessAdvice(scene, id).hint", r"
     let hint = stringBytes { exact_snapshot_side_text(scene.raw, SceneTable.advisorytitle.rawValue, UInt64(id), $0) }
     return hint.isEmpty ? nil : hint
-  ", "nil";
-            self.button_hints, "applyControlHint(_ view: NSObject, _ node: ExactSceneNode, _ scene: Snapshot)" => r"
+  "), "nil";
+            self.button_hints, "applyControlHint(_ view: NSObject, _ node: ExactSceneNode, _ scene: Snapshot)" =>
+                swift(self.access_options, "applyAccessAdvice(view, node, scene)", r"
     if node.kind != SceneKind.nativeview.rawValue {
       view.accessibilityHint = controlHint(node.node, scene)
     }
-  ";
+  ");
             self.accessibility && self.button_hints, "applyViewlessHint(_ node: ExactSceneNode, _ scene: Snapshot)" => r"
     if let element = accessObjects[node.node]?.1 { applyControlHint(element, node, scene) }
   ";

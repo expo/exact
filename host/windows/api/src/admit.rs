@@ -361,6 +361,9 @@ const EVENTS: &[EventKind] = {
         Navigate,
         Reachend,
         Hover,
+        Pointerdown,
+        Pointermove,
+        Pointerup,
         Input,
         Change,
         Submit,
@@ -374,6 +377,12 @@ const EVENTS: &[EventKind] = {
         Navigateerror,
     ]
 };
+
+const POINTER: &[EventKind] = &[
+    EventKind::Pointerdown,
+    EventKind::Pointermove,
+    EventKind::Pointerup,
+];
 
 const COMMANDS: &[(&str, u64)] = &[
     ("focus", 0),
@@ -419,6 +428,7 @@ const STANDARD: &[&str] = &[
     "hints",
     "textarea",
     "shapes that follow state",
+    "pointer targets",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -477,6 +487,19 @@ impl Report<'_> {
         }
     }
 
+    /// Why the pointer events of an element would not reach it.
+    fn unheard(&self, kind: NodeType, node: &NodesRow) -> Option<&'static str> {
+        if kind == NodeType::TextInput {
+            return Some(FIELD_POINTER);
+        }
+        if exact_core_plan::range_input(self.plan, node) {
+            return Some(RANGE_POINTER);
+        }
+        let around = exact_core_plan::ancestor_nodes(self.plan, node.parent, node.arm);
+        let mut around = around.iter().map(|&id| self.plan.node(id).node_type);
+        (kind == NodeType::Text && around.any(|n| n == NodeType::Text as u8)).then_some(RUN_POINTER)
+    }
+
     fn node(&mut self, id: NodesId, node: &NodesRow, leaf: &dyn Fn(NodesId) -> bool) {
         let site = AdmissionSite::Node(id);
         let Some(kind) = NodeType::from_wire(node.node_type) else {
@@ -525,6 +548,12 @@ impl Report<'_> {
                     }
                 }
                 None => self.refuse("Windows needs a literal control type.".into(), Some(site)),
+            }
+        }
+        let mut events = node.handlers.iter().map(|id| self.plan.handler(id).event);
+        if events.any(|event| POINTER.contains(&event)) {
+            if let Some(why) = self.unheard(kind, node) {
+                self.refuse(why.into(), Some(site));
             }
         }
         // A tooltip of the system shows text alone.
@@ -643,8 +672,8 @@ impl Report<'_> {
                                 attr.name
                             )
                         }
-                        None if prop == PropId::WritingSuggestions => {
-                            exact_core_plan::lists::repair_for("prop.writingSuggestions")
+                        None if matches!(prop, PropId::WritingSuggestions | PropId::TextAxis) => {
+                            exact_core_plan::lists::repair_for(&format!("prop.{}", prop.name()))
                                 .expect("a repair")
                                 .into()
                         }
@@ -778,6 +807,15 @@ const POPOVER: &str =
 const HINT: &str =
     "Windows shows a hint as text in a tooltip of the system. Put only `text` in the element that `interestfor` names, or show a picture and a control in a `dialog`.";
 
+const FIELD_POINTER: &str =
+    "Windows does not send `pointerdown`, `pointermove` or `pointerup` from a text field, because the field takes the mouse while it has the focus. Use `input` and `change`.";
+
+const RANGE_POINTER: &str =
+    "Windows does not send `pointerdown`, `pointermove` or `pointerup` from an `input` with `type=\"range\"` yet. Use `input` and `change`, which run when the person lets go.";
+
+const RUN_POINTER: &str =
+    "Windows does not send `pointerdown`, `pointermove` or `pointerup` from a `text` inside another `text`. Put the handlers on the outer `text`, or put this `text` beside it in a `row`.";
+
 const PLACE: &str =
     "Windows needs a literal `position-area` on a hint, such as `bottom` or `right`.";
 
@@ -823,6 +861,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             Some(AdmissionSite::Node(id)),
         );
     }
+    for id in exact_core_plan::option_lines(plan) {
+        report.refuse(
+            "Windows does not support a second line of an option (select.option.subtitle). Give the option one text.".into(),
+            Some(AdmissionSite::Node(id)),
+        );
+    }
     for id in exact_core_plan::select_mounts(plan).collect::<BTreeSet<_>>() {
         report.refuse(
             "Windows does not support changing options in a select (select.options). Use fixed options or put a button for each choice in a column.".into(),
@@ -843,10 +887,16 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             report.refuse(
                 if swipe {
                     "Windows does not support `toggle` on a row with swipe actions. Only Android reports it. Use explicit action buttons.".into()
+                } else if handler.event == EventKind::Pointercancel {
+                    exact_core_plan::lists::repair_for("handlers.event.pointercancel")
+                        .expect("a repair")
+                        .into()
                 } else if handler.event == EventKind::Compositionstart {
                     "Windows does not deliver `compositionstart` yet. Use `input`, which also runs while an input method composes.".into()
                 } else if matches!(handler.event, EventKind::Scrolldragstart | EventKind::Scrolldragend) {
                     format!("Windows does not deliver the event {:?} yet. Nothing on Windows reports a finger on a list. To load more rows, use `reachend` on a virtualized `list`.", handler.event)
+                } else if handler.event == EventKind::Scrollsnapchange {
+                    "Windows does not deliver `scrollsnapchange` yet, and nothing there reports where a scroller comes to rest. Let the reader choose with a button on each card.".into()
                 } else {
                     format!("Windows does not deliver the event {:?} yet.", handler.event)
                 },
@@ -906,6 +956,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
                 true => format!("Windows does not run `{name}` with these arguments yet."),
+                false if name == "motion" => "Remove `motion(transition=\"none\")` from the Windows entry. Windows plays no transition, so each change already shows at once.".into(),
                 false => format!("Windows does not run the command `{name}` yet."),
             };
             report.refuse(message, None);

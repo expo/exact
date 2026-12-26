@@ -81,7 +81,7 @@ internal class SharedElements {
         holders = now
         // Read each start first, while the flights that end here still show how their element looks.
         val starts = ArrayList<Pair<Int, Look>>()
-        if (!whole && (held != null || view?.predictiveBack?.isActive != true)) {
+        if (!whole && !(MOTION_TRANSACTION && scene.still) && (held != null || view?.predictiveBack?.isActive != true)) {
             for ((name, holder) in now) {
                 val old = before[name] ?: continue
                 if (holder == null || holder.id == old.id && holder.generation == old.generation) continue
@@ -90,10 +90,15 @@ internal class SharedElements {
         }
         prune(scene)
         for ((id, from) in starts) fly(scene, checkNotNull(scene.nodeById(id)), from)
-        if (held != null && flying) view?.letGoOfPage()
-        held = null
         leaving.clear()
         pictures.keys.retainAll(names.values.toSet())
+    }
+
+    /** Once the boxes have begun to move, forget the flights that had nothing to animate. */
+    fun settle(scene: SceneState) {
+        prune(scene)
+        if (held != null && flying) view?.letGoOfPage()
+        held = null
     }
 
     /** Forget the flights that have ended or whose element no longer shows its name. */
@@ -107,14 +112,15 @@ internal class SharedElements {
     private fun fly(scene: SceneState, node: SceneNode, from: Look) {
         val to = look(scene, node.id) ?: return
         if (!scene.isCanvasOnly(node)) return
-        val flight = Flight(node.shownX + from.x - to.x, node.shownY + from.y - to.y, from)
+        val start = if (node.kind == KIND_TEXT && scene.layoutMotion.hasTransition(node.id)) node.leadingAt(from) else from
+        val flight = Flight(node.shownX + start.x - to.x, node.shownY + start.y - to.y, start)
         flights[node.id] = flight
-        scene.layoutMotion.fly(node, flight.x, flight.y, from.width, from.height, EASE)
+        scene.layoutMotion.fly(node, flight.x, flight.y, start.width, start.height, EASE)
     }
 
     /** End every flight at once. */
     fun land(scene: SceneState) {
-        for (id in flights.keys) scene.layoutMotion.remove(id)
+        for (id in flights.keys) scene.layoutMotion.land(id)
         flights.clear()
     }
 
@@ -184,6 +190,12 @@ internal class SharedElements {
 }
 
 private fun SceneNode.radii() = floatArrayOf(radiusTL, radiusTR, radiusBR, radiusBL)
+
+/** The element as it is laid out, with the middle of its leading edge where the other one had it. */
+private fun SceneNode.leadingAt(other: Look): Look {
+    val left = if (flags and FLAG_LAYOUT_RTL != 0) other.x + other.width - width else other.x
+    return Look(left, other.y + (other.height - height) / 2, width, height, radii(), bgColor)
+}
 
 private fun SceneNode.wear(radii: FloatArray, background: Int) {
     radiusTL = radii[0]

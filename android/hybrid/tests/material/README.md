@@ -19,6 +19,8 @@ this build shows whether a field does so without it. No scheduled unit runs it.
 
 `MinContentTest` and `LanguageTest` measure text here too, because they need Android's own line
 breaker and fonts.
+`DocumentsTest` runs the installed `documents` module here, because it needs Android's own document contract
+and URI grants.
 `WindowEdgesTest` runs here on API 29 because the window's own decor decides which insets reach the page.
 
 `build.sh` always uses the stub. A host that selects the controls also needs

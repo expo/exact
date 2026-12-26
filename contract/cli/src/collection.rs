@@ -44,7 +44,7 @@ pub(crate) fn check_preview(app: PortCompiled) -> Result<PortCompiled, Vec<Compi
     let grids = sites.grid_reorder.iter();
     let errors: Vec<_> = grids
         .map(|&span| grid_refusal("preview", span).into())
-        .chain(map.dial_refusals(plan, "preview"))
+        .chain(crate::dials::refusals(plan, "preview", Some(map)))
         .map(|error| map.parts().1.resolve(error))
         .collect();
     if errors.is_empty() {

@@ -196,6 +196,9 @@ pub const HOST_COMMANDS: &[&str] = &[
     "format",
     // @ref LLP 1077 D14 — `haptic("success" | "warning" | "error" | …)`.
     "haptic",
+    // `motion(transition="none")`: the update that this action makes shows its new
+    // values without playing a transition.
+    "motion",
     "openURL",
     "openWindow",
     // `showPane("library")`, `hidePane("library")`: the list of a declared
@@ -237,6 +240,8 @@ pub const HOST_COMMANDS: &[&str] = &[
     // @ref LLP 1020.002 D11 — `<webview>.openDevTools()`: the platform's inspector for the
     // frame's guest, in a window of its own.
     "openDevTools",
+    // `openFind(id)`: the system's Find bar over the frame's document (LLP 1253.002 D7).
+    "openFind",
     "relaunch",
     "removeAllRanges",
     "selectText",
@@ -399,4 +404,30 @@ pub fn typed_event<'a>(event: &'a str, control: Option<&str>) -> &'a str {
         "load" if control == Some("image") => "imageload",
         _ => event,
     }
+}
+
+/// The action of the handler `name=value`, and the condition that turns it on and off.
+///
+/// `pan=(drawing ? none : move)` is `move` with [`HandlerSwitch`]. Every other handler is its
+/// own value (LLP 1215.003 D1).
+pub fn switched_handler<'a>(name: &str, value: &'a Expr) -> (&'a Expr, Option<HandlerSwitch<'a>>) {
+    let ("pan", Expr::Ternary(condition, yes, no, _)) = (name, value) else {
+        return (value, None);
+    };
+    let (action, off) = match (&**yes, &**no) {
+        (Expr::None(_), Expr::None(_)) => return (value, None),
+        (Expr::None(_), action) => (action, true),
+        (action, Expr::None(_)) => (action, false),
+        _ => return (value, None),
+    };
+    (action, Some(HandlerSwitch { condition, off }))
+}
+
+/// What turns a handler on and off.
+#[derive(Clone, Copy)]
+pub struct HandlerSwitch<'a> {
+    /// The boolean that the author wrote.
+    pub condition: &'a Expr,
+    /// The value of `condition` that turns the handler off.
+    pub off: bool,
 }

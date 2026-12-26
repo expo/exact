@@ -2570,6 +2570,21 @@
             }
           },
           "additionalProperties": false
+        },
+        {
+          "description": "The host asks for the user name and password and exchanges them at the token endpoint (RFC 6749 section 4.3). Linux only.",
+          "type": "object",
+          "required": ["kind", "issuer", "tokenEndpoint", "clientId", "secret"],
+          "properties": {
+            "kind": { "enum": ["password"] },
+            "issuer": { "$ref": "#/$defs/pkceEndpoint" },
+            "tokenEndpoint": { "$ref": "#/$defs/pkceEndpoint" },
+            "clientId": { "type": "string", "minLength": 1 },
+            "scopes": { "$ref": "#/properties/auth/oneOf/1/properties/scopes" },
+            "secret": { "$ref": "#/properties/auth/oneOf/1/properties/secret" },
+            "web": { "$ref": "#/$defs/webCookieSession" }
+          },
+          "additionalProperties": false
         }
       ],
       "x-ios-impact": "native-binary"

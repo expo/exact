@@ -321,6 +321,23 @@ component A:
   view:
     image src="picture.png"
 ---
+== lower-option-text
+component A:
+  view:
+    select aria-label="Type":
+      option value="listening":
+        text "Listening"
+        text "Audio on front"
+        text "Transcript on back"
+---
+== lower-option-value
+component A:
+  view:
+    select aria-label="Type":
+      option:
+        text "Listening"
+        text "Audio on front"
+---
 == lower-one-root
 component A:
   view:
@@ -3712,6 +3729,16 @@ component App:
   resource chats = chats() as shape number[]
   view:
     text `${chats.length}`
+---
+== type-motion
+component App:
+  state x = 0
+  action restore:
+    motion(transition="opacity 200ms")
+    x = 0
+  view:
+    button press=restore:
+      text `${x}`
 ---
 == type-refreshes-not-resource
 component App:

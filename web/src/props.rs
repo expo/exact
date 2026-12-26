@@ -138,6 +138,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::SearchBarPlacement | P::SearchScopeActivation => Inert("the page shows the authored control"),
         P::SearchResultsPlacement =>
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
+        P::TextAxis =>
+            NotYet("only Android wraps an `input` with `-exact-text-axis`; put a `text` with the same value and `overflow-wrap=\"break-word\"` below it"),
         P::SmartQuotes | P::SmartDashes | P::TextReplacement =>
             Inert("the browser controls text substitutions in its editor"),
         P::Accept => Attribute("accept", Printer::String, Target::Input),
@@ -280,6 +282,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::SwipeContent => Behaviour("swipeContent needs a swipe-action presenter and gesture ownership; use explicit buttons"),
         P::SwipeLeading => Behaviour("swipeLeading needs a swipe-action presenter and gesture ownership; use explicit buttons"),
         P::SwipeTrailing => Behaviour("swipeTrailing needs a swipe-action presenter and gesture ownership; use explicit buttons"),
+        P::SharedElement => Behaviour("the web does not move an element from the place of another one; keep one element mounted with `-exact-layout-transition`"),
         P::MenuRemove => Behaviour("menuRemove needs a menu controller; use authored dialog buttons"),
         P::MenuKeys => Behaviour("menuKeys needs a menu keyboard controller; use authored dialog buttons"),
         P::MenuOrder => Inert("the browser keeps authored menu rows in document order"),
@@ -305,12 +308,13 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::ScrollFollowEnd | P::ScrollStart => {
             Inert("a list's window or a scroll's own script reads it, and admission refuses it elsewhere")
         }
+        P::ScrollClipMargin => Inert("the page's own rule widens the clip of the scroll it names"),
         P::ShowsScrollIndicator | P::Selectable | P::Focusable | P::ScrollLocked | P::NativeViewModuleName |
         P::NativeViewProps | P::ScrollTop | P::SwipeIndicator |
         P::ScrollLeft | P::EmojiPicker | P::ListItemKey |
         P::InitialItemCount |
         P::NavigationSplit | P::Action |
-        P::BitmapWidth | P::BitmapHeight | P::SymbolEffectValue | P::SharedElement |
+        P::BitmapWidth | P::BitmapHeight | P::SymbolEffectValue |
         P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
         P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
@@ -318,7 +322,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Partition | P::MessageOrigins | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
         P::Orientationlock |
         P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
-        P::AccessibilityDefaultFocus | P::ButtonRole | P::NeutralValue | P::Severity |
+        P::AccessibilityDefaultFocus | P::AccessibilityInputLabels | P::AccessibilityActivationPoint | P::ButtonRole | P::NeutralValue | P::Severity |
         P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
         P::TipImage | P::TipDone => Behaviour("this property needs host behaviour beyond an HTML attribute"),
     }
@@ -349,6 +353,7 @@ pub(crate) fn inert_binding(binding: &exact_plan::BindingsRow) -> bool {
                 || binding.id == PropId::ScrollRestoration as u16
                 || binding.id == PropId::ScrollStart as u16
                 || binding.id == PropId::ScrollFollowEnd as u16
+                || binding.id == PropId::ScrollClipMargin as u16
                 || exact_kernel_style::safe_area::SCROLL_PROPERTIES
                     .iter()
                     .chain(&exact_kernel_style::safe_area::MARGIN_PROPERTIES)
@@ -401,7 +406,8 @@ fn state_attribute(node: &exact_plan::NodesRow, binding: &exact_plan::BindingsRo
                 || matches!(
                     NodeType::from_wire(node.node_type),
                     Some(NodeType::SvgFilter | NodeType::SvgFe)
-                ))
+                )
+                || binding.id == PropId::Rows as u16 && node.node_type == NodeType::Text as u8)
 }
 
 /// The document's markup already holds everything this binding can show.
@@ -492,6 +498,11 @@ fn inert(id: PropId) -> bool {
     )
 }
 
+/// The compiler marks an option with two lines for the native menus. HTML shows both on one.
+fn unprinted(id: PropId, tag: &str) -> bool {
+    inert(id) || id == PropId::Rows && tag == "option"
+}
+
 pub(crate) fn attribute(
     plan: Option<&Plan>,
     id: PropId,
@@ -508,7 +519,7 @@ pub(crate) fn attribute(
     if id == PropId::Dataset {
         return crate::expr::dataset::attributes(plan, value, &mut String::new());
     }
-    if inert(id) || id == PropId::ScrollDocument && value.as_bool() == Some(false) {
+    if unprinted(id, tag) || id == PropId::ScrollDocument && value.as_bool() == Some(false) {
         return Ok(String::new());
     }
     let (name, printer) = row(id, tag, namespace)?;
@@ -607,7 +618,7 @@ fn expression(
     tag: &str,
     namespace: &str,
 ) -> Result<String, String> {
-    if inert(id) || id == PropId::ScrollDocument && value == "false" {
+    if unprinted(id, tag) || id == PropId::ScrollDocument && value == "false" {
         return Ok("...{}".into());
     }
     if id == PropId::Href && namespace == super::nodes::HTML && crate::routes::enabled(plan) {

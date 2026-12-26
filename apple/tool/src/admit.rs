@@ -7,11 +7,10 @@ use exact_apple_stamp::classify::{touch_action_refusal, TOUCH_ACTION_HINT};
 pub use exact_apple_stamp::popovers::last_prop;
 use exact_apple_stamp::popovers::{self, all_closed_words, node_scope, single_constant_word};
 use exact_core_link::{self as link, PaintGap, COMPUTED, FILTER_VALUE};
-use exact_core_plan::presentation::may_drag_along;
-use exact_core_plan::{hosts_spinbutton, node_bindings, AdmissionSite, BindingKey};
+use exact_core_plan::{hosts_spinbutton, AdmissionSite, BindingKey};
 use exact_diag::Range;
 use exact_module_schema::local as modules;
-use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
+use exact_plan::{NodesId, NodesRow, Plan};
 use exact_scene::{Host, Kind, Role};
 use exact_schema::{ControlKind, NodeType, PropId, StyleId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -50,11 +49,8 @@ pub(crate) const STANDALONE_BUILD: &str =
 
 const WRAP_HINT: &str = "Write a literal `overflow-wrap=\"anywhere\"` or `\"break-word\"` on the outermost `text` of the paragraph.";
 
+const SCROLL_HINT: &str = "This host cannot drive keyframes from a scroll offset. Remove the scroll timeline to use timed keyframes, or target iOS.";
 const TIMELINE_HINT: &str = "This host cannot drive keyframes from a scroll offset or a drag. Remove the timeline declarations to use timed keyframes, or target iOS.";
-
-const DRAG_SOURCE_HINT: &str = "Put `-exact-drag-timeline` on the element that its own `gesture` moves, such as `gesture=\"swipe(right)\"` with `-exact-drag-timeline=\"--name x\"`. A swipe moves along `x`, and `detents(translate, …)` along `y`. Use it without `scroll-timeline`, `transformDragFor` or `heightDragFor` on it.";
-
-const DRAG_RANGE_HINT: &str = "Give the animated element two lengths, such as `animation-range=\"0px 64px\"`. A drag has no length to take a percentage of.";
 
 const ROTATION_HINT: &str = "Use one `rotate` declaration with a finite number of degrees, a literal angle or a choice between literal angles. On macOS and on iOS gesture nodes, rotate around the z axis. If the guard reads a component prop, rotate a wrapper in the caller. Give the dataset literal keys and vary only their values. Move nonzero rotations off the transformDragFor handle and its ancestors.";
 
@@ -66,64 +62,14 @@ pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular or large on a n
 
 pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. Any other text and the title of a `button` keep their font size: cut a long line off with `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
 
-/// A later binding of a style replaces an earlier one.
-fn last_style(plan: &Plan, node: &NodesRow, id: StyleId) -> Option<BindingsRow> {
-    node_bindings(plan, node).filter(|b| b.is_style(id)).last()
-}
-
-/// The timelines that a style of one element names. `none` names nothing.
-fn timeline_names(plan: &Plan, node: &NodesRow, id: StyleId) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
-    if let Some(b) = last_style(plan, node, id) {
-        all_closed_words(plan, &b, |value| {
-            let name = value.split_ascii_whitespace().next();
-            names.extend(name.filter(|n| n.starts_with("--")).map(str::to_owned));
-            true
-        });
-    }
-    names
-}
-
-/// Whether the element's own gesture moves it along the axis that its drag timeline reads.
-fn drags_itself(plan: &Plan, node: &NodesRow) -> bool {
-    let mut moves = true;
-    if let Some(b) = last_style(plan, node, StyleId::DragTimeline) {
-        all_closed_words(plan, &b, |value| {
-            let mut words = value.split_ascii_whitespace();
-            moves &= words.next() == Some("none")
-                || may_drag_along(plan, node, words.next() == Some("x"));
-            true
-        });
-    }
-    moves
-        && !node_bindings(plan, node).any(|b| {
-            b.is_prop(PropId::TransformDragFor)
-                || b.is_prop(PropId::HeightDragFor)
-                || b.is_style(StyleId::ScrollTimelineName)
-        })
-}
-
-fn ranges_over_lengths(plan: &Plan, node: &NodesRow) -> bool {
-    use exact_kernel_style::timeline::{self, AnimationRange, Offset};
-    timeline::link();
-    last_style(plan, node, StyleId::AnimationRange).is_some_and(|b| {
-        all_closed_words(plan, &b, |text| {
-            let edges = AnimationRange::parse(text).and_then(|r| r.0);
-            edges.is_some_and(|edges| {
-                (edges.iter()).all(|e| e.name.is_none() && matches!(e.offset, Offset::Px(_)))
-            })
-        })
-    })
-}
-
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
-        ("value.style.animation_timeline", r#"On iOS, give the scroller a name with `scroll-timeline="--feed y"` and use `animation-timeline="--feed"` on the animated view."#),
+        ("value.style.animation_timeline", r#"On iOS, give the scroller a name with `scroll-timeline="--feed y"` and use `animation-timeline="--feed"` on the animated view. On Android, an animation can follow only a drag, which `-exact-drag-timeline` names."#),
         ("style.animation_timeline", TIMELINE_HINT),
         ("style.animation_range", TIMELINE_HINT),
-        ("style.scroll_timeline_name", TIMELINE_HINT),
-        ("style.scroll_timeline_axis", TIMELINE_HINT),
+        ("style.scroll_timeline_name", SCROLL_HINT),
+        ("style.scroll_timeline_axis", SCROLL_HINT),
         ("style.timeline_scope", TIMELINE_HINT),
         ("style.drag_timeline", TIMELINE_HINT),
         ("value.style.transition", TRANSITION_HINT),
@@ -137,7 +83,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         (FILTER_VALUE, link::UIKIT_FILTER_REPAIR),
         ("value.style.background_image", r#"On iOS and macOS, use one to four literal linear or radial gradients on a view, with percentage stops. On Android, use one linear gradient, as in background-image="linear-gradient(white, black)"."#),
         ("value.style.text_shadow", "Apply `text-shadow` to a single text label. Use `drop-shadow()` on a container."),
-        ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a textarea with `value` and an `input` handler that updates it, or use fixed sizing"),
+        ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a `textarea`, or on Android on an `input` with `-exact-text-axis=\"vertical\"`. Give it `value` and an `input` handler that updates it, or use fixed sizing"),
         ("value.style.resize", "use literal `resize=\"none\"` on a textarea or omit `resize` to leave sizing to layout"),
         ("value.style.scroll_behavior", r#"On iOS, set `scroll-behavior` to the literal "auto" or "smooth" on a `scroll`."#),
         ("style.scroll_behavior", "Omit `scroll-behavior` on this host. Use `scrollLeft` or `scrollTop` for an immediate update."),
@@ -457,44 +403,6 @@ pub fn picture_refusal(plan: &Plan) -> Option<(&'static str, &'static str)> {
     Some(("command.requestPictureInPicture", repair))
 }
 
-/// The id that each `playbackLevel` reads, or none where the app computes it.
-fn playback_levels(plan: &Plan) -> impl Iterator<Item = Option<&str>> {
-    use exact_plan::{bytecode::instructions_of, Opcode, StrId};
-    use modules::media::{PACKAGE_ID, PLAYBACK_LEVEL};
-    let source = plan.modules.iter().find_map(|m| {
-        let package = modules::provider_interface(plan.str(m.package));
-        (package == PACKAGE_ID && plan.str(m.declared) == PLAYBACK_LEVEL)
-            .then(|| plan.str(plan.sources[m.source.0 as usize].name))
-    });
-    let readers = plan.resources.iter();
-    readers
-        .filter(move |r| source == Some(plan.str(r.source)))
-        .map(|r| {
-            let mut id = None;
-            for arg in r.args.iter() {
-                for ins in instructions_of(plan.read_code_at(plan.args[arg.0 as usize].expr).0) {
-                    let ins = ins.ok()?;
-                    match ins.op {
-                        Opcode::Str if id.is_none() => {
-                            id = Some(plan.str(StrId(ins.args[0] as u32)));
-                        }
-                        Opcode::Record | Opcode::Return => {}
-                        _ => return None,
-                    }
-                }
-            }
-            id
-        })
-}
-
-/// Whether a node can have this id. A computed id can be any.
-fn may_have_id(plan: &Plan, node: &NodesRow, id: Option<&str>) -> bool {
-    last_prop(plan, node, PropId::Id).is_some_and(|own| {
-        let own = exact_core_plan::native_tables::literal_string(plan, own.expr);
-        id.zip(own).is_none_or(|(id, own)| id == own)
-    })
-}
-
 pub(crate) fn playback(
     plan: &Plan,
     manifest: &serde_json::Value,
@@ -520,11 +428,8 @@ pub(crate) fn playback(
         "command.fastSeek",
         "Give fastSeek the id of a video or an audio.",
     ));
-    let levels: Vec<_> = playback_levels(plan).collect();
-    reject_if!(levels.iter().any(|id| !players().any(|n| may_have_id(plan, &n, *id))) => (
-        "module.playbackLevel",
-        "playbackLevel needs a sound. Pass the id of an audio.",
-    ));
+    let audio_level = exact_core_plan::native_tables::reads_audio_level(plan, modules::reads_level)
+        .map_err(|repair| ("module.playbackLevel", repair))?;
     let policy = unlinked_video_policy(plan);
     let events = unlinked_video_events(plan);
     let picture = unlinked_video_picture(plan);
@@ -564,7 +469,7 @@ pub(crate) fn playback(
                 !n.handlers.is_empty() || last_prop(plan, &n, PropId::CurrentTime).is_some()
             }),
         audio_ticks: players().any(|n| ticks(&n)),
-        audio_level: !levels.is_empty(),
+        audio_level,
         video_seek: video_seek.is_some(),
         video_reports: events.is_some(),
         video_ticks: plan.nodes.iter().any(|n| !is_audio(&n) && ticks(&n)),
@@ -1001,12 +906,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
             ..Default::default()
         });
     }
-    let named = |id| -> BTreeSet<String> {
-        let nodes = plan.nodes.iter();
-        nodes.flat_map(|n| timeline_names(plan, &n, id)).collect()
-    };
-    let dragged = named(StyleId::DragTimeline);
-    let scrolled = named(StyleId::ScrollTimelineName);
+    let drags = contract::drags::refusals(plan);
     let faded: Vec<_> = link::progressive_blur_bindings(plan).collect();
     for (idx, node) in plan.nodes.iter().enumerate() {
         let node_id = NodesId(idx as u32);
@@ -1041,36 +941,8 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                 "Put the material on a box around the one that scrolls, or on one over it.",
             );
         }
-        let drag = timeline_names(plan, &node, StyleId::DragTimeline);
-        if !drag.is_empty() && !drags_itself(plan, &node) {
-            refuse(
-                "host.ios.drag-timeline".into(),
-                "No gesture on this element moves it along the axis of its drag timeline, so the timeline would stand still"
-                    .into(),
-                DRAG_SOURCE_HINT,
-            );
-        }
-        if !drag.is_disjoint(&scrolled) {
-            refuse(
-                "host.ios.drag-timeline-name".into(),
-                "A drag timeline and a scroll timeline have the same name".into(),
-                "Give the drag and the scroller two names, and use the matching one in each `animation-timeline`.",
-            );
-        }
-        let follows = timeline_names(plan, &node, StyleId::AnimationTimeline);
-        if !follows.is_disjoint(&drag) {
-            refuse(
-                "host.ios.drag-timeline-self".into(),
-                "An element cannot animate on its own drag, because its gesture already sets its transform and opacity".into(),
-                "Move the animation to an element inside the one that is dragged.",
-            );
-        }
-        if !follows.is_disjoint(&dragged) && !ranges_over_lengths(plan, &node) {
-            refuse(
-                "host.ios.drag-timeline-range".into(),
-                "An animation on a drag timeline needs an `animation-range` of two lengths".into(),
-                DRAG_RANGE_HINT,
-            );
+        for r in drags.iter().filter(|r| r.node == node_id) {
+            refuse(format!("host.ios.{}", r.key), r.message.into(), r.hint);
         }
         if !bridge && !node.handlers.is_empty() {
             for event in build::bridge_events(plan, &node) {

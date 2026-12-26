@@ -156,6 +156,7 @@ impl World {
     pub fn auth(&self) -> AuthConfig {
         let issuer = format!("http://127.0.0.1:{}", self.port);
         AuthConfig {
+            grant: Default::default(),
             authorization_endpoint: format!("{issuer}/oauth/authorize"),
             token_endpoint: format!("{issuer}/oauth/token"),
             issuer,

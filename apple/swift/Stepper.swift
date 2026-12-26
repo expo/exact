@@ -112,6 +112,11 @@ extension SessionView {
     else { return }
     let enabled = node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id)
     stepper.accessibilityLabel = snapshot.name(id)
+    // UIKit orders the two buttons by this trait and ignores semanticContentAttribute.
+    if #available(iOS 17, *) {
+      stepper.traitOverrides.layoutDirection =
+        node.flags & SceneFlag.layoutRtl != 0 ? .rightToLeft : .leftToRight
+    }
     stepper.show(form, (id, node.generation), enabled: enabled, in: self)
   }
 }

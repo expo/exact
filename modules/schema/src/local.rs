@@ -485,6 +485,10 @@ fn add_sources(
     consulted: &mut BTreeSet<PathBuf>,
 ) -> Result<(), String> {
     let provider = &mut schema.providers[0];
+    let answering = schema.views.iter().find_map(|view| {
+        let command = view.commands.iter().find(|command| command.answers())?;
+        Some((&view.name, &command.name))
+    });
     for target in Target::ALL {
         let mut refusal = None;
         // A declaration lists every host. Preserve a broken adapter's
@@ -502,6 +506,12 @@ fn add_sources(
             refusal = Some(format!(
                 "`{}` cannot take stream arguments on {}. {remedy}.",
                 st.name,
+                target.as_str()
+            ));
+            vec![]
+        } else if let Some((view, command)) = answering.filter(|_| target.is_apple()) {
+            refusal = Some(format!(
+                "`{view}.{command}` cannot answer its caller on {}. The web, Android and Linux return its value. For this host, declare the command without `->` and send the value in an event.",
                 target.as_str()
             ));
             vec![]
@@ -1040,13 +1050,20 @@ pub fn request_slice(request: &str) -> Option<&str> {
     Some(slice)
 }
 
+/// Whether this call reads how loud an `audio` plays.
+pub fn reads_level(package: &str, declared: &str) -> bool {
+    provider_interface(package) == media::PACKAGE_ID && declared == media::PLAYBACK_LEVEL
+}
+
 /// Whether the target's host links a provider for this call of a standard package.
 pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> bool {
     match (package, slice, declared) {
         (media::PACKAGE_ID, media::VIDEO, name) => {
             target == "ios" && media::VIDEO_CALLS.contains(&name)
         }
-        (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL) => target == "ios",
+        (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL) => {
+            matches!(target, "ios" | "android")
+        }
         (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
         | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
         | (device::PACKAGE_ID, device::CORE, _)
@@ -1287,6 +1304,8 @@ pub fn recording_schema(
         vec![(media::AUDIO, &[media::START, media::STOP, media::LEVEL])];
     if target == Target::Ios {
         allowed.push((media::VIDEO, media::VIDEO_CALLS));
+    }
+    if matches!(target, Target::Ios | Target::Android) {
         allowed.push((media::PLAYBACK, &[media::PLAYBACK_LEVEL]));
     }
     linked_slice(

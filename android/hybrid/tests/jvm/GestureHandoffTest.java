@@ -128,9 +128,36 @@ public final class GestureHandoffTest {
         expect("width 1 320.0", "7:0:20", "7:1:30", "7:2:30", "width 1 600.0", "7:0:20", "7:1:30", "7:2:30");
     }
 
+    // A choice of cues changes under the finger. Another gesture ends the contact.
+    @SuppressWarnings("unchecked")
+    private static void changedCues() throws ReflectiveOperationException {
+        var scene = new SceneState();
+        var node = new SceneNode(1);
+        scene.getNodes().put(1, node);
+        scene.getGestureNodeIds().add(1);
+        var c = new GestureController(new View(new Context()), scene, 1f, 16f,
+                (id, kind, data) -> Unit.INSTANCE, (n, scroll) -> Unit.INSTANCE, () -> Unit.INSTANCE);
+        node.setGestureSpec("swipe(both, haptic=none)");
+        c.syncFromScene();
+        Native.received.clear();
+        send(c, ACTION_DOWN, 7, 20, -1, 0);
+        node.setGestureSpec("swipe(both, haptic=both)");
+        c.syncFromScene();
+        send(c, ACTION_MOVE, 7, 60, -1, 0);
+        String cues = "retune 1 swipe(both, haptic=none) > swipe(both, haptic=both)";
+        expect("7:0:20", cues, "7:1:60");
+        c.syncFromScene();
+        node.setGestureSpec("swipe(both, knee=80, haptic=both)");
+        c.syncFromScene();
+        send(c, ACTION_UP, 7, 60, -1, 0);
+        expect("7:0:20", cues, "7:1:60",
+                "retune 1 swipe(both, haptic=both) > swipe(both, knee=80, haptic=both)", "7:3:0");
+    }
+
     public static void main(String[] args) throws ReflectiveOperationException {
         WindowBarsTest.run();
         movingCanvas();
+        changedCues();
         measuredWidth();
         var c = begin();
         // The owner moved to index 1. Lifting it must finish the sheet exactly once.
@@ -164,7 +191,9 @@ public final class GestureHandoffTest {
         KeyframesTest.run();
         KeyboardDismissalTest.run();
         ScrollDragsTest.run();
+        SnapChangesTest.run();
         PullRefreshTest.run();
+        ScrollClipTest.run();
         KeySurfaceTest.run();
         System.out.println("GestureHandoffTest passed");
     }
@@ -182,6 +211,11 @@ final class Native {
         if (spec.contains("scroll=handoff")) handoff.add(id);
         else handoff.remove(id);
         return 1;
+    }
+    static boolean gestureRetune(long handle, long id, String from, String to) {
+        received.add("retune " + id + " " + from + " > " + to);
+        String cues = ", haptic=\\w+";
+        return from.replaceAll(cues, "").equals(to.replaceAll(cues, ""));
     }
     static void gestureMeasure(long handle, long id, double width) {
         received.add("width " + id + " " + width);
@@ -201,10 +235,20 @@ final class Native {
         return 0;
     }
 
+    /** Each style call: the node, the property, the curve and the first value. */
+    public static final List<String> styles = new ArrayList<>();
+    private static final Map<String, Double> targets = new java.util.HashMap<>();
+    static boolean gestureObserveStyle(long handle, long id, int prop, double x, double y, double now) {
+        Double last = targets.put(id + ":" + prop, x);
+        return last == null || last != x;
+    }
+
     static double[] style;
     static boolean gestureSetBoxStyle(long handle, long id, int prop, double x, double y, double z,
             double w, double width, double height, int curve, double duration, double delay,
             double p1, double p2, double p3, double p4, double now) {
+        styles.add(id + " " + prop + " " + curve + " " + x);
+        if (curve == -2) return true;
         if (prop == 0 && (width != 200 || height != 80)) throw new AssertionError("wrong translation box");
         if (prop != 1) received.add(prop + ":" + curve + ":" + x);
         return true;

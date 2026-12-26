@@ -109,7 +109,7 @@ fn solve_simple_flex_items(
             let mut am = 0u8;
             let mut m = [ZERO; 4];
             for side in 0..4 {
-                if cs.margin[side] == LengthValue::Auto {
+                if cs.margin[side].is_auto() {
                     am |= 1 << side;
                 } else {
                     m[side] = mv[side].unwrap_or(ZERO);
@@ -123,7 +123,7 @@ fn solve_simple_flex_items(
             (auto_margin & ((1 << 0) | (1 << 2))) != 0
         };
         let stretch = matches!(item_align, AlignItems::Stretch | AlignItems::Normal)
-            && cs.size[b] == LengthValue::Auto
+            && cs.size[b].is_auto()
             && !cross_auto;
         if !stretch && item_align == AlignItems::Baseline {
             cold_path();
@@ -168,7 +168,7 @@ fn solve_simple_flex_items(
         it.grow = cs.flex_grow;
         it.shrink = cs.flex_shrink;
 
-        let explicit = if cs.flex_basis == LengthValue::Auto {
+        let explicit = if cs.flex_basis.is_auto() {
             None
         } else {
             resolve_length(cs.flex_basis, item_basis[a], calc)
@@ -203,6 +203,9 @@ fn solve_simple_flex_items(
                     .map(|min_w| {
                         it.set_takes_widest(false);
                         it.set_takes_offer(min_w <= offer);
+                        if min_w > offer {
+                            it.nat_min_w = min_w - edges[0];
+                        }
                         it.clamp(0, min_w.max(offer))
                     }),
                     None => {
@@ -224,15 +227,12 @@ fn solve_simple_flex_items(
         it.cross_known = OptU::from_opt(cross_known);
         // A percentage basis that does not resolve is `content`, which leaves the item's own
         // size out (CSS Flexbox 1 §7.2.3).
-        if explicit.is_none() && cs.flex_basis != LengthValue::Auto && size[a].is_some() {
+        if explicit.is_none() && !cs.flex_basis.is_auto() && size[a].is_some() {
             cold_path();
             return None;
         }
-        let mut opt_base = explicit.or_else(|| {
-            (cs.flex_basis == LengthValue::Auto)
-                .then_some(specified)
-                .flatten()
-        });
+        let mut opt_base =
+            explicit.or_else(|| (cs.flex_basis.is_auto()).then_some(specified).flatten());
         if opt_base.is_none() {
             if let (Some(r), Some(tc)) = (pref_ratio, cross_known) {
                 cold_path();
@@ -284,8 +284,10 @@ fn solve_simple_flex_items(
             automatic_min && (has_kids || (leaf_src.is_some() && opt_base.is_some())),
         );
 
-        // Sole flexible item skips intrinsic/base measurement altogether.
+        // Sole flexible item skips intrinsic/base measurement altogether. A column as wide as its
+        // content reads the natural width of an image.
         let is_sole_flex = sole_flex == Some(ch)
+            && !(col_max_content && cs.leaf_sizing.is_replaced())
             && opt_base.is_none()
             && !automatic_min
             && pref_ratio.is_none()
@@ -301,7 +303,10 @@ fn solve_simple_flex_items(
                 if cs.leaf_sizing.is_replaced() {
                     return None;
                 }
-                let grows = single_line && factor(cs.flex_grow) > 0. && c_inner[a].is_some();
+                // Beside other items, the minimum counts where a wrapping line breaks. For a
+                // container, each edit inside would compare the widths of all it holds.
+                let one_line = single_line || a == 0 && !has_kids && kids.len() == 1;
+                let grows = one_line && factor(cs.flex_grow) > 0. && c_inner[a].is_some();
                 if grows {
                     lines[0].unmeasured = true;
                 }
@@ -360,8 +365,8 @@ fn solve_simple_flex_items(
                         epoch: cinfo.epoch,
                         env: space.env,
                         percent_basis: item_basis,
-                        ignore_inline_bounds: cs.min_size[0] != LengthValue::Auto
-                            || cs.max_size[0] != LengthValue::Auto,
+                        ignore_inline_bounds: !cs.min_size[0].is_auto()
+                            || !cs.max_size[0].is_auto(),
                         max_content_only: true,
                         ..Default::default()
                     };
@@ -393,7 +398,7 @@ fn solve_simple_flex_items(
                 if a == 0
                     && (cs.flex_grow > 0.
                         || !cs.size[0].is_auto_or_intrinsic()
-                        || !(px_min || cs.min_size[0] == LengthValue::Auto))
+                        || !(px_min || cs.min_size[0].is_auto()))
                 {
                     return None;
                 }
@@ -403,7 +408,7 @@ fn solve_simple_flex_items(
                     && (max[0].is_some()
                         || px_min
                         || cdeps.percentage[0] != 0
-                        || cs.size[0] != LengthValue::Auto
+                        || !cs.size[0].is_auto()
                         || (cs.display == Display::Block
                             && !crate::item::natural_width_item(tree, ctx.arena, ch, cs)))
                     && cdeps.calc[0] == 0
