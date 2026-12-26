@@ -159,7 +159,8 @@ pub fn schema() -> ModuleSchema {
                 result: TypeRef::Named {
                     name: "ClipboardText".into(),
                 },
-                errors: vec!["PERMISSION_DENIED".into()],
+                // The Apple hosts answer with the first, the web with the second.
+                errors: vec!["PermissionDenied".into(), "PERMISSION_DENIED".into()],
                 resources: vec![ResourceKey::new(PACKAGE_ID, "pasteboard")],
                 coordinators: vec![],
                 contention: ContentionPolicy::Queue,

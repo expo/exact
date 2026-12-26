@@ -6,7 +6,7 @@ mod audio;
 mod video;
 
 use crate::{AudioEvent, AudioTrack, MediaFiles};
-pub(super) use audio::{button, media_key};
+pub(super) use audio::{button, media_key, Target};
 pub(crate) use audio::{Admission, Status};
 use audio::{Sample, State};
 use std::{
@@ -33,6 +33,7 @@ pub(super) struct Playback {
 impl Playback {
     pub(super) fn start<'scope>(
         scope: &'scope thread::Scope<'scope, '_>,
+        handle: usize,
         files: MediaFiles,
         timed: bool,
         seekable: bool,
@@ -100,7 +101,15 @@ impl Playback {
                         let source = files
                             .source(&track.source, video, || shared.lock().unwrap().reader(load))?;
                         let mut reader = None;
-                        let mut active = Player::open(load, source, finish.clone(), |player| {
+                        let (mailbox, signal) = (shared.clone(), opened.clone());
+                        let stop = Arc::new(move |event| {
+                            if mailbox.lock().unwrap().stop(load, event) {
+                                if let Some(tx) = signal.upgrade() {
+                                    let _ = tx.try_send(());
+                                }
+                            }
+                        });
+                        let mut active = Player::open(load, source, stop, |player| {
                             if timed {
                                 listen(player, load, &shared, &wake, seekable)?;
                             }
@@ -109,8 +118,8 @@ impl Playback {
                                     player,
                                     load,
                                     shared.clone(),
-                                    wake.clone(),
-                                    finish.clone(),
+                                    opened.clone(),
+                                    handle,
                                 )?);
                             }
                             if video || shared.lock().unwrap().pending_rate(load).is_some() {
@@ -178,23 +187,32 @@ impl Playback {
         volume: Option<f64>,
         rate: Option<f64>,
         // The size of the box of a video, in pixels.
-        video: Option<(u32, u32)>,
+        video: Option<((u32, u32), Target)>,
         minimized: bool,
         admission: Option<&Admission>,
         idle: impl FnOnce() -> bool,
-    ) -> Option<AudioEvent> {
+    ) -> (Option<AudioEvent>, bool) {
         let mut state = self.state.lock().unwrap();
         state.video = video.is_some();
-        state.room = video.unwrap_or_default();
+        let (room, target) = video.unwrap_or_default();
+        state.room = room;
+        let moved = state.place(target);
+        let restored = state.minimized && !minimized;
         state.minimized = minimized;
         let changed = state.request_rate(rate) | state.update_playback(next, volume);
-        if changed || state.ready() || state.wants_still(state.load) {
+        if moved
+            || restored
+            || changed
+            || state.ready()
+            || (target != Target::Hidden && state.wants_still(state.load))
+        {
             let _ = self.signal.try_send(());
         }
-        match admission {
+        let event = match admission {
             Some(gate) => gate.next(&mut state, idle),
             None => state.take_event(idle()),
-        }
+        };
+        (event, std::mem::take(&mut state.clear_picture))
     }
 }
 
@@ -300,11 +318,15 @@ struct Player {
     paused: bool,
     volume: Option<f64>,
     released: bool,
-    reader: Option<Arc<video::Reader>>,
+    reader: Option<video::Reader>,
 }
 
 impl Player {
     fn update(&mut self, shared: &Mutex<State>, wake: &dyn Fn()) -> Result<()> {
+        if shared.lock().unwrap().over(self.load) {
+            self.end(shared, wake);
+            return Ok(());
+        }
         let desired = || shared.lock().unwrap().playback(self.load);
         let Some(settings @ (paused, volume, validated)) = desired() else {
             return Ok(());
@@ -352,26 +374,17 @@ impl Player {
                 return Err(Error::empty());
             }
             session.SetPosition(TimeSpan { Duration: ticks })?;
+        } else if let Some(reader) = &mut self.reader {
+            reader.show(&self.player, self.load, shared, wake)?;
         }
-        self.still(shared, wake);
         Ok(())
     }
 
-    /// Copy the paused frame at the size of its box. The last picture stays if that fails.
-    fn still(&self, shared: &Mutex<State>, wake: &dyn Fn()) {
-        let Some(reader) = &self.reader else {
-            return;
-        };
-        let mut state = shared.lock().unwrap();
-        let Some(room) = state.begin_still(self.load) else {
-            return;
-        };
-        let epoch = state.epoch();
-        drop(state);
-        let Ok(picture) = reader.still(&self.player, room) else {
-            return;
-        };
-        if shared.lock().unwrap().still(self.load, epoch, picture) {
+    /// The surface goes with the reader, once the window has the last frame.
+    fn end(&mut self, shared: &Mutex<State>, wake: &dyn Fn()) {
+        let mut reader = self.reader.take();
+        let last = reader.as_mut().and_then(|r| r.last(&self.player, shared));
+        if shared.lock().unwrap().end(self.load, last) {
             wake();
         }
     }

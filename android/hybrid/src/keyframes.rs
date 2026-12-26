@@ -1,0 +1,100 @@
+//! CSS keyframes on the engine that plays the canvas's transitions (LLP 1055 D5).
+use crate::gestures::HybridGestureSession;
+use exact_motion::animation::Keyframe;
+use exact_motion::{
+    Animation, Animations, Direction, Easing, FillMode, Keyframes, LinearStop, Property, Value,
+};
+use exact_scene::motion::{decode_base64_wire, WireAnim, WireEasing, WireStop};
+
+fn easing(wire: &WireEasing) -> Easing {
+    match wire {
+        WireEasing::Linear => Easing::Linear,
+        WireEasing::Ease => Easing::Ease,
+        WireEasing::EaseIn => Easing::EaseIn,
+        WireEasing::EaseOut => Easing::EaseOut,
+        WireEasing::EaseInOut => Easing::EaseInOut,
+        &WireEasing::CubicBezier { x1, y1, x2, y2 } => {
+            let [x1, y1, x2, y2] = [x1, y1, x2, y2].map(f64::from);
+            Easing::CubicBezier { x1, y1, x2, y2 }
+        }
+        WireEasing::PiecewiseLinear(stops) => {
+            let stop = |&(input, output): &(f32, f32)| LinearStop {
+                input: input.into(),
+                output: output.into(),
+            };
+            Easing::PiecewiseLinear(stops.iter().map(stop).collect())
+        }
+    }
+}
+
+/// The canvas keeps the resting background, so its track is left out.
+fn keyframe(stop: &WireStop) -> Keyframe {
+    let four = |v: [f32; 4]| {
+        let [x, y, z, w] = v.map(f64::from);
+        Value::four(x, y, z, w)
+    };
+    let values = [
+        (
+            Property::Opacity,
+            stop.opacity.map(|v| four([v, 0., 0., 0.])),
+        ),
+        (Property::Translate, stop.translate.map(four)),
+        (
+            Property::Scale,
+            stop.scale.map(|[x, y]| four([x, y, 0., 0.])),
+        ),
+        (Property::Rotate, stop.rotate.map(|v| four([v, 0., 0., 0.]))),
+    ];
+    Keyframe {
+        offset: stop.offset.into(),
+        easing: stop.easing.as_ref().map(easing),
+        values: (values.into_iter())
+            .filter_map(|(property, value)| Some((property, value?)))
+            .collect(),
+        dark: Vec::new(),
+        transform: None,
+    }
+}
+
+fn animation(wire: &WireAnim) -> Animation {
+    Animation {
+        name: wire.name.clone(),
+        duration: f64::from(wire.duration_ms) / 1000.,
+        delay: f64::from(wire.delay_ms) / 1000.,
+        easing: easing(&wire.easing),
+        iterations: match wire.infinite {
+            true => f64::INFINITY,
+            false => wire.iterations.into(),
+        },
+        direction: Direction::from_wire(wire.direction).unwrap_or(Direction::Normal),
+        fill: FillMode::from_wire(wire.fill_mode).unwrap_or(FillMode::None),
+        paused: wire.paused,
+        keyframes: Keyframes(wire.stops.iter().map(keyframe).collect()),
+    }
+}
+
+impl HybridGestureSession {
+    /// Play the entry list of an `EXKA` row, or stop at an empty one. An animation that was already
+    /// playing under its name goes on. With animations off, a list that ends is over at once and an
+    /// endless one never starts.
+    pub fn play_keyframes(&mut self, node: u64, wire: &str, now: f64, still: bool) -> bool {
+        let mut list = Animations::NONE;
+        if !wire.is_empty() {
+            let Ok(motion) = decode_base64_wire(wire) else {
+                return false;
+            };
+            list.0.extend(motion.enter.iter().map(animation));
+        }
+        if still {
+            list.0.retain(|a| a.end_time().is_finite());
+            for animation in &mut list.0 {
+                (animation.duration, animation.delay) = (0., 0.);
+            }
+        }
+        self.set_animations(node, &list, now)
+    }
+}
+
+#[cfg(test)]
+#[path = "keyframes_tests.rs"]
+mod tests;

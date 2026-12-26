@@ -56,6 +56,12 @@ extension ExactMacAppDelegate {
       ] {
         require(speech(name) == said, "step \(step): \(name) says \(speech(name))")
       }
+      // AppKit reads the attribute names of a text for its level, and the level for its role.
+      let title = element("title")
+      require(
+        title?.accessibilityRole()?.rawValue == "AXHeading",
+        "the title is \(title?.accessibilityRole()?.rawValue ?? "nothing")")
+      require(title?.accessibilityValue() as? Int == 1, "the heading has no level")
       let actions = (element("card")?.accessibilityCustomActions() ?? []).map(\.name)
       require(actions == ["Next"], "step \(step): the card offers \(actions)")
       // The list is part of the card. VoiceOver stops at neither the list nor its texts.

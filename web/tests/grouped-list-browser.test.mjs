@@ -1106,6 +1106,46 @@ test('a routed window updates the card role when the view emits ordinary rows', 
   });
 });
 
+test('a count keeps its digits beside a cut title and is read once with it', async () => {
+  // The name of each link. For each row, whether its title is cut, on how many lines it stands,
+  // and the count with whether all of it shows.
+  const read = async tab => {
+    const { nodes } = await tab.send('Accessibility.getFullAXTree');
+    const names = nodes.filter(n => !n.ignored && n.role?.value === 'link').map(n => n.name.value);
+    const rows = await tab.evaluate(`['notes','tasks'].map(id=>{
+      const [title,...rest]=document.querySelector('[data-testid="'+id+'"]').children;
+      const count=rest.find(e=>e.localName!=='svg');
+      return [title.scrollWidth>title.clientWidth,title.getClientRects().length,
+        count?[count.textContent,count.scrollWidth<=count.clientWidth]:null];
+    })`);
+    return { names, rows };
+  };
+  const long = 'Notes about the garden and all that grows in it';
+  const published = {
+    names: [`${long} 128`, 'Tasks', 'Drafts 0'],
+    rows: [[true, 1, ['128', true]], [false, 1, null]],
+  };
+  const size = (tab, width) => tab.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+  try {
+    await Promise.all([size(page, 240), size(cold, 240)]);
+    for (const development of modes) {
+      await navigate(cold, `counts-${development}`, true);
+      expect(await read(cold)).toEqual(published);
+    }
+    await routed('counts', async (_, name) => {
+      expect(await read(page)).toEqual(published);
+      await page.evaluate("document.querySelector('button').click()");
+      await fixtureReady(page, name, `document.querySelector('[data-testid="tasks"]').textContent==='Tasks1'`);
+      expect(await read(page)).toEqual({
+        names: [long, 'Tasks 1', 'Drafts 0'],
+        rows: [[true, 1, null], [false, 1, ['1', true]]],
+      });
+    });
+  } finally {
+    await Promise.all([size(page, 1000), size(cold, 1000)]);
+  }
+});
+
 test('a window resolves the theme and fixed calculations before collapsing section margins', async () => {
   for (const development of modes) {
     for (const tab of [cold, page]) {

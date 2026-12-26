@@ -263,7 +263,7 @@ With VoiceOver on "Example sentence", "Listen" is in the Actions rotor on iOS an
 
 - The action has the button's name. It goes away while the button is disabled or not shown.
 - Each id is a literal `id` of a `button` with `press` in the same component. In a list, put both in the same row.
-- Use the attribute on a `text`, a `button`, a `link` or an element with a widget role. Keep the button visible for everyone else.
+- Use the attribute on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role. Put the named button beside a merged box, not inside it: on iOS and Android, a box that holds a visible button is not a single stop. Keep the button visible for everyone else.
 - Browsers are still adding support, so a web reader may have only the button. Linux and Windows refuse the attribute, and `exact check` names the line to change.
 
 ### Keep details behind a short name

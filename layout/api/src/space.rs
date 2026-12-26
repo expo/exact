@@ -311,15 +311,20 @@ impl ConstraintSpace {
     }
 
     /// Whether `self`, a space some box was laid out in, is `asked` normalized for that box.
-    /// Normalizing keeps every fixed size and can only change `available[0]` to max-content,
-    /// so in a resize the width alone mostly answers.
     #[inline(always)]
     pub fn answers(&self, asked: &Self, info: &crate::style::NodeInfo<'_>) -> bool {
-        let same_width = self.fixed[0] == asked.fixed[0]
+        self.same_width(asked, info) && self.is_normal_form_of(asked, info)
+    }
+
+    /// Normalizing keeps every fixed size and can only change `available[0]` to max-content,
+    /// so in a resize the width alone mostly tells that a space is not `asked` normalized.
+    #[inline(always)]
+    fn same_width(&self, asked: &Self, info: &crate::style::NodeInfo<'_>) -> bool {
+        let same = self.fixed[0] == asked.fixed[0]
             && (self.available[0] == asked.available[0]
                 || self.available[0] == Available::MaxContent);
-        debug_assert!(same_width || !self.is_normal_form_of(asked, info));
-        same_width && self.is_normal_form_of(asked, info)
+        debug_assert!(same || !self.is_normal_form_of(asked, info));
+        same
     }
 
     #[inline(never)]
@@ -661,6 +666,20 @@ struct SpaceEntry {
     value: ConstraintSpace,
 }
 
+impl SpaceEntry {
+    #[inline(never)]
+    fn is_normal_form_of(
+        &self,
+        asked: &ConstraintSpace,
+        info: &crate::style::NodeInfo<'_>,
+    ) -> bool {
+        let compact = asked.pack_normalized_compact(info.deps, info.hints);
+        let same = compact.map(|compact| self.compact == compact);
+        debug_assert!(same.is_none_or(|same| same == self.value.is_normal_form_of(asked, info)));
+        same.unwrap_or_else(|| self.value.is_normal_form_of(asked, info))
+    }
+}
+
 const EMPTY_SPACE_SLOT: SpaceId = SpaceId(u32::MAX);
 const RECENT_SPACES: usize = 256;
 const RECENT_SPACES_MASK: usize = RECENT_SPACES - 1;
@@ -882,6 +901,17 @@ impl SpaceInterner {
     #[inline]
     pub fn get(&self, id: SpaceId) -> Option<&ConstraintSpace> {
         self.values.get(&id.0).map(|entry| &entry.value)
+    }
+    /// [`ConstraintSpace::answers`] for a space here.
+    #[inline(always)]
+    pub(crate) fn answers(
+        &self,
+        id: SpaceId,
+        asked: &ConstraintSpace,
+        info: &crate::style::NodeInfo<'_>,
+    ) -> bool {
+        let entry = self.values.get(&id.0).expect("unknown space");
+        entry.value.same_width(asked, info) && entry.is_normal_form_of(asked, info)
     }
     #[inline]
     pub fn retain(&mut self, id: SpaceId) -> &ConstraintSpace {

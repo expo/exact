@@ -1078,11 +1078,14 @@ impl Engine {
 
 /// What an animation samples over when the property has no value of its
 /// own: its numeric initial value, or for a colour with none (paint `none`)
-/// transparent, so keyframes that give both ends still play.
+/// transparent, so keyframes that give both ends still play. Keyframes read
+/// both factors of a scale, of which the identity has one.
 fn base(property: Property) -> Option<Value> {
-    property
-        .identity()
-        .or_else(|| property.is_color().then_some(Value::ZERO))
+    match property {
+        Property::Scale => Some(Value::new(1.0, 1.0)),
+        _ if property.is_color() => Some(Value::ZERO),
+        _ => property.identity(),
+    }
 }
 
 fn validate_value(property: Property, value: Value) -> Result<(), EngineError> {

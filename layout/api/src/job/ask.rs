@@ -347,8 +347,119 @@ impl<T: LayoutTree> Asking<'_, T> {
         w.answer_proof = proof;
     }
 
-    /// Answers `q` whole, with the frames above those already on the stack, for a run that
-    /// records nothing and whose budget has no end. `None` when the answer is refused or
+    /// `answer_whole` for a fast run that records, whose own records wait in the sink meanwhile.
+    /// The box is the root of its frames: they record what they ask of its children, and the
+    /// fast run records what it asked of the box. Leaves the run of the answer in the sink, or
+    /// 0 where a cache had it.
+    #[inline(never)]
+    pub(super) fn answer_recorded(
+        &mut self,
+        work: &mut Work,
+        q: Question,
+        budget: &mut Budget,
+    ) -> Option<FrameAnswer> {
+        let node = q.node;
+        let stack = core::mem::take(&mut work.stack);
+        let joins = work.joins.take();
+        let records = core::mem::take(&mut work.cold_obs.records);
+        let bookmarks = core::mem::take(&mut work.cold_obs.bookmarks);
+        let kept = core::mem::take(&mut work.cold_obs.kept);
+        self.state.any_handed_over = true;
+        // A box can be answered without a pass of its own, and then takes this for its run.
+        work.cold_obs.last_serial = 0;
+        let last_run = core::mem::take(&mut self.state.last_root_run_serial);
+        // The runs of the fast run are those after the state's count, which stays where it is.
+        let first = work.cold_obs.pass_serial;
+        let base = core::mem::replace(&mut self.state.pass_serial, first);
+        // General frames take a cached layout as it is, so one that a boundary below has outdated
+        // is renewed first. Where the cache is emptied instead, the box's last layout is in the
+        // records that wait.
+        if !self.state.renew(self.tree, node) {
+            self.state.deferred.collecting = None;
+            self.apply_waiting();
+        }
+        debug_assert!(!self.state.holds_patched(node), "{node:?} is handed over");
+        let answer = self.answer_whole(work, q, budget);
+        let run = core::mem::replace(&mut self.state.last_root_run_serial, last_run);
+        debug_assert!(
+            run <= base || run > first,
+            "{node:?} has a run of the pass that waits"
+        );
+        #[cfg(debug_assertions)]
+        {
+            self.state.handed_over_until = self.state.pass_serial;
+        }
+        let sink = &mut work.cold_obs;
+        sink.pass_serial = core::mem::replace(&mut self.state.pass_serial, base);
+        (sink.records, sink.bookmarks, sink.kept) = (records, bookmarks, kept);
+        sink.last_serial = run;
+        (work.stack, work.joins) = (stack, joins);
+        answer
+    }
+
+    #[inline(never)]
+    pub(crate) fn finish_inline_answer(
+        &mut self,
+        work: &mut Work,
+        caller: Option<&Caller>,
+        node: NodeKey,
+        solver: Solver,
+        input: CacheInput,
+        answer: FrameAnswer,
+    ) {
+        if !self.state.bookmarks.is_empty() {
+            self.state.bookmarks.remove(&self.state.arena, &node);
+        }
+        let layout = matches!(input, CacheInput::Box(CacheKind::Layout, ..));
+        let joins = match caller {
+            Some(caller) if layout => self.state.joins(node, caller),
+            Some(_) => None,
+            None => work.joins,
+        };
+        if layout && joins.is_none() && !self.state.txn.isolated.is_empty() {
+            self.state.txn.isolated.remove(&node);
+        }
+        match (answer, input) {
+            (FrameAnswer::Layout(id), CacheInput::Box(kind, space, epoch)) => {
+                let cache = self.state.caches.cache_for(&self.state.arena, node);
+                let (proof, f_prov) = cache.store_finished(
+                    solver,
+                    kind,
+                    id,
+                    space,
+                    epoch,
+                    !self.state.txn.active && !work.record_observations,
+                );
+                if work.record_observations {
+                    let serial = self.drain_cold_observations(work, (id, kind), joins);
+                    if work.stack.is_empty() {
+                        self.state.last_root_run_serial = serial;
+                    } else {
+                        self.record_observation(caller, node, solver, input, answer, Some(serial));
+                    }
+                }
+                if let Some(parent) = work.stack.last_mut() {
+                    parent.provisional = parent.provisional.max(f_prov);
+                }
+                work.answer = Some(Ok(answer));
+                work.answer_proof = Some(proof);
+            }
+            (FrameAnswer::Intrinsic(s), CacheInput::Intrinsic(k)) => {
+                self.state
+                    .caches
+                    .cache_for(&self.state.arena, node)
+                    .store_intrinsic(solver, k, s);
+                if work.record_observations && !work.stack.is_empty() {
+                    self.record_observation(caller, node, solver, input, answer, Some(0));
+                }
+                work.answer = Some(Ok(answer));
+            }
+            _ => panic!("solver answered a different question"),
+        }
+    }
+
+    /// Answers `q` whole, with the frames above those already on the stack, for a run whose
+    /// budget has no end. `None` when the answer is refused or
     /// provisional: the box that asked is then answered by a frame itself.
     #[inline(never)]
     pub(super) fn answer_whole(
@@ -399,5 +510,18 @@ impl<T: LayoutTree> Asking<'_, T> {
             }
         }
         (!provisional).then_some(answer)
+    }
+}
+
+impl JobState {
+    /// The numbers after `pass_serial` are given next. A box handed over has recorded runs, which
+    /// stand even where the run that waited for it declines.
+    #[inline]
+    pub(crate) fn assert_new_runs(&self, _node: NodeKey) {
+        #[cfg(debug_assertions)]
+        assert!(
+            self.pass_serial >= self.handed_over_until,
+            "{_node:?} takes the run of a box handed over"
+        );
     }
 }

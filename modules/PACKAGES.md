@@ -43,9 +43,12 @@ On **iOS, Android, macOS and Linux**, Contract can call
   can also record video with sound through [`@exact/media`](#exactmedia)
   and call `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
-- Standalone iOS apps without collections, Canvas drawers or `worlds`, and web
-  apps, can scan codes with the camera through
-  [`@exact/barcode-scanner`](#exactbarcode-scanner).
+- The same iOS apps, standalone macOS apps without collections and web apps
+  can [show a number on the app's icon](#show-a-number-on-the-apps-icon).
+- Standalone iOS and Android apps without collections, and web apps, can scan
+  codes with the camera through
+  [`@exact/barcode-scanner`](#exactbarcode-scanner). On iOS, the app must also
+  omit Canvas drawers and `worlds`.
 - Standalone iOS, macOS and Android apps without collections, and web apps,
   can use [`@exact/passkeys`](#exactpasskeys). On iOS, the app must also omit
   Canvas drawers and `worlds`.
@@ -97,7 +100,7 @@ Check each package's entry for browser requirements.
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas and markers and read the visible bounds | `Map` with MapLibre GL JS |
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel` |
-| [`@exact/notifications`](#exactnotifications) | Local reminders and push notifications | `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `pushEvents` |
+| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported` |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
@@ -107,9 +110,9 @@ Check each package's entry for browser requirements.
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
 Contract imports operations, result shapes, sets of names such as
-`BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS and web
-`barcode-scanner` view from `@exact/barcode-scanner`, the web `shader` surface
-from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
+`BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS,
+Android and web `barcode-scanner` view from `@exact/barcode-scanner`, the web
+`shader` surface from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` stream from `@exact/media`, the `networkChanges` stream from
 `@exact/device`, the `nearbyServices` stream from `@exact/local-network` and,
 on the web, the `playbackLevel` stream from `@exact/media` and the `pushEvents`
@@ -137,9 +140,9 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus` and `hasDefinition` |
+| iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus` and `hasDefinition` |
 | Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush` |
-| macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `translate`, `translationStatus` and `hasDefinition` |
+| macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus` and `hasDefinition` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
@@ -320,18 +323,22 @@ scope a standard package grant to an origin.
 
 ### `@exact/barcode-scanner`
 
-On iOS and the web, `barcode-scanner` shows the picture of a camera and reports
-the codes in it. Other targets refuse the package by name.
+On iOS, Android and the web, `barcode-scanner` shows the picture of a camera
+and reports the codes in it. Other targets refuse the package by name.
 
 In `app.json`, add the package and the grant, and say why the app uses the
-camera. iOS shows this text when it asks for permission. For the web, also run
-`npm install zxing-wasm@3.1.9` in the app.
+camera. iOS shows its text when it asks for permission. Android asks in words
+of its own, and `exact check android` requires the text under `permissions`.
+For the web, also run `npm install zxing-wasm@3.1.9` in the app.
 
 ```json
 {
   "app": { "id": "com.example.tickets", "name": "Tickets" },
   "packages": ["@exact/barcode-scanner"],
   "grants": ["media.camera"],
+  "permissions": {
+    "android.permission.CAMERA": "Scan the code on a ticket."
+  },
   "apple": {
     "permissions": {
       "NSCameraUsageDescription": "Scan the code on a ticket."
@@ -407,9 +414,10 @@ receives a `ScannerRefusal` when the camera cannot run. Its `message` can be
 shown to a person, and its `reason` is `denied` (no permission), `missing` (no
 camera, as in the iOS simulator) or `failed` (the camera did not start, it
 stopped, or it can read none of the `formats`). The camera is then off. Change
-`active` or `facing` to try again. After `denied`, iOS does not ask again. The
-person can allow the camera in Settings. Offer a text field for the code in
-these cases.
+`active` or `facing` to try again. After `denied`, iOS does not ask again.
+Android asks again when `active` next becomes `true`, unless the person has
+refused for good. The person can then allow the camera in Settings. Offer a
+text field for the code in these cases.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -417,7 +425,7 @@ these cases.
 
 `getSupportedFormats` lists the formats that the device can read, with the
 names above. Read it with a resource. It needs no grant, does not start the
-camera and works without the view. iOS and the web read all 13 today.
+camera and works without the view. All three hosts read all 13 today.
 An iOS app with collections, Canvas drawers or `worlds` cannot call it, and
 `exact check` says so.
 
@@ -431,6 +439,12 @@ component App:
       for name in formats key=name:
         text name
 ```
+
+On Android the build of an app with the view links
+[ZXing](https://github.com/zxing/zxing), which reads the codes. It needs Gradle
+on `PATH` and downloads the library once. A device without a camera can install
+the app, and the view then reports `missing`. The first corner of an `aztec`
+code is there the one nearest the top left of the picture.
 
 On the web, serve the page over HTTPS. The page reads codes with the browser's
 [`BarcodeDetector`](https://developer.mozilla.org/en-US/docs/Web/API/BarcodeDetector)
@@ -499,8 +513,9 @@ for more than 1 MiB of text.
 | Android 12 and later | A notice that the app pasted from the clipboard |
 | Web | A question or a paste button, as the browser decides |
 
-If the person does not allow it on iOS, macOS or the web, the call fails and
-`failure(pasted)?.code` is `PERMISSION_DENIED`. On Linux, a read fails
+If the person does not allow it, the call fails and `failure(pasted)?.code` is
+`PermissionDenied` on iOS and macOS, and `PERMISSION_DENIED` on the web. On
+Linux, a read fails
 after five seconds when the app that copied the text does not answer, and
 the app can open a dialog, copy or read again meanwhile.
 
@@ -1317,6 +1332,8 @@ and registration with Apple Push Notification service (APNs).
 | `cancelLocal` | `id: string` (iOS, macOS, Android and Linux) | none | `notifications.deliver` |
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
+| `setAppBadge` | `count: int` (iOS, macOS and the web) | none | `notifications.deliver` |
+| `clearAppBadge` | none (iOS, macOS and the web) | none | `notifications.deliver` |
 
 `PushSubscription` is `{ token: string, apnsEnvironment: string?, provider: string? }`.
 
@@ -1500,11 +1517,66 @@ reuse the id to post again.
 
 In `exact test`, put `prefer permission.notifications granted` or
 `prefer permission.notifications denied` before the step that calls
-`scheduleLocal`. Put the preference above the first test to set a default
-for the file. A denial fails the call with `PermissionDenied`. You can
-also supply a reply with `answer call "scheduleLocal" with null` or
+`scheduleLocal`, `setAppBadge` or `clearAppBadge`. Put the preference above the
+first test to set a default for the file. A denial fails the call with
+`PermissionDenied`. You can also supply a reply with `answer call "scheduleLocal" with null` or
 `fail call "scheduleLocal" as unavailable times 1`. Without a preference
-or a reply, the test fails when the app calls `scheduleLocal`.
+or a reply, the test fails when the app makes one of these calls.
+
+#### Show a number on the app's icon
+
+`setAppBadge` puts a number on the app's icon, and `clearAppBadge` or a count
+of zero takes it away. The two calls need the `notifications.deliver` grant and
+no push setup.
+
+```contract
+use setAppBadge, clearAppBadge from "@exact/notifications"
+component App:
+  state due = 3
+  action review:
+    let left = due - 1
+    due = left
+    setAppBadge(count=left)
+  action skip:
+    due = 0
+    clearAppBadge()
+  view:
+    column:
+      button "Review" press=review disabled=(due == 0)
+      button "Skip the rest" press=skip
+```
+
+| Host | What happens |
+|---|---|
+| iOS | The first call with a count above zero asks for permission to notify, so make it after a press. The system asks once for alerts, sounds and badges together. The number stays when the app ends. |
+| macOS | The Dock shows the number while the app runs. No permission is needed. |
+| Web | An installed app shows the number where the browser has the [Badging API](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/setAppBadge#browser_compatibility): Chrome and Edge on macOS and Windows, and Safari on macOS and iOS. Safari on iOS needs permission to notify. Elsewhere, as in Firefox, the call fails with `Unavailable`. |
+
+`exact check` refuses both calls on Android, where a launcher counts the app's
+notifications itself, and on Linux and Windows. An app that also ships there
+puts the calls in a component and gives such a platform a file without them,
+such as `review.android.contract` beside `review.contract`, chosen with
+[`by platform`](../docs/site/pages/contract.md#use-another-file-on-one-platform).
+
+A refused permission fails the call with `PermissionDenied`. `app.ts` can catch
+it and tell the page:
+
+```ts
+import { setAppBadge } from "@exact/notifications";
+
+export async function showDue(count: number): Promise<{ shown: boolean }> {
+  try {
+    await setAppBadge({ count });
+    return { shown: true };
+  } catch {
+    return { shown: false };
+  }
+}
+```
+
+A push can carry a number too, in `aps.badge`. The last one to arrive or to be
+set is the one that shows, so after a push correct it with `setAppBadge` when
+the app opens. `scheduleLocal` leaves the number as it is.
 
 #### Register for push
 

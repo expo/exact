@@ -264,6 +264,40 @@ internal class FailedPresentation(
     }
 }
 
+internal class NativeSize(
+    val node: Int,
+    val generation: Int,
+    val width: Float,
+    val height: Float,
+    val firstBaseline: Float?,
+)
+
+/** Hands the sizes that native views report to the engine, on the session's owner thread. */
+internal class NativeSizes(
+    private val take: (handle: Long, revision: Long, size: NativeSize) -> Boolean = { handle, revision, size ->
+        val baseline = size.firstBaseline ?: Float.NaN
+        NativeMeasurement.report(handle, revision, size.node, size.generation, size.width, size.height, baseline)
+    },
+) {
+    private val waiting = LinkedHashMap<Int, NativeSize>(2)
+
+    /** The engine takes no size while an update is on its way to the screen, so a refused one waits. */
+    fun send(handle: Long, revision: Long, size: NativeSize): Boolean {
+        val taken = take(handle, revision, size)
+        if (taken) waiting.remove(size.node) else waiting[size.node] = size
+        return taken
+    }
+
+    /** `revision` has just reached the screen. A size that is refused now belongs to a view that is gone. */
+    fun sendAgain(handle: Long, revision: Long) {
+        for (size in waiting.values) take(handle, revision, size)
+        waiting.clear()
+    }
+}
+
+internal fun NativeViewHostSlot.sendWaitingSizes(handle: Long, revision: Long) =
+    shared.sizes.sendAgain(handle, revision)
+
 internal object NativeMeasurement {
     @JvmStatic external fun report(
         handle: Long, revision: Long, node: Int, generation: Int, width: Float, height: Float, baseline: Float,
@@ -276,8 +310,7 @@ internal fun NativeViewHostSlot.observeNativeUpdates(
 ) {
     shared.onRetry = retry
     shared.onIntrinsicSize = { rev, node, gen, width, height, baseline ->
-        measure { handle ->
-            NativeMeasurement.report(handle, rev, node, gen, width, height, baseline ?: Float.NaN)
-        }
+        val size = NativeSize(node, gen, width, height, baseline)
+        measure { handle -> shared.sizes.send(handle, rev, size) }
     }
 }

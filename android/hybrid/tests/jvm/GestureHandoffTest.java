@@ -161,6 +161,7 @@ public final class GestureHandoffTest {
         CanvasContactTest.full();
         CanvasHandoffTest.run();
         PressFeedbackTest.run();
+        KeyframesTest.run();
         KeyboardDismissalTest.run();
         ScrollDragsTest.run();
         PullRefreshTest.run();
@@ -213,7 +214,7 @@ final class Native {
     static boolean gestureSampleTransform(long handle, long id, double now, double[] sample) {
         if (style != null) {
             System.arraycopy(style, 0, sample, 0, style.length);
-            return style[4] != 0;
+            return active || style[4] != 0;
         }
         sample[2] = sample[4] = sample[8] = 1;
         sample[5] = Double.NaN;

@@ -50,6 +50,29 @@ pub(super) fn checks() -> String {
             ..range.clone()
         },
     );
+    // A swipe left runs a range that descends.
+    let [right, left, percent] =
+        [([0., 64.], 0), ([0., -64.], 0), ([0., 100.], 3)].map(|(range, percent_mask)| {
+            let range = WireTimeline {
+                consumer: 2,
+                range,
+                percent_mask,
+                ..Default::default()
+            };
+            encode(
+                &[anim_op("fade", 1000., 0., 1., 0, 3, false, 0., 1.)],
+                range,
+            )
+        });
+    let [across, down] = [true, false].map(|horizontal| {
+        let source = WireTimeline {
+            source: 2,
+            horizontal,
+            drag: true,
+            ..Default::default()
+        };
+        encode(&[], source)
+    });
     fade.easing = WireEasing::PiecewiseLinear(vec![(0., 0.), (0.5, 0.8), (1., 1.)]);
     let timed = wire(&[fade.clone()], &[]);
     let indicator = encode(
@@ -168,6 +191,54 @@ pub(super) fn checks() -> String {
     root.syncMotionApply([1, 2, 4])
     MotionHost.detach(from: root)
     check(port.delegate === root, "timeline cleared a shared delegate")
+    do {{
+      let card = UIView(), good = UILabel(), again = UILabel(), endless = UILabel()
+      install(1, UIView(), -1, {scope:?})
+      install(2, card, 1, {across:?})
+      install(3, good, 2, {right:?})
+      install(4, again, 1, {left:?})
+      install(5, endless, 1, {percent:?})
+      for id in 3...5 as ClosedRange<UInt32> {{ tree.keyframeAnims[id]?.flags = 1 }}
+      let swipe = GestureProbe(root, 2)
+      root.gesture = swipe
+      tree.gestures[2] = ExactSceneGesture()
+      func drag(_ x: Double, _ y: Double = 0) {{
+        swipe.values = [x, y, 1, 0, 1, -1]
+        swipe.sampleAndApply(now: CACurrentMediaTime())
+      }}
+      func shows(_ goodAlpha: CGFloat, _ againAlpha: CGFloat, _ step: String) {{
+        check(abs(good.alpha - goodAlpha) < 0.001 && abs(again.alpha - againAlpha) < 0.001,
+          "\(step): \(good.alpha) and \(again.alpha)")
+      }}
+      swipe.values = [16, 0, 1, 0, 1, -1]
+      root.syncMotionApply([1, 2, 3, 4, 5])
+      let host = MotionHost.attached(to: root)!
+      host.reduceMotionOverride = false
+      root.refreshMotionAppearance()
+      shows(0.25, 0, "a timeline that mounts during a drag")
+      check(endless.alpha == 1, "a percentage of a drag had an effect")
+      for (x, right, left) in [(32.0, 0.5, 0.0), (64, 1, 0), (90, 1, 0), (8, 0.125, 0), (0, 0, 0),
+        (-32, 0, 0.5), (-80, 0, 1)] as [(Double, CGFloat, CGFloat)]
+      {{
+        drag(x, 500)
+        check(card.layer.transform.m41 == x, "the card left the finger")
+        shows(right, left, "drag at \(x)")
+      }}
+      host.reduceMotionOverride = true
+      root.refreshMotionAppearance()
+      drag(32)
+      shows(0.5, 0, "Reduce Motion took the indicator from the finger")
+      tree.keyframeWires[2] = Array({down:?}.utf8)
+      root.syncMotionApply([2])
+      drag(64, 16)
+      shows(0.25, 0, "vertical axis")
+      tree.keyframeWires[2] = Array({across:?}.utf8)
+      tree.gestures[2] = nil
+      root.gesture = nil
+      root.syncMotionApply([2])
+      shows(0, 0, "a removed gesture")
+      MotionHost.detach(from: root)
+    }}
   }}
 "#
     )

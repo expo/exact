@@ -226,6 +226,12 @@ internal class CanvasAccessibility(
         }
     }
 
+    /** Keyframes showed or hid a box between two revisions. */
+    fun onKeyframesShown() {
+        stale = true
+        geometryReconcile.request()
+    }
+
     fun markGeometryStale() {
         stale = true
     }
@@ -576,7 +582,7 @@ internal class CanvasAccessibility(
         if (node.inert && !hasActiveModal) return
         val gt = gestures.transformFor(node.id)
         if (gt != null && gt.collapsed) return
-        val effAlpha = parentAlpha * node.opacity * (gt?.opacity ?: 1f)
+        val effAlpha = parentAlpha * node.foundOpacity(gt)
         if (effAlpha <= 0f) return
         val column = scene.columnOf(node.id)
         val h = gt.heightOr(node.shownHeight)
@@ -893,7 +899,7 @@ internal class CanvasAccessibility(
             }
         }
         if (PULL_REFRESH) scene.offerRefresh(info, node)
-        if (ELEMENT_ACTIONS) scene.offerElementActions(info, node, view.renderRootOverride)
+        if (ELEMENT_ACTIONS) scene.offerElementActions(info, node, view)
         if (node.isReorderHandle && !node.reorderHandleDisabled) addReorderActions(info, node)
         if (EXACT_VIDEO_CONTROLS_ENABLED && node.kind == KIND_VIDEO) {
             scene.videoControls?.invoke(node.id)?.accessibilityView?.let { info.addChild(it) }
@@ -1012,7 +1018,7 @@ internal class CanvasAccessibility(
         }
         if (PULL_REFRESH && scene.refreshByAction(view, node, action)) return true
         if (ELEMENT_ACTIONS) {
-            val button = scene.elementActionButton(node, action, view.renderRootOverride)
+            val button = scene.elementActionButton(node, action, view)
             if (button != null) {
                 onPress(scene.revision, button.id, button.generation)
                 return true
@@ -1291,7 +1297,7 @@ internal class CanvasAccessibility(
             if ((NATIVE_CONTROLS && node.nativeControl) || node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.isAxHidden || node.id == hiddenReorderRowId) return HOST_VIEW_ID
             if (node.inert && !hasActiveModal) return HOST_VIEW_ID
             val gt = transformFor(node.id)
-            val effAlpha = parentAlpha * node.opacity * (gt?.opacity ?: 1f)
+            val effAlpha = parentAlpha * node.foundOpacity(gt)
             if (effAlpha <= 0f) return HOST_VIEW_ID
             val column = scene.columnOf(node.id)
             val h = gt.heightOr(node.shownHeight)

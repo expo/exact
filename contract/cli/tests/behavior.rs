@@ -253,6 +253,43 @@ component App:
 }
 
 #[test]
+fn a_number_on_the_icon_needs_a_host_that_can_set_one() {
+    let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
+    let source = r#"use setAppBadge, clearAppBadge from "@exact/notifications"
+component App:
+  action show:
+    setAppBadge(count=3)
+  action clear:
+    clearAppBadge()
+  view:
+    row:
+      button "Show" press=show
+      button "Clear" press=clear
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    for host in ["ios", "macos", "web"] {
+        contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
+    }
+    for (host, why) in [
+        ("android", "a launcher counts the notifications"),
+        ("linux", "setAppBadge() and clearAppBadge()"),
+        ("windows", "windows"),
+    ] {
+        let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
+        assert!(errors[0].message.contains(why), "{host}: {errors:?}");
+    }
+    let refused = |source: &str| {
+        let compiled = contract::compile_path_source_mapped(path, source);
+        compiled.err().expect("a refusal").message
+    };
+    let negative = refused(&source.replace("count=3", "count=-1"));
+    assert!(negative.contains("count"), "{negative}");
+    let unnamed = refused(source.split_once('\n').unwrap().1);
+    let fix = "`use setAppBadge from \"@exact/notifications\"`";
+    assert!(unnamed.contains(fix), "{unnamed}");
+}
+
+#[test]
 fn routed_reminders_require_a_host_that_delivers_clicks() {
     let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
     let source = r#"use scheduleLocal as post from "@exact/notifications"

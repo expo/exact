@@ -39,7 +39,7 @@ final class Observe: XCTestCase {
     board.string = "npm run build"
     paste("Don’t Allow Paste")
     shows("status", "Refused")
-    shows("code", "PERMISSION_DENIED")
+    shows("code", "PermissionDenied")
 
     paste("Allow Paste")
     shows("status", "npm run build")

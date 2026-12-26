@@ -43,8 +43,7 @@ private func firstText() throws -> String? {
   #endif
   guard let text = texts.first(where: { !$0.isEmpty }) else {
     if denied {
-      throw ModuleCallError.custom(
-        code: "PERMISSION_DENIED", message: "The clipboard's text was not allowed to be read")
+      throw ModuleCallError.permissionDenied(detail: "The clipboard's text was withheld")
     }
     return nil
   }

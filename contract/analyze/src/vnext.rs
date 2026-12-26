@@ -37,7 +37,7 @@ fn command_capability(name: &str) -> Option<&'static str> {
         "haptic" => Some("haptics"),
         "requestMIDIAccess" | "sendMIDI" => Some("midi"),
         "openURL" => Some("open-url"),
-        "share" => Some("share"),
+        "share" | contract_types::SHARE_SEND => Some("share"),
         "openWindow"
         | "setWindowOpacity"
         | "hideWindow"
@@ -356,7 +356,8 @@ fn check_stmt_capabilities<'a>(
                             cap,
                             *span,
                             format!(
-                                "`send ... = {source}(...)` requires `{cap}` in `app {app_root} uses [...]`"
+                                "`send ... = {}(...)` requires `{cap}` in `app {app_root} uses [...]`",
+                                source.trim_start_matches('@')
                             ),
                         );
                     }
