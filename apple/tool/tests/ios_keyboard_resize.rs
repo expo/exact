@@ -534,7 +534,7 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         ),
         (
             "keyboard_tag",
-            "field.tag == Int(id), ",
+            "view.tag == Int(id), ",
             "",
             "a different node tag cannot receive field commands",
         ),
@@ -558,8 +558,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         ),
         (
             "keyboard_local_focus",
-            "field.window === window",
-            "field.isDescendant(of: self)",
+            "view.tag == Int(id), view.window === window",
+            "view.tag == Int(id), view.isDescendant(of: self)",
             "presented editor must receive focus and local dismissal",
         ),
         (

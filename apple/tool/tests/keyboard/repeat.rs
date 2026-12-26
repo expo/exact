@@ -21,6 +21,7 @@ fn a_held_key_repeats_until_it_ends_or_its_surface_goes() {
             .arg(sim_target())
             .arg(&file)
             .arg(root().join("apple/keyboard/FieldKeys.swift"))
+            .arg(root().join("apple/swift/TakeFocus.swift"))
             .arg(root().join("apple/tool/tests/keyboard/Repeat.swift"))
             .arg("-o")
             .arg(&bin)
