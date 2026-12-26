@@ -16,7 +16,7 @@ private class Walked(private val source: Map<String, ByteArray?>) : Map<String, 
     override val entries = object : java.util.AbstractSet<Map.Entry<String, ByteArray?>>() {
         override val size get() = source.size
         override fun iterator() = source.entries.toMutableSet().iterator()
-        override fun toArray(): Array<Any?> = throw UnsupportedOperationException()
+        override fun <T> toArray(room: Array<T>): Array<T> = throw UnsupportedOperationException()
     }
 }
 
