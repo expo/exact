@@ -74,6 +74,30 @@ fn only_a_drag_listener_selects_the_drag_reports() {
 }
 
 #[test]
+fn only_a_listening_scroller_that_snaps_selects_the_snap_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let snaps = r#"scroll-snap-type="y mandatory""#;
+    for (attrs, selected) in [
+        (format!("scrollend=moved {snaps}"), false),
+        ("scrollsnapchange=moved".into(), false),
+        (format!("scrollsnapchange=moved {snaps}"), true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component Hello:\n  state moves = 0\n  action moved:\n    moves = moves + 1\n  view:\n    scroll height=80 {attrs}:\n      text \"Hello\"\n"
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("scroll/SnapChanges.kt"), selected, "{attrs}");
+        assert_eq!(has("SnapChangesStub.kt"), !selected, "{attrs}");
+        let flag = "--cfg=exact_snap_changes";
+        assert_eq!(features.link_flags.contains(&flag), selected, "{attrs}");
+    }
+}
+
+#[test]
 fn only_a_text_with_faces_selects_the_pills() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -558,6 +582,7 @@ fn each_box_feature_ships_only_its_own_reader() {
         ("press/PressFeedback.kt", "PressFeedbackStub.kt"),
         ("paint/ImageBlur.kt", "ImageBlurStub.kt"),
         ("keyframes/Keyframes.kt", "KeyframesStub.kt"),
+        ("motion/ExitMotion.kt", "ExitMotionStub.kt"),
     ];
     for (style, selected) in [
         ("", None),
@@ -578,6 +603,10 @@ fn each_box_feature_ships_only_its_own_reader() {
         (
             " animation=\"show 200ms\"\n\nkeyframes show:\n  to opacity=1",
             Some(5),
+        ),
+        (
+            " -exact-exit-animation=\"hide 200ms\"\n\nkeyframes hide:\n  to opacity=0",
+            Some(6),
         ),
     ] {
         let body = format!("button \"Add\"{style}");

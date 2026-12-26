@@ -133,6 +133,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         shared_derives: exact_core_eval::shares(plan),
         run_room: exact_core_plan::pads_runs(plan),
         text_language: exact_core_plan::text_language(plan),
+        accent_roles: predicates::follows_accent(plan),
         theme_modes: !plan.axes.is_empty(),
     }
 }
@@ -661,7 +662,9 @@ fn link_product<const EMIT: bool>(
     );
     let edges: Vec<_> = edges.into_iter().collect();
     let clipboard = native::clipboard_admission_link(p);
-    use exact_plan::EventKind::{Scroll, Scrolldragend, Scrolldragstart, Scrollend};
+    use exact_plan::EventKind::{
+        Scroll, Scrolldragend, Scrolldragstart, Scrollend, Scrollsnapchange,
+    };
     let mut property_mask =
         layout_mask | (choices & KEYWORDS) | providers | rows | plan::native_bar(p) | plan::tabs(p);
     let mut select = |bit, needed| {
@@ -678,7 +681,7 @@ fn link_product<const EMIT: bool>(
         p.handlers.iter().any(|h| {
             matches!(
                 h.event,
-                Scroll | Scrollend | Scrolldragstart | Scrolldragend
+                Scroll | Scrollend | Scrolldragstart | Scrolldragend | Scrollsnapchange
             )
         }) || plan::presentation::has_swipe_toggles(p),
     );
@@ -720,6 +723,9 @@ fn link_product<const EMIT: bool>(
     if reach == Reach::Expressions {
         let own = exact_core_plan::kinds(p, used).join(" ");
         write!(decoder, "{}{own:?})", exact_plan::code_links::KINDS).unwrap();
+    }
+    if reach == Reach::Development || styles.contains(style_entries::ACCENT_READER) {
+        out.push_str(exact_plan::code_links::ACCENT_ROLES);
     }
     writeln!(
         out,

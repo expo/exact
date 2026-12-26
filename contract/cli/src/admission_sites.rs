@@ -35,7 +35,11 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
             let shared = |id: &BindingsId| plan.binding(*id).is_prop(PropId::SharedElement);
             if let Some(id) = node.bindings.iter().find(shared) {
                 let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
-                uses.push((site, "iOS and macOS do not play `sharedElement` yet. The element shows in its new place at once.".into()));
+                let mut message = "iOS and macOS do not play `sharedElement` yet. The element shows in its new place at once.".to_string();
+                if node.node_type == NodeType::Text as u8 {
+                    message.push_str(" To move a label on one screen, keep it mounted in one row with `-exact-layout-transition`, and put only what appears beside it in an `if`.");
+                }
+                uses.push((site, message));
             }
         }
     }
@@ -114,9 +118,9 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
             let owner = NodesId(index as u32);
             let message = if !plays && known.is_some() {
                 continue;
-            } else if exit {
-                "Android does not play `-exact-exit-animation`. The view disappears at once."
-            } else if presentation::may_have_gesture(plan, &node) || photos.contains(&owner) {
+            } else if !exit
+                && (presentation::may_have_gesture(plan, &node) || photos.contains(&owner))
+            {
                 "Android does not play `animation` on a box that a `gesture` or `transformDragFor` moves. Put the animation on a box around it or inside it."
             } else if paints {
                 "Android does not play `background-color` keyframes. The view keeps its resting background."
@@ -602,7 +606,7 @@ fn route_result_refusal(
     sites: Option<&contract_lower::Sites>,
 ) -> Option<CompileError> {
     let row = plan.route_results.first()?;
-    (!matches!(target, "ios" | "macos" | "android" | "linux" | "windows")).then(|| contract_lower::LowerError {
+    (!matches!(target, "ios" | "macos" | "android" | "linux" | "windows" | "web")).then(|| contract_lower::LowerError {
         id: "route-result-target",
         message: format!("`{target}` cannot deliver `result=` on push or back. Open a visit-local `dialog` and pass the action directly."),
         span: sites.and_then(|s| s.actions.get(row.action.0 as usize)).map_or(Span::default(), |a| a.span),

@@ -231,6 +231,7 @@ fn host_event_kinds_round_trip_through_the_enum_codec() {
         EventKind::Compositionend,
         EventKind::Compositionstart,
         EventKind::Pointercancel,
+        EventKind::Scrollsnapchange,
     ] {
         let mut plan = sample();
         plan.handlers[0].event = event;
@@ -877,7 +878,7 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x5961cb141f65b4d2,
+        FORMAT_DIGEST, 0x0f2f2305755d3afe,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

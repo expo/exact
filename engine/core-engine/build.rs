@@ -81,6 +81,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_dynamic_host)");
     println!("cargo:rustc-check-cfg=cfg(exact_engine_development)");
     product::selected("../../plan");
+    product::marked("exact_accent_roles", product::code_links::ACCENT_ROLES);
     println!("cargo:rustc-check-cfg=cfg(exact_family_headings)");
     if family_headings() {
         println!("cargo:rustc-cfg=exact_family_headings");
@@ -88,6 +89,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_dialogs)");
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_pans)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_drags)");
+    println!("cargo:rustc-check-cfg=cfg(exact_snap_changes)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_image_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_dispatch_receipt)");
     let no_std = enabled("CORE_NO_STD");
@@ -139,6 +141,7 @@ fn main() {
         if enabled("NATIVE") {
             println!("cargo:rustc-cfg=exact_selection_events");
             println!("cargo:rustc-cfg=exact_scroll_drags");
+            println!("cargo:rustc-cfg=exact_snap_changes");
         }
     }
     let dynamic_canvas = general && enabled("ANDROID_CANVAS");

@@ -147,6 +147,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.uikit.section_reorder, "exact_section_reorder"),
         (plan.root_settings, "exact_root_settings"),
         (plan.uikit.watch_state, "exact_watch_state"),
+        (plan.uikit.widget_values, "exact_widget_values"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.uikit.page, "exact_page"),
         (plan.uikit.activities, "exact_activities"),
@@ -278,11 +279,13 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_text_ranges"),
         (true, "exact_range_frames"),
         (true, "exact_scroll_metrics"),
+        (true, "exact_swipe_toggles"),
         (true, "exact_text_language"),
         (true, "exact_key_routes"),
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
         (true, "exact_advisory"),
+        (true, "exact_access_options"),
         (true, "exact_file_input"),
         (true, "exact_file_cancel"),
         (true, "exact_slider_neutral"),
@@ -380,6 +383,7 @@ pub struct UIKitFeatures {
     pub(super) sheet_return: bool,
     pub(super) modal_blur: bool,
     pub(super) watch_state: bool,
+    pub(super) widget_values: bool,
 }
 
 /// Shared single-archive Apple Core-product recipe plan (`LLP 1252` D1.2, `P11`).
@@ -478,6 +482,7 @@ pub struct CoreArchivePlan {
     pub sizing_titles: bool,
     pub button_subtitles: bool,
     pub button_hints: bool,
+    pub access_options: bool,
     pub date_picker: bool,
     pub color_well: bool,
     pub control_label: bool,
@@ -496,6 +501,7 @@ pub struct CoreArchivePlan {
     pub text_ranges: bool,
     pub range_frames: bool,
     pub scroll_metrics: bool,
+    pub swipe_toggles: bool,
     pub text_language: bool,
     pub root_settings: bool,
     /// A plan that opens a second window or scene and persists root state: its
@@ -583,6 +589,7 @@ impl CoreArchivePlan {
             && !self.bundle_version
             && !self.root_settings
             && !self.uikit.button_metrics
+            && !self.uikit.widget_values
             && !self.images
             && !self.worlds
             && !self.tier2
@@ -627,6 +634,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
     cfgs([
         (plan.select_control, "exact_select_control"),
         (plan.button_hints, "exact_advisory"),
+        (plan.access_options, "exact_access_options"),
         (plan.uikit.press_detail, "exact_press_detail"),
         (plan.localized, "exact_localized"),
         (plan.bundle_version, "exact_bundle_version"),
@@ -649,6 +657,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.pane_choice, "exact_pane_choice"),
         (plan.range_frames, "exact_range_frames"),
         (plan.scroll_metrics, "exact_scroll_metrics"),
+        (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
     ])
 }

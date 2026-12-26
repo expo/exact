@@ -5,6 +5,8 @@ use exact_scene::flag;
 #[path = "../compile/child_order.rs"]
 mod child_order;
 
+#[path = "session/route_results.rs"]
+mod route_results;
 #[cfg(all(exact_native, exact_geometry_observers))]
 #[path = "session/sizes.rs"]
 mod sizes;
@@ -1402,6 +1404,9 @@ mod scroll_end;
 #[path = "session/scroll_drag.rs"]
 mod scroll_drag;
 
+#[cfg(exact_native)]
+#[path = "session/snap_change.rs"]
+mod snap_change;
 #[path = "session/scroll_zoom.rs"]
 mod scroll_zoom;
 
