@@ -384,10 +384,20 @@ impl Loader<'_, '_> {
                 file.library_packages = library.packages;
                 file.design = design;
                 file.package_designs = package_designs;
-                let target = self.cx.page_target.as_deref();
-                let selected = target.and_then(|target| {
-                    contract_syntax::select_platform(&file, target, &exact_plan::page::PLATFORMS)
-                });
+                // A test session answers `exactPage().platform` with the platform it runs on.
+                let tested = (self.cx.authored_test).then_some(exact_plan::page::HOST_PLATFORM);
+                let selected = self
+                    .cx
+                    .page_target
+                    .as_deref()
+                    .or(tested)
+                    .and_then(|target| {
+                        contract_syntax::select_platform(
+                            &file,
+                            target,
+                            &exact_plan::page::PLATFORMS,
+                        )
+                    });
                 let finish =
                     |file: &mut File, normalized: Result<(), contract_syntax::SyntaxError>| {
                         normalized.map_err(|e| vec![e.into()])?;
@@ -1232,8 +1242,10 @@ impl Loader<'_, '_> {
                 use exact_module_schema::local::maps;
                 map.extension = map.extension.replacen(maps::CAMERA, maps::OVERLAYS, 1);
             }
+            let defaults = file.vnext().map(|v| v.field_defaults.clone());
+            let defaults = defaults.unwrap_or_default();
             for component in &mut file.components {
-                crate::package_views::map_children(map, &mut component.view)
+                crate::package_views::map_children(map, &defaults, &mut component.view)
                     .map_err(|e| vec![e])?;
             }
         }

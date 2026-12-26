@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 18 standard packages, named `@exact/<name>`. Their
+Exact includes 20 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -22,18 +22,29 @@ On **iOS, Android, macOS and Linux**, Contract can call
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation). On iOS, the app must
   also omit Canvas drawers and `worlds`.
+- Standalone iOS and Android apps without collections can let a person
+  choose contacts with [`@exact/contacts`](#exactcontacts). On iOS, the app
+  must also omit Canvas drawers and `worlds`.
 - Standalone iOS, macOS and Android apps without collections can read the
   device's details and follow its network with [`@exact/device`](#exactdevice).
   On iOS, the app must also omit Canvas drawers and `worlds`.
+- Standalone iOS, macOS and Android apps without collections can ask for
+  Face ID, a fingerprint or the device passcode with
+  [`@exact/local-auth`](#exactlocal-auth). On iOS, the app must also omit
+  Canvas drawers and `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
   can also record video with sound through [`@exact/media`](#exactmedia)
   and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
+- Standalone iOS apps without collections, Canvas drawers or `worlds`, and web
+  apps, can scan codes with the camera through
+  [`@exact/barcode-scanner`](#exactbarcode-scanner).
 - Standalone iOS, macOS and Android apps without collections, and web apps,
   can use [`@exact/passkeys`](#exactpasskeys). On iOS, the app must also omit
   Canvas drawers and `worlds`.
 - Standalone macOS and Android apps without collections can call
-  `scheduleLocal`. Those Android apps can also call `cancelLocal`.
+  `scheduleLocal`. Those Android apps can also call `cancelLocal`,
+  `subscribePush` and `unsubscribePush`.
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
@@ -63,7 +74,9 @@ Check each package's entry for browser requirements.
 |---|---|---|
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync | Refused |
+| [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner` |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml` |
+| [`@exact/contacts`](#exactcontacts) | Let a person choose contacts | `selectContacts` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
 | [`@exact/in-app-browser`](#exactin-app-browser) | Read a link in the system browser | `openBrowser` |
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
@@ -81,7 +94,8 @@ Check each package's entry for browser requirements.
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
 Contract imports operations, result shapes, the `Map` view from
-`@exact/maps`, the macOS `Browser` view from `@exact/webview`, the
+`@exact/maps`, the iOS and web `barcode-scanner` view from
+`@exact/barcode-scanner`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` stream from `@exact/media`, the `networkChanges` stream from
 `@exact/device` and, on the web, the `pushEvents` stream from
 `@exact/notifications`.
@@ -108,12 +122,12 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate` and `translationStatus` |
-| Android | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal` and `cancelLocal` |
-| macOS | `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `translate` and `translationStatus` |
+| iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate` and `translationStatus` |
+| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush` |
+| macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `translate` and `translationStatus` |
 
 An operation that needs a press runs only from a Contract action. Importing
-one, such as `openBrowser`, `readText` or `pickMedia`, reports
+one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Streams and views also stay in Contract. On iOS,
 Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
 dismiss reminders there too. On iOS and macOS, start an audio recording
@@ -253,6 +267,94 @@ Android and the web exclude `enqueueTransfer` with
 the check reports `manifest-grant-scope-owed` because the manifest cannot
 scope a standard package grant to an origin.
 
+### `@exact/barcode-scanner`
+
+On iOS and the web, `barcode-scanner` shows the picture of the back camera and
+reports the codes in it. Other targets refuse the package by name.
+
+In `app.json`, add the package and the grant, and say why the app uses the
+camera. iOS shows this text when it asks for permission. For the web, also run
+`npm install zxing-wasm@3.1.9` in the app.
+
+```json
+{
+  "app": { "id": "com.example.tickets", "name": "Tickets" },
+  "packages": ["@exact/barcode-scanner"],
+  "grants": ["media.camera"],
+  "apple": {
+    "permissions": {
+      "NSCameraUsageDescription": "Scan the code on a ticket."
+    }
+  }
+}
+```
+
+```contract
+use barcode-scanner, DetectedBarcode, ScannerRefusal from "@exact/barcode-scanner"
+
+component App:
+  state open = false
+  state lit = false
+  state status = "Scan a ticket"
+  action start:
+    open = true
+  action light:
+    lit = !lit
+  action found(code: DetectedBarcode):
+    status = code.rawValue
+    open = false
+  action refuse(refusal: ScannerRefusal):
+    status = refusal.message
+    open = false
+  view:
+    column gap=12:
+      barcode-scanner active=open torch=lit formats=["qr_code", "ean_13"] detect=found unavailable=refuse width="100%" height=320 border-radius=24
+      text status
+      button "Scan" press=start
+      button "Light" press=light
+```
+
+Give the view a width and height. The picture fills it and is cropped to fit.
+
+| Property | Value |
+|---|---|
+| `active` | `false` stops the camera. The default is `true`. The camera also stops while the view is not on screen. It keeps running under a dialog and with `visibility="hidden"`, so set `active` to `false` there. |
+| `formats` | The kinds of code to report. The default is all of them: `aztec`, `codabar`, `code_39`, `code_93`, `code_128`, `data_matrix`, `ean_8`, `ean_13`, `itf`, `pdf417`, `qr_code`, `upc_a` and `upc_e`. |
+| `torch` | `true` lights the torch while the camera runs. A device without one ignores it. |
+
+`detect` receives a `DetectedBarcode` for each new code. A code that stays in
+the picture is reported once. It is reported again after it was out of the
+picture for one second, or after the camera stopped and started. The fields
+have the names of the [Barcode Detection API](https://wicg.github.io/shape-detection-api/#detectedbarcode-section):
+
+| Field | Value |
+|---|---|
+| `rawValue` | The text of the code |
+| `format` | One of the names above |
+| `boundingBox` | `{ x, y, width, height }` |
+| `cornerPoints` | Points `{ x, y }`, clockwise from the top left corner of the code |
+
+Coordinates are CSS pixels from the top left corner of the view. An `ean_13`
+code that starts with `0` is also a UPC-A code. It arrives as `upc_a` with 12
+digits when `formats` includes `upc_a`, and otherwise as `ean_13`.
+
+The view asks for the camera when it is first active on screen. `unavailable`
+receives a `ScannerRefusal` when the camera cannot run. Its `message` can be
+shown to a person, and its `reason` is `denied` (no permission), `missing` (no
+back camera, as in the iOS simulator) or `failed` (the camera did not start or
+stopped). After `denied`, iOS does not ask again. The person can allow the
+camera in Settings. Offer a text field for the code in these cases.
+
+On the web, serve the page over HTTPS. A computer without a back camera uses
+another one. The page reads codes with the browser's
+[`BarcodeDetector`](https://developer.mozilla.org/en-US/docs/Web/API/BarcodeDetector)
+if that knows the `formats`. Otherwise it loads the decoder, about 340 KB
+compressed, when the camera starts, and decodes in a worker. To use the
+browser's detector in more places, list only the `formats` you need. If you set
+a Content Security Policy, allow `worker-src 'self'`. If the server sends one
+with `exact-pkg/barcode-scanner/*/decoder.mjs`, it must allow
+`'wasm-unsafe-eval'` in `script-src`. The page itself does not need that.
+
 ### `@exact/clipboard`
 
 The web, iOS, Android, macOS and Linux accept `writeText` as a statement.
@@ -278,6 +380,63 @@ button press. All six targets refuse a Contract import of `writePng` with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.
 On the web, [call it from `app.ts`](#call-a-package-from-typescript) with a
 `Uint8Array`.
+
+### `@exact/contacts`
+
+Add `"@exact/contacts"` to `packages` in `app.json`. The app receives only
+the contacts that the person chooses, so it needs no permission.
+`exact check` refuses a contacts grant, `NSContactsUsageDescription` or
+`READ_CONTACTS` in `app.json`, unless the app lists a module of its own.
+Call `selectContacts` directly from a press.
+
+| Operation | Options | Result | Grants |
+|---|---|---|---|
+| `selectContacts` | `properties: ("name" \| "email" \| "tel")[]`, `multiple?: boolean` | `ContactInfo[]` | none |
+
+The names follow the
+[Contact Picker API](https://developer.mozilla.org/en-US/docs/Web/API/ContactsManager/select).
+List at least one of the `properties`. `multiple` is `false` by default.
+`ContactInfo` is `{ name: string[], email: string[], tel: string[] }`. A
+property is empty if you did not request it or the contact does not have it.
+Closing the picker returns an empty list. Numbers arrive as the person wrote
+them, so `555-0100` has no country code.
+
+| Host | What the person can choose |
+|---|---|
+| iOS | One or several contacts, each with all its addresses and numbers |
+| Android 17 or later | One contact, or up to 50, each with its addresses and numbers. If you request only `tel` or only `email`, the person can leave some out |
+| Android 10 to 16 | One contact, even with `multiple`: one number if you request `tel`, otherwise one address if you request `email` |
+| Web | One or several contacts, in [browsers with the API](https://developer.mozilla.org/en-US/docs/Web/API/Contact_Picker_API#browser_compatibility), such as Chrome on Android |
+
+If you request `email` or `tel`, iOS and Android 17 offer only contacts that
+have at least one of the requested kinds, also when you request `name`. In
+other browsers the call fails, and so does an empty `properties` list on
+every host. Offer a text field as well, as here:
+
+```contract
+use selectContacts, ContactInfo from "@exact/contacts"
+component App:
+  state number = ""
+  mutation picked as shape ContactInfo[]
+  derive friend = match picked { case some(people) => first(people), case none => none }
+  derive tel = match friend { case some(f) => (first(f.tel) ?? ""), case none => "" }
+  action choose:
+    send picked = selectContacts(properties=["name", "tel"])
+  view:
+    column:
+      button "Choose from contacts" press=choose testId="choose"
+      text (failed(picked) ? "Type the number below" : tel) testId="chosen"
+      input bind=number type="tel" placeholder="Number" aria-label="Number"
+```
+
+In `app.test.contract`, supply the reply before the press.
+
+```contract
+test "Choose a friend":
+  answer call "selectContacts" with [{"name":["Ada"],"email":[],"tel":["555-0100"]}]
+  tap "choose"
+  expect text "chosen" == "555-0100"
+```
 
 ### `@exact/device`
 
@@ -433,15 +592,81 @@ Web only. Removes focus from a text field in the app.
 
 ### `@exact/local-auth`
 
-All six targets refuse the biometric and device passcode operations.
+Ask the person at the device for Face ID, a fingerprint or the device
+passcode on iOS, Android and macOS. The web, Linux and Windows refuse the
+package.
+
+Add `"@exact/local-auth"` to `packages` and `"local-auth"` to `grants` in
+`app.json`. Explain the request for each phone platform you ship. macOS needs
+no explanation there.
+
+```json
+{
+  "app": { "id": "com.example.wallet", "name": "Wallet" },
+  "packages": ["@exact/local-auth"],
+  "grants": ["local-auth"],
+  "apple": { "permissions": { "NSFaceIDUsageDescription": "Shows your recovery phrase." } },
+  "permissions": { "android.permission.USE_BIOMETRIC": "Shows your recovery phrase." }
+}
+```
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `canAuthenticate` | none | `LocalAuthCapabilities` | `local-auth` |
-| `authenticate` | `reason: string` | `bool` | `local-auth` |
+| `authenticate` | `reason: string` | `LocalAuthResult` | `local-auth` |
 
-`LocalAuthCapabilities` is `{ biometry: string, canProtectSecrets: bool }`,
-where `biometry` is `"none"`, `"weak-class2"` or `"strong-class3"`.
+Call `authenticate` from a press. The system shows `reason`, which can take up
+to 256 bytes. If the person cannot use biometry, the system offers the device
+passcode.
+
+```contract
+use authenticate, LocalAuthResult from "@exact/local-auth"
+component App:
+  mutation result as shape LocalAuthResult
+  derive status = match result { case some(r) => r.status, case none => "locked" }
+  action unlock:
+    send result = authenticate(reason="Show your recovery phrase")
+  view:
+    column:
+      button "Show recovery phrase" press=unlock
+      if status == "authenticated":
+        text "correct horse battery staple"
+      elif status == "unavailable":
+        text "Set a passcode on this device first."
+```
+
+`LocalAuthResult` is `{ status: string, method?: string }`. Every way the
+prompt can end is an answer, not an error.
+
+| `status` | Meaning |
+|---|---|
+| `"authenticated"` | The person passed. |
+| `"cancelled"` | The person or the system closed the prompt. |
+| `"locked-out"` | Too many attempts failed. The person must wait or unlock the device with its passcode. |
+| `"unavailable"` | The device has no passcode, or cannot ask now. |
+| `"failed"` | The attempt ended for another reason. |
+
+`method` is `"biometry"` or `"passcode"` on Android 11 and later. Other
+systems do not say which one the person used, so it is absent there. A call
+fails if the reason is blank, no press started it or a prompt is already open.
+On iOS and Android, a prompt closes when the screen with the pressed button
+goes away. The call then has no answer, so nothing unlocks.
+
+`LocalAuthCapabilities` is `{ available: bool, biometry: string }`.
+`available` is false on a device without a passcode. `biometry` is `"none"`,
+`"weak-class2"` or `"strong-class3"` and describes what the person has set up
+and lets this app use. Apple devices report `"strong-class3"`. On Android,
+`"weak-class2"` includes face unlock that Android does not trust with keys,
+and Android 10 reports it for all biometry. From Android 11, the prompt asks a
+person with only weak biometry for the passcode. Reading the capabilities
+shows nothing and needs no press.
+
+A pass shows that someone could unlock this device just now. It does not tell
+a server who they are, so keep your [sign-in](../docs/site/pages/sign-in.md).
+It does not encrypt anything either: code that skips the check can still read
+what the app stored. To protect a key, keep it in the Keychain or the Android
+Keystore under a rule that asks for the person on every read, from an
+[app-owned module](AUTHORING.md).
 
 ### `@exact/local-server`
 
@@ -591,9 +816,41 @@ describe the area above the card. To recenter, bind both values to state, update
 them from each settled region, then set them to the starting values.
 
 Keep each `id` unique within its kind. Keep it stable to edit a child in
-place. Put an `if` around one child to hide or show it. For a list from
-data, bind `polylines`, `polygons` or `markers` to a list of `MapPolyline`,
-`MapPolygon` or `MapMarker` records with the same fields.
+place. Children can stand in `if` and `for`. In a loop, the `key` is the
+`id` of a child without one:
+
+```contract
+for shop in shops key=shop.id:
+  map-marker coordinate=shop.at label=shop.name image=(shop.id == chosen ? "assets/shop-on.png" : "assets/shop.png") anchor="bottom"
+```
+
+A list that is already in state can also be bound to `polylines`, `polygons`
+or `markers` as `MapPolyline`, `MapPolygon` or `MapMarker` records.
+
+A marker with an `image` is that picture in place of the pin and its text.
+Write the path of a PNG, JPEG or WebP file under `assets/`, or on iOS and
+macOS an SF Symbol such as `"symbol:sf/cup.and.saucer.fill"`. One pixel of
+the file is one logical pixel. With `@2x` or `@3x` at the end of its name it
+is a half or a third of one. The center of the picture is on the coordinate.
+With `anchor="bottom"` it is the middle of the bottom edge. Assistive
+technology reads the `title`, or the `label` when there is none.
+
+`offsetX` and `offsetY` move a marker right and down in logical pixels, at
+every zoom. When markers can cover each other, give the less important ones a
+`collisionPriority` from 0 to 999. The map hides a marker while one with a
+higher priority, or with none, covers it. A hidden marker takes no tap, and
+assistive technology skips it, except on iOS, where MapKit lists every marker
+to VoiceOver. It returns when the map has room for it. In this example the
+station name gives way to the price:
+
+```contract
+map-marker id="station" coordinate=station label="Central Station" offsetY=28 collisionPriority=1
+map-marker id="flat" coordinate=flat label="$249"
+```
+
+On iOS and macOS, `mapType` sets the look of the map: `"standard"`,
+`"muted"` for a quiet map behind your own markers, `"satellite"` or
+`"hybrid"`. On the web the style file does this.
 
 Use two distinct points for a line and three for a polygon. The map closes
 the polygon. Use positive widths in logical pixels and `#rrggbb` or
@@ -732,7 +989,8 @@ component App:
 ### `@exact/notifications`
 
 The web supports local reminders and Web Push. Standalone macOS and Android
-apps without collections support `scheduleLocal`, and Android `cancelLocal`. Linux also supports device-local
+apps without collections support `scheduleLocal`, and Android `cancelLocal`
+and [push through Firebase](#push-on-android). Linux also supports device-local
 collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
 `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
 calls such as `startActivity`. Linux reminder windows also exclude command
@@ -749,7 +1007,7 @@ registration with Apple Push Notification service (APNs).
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
 
-`PushSubscription` is `{ token: string, apnsEnvironment: string? }`.
+`PushSubscription` is `{ token: string, apnsEnvironment: string?, provider: string? }`.
 
 Add `@exact/notifications` to `packages` and `notifications.deliver` to
 `grants` in `app.json`. To ask for permission and show a notification,
@@ -897,30 +1155,99 @@ or a reply, the test fails when the app calls `scheduleLocal`.
 #### Register for push
 
 Add `notifications.push` to `grants`. On iOS, enable push on the app identifier
-and use a matching provisioning profile. On the web, set the public key as
-described below. Request registration from a button press.
+and use a matching provisioning profile. On Android, add Firebase, and on the
+web, set the public key, as described below. Request registration from a button
+press.
 
 ```contract
 use PushSubscription, subscribePush, unsubscribePush from "@exact/notifications"
+
+source saveToken(token: string, provider: string, environment: string) -> bool:
+  url "https://api.example.com/phones"
+  method "POST"
+  body json
+
 component Alerts:
-  mutation registered as shape PushSubscription
+  state on = false persist
+  mutation registered as shape PushSubscription then report
+  mutation saved as shape bool
   action enable:
+    on = true
     send registered = subscribePush()
   action disable:
+    on = false
     unsubscribePush()
+  action renew:
+    if on:
+      send registered = subscribePush()
+  action report:
+    match registered:
+      case some(phone):
+        send saved = saveToken(phone.token, phone.provider ?? "", phone.apnsEnvironment ?? "")
+      case none:
+        on = false
+  task launch mount:
+    after(1, renew)
   view:
     column:
       button "Enable alerts" press=enable
       button "Stop alerts" press=disable
 ```
 
-On iOS, send the returned hex token and `apnsEnvironment` to your service
-over HTTPS. The development build uses `sandbox` and a distribution
-build uses `production`. Refresh registration on subsequent launches.
+Add the origin of your service to `grants`. A token can change, so this app
+registers again at each launch while alerts are on. `provider` is `"apns"` on
+iOS and `"fcm"` on Android, so your service knows which of them takes the
+token.
+
+On iOS, `token` is a hex string. The development build answers `sandbox` in
+`apnsEnvironment` and a distribution build `production`.
 Unregistering applies to the app on this device. Remove the token
 from your server when the user opts out. The OS delivers visible alerts.
 Silent background wakes and notification actions are outside this API.
 See [Registering your app with APNs](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns).
+
+#### Push on Android
+
+Messages arrive through [Firebase Cloud Messaging](https://firebase.google.com/docs/cloud-messaging),
+on phones with Google Play services. Add the app to a Firebase project under
+its package name, which is `host.android.applicationId` or `app.id`. Save the
+`google-services.json` that Firebase gives you beside `app.json`, and explain
+`android.permission.POST_NOTIFICATIONS` under `permissions`. The build needs
+Gradle on `PATH` and downloads Firebase once. Only an app that calls
+`subscribePush` or `unsubscribePush` contains it.
+
+`subscribePush()` asks for permission if needed and returns the registration
+token of this phone. Firebase can
+[replace it](https://firebase.google.com/docs/cloud-messaging/manage-tokens),
+and the next call returns the new one. `unsubscribePush()` deletes it.
+
+Send messages with the [HTTP v1 API](https://firebase.google.com/docs/cloud-messaging/send/v1-api):
+
+```json
+{
+  "message": {
+    "token": "<token>",
+    "notification": { "title": "Fire", "body": "House 12" },
+    "data": { "navigate": "/alarms/12" },
+    "android": { "priority": "high", "notification": { "channel_id": "urgencies", "tag": "house-12" } }
+  }
+}
+```
+
+The message shows whether the app is open, in the background or closed.
+`channel_id` names a channel that `app.json` declares. Without one, or with one
+that `app.json` lacks, the message shows on the channel `default`. A tap opens
+the route in `navigate`, as `tapUrl` does for a reminder. A message replaces an
+earlier one with the same `tag`. While the app is not open, the small icon is
+your app icon, drawn in one color. Android delivers nothing to an app that the
+person stopped in Settings, until they open it.
+
+A message without `notification` can also show: put `title`, `body`,
+`channelId`, `tag` and `navigate` in `data`. Without a title and a body it
+shows nothing and does not run the app's code.
+
+The app gets no event for a message. Read the new data in the route that the
+tap opens, and when `page.visibilityState` becomes `"visible"`.
 
 #### Web Push
 
@@ -937,7 +1264,8 @@ directory, leaving the page's own worker in place.
 `PermissionDenied` and a browser without Web Push gives `Unavailable`.
 Send `token` to your server over HTTPS. It holds the browser's
 [subscription](https://developer.mozilla.org/en-US/docs/Web/API/PushManager/subscribe)
-as JSON with an endpoint and keys. The web leaves `apnsEnvironment` empty.
+as JSON with an endpoint and keys. The web leaves `apnsEnvironment` and
+`provider` empty.
 When the user opts out, call `unsubscribePush()` and remove the subscription
 on your server.
 
@@ -1350,7 +1678,7 @@ view cannot be imported from Contract.
 ## Features without a standard package
 
 The Exact 2 docs name packages that are not in this list, such as
-`@exact/geolocation`, `@exact/contacts`, `@exact/calendar`,
+`@exact/geolocation`, `@exact/calendar`,
 `@exact/health`, `@exact/nfc`, `@exact/payments`,
 `@exact/purchases`, `@exact/push`, `@exact/speech-recognition` and
 `@exact/widgets`. `exact check` refuses an import from one of them with

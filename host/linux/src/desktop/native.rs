@@ -465,7 +465,6 @@ pub(super) use roles::structure;
 pub(super) use roles::structures;
 use roles::{role, standalone_image};
 pub(super) use rows::{plain as plain_row, Mounts};
-#[cfg(feature = "commands")]
 pub(super) mod history;
 
 impl Native {
@@ -584,6 +583,16 @@ impl Native {
                 let observe = editor.observe(tx.clone(), field.upcast_ref(), applying.clone());
                 let changed = editor.changed(applying.clone());
                 field.connect_preedit_changed(move |_, text| observe(text));
+                let (weak, writes) = (Rc::downgrade(editor), applying.clone());
+                field.buffer().connect_insert_text(move |b, at, text| {
+                    let Some(edit) = weak.upgrade() else { return };
+                    let value = || b.text(&b.start_iter(), &b.end_iter(), true);
+                    let Some(fits) = edit.cut(value, text, &writes) else {
+                        return;
+                    };
+                    b.stop_signal_emission_by_name("insert-text");
+                    b.insert(at, &text[..fits]);
+                });
                 field.buffer().connect_changed(move |b| {
                     let (start, end) = b.bounds();
                     changed(b.text(&start, &end, true).into());
@@ -607,6 +616,15 @@ impl Native {
                 let editor = edit.as_ref().unwrap();
                 let observe = editor.observe(tx.clone(), text.upcast_ref(), applying.clone());
                 text.connect_preedit_changed(move |_, text| observe(text));
+                let (weak, writes) = (Rc::downgrade(editor), applying.clone());
+                text.connect_insert_text(move |field, text, at| {
+                    let Some(edit) = weak.upgrade() else { return };
+                    let Some(fits) = edit.cut(|| field.text(), text, &writes) else {
+                        return;
+                    };
+                    field.stop_signal_emission_by_name("insert-text");
+                    field.insert_text(&text[..fits], at);
+                });
                 let changed = editor.changed(applying.clone());
                 field.connect_changed(move |v| changed(v.text().into()));
                 let submit = tx.clone();
@@ -869,17 +887,20 @@ impl Native {
         let accessible = w.upcast_ref::<gtk4::Accessible>();
         content::set_flags(accessible, c.hidden, c.state & state::BUSY != 0);
         let described = c.meta.described_by.is_some();
+        // A text area is an editor in a scroller. A screen reader reads the editor.
+        let area = editor(w);
+        let spoken = area.as_ref().map_or(w, |field| field.upcast_ref());
         if std::mem::replace(&mut self.described, described) && !described {
-            w.reset_property(gtk4::AccessibleProperty::Description);
+            spoken.reset_property(gtk4::AccessibleProperty::Description);
         }
         // GTK 4.14 collapses several distinct roles in the AT-SPI bridge.
         // Changing a region's name must not replace the editors it contains.
         match c.role {
             Role::Region if name.trim().is_empty() => {
-                w.reset_property(gtk4::AccessibleProperty::Description)
+                spoken.reset_property(gtk4::AccessibleProperty::Description)
             }
-            Role::Columnheader => w.update_property(&[Property::Description("column header")]),
-            Role::Contentinfo => w.update_property(&[Property::Description("content info")]),
+            Role::Columnheader => spoken.update_property(&[Property::Description("column header")]),
+            Role::Contentinfo => spoken.update_property(&[Property::Description("content info")]),
             Role::Main
             | Role::Navigation
             | Role::Banner
@@ -887,12 +908,12 @@ impl Native {
             | Role::Code
             | Role::Region
             | Role::Feed => {
-                w.update_property(&[Property::Description(c.role.name())]);
+                spoken.update_property(&[Property::Description(c.role.name())]);
             }
             _ => {}
         }
         if described {
-            w.update_property(&[Property::Description(&c.description)]);
+            spoken.update_property(&[Property::Description(&c.description)]);
         }
         let selected = c.state & state::SELECTED != 0;
         let checked = c.state & state::CHECKED != 0;
@@ -959,6 +980,7 @@ impl Native {
             field.set_input_purpose(purpose);
             field.set_input_hints(hints);
             let edit = self.edit.as_ref().unwrap();
+            edit.limit.set(c.meta.maxlength());
             edit.advance.set(
                 c.meta
                     .preferences
@@ -969,7 +991,6 @@ impl Native {
             let differs = || field.text().as_str() != c.title;
             if edit.ready(ack, differs) && differs() {
                 self.applying.set(true);
-                #[cfg(feature = "commands")]
                 history::invalidate(edit);
                 replace_entry(field, &c.title);
                 self.applying.set(false);
@@ -996,14 +1017,15 @@ impl Native {
                     self.tint = Some(css);
                 }
             }
-        } else if let Some(field) = editor(w) {
-            field.set_editable(field_state(&field, c));
+        } else if let Some(field) = &area {
+            field.set_editable(field_state(field, c));
             let (purpose, hints) = field_hints(&c.meta);
             field.set_input_purpose(purpose);
             field.set_input_hints(hints);
             field.update_property(&[Property::Label(name), Property::MultiLine(true)]);
             let edit = self.edit.as_ref().unwrap();
-            hints::apply(&field, c, edit);
+            edit.limit.set(c.meta.maxlength());
+            hints::apply(field, c, edit);
             let buffer = field.buffer();
             let differs = || {
                 let (a, b) = buffer.bounds();
@@ -1018,10 +1040,10 @@ impl Native {
                 if markdown {
                     #[cfg(feature = "commands")]
                     self.markdown
-                        .get_or_insert_with(|| markdown::Editor::new(&field))
-                        .show(&field, c.meta.markup_markdown, &c.title);
+                        .get_or_insert_with(|| markdown::Editor::new(field))
+                        .show(field, c.meta.markup_markdown, &c.title);
                 } else if differs() {
-                    replace_text(&field, &c.title);
+                    replace_text(field, &c.title);
                 }
                 self.applying.set(false);
             }

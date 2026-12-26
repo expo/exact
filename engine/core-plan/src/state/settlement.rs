@@ -430,6 +430,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         }
                     }
                     #[cfg(not(exact_core_product))]
+                    data::Sample::Lost => {
+                        let current = state.data.as_ref().is_some_and(|d| d.is_current(resource));
+                        staging.flags(turn, resource, true, false, current)?
+                    }
+                    #[cfg(not(exact_core_product))]
                     data::Sample::End { failure, current } => {
                         staging.end(turn, resource, failure, current)?
                     }
@@ -476,7 +481,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                     CoreFault::InvalidPlan,
                                 )
                             })?;
+                        // An answered resource waits only for a page asked for during its refresh.
+                        let more = question
+                            .page_flags()
+                            .is_some_and(|f| f[2] == Value::Bool(true));
                         staging.question::<SELECT>(turn, resource, question)?;
+                        if more {
+                            staging.affected.insert(data.binding(resource));
+                        }
                     } else {
                         // Only the live reply can own the list retained by the decoder.
                         if is_live && SELECT & delivered::DELIVERED != 0 {
@@ -1147,7 +1159,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         None => match verdict {
                             CoreVerdict::Refused(exact_core::RefusalCause::Fault(
                                 CoreFault::LayoutRefused(key),
-                            )) => format!("{}: {}", key.key(), key.fix()),
+                            )) => host_reads::layout_refusal(&self.core, &self.mounted.names, *key),
                             _ => format!("{verdict:?}"),
                         },
                     };

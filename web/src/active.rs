@@ -153,6 +153,19 @@ pub(crate) fn writes_again(plan: &Plan) -> bool {
     })
 }
 
+/// Whether an action refreshes after a write or another refresh. The resource script takes one
+/// of them, so the page needs turns.
+pub(crate) fn refreshes_after(plan: &Plan) -> bool {
+    crate::regions::emitted_handlers(plan).any(|id| {
+        let code = plan.code(plan.action(plan.handler(id).action).body);
+        exact_plan::bytecode::instructions(code)
+            .flatten()
+            .filter(|op| matches!(op.op, Opcode::StoreSlot | Opcode::Refresh))
+            .skip(1)
+            .any(|op| op.op == Opcode::Refresh)
+    })
+}
+
 fn record_binding(plan: &Plan, node: u32, prop: PropId, census: &mut crate::census::Census) {
     for id in plan.node(NodesId(node)).bindings.iter() {
         let binding = plan.binding(id);
@@ -284,7 +297,7 @@ impl Active {
         let prop = prop.ok_or("active binding needs the script with turns")?;
         reject_if(
             prop == PropId::ImageSource
-                && crate::projection::props::artwork::reaches(plan, binding.expr),
+                && crate::projection::props::artwork::drawn(plan, node, &body.value),
             "a changing symbol needs the script with turns",
         )?;
         self.keep(plan, &slots)?;
@@ -523,7 +536,7 @@ impl Active {
                 plan,
                 plan.multiple_handlers(),
                 false,
-                cold.sent(),
+                cold.sent() + crate::preview::attached(plan),
                 crate::press_keys::selected(plan),
                 !plan.disabled_fieldsets().is_empty(),
             ));
@@ -974,7 +987,7 @@ pub(crate) fn visit_row(plan: &Plan, node: &exact_plan::NodesRow) -> Option<Regi
                     pending.push((derive.body, derive.owner));
                 }
                 Opcode::LoadItem => {
-                    let &(_, row) = plan.lexical_arms(arm).get(id)?;
+                    let (_, row) = plan.lexical_arm(arm, id)?;
                     if visit_stack(plan, row) {
                         return Some(row);
                     }
@@ -1094,6 +1107,15 @@ pub(crate) fn depends_on_route(plan: &Plan, code: Code) -> bool {
 }
 
 pub(crate) fn changing_regions(plan: &Plan) -> bool {
+    // A selection of timers can write fewer slots.
+    if !plan.timers.is_whole() {
+        return changes_regions(plan);
+    }
+    let known = &plan.facts.view.changing_regions;
+    *known.get_or_init(|| changes_regions(plan))
+}
+
+fn changes_regions(plan: &Plan) -> bool {
     // The resource runtime already observes its gates and arguments. Only local
     // reads in the region itself or a derive require the transaction runtime.
     let roots = plan

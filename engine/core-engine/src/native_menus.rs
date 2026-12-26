@@ -10,7 +10,11 @@ pub(super) struct Menus {
     pub panels: BTreeSet<u32>,
     pub openers: BTreeMap<u32, u32>,
     pub actions: BTreeSet<u32>,
+    /// Rows that open a dialog.
+    pub dialogs: BTreeSet<u32>,
     contexts: BTreeMap<u32, u32>,
+    /// Buttons that act on a tap and open their menu on a hold.
+    holds: BTreeMap<u32, u32>,
     /// The menus of a navigation entry that open no other menu.
     flat: Named,
 }
@@ -38,7 +42,7 @@ fn route(reader: &ReaderProjection, node: u32) -> Option<u32> {
     }
 }
 
-fn parent(reader: &ReaderProjection, node: u32) -> Option<u32> {
+pub(super) fn parent(reader: &ReaderProjection, node: u32) -> Option<u32> {
     let slot = reader.get(reader.resolve(node)?)?.layout?.parent?;
     Some(reader.get(slot)?.number)
 }
@@ -55,6 +59,16 @@ fn points_to(props: &Properties, name: &Text) -> bool {
     props.carried().is_some_and(|c| {
         c.get(PropId::Commandfor as u16).is_none()
             && matches!(c.get(PropId::Popovertarget as u16), Some(Value::Str(id)) if id == name)
+    })
+}
+
+fn opens_dialog(props: &Properties) -> bool {
+    props.carried().is_some_and(|c| {
+        c.get(PropId::Commandfor as u16).is_some()
+            && c.get(PropId::Popovertarget as u16).is_none()
+            && c.get(PropId::Popovertargetaction as u16).is_none()
+            && matches!(c.get(PropId::Command as u16), Some(Value::Str(command))
+                if command.with_str(exact_core_plan::native_tables::is_show_modal_command))
     })
 }
 
@@ -172,18 +186,22 @@ impl Dialogs {
                 let kind = item_at(child)?.node.kind;
                 let columns = p.carried().ok_or(POPOVER_ERR)?;
                 let action = columns.get(PropId::Popovertargetaction as u16);
+                if kind != Kind::Button as u32 && kind != Kind::Pressable as u32 {
+                    return Err(POPOVER_ERR.into());
+                }
+                if opens_dialog(p) {
+                    result.dialogs.insert(child);
+                    continue;
+                }
                 if *pressed {
-                    if (kind != Kind::Button as u32 && kind != Kind::Pressable as u32)
-                        || !matches!(action, Some(Value::Str(a)) if a.with_str(exact_core_plan::native_tables::is_popover_hide_action))
+                    if !matches!(action, Some(Value::Str(a)) if a.with_str(exact_core_plan::native_tables::is_popover_hide_action))
                     {
                         return Err(POPOVER_ERR.into());
                     }
                     closing.push((node, child, p));
                     continue;
                 }
-                if action.is_some()
-                    || (kind != Kind::Button as u32 && kind != Kind::Pressable as u32)
-                {
+                if action.is_some() {
                     return Err(POPOVER_ERR.into());
                 }
                 let inner = if let Some(inner) = submenu {
@@ -244,15 +262,24 @@ impl Dialogs {
             }
         }
         for (&id, (props, press)) in &self.parts {
+            // A button with an action keeps its menu for a hold.
+            let key = if *press {
+                PropId::ContextPopover
+            } else {
+                PropId::Popovertarget
+            };
             let columns = props.carried();
             let Some(Value::Str(name)) = columns
                 .as_ref()
                 .filter(|c| {
-                    !press
-                        && c.get(PropId::Commandfor as u16).is_none()
-                        && c.get(PropId::Popovertargetaction as u16).is_none()
+                    let none = |key| c.get(key as u16).is_none();
+                    none(PropId::Commandfor)
+                        && none(PropId::Popovertargetaction)
+                        && (!press
+                            || none(PropId::Popovertarget)
+                                && props.string(StringProperty::Href).is_none())
                 })
-                .and_then(|c| c.get(PropId::Popovertarget as u16))
+                .and_then(|c| c.get(key as u16))
             else {
                 continue;
             };
@@ -282,7 +309,12 @@ impl Dialogs {
             if bar.is_none() && (grouped.contains(&menu) || !button) {
                 return Err(POPOVER_ERR.into());
             }
-            result.openers.insert(id, menu);
+            let openers = if *press {
+                &mut result.holds
+            } else {
+                &mut result.openers
+            };
+            openers.insert(id, menu);
         }
         Ok(result)
     }
@@ -319,16 +351,19 @@ impl Menus {
         let Some(id) = context_id(props) else {
             return Ok(None);
         };
-        let local = route(reader, node)
-            .and_then(|r| self.contexts.get(&r))
-            .filter(|root| dialogs.roots[root].id.as_ref() == Some(&id));
-        let root = match local {
+        let held = self.holds.get(&node);
+        if held.is_none() && props.string(StringProperty::Href).is_none() {
+            return Err(POPOVER_ERR.into());
+        }
+        let local = || {
+            route(reader, node)
+                .and_then(|r| self.contexts.get(&r))
+                .filter(|root| dialogs.roots[root].id.as_ref() == Some(&id))
+        };
+        let root = match held.or_else(local) {
             Some(&root) => root,
             None => self.nearest(reader, node, &id)?.ok_or(POPOVER_ERR)?,
         };
-        if props.string(StringProperty::Href).is_none() {
-            return Err(POPOVER_ERR.into());
-        }
         Ok(Some(exact_scene::ContextMenu::new(
             node,
             root,

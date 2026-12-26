@@ -1,6 +1,10 @@
 use exact_op::Verdict;
 use std::fs;
 
+#[cfg(unix)]
+#[path = "module/opened.rs"]
+mod opened;
+
 /// The TypeScript build itself admits the import and its grant.
 #[cfg(unix)]
 #[test]
@@ -130,50 +134,6 @@ test "empty again":
             result.findings
         );
     }
-}
-
-/// `exact open` has no store for the import, so its build refuses it, as each host's does.
-#[cfg(unix)]
-#[test]
-fn an_opened_session_refuses_kept_secrets_when_it_builds() {
-    let tmp = tempfile::tempdir().unwrap();
-    for (path, text) in [
-        (
-            "app.contract",
-            r#"component App:
-  mutation reply as shape number
-  action start:
-    send reply = load()
-  view:
-    button("Load", press=start)
-"#,
-        ),
-        (
-            "app.ts",
-            r#"import { read } from "exact:secrets"
-export const grants = "secret.keep totp.entries"
-export async function load(): Promise<number> {
-  return ((await read("totp.entries")) ?? "").length
-}
-"#,
-        ),
-    ] {
-        fs::write(tmp.path().join(path), text).unwrap();
-    }
-    let exact = |args: &[&str]| {
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_exact"));
-        command.current_dir(tmp.path()).args(args).output().unwrap()
-    };
-    let open = exact(&["open", "/", "--json"]);
-    exact(&["close"]);
-    let said: serde_json::Value = serde_json::from_slice(&open.stdout).unwrap();
-    assert!(!open.status.success(), "{said}");
-    let expected = match exact_js_ts_build::Tools::resolve() {
-        Ok(_) => "This host cannot load `exact:secrets`",
-        Err(_) => "EXACT_TS_TOOLS_DIR",
-    };
-    let message = said["findings"][0]["message"].as_str().unwrap();
-    assert!(message.contains(expected), "{said}");
 }
 
 #[cfg(unix)]
@@ -963,6 +923,43 @@ export async function countFiles(): Promise<number> {
 }
 
 #[test]
+fn seeded_a_desktop_app_moves_its_window_without_a_press() {
+    use exact_module_schema::{local, Target};
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.reader","name":"Reader"}}"#,
+    )
+    .unwrap();
+    let run = |line: &str| {
+        let arguments: Vec<String> = line.split(' ').map(String::from).collect();
+        let out = exact_cli::run(&arguments, app);
+        (out.verdict == Verdict::Pass, format!("{:?}", out.findings))
+    };
+    let (passed, said) = run("module install desktop-window");
+    assert!(passed, "{said}");
+    let page =
+        include_str!("../../modules/schema/src/local/install/desktop-window/reader.contract");
+    let guide = include_str!("../../modules/AUTHORING.md");
+    assert!(guide.contains(page), "the guide has another page");
+    fs::write(app.join("app.contract"), page).unwrap();
+    let (passed, said) = run("check macos");
+    assert!(passed, "{said}");
+    // The page moves the window when a reply arrives and at launch.
+    let schema = local::load(app, "local/desktop-window", Target::Macos).unwrap();
+    assert!(schema
+        .operations
+        .iter()
+        .all(|op| !op.requires_user_activation));
+    let (passed, said) = run("check windows");
+    assert!(passed, "{said}");
+    let (passed, said) = run("check linux");
+    let reason = "Wayland does not let an app place its window.";
+    assert!(!passed && said.contains(reason), "{said}");
+}
+
+#[test]
 fn scan_labels_from_bytes_without_camera_access() {
     use exact_module_schema::{local, Target};
     let tmp = tempfile::tempdir().unwrap();
@@ -1284,4 +1281,119 @@ fn installed_audio_and_midi_check_on_each_playback_host() {
         out.findings,
         out.result
     );
+}
+
+#[test]
+fn typescript_reads_local_auth_and_leaves_the_prompt_to_contract() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let write = |name: &str, text: &str| fs::write(app.join(name), text).unwrap();
+    write(
+        "app.json",
+        include_str!("../../modules/packages/local-auth/tests/unlock/app.json"),
+    );
+    write(
+        "app.contract",
+        r#"type Lock = { text: string }
+component App:
+  mutation lock as shape Lock
+  action read:
+    send lock = lockState()
+  view:
+    column:
+      button "Check" press=read testId="read"
+      text (match lock { case some(l) => l.text, case none => "unread" }) testId="lock"
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "no passcode":
+  answer call "canAuthenticate" with {"available":false,"biometry":"none"}
+  tap "read"
+  expect text "lock" == "Set a passcode"
+"#,
+    );
+    write(
+        "app.ts",
+        r#"import { canAuthenticate } from "@exact/local-auth"
+export async function lockState(): Promise<{ text: string }> {
+  const { available, biometry } = await canAuthenticate()
+  return { text: available ? biometry : "Set a passcode" }
+}
+"#,
+    );
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let run = |args: &[&str]| {
+        let args: Vec<_> = args.iter().map(|a| a.to_string()).collect();
+        exact_cli::run(&args, app)
+    };
+    for args in [
+        &["test"][..],
+        &["check", "ios"],
+        &["check", "android"],
+        &["check", "macos"],
+    ] {
+        let result = run(args);
+        assert_eq!(
+            result.verdict,
+            Verdict::Pass,
+            "{args:?}: {:?}",
+            result.findings
+        );
+    }
+    write(
+        "app.ts",
+        r#"import { authenticate } from "@exact/local-auth"
+export async function lockState(): Promise<{ text: string }> {
+  return { text: (await authenticate({ reason: "Unlock" })).status }
+}
+"#,
+    );
+    let result = run(&["check", "ios"]);
+    assert!(
+        format!("{:?}", result.findings).contains("contract-ts-press"),
+        "{:?}",
+        result.findings
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_plan_lists_the_info_plist_keys_of_the_app_or_refuses_them() {
+    let app = tempfile::tempdir().unwrap();
+    let source = "component App:\n  view:\n    text \"Hello\"\n";
+    fs::write(app.path().join("app.contract"), source).unwrap();
+    for host in ["ios", "macos"] {
+        let plan = |keys: serde_json::Value| {
+            let doc = serde_json::json!({
+                "app":{"id":"org.example.demo","name":"Demo"},"host":{(host):{"infoPlist":keys}}
+            });
+            fs::write(app.path().join("app.json"), doc.to_string()).unwrap();
+            exact_cli::run(&["build".into(), host.into(), "--plan".into()], app.path())
+        };
+        let keys = serde_json::json!({"SdkAppId":"a1"});
+        assert_eq!(plan(keys.clone()).result["info_plist"], keys, "{host}");
+        if host == "ios" {
+            // An app with this setting takes the standalone build.
+            let doc = serde_json::json!({
+                "app":{"id":"org.example.demo","name":"Demo"},"frame_health":{"mode":"core"},
+                "host":{"ios":{"minimumOS":"18.0","infoPlist":keys}}
+            });
+            fs::write(app.path().join("app.json"), doc.to_string()).unwrap();
+            let args = ["build", "ios", "--plan", "--sdk", "simulator"].map(String::from);
+            let result = exact_cli::run(&args, app.path());
+            assert_eq!(result.result["info_plist"], keys, "{:?}", result.findings);
+        }
+        let refused =
+            plan(serde_json::json!({"NSAppTransportSecurity":{"NSAllowsArbitraryLoads":true}}));
+        let setting = format!("host.{host}.appTransportSecurity");
+        assert_ne!(refused.exit_code, 0);
+        assert!(
+            format!("{:?}", refused.findings).contains(&setting),
+            "{:?}",
+            refused.findings
+        );
+    }
 }

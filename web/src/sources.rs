@@ -268,19 +268,13 @@ pub(crate) fn selected(plan: &Plan, pointer: exact_plan::StrId, value: &str) -> 
         format!("$pointer({value},{})", quote(pointer))
     }
 }
-const HELPERS: &str = "function $kind(v){return v===null?'null':Array.isArray(v)?'an array':({boolean:'a bool',number:'a number',string:'a string',object:'an object'})[typeof v]}function $scalar(v,t){if(typeof v!==t)throw Error('expected '+({boolean:'a bool',number:'a number',string:'a string'})[t]+', got '+$kind(v));if(t==='number'&&!Number.isFinite(v))throw Error('a number out of range');return v}function $array(v){if(!Array.isArray(v))throw Error('expected an array, got '+$kind(v));return v}function $record(v,fields){if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+$kind(v));return fields.map(([n,f,o])=>{if(!Object.hasOwn(v,n)){if(o)return null;throw Error('field `'+n+'` is missing')}try{return f(v[n])}catch(e){throw Error('field `'+n+'`: '+e.message)}})}function $pointer(v,p){for(const t of p.slice(1).split('/')){const k=t.replaceAll('~1','/').replaceAll('~0','~');if(v===null||typeof v!=='object'||!Object.hasOwn(v,k)||(Array.isArray(v)&&! /^(0|[1-9][0-9]*)$/.test(k)))throw Error('the reply has nothing at `'+p+'`');v=v[k]}return v}";
+const HELPERS: &str = "function $kind(v){return v===null?'null':Array.isArray(v)?'an array':({boolean:'a bool',number:'a number',string:'a string',object:'an object'})[typeof v]}function $scalar(v,t){if(typeof v!==t)throw Error('expected '+({boolean:'a bool',number:'a number',string:'a string'})[t]+', got '+$kind(v));if(t==='number'&&!Number.isFinite(v))throw Error('a number out of range');return v}function $array(v){if(!Array.isArray(v))throw Error('expected an array, got '+$kind(v));return v}function $record(v,fields){if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+$kind(v));return fields.map(([n,f,o])=>{if(!Object.hasOwn(v,n)){if(o)return null;throw Error('field `'+n+'` is missing')}try{return f(v[n])}catch(e){throw Error('field `'+n+'`: '+e.message)}})}";
+const POINTER: &str = "function $pointer(v,p){for(const t of p.slice(1).split('/')){const k=t.replaceAll('~1','/').replaceAll('~0','~');if(v===null||typeof v!=='object'||!Object.hasOwn(v,k)||(Array.isArray(v)&&! /^(0|[1-9][0-9]*)$/.test(k)))throw Error('the reply has nothing at `'+p+'`');v=v[k]}return v}";
 
 pub(crate) fn helpers(plan: &Plan) -> String {
-    let decode = if has_pointers(plan) {
-        HELPERS
-    } else {
-        HELPERS.split_once("function $pointer").unwrap().0
-    };
-    if request_helpers(plan) {
-        format!("{decode}{REQUEST_HELPERS}")
-    } else {
-        decode.into()
-    }
+    let pointer = pick(has_pointers(plan), POINTER);
+    let requests = pick(request_helpers(plan), REQUEST_HELPERS);
+    format!("{HELPERS}{pointer}{requests}")
 }
 
 const APPLY_FAILURE: &str = "apply({failure:['error',turn.error.message,'']})();";
@@ -474,8 +468,11 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
         }
         runtime.push_str("};\n");
     }
-    let failure = include_str!("http-failure.js");
-    runtime.push_str(&select_template(failure, "refusal", fallback));
+    let paths = (plan.refusals.iter()).any(|row| plan.str(row.field).starts_with('/'));
+    // The decoders already carry the reader when a source selects its answer with `pointer`.
+    runtime.push_if(paths && !has_pointers(plan), POINTER);
+    let failure = select_template(include_str!("http-failure.js"), "refusal-path", paths);
+    runtime.push_str(&select_template(&failure, "refusal", fallback));
     Ok(runtime)
 }
 
@@ -492,9 +489,9 @@ pub(crate) struct Failures {
 // Initial requests and later pages have independent observers.
 pub(crate) fn failures<'a>(plan: &'a Plan) -> &'a Failures {
     use exact_plan::Opcode::*;
-    plan.facts.failures.get_or_init(|| {
+    plan.facts.view.failures.get_or_init(|| {
         let mut readers = Failures {
-            payload: !plan.mutation_failures.is_empty() || plan.reads_local_failure(),
+            payload: plan.handles_failures() || plan.reads_local_failure(),
             ..Default::default()
         };
         plan.each_code(&mut |body| {
@@ -631,10 +628,7 @@ pub(crate) fn wire(
         } else if plan.resources.iter().any(|row| {
             row.each.is_empty()
                 && !crate::app_data::esm::resource(plan, row)
-                && row
-                    .args
-                    .iter()
-                    .any(|arg| crate::active::depends(plan, plan.arg(arg).expr))
+                && (row.args.iter()).any(|arg| changes(plan, plan.arg(arg).expr))
         }) {
             // A changed prop can resolve to the same request. Keep its ticket
             // until delivery unless the owner requested a fresh read.
@@ -757,12 +751,12 @@ pub(crate) fn wire(
     runtime = crate::live_replies::reopen(plan, runtime)?;
     if !asked.is_empty() {
         let current = crate::live_replies::current(plan).replace("/*asked*/", &asked);
-        runtime = runtime.replace("prepared=view()", "$settled();prepared=view()");
         runtime += &crate::events::compact_script(&current);
     }
-    if plan.shares_answers() {
+    if shares_answers(plan) {
         runtime = share_answers(plan, runtime, !asked.is_empty())?;
     }
+    runtime = before_scenes(plan, runtime, !asked.is_empty())?;
     if !extended {
         if !has_record(plan) {
             replace_section(&mut runtime, "function field(", "function snapshot(", "")?;
@@ -779,28 +773,73 @@ pub(crate) fn wire(
     Ok(runtime)
 }
 
+/// The resources whose answer resource `index` can start from. An event belongs to the connection
+/// that delivered it, so no stream gives or takes one.
+fn answer_peers<'a>(plan: &'a Plan, index: usize) -> impl Iterator<Item = usize> + 'a {
+    let streams = |id: usize| plan.facts.replies.streams(plan.resources[id].name);
+    let peers = plan.answer_peers(index);
+    peers.filter(move |&peer| !streams(index) && !streams(peer))
+}
+
+pub(crate) fn shares_answers(plan: &Plan) -> bool {
+    (0..plan.resources.len()).any(|index| answer_peers(plan, index).next().is_some())
+}
+
 /// Whether a sign-out must keep the answers before it from other resources. A login change, a
 /// reset of the router and a sign-out in another window can each be one.
 pub(crate) fn drops_answers(plan: &Plan) -> bool {
-    plan.shares_answers()
+    shares_answers(plan)
         && (crate::admission::auth::declared(plan)
             || !plan.route_guards.is_empty()
             || plan.router.is_some() && crate::routes::operations(plan).reset)
 }
 
-/// Let a changed resource start from the answer of another that calls the same function.
-fn share_answers(plan: &Plan, mut runtime: String, current: bool) -> Checked<String> {
-    let gates = choose(
+/// The call that asks what the turn needs.
+fn gate_call(runtime: &str) -> &'static str {
+    choose(
         runtime.contains("routeGates();"),
         "routeGates();",
         "gates();",
-    );
+    )
+}
+
+/// Before a scene, share the answers that the gates of its turn asked for and settle `current`.
+/// A repaint after a refused turn restores its rows and has no answer to share.
+fn before_scenes(plan: &Plan, runtime: String, current: bool) -> Checked<String> {
+    let settle = pick(current, "$settled();");
+    let share = pick(shares_answers(plan), "$shareAnswers();");
+    if settle.is_empty() && share.is_empty() {
+        return Ok(runtime);
+    }
+    let gates = gate_call(&runtime);
+    let others = |text: &str| {
+        text.replace(
+            &format!("{gates}prepared=view()"),
+            &format!("{gates}{share}prepared=view()"),
+        )
+        .replace("prepared=view()", &format!("{settle}prepared=view()"))
+    };
+    let turn = "function turn(body";
+    let scene = crate::leaf_updates::scene(plan);
+    let (before, body) = runtime.split_once(turn).ok_or("The page has no turn")?;
+    let (gated, after) = (body.split_once(scene)).ok_or("The turn prepares no scene")?;
+    Ok(format!(
+        "{}{turn}{}{share}{settle}{scene}{}",
+        others(before),
+        others(gated),
+        others(after)
+    ))
+}
+
+/// Let a changed resource start from the answer of another that calls the same function.
+fn share_answers(plan: &Plan, mut runtime: String, current: bool) -> Checked<String> {
+    let gates = gate_call(&runtime);
     let mut peers = String::new();
     let mut fixed = String::new();
     // Every other page asks again when arguments change, so its rows keep them.
     let unkept = !keyed(plan) && plan.resource_pages.is_empty() && !crate::routes::enabled(plan);
     for (index, row) in plan.resources.iter().enumerate() {
-        let of = plan.answer_peers(index).map(|peer| peer.to_string());
+        let of = answer_peers(plan, index).map(|peer| peer.to_string());
         let of = of.collect::<Vec<_>>().join(",");
         if of.is_empty() {
             continue;
@@ -811,16 +850,6 @@ fn share_answers(plan: &Plan, mut runtime: String, current: bool) -> Checked<Str
         }
     }
     runtime.patch("resources:resources.map(", "resources:$held=$hold().map(")?;
-    let first = choose(current, "$settled();prepared=view()", "prepared=view()");
-    // The repaint after a refused turn restores its rows and has no answer to share.
-    let turn = "function turn(body){";
-    let (before, body) =
-        (runtime.split_once(turn)).ok_or("The page has no turn to share answers")?;
-    let body = body.replacen(first, &format!("$shareAnswers();{first}"), 1);
-    runtime = format!("{before}{turn}{body}").replace(
-        &format!("{gates}{first}"),
-        &format!("{gates}$shareAnswers();{first}"),
-    );
     let source = include_str!("shared-answers.js");
     let source = select_template(source, "current", current);
     let source = select_template(&source, "esm", crate::app_data::esm::enabled(plan));
@@ -1114,9 +1143,10 @@ pub(crate) fn keyed(plan: &Plan) -> bool {
             let local = plan
                 .module_named(plan.str(row.source))
                 .is_some_and(|m| plan.str(m.package).starts_with("local/"));
-            // A routed session already compares each request. A router that emits no
-            // session leaves a local read to its own argument signature.
-            if plan.router.is_some() && (!local || crate::routes::enabled(plan)) {
+            // A routed session already compares each request. A page that emits no
+            // session leaves a read to its own argument signature.
+            let session = crate::routes::enabled(plan) || !local && plan.facts.development;
+            if plan.router.is_some() && session {
                 return false;
             }
             if local {
@@ -1140,11 +1170,19 @@ pub(crate) fn keyed(plan: &Plan) -> bool {
             let literal_url = !carried(plan, fetch) && plan.str(fetch.body).is_empty();
             row.args.iter().any(|arg| {
                 let code = plan.arg(arg).expr;
-                crate::active::depends(plan, code)
-                    || literal_url && crate::active::reads_state(plan, code)
+                changes(plan, code)
+                    || literal_url
+                        && !crate::active::access(plan, code, exact_plan::Opcode::LoadSlot)
+                            .is_empty()
             })
         })
     })
+}
+
+/// Whether an argument can change with a state or with what another resource answers.
+fn changes(plan: &Plan, code: exact_plan::Code) -> bool {
+    crate::active::depends(plan, code)
+        || plan.any_instruction(vec![code], |i| crate::active::reads_request_state(i.op))
 }
 
 pub(crate) fn family_member(

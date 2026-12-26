@@ -34,7 +34,7 @@ pub use code::{
     resource_evaluation_order, text_export_required, wheel_consumption, ClipboardSite,
 };
 mod code;
-#[cfg(any(exact_host_appkit, exact_key_routes))]
+#[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
 pub use code::bubbling_keys;
 #[cfg(not(exact_core_no_std))]
 pub use code::declares_text_export;
@@ -113,6 +113,12 @@ const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_e
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
 /// URLs and the share sheet.
 pub const ANDROID_URL_BRIDGE: bool = cfg!(exact_android_open_url);
+/// Whether a field can report `paste`. An update cannot bring the handler to an app without it.
+pub const PASTES: bool = cfg!(any(
+    not(exact_core_product),
+    exact_core_dynamic,
+    exact_paste
+));
 /// Whether the host tells the hours that a person chose.
 pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
 /// Whether the host tells the first day of the week that a person chose.
@@ -127,6 +133,8 @@ pub use queries::{
     share_required, shares_stream, shares_streams, sounds_required, surface_resource_reads,
     uses_range_frame, FRAME_EVENTS,
 };
+mod button_subtitles;
+pub use button_subtitles::button_subtitles;
 mod mounts;
 mod regions;
 mod sites;
@@ -134,7 +142,7 @@ mod state;
 pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
-pub use mounts::{ancestor_nodes, ComponentCache, Mounts};
+pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
 pub use sites::literal_text;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, cuts_middle,
@@ -229,6 +237,8 @@ pub struct ListRows {
 }
 
 mod atoms;
+#[cfg(not(exact_core_product))]
+pub mod authored;
 mod columns;
 mod links;
 pub use atoms::{AtomLength, AtomLink, AtomPaint, AtomRoom};
@@ -281,18 +291,22 @@ pub struct Decoder {
 }
 
 impl Decoder {
+    #[inline]
     pub const fn new(properties: u32, paged: bool) -> Self {
         Self::select(properties, paged, false, false)
     }
 
+    #[inline]
     pub const fn with_failures(properties: u32, paged: bool) -> Self {
         Self::select(properties, paged, true, false)
     }
 
+    #[inline]
     pub const fn with_timer_delays(properties: u32, paged: bool, failures: bool) -> Self {
         Self::select(properties, paged, failures, true)
     }
 
+    #[inline]
     const fn select(properties: u32, paged: bool, failures: bool, timer_delays: bool) -> Self {
         let tables = exact_plan::input::Tables {
             components: properties & DECODE_COMPONENTS != 0,
@@ -316,6 +330,7 @@ impl Decoder {
         }
     }
 
+    #[inline]
     pub const fn with_field_defaults(self) -> Self {
         #[cfg(exact_field_defaults)]
         {
@@ -335,6 +350,7 @@ impl Decoder {
         }
     }
 
+    #[inline]
     pub const fn with_functions(self) -> Self {
         #[cfg(exact_functions)]
         {
@@ -348,6 +364,7 @@ impl Decoder {
     }
 
     #[cfg_attr(not(exact_live_reads), allow(unused_mut))]
+    #[inline]
     pub const fn with_live_reads(mut self) -> Self {
         #[cfg(exact_live_reads)]
         {
@@ -358,6 +375,7 @@ impl Decoder {
     }
 
     #[cfg_attr(not(exact_timeouts), allow(unused_mut))]
+    #[inline]
     pub const fn with_timeouts(mut self) -> Self {
         #[cfg(exact_timeouts)]
         {
@@ -367,6 +385,7 @@ impl Decoder {
         self
     }
 
+    #[inline]
     pub const fn with_refusals(mut self) -> Self {
         self.tables.refusals = true;
         self.validate = self.tables.validator();
@@ -426,7 +445,7 @@ fn word_binding(b: &exact_plan::BindingsRow, native: bool) -> bool {
         || b.is_prop(Type)
         || b.is_prop(SemanticTag)
         || b.is_prop(AccessibilityRole)
-        || (native && b.is_prop(NavigationBar))
+        || (native && (b.is_prop(NavigationBar) || b.is_prop(AccessibilityActions)))
         || (!native && (b.is_prop(NavigationDetent) || b.is_prop(NavigationGrabber)))
 }
 
@@ -454,6 +473,11 @@ pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
 }
 
+/// Whether an element offers the presses of other buttons to assistive technology.
+pub fn access_actions(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityActions)
+}
+
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
     plan.bindings
         .iter()
@@ -472,6 +496,15 @@ pub fn field_decorations(plan: &Plan) -> bool {
 /// Whether a text or a field supplies faces for its atoms, which need a reader on the host.
 pub fn atom_faces(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AtomFaces)
+}
+
+/// Whether a press on a pill runs an action.
+pub fn atom_press(plan: &Plan) -> bool {
+    atom_faces(plan)
+        && plan
+            .handlers
+            .iter()
+            .any(|h| h.event == exact_plan::EventKind::Atompress)
 }
 
 /// Whether a field supplies them, which draws and edits its atoms as pills.
@@ -653,7 +686,7 @@ impl Links {
             && (host.supports_clipboard()
                 || host == AdmissionHost::Portable && self.clipboard.is_some());
         let routes = appkit || (uikit && cfg!(any(not(exact_native), exact_key_routes)));
-        let players = AUDIO_REPORTS && (uikit || host == AdmissionHost::AndroidCanvas);
+        let players = AUDIO_REPORTS && (apple || host == AdmissionHost::AndroidCanvas);
         let image_errors = apple
             || players
             || host == AdmissionHost::Gtk
@@ -680,10 +713,8 @@ impl Links {
             // UIKIT_TEST drives resize and pointer handlers directly and draws nothing. A
             // native presenter still has to implement each capability.
             if authored
-                && (matches!(
-                    key,
-                    "handlers.event.resize" | "handlers.event.paste" | "value.style.user_select"
-                ) || support::drawing_value(key))
+                && (matches!(key, "handlers.event.resize" | "value.style.user_select")
+                    || support::drawing_value(key))
             {
                 return Some(Lower::Metadata);
             }
@@ -773,6 +804,8 @@ impl Links {
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.compositionend"))
+                .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
+                .or_else(|| metadata(support::ATOM_PRESS && apple && key == "handlers.event.atompress"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
                     "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror")))
@@ -784,7 +817,7 @@ impl Links {
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((appkit || authored) && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup")))
-                .or_else(|| metadata(appkit && (matches!(key, "handlers.event.paste" | "timers.wait.2")
+                .or_else(|| metadata(appkit && (key == "timers.wait.2"
                     || (support::WHEEL_ROWS && support::APPKIT_WHEEL_EVENTS.contains(&key)))))
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,

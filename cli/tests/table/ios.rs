@@ -525,6 +525,35 @@ fn distinguishes_computed_touch_action_from_other_computed_styles() {
 }
 
 #[test]
+fn native_checks_warn_about_settings_that_only_the_web_uses() {
+    let source = br#"routes nav:
+  home "/"
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      text "Trips"
+"#;
+    let manifest = br#"{
+      "app": {"id": "com.example.trips", "name": "Trips"},
+      "shortcuts": [{"name": "Trips", "url": "/"}],
+      "file_handlers": []
+    }"#;
+    let files: super::Files = &[("app.contract", source), ("app.json", manifest)];
+    for host in ["ios", "android", "macos"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        let [warning] = out.findings.as_slice() else {
+            panic!("{host}: {:?}", out.findings);
+        };
+        assert_eq!(warning.id, "check.warning");
+        assert_eq!(warning.actual.as_deref(), Some("shortcuts"));
+    }
+    assert!(run("exact check web", files).0.findings.is_empty());
+}
+
+#[test]
 fn ios_warns_only_for_purposes_missing_from_the_selected_providers() {
     let source = br#"use allowed from "local/where"
 use scan from "local/camera"
@@ -753,9 +782,15 @@ component App:",
         for n in notes:
           text n.title
 ";
-    let mut world: serde_json::Value = serde_json::from_slice(manifest).unwrap();
-    world["worlds"] = serde_json::json!({"world":"exact-game-plant-life"});
-    let world = world.to_string();
+    let drawn = |key: &str, drawer: &str| {
+        let mut drawn: serde_json::Value = serde_json::from_slice(manifest).unwrap();
+        drawn[key] = serde_json::json!({"world": drawer});
+        (key.to_owned(), drawn.to_string())
+    };
+    let drawn = [
+        drawn("worlds", "exact-game-plant-life"),
+        drawn("surfaces", "meter_view::Meter"),
+    ];
     let canvas = format!(
         "{}      canvas surface=world() width=40 height=32\n",
         String::from_utf8_lossy(entry)
@@ -789,14 +824,16 @@ component App:",
             if host == "android" {
                 refuse(&format!("{command} --host-pack stage"), &files, "host pack");
             } else {
-                refuse(
-                    &command,
-                    &[
-                        ("app.json", world.as_bytes()),
-                        ("app.contract", canvas.as_bytes()),
-                    ],
-                    "worlds",
-                );
+                for (key, manifest) in &drawn {
+                    refuse(
+                        &command,
+                        &[
+                            ("app.json", manifest.as_bytes()),
+                            ("app.contract", canvas.as_bytes()),
+                        ],
+                        key,
+                    );
+                }
             }
         }
     }
@@ -829,6 +866,74 @@ component App:",
             assert!(out.findings[0].message.contains("Windows"));
         }
     }
+}
+
+#[test]
+fn contacts_answer_on_supported_hosts_without_a_permission() {
+    let entry = include_str!("../../../modules/packages/contacts/tests/invite/app.contract");
+    let manifest = include_str!("../../../modules/packages/contacts/tests/invite/app.json");
+    let tests = include_bytes!("../../../modules/packages/contacts/tests/invite/app.test.contract");
+    let files = [
+        ("app.json", manifest.as_bytes()),
+        ("app.contract", entry.as_bytes()),
+        ("app.test.contract", &tests[..]),
+    ];
+    for op in [
+        "exact check ios",
+        "exact check android",
+        "exact check web",
+        "exact test",
+    ] {
+        let (out, _) = run(op, &files);
+        assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+    }
+    for host in ["macos", "linux", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        let refusal = finding(&out, "[contract-module-target-unsupported]");
+        assert!(refusal.is_some(), "{host}: {:?}", out.findings);
+    }
+    // `exact check` does not take tvOS.
+    let app = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../modules/packages/contacts/tests/invite"
+    );
+    let errors = contract::preflight(std::path::Path::new(app), Some("tvos")).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.remedy.contains("selectContacts")),
+        "{errors:?}"
+    );
+    let unknown = entry.replace(r#"["email"]"#, r#"["phone"]"#);
+    let (out, _) = run(
+        "exact check ios",
+        &[files[0], ("app.contract", unknown.as_bytes())],
+    );
+    assert!(finding(&out, "[type-argument]").is_some());
+
+    let with = |rest: &str| {
+        let manifest = manifest.replace(r#"["@exact/contacts"]"#, rest);
+        run(
+            "exact check android",
+            &[("app.json", manifest.as_bytes()), files[1]],
+        )
+        .0
+    };
+    let refuses = |out: &exact_op::Envelope| {
+        let mut findings = out.findings.iter();
+        findings.any(|f| format!("{f:?}").contains("needs no permission"))
+    };
+    let reads = r#""permissions": {"android.permission.READ_CONTACTS": "Invites friends."}"#;
+    for asked in [
+        r#""grants": ["contacts.pick"]"#,
+        r#""grants": ["device.contacts"]"#,
+        r#""apple": {"permissions": {"NSContactsUsageDescription": "Invites friends."}}"#,
+        reads,
+    ] {
+        let out = with(&format!(r#"["@exact/contacts"], {asked}"#));
+        assert!(refuses(&out), "{asked}: {:?}", out.findings);
+    }
+    // The app's own module can read the address book.
+    let out = with(&format!(r#"["@exact/contacts", "local/book"], {reads}"#));
+    assert!(!refuses(&out), "{:?}", out.findings);
 }
 
 #[test]
@@ -958,6 +1063,70 @@ test "{status}":
     let report = format!("{:?} {}", out.findings, out.result);
     assert!(report.contains("cancelled") && report.contains("other"));
     assert!(!report.contains(secret), "{report}");
+}
+
+#[test]
+fn local_auth_answers_on_supported_hosts() {
+    let entry = include_bytes!("../../../modules/packages/local-auth/tests/unlock/app.contract");
+    let manifest = include_bytes!("../../../modules/packages/local-auth/tests/unlock/app.json");
+    let tests =
+        include_bytes!("../../../modules/packages/local-auth/tests/unlock/app.test.contract");
+    let files = [
+        ("app.json", &manifest[..]),
+        ("app.contract", &entry[..]),
+        ("app.test.contract", &tests[..]),
+    ];
+    for op in [
+        "exact check ios",
+        "exact check android",
+        "exact check macos",
+        "exact test",
+    ] {
+        let (out, _) = run(op, &files);
+        assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+    }
+    for host in ["web", "linux", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        let id = "contract-module-target-unsupported";
+        // The web names the finding itself; the other hosts report the compiler's.
+        let refused =
+            out.findings.iter().any(|f| f.id == id) || finding(&out, &format!("[{id}]")).is_some();
+        assert!(refused, "{host}: {:?}", out.findings);
+    }
+    // Touch ID needs no explanation.
+    let silent = String::from_utf8_lossy(manifest)
+        .replace("NSFaceIDUsageDescription", "NSCameraUsageDescription");
+    let (out, _) = run(
+        "exact check macos",
+        &[("app.json", silent.as_bytes()), files[1]],
+    );
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    for (host, from, to, code) in [
+        ("ios", r#"["local-auth"]"#, "[]", "manifest-grant-missing"),
+        (
+            "ios",
+            "NSFaceIDUsageDescription",
+            "NSCameraUsageDescription",
+            "manifest-usage-description-missing",
+        ),
+        (
+            "android",
+            "android.permission.USE_BIOMETRIC",
+            "android.permission.CAMERA",
+            "manifest-android-permission-missing",
+        ),
+    ] {
+        let lacking = String::from_utf8_lossy(manifest).replace(from, to);
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.json", lacking.as_bytes()), files[1]],
+        );
+        assert!(
+            finding(&out, &format!("[{code}]")).is_some(),
+            "{host} {code}: {:?}",
+            out.findings
+        );
+    }
 }
 
 #[test]

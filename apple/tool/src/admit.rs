@@ -515,14 +515,19 @@ pub fn check_ios_plan(
         ));
     }
     let tier2 = !is_origin && selection::needs_tier2_text(plan);
-    if let Err(finding) = build::check_worlds(app_dir, &manifest.json) {
-        let mut error = app_error(finding.actual, finding.message, finding.expected);
-        error.range = finding.range;
-        refusals.push(error);
+    match build::check_worlds(app_dir, &manifest.json) {
+        Ok((rows, _)) => refusals.extend(
+            build::canvas_refusals(plan, &rows)
+                .into_iter()
+                .map(|message| app_error(Some("surfaces".into()), message, None)),
+        ),
+        Err(finding) => {
+            let mut error = app_error(finding.actual, finding.message, finding.expected);
+            error.range = finding.range;
+            refusals.push(error);
+        }
     }
-    let has_world = manifest.json["worlds"]
-        .as_object()
-        .is_some_and(|worlds| !worlds.is_empty());
+    let has_world = manifest.draws_in_rust();
     let canvas = !has_world && selection::app_drawers_requested(plan, app_dir, false);
     let standalone = !is_origin && !canvas && !has_world;
     if let Err(message) = build::widgets::check(&manifest, plan, standalone) {
@@ -586,6 +591,7 @@ pub fn check_ios_plan(
             ..Default::default()
         });
     }
+    refusals.extend(paste_refusals(plan, canvas, is_origin));
     refusals.extend(inspect_scene(plan, canvas, has_world).refusals);
     if selection::has_node(plan, NodeType::Svg) {
         let (_, vector_refusals) = exact_vector::lower::lower_plan(plan, None);
@@ -663,13 +669,16 @@ pub fn check_ios_plan(
         .err(),
         Ok(_) => None,
     };
-    if let Some(message) = mode_error {
-        refusals.push(app_error(
-            Some("host.ios.backgroundModes".into()),
-            message,
-            None,
-        ));
-        // Package resolution would report the invalid mode again. Check links
+    let info_keys = modules::info_keys(&manifest.json, exact_module_schema::Target::Ios);
+    let invalid = [
+        ("host.ios.backgroundModes", mode_error),
+        ("host.ios.infoPlist", info_keys.err()),
+    ];
+    if invalid.iter().any(|(_, message)| message.is_some()) {
+        for (key, message) in invalid {
+            refusals.extend(message.map(|m| app_error(Some(key.into()), m, None)));
+        }
+        // Package resolution would report the invalid setting again. Check links
         // with the same provider declarations as the iOS build plan.
         if let Err(message) = exact_apple_stamp::classify::check_protocols(app_dir, &manifest, plan)
         {
@@ -792,6 +801,53 @@ fn scrolls(plan: &Plan, node: &NodesRow) -> bool {
                     matches!(word, "visible" | "hidden" | "clip")
                 })
         })
+}
+
+/// A field reports a paste only where the app links its own editor for it.
+fn paste_refusals(
+    plan: &Plan,
+    canvas: bool,
+    is_origin: bool,
+) -> impl Iterator<Item = IosAdmissionRefusal> + '_ {
+    let paste = exact_plan::EventKind::Paste;
+    let alerts = selection::alert_nodes(plan, |n| exact_core_plan::handles(plan, n, paste));
+    let mut unlinked = Vec::new();
+    let mut other = Vec::new();
+    for (id, node) in exact_core_plan::native_tables::listeners(plan, paste) {
+        if inactive_site(plan, id) {
+            continue;
+        }
+        if canvas || is_origin {
+            unlinked.push(id);
+        } else if !exact_core_plan::hears_paste(plan, &node) || alerts.contains(&id) {
+            other.push(id);
+        }
+    }
+    [
+        (
+            unlinked,
+            if is_origin {
+                "an iOS Origin app cannot hand pasted files to its server"
+            } else {
+                "UIKit with Canvas cannot report `paste`"
+            },
+            "Use `input` or `change` to read the updated field value, including pasted text.",
+        ),
+        (
+            other,
+            "`paste=` needs a `textarea` or a one-line text `input` on iOS",
+            "Move `paste=` to the `textarea` or `input` that takes the keyboard. Password, search and `multiple` inputs and the fields of an alert keep UIKit's paste.",
+        ),
+    ]
+    .into_iter()
+    .filter(|(nodes, ..)| !nodes.is_empty())
+    .map(|(nodes, message, guidance)| IosAdmissionRefusal {
+        key: Some("handlers.event.paste".into()),
+        message: message.into(),
+        guidance: Some(guidance.into()),
+        nodes,
+        ..Default::default()
+    })
 }
 
 fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
@@ -1067,6 +1123,7 @@ pub(crate) fn check_product(
         }
     }
     let mut scene = inspect_scene(plan, canvas, has_world);
+    scene.refusals.extend(paste_refusals(plan, canvas, false));
     match ios_packages(plan, app_dir) {
         Ok(packages) if scene.refusals.is_empty() && other.is_empty() => {
             return Ok((scene.bar_menus, packages));

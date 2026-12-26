@@ -338,6 +338,7 @@ pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
         || selection_actions(plan)
         || marked_input(plan)
         || composition_end(plan)
+        || paste(plan)
         || exact_core_link::plan_paints_accent(plan)
         || selects_style(plan, |id| {
             exact_core_plan::paint::field(id.name()).is_some_and(|field| field.is_timeline())
@@ -437,7 +438,7 @@ pub fn appearance(plan: &Plan) -> bool {
                     StyleId::OutlineStyle | StyleId::PositionArea | StyleId::ScrollBehavior
                 ))
                 || field.starts_with("border_")
-                || ["overflow_x", "overflow_y"].contains(&field)
+                || ["order", "overflow_x", "overflow_y"].contains(&field)
         })
 }
 
@@ -463,10 +464,13 @@ fn paint_style(style: StyleId) -> bool {
 }
 
 pub(crate) use exact_core_link::plan_uses_background_layers as background_layers;
-pub(crate) use exact_core_plan::native_tables::uikit_popover_side as popover_side;
+pub use exact_core_plan::native_tables::popover_anchor as mac_popover_anchor;
+pub(crate) use exact_core_plan::native_tables::{
+    uikit_popover_anchor as popover_anchor, uikit_popover_side as popover_side,
+};
 
 pub fn mac_popover_side(plan: &Plan) -> bool {
-    selects_style(plan, |style| style == StyleId::PositionArea)
+    mac_popover_anchor(plan) || selects_style(plan, |style| style == StyleId::PositionArea)
 }
 
 pub(crate) fn emits_paint(plan: &Plan) -> bool {
@@ -542,7 +546,7 @@ pub fn native(plan: &Plan, kind: &str) -> bool {
 }
 
 mod fields;
-pub(crate) use exact_core_plan::native_tables::uses_field_length as field_length;
+pub use exact_core_plan::native_tables::uses_field_length as field_length;
 pub use exact_core_plan::native_tables::uses_text_popover as text_popover;
 pub use exact_origin_state::time::{reads_region, reads_wall_clock};
 pub use fields::{
@@ -551,8 +555,8 @@ pub use fields::{
     prompt_fields, search_field, spaced_field, textarea, textarea_input,
 };
 pub(crate) use fields::{
-    field_completion, field_handles, field_insets, field_policy, field_refuses, markdown_menu,
-    secure_field_text, DatePickers,
+    alert_nodes, field_completion, field_handles, field_insets, field_policy, field_refuses,
+    markdown_menu, secure_field_text, DatePickers,
 };
 
 pub(crate) fn textarea_dismissal(plan: &Plan) -> bool {
@@ -561,6 +565,11 @@ pub(crate) fn textarea_dismissal(plan: &Plan) -> bool {
 
 pub(crate) fn composition_end(plan: &Plan) -> bool {
     field_handles(plan, EventKind::Compositionend)
+}
+
+/// Whether a text field hands pasted text and files to the app.
+pub(crate) fn paste(plan: &Plan) -> bool {
+    field_handles(plan, EventKind::Paste)
 }
 
 pub(crate) fn marked_input(plan: &Plan) -> bool {
@@ -719,13 +728,14 @@ pub(crate) fn style_refusals_for_product(
             parents.extend(mounts.ancestors(&node).into_iter().map(|id| id.0));
         }
     }
-    let leaf = classify::leaf_test(plan);
+    let leaf = exact_core_plan::leaf_test(plan);
+    let hidden = mounts.hidden_content(&leaf);
     let anchored = exact_apple_stamp::popovers::anchored(mounts, crate::admit::inactive_site);
     classify::uikit_style_nodes(plan, vectors)
         .flat_map(|(i, n, styles)| {
             let gesture = exact_apple_stamp::gesture::has_gesture(plan, &n);
             let site = NodesId(i as u32);
-            let mut style = classify::uikit_node_style(site, &opt_outs, &leaf, &anchored);
+            let mut style = classify::uikit_node_style(site, &opt_outs, &leaf, &hidden, &anchored);
             let reorder_handle = has_prop(plan, &n, PropId::ReorderFor);
             let (parents, promoted) = (&parents, &promoted);
             let promoted_here = std::cell::LazyCell::new(move || {
@@ -792,6 +802,32 @@ pub(crate) fn smooth_end_reveal(plan: &Plan) -> bool {
                     && options[2] == Some("smooth");
                 options = [options[1], options[2], (ins.op == Opcode::Str).then(word)];
                 matched
+            })
+    })
+}
+
+/// Whether a reveal of a list's row is smooth. The behavior is always a literal, and the outer row
+/// and the offset after it can take several instructions, so the word counts anywhere since the last
+/// stored value or command.
+pub(crate) fn smooth_row_reveal(plan: &Plan) -> bool {
+    use exact_plan::{Opcode, StrId};
+    plan.actions.iter().any(|action| {
+        let mut smooth = false;
+        instructions_of(plan.read_code_at(action.body).0)
+            .flatten()
+            .any(|ins| {
+                let word = || plan.str(StrId(ins.args[0] as u32));
+                match ins.op {
+                    Opcode::Str => smooth |= word() == "smooth",
+                    Opcode::StoreSlot => smooth = false,
+                    Opcode::Command => {
+                        return core::mem::take(&mut smooth)
+                            && ins.args[1] == 7
+                            && word() == "scrollIntoView"
+                    }
+                    _ => {}
+                }
+                false
             })
     })
 }
@@ -879,6 +915,12 @@ pub fn accessibility(plan: &Plan) -> bool {
     hrefs(plan)
         || accessibility_rows(plan, None)
         || exact_core_plan::presentation::has_swipe_groups(plan)
+        || exact_core_plan::access_actions(plan)
+}
+
+/// Whether an element says that the content it opens is shown.
+pub(crate) fn disclosures(plan: &Plan) -> bool {
+    native_property(plan, &[PropId::AccessibilityExpanded])
 }
 
 pub fn landmarks(plan: &Plan) -> bool {

@@ -10,7 +10,7 @@ const HTML = /\.html?$/i;
 const hashes = "(?: 'sha256-[A-Za-z0-9+/]{43}=')";
 const origin = ' (?:https?|wss?)://[a-zA-Z0-9.\\[\\]:-]+';
 const policyShape = head => new RegExp(
-  "^script-src 'self'" + hashes + (head ? '*' : '+') + "( blob:)?( 'wasm-unsafe-eval')?"
+  "^script-src 'self'" + hashes + "*( blob:)?( 'wasm-unsafe-eval')?"
   + (head ? '(?:' + origin + ')*' : '')
   + "; worker-src '(?:none|self)'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
   + (head ? "(?:; connect-src 'self'(?:" + origin + ")+)?(?:; img-src 'self' data:(?:" + origin + ")+)?" : '')
@@ -41,9 +41,9 @@ function queryKey(query) {
   return JSON.stringify([...values].sort(([a], [b]) => Buffer.compare(Buffer.from(a), Buffer.from(b))));
 }
 
-// Read the script bodies from emitted HTML, skipping comments, quoted
-// attributes and raw-text bodies that may themselves contain markup.
-function* inlineScripts(html) {
+// Read the scripts from emitted HTML, `linked` when a file holds the body, skipping comments,
+// quoted attributes and raw-text bodies that may themselves contain markup.
+function* pageScripts(html) {
   let inHead = false;
   const tags = /<!--[\s\S]*?-->|<(\/?)([a-z][^\s/>]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
   for (let tag; (tag = tags.exec(html));) {
@@ -61,8 +61,8 @@ function* inlineScripts(html) {
       ([, key, double, single, bare]) => [key.toLowerCase(), double ?? single ?? bare ?? '']));
     const type = attributes.get('type')?.trim().toLowerCase();
     const regionBoot = attributes.has('data-exact-region-boot');
-    if (regionBoot || !attributes.has('src') && type !== 'application/json' && type !== 'application/ld+json') {
-      yield {body, type, regionBoot, inHead};
+    if (regionBoot || type !== 'application/json' && type !== 'application/ld+json') {
+      yield {body, type, regionBoot, inHead, linked: !regionBoot && attributes.has('src')};
     }
   }
 }
@@ -185,7 +185,10 @@ export function staticPublication(dist) {
     }
   }
   const reader = result.reader_policies;
-  if (reader && (result.regions || !routed && Object.keys(reader).join() !== 'index.html')) {
+  // A split client shell with a reader records the same policy under both names.
+  const split = result.regions, splitReader = !!reader && split?.client_shell === true;
+  if (reader && (split && (!splitReader || JSON.stringify(split.policies) !== JSON.stringify(reader))
+      || !routed && Object.keys(reader).join() !== 'index.html')) {
     throw Error('Live Markdown requires a standalone publication');
   }
   const worker = result.reader_worker;
@@ -196,11 +199,13 @@ export function staticPublication(dist) {
     throw Error('Invalid recorded app worker');
   }
   const localWorkers = result.local_workers ?? false;
-  if (localWorkers !== false && (localWorkers !== true
-      || !['exact-pkg/local/', 'exact-app-modules/'].every(from => [...files.keys()].some(file => file.startsWith(from))))) {
+  const holds = directory => [...files.keys()].some(file => file.startsWith(directory));
+  if (localWorkers !== false && (localWorkers !== true || !holds('exact-pkg/local/')
+      || !holds('exact-app-modules/') && !holds('exact-pkg/barcode-scanner/'))) {
     throw Error('Invalid recorded local workers');
   }
   const policies = new Map(Object.entries(result.regions?.policies ?? reader ?? {}));
+  const gestures = [...files.keys()].some(file => /^motion\.[0-9a-f]{12}\.wasm$/.test(file));
   const shape = policyShape(!!result.head_policies);
   const plain = new Map(Object.entries(result.head_policies ?? {}));
   for (const [file, policy] of plain) {
@@ -211,7 +216,7 @@ export function staticPublication(dist) {
     if (!files.has(file) || !HTML.test(file) || typeof policy !== 'string' || !shape.test(policy)
         || policy.includes("; worker-src 'self';") !== (!!worker && !plain.has(file) || localWorkers || ['exact-offline.js', 'exact-pkg/notifications/push-worker.js'].some(file => files.has(file)))
         || (worker && policy.includes(" blob:"))
-        || policy.includes(" 'wasm-unsafe-eval'") !== (!!reader && !plain.has(file))) {
+        || policy.includes(" 'wasm-unsafe-eval'") !== ((!!reader || split?.client_shell === true && gestures) && !plain.has(file))) {
       throw Error('Invalid recorded policy for ' + file);
     }
   }
@@ -257,7 +262,7 @@ export function staticPublication(dist) {
     if (!single) moduleTarget(continuation, 'The region continuation');
     for (const url of templateURLs) moduleTarget(url, 'A region template');
     if (shell) {
-      if (!result.regions.data || sharedURL || press || !policies.has('index.html') || policies.size - plain.size !== 1) {
+      if (!result.regions.data || sharedURL || press || !policies.has('index.html')) {
         throw Error('Invalid shared client shell');
       }
     } else if (!single) checkPaths(checked(continuation.slice(1)).toString('utf8'));
@@ -305,17 +310,18 @@ export function staticPublication(dist) {
 
   for (const file of names) {
     if (!HTML.test(file)) continue;
-    const scripts = [...inlineScripts(checked(file).toString('utf8'))];
+    const all = [...pageScripts(checked(file).toString('utf8'))];
+    const scripts = all.filter(({linked}) => !linked);
     const policy = policies.get(file);
     const maps = scripts.filter(({type}) => type === 'importmap');
     const source = 'The import map for ' + file;
     if (maps.length > 1) throw Error(source + ' must appear once');
-    if (maps[0]?.inHead && (plain.has(file) || reader)) {
+    if (maps[0]?.inHead && (plain.has(file) || reader && !splitReader)) {
       if (!validSiteMap(JSON.parse(maps[0].body))) throw Error(source + ' conflicts with reserved route modules');
       maps.pop();
     }
     const sharedBoot = scripts.some(({regionBoot}) => regionBoot);
-    if (!policy && (sharedBoot || maps.length || reader && scripts.length || result.head_policies && scripts.some(s => s.inHead))) {
+    if (!policy && (sharedBoot || maps.length || reader && all.length || result.head_policies && scripts.some(s => s.inHead))) {
       throw Error('Missing recorded policy for ' + file);
     }
     if (policy) {
@@ -328,7 +334,7 @@ export function staticPublication(dist) {
         if (maps.length || sharedBoot || policy.includes(' blob:') || entries?.[file]) throw Error('Invalid page policy for ' + file);
         continue;
       }
-      if (reader) {
+      if (reader && !splitReader) {
         if (maps.length || sharedBoot || policy.includes(' blob:')) throw Error('Invalid standalone reader policy');
         continue;
       }
@@ -377,12 +383,15 @@ export function staticPublication(dist) {
       }
       if (shell) {
         const boots = scripts.filter(({body}) => body.startsWith('{const regionContinuation='));
-        if (servedBy.size !== 1 || patterns[entry.route] !== '/' || boots.length !== 1
-            || openedContinuation(boots[0].body.slice(1), file) !== continuation) {
+        if (boots.length !== 1 || openedContinuation(boots[0].body.slice(1), file) !== continuation) {
           throw Error('Invalid shared client shell for ' + file);
         }
         const {body} = boots[0];
         checkPaths(body.slice(body.indexOf(';') + 1));
+      }
+      // The root document serves every pattern. A page head or an entry has a document of its own.
+      if (shell && file === 'index.html') {
+        if (patterns[entry.route] !== '/') throw Error('Invalid shared client shell for ' + file);
         const expected = new Set(Object.entries(patterns).map(([name, pattern]) => {
           if (!Object.hasOwn(templates, name)) throw Error('Missing client shell template for ' + name);
           return pattern;

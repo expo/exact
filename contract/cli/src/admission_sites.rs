@@ -129,12 +129,13 @@ fn middle_ellipsis_refusals(
     target: &str,
     map: Option<&SourceMap>,
 ) -> Vec<CompileError> {
-    use exact_core_plan::{cuts_middle, node_bindings, plain_line};
+    use exact_core_plan::{cuts_middle, leaf_test, node_bindings, plain_line};
     let draws = matches!(target, "ios" | "macos" | "android" | "linux");
+    let leaf = leaf_test(plan);
     let mut errors = Vec::new();
     for (index, node) in plan.nodes.iter().enumerate() {
         let asks = node_bindings(plan, &node).any(|b| cuts_middle(plan, &b));
-        if !asks || draws && plain_line(plan, NodesId(index as u32)) {
+        if !asks || draws && plain_line(plan, NodesId(index as u32), &leaf) {
             continue;
         }
         let message = if draws {
@@ -458,6 +459,12 @@ impl SourceMap {
         if let Some(span) = sites.dialog_bind.filter(|_| target != "web") {
             errors.push(crate::module_targets::dialog_bind_refusal(target, span));
         }
+        if let Some(error) = sites
+            .access_actions
+            .and_then(|span| crate::module_targets::access_actions_refusal(target, span))
+        {
+            errors.push(error);
+        }
         if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
             errors.push(refusal(
                 "lower-attr-tag", span,
@@ -560,6 +567,15 @@ impl SourceMap {
                     "`{target}` does not support `frame-sizing`. Omit `frame-sizing` or target web."
                 ),
             ));
+        }
+        if target != "ios" {
+            for &span in &sites.button_subtitles {
+                errors.push(refusal(
+                    "lower-button-style-attr",
+                    span,
+                    format!("`{target}` shows the two `text`s of a native button on one line and cannot stack them. Write one `text`, or a custom button (`appearance=\"none\"`) with both, or target web or iOS."),
+                ));
+            }
         }
         let plays_axes = matches!(target, "ios" | "macos");
         if let Some(span) = sites.scale_pair.filter(|_| !plays_axes) {

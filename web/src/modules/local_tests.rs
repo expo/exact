@@ -375,6 +375,26 @@ module:
 }
 
 #[test]
+fn a_map_publishes_its_pictures_and_may_miss_optional_fields() {
+    use exact_module_schema::{local::maps, TypeRef};
+    let app = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../modules/packages/maps/tests/places/app.contract");
+    let compiled = contract::compile_path(&app).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let mut images = crate::assets::map_images(&plan);
+    images.sort();
+    assert_eq!(images, ["assets/cafe-on.png", "assets/cafe.png"]);
+
+    let api = super::local::provider_api(&maps::projected(true));
+    let optional = serde_json::json!(TypeRef::Option {
+        inner: Box::new(TypeRef::String { max_bytes: None }),
+    });
+    for field in ["title", "anchor"] {
+        assert_eq!(api["types"]["MapMarker"][field], optional, "{field}");
+    }
+}
+
+#[test]
 fn local_reads_keep_literal_arguments_scalar_and_check_page_inputs() {
     use crate::resource::sources;
     let tmp = tempfile::tempdir().unwrap();
@@ -647,6 +667,65 @@ fn a_provider_that_names_no_file_of_modules_web_is_refused() {
     }
     let why = refusal("address('worker.mjs')", &[]);
     assert!(why.contains("has no files"), "{why}");
+}
+
+#[test]
+fn a_provider_addresses_the_files_that_the_app_lists() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = r#"import { moduleURL } from "exact:modules";
+export const roster = {"viewer-view": {view: class {
+  constructor({element}) {
+    element.title = moduleURL("assets/words/en.wav");
+  }
+}}};
+"#;
+    let app = viewer(tmp.path(), source, &[]);
+    let word = app.join("assets/words/en.wav");
+    fs::create_dir_all(word.parent().unwrap()).unwrap();
+    fs::write(&word, "one").unwrap();
+    let build = |out: &str| crate::build(&crate::tests::options(&app, &tmp.path().join(out)));
+
+    let why = format!("{:?}", build("unlisted").findings);
+    assert!(why.contains("`assets` in app.json"), "{why}");
+
+    let manifest = fs::read_to_string(app.join("app.json")).unwrap();
+    let list = |path: &str| {
+        let listed = manifest.replace(
+            "\"packages\"",
+            &format!("\"assets\":[{path:?}],\"packages\""),
+        );
+        fs::write(app.join("app.json"), listed).unwrap();
+    };
+    list("assets/words");
+    let published = |out: &str| {
+        crate::tests::publish(&app, &tmp.path().join(out));
+        let file = "exact-app-modules/*/assets/words/en.wav";
+        let file = crate::tests::addressed(&tmp.path().join(out), file).unwrap();
+        (
+            fs::read_to_string(&file).unwrap(),
+            provider(&tmp.path().join(out)).0,
+        )
+    };
+    let first = published("first");
+    assert_eq!(first.0, "one");
+    fs::write(&word, "two").unwrap();
+    let second = published("second");
+    assert_eq!(second.0, "two");
+    assert_ne!(first.1, second.1, "a new file has a new address");
+
+    let own = app.join("modules/web/assets/words/en.wav");
+    fs::create_dir_all(own.parent().unwrap()).unwrap();
+    fs::write(&own, "other").unwrap();
+    let why = format!("{:?}", build("twice").findings);
+    assert!(
+        why.contains("modules/web/assets/words/en.wav has the address"),
+        "{why}"
+    );
+    fs::remove_file(own).unwrap();
+
+    list("assets/words/nl.wav");
+    let why = format!("{:?}", build("missing").findings);
+    assert!(why.contains("app.json: `assets` lists"), "{why}");
 }
 
 #[test]

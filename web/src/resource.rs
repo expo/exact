@@ -126,7 +126,7 @@ fn transactional_fact(plan: &Plan) -> bool {
         || sources::keyed(plan)
         || sources::tracks_inputs(plan)
         // Two reads with fixed arguments trade an answer when a gate opens.
-        || plan.shares_answers() && plan.resources.iter().any(|r| !r.gate.is_empty())
+        || sources::shares_answers(plan) && plan.resources.iter().any(|r| !r.gate.is_empty())
         || !sources::failures(plan).current.is_empty()
         || plan
             .resources
@@ -141,6 +141,7 @@ fn transactional_fact(plan: &Plan) -> bool {
             matches!(h.event, Reachend | Navigate)
         })
         || active::needs_turns(plan)
+        || active::refreshes_after(plan)
 }
 pub(crate) use crate::mutation::guarded;
 #[path = "sources.rs"]
@@ -503,6 +504,13 @@ impl<'a> NodeContext<'a> {
                     {
                         return Ok(());
                     }
+                    let atom = matches!(prop, PropId::Atoms | PropId::AtomFaces);
+                    let atom_field = atom
+                        .then(|| crate::live_replies::atom_field(plan, node_site, prop))
+                        .flatten();
+                    if atom && atom_field.is_none() {
+                        return Ok(());
+                    }
                     let inert_prop =
                         matches!(props::disposition(prop), props::Disposition::Inert(_));
                     if props::dataset(&b) {
@@ -590,8 +598,8 @@ impl<'a> NodeContext<'a> {
                         } else if crate::routes::joined(plan) {
                             attrs.push(crate::routes::pane_attr(plan, node_site, &covered));
                         }
-                    } else if matches!(prop, PropId::Atoms | PropId::AtomFaces) {
-                        editor.push_str(&format!(",{}:{}", prop.name(), keep(census, value)?));
+                    } else if let Some(field) = atom_field {
+                        editor.push_str(&format!(",{field}:{}", keep(census, value)?));
                     } else if prop == PropId::Text {
                         text = Some(keep(census, value)?);
                     } else if !(prop == PropId::AccessibilityRole
@@ -956,17 +964,27 @@ impl<'a> NodeContext<'a> {
                         Some(b) if !crate::list_window::styles_rows(plan, id, b) => children,
                         Some(b) => {
                             let enabled = lower(plan, b.expr, scope)?;
-                            let estimate = props::binding(plan, id, PropId::EstimatedItemHeight)
-                                .map(|b| lower(plan, b.expr, scope))
-                                .transpose()?
-                                .unwrap_or("32".into());
+                            let estimate = |prop| {
+                                props::binding(plan, id, prop)
+                                    .map(|b| lower(plan, b.expr, scope))
+                                    .transpose()
+                            };
+                            let (estimate, end) = match estimate(PropId::EstimatedItemWidth)? {
+                                // The list's height decides how tall a skipped row is.
+                                Some(width) => (width, "px 0"),
+                                None => (
+                                    estimate(PropId::EstimatedItemHeight)?.unwrap_or("32".into()),
+                                    "px",
+                                ),
+                            };
+                            let style = format!(
+                                "({enabled})?'content-visibility:auto;contain-intrinsic-size:auto '+({estimate})+'{end};flex-shrink:0;':''"
+                            );
                             if crate::viewport_list::enabled(plan) {
-                                format!(
-                                    "viewportStyleRows({children},({enabled})?'content-visibility:auto;contain-intrinsic-size:auto '+({estimate})+'px;flex-shrink:0;':'')"
-                                )
+                                format!("viewportStyleRows({children},{style})")
                             } else {
                                 format!(
-                                    "{children}.map(row=>({{...row,attrs:{{...row.attrs,style:(row.attrs.style||'')+(({enabled})?'content-visibility:auto;contain-intrinsic-size:auto '+({estimate})+'px;flex-shrink:0;':'')}}}}))"
+                                    "{children}.map(row=>({{...row,attrs:{{...row.attrs,style:(row.attrs.style||'')+({style})}}}}))"
                                 )
                             }
                         }
@@ -1177,9 +1195,6 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         return crate::mutation::script(plan, page, census, census.development, None);
     }
     let emitted_start = census.emitted_handlers;
-    if plan.router.is_some() || !plan.mutations.is_empty() {
-        return Err("resource routes or mutations".into());
-    }
     let mut js = crate::expr::SCRIPT_START.to_owned();
     let root = crate::embed_build::script_root(census.fragment.as_deref());
     js.push_str(&format!("const r={root};"));
@@ -1301,7 +1316,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         plan.multiple_handlers(),
         &runtime,
         "node.onclick=row.press||null;",
-        page.cold.sent(),
+        page.cold.sent() + crate::preview::attached(plan),
         crate::press_keys::selected(plan),
         !plan.disabled_fieldsets().is_empty(),
     )?;

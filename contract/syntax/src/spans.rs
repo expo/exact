@@ -100,6 +100,7 @@ leaves!(
     BinOp,
     IdCarrier,
     StateComparison,
+    LayoutBox,
     LayoutOperand,
     UnOp,
     TaskKind,
@@ -248,7 +249,7 @@ structs! {
     FnDecl { name, params, ret, body, span }
     SourceDecl { name, params, profile, shape, lines, streamed, span }
     SourceLine { key, words, span }
-    ModuleDecl { name, declared, package, extension, kind, options, words, answers, args, raised, hold, budget, handler, live, request, sync, data_only, imported, view_only, substitute, span }
+    ModuleDecl { name, declared, package, extension, kind, options, words, answers, args, raised, hold, budget, handler, live, request, sync, data_only, imported, view_only, command_view, substitute, span }
     PlatformWords { platform, package, words }
     UseDecl { names, path, by_platform, span }
     UseName { name, alias, span }
@@ -337,6 +338,7 @@ record_variants! {
         Clock { arg, span }, Reload { span }, Close { span }, Back { span }, Resize { width, height, span }, Screenshot { path, span }, ExpectRefusal { target, span }, ExpectTree { target, present, span }, ExpectDisabled { target, disabled, span }, ExpectFocused { target, span },
         Fold { degrees, span }, Rotate { orientation, span }, KeyboardHeight { points, span }, AwaitKeyboard { overlap, span },
         ScreenshotRegion { target, rect, name, within, span },
+        RememberLayout { target, name, span },
         ExpectLayout { target, dimension, comparison, value, tolerance, span },
         ExpectDrag { target, kind, present, value, name, span },
         DismissBrowser { span }, Scroll { target, span }, ExpectSent { path, value, span },
@@ -660,6 +662,7 @@ impl Step {
             | Step::Fold { span, .. }
             | Step::KeyboardHeight { span, .. }
             | Step::AwaitKeyboard { span, .. }
+            | Step::RememberLayout { span, .. }
             | Step::ExpectLayout { span, .. }
             | Step::Resize { span, .. }
             | Step::Screenshot { span, .. }

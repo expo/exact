@@ -216,9 +216,8 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
             "if(browser)await quitBrowser(browser,cdp,exited,{kill:()=>browser.kill('SIGKILL')});",
             "if(browser)throw Error('persistent quit failure');",
         ),
-        "open" => ("const result=await act(record,receipt);", "if(record.open)record.open='/';const result=await act(record,receipt);"),
         "back" => (
-            "await call('Page.navigateToHistoryEntry',{entryId:previous.id});",
+            "await call('Page.navigateToHistoryEntry',{entryId:entry.id});",
             "await evaluate('history.replaceState(null,\"\",\"/\")');",
         ),
         "unanswered" => (
@@ -283,6 +282,8 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
         helper = helper.replacen(anchor, mutation, 1);
     }
     fs::write(tools.join("session/web/helper.mjs"), helper).unwrap();
+    let gestures = include_str!("../../../session/web/gestures.mjs");
+    fs::write(tools.join("session/web/gestures.mjs"), gestures).unwrap();
     for (name, source) in files {
         fs::write(root.join(name), source).unwrap();
     }
@@ -456,6 +457,11 @@ test "signed in":
   expect text "note" == "old"
   tap "sign-in"
   expect text "code" == "done"
+test "failed sign-in":
+  fail call "exactSignIn" as unavailable times 1
+  tap "sign-in"
+  expect no failures
+  expect refusal "opened"
 "#;
     let manifest = |web: Value| {
         json!({"name":"Notebook","app":{"id":"example.notebook","name":"Notebook"},
@@ -520,7 +526,7 @@ fn seeded_web_inputs_need_the_intended_control_and_value() {
     for (seed, steps, reason) in [
         ("", r#"  expect tree has "absent""#, "is missing"),
         ("", r#"  expect tree missing "now""#, "still mounted"),
-        ("", r#"  type "q" key "Enter""#, "accepts this input"),
+        ("", r#"  type "q" key "Enter""#, "does not have the focus"),
         ("cancel-enter", enter, "did not submit"),
         (
             "blur",
@@ -596,7 +602,6 @@ fn seeded_web_observes_the_presented_document() {
             "  tap \"go\"\n  expect text \"now\" == \"\"",
             "missing",
         ),
-        ("open", "  at \"/detail\"", "/detail"),
         ("back", "  tap \"go\"\n  back", "history"),
         ("", "  expect text \"now\" == \"wrong\"", "exists"),
         ("", r#"  expect text "parent" == """#, "Label"),

@@ -8,6 +8,7 @@ mod artwork;
 pub mod delivery;
 #[cfg(feature = "script")]
 pub mod documents;
+mod format;
 mod heif;
 pub mod hints;
 mod images;
@@ -37,10 +38,12 @@ pub mod origin;
 pub use artwork::illustration;
 use exact_plan::{BindingKind, EventKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
-pub use heif::{heif, heif_size, scaled, PACKAGED_EDGE};
+pub use format::{decode, decode_desktop, decode_for, encode, encode_update};
+use format::{unpack, unpack_plan, validate_header};
+pub use heif::{heif, heif_fits, heif_size, scaled, PACKAGED_EDGE};
 pub use images::{
-    open_window, origin as http_origin, own_dimensions, own_raster, png, png_pixels, raster,
-    sources as image_sources, Images, Raster,
+    large_jpeg, open_window, origin as http_origin, own_dimensions, own_raster, own_still, png,
+    png_pixels, raster, sources as image_sources, still, Images, Raster, Still, STILL_BYTES,
 };
 pub use local::{Binding, Row};
 use remote::{network, window_sources};
@@ -129,6 +132,9 @@ pub enum Provider {
     AccountCommands,
     #[cfg(feature = "script")]
     Script,
+    /// As `Script`, for an app.ts that sends requests.
+    #[cfg(feature = "script")]
+    ScriptHttp,
     #[cfg(feature = "script")]
     Documents,
     Regions,
@@ -713,6 +719,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if hint && !placed {
             return Err("Give a Linux hint a literal position-area".into());
         }
+        let named = prop_value(PropId::PositionAnchor).is_some();
+        if hint && named {
+            return Err("A Linux hint opens at its element. Remove position-anchor".into());
+        }
         if hint {
             // The popover around a hint draws the platform's surface.
             let surface = |k: &exact_plan::BindingsId| {
@@ -721,7 +731,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             };
             checked_bindings.extend(n.bindings.iter().filter(surface).map(|k| k.0));
         }
-        if root || target || action || popup || (area.is_some() && !hint) {
+        if root || target || action || popup || named || (area.is_some() && !hint) {
             if collection {
                 return Err("Use buttons without popover menus in a Linux collection.".into());
             }
@@ -1039,6 +1049,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 {
                     continue;
                 }
+                if exact_core_plan::presentation::optional_sidebar(p, &b) {
+                    continue;
+                }
                 if prop == BackgroundMaterial {
                     if exact_core_plan::binding_closed_values(p, &b, |v| {
                         matches!(v.as_str(), Some("glass" | "glass-clear" | "none")).then_some(())
@@ -1097,6 +1110,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Value
                         | AccessibilityRole
                         | Popover
+                        | AnchorName
+                        | PositionAnchor
                         | Popovertarget
                         | Popovertargetaction
                         | ContextPopover
@@ -1149,6 +1164,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Spellcheck
                         | Autocapitalize
                         | Autocomplete
+                        | Maxlength
                         | InputMode
                         | EnterKeyHint
                         | GroupedAction
@@ -1263,161 +1279,4 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         None => network(app, p),
         Some(local) => local.covers(p, window_sources(p, presenter)?),
     }
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Header<A = App> {
-    schema: Option<String>,
-    protocol: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    field_groups: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    settings: bool,
-    app: A,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    files: Vec<(String, usize)>,
-    #[cfg(feature = "transfers")]
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    photos: Vec<(String, usize)>,
-}
-
-pub fn encode(app: &App, plan: &Plan) -> Result<Vec<u8>, String> {
-    package(app, plan, plan.root_settings_required())
-}
-
-/// A signed update runs without a settings store. Leave out the marker, which
-/// a runner installed before it existed would refuse.
-pub fn encode_update(app: &App, plan: &Plan) -> Result<Vec<u8>, String> {
-    package(app, plan, false)
-}
-
-fn package(app: &App, plan: &Plan, settings: bool) -> Result<Vec<u8>, String> {
-    let mut body = vec![0; 32];
-    serde_json::to_writer(
-        &mut body,
-        &Header {
-            protocol: package_protocol(app, plan),
-            field_groups: field_groups(plan),
-            settings,
-            schema: app
-                .regions
-                .map(|p| p.digest().to_string())
-                .or_else(|| app.binding.as_ref().map(Binding::fingerprint)),
-            app,
-            files: app.images.index()?,
-            #[cfg(feature = "transfers")]
-            photos: app.images.photos.index(),
-        },
-    )
-    .map_err(|e| e.to_string())?;
-    body.push(b'\n');
-    for bytes in app.images.files.values() {
-        body.extend_from_slice(bytes);
-    }
-    #[cfg(feature = "transfers")]
-    app.images.photos.append(&mut body);
-    match &app.payload {
-        #[cfg(feature = "providers")]
-        Some(Payload::Providers(data)) => data.encode(&mut body, plan),
-        #[cfg(feature = "activities")]
-        Some(Payload::Activities(entry)) => activity::encode(&mut body, entry, plan)?,
-        #[cfg(feature = "activity-queries")]
-        Some(Payload::ActivityQueries(entry, r)) => {
-            r.write(&mut body)?;
-            activity::encode(&mut body, entry, plan)?;
-        }
-        #[cfg(feature = "signed-live")]
-        Some(Payload::Live(contract)) => {
-            contract.check(app, plan, true)?;
-            serde_json::to_writer(&mut body, contract).map_err(|e| e.to_string())?;
-            body.push(b'\n');
-            body.extend_from_slice(&plan.encode());
-        }
-        #[cfg(feature = "facts")]
-        Some(Payload::Facts(installed)) => {
-            serde_json::to_writer(&mut body, installed).map_err(|e| e.to_string())?;
-            body.push(b'\n');
-            body.extend_from_slice(&plan.encode());
-        }
-        #[cfg(feature = "queries")]
-        Some(Payload::Queries(r)) => live::encode(&mut body, r, plan)?,
-        #[cfg(feature = "script")]
-        Some(Payload::DeviceScript(bytes, code)) => script::pack(&mut body, bytes, code),
-        Some(Payload::Device(bytes)) => body.extend_from_slice(bytes),
-        #[cfg(feature = "account")]
-        Some(Payload::Account(account)) => account.encode(&mut body)?,
-        #[cfg(feature = "script")]
-        Some(Payload::Script(module)) => script::encode(&mut body, plan, module),
-        #[cfg(feature = "script")]
-        Some(Payload::Documents(binding, module)) => {
-            serde_json::to_writer(&mut body, binding).map_err(|e| e.to_string())?;
-            body.push(b'\n');
-            script::encode(&mut body, plan, module);
-        }
-        None => body.extend_from_slice(&plan.encode()),
-    }
-    let digest = Sha256::digest(&body[32..]);
-    body[..32].copy_from_slice(&digest);
-    Ok(body)
-}
-
-pub fn decode(bytes: &[u8]) -> Result<(App, Plan), String> {
-    decode_for::<true>(bytes)
-}
-
-/// Hosts without gestures must reject the capability before linking its parser.
-pub fn decode_for<const MOTION: bool>(bytes: &[u8]) -> Result<(App, Plan), String> {
-    decode_desktop::<MOTION, true>(bytes)
-}
-
-pub fn decode_desktop<const MOTION: bool, const DATA: bool>(
-    bytes: &[u8],
-) -> Result<(App, Plan), String> {
-    let (header, plan) = unpack_plan(bytes)?;
-    Ok((validate_header::<MOTION, DATA>(header, &plan)?, plan))
-}
-
-fn unpack_plan(bytes: &[u8]) -> Result<(Header, Plan), String> {
-    let (header, payload) = unpack(bytes)?;
-    let plan = Plan::decode(payload).map_err(|e| format!("{e:?}"))?;
-    Ok((header, plan))
-}
-
-fn unpack(bytes: &[u8]) -> Result<(Header, &[u8]), String> {
-    let (digest, body) = bytes
-        .split_at_checked(32)
-        .ok_or("truncated Linux application")?;
-    if digest != &Sha256::digest(body)[..] {
-        return Err("damaged Linux application".into());
-    }
-    let split = body
-        .iter()
-        .position(|&b| b == b'\n')
-        .ok_or("missing package header")?;
-    let mut header: Header = serde_json::from_slice(&body[..split]).map_err(|e| e.to_string())?;
-    let files = std::mem::take(&mut header.files);
-    let payload = header.app.images.install(files, &body[split + 1..])?;
-    #[cfg(feature = "transfers")]
-    let payload = header
-        .app
-        .images
-        .photos
-        .install(std::mem::take(&mut header.photos), payload)?;
-    Ok((header, payload))
-}
-
-fn validate_header<const MOTION: bool, const DATA: bool>(
-    mut header: Header,
-    p: &Plan,
-) -> Result<App, String> {
-    if header.protocol != package_protocol(&header.app, p)
-        || header.field_groups != field_groups(p)
-        || (header.settings && !p.root_settings_required())
-        || header.schema != header.app.binding.as_ref().map(Binding::fingerprint)
-    {
-        return Err("incompatible Linux application".into());
-    }
-    admit::<MOTION, DATA>(&mut header.app, p)?;
-    Ok(header.app)
 }

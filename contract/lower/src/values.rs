@@ -296,7 +296,12 @@ pub(crate) struct Anchors {
 }
 
 impl Anchors {
-    pub fn record(&mut self, attrs: &[Attr], web: bool, has_box: bool) -> Result<(), LowerError> {
+    pub fn record(
+        &mut self,
+        attrs: &[Attr],
+        platform: Option<&str>,
+        has_box: bool,
+    ) -> Result<(), LowerError> {
         for a in attrs {
             let key = a.name.as_str();
             match key {
@@ -308,8 +313,24 @@ impl Anchors {
                 "anchor-name" | "position-anchor" => {}
                 _ => continue,
             }
-            if !web {
-                return err("lower-attr-tag", format!("`{key}` is available on the web. Remove `anchor-name` and `position-anchor` to anchor the popover to its button."), a.span);
+            if let Some(platform) =
+                platform.filter(|p| !matches!(*p, "web" | "ios" | "macos" | "linux" | "android"))
+            {
+                return err("lower-attr-tag", format!("`{key}` works on the web, iOS, macOS, Linux and Android, not on {platform}. Remove `anchor-name` and `position-anchor` to anchor the popover to its button."), a.span);
+            }
+            if key == "position-anchor" && platform == Some("android") {
+                for a in attrs {
+                    let why = match (a.name.as_str(), &a.value) {
+                        ("position-area", value) if !matches!(value, Expr::Str(..)) => {
+                            "Beside `position-anchor`, Android takes one literal `position-area`. Write the value itself."
+                        }
+                        ("role", Expr::Str(role, _)) if role == "alertdialog" => {
+                            "Android shows a `role=\"alertdialog\"` popover as a system alert in the middle of the screen. Remove `position-anchor`."
+                        }
+                        _ => continue,
+                    };
+                    return err("lower-attr-value", why.to_string(), a.span);
+                }
             }
             if !has_box {
                 return err(

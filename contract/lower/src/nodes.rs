@@ -211,6 +211,7 @@ impl Lowerer<'_> {
             self.button_part(*span, b.native, b.bare_reason.as_deref());
         }
         if native_button {
+            self.subtitle_site(class, attrs, children)?;
             let margins = grouped::margins_said(attrs)
                 || expanded.as_deref().is_some_and(grouped::margins_said);
             grouped::native_rows(&mut sheet, margins);
@@ -323,9 +324,7 @@ impl Lowerer<'_> {
         menus::check_menu_keys(expanded, parent_tag.is_none())?;
         self.anchors.record(
             expanded,
-            self.cx
-                .shortcut_platform
-                .map_or(self.cx.web_target, |p| p == "web"),
+            self.cx.shortcut_platform,
             t.node_type != NodeType::Head,
         )?;
         menus::check_invoker(tag, expanded)?;

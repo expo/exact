@@ -4,6 +4,7 @@ mod blank;
 pub(super) mod clipboard;
 mod dialog;
 mod disclosure;
+mod double_click;
 mod file_drop;
 mod interrupted;
 mod leaves;
@@ -932,6 +933,7 @@ pub(super) fn exercise_list_fixture(
     if case.starts_with("Video") {
         fs::create_dir(dir.join("assets")).unwrap();
         fs::write(dir.join("assets/clip.mp4"), include_bytes!("clip.mp4")).unwrap();
+        fs::write(dir.join("assets/broken.mp4"), "no film").unwrap();
     }
     let mut manifest = serde_json::json!({
         "lang": language,
@@ -939,7 +941,7 @@ pub(super) fn exercise_list_fixture(
         "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
         "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement"), "compactToolbar":compact_toolbar}}}
     });
-    if case == "Tab" {
+    if matches!(case, "Tab" | "PressAtoms") {
         manifest["host"]["macos"]["keyboardNavigation"] = true.into();
     }
     if case == "Protocol" {
@@ -958,7 +960,8 @@ pub(super) fn exercise_list_fixture(
         &workspace_root().join(out),
         &name,
         &format!("private let expectsWorker = {worker}\n{fixture}"),
-        matches!(case, "Protocol" | "VideoPicture"),
+        // A background window draws its dialogs inside itself.
+        matches!(case, "Protocol" | "VideoPicture" | "DoubleClick"),
     )
 }
 

@@ -11,7 +11,8 @@ const authored=mode==='test';
 const profile='profile-'+process.pid;
 let browser,cdp,exited,server,context,page,documentId,stopping=false,closing=false,booted=false,replacement;
 let at={applied:0,presented:0},generation=1;
-let awaitingEdit,selectedFrame,launchRevision=initialRevision;
+let launched,launchScript;
+let awaitingEdit,selectedFrame,launchRevision=initialRevision,gesture;
 let parkedDecisions=new Map(),restoring=Promise.resolve(),recoveryDocument;
 const session=randomBytes(6).readUIntBE(0,6),emit=value=>process.stdout.write(JSON.stringify(value)+'\n');
 const call=(method,params={})=>cdp.send(method,params,page);
@@ -56,7 +57,7 @@ function holdRequests(){
     let record;
     queueMicrotask(()=>record=claim(method,href));
     return call(name,()=>({state:'signed-out',subject:'',error:''}),
-      {get target(){return record?.target??'';},live:()=>!record||requests().some(w=>w.ticket===record.ticket)});
+      {get target(){return record?.target??'';},get ticket(){return record?.ticket;},live:()=>!record||requests().some(w=>w.ticket===record.ticket)});
   }
   function hold(row){
     // The app has a record of each request it makes once the turn ends, except for a stream. The
@@ -84,6 +85,7 @@ function holdRequests(){
       const {origin}=location,url=row.url.startsWith(origin+'/')?row.url.slice(origin.length):row.url;
       return {live:!signal?.aborted,stream,imported:!!row.caller?.imported,work:{ticket,target,method,url,body,headers,forced:!!forced}};
     },
+    waiting:()=>next<rows.length,
     // Empty if the app cancelled the request.
     url(ticket){
       const {signal,href}=rows.find(r=>r.record?.ticket===ticket);
@@ -99,13 +101,16 @@ function holdRequests(){
     async call({ticket,run,value,failure}){
       const row=rows.find(r=>r.ticket===ticket);
       if(run){
-        row.own=new Promise(done=>done(row.run()));
+        row.own=new Promise(done=>done(exactCase.run(row.url,row.run)));
         row.own.catch(()=>{});
       }else if(failure)row.reject(Object.assign(Error(failure.message),{code:failure.code}));
       else row.resolve(value===undefined?row.own:value);
       await painted();
     },
     live:()=>[...requests(),...rows.filter(r=>r.caller?.live())].map(w=>w.ticket),
+    // The runner knows a call by the ticket of its row.
+    failed:found=>found.map(({read,...f})=>({...f,ticket:rows.find(({caller})=>caller&&
+      (f.ticket?caller.ticket===f.ticket:read&&caller.read===read))?.ticket??f.ticket})),
   };
   self.fetch=(url,options)=>new Promise((resolve,reject)=>{
     const {method='GET',headers,body='',signal}=options??{},given=[...new Headers(headers)];
@@ -144,7 +149,7 @@ function holdRequests(){
   };
   self.__exactSourceCall=(name,args,run,entry)=>{
     const {calls}=exactRequests;
-    return calls===true||calls.includes(name)?call(name,run,entry):run();
+    return calls===true||calls.includes(name)?call(name,run,entry):exactCase.run(name,run);
   };
 }
 async function fresh(){
@@ -158,19 +163,67 @@ async function fresh(){
   const held=!!process.env.EXACT_SESSION_HOLD_PRESENTATION;
   await call('Page.addScriptToEvaluateOnNewDocument',{source:`(${coldDocument})(${held},${authored})`+
     (authored?`;(${holdRequests})()`:'')});
-  booted=false;documentId=undefined;at={applied:0,presented:0};
+  booted=false;documentId=undefined;at={applied:0,presented:0};gesture=undefined;
   awaitingEdit=undefined;selectedFrame=undefined;parkedDecisions=new Map();recoveryDocument=undefined;
 }
 // This script runs before the first initializer in the case's private origin.
-function initialize({epoch=0,zone='UTC',stored,calls=[],accounts=[]},origin){
+function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[]},origin){
   if(location.origin!==origin||self!==top)return;
-  Object.assign(exactRequests,{accounts,calls});
-  const deadlines=new Map();
-  self.exactClock={
-    timeZone:zone,
-    now:()=>0,
-    set(task,delay){deadlines.set(task,delay);return task;},
-    clear(task){deadlines.delete(task);},
+  Object.assign(exactRequests,{accounts,calls:waits});
+  const {setTimeout:later,clearTimeout:cancel}=self,tasks=new Map(),calls=new Map();
+  // The browser's own timers count up from 1.
+  let time=0,serial=2**40;
+  function set(task,delay){tasks.set(++serial,{task,at:time+Math.max(0,delay)});return serial;}
+  self.exactClock={timeZone:zone,now:()=>time,set,clear(id){tasks.delete(id);}};
+  // Work that waits for time waits for the test. Work without a delay follows its turn.
+  self.setTimeout=(task,delay,...args)=>delay>0?set(()=>task(...args),delay):later(task,delay,...args);
+  self.clearTimeout=id=>{if(!tasks.delete(id))cancel(id);};
+  function next(){
+    let first;
+    for(const [id,task] of tasks)if(!first||task.at<first.at)first={id,...task};
+    return first;
+  }
+  // Call a function of the app, and remember it until it ends.
+  function run(name,call){
+    const reply=call();
+    if(reply instanceof Promise){
+      const end=()=>calls.delete(reply);
+      calls.set(reply,name);
+      reply.then(end,end);
+    }
+    return reply;
+  }
+  self.exactCase={
+    run,
+    // Wait for the app calls that can finish without another reply.
+    async calls(){
+      const start=performance.now();
+      while(calls.size&&!exactRequests.waiting()){
+        if(performance.now()-start>10000)throw Error('`'+[...calls.values()][0]+'` did not finish in 10 seconds');
+        await new Promise(requestAnimationFrame);
+      }
+    },
+    read:()=>({now:time,next:next()?.at??null,fired:0,done:true}),
+    // Run the timers up to a time, and pause where the test has a reply to give.
+    async advance({until,fired}){
+      const report=more=>({...this.read(),fired,...more});
+      for(;;){
+        const due=next();
+        if(!due||due.at>until){
+          time=until;
+          return report();
+        }
+        if(fired===4096)return report({refused:'The clock step exceeded the limit of 4096 timer fires. Split the advance into smaller `clock +N` steps.'});
+        fired++;
+        time=Math.max(time,due.at);
+        tasks.delete(due.id);
+        const {refusals}=__exactTest,before=refusals.length;
+        try{due.task();}catch(error){return report({refused:error.message});}
+        await new Promise(resolve=>later(resolve));
+        if(refusals.length>before)return report({refused:refusals[before]});
+        if(calls.size||exactRequests.waiting())return report({done:false});
+      }
+    },
   };
   const now=()=>epoch+exactClock.now();
   self.Date=new Proxy(Date,{
@@ -187,6 +240,7 @@ function initialize({epoch=0,zone='UTC',stored,calls=[],accounts=[]},origin){
 const refused=(setting,line)=>error=>{
   throw Object.assign(Error(`the browser refused ${line}: ${error.message}`),{setting});
 };
+const viewport=size=>call('Emulation.setDeviceMetricsOverride',{...size,deviceScaleFactor:1,mobile:false});
 async function configure(launch){
   if(!browser){
     await startBrowser();
@@ -197,7 +251,7 @@ async function configure(launch){
   if(context)generation++;
   await fresh();
   const {size,media,zone='UTC',locale='en-US'}=launch;
-  if(size)await call('Emulation.setDeviceMetricsOverride',{...size,deviceScaleFactor:1,mobile:false});
+  if(size)await viewport(size);
   await call('Emulation.setTimezoneOverride',{timezoneId:zone})
     .catch(refused('TimeZone','time-zone '+JSON.stringify(zone)));
   await call('Emulation.setLocaleOverride',{locale})
@@ -205,9 +259,38 @@ async function configure(launch){
   const userAgent=await evaluate('navigator.userAgent');
   await call('Emulation.setUserAgentOverride',{userAgent,acceptLanguage:locale});
   if(media.length)await call('Emulation.setEmulatedMedia',{features:media});
+  // A browser lets the page in front write to the clipboard. A headless one refuses.
+  await cdp.send('Browser.setPermission',{browserContextId:context,permission:{name:'clipboard-write'},setting:'granted'});
+  await install(launch);
+}
+async function install(launch){
   const origin='http://127.0.0.1:'+server.address().port;
   const source=`(${initialize})(${JSON.stringify(launch)},${JSON.stringify(origin)})`;
-  await call('Page.addScriptToEvaluateOnNewDocument',{source});
+  launched=launch;
+  ({identifier:launchScript}=await call('Page.addScriptToEvaluateOnNewDocument',{source}));
+}
+// The next document starts at clock zero, at the date and with the storage this one reached.
+async function reload(){
+  const {now}=await evaluate('exactCase.read()');
+  await call('Page.removeScriptToEvaluateOnNewDocument',{identifier:launchScript});
+  await install({...launched,epoch:(launched.epoch??0)+now,stored:[]});
+  // A person who reloads confirms that they leave the page.
+  const leave=({sessionId,method})=>{
+    if(sessionId===page&&method==='Page.javascriptDialogOpening')call('Page.handleJavaScriptDialog',{accept:true}).catch(()=>{});
+  };
+  cdp.listeners.push(leave);
+  try{await call('Page.navigate',{url:'about:blank'});}
+  finally{cdp.listeners.splice(cdp.listeners.indexOf(leave),1);}
+  generation++;
+  booted=false;documentId=undefined;
+}
+// The page hears of its new size in the frame that first has it.
+async function resize({width,height}){
+  await viewport({width,height});
+  await evaluate(`new Promise(resolve=>{
+    const frame=()=>requestAnimationFrame(innerWidth===${width}&&innerHeight===${height}?resolve:frame);
+    frame();
+  })`);
 }
 
 async function stop(){
@@ -357,9 +440,54 @@ async function checkPasswords(clip){
   }
 }
 
+// Runs in the page. `Err` says why the target has no such reading.
+function readCheck(host,question,textGeometry){
+  const [kind,value]=typeof question==='string'?[question]:Object.entries(question)[0];
+  if(kind==='failures'){
+    const [failed,refusals]=__exactTest.failures();
+    return {found:[exactRequests.failed(failed),refusals]};
+  }
+  if(kind==='committed')return {found:__exactTest.committed(value.names,value.source)};
+  const missing=id=>({found:{Err:'no node has test ID '+JSON.stringify(id)}});
+  if(kind==='layout'){
+    const found=[];
+    for(const [id,measure] of value){
+      const node=host.node(id);
+      if(!node)return missing(id);
+      if(!node.getClientRects().length)return {found:{Err:JSON.stringify(id)+' has no layout box'}};
+      if(node.closest('[inert]:is([data-route-pane=""],[data-route-top="false"])'))
+        return {found:{Err:JSON.stringify(id)+' is covered by another route'}};
+      const box=node.getBoundingClientRect();
+      if(measure==='centerX')found.push(box.x+box.width/2);
+      else if(measure==='centerY')found.push(box.y+box.height/2);
+      else if(measure==='baseline'){
+        const {reason,nodes}=textGeometry(node,[node],host.frame().at),text=nodes?.[0]?.text;
+        if(reason||text?.reason)return {unavailable:'the text baseline of '+JSON.stringify(id)+': '+(reason??text.reason)};
+        if(!text?.lines?.length)return {found:{Err:JSON.stringify(id)+' has no reported text baseline'}};
+        found.push(text.lines[0].baseline);
+      }else found.push(box[measure]);
+    }
+    return {found:{Ok:found}};
+  }
+  const node=host.node(value);
+  if(kind==='disabled')return {found:node?node.matches(':disabled,[disabled]'):null};
+  if(!node)return missing(value);
+  return {found:{Ok:kind==='name'||node===document.activeElement}};
+}
+async function check(question){
+  const {found,unavailable}=await observe('check',question);
+  if(question.name===undefined||found.Err)return {found,unavailable};
+  const {result}=await call('Runtime.evaluate',{expression:`${surface}.node(${JSON.stringify(question.name)})`});
+  try{
+    const {nodes:[{ignored,name}]}=await call('Accessibility.getPartialAXTree',{objectId:result.objectId,fetchRelatives:false});
+    return {found:!ignored&&name?.value?{Ok:name.value}:
+      {Err:'no accessible control has test ID '+JSON.stringify(question.name)}};
+  }finally{await call('Runtime.releaseObject',{objectId:result.objectId});}
+}
+
 // Take the reading synchronously with the revision that qualifies it. Wait
 // for presentation, never for a particular assertion value.
-async function presented(documentId,op,value){
+async function presented(documentId,op,value,check,textGeometry){
   const host=document.body.sessionHost;
   // Even a synchronous export needs its module graph on first use.
   if(host.waitForAppModule)await host.waitForAppModule();
@@ -371,10 +499,13 @@ async function presented(documentId,op,value){
     const {at,url}=host.frame();
     if(!at.presented||before!==at.presented||at.applied!==at.presented)continue;
     if(op==='open'||op==='back'){
-      if(url!==value||location.pathname+location.search+location.hash!==value)
+      // A route's guard or redirect may choose another address for an open.
+      if(op==='back'&&url!==value||location.pathname+location.search+location.hash!==url)
         throw Error('Expected '+op+' to present '+value+', got '+url+' at '+location.href);
+      return {at,url};
     }
     if(op==='has')return {at,has:!!host.node(value)};
+    if(op==='check')return {at,...check(host,value,textGeometry)};
     if(op==='screenshot'){
       const node=host.node(value.test_id);
       if(!node)return {at,missing:true};
@@ -426,7 +557,7 @@ async function presented(documentId,op,value){
   throw Error('The browser did not present a stable revision for '+op);
 }
 async function observe(op,value){
-  const found=await evaluate(`(${presented})(${JSON.stringify(documentId)},${JSON.stringify(op)},${JSON.stringify(value)})`);
+  const found=await evaluate(`(${presented})(${JSON.stringify(documentId)},${JSON.stringify(op)},${JSON.stringify(value)}${op==='check'?`,${readCheck},${textGeometry}`:''})`);
   at=found.at;
   if(found.clip)await checkPasswords(found.clip);
   if(found.secure)throw Error('Cannot compare secure text for '+value+' ('+found.secure+')');
@@ -470,6 +601,11 @@ async function typeText(text){
     }
   }
   return secure;
+}
+async function runGesture(step){
+  gesture??=(await import('./gestures.mjs')).gestures(
+    {cdp,call,evaluate,surface,observe,traverse,inputBox,requireFocus,typeText,InputRefusal});
+  return gesture(step);
 }
 async function beginReplacement(name,edit,revision){
   if(replacement||awaitingEdit)throw Error('Settle the previous offer before reopening');
@@ -557,6 +693,7 @@ async function nextRequest({rest}){
   const read=()=>evaluate('exactRequests.next()');
   let found=await read();
   if(!found&&rest){
+    await evaluate('exactCase.calls()');
     await observe('requests');
     found=await read();
   }
@@ -692,10 +829,12 @@ async function decideEdit(id,accepted){
   if(settled==='reload')throw Error('The document could not restore the offered edit');
   throw Error('The document did not apply the edit decision');
 }
+// Without a destination, any page of the app is the arrival.
 async function settleTraversal(destination){
+  const there=destination?`location.href===${JSON.stringify(destination)}`:'true';
   for(let n=0;n<500;n++){
     try{
-      if(await evaluate(`location.href===${JSON.stringify(destination)}&&!!document.body?.sessionHost`)){
+      if(await evaluate(`${there}&&!!document.body?.sessionHost`)){
         await restoring;
         const found=await evaluate('self.exactSessionDocument');
         for(const [id,{offer,accepted}] of parkedDecisions){
@@ -707,6 +846,23 @@ async function settleTraversal(destination){
     await new Promise(resolve=>setTimeout(resolve,10));
   }
   throw Error('The destination has no development session surface; reopen the page');
+}
+// `false` if the app has no entry so far from the current one.
+async function traverse(by){
+  const history=await call('Page.getNavigationHistory');
+  const entry=history.entries[history.currentIndex+by];
+  if(!entry?.url.startsWith(`http://127.0.0.1:${server.address().port}/`))return false;
+  await call('Page.navigateToHistoryEntry',{entryId:entry.id});
+  const arrived=await settleTraversal(entry.url);
+  if(authored){
+    documentId=arrived;
+    const url=new URL(entry.url);
+    const now=await call('Page.getNavigationHistory');
+    if(now.entries[now.currentIndex]?.id!==entry.id)
+      throw Error('The browser did not reach history entry '+entry.url);
+    await observe('back',url.pathname+url.search+url.hash);
+  }
+  return true;
 }
 async function selectNode(candidate){
   if(!booted)return {at,result:{Ok:{selection_read:{Err:'not_mounted'}}}};
@@ -829,16 +985,18 @@ async function act(record,receipt){
     if(!booted){
       const destination=`http://127.0.0.1:${server.address().port}/`;
       await call('Page.navigate',{url:destination});
-      documentId=await settleTraversal(destination);
+      documentId=await settleTraversal(authored?undefined:destination);
       if(authored)await evaluate(`(async()=>{
         if(!self.exactTestReady)throw Error('The launch settings were not installed');
         self.exactSessionCold=false;
         await self.__exactTest.prepare(self.exactTestReady);
       })()`);
+      // Back stays in this launch.
+      if(authored)await call('Page.resetNavigationHistory');
       booted=true;
     }
     const opened=await evaluate(`${surface}.open(${JSON.stringify(value)})`);
-    if(authored&&opened.Ok!==undefined)await observe(op,opened.Ok);
+    if(authored&&opened.Ok!==undefined)opened.Ok=(await observe(op,opened.Ok)).url;
     return {opened};
   }
   if(!booted){
@@ -863,6 +1021,12 @@ async function act(record,receipt){
     if(before.at.presented!==after.at.presented||JSON.stringify(before.clip)!==JSON.stringify(after.clip))
       throw Error('The screenshot region changed during capture. Wait for a stable frame.');
     return {screenshot:data};
+  }
+  if(['press','type','enter'].includes(op))await gesture?.withdraw();
+  // Without a form to submit, Enter is a key like any other.
+  if(authored&&op==='enter'&&await evaluate(`(node=>!!node&&!(node.matches('input[data-submit]')&&node.form))(${surface}.node(${JSON.stringify(value)}))`)){
+    await runGesture({form:'key',target:value,key:'Enter'});
+    return {input:{verdict:(await evaluate(surface+'.frame()')).verdict,through:'platform'}};
   }
   if(authored&&op==='enter'){
     await inputBox(op,value);
@@ -895,19 +1059,7 @@ async function act(record,receipt){
       break;
     }
     case 'back': {
-      const history=await call('Page.getNavigationHistory');
-      const previous=history.entries[history.currentIndex-1];
-      if(!previous?.url.startsWith(`http://127.0.0.1:${server.address().port}/`))return {input:{verdict:'Accepted',through:{engine:'No previous app entry exists in browser history; no input was dispatched'}}};
-      await call('Page.navigateToHistoryEntry',{entryId:previous.id});
-      const arrived=await settleTraversal(previous.url);
-      if(authored){
-        documentId=arrived;
-        const url=new URL(previous.url);
-        const now=await call('Page.getNavigationHistory');
-        if(now.entries[now.currentIndex]?.id!==previous.id)
-          throw Error('Back did not reach the previous browser history entry');
-        await observe(op,url.pathname+url.search+url.hash);
-      }
+      if(!await traverse(-1))return {input:{verdict:'Accepted',through:{engine:'No previous app entry exists in browser history; no input was dispatched'}}};
       break;
     }
     case 'selected': return evaluate(`(${readSelected})(${surface},${JSON.stringify(value)},
@@ -1063,8 +1215,10 @@ async function recoverRefusal(lines){
 async function startBrowser(){
   const {executable,unavailable}=chromium();if(unavailable)throw Error(unavailable);
   // Fix rasterization before layout. Rescaling a screenshot can change text edges.
-  const scale=authored?['--force-device-scale-factor=1']:[];
-  browser=spawn(executable,['--headless=new',...scale,'--remote-debugging-pipe',`--user-data-dir=${join(dir,profile)}`,'--no-sandbox','--no-first-run','--disable-background-networking','--disable-renderer-backgrounding','--disable-background-timer-throttling','about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe']});
+  // Every machine has a mouse that can hover, and a wheel step scrolls at once.
+  const steady=authored?['--force-device-scale-factor=1','--disable-smooth-scrolling',
+    '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4']:[];
+  browser=spawn(executable,['--headless=new',...steady,'--remote-debugging-pipe',`--user-data-dir=${join(dir,profile)}`,'--no-sandbox','--no-first-run','--disable-background-networking','--disable-renderer-backgrounding','--disable-background-timer-throttling','about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe']});
   exited=new Promise((resolve,reject)=>{browser.once('exit',resolve);browser.once('error',reject);});
   cdp=new Cdp(browser.stdio[3],browser.stdio[4]);
   cdp.listeners.push(restoreEdit);
@@ -1094,6 +1248,26 @@ try{
       }
       if(authored&&record.live_requests){
         emit({live:await evaluate('exactRequests.live()')});
+        continue;
+      }
+      if(authored&&record.check){emit(await check(record.check));continue;}
+      if(authored&&record.gesture){
+        emit({done:true,clock:await runGesture(record.gesture)});
+        continue;
+      }
+      if(authored&&record.clock){
+        const {clock}=record;
+        emit(await evaluate(typeof clock==='string'?`exactCase.${clock}()`:`exactCase.advance(${JSON.stringify(clock)})`));
+        continue;
+      }
+      if(authored&&record.reload){
+        await reload();
+        emit({reloaded:true});
+        continue;
+      }
+      if(authored&&record.resize){
+        await resize(record.resize);
+        emit({resized:true});
         continue;
       }
       if(authored&&record.answer_request){

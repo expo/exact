@@ -66,7 +66,7 @@ pub(crate) fn collection_product(
         || dir.join("app.ts").exists()
         || config.store
         || crate::build::app_has_worlds(dir)? =>
-        "Remove delivery.json, app.ts, worlds and host.macos.store from the macOS account collection `{name}`.");
+        "Remove delivery.json, app.ts, worlds, surfaces and host.macos.store from the macOS account collection `{name}`.");
     reject_if!(selected.native_events
         || selected.host_commands
         || selected.custom_fonts
@@ -149,6 +149,23 @@ pub(super) fn plan_refusals(
                 "handlers.event.dblclick".into(),
                 "AppKit cannot deliver a TapEvent to dblclick.".into(),
                 "Use press with MouseEvent.detail to detect a double click on macOS.",
+            );
+        }
+        // Other elements are native views, which keep the mouse to themselves.
+        let hears = [
+            NodeType::View,
+            NodeType::Pressable,
+            NodeType::Text,
+            NodeType::Image,
+            NodeType::Svg,
+        ];
+        if exact_core_plan::handles(plan, &node, exact_plan::EventKind::Dblclick)
+            && !hears.iter().any(|kind| *kind as u8 == node.node_type)
+        {
+            refuse(
+                "host.macos.dblclick-target".into(),
+                "AppKit does not send dblclick to this element.".into(),
+                "Put dblclick on a button, a box, a text, an image or an SVG.",
             );
         }
         if node.handlers.iter().any(|id| {
@@ -266,6 +283,12 @@ pub(super) fn plan_refusals(
         };
         out.extend(refusal.map(|message| keyed("command.fastSeek", message)));
     }
+    if is_origin && exact_apple_stamp::classify::unlinked_video_events(plan).is_some() {
+        out.push(keyed(
+            "handlers.player-unlinked",
+            "Build a standalone Mac app to receive playback events from a video.",
+        ));
+    }
     let shared = is_origin && exact_core_plan::native_tables::drives_picture(plan);
     let picture = exact_apple_tool::admit::picture_refusal(plan).or(shared.then_some((
         "command.requestPictureInPicture",
@@ -309,6 +332,17 @@ pub(super) fn plan_refusals(
             .err()
             .map(|message| keyed("prop.atomFaces", message)),
     );
+    if crate::build::app_has_worlds(app_dir).unwrap_or(false) {
+        let rows = contract::Manifest::read(app_dir).and_then(|manifest| {
+            exact_apple_tool::build::check_worlds(app_dir, &manifest.json)
+                .map_err(|finding| finding.message)
+        });
+        let why = rows.map_or_else(
+            |why| vec![why],
+            |(rows, _)| exact_apple_tool::build::canvas_refusals(plan, &rows),
+        );
+        out.extend(why.into_iter().map(|message| keyed("surfaces", message)));
+    }
     for (required, key, missing, fix) in [
         (
             exact_core_plan::wakelock_required(plan),

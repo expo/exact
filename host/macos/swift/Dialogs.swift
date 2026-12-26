@@ -156,7 +156,7 @@ final class MacDialogHost {
   private var toggles: [(opening: MacDialogOpening, old: String, new: String)] = []
   private var openPopovers: [UInt32: Popover] = [:], pendingClose: [UInt32: UInt64] = [:]
   private var lastDismissal: (popover: Popover, time: TimeInterval)?
-  private var stack: [MacDialogOpening] = []
+  private(set) var stack: [MacDialogOpening] = []
   private var requestSeq: UInt64 = 0
   private(set) var presentedCount = 0
 
@@ -276,7 +276,9 @@ final class MacDialogHost {
     guard let host, !host.retired, let session = host.session else { return }
     // A revision that opens or closes a dialog compares its own live regions first.
     DispatchQueue.main.async { [weak host] in
-      if let host { host.liveRegions.applied(host) }
+      guard let host else { return }
+      host.liveRegions.applied(host)
+      host.accessActions.applied(host)
     }
     pendingClose = pendingClose.filter { isOpenDialog($0.key) }
     var presented = stack.map(\.node)
@@ -375,12 +377,18 @@ final class MacDialogHost {
       host.take()
     }
     if let owner = partOwner {
-      // Taking the action can close and reopen this dialog.
-      guard let opening, stack.contains(where: { $0 === opening }) else { return true }
-      // A sheet button can edit the open dialog. Only an explicit command closes it.
-      if opening.kind != 1 {
-        runCommand(opening.kind == 3 ? 5 : 2, owner, buttonId, explicit: false)
-        return true
+      let popover = (snapshot.row(owner, .dialog) as ExactSceneDialog?)?.kind == 3
+      if popover && inv?.command == 1 {
+        // The popover closes before its button's dialog opens. An `NSMenu` is not on the stack.
+        if isOpenDialog(owner) { runCommand(5, owner, buttonId, explicit: false) }
+      } else {
+        // Taking the action can close and reopen this dialog.
+        guard let opening, stack.contains(where: { $0 === opening }) else { return true }
+        // A sheet button can edit the open dialog. Only an explicit command closes it.
+        if opening.kind != 1 {
+          runCommand(opening.kind == 3 ? 5 : 2, owner, buttonId, explicit: false)
+          return true
+        }
       }
     }
     guard let tgt = inv?.target, var cmd = inv?.command, !host.retired, let current = host.snapshot,
@@ -520,6 +528,9 @@ final class MacDialogHost {
         let visible = anchor.view.window != nil && !anchor.view.isHiddenOrHasHiddenAncestor
         guard !explicit || (visible && !anchor.rect.isEmpty && !snapshot.inert(id)) else { return }
       }
+      let start = anchor
+      let named = macStandsAtBox(host, dialogId, snapshot, &anchor)
+      let placer = named ? dialogId : invoker
       lastDismissal = nil
       openPopovers[dialogId] = popover
       host.prepareDialogGlass(dialogId)
@@ -528,11 +539,11 @@ final class MacDialogHost {
         let w = max(180, spec.size.width > 0 ? spec.size.width : 280)
         let h = max(80, spec.size.height > 0 ? spec.size.height : 180)
         let anchorRect =
-          invoker == nil
+          placer == nil
           ? NSRect(origin: sheetCardFrame(surface.bounds, w, h).origin, size: .zero)
           : anchor.view.convert(anchor.rect, to: surface)
         let point = macPopoverOrigin(
-          snapshot, dialogId, invoker, surface, rect: anchorRect, w, h)
+          snapshot, dialogId, placer, surface, rect: anchorRect, w, h)
         let x = floor(max(8, min(surface.bounds.width - w - 8, point.x)))
         let y = floor(max(8, min(surface.bounds.height - h - 8, point.y)))
         let frame = NSRect(x: x, y: y, width: w, height: h)
@@ -544,8 +555,8 @@ final class MacDialogHost {
         let page = macPopoverContent(host, content, anchor.view)
         if !explicit { activateClipboardPopover(host, anchor.view) }
         let shown = nativePopovers.show(
-          dialogId, host: host, content: page, anchor: anchor, item: item,
-          edge: macPopoverEdge(snapshot, dialogId, invoker, anchor.view) ?? .maxY,
+          dialogId, host: host, content: page, anchor: anchor, item: named ? nil : item,
+          edge: macPopoverEdge(snapshot, dialogId, placer, anchor.view) ?? .maxY,
           transient: spec.closedBy == 2
         ) {
           [weak self] id in
@@ -554,7 +565,11 @@ final class MacDialogHost {
         guard shown else { return dismissDialog(dialogId, notifyClose: false) }
         MainActor.assumeIsolated { trackPopover(page, opening) }
       }
-      if let invoker, item == nil {
+      if named {
+        opening.movePopover = macNamedMovement(
+          host, snapshot, dialogId, invoker, item == nil ? nil : start, anchor,
+          openBackgroundOverlays[dialogId], nativePopovers.panel(dialogId))
+      } else if let invoker, item == nil {
         opening.movePopover = macPopoverMovement(
           snapshot, dialogId, invoker, anchor, openBackgroundOverlays[dialogId],
           nativePopovers.panel(dialogId))
