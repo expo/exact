@@ -264,11 +264,39 @@ pub(crate) fn editor_node(scene: &TerminalCompanion, id: &str) -> Option<u32> {
 /// direction.
 pub type Search = fn(Direction, Rect, &[(u32, Rect)]) -> Option<u32>;
 
+/// What the images and drawings of the applied scene show.
 #[cfg(all(target_os = "linux", feature = "desktop"))]
-pub(crate) type Media = (
-    Vec<exact_core_engine::ImageNodeRow>,
-    Vec<exact_core_engine::VectorNodeRow>,
-);
+#[derive(Default)]
+pub(crate) struct Media {
+    pub images: Vec<exact_core_engine::ImageNodeRow>,
+    pub drawings: Vec<exact_core_engine::VectorNodeRow>,
+    /// The engine's turn when they were read.
+    turn: u64,
+}
+
+#[cfg(all(target_os = "linux", feature = "desktop"))]
+impl Media {
+    /// Reads the applied revision, and says whether anything changed.
+    pub(crate) fn read<const D: bool, const E: bool, const R: bool, const S: u32>(
+        &mut self,
+        engine: &CoreEngine<D, E, R, S>,
+    ) -> Result<bool, String> {
+        self.turn = engine.next_turn_index();
+        let (images, drawings) = engine.image_and_vector_rows()?;
+        let changed = images != self.images || drawings != self.drawings;
+        (self.images, self.drawings) = (images, drawings);
+        Ok(changed)
+    }
+
+    /// Reads again after a turn that published no revision, as a change of a drawing alone does.
+    pub(crate) fn follow<const D: bool, const E: bool, const R: bool, const S: u32>(
+        media: &mut Option<Box<Self>>,
+        engine: &CoreEngine<D, E, R, S>,
+    ) -> Result<bool, String> {
+        let Some(media) = media else { return Ok(false) };
+        Ok(media.turn != engine.next_turn_index() && media.read(engine)?)
+    }
+}
 
 #[cfg(all(target_os = "linux", feature = "desktop"))]
 pub(crate) fn media_for(plan: &exact_plan::Plan) -> Option<Box<Media>> {
@@ -845,7 +873,7 @@ impl<
                 // A later turn can replace a route before GTK paints this revision.
                 #[cfg(all(target_os = "linux", feature = "desktop"))]
                 if let Some(media) = self.media.as_deref_mut() {
-                    *media = self.engine.image_and_vector_rows()?;
+                    media.read(&self.engine)?;
                 }
                 if let Some(node) = held {
                     self.click_canceled = self.snapshot.item(node).map(|item| item.node.generation)
@@ -882,6 +910,10 @@ impl<
         } else {
             #[cfg(feature = "artwork")]
             self.repaint_artwork()?;
+            #[cfg(all(target_os = "linux", feature = "desktop"))]
+            {
+                self.stale |= Media::follow(&mut self.media, &self.engine)?;
+            }
         }
         self.apply_aims();
         Ok(())

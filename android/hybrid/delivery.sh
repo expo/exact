@@ -44,9 +44,10 @@ delivery_assets() {
             read -r name <&3
             name=${name#--}
             name=${name%%=*}
-            # The general engine has a layout pan, a viewport reader and routed sheets for all plans.
+            # The general engine has a layout pan, a viewport reader, routed sheets and select options
+            # that change for all plans.
             case $name in
-                has-pan | has-route-sheets) ;;
+                has-live-options | has-pan | has-route-sheets) ;;
                 *) printf '%s=%s\n' "${name#has-}" "$answer" ;;
             esac
         done 3< "$stage/plan-queries"

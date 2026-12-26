@@ -11,17 +11,18 @@ use std::sync::Arc;
 pub enum Subject<'a> {
     /// An image's `symbol:` source.
     Symbol(&'a str),
-    /// The `svg` at this place in the plan, with the colours its parts have now.
-    Vector { site: u32, parts: &'a [Part] },
+    /// The `svg` at this place in the plan, with what its parts have now.
+    Vector { site: u32, parts: &'a [Part<'a>] },
 }
 
-/// The colours of one part of a drawing, each `0xRRGGBBAA`.
+/// One part of a drawing. Its colours are `0xRRGGBBAA`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Part {
+pub struct Part<'a> {
     pub site: u32,
     pub current: u32,
     pub fill: u32,
     pub stroke: u32,
+    pub shape: &'a exact_vector::shapes::ShapeValues,
 }
 
 pub struct Art<'a> {

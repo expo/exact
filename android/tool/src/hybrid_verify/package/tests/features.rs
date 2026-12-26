@@ -291,6 +291,21 @@ fn a_button_that_names_its_titles_selects_their_layout() {
 }
 
 #[test]
+fn only_changing_options_link_support_for_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let option = r#"option "Small" value="s""#;
+    let changing = format!("if shown:\n        {option}");
+    for (options, selected) in [(option, false), (&changing, true)] {
+        let body = format!("select aria-label=\"Size\":\n      {options}");
+        let source = format!("component App:\n  state shown = true\n  view:\n    {body}\n");
+        write_contract(dir.path(), &source);
+        let plan = android::compile(dir.path(), Some(dir.path()), false).unwrap();
+        let flags = Features::for_plan(&plan).link_flags;
+        assert_eq!(flags.contains(&"--cfg=exact_live_options"), selected);
+    }
+}
+
+#[test]
 fn only_a_section_that_closes_selects_the_host_code_that_puts_its_editors_away() {
     use crate::hybrid_fixture::compile_android_plan_bytes;
     let dir = tempfile::tempdir().unwrap();

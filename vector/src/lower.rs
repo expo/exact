@@ -16,7 +16,7 @@ use exact_svg_parse::{
 use crate::{record::*, Catalogue};
 
 mod bound;
-mod dashes;
+pub(crate) mod dashes;
 mod gradient;
 mod motion;
 
@@ -351,7 +351,7 @@ pub(crate) fn lower_catalogue_inner<'a, const META: bool>(
             if is_svg_parent(p) {
                 children.push((p.0, node.order, i as u32));
             }
-        } else if let Some(arm) = node.arm.filter(|_| catalogue.binds_shapes()) {
+        } else if let Some(arm) = node.arm {
             let r = plan.region(plan.arm(arm).region);
             if r.kind == RegionKind::Each && r.parent.is_some_and(|p| plan.node(p).node_type == NodeType::Svg as u8) {
                 svg_loops.entry(arm).or_default().push(node);
@@ -520,12 +520,9 @@ impl<'a, const META: bool> Lowering<'a, META> {
                         "Shorten the svg aria-label to at most 65,535 UTF-8 bytes",
                     ),
                     Value::Str(s) => self.scratch.record.label = (!s.trim().is_empty()).then(|| s.to_owned()),
-                    // Both hosts read the current name from the scene's Label row.
-                    Value::Bound
-                        if matches!(self.catalogue, Catalogue::Android | Catalogue::Uikit | Catalogue::Appkit) => {}
-                    _ => {
-                        self.refuse(site, "an accessible name bound to state on an svg", "Write the label as a literal")
-                    }
+                    // Each host reads the current name from the scene's Label row.
+                    Value::Bound => {}
+                    _ => self.refuse(site, "an accessible name on an svg that is not text", "Write the label as text"),
                 },
                 Some(PropId::AccessibilityElementsHidden) => {
                     hidden = matches!(v, Value::Bool(true) | Value::Str("true"));
@@ -673,7 +670,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let mut name = None;
         // Scalar updates target a retained shape. Inherited group metrics still
         // require literals because one group can feed many descendants.
-        let metrics = self.catalogue.binds_shapes() && !definition && ty != SvgGroup;
+        let metrics = !definition && ty != SvgGroup;
         let mut take_metric = |s: StyleId| {
             metrics
                 && b.styles
@@ -682,12 +679,11 @@ impl<'a, const META: bool> Lowering<'a, META> {
                     .map(|i| b.styles.remove(i))
                     .is_some()
         };
-        let apple = matches!(self.catalogue, Catalogue::Appkit | Catalogue::Uikit);
-        let dash_list = apple && take_metric(StyleId::StrokeDasharray);
+        let measures = metrics && self.catalogue.measures_outlines();
+        let dash_list = measures && take_metric(StyleId::StrokeDasharray);
         let radius = ty == NodeType::SvgCircle && take_metric(StyleId::R);
         let width = take_metric(StyleId::StrokeWidth);
         let alpha = take_metric(StyleId::StrokeOpacity);
-        let measures = metrics && self.catalogue.measures_outlines();
         let dash_offset = measures && take_metric(StyleId::StrokeDashoffset);
         let (mut test_id, mut live_path, mut text) = (None, false, [None; 6]);
         let mut path_length = None;
@@ -878,7 +874,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
         }
         let measured = path_length.filter(|_| live);
         if let (false, Some(units), Some(outline)) = (live, path_length, &geometry) {
-            dashes::to_user_units(&mut paint.shape, outline, units);
+            dashes::to_user_units(&mut paint.shape, outline, units, 0.0);
         }
         if let Some((kind, matrix, outlines)) = clip {
             if let Some(geometry) = geometry {
@@ -964,7 +960,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
         }
         // A host masks a gradient with its outline, so its layer can carry no other paint or clip.
         // An Apple host cuts dashes that nothing moves into the outline, which leaves none to fill.
-        let cut = measures && dashed && !live && geometry.is_some() && ty != NodeType::SvgLine;
+        let cut = self.catalogue.cuts_dashes() && dashed && !live && geometry.is_some() && ty != NodeType::SvgLine;
         let filled = paint.shape.fill != Paint::None;
         let split = gradient && clipped || (gradient || cut) && filled && paint.strokes();
         let last = u16::MAX - if split { 2 } else { 0 };
@@ -1155,7 +1151,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 if match s {
                     StyleId::StrokeMiterlimit => false,
                     StyleId::StrokeDashoffset => this.catalogue.measures_outlines(),
-                    _ => this.catalogue.binds_shapes(),
+                    _ => true,
                 } =>
             {
                 this.dynamic_style(site, s, "Write a literal number here, or bind it on each shape")
@@ -1215,7 +1211,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 None => self.refuse(site, format!("stroke-dasharray {s:?}"), "Write none or non-negative numbers"),
             },
             Some(Value::Num(n)) if n > 0.0 => p.shape.dashes = vec![n as f32, n as f32],
-            Some(Value::Bound) if matches!(self.catalogue, Catalogue::Appkit | Catalogue::Uikit) => self.dynamic_style(
+            Some(Value::Bound) if self.catalogue.measures_outlines() => self.dynamic_style(
                 site,
                 StyleId::StrokeDasharray,
                 "Write a literal list here, or bind it on each shape",
@@ -1387,7 +1383,7 @@ pub const REFUSED: &[&str] = &[
     "nested svg",
     "foreignObject",
     "animations",
-    "pathLength outside UIKit and AppKit",
+    "pathLength on Android",
     "percentage lengths",
     "paint-order",
     "vector-effect",
@@ -1471,7 +1467,7 @@ fn length(v: Value) -> Option<f32> {
 
 /// A dash list repeated to an even count (SVG 2 §13.5.4); `none` or all
 /// zeros is solid. A length may carry one `px`, in any case, as the check reads it.
-fn dashes(s: &str) -> Option<Vec<f32>> {
+pub(crate) fn dashes(s: &str) -> Option<Vec<f32>> {
     if s.trim() == "none" {
         return Some(vec![]);
     }
