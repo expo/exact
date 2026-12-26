@@ -303,8 +303,9 @@ fn files(bundle: &Path) -> Result<Digests> {
     Ok(files)
 }
 
-/// Every file of the app that the link could read. An earlier step compiles the Contract and
-/// TypeScript files, and the receipt of the packages covers each resource of a module.
+/// Every file of the app that the link could read, which `app.json` names or one of these
+/// folders holds. An earlier step compiles the Contract and TypeScript files, and the receipt of
+/// the packages covers each resource of a module.
 fn app_files(app: &Path, inputs: &mut Digests) -> Result<()> {
     let read = |name: &str, dir: bool| {
         let compiled =
@@ -316,7 +317,14 @@ fn app_files(app: &Path, inputs: &mut Digests) -> Result<()> {
                 !compiled.contains(&true)
             }
     };
-    tree(app, Path::new(""), &read, inputs)
+    for folder in ["assets", "modules"] {
+        let path = app.join(folder);
+        reject_if!(path.is_symlink() => "{folder} is a symbolic link");
+        if path.is_dir() {
+            tree(app, Path::new(folder), &read, inputs)?;
+        }
+    }
+    Ok(())
 }
 
 /// The files that `app.json` names, such as an icon. One can be in a folder that `app_files` skips.
