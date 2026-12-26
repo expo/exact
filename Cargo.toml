@@ -173,6 +173,7 @@ members = [
     "store/collection-api",
     "engine/api/collections",
     "engine/origin",
+    "engine/origin-home",
     "engine/origin/development",
     "engine/partition-writer",
     "engine/origin-start",
