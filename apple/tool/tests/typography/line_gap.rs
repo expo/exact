@@ -83,8 +83,8 @@ fn every_line_has_the_height_that_its_fonts_give() {
     for (at, find, replace, expected) in [
         (
             LABELS,
-            "font.leading > 0",
-            "font.leading > 99",
+            "CTFontGetLeading(font) > 0",
+            "CTFontGetLeading(font) > 99",
             "FAIL: line gap over",
         ),
         (
