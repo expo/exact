@@ -1,0 +1,61 @@
+type Card = { id: string, word: string }
+component Word(card: Card, keep: action(TextRange)):
+  view:
+    input id="word" value=card.word selectionchange=keep aria-label="Word" testId="word" width=240 height=40
+component App:
+  state cards: Card[] = [Card(id="a", word="生と生"), Card(id="b", word="生と生")]
+  state shown = "a"
+  state note = "生と生"
+  state pending: TextRange? = none
+  state said = "none"
+  state ticks = 0
+  state locked = false
+  derive current = cards.find(c => c.id == shown) ?? Card(id="", word="")
+  mutation result as shape RangeResult then landed
+  action keep(range: TextRange):
+    pending = some(range)
+    said = `${range.start}:${range.end}`
+  action landed:
+    match result:
+      some(r):
+        match r.range:
+          some(range):
+            said = `${r.status} ${range.start}:${range.end}`
+          none:
+            said = r.status
+      none:
+        said = "failed"
+  action put(text: string):
+    match pending:
+      some(range):
+        send result = commitTextRange(range=range, replacement=some(text))
+      none:
+        said = "nothing"
+  action check:
+    match pending:
+      some(range):
+        send result = commitTextRange(range=range, replacement=none)
+      none:
+        said = "nothing"
+  action tick:
+    ticks = ticks + 1
+  action lock:
+    locked = !locked
+  action write(text: string):
+    note = text
+  action turn:
+    shown = shown == "a" ? "b" : "a"
+  view:
+    column padding=80 gap=8 width="100%":
+      textarea id="note" bind=note readonly=locked aria-label="Note" testId="note" width=240 height=60
+      button "Edit Reading" aria-controls="note" -exact-menu="selection" press=keep testId="edit"
+      Word(card=current, keep=keep) key=shown
+      button "Put" press=put("せ\nい") testId="put"
+      button "Check" press=check testId="check"
+      button "Tick" press=tick testId="tick"
+      button "Lock" press=lock testId="lock"
+      button "Rewrite" press=write("生と生。") testId="rewrite"
+      button "Restore" press=write("生と生") testId="restore"
+      button "Turn" press=turn testId="turn"
+      text said testId="said"
+      text `tick ${ticks}` testId="ticks"

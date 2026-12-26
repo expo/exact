@@ -1,0 +1,120 @@
+extension ExactMacAppDelegate {
+  /// Replaces the text of ranges that a menu, the page or a selection event gave to the app.
+  @MainActor func exerciseWindow() {
+    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
+      fatalError("wrong session")
+    }
+    func find(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
+    func text(_ name: String) -> String? { find(name).flatMap { host.snapshot?.text($0) } }
+    func until(_ label: String, _ ready: () -> Bool) {
+      let limit = Date().addingTimeInterval(8)
+      while !ready() || !macEditsSettled(host) {
+        if Date() > limit { fatalError("waiting for \(label): \(text("said") ?? "-")") }
+        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+      }
+    }
+    func check(_ holds: Bool, _ label: String) { if !holds { fatalError(label) } }
+    func press(_ id: String) { check(host.performAccessiblePress(find(id)!), "press \(id)") }
+    func put(_ label: String, _ said: String) {
+      press("tick")
+      press("put")
+      until(label) { text("said") == said }
+    }
+    until("mount") { text("said") == "none" }
+    window.layoutIfNeeded()
+    let note = (host.views[find("note")!] as! SceneTextAreaScroll).textArea
+    let second = NSRange(location: 2, length: 1)
+    func keep() {
+      check(window.makeFirstResponder(note), "focus the note")
+      note.setSelectedRange(second)
+      press("edit")
+      until("kept") { text("said") == "2:3" }
+    }
+    func type(_ text: String, over range: NSRange) {
+      note.setSelectedRange(range)
+      note.insertText(text, replacementRange: range)
+      until("typed \(text)") { true }
+    }
+    keep()
+    press("check")
+    until("check") { text("said") == "current 2:3" }
+
+    // A picker takes the focus, and an unrelated state changes.
+    check(window.makeFirstResponder(nil), "leave the note")
+    put("insert", "applied 2:5")
+    check(note.string == "生とせ\nい", "insert \(note.string)")
+    check(window.firstResponder !== note, "the insertion took the focus")
+    note.undo(nil)
+    until("one undo step") { note.string == "生と生" }
+    check(!note.editorUndo.canUndo, "the insertion took several undo steps")
+    put("an undo ends the range", "stale")
+    check(note.string == "生と生", "stale \(note.string)")
+
+    keep()
+    type("や", over: NSRange(location: 1, length: 1))
+    note.setSelectedRange(second)
+    put("an edit of the same length ends the range", "stale")
+    check(note.string == "生や生", "same length \(note.string)")
+    type("と", over: NSRange(location: 1, length: 1))
+    keep()
+    type("き", over: second)
+    type("生", over: second)
+    put("a reverted edit ends the range", "stale")
+    check(note.string == "生と生", "reverted \(note.string)")
+
+    keep()
+    press("rewrite")
+    until("rewrite") { note.string == "生と生。" }
+    press("restore")
+    until("restore") { note.string == "生と生" }
+    put("a write by the app ends the range", "stale")
+
+    keep()
+    let end = NSRange(location: 3, length: 0)
+    note.setMarkedText(
+      "せい", selectedRange: NSRange(location: 2, length: 0), replacementRange: end)
+    put("a composition keeps its text", "composing")
+    check(note.hasMarkedText() && note.string == "生と生せい", "composing \(note.string)")
+    note.insertText("", replacementRange: note.markedRange())
+    until("canceled") { note.string == "生と生" }
+    put("a composition ends the range", "stale")
+
+    keep()
+    press("lock")
+    until("locked") { !note.isEditable }
+    put("read-only", "readonly")
+    press("lock")
+    until("unlocked") { note.isEditable }
+    // Another selection stays on its text.
+    note.setSelectedRange(NSRange(location: 0, length: 1))
+    put("insert beside a selection", "applied 2:5")
+    check(note.selectedRange() == NSRange(location: 0, length: 1), "moved \(note.selectedRange())")
+
+    // Two records with the same text in one place are two fields that share one native editor.
+    func word() -> SceneTextField { host.views[find("word")!] as! SceneTextField }
+    let first = word()
+    guard window.makeFirstResponder(first), let editor = first.activeEditor else {
+      fatalError("no shared editor")
+    }
+    editor.setSelectedRange(second)
+    until("selected") { text("said") == "2:3" }
+    press("turn")
+    until("another record") { word() !== first }
+    check(word().stringValue == "生と生", "record \(word().stringValue)")
+    put("another record ends the range", "stale")
+    let line = word()
+    guard window.makeFirstResponder(line), line.activeEditor === editor else {
+      fatalError("the second field has another editor")
+    }
+    editor.setSelectedRange(second)
+    until("selected again") { text("said") == "2:3" }
+    // The other field takes the shared editor. The range still belongs to the line.
+    check(window.makeFirstResponder(note), "take the editor")
+    put("a line takes no newline", "applied 2:4")
+    check(line.draftText == "生とせい", "line \(line.draftText)")
+    check(line.activeEditor?.selectedRange() == NSRange(location: 4, length: 0), "caret")
+    line.activeEditor?.undoManager?.undo()
+    until("one undo step in the line") { line.draftText == "生と生" }
+  }
+}

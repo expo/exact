@@ -46,7 +46,8 @@ extension SessionView {
     guard textInputPermitsEdit(input) else { return "readonly" }
     let selected = input.textInputSelection ?? NSRange()
     guard let edit = commit.edit(text, selected: selected, singleLine: input is UITextField),
-      let at = edit.ranges(in: text, selected: selected), let target = input.textInputRange(at.target)
+      let at = edit.ranges(in: text, selected: selected),
+      let target = input.textInputRange(at.target)
     else { return "invalid" }
     guard commit.replacement != nil else {
       return "current \(RangeCommit.words(commit.range, name))"

@@ -48,8 +48,12 @@ fn a_selection_and_a_selection_action_give_a_range_that_a_commit_takes_back() {
     for host in ["ios", "macos"] {
         assert_eq!(refused(APP, host).2, "");
     }
+    let button = r#"      button "Edit Reading" aria-controls="word" -exact-menu="selection" press=edit
+"#;
+    let field = APP.replace(button, "");
+    assert_ne!(field, APP);
     for host in ["web", "android", "linux", "windows"] {
-        let (id, line, message) = refused(APP, host);
+        let (id, line, message) = refused(&field, host);
         assert_eq!((id.as_str(), line), ("lower-text-range", 5), "{host}");
         assert!(message.contains("requires iOS or macOS"), "{message}");
     }
@@ -71,28 +75,28 @@ fn a_range_comes_only_from_the_host_and_goes_only_to_a_commit() {
         (
             send,
             "commitTextRange(range, some(reading))",
-            19,
+            18,
             "commitTextRange(range=saved",
         ),
         (
             send,
             "commitTextRange(range=range)",
-            19,
+            18,
             "commitTextRange(range=saved",
         ),
         (
             send,
             "commitTextRange(range=range, replacement=reading)",
-            19,
+            18,
             "some(text)",
         ),
         (
             send,
             "commitTextRange(range=reading, replacement=none)",
-            19,
+            18,
             "`range=` takes",
         ),
-        ("shape RangeResult", "string", 19, "RangeResult"),
+        ("shape RangeResult", "string", 18, "RangeResult"),
         (
             "some(range)\n  action edit",
             "some(TextRange(start=0, end=1))\n  action edit",
