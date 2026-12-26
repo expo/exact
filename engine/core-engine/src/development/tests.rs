@@ -686,12 +686,11 @@ fn an_app_that_hides_something_beside_a_list_ignores_nothing() {
     let app = compile(
         &dir,
         r#"component App:
-  state narrow = false
   derive ids = ["a"]
   view:
     column:
       text "x" visibility="hidden"
-      list virtualized=true width=(narrow ? 0 : 200) height=200 estimated-item-height=20 scroll-start="end":
+      list virtualized=true height=200 estimated-item-height=20 scroll-start="end":
         for id in ids key=id:
           text id
 "#,

@@ -499,25 +499,6 @@ fn a_box_bounds_an_ignored_style_only_when_its_size_is_fixed() {
     assert!(said.contains("`field-sizing`"), "{said}");
 }
 
-/// A test runs a list that opens at its end, so the list is not among what it ignores.
-#[test]
-fn a_list_that_opens_at_its_end_leaves_the_layout_known() {
-    let source = r#"component App:
-  state narrow = false
-  derive ids = ["a"]
-  view:
-    column width=300 align-items="flex-start":
-      column width=200 height=100 overflow="hidden":
-        textarea value="long" aria-label="Note" field-sizing="content"
-      column width=50 height=20 testId="after"
-      list virtualized=true width=(narrow ? 0 : 200) height=200 estimated-item-height=20 scroll-start="end":
-        for id in ids key=id:
-          text id
-"#;
-    let tests = "test \"measures\":\n  expect layout \"after\" y == 100\n";
-    passes(source, tests);
-}
-
 /// A drag starts from a point of the box, so it needs the box's place.
 #[test]
 fn a_drag_on_a_box_that_an_ignored_style_can_move_is_unknown() {

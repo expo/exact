@@ -696,9 +696,9 @@ From another directory, name the app's folder: `exact test apps/counter`. `exact
 
 The app can use anything that only a host shows or performs, such as an SVG filter, `showPicker` or a `drop` handler. The test starts, and that part does nothing:
 
-- A style that only paints has no effect. A style that changes the layout and that `exact test` cannot apply, such as `field-sizing`, keeps its initial value. `expect layout` on a box that the style can move is `unknown`, and names the style and its line.
+- A style that only paints has no effect. A style that changes the layout keeps its initial value while `exact test` cannot apply it, as with `field-sizing`, or cannot read its value, as with `row-gap="10vw"`. `expect layout` on a box that the style can move is `unknown`, and names the style and its line.
 - `visibility="hidden"` works. The control takes no tap or focus and has no name, and a visible element inside it still works.
-- A command such as `showPicker`, `saveFile` or `setMode` asks a host for something, so it does nothing. The rest of the action runs.
+- A command such as `showPicker`, `saveFile` or `setMode` asks a host for something, so it does nothing. The rest of the action runs. A text command such as `selectText` still makes the test `unknown`.
 - `toggle` runs when a step or a command opens or closes a popover. `beforeinput`, `playing`, `waiting` and `drop` never run.
 - `stopPropagation()` keeps a key or a focus change from the elements around the control. A `keydown` handler that takes only the key’s name does so too, as on iOS and macOS. Add a `KeyboardEvent` parameter to let the key go on.
 
