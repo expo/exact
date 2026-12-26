@@ -693,6 +693,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
         "FieldSubmit.swift",
         "FieldRangeUIKit.swift",
         "FieldFocus.swift",
+        "TakeFocus.swift",
         "ReplaceText.swift",
         "SelectEditorText.swift",
         "TextArea.swift",

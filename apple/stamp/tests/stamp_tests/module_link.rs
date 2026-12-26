@@ -160,6 +160,22 @@ fn a_passkey_app_links_with_its_domain() {
 }
 
 #[test]
+fn a_module_that_runs_at_launch_needs_a_standalone_build() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tool/tests/fixtures/track-probe");
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let plan = classify_template(&app, sdk, &HostPackManifest::default_for(sdk));
+        assert!(!plan.stampable && !plan.module_link, "{sdk:?}");
+        assert!(
+            plan.native_reasons
+                .iter()
+                .any(|r| r.kind == "app_launch_unsupported" && r.detail.contains("standalone")),
+            "{:?}",
+            plan.native_reasons
+        );
+    }
+}
+
+#[test]
 fn old_module_sdk_names_the_http_source_without_its_url() {
     let app = TempDir::new().unwrap();
     write_hello_app(

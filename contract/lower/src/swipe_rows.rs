@@ -771,22 +771,44 @@ struct Walk {
     advise: bool,
 }
 
+/// Who draws a row's `delete=` as a swipe, for a compilation for `target` or for no one host.
+/// The other hosts refuse it.
+fn swipes(target: Option<&str>) -> Option<&'static str> {
+    Some(match target {
+        None => "iOS, macOS and Android offer",
+        Some("ios") => "iOS offers",
+        Some("macos") => "macOS offers",
+        Some("android") => "Android offers",
+        Some(_) => return None,
+    })
+}
+
 /// `lower-delete-row`: a `delete=` on an element that is no list row, which lowering drops.
 /// Read as the expansion reads rows: a grouped list's section rows, a cell list's children,
 /// through `if`, `for` and `match`, each list's attributes after its class's rows, as
 /// lowering reads them (`class::rows`, over `styles`). @ref LLP 1116.021 D5 —
 /// `lower-row-delete-button`: a `button destructive=true` inside the row a `for` repeats,
-/// which says no `delete=`. Advice, keyed on structure alone: `destructive` can mean revoke,
-/// cancel or reset, so it asks rather than tells. A detail screen's section is no repeated
-/// row, and an action in a row's dialog, popover, menu or swipe is that surface's. 's
-/// census found it on no row but a per-row delete across the repo's contracts and the docs'
-/// blocks. `lower-list-section`: a `list` that would be a list of cells but for its
-/// `section`s (no `appearance` and not `virtualized`) is neither form, grouped or cells, and
-/// draws its rows as written: no separators, and a hand-written swipe that is no row stacks
-/// its actions under the content. A windowed list's section rows, sticky headers and all, are
-/// the author's (LLP 1083 D5).
-pub(crate) fn unplaced(view: &[Node], styles: &[StyleDecl]) -> Vec<LowerError> {
-    fn walk(nodes: &[Node], w: Walk, styles: &[StyleDecl], out: &mut Vec<LowerError>) {
+/// which says no `delete=`, on a host that draws the swipe. Advice, keyed on structure alone:
+/// `destructive` can mean revoke, cancel or reset, so it asks rather than tells. A detail
+/// screen's section is no repeated row, and an action in a row's dialog, popover, menu or swipe
+/// is that surface's. A button that also invokes an element, such as a confirmation, is quiet:
+/// `delete=` takes its press alone. `lower-list-section`: a `list` that would be a list of
+/// cells but for its `section`s (no `appearance` and not `virtualized`) is neither form,
+/// grouped or cells, and draws its rows as written: no separators, and a hand-written swipe
+/// that is no row stacks its actions under the content. A windowed list's section rows, sticky
+/// headers and all, are the author's (LLP 1083 D5).
+pub(crate) fn unplaced(
+    view: &[Node],
+    styles: &[StyleDecl],
+    target: Option<&str>,
+) -> Vec<LowerError> {
+    fn walk(
+        nodes: &[Node],
+        w: Walk,
+        styles: &[StyleDecl],
+        offer: Option<&str>,
+        out: &mut Vec<LowerError>,
+    ) {
         for node in nodes {
             match node {
                 Node::Element {
@@ -798,7 +820,7 @@ pub(crate) fn unplaced(view: &[Node], styles: &[StyleDecl]) -> Vec<LowerError> {
                     if let Some(a) = delete.filter(|_| !row) {
                         out.push(LowerError {
                             id: "lower-delete-row",
-                            message: "`delete=` is a list row's swipe to delete, and this element is no row of a `list`, so it does nothing here: put it on a row of a grouped list's `section`, or on a row of a `list` whose rows go down the page (docs/recipes/list-rows.md)".into(),
+                            message: "`delete=` is a list row's swipe to delete, and this element is no row of a `list`, so it does nothing here: put it on a row of a grouped list's `section`, or on a row of a `list` whose rows go down the page. The web, Linux and Windows refuse it there (docs/recipes/list-rows.md)".into(),
                             span: a.span,
                         });
                     }
@@ -810,9 +832,7 @@ pub(crate) fn unplaced(view: &[Node], styles: &[StyleDecl]) -> Vec<LowerError> {
                             .is_some_and(|a| matches!(&a.value, Expr::Str(v, _) if v == value))
                     };
                     let holds_actions = tag == "dialog"
-                        || attrs
-                            .iter()
-                            .any(|a| a.name == "popover" || a.name == "swipeTrailing")
+                        || attrs.iter().any(|a| a.name == "popover" || edge(a))
                         || literal("role", "menu");
                     let advise = if row {
                         w.repeated && delete.is_none() && !holds_actions
@@ -839,10 +859,16 @@ pub(crate) fn unplaced(view: &[Node], styles: &[StyleDecl]) -> Vec<LowerError> {
                         .rev()
                         .find(|a| a.name == "destructive")
                         .is_some_and(|a| matches!(a.value, Expr::Bool(true, _)));
-                    if w.advise && !row && tag == "button" && destructive {
+                    let invokes = || {
+                        attrs
+                            .iter()
+                            .any(|a| a.name == "commandfor" || a.name == "popovertarget")
+                    };
+                    let deletes = w.advise && !row && tag == "button" && destructive && !invokes();
+                    if let Some(offer) = offer.filter(|_| deletes) {
                         out.push(LowerError {
                             id: "lower-row-delete-button",
-                            message: "if this button deletes the row, write `delete=<its press>` on the row and iOS offers it as a swipe (docs/recipes/list-rows.md)".into(),
+                            message: format!("if this button deletes the row, write `delete=<its press>` on the row and {offer} it as a swipe; the web, Linux and Windows refuse `delete` (docs/recipes/list-rows.md)"),
                             span: *span,
                         });
                     }
@@ -852,11 +878,11 @@ pub(crate) fn unplaced(view: &[Node], styles: &[StyleDecl]) -> Vec<LowerError> {
                         repeated: false,
                         advise,
                     };
-                    walk(children, w, styles, out);
+                    walk(children, w, styles, offer, out);
                 }
                 Node::Each { body, .. } => {
                     let repeated = w.repeated || matches!(w.at, At::Row | At::Section);
-                    walk(body, Walk { repeated, ..w }, styles, out)
+                    walk(body, Walk { repeated, ..w }, styles, offer, out)
                 }
                 Node::Use { children, .. } => walk(
                     children,
@@ -866,11 +892,12 @@ pub(crate) fn unplaced(view: &[Node], styles: &[StyleDecl]) -> Vec<LowerError> {
                         advise: false,
                     },
                     styles,
+                    offer,
                     out,
                 ),
                 node => {
                     for list in node.child_lists() {
-                        walk(list, w, styles, out);
+                        walk(list, w, styles, offer, out);
                     }
                 }
             }
@@ -882,7 +909,7 @@ pub(crate) fn unplaced(view: &[Node], styles: &[StyleDecl]) -> Vec<LowerError> {
         repeated: false,
         advise: false,
     };
-    walk(view, top, styles, &mut out);
+    walk(view, top, styles, swipes(target), &mut out);
     // A component used twice is inlined twice: one warning for its source.
     let mut seen = std::collections::BTreeSet::new();
     out.retain(|e| seen.insert((e.id, e.span)));

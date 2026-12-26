@@ -1,7 +1,7 @@
 //! Compiler input exported from a module schema.
 
-use contract_syntax::{File, Span};
-use exact_module_schema::local::{webview, BROWSER_PROVIDER};
+use contract_syntax::{FieldDefault, FieldLiteral, File, ModuleKind, Span};
+use exact_module_schema::local::{shader, webview, BROWSER_PROVIDER};
 use serde_json::{json, Value};
 
 pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> Result<(), String> {
@@ -10,6 +10,21 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
     }
     let package = json["name"].as_str().ok_or("declaration missing `name`")?;
     let local = package.starts_with("local/");
+    // A caller can leave an optional field of a record out.
+    for (shape, fields) in super::object(&json["shapes"]) {
+        for (field, _) in super::object(fields)
+            .iter()
+            .filter(|(_, f)| f["optional"] == true)
+        {
+            let absent = FieldDefault {
+                literal: FieldLiteral::None,
+                optional: true,
+                span,
+            };
+            let defaults = &mut file.names.vnext_mut().field_defaults;
+            defaults.insert((shape.clone(), field.clone()), absent);
+        }
+    }
     let mut add = |entry: &Value, slice: &str| -> Result<(), String> {
         let mut module = super::module(entry, package, json, span)?;
         if local {
@@ -38,6 +53,14 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
             "substitute": { "schemaWire": options, "schemaShapes": json["shapes"] },
         });
         add(&entry, slice)?;
+    }
+    if package == shader::PACKAGE_ID {
+        let slice = json["views"][shader::SURFACE]["slice"].as_str();
+        let slice = slice.ok_or("view missing `slice`")?;
+        let entry = json!({ "send": shader::SURFACE, "options": {}, "answers": null });
+        add(&entry, slice)?;
+        file.modules.last_mut().expect("just added").kind = ModuleKind::Surface;
+        return Ok(());
     }
     let browser = package == webview::PACKAGE_ID;
     if local || browser {

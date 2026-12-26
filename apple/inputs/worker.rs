@@ -152,6 +152,11 @@ enum WorkerSignal {
     Deadline(ArmedDeadline, f64),
     #[cfg(exact_wall_clock)]
     WallClock,
+    #[cfg(any(exact_page, test))]
+    Page {
+        focused: bool,
+        hidden: bool,
+    },
     #[cfg(all(exact_host_appkit, exact_native))]
     Shortcut(Target, ShownIdentity, u64),
     #[cfg(exact_canvas_images)]
@@ -187,7 +192,6 @@ struct WorkerCore {
     recovery: mac::Recovery,
     #[cfg(any(exact_host_appkit, test))]
     last_frame: Option<Arc<mac::Frame>>,
-    #[cfg(any(exact_host_appkit, test))]
     deadline_changed: bool,
     #[cfg(exact_mac_modules)]
     modules: modules::Publisher,
@@ -281,14 +285,10 @@ impl WorkerCore {
             m.shown_identity = Some(shown);
             std::mem::swap(&mut self.quiet, &mut m.quiet);
         }
-        #[cfg(any(exact_host_appkit, test))]
-        {
-            // A receipt may release a timer without publishing another scene.
-            // Advancing the clock alone leaves the existing host wake valid.
-            let key =
-                |a: ArmedDeadline| (a.construction, a.owner, a.time.at_ms, a.time.tolerance_ms);
-            self.deadline_changed |= m.armed_deadline.map(key) != armed.map(key);
-        }
+        // A receipt or a return to the app may move a timer without publishing another scene.
+        // Advancing the clock alone leaves the existing host wake valid.
+        let key = |a: ArmedDeadline| (a.construction, a.owner, a.time.at_ms, a.time.tolerance_ms);
+        self.deadline_changed |= m.armed_deadline.map(key) != armed.map(key);
         m.armed_deadline = armed;
         if let Some(bytes) = kept {
             m.kept_bytes = Some(bytes);
@@ -341,6 +341,15 @@ impl WorkerCore {
                     Ok(()) => Verdict::Accepted,
                     Err(_) => Verdict::CommitRefused,
                 },
+                #[cfg(any(exact_page, test))]
+                Some(WorkerSignal::Page { focused, hidden }) => {
+                    let engine = &mut self.loaded.engine;
+                    match engine.set_window_visibility(focused, hidden) {
+                        Ok(true) => self.run(),
+                        Ok(false) => Verdict::Accepted,
+                        Err(_) => Verdict::CommitRefused,
+                    }
+                }
                 #[cfg(exact_delivery_check)]
                 Some(WorkerSignal::Delivery(status, seq, staged)) => {
                     self.loaded.engine.delivery_checked(status, seq, staged)
@@ -729,7 +738,6 @@ impl WorkerSession {
                     recovery: mac::Recovery::Ready,
                     #[cfg(any(exact_host_appkit, test))]
                     last_frame: None,
-                    #[cfg(any(exact_host_appkit, test))]
                     deadline_changed: false,
                     #[cfg(exact_mac_modules)]
                     modules: modules::Publisher::default(),

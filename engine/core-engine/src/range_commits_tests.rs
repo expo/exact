@@ -1,0 +1,189 @@
+use super::*;
+use crate::failure_tests::grid_engine;
+use exact_scene::NativeEvent;
+
+const APP: &str = r#"component App
+  state note = "xxab"
+  state pending: TextRange? = none
+  state log = ""
+  mutation result as shape RangeResult then landed
+  action remember(range: TextRange)
+    pending = some(range)
+  action look(e: MouseEvent)
+    log = `${log}at ${e.clientX}, `
+  action landed
+    match result
+      some(r)
+        match r.range
+          some(range)
+            log = `${log}${r.status} ${range.start}-${range.end}, `
+            pending = some(range)
+          none
+            log = `${log}${r.status}, `
+      none
+        log = `${log}?, `
+  action check
+    match pending
+      some(range)
+        send result = commitTextRange(range=range, replacement=none)
+      none
+        log = "nothing"
+  action save
+    match pending
+      some(range)
+        send result = commitTextRange(range=range, replacement=some("🙂"))
+      none
+        log = "nothing"
+  view
+    column
+      textarea id="note" aria-label="Note" bind=note selectionchange=remember
+      Edit(pick=remember, look=look)
+      button "Check" id="check" press=check
+      button "Save" id="save" press=save
+component Edit(pick: action(TextRange), look: action(MouseEvent))
+  view
+    row
+      input id="word" type="text" aria-label="Word" value="xxab"
+      button "Edit" id="edit" aria-controls="word" -exact-menu="selection" press=pick
+      button "Look" id="look" aria-controls="word" -exact-menu="selection" press=look
+      button "Help" id="help" aria-controls="word" -exact-menu="selection" command="show-modal" commandfor="more"
+      dialog id="more" aria-label="More"
+        text "More"
+"#;
+
+struct App {
+    host: CoreEngine,
+    revision: u64,
+}
+
+impl App {
+    fn node(&self, id: &str) -> u32 {
+        self.host.command_targets()[id].node
+    }
+
+    /// Post one native event, show what it changed and take what the editor has to do.
+    fn post(
+        &mut self,
+        id: &str,
+        kind: NativeEvent,
+        request: u64,
+        value: &str,
+    ) -> (Verdict, Vec<HostCommand>) {
+        self.host.post(Event::Native {
+            target: exact_scene::Target::new(self.revision, self.node(id), 1),
+            kind,
+            request,
+            value: value.into(),
+        });
+        (self.host.run(), self.show())
+    }
+
+    fn show(&mut self) -> Vec<HostCommand> {
+        let Some(next) = self.host.take_revision().unwrap() else {
+            return self.host.take_host_commands();
+        };
+        let h = next.header;
+        self.revision = h.revision;
+        let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+        assert_eq!(self.host.acknowledge(ack), Verdict::Accepted);
+        self.host.take_acknowledged_host_commands(ack)
+    }
+
+    fn commit(&mut self, button: &str) -> RangeCommit {
+        let commands = self.post(button, NativeEvent::Activate, 0, "").1;
+        let [HostCommand::CommitRange(commit)] = &commands[..] else {
+            panic!("no commit: {commands:?}");
+        };
+        (**commit).clone()
+    }
+
+    fn answer(&mut self, ticket: u64, value: &str) -> Verdict {
+        self.post("note", NativeEvent::RangeCommit, ticket, value).0
+    }
+
+    fn log(&self) -> String {
+        let log = self.host.slot_by_name("log").unwrap();
+        log.as_str().unwrap().to_owned()
+    }
+}
+
+fn open() -> App {
+    let plan = contract::compile(APP).unwrap();
+    let mut app = App {
+        host: grid_engine(&plan, 7, 180.),
+        revision: 0,
+    };
+    app.host.open("/").unwrap();
+    app.show();
+    app
+}
+
+#[test]
+fn a_range_returns_to_its_editor_and_the_answer_settles_the_mutation() {
+    let mut app = open();
+
+    // A host that cannot name the text gives the action nothing.
+    let select = |name: &str| format!("1 3 none change{name}\nxxab");
+    let unnamed = app.post("note", NativeEvent::SelectionChange, 1, &select(""));
+    assert_eq!(unnamed.0, Verdict::Dropped);
+    let named = app.post("note", NativeEvent::SelectionChange, 2, &select(" #4.9.7"));
+    assert_eq!(named.0, Verdict::Accepted);
+
+    let checked = app.commit("check");
+    let expected = RangeCommit {
+        ticket: checked.ticket,
+        text: [4, 9, 7],
+        offsets: [1, 3],
+        replacement: None,
+    };
+    assert_eq!(checked, expected);
+    // No carrier sees the send that the editor answers.
+    assert!(app.host.take_calls().is_empty());
+    let (current, applied) = ("current 1 3 #4.9.7", "applied 1 3 #4.9.8");
+    let ticket = checked.ticket;
+    assert_eq!(app.answer(ticket + 1, current), Verdict::Dropped);
+    assert_eq!(app.answer(ticket, "current 1"), Verdict::AppRefused);
+    assert_eq!(app.answer(ticket, "unknown"), Verdict::AppRefused);
+    assert_eq!(app.answer(ticket, current), Verdict::Accepted);
+    assert_eq!(app.answer(ticket, current), Verdict::Dropped);
+
+    // The inserted range is a new range of the text that the edit left.
+    let saved = app.commit("save");
+    assert_eq!(saved.replacement.as_deref(), Some("🙂"));
+    assert_eq!(app.answer(saved.ticket, applied), Verdict::Accepted);
+    let again = app.commit("save");
+    assert_eq!(again.text, [4, 9, 8]);
+    assert_eq!(app.answer(again.ticket, "stale"), Verdict::Accepted);
+    assert_eq!(app.log(), "current 1-3, applied 1-3, stale, ");
+}
+
+#[test]
+fn a_selection_action_gives_the_range_to_the_handler_that_takes_one() {
+    let mut app = open();
+    let mut press = |id: &str, value: &str| {
+        assert_eq!(
+            app.post(id, NativeEvent::Activate, 0, value).0,
+            Verdict::Accepted,
+            "{id}"
+        );
+        let commit = app.commit("check");
+        assert_eq!(app.answer(commit.ticket, "stale"), Verdict::Accepted);
+        (commit.text, commit.offsets)
+    };
+    // From the selection menu, and from a click on the button in the page.
+    assert_eq!(press("edit", " 2 3 #8.9.7"), ([8, 9, 7], [2, 3]));
+    assert_eq!(
+        press("edit", "30,40,0,1,5,6 1 3 #8.9.7"),
+        ([8, 9, 7], [1, 3])
+    );
+    // The other actions of the same menu keep what they had.
+    assert_eq!(
+        press("look", "30,40,0,1,5,6 2 3 #8.9.7"),
+        ([8, 9, 7], [1, 3])
+    );
+    // A press without an editor gives a range that no editor accepts.
+    assert_eq!(press("edit", ""), ([0, 0, 0], [0, 0]));
+    let help = app.post("help", NativeEvent::Activate, 0, " 2 3 #8.9.7");
+    assert_eq!(help.0, Verdict::Accepted);
+    assert_eq!(app.log(), "stale, stale, at 30, stale, stale, ");
+}
