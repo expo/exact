@@ -694,6 +694,7 @@ grow = [
   [286, "A live Markdown field and page draw nested lists, quotations and code panels as fixed Markdown does; about half is the browser cases"],
   [7, "Pass the arguments of a module stream on the web and Android. A page could ask a stream of its own module for a filtered list, as in `observeDeck(deck=\"birds\", search=query)`, only on iOS, macOS and Windows."],
   [13, "A build packages the files that `assets` in app.json lists for the app's own modules, and refuses a missing one."],
+  [3, "A latest-value stream delivers while there are no display frames."],
 ]
 
 [[piece]]
