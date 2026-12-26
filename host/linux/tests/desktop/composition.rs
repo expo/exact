@@ -341,6 +341,40 @@ fn mounted_field(c: &Control, tx: mpsc::Sender<Action>) -> (Native, Widget) {
 
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
+fn seeded_field_font_size_changes_without_an_edit() {
+    let mut frames = replies(note(), [Action::End]);
+    for multiline in [false, true] {
+        let c = frames[0]
+            .controls
+            .iter_mut()
+            .find(|c| c.kind == Kind::Field && c.multiline == multiline)
+            .unwrap();
+        let (tx, rx) = mpsc::channel();
+        let (mut native, editor) = mounted_field(c, tx);
+        let window = Window::builder().child(&native.widget).build();
+        window.present();
+        editor.grab_focus();
+        let mut size = |font| {
+            c.font = font;
+            native.apply(c, 0, &mut Default::default());
+            wait_for_editor_frame(&window);
+            editor.pango_context().font_description().unwrap().size()
+        };
+        let theme = size(None);
+        let small = size(Some(16.));
+        let large = size(Some(32.));
+        assert!(
+            large.abs_diff(2 * small) <= 1,
+            "multiline={multiline}: {small} → {large}"
+        );
+        assert_eq!(size(None), theme);
+        assert!(rx.try_iter().all(|a| !matches!(a, Action::Edit(..))));
+        window.close();
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
 fn seeded_composition_submit_follows_the_current_hint() {
     let mut frames = replies(note(), [Action::End]);
     let field = frames[0]
