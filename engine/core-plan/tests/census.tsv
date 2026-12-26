@@ -97,7 +97,7 @@ plan	web-fixture/nodes	live.contract	0	0
 plan	web-fixture/pages	app	0	0
 plan	web-fixture/products	app	0	0
 plan	web-fixture/reach	app	0	0
-plan	web-fixture/refusals	app	0	0
+plan	web-fixture/refusals	app	1	1	stdlib.elementsFromPoint=1
 plan	web-fixture/requests	app	0	0
 plan	web-fixture/requests	branches.contract	0	0
 plan	web-fixture/requests	joined-handler-index.contract	0	0
@@ -255,20 +255,20 @@ used	node.Svg	37
 used	node.SvgCircle	9
 used	node.SvgPath	48
 used	node.SvgRect	2
-used	node.Text	2937
+used	node.Text	2940
 used	node.TextInput	103
 used	node.Video	2
 used	node.View	1690
 used	node.WebView	2
-used	nodes.arm	4808
+used	nodes.arm	4811
 used	nodes.surface	11
 used	opcode.Add	523
 used	opcode.BindLocal	3754
 used	opcode.Bool	1280
-used	opcode.Call	3789
+used	opcode.Call	3792
 used	opcode.CappedResource	1
 used	opcode.Command	390
-used	opcode.Concat	2541
+used	opcode.Concat	2544
 used	opcode.Div	468
 used	opcode.DropLocal	4918
 used	opcode.Eq	1493
@@ -277,7 +277,7 @@ used	opcode.FailedMutation	23
 used	opcode.FailedResource	80
 used	opcode.FailureMutation	9
 used	opcode.FailureResource	7
-used	opcode.Field	4724
+used	opcode.Field	4730
 used	opcode.Filter	136
 used	opcode.Ge	70
 used	opcode.Gt	183
@@ -290,7 +290,7 @@ used	opcode.List	317
 used	opcode.LoadBound	73
 used	opcode.LoadDerive	3311
 used	opcode.LoadIndex	112
-used	opcode.LoadItem	1620
+used	opcode.LoadItem	1626
 used	opcode.LoadLocal	6885
 used	opcode.LoadParam	734
 used	opcode.LoadResource	887
@@ -298,13 +298,13 @@ used	opcode.LoadSlot	3014
 used	opcode.Lt	121
 used	opcode.Map	113
 used	opcode.MoreResource	2
-used	opcode.Mul	432
+used	opcode.Mul	433
 used	opcode.NativeProps	49
 used	opcode.Ne	390
 used	opcode.Neg	160
 used	opcode.None	742
 used	opcode.Not	865
-used	opcode.Number	13363
+used	opcode.Number	13367
 used	opcode.PendingMoreResource	2
 used	opcode.PendingMutation	25
 used	opcode.PendingResource	100
@@ -313,17 +313,17 @@ used	opcode.Record	332
 used	opcode.Refresh	29
 used	opcode.Rem	16
 used	opcode.RetryResource	2
-used	opcode.Return	37928
+used	opcode.Return	37934
 used	opcode.Send	79
 used	opcode.Some	128
 used	opcode.StoreSlot	2203
-used	opcode.Str	27565
+used	opcode.Str	27568
 used	opcode.Sub	434
 used	opcode.Unit	921
 used	opcode.Unwrap	937
-used	pool.code	277965
+used	pool.code	278068
 used	pool.data	834
-used	pool.strings	14060
+used	pool.strings	14063
 used	prop.accessibilityBusy	3
 used	prop.accessibilityChecked	24
 used	prop.accessibilityControls	25
@@ -428,8 +428,8 @@ used	prop.step	2
 used	prop.systemBarsHidden	2
 used	prop.tabBarMinimize	1
 used	prop.tabIndex	19
-used	prop.testId	2688
-used	prop.text	2926
+used	prop.testId	2691
+used	prop.text	2929
 used	prop.textReplacement	2
 used	prop.timeFormat	10
 used	prop.title	2
@@ -489,6 +489,7 @@ used	stdlib.at	190
 used	stdlib.back	12
 used	stdlib.ceil	6
 used	stdlib.concat	63
+used	stdlib.elementsFromPoint	1
 used	stdlib.encodeRouteSegment	30
 used	stdlib.encodeURIComponent	5
 used	stdlib.endsWith	17
@@ -497,7 +498,7 @@ used	stdlib.first	79
 used	stdlib.flat	12
 used	stdlib.floor	94
 used	stdlib.formatDate	2
-used	stdlib.formatDecimal	1
+used	stdlib.formatDecimal	3
 used	stdlib.formatTime	12
 used	stdlib.frame	2
 used	stdlib.go	17
@@ -651,7 +652,7 @@ used	table.actions	840
 used	table.activity_slots	16
 used	table.args	907
 used	table.arms	1845
-used	table.bindings	32599
+used	table.bindings	32605
 used	table.component_def_frames	8
 used	table.component_defs	19
 used	table.component_use_actions	41
@@ -671,7 +672,7 @@ used	table.modules	27
 used	table.mutation_failures	3
 used	table.mutation_refreshes	16
 used	table.mutations	45
-used	table.nodes	6189
+used	table.nodes	6192
 used	table.params	307
 used	table.query_params	5
 used	table.redirects	2
@@ -728,6 +729,7 @@ missing	handlers.event.ended	1	2
 missing	handlers.event.ratechange	1	2
 missing	handlers.event.timeupdate	1	2
 missing	node.Audio	1	1
+missing	stdlib.elementsFromPoint	1	1
 portable	appkit	missing	prop.navigationDetent	1	1
 native	missing	prop.navigationDetent	1	1
 default	missing	style.scroll_margin_left	1	1
