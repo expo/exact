@@ -47,9 +47,10 @@ internal object FrameTabsTest {
         check(WebViewCompat.profile == "exact.work" && ProfileStore.profiles.keys == setOf("exact.work"))
         check(work.url == PAGE && WebViewCompat.listener == null)
         check(work.settings.domStorageEnabled && !work.settings.supportMultipleWindows())
+        val cookies = android.webkit.CookieManager.getInstance()
+        check(!cookies.hasCookies())
         host.pause(true)
-        host.pause(false)
-        check(ProfileStore.profiles.getValue("exact.work").cookieManager.flushes == 1)
+        check(cookies.hasCookies())
         // Another name is another page.
         val home = show("home", "")!!
         check(home !== work && work.url == null && WebViewCompat.profile == "exact.home")
