@@ -421,6 +421,10 @@ fn a_grid_publishes_its_tiles_and_checks_the_drop_against_them() {
     locked = true
   action clear:
     tiles = []
+  action twin:
+    tiles = tiles.concat(["a", "f"])
+  action single:
+    tiles = tiles.slice(0, 2)
   view:
     column:
       list id="grid" testId="grid" width=316 display="flex" flex-wrap="wrap" gap=8 reorderdrop=move:
@@ -432,6 +436,8 @@ fn a_grid_publishes_its_tiles_and_checks_the_drop_against_them() {
       button "Add" testId="add" press=add
       button "Lock" testId="lock" press=lock
       button "Clear" testId="clear" press=clear
+      button "Twin" testId="twin" press=twin
+      button "Single" testId="single" press=single
       text `${tiles.join("")} ${moves}` testId="log"
 "#;
     let mut inputs = host();
@@ -513,4 +519,15 @@ fn a_grid_publishes_its_tiles_and_checks_the_drop_against_them() {
     // A tile that is gone is neither moved nor a neighbour.
     assert_eq!(drop(&mut host, "b", None), Verdict::Dropped);
     assert_eq!(drop(&mut host, "f", Some("b")), Verdict::Dropped);
+    // A repeated key names no tile, so the grid publishes nothing until each key is its own.
+    let mut press = |name| {
+        host.apply(&Op::Press(name));
+        host.apply(&Op::Present);
+        published(&mut host)
+    };
+    assert_eq!(press("twin"), "");
+    assert_eq!(press("single"), "fa!");
+    // The handle of `a` was disabled after its drag began.
+    assert_eq!(drop(&mut host, "a", Some("f")), Verdict::Dropped);
+    assert_eq!(drop(&mut host, "f", None), Verdict::Accepted);
 }

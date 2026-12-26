@@ -378,6 +378,26 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         "kotlinc core stub variant",
     );
 
+    // An app with gestures and no grid of tiles links the full controller, and D8 gets no
+    // TileReorderStubKt.
+    let controller_classes = stage.0.join("controller-classes");
+    let controller_cp = std::env::join_paths([&stub_classes, &android_jar, &stdlib]).unwrap();
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(&controller_cp)
+            .arg(format!("-Xfriend-paths={}", stub_classes.display()))
+            .arg(root.join("android/hybrid/app/src/main/java/exact/android/GestureController.kt"))
+            .arg("-d")
+            .arg(&controller_classes),
+        "kotlinc GestureController with stubs",
+    );
+    let controller =
+        fs::read(controller_classes.join("exact/android/GestureController.class")).unwrap();
+    // The length before the name tells a class reference from the source map of an inlined call.
+    let stub = b"\0\x1fexact/android/TileReorderStubKt";
+    assert!(!controller.windows(stub.len()).any(|w| w == stub));
+
     // Compile behavioral plain-app tests against `stub_classes` (`EXACT_NATIVE_VIEWS_ENABLED = false`),
     // then delete the inline-only stub facade class (mirroring `build.sh`) BEFORE executing on `java`
     // to prove zero runtime references to `ExactNativeViewHostStubKt` (no `NoClassDefFoundError` on D8)

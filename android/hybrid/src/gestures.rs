@@ -571,9 +571,9 @@ impl HybridGestureSession {
             let _ = self.engine.frame();
         }
         let rows = self.runtime.reorder().active_sibling_nodes();
-        let mut out = Vec::with_capacity(rows.len() * 2 + 1);
-        let mut active = self.runtime.reorder().is_active();
         let grid = TILES && self.runtime.reorder().has_grid();
+        let mut out = Vec::with_capacity(rows.len() * (2 + usize::from(grid)) + 1);
+        let mut active = self.runtime.reorder().is_active();
         for row in rows {
             active |= self
                 .engine

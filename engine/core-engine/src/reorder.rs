@@ -69,7 +69,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let place = |key: &str| tiles.iter().position(|&(_, k)| k == key);
             let at = place(&p.item_key)?;
             let to = p.before_key.as_deref().map_or(Some(tiles.len()), place)?;
-            if to == at || to == at + 1 {
+            if to == at || to == at + 1 || !has_handle(&reader, tiles[at].0, &p.to_list_id) {
                 return None;
             }
             moved.push(p.item_key);
@@ -342,6 +342,16 @@ fn tiles<'a>(
         .collect()
 }
 
+/// Whether an enabled handle of the list `id` is at `row` or inside it.
+fn has_handle(reader: &ReaderProjection, row: SlotId, id: &str) -> bool {
+    let handle = reader.get(row).is_some_and(|r| {
+        carried_str(&r.properties, PropId::ReorderFor).as_deref() == Some(id)
+            && r.properties.flag(PropId::AccessibilityDisabled as u16) != Some(true)
+    });
+    handle && slot_live(reader, row)
+        || children(reader, row).any(|child| has_handle(reader, child, id))
+}
+
 /// A list's length, and where a first item goes while it is empty. An empty
 /// destination has no mounted wrapper to supply the release target.
 fn extent(core: &exact_core_plan::paint::Reader<'_>, list: SlotId) -> (u32, f32) {
@@ -383,6 +393,8 @@ impl<const SELECT: u32> crate::publication::Sites<SELECT> {
         if !written && !reordered {
             return false;
         }
+        // A list that keeps its rows mounted can lose its records and need them again.
+        const EAGER: bool = SECTION_REORDER || TILE_REORDER;
         let held = &last.tables.sides.reorders;
         let list = |id| {
             let site = self.site(core, id).map(|(_, site)| site);
@@ -390,15 +402,13 @@ impl<const SELECT: u32> crate::publication::Sites<SELECT> {
         };
         let part = |id| {
             (numbers.held(id)).is_some_and(|node| held.contains_key(&node.into()))
-                || SECTION_REORDER
-                    && list(id).is_some_and(|site| core.section_reorder(site.declaration))
+                || EAGER && list(id).is_some_and(|site| core.section_reorder(site.declaration))
         };
         // A handle can already name the list by its new name.
         let named =
             || row.properties.string(StringProperty::Id).is_some() && list(row.id).is_some();
         written && (self.starts_reorder(row) || named())
-            || (SECTION_REORDER || !held.is_empty())
-                && core.reader().ancestor(row.id, part).is_some()
+            || (EAGER || !held.is_empty()) && core.reader().ancestor(row.id, part).is_some()
     }
 
     /// A rebuilt node keeps the reorder row that a list gave it.
@@ -614,6 +624,7 @@ pub(super) fn collect_reorder(
         if TILE_REORDER && core.tile_reorder(site.declaration) {
             let grips = lists_with_handles.contains(&row.id);
             let Some(tiles) = grips.then(|| tiles(core, reader, row.id)).flatten() else {
+                handle_rows.retain(|&(_, list, ..)| list != list_node);
                 continue;
             };
             let list = List {
