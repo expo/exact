@@ -204,6 +204,11 @@ struct MacExportCommand {
     swift_sources!(swift; selected.archive_plan.inline_atoms => [
         include_str!("../../../apple/fonts/AtomPill.swift"),
         include_str!("../swift/AtomText.swift"),
+        if selected.archive_plan.atom_press {
+            concat!(include_str!("../../../apple/fonts/AtomPress.swift"), include_str!("../swift/AtomPress.swift"))
+        } else {
+            include_str!("../../../apple/fonts/NoAtomPress.swift")
+        },
         optional(selected.text_selection && selected.native_hints, include_str!("../swift/AtomReader.swift"))
     ]);
     swift_sources!(swift; selected.inline_paragraphs || selected.origin => [
