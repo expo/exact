@@ -656,7 +656,8 @@ SwiftUI measures from the letters, so these points do not include the space that
 Exact has these numbers in a table, read from iOS 27.0 and macOS 27.2. They change with a release of Exact, not with the user's system.
 
 - Text without a text style, or with a `line-height` of its own, stands 0 points below other text. A SwiftUI `Text` without a font has the body style, so write `font="-exact-body"` for the same distance.
-- Text with a height counts as a box that is not text. Text with padding or a border counts as one on the side that has it. A nested `column` or `row` is always one, whatever it contains.
+- Text with a height counts as a box that is not text. Text with padding or a border counts as one on the side that has it.
+- A nested `column` or `row` shows its neighbors what it contains, as SwiftUI's stacks do. A `column` shows its first box above and its last box below. A `row` of only text counts as its largest text. A `row` with text beside another box stands from a box as its text does, and from text as a box does. A stack counts as a box too when it has a height, wraps, grows in its column or has nothing in it. With padding or a border it counts as one on that side.
 - The distance adds to the margins of the two boxes. A box with `display="none"` or `position="absolute"` takes none.
 - The value belongs to a `column` or a `row` that does not wrap, not to a grid. Write it in the attribute or in a style. The compiler does not check it in a state or a `derive`.
 - On any other host, `exact check` refuses both values. Use the design tokens there: `gap="space.sm" padding="space.md"`.
