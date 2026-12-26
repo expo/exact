@@ -939,10 +939,7 @@ pub fn accessibility(plan: &Plan) -> bool {
 }
 
 /// The Swift files for the actions and the details that elements offer and for `speak-as`.
-pub(crate) fn element_access(
-    plan: &Plan,
-    reloadable: bool,
-) -> impl Iterator<Item = &'static str> + '_ {
+pub(crate) fn element_access(plan: &Plan, reloadable: bool) -> Vec<&'static str> {
     let parts: [(fn(&Plan) -> bool, &[&str]); 3] = [
         (
             exact_core_plan::access_actions,
@@ -961,6 +958,7 @@ pub(crate) fn element_access(
         .into_iter()
         .filter(move |(used, _)| reloadable || used(plan))
         .flat_map(|(_, files)| files.iter().copied())
+        .collect()
 }
 
 /// Whether an element says that the content it opens is shown.
