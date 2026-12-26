@@ -96,11 +96,14 @@ extension SessionView {
     let next = ButtonSymbolKey(id, generation, source, style, symbolConfig, traitCollection)
     let key = AnyHashable(next)
     if button.symbolKey == key, button.symbolImage != nil { return false }
-    guard let (image, tint) = styledButtonSymbolParts(source, style) else { return clear() }
+    guard let (image, tint, painted) = styledButtonSymbolParts(source, style) else {
+      return clear()
+    }
     button.symbolImage = image
     button.symbolConfig = symbolConfig
     button.symbolKey = key
     button.symbolTint = tint
+    button.symbolPainted = painted
     return true
   }
 

@@ -11,6 +11,8 @@ final class SceneButton: SceneButtonBase {
     var symbolImage: UIImage?
     var symbolKey: AnyHashable?
     var symbolTint: UIColor?
+    /// The symbol draws colours of its own, such as a palette.
+    var symbolPainted = false
     var symbolConfig: UIImage.SymbolConfiguration?
     var reportedFace:
       (node: UInt32, generation: UInt32, source: String, width: Float, height: Float)?
@@ -40,6 +42,7 @@ extension SessionView {
       button.symbolImage = nil
       button.symbolKey = nil
       button.symbolTint = nil
+      button.symbolPainted = false
       button.symbolConfig = nil
       button.reportedFace = nil
     #endif
