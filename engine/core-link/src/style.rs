@@ -57,7 +57,7 @@ fn safe_area(value: &Value, column: Column) -> Option<Declaration> {
     ))
 }
 
-// A class choice can omit the list padding on one arm. The product
+// A class choice can omit a list's own padding on one arm. The product
 // evaluates that arm through the parser instead of the literal metric link.
 pub(super) fn product_literal(
     plan: &Plan,
@@ -70,7 +70,12 @@ pub(super) fn product_literal(
         return safe_area(value, column);
     }
     let allow_roles = !literal_colours && supports_colour_roles(None);
-    if !b.written && value.as_str() == Some("-exact-grouped-list-bottom") {
+    if !b.written
+        && matches!(
+            value.as_str(),
+            Some("-exact-grouped-list-bottom" | "-exact-grouped-compact-list-top")
+        )
+    {
         return metric_with_roles(plan, b, value, column, allow_roles);
     }
     if value.as_str().and_then(calc::math_function).is_some()
@@ -487,6 +492,14 @@ fn set(
         }
         if field == PaintField::ColorScheme {
             return super::parse_scalar_open(plan, binding, value);
+        }
+        #[cfg(any(not(exact_core_product), exact_vectors))]
+        if field == PaintField::StrokeDasharray {
+            // The vector catalogue has the dashes of a literal, so the scene carries none.
+            return match super::literal_value(plan, binding) {
+                Some(_) => Some(Declaration::Clear),
+                None => super::parse_scalar_open(plan, binding, value),
+            };
         }
         if field.is_timeline() {
             return paint_values::timeline(plan, binding, value).map(Declaration::Timeline);

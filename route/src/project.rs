@@ -42,6 +42,9 @@ pub struct HingeRect {
     pub width_px: u32,
 }
 
+/// Whether this build can hide a pane: a tool, and an app whose plan names one.
+pub const PANES: bool = cfg!(any(exact_pane_choice, not(exact_core_product)));
+
 /// Settled outlet-local column layout rectangle emitted by [`compute_column_rects`]
 /// (`LLP 1212.003` D1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,7 +55,8 @@ pub struct ColumnRect {
     pub x_px: u32,
     /// Logical width of this column's containing block.
     pub width_px: u32,
-    /// False when hidden on a 2-segment foldable showing columns 1 and 2 of a 3-pane split.
+    /// False when hidden on a 2-segment foldable showing columns 1 and 2 of a 3-pane split, and
+    /// when the person has hidden the column, which then keeps its width.
     pub visible: bool,
 }
 
@@ -70,6 +74,9 @@ pub struct ViewportGeometry {
     /// or normalized away from degenerate bounds). Note: `width_px == 0` with `x_px > 0`
     /// represents a zero-width separating crease (`LLP 1245.000` S1).
     pub hinge: Option<HingeRect>,
+    /// One bit for each split row whose pane the person has hidden.
+    #[cfg(any(exact_pane_choice, not(exact_core_product)))]
+    hidden_panes: u32,
 }
 
 impl Default for ViewportGeometry {
@@ -89,7 +96,35 @@ impl ViewportGeometry {
             dual_screen,
             compact_split: false,
             hinge: None,
+            #[cfg(any(exact_pane_choice, not(exact_core_product)))]
+            hidden_panes: 0,
         }
+    }
+
+    /// Hide the pane of each split row that has its bit here.
+    pub fn hide_panes(&mut self, rows: u32) {
+        #[cfg(any(exact_pane_choice, not(exact_core_product)))]
+        {
+            self.hidden_panes = rows;
+        }
+        #[cfg(not(any(exact_pane_choice, not(exact_core_product))))]
+        let _ = rows;
+    }
+
+    /// One bit for each split row whose pane the person has hidden.
+    pub const fn hidden_panes(&self) -> u32 {
+        #[cfg(any(exact_pane_choice, not(exact_core_product)))]
+        return self.hidden_panes;
+        #[cfg(not(any(exact_pane_choice, not(exact_core_product))))]
+        0
+    }
+
+    /// Whether an open split shows its detail alone. Only the first column can hide.
+    fn hides(&self, splits: &[SplitSpec], route: usize) -> bool {
+        PANES
+            && splits.iter().take(32).enumerate().any(|(row, split)| {
+                self.hidden_panes() >> row & 1 != 0 && split.route == route && split.is_open(*self)
+            })
     }
 
     /// The window traits that decide whether a split opens, before positioning columns.
@@ -310,6 +345,15 @@ pub struct ActiveSplitLayout {
     pub active_end: usize,
 }
 
+impl ActiveSplitLayout {
+    /// Whether the person hid the first column. A foldable's hidden column has no width.
+    pub fn pane_hidden(&self) -> bool {
+        self.columns
+            .first()
+            .is_some_and(|c| !c.visible && c.width_px > 0)
+    }
+}
+
 /// Derive active split column rectangles and placeholder placement from projected visits
 /// (`LLP 1212.003` D1). Shared by pre-flush layout constraints, native `empty=` `Entry`
 /// projection, and host multi-pane frame publication so all three agree identically.
@@ -363,6 +407,7 @@ pub fn active_split_layout(
         }
     }
     let num_cols = (usize::from(max_col) + 1).min(3);
+    let hidden = num_cols > 1 && panes[0].is_some_and(|pane| geom.hides(splits.specs, pane.route));
     // Give a nested column its minimum before fitting either preference.
     let mut room = outlet_width;
     let mut pane_room = [0; 2];
@@ -379,10 +424,24 @@ pub fn active_split_layout(
             pane_room[i] = room.saturating_sub(reserved);
             let width = pane.fitted(pane.width, pane_room[i]);
             col_specs[i] = Some(width);
-            room = room.saturating_sub(width);
+            if i > 0 || !hidden {
+                room = room.saturating_sub(width);
+            }
         }
     }
-    let columns = compute_column_rects(outlet_x, outlet_width, &col_specs[..num_cols], geom, rtl);
+    let shown = &col_specs[usize::from(hidden)..num_cols];
+    let mut columns = compute_column_rects(outlet_x, outlet_width, shown, geom, rtl);
+    if hidden {
+        let width_px = col_specs[0].unwrap_or(0).min(outlet_width);
+        columns.iter_mut().for_each(|c| c.column += 1);
+        let pane = ColumnRect {
+            column: 0,
+            x_px: if rtl { outlet_width - width_px } else { 0 },
+            width_px,
+            visible: false,
+        };
+        columns.insert(0, pane);
+    }
     ActiveSplitLayout {
         columns,
         pane_room,

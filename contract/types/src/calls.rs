@@ -29,14 +29,43 @@ pub fn resolve_stdlib(name: &str) -> Option<Stdlib> {
     }
 }
 
+/// The two questions about a declared split.
+const SPLIT_READS: [&str; 2] = ["splitCollapsed", "paneHidden"];
+
+/// Check the literal name of a declared split.
+pub(super) fn split_name(name: &Expr, call: &str, shapes: &Shapes) -> Result<(), TypeError> {
+    if matches!(name, Expr::Str(route, _) if shapes.route_splits.contains_key(route)) {
+        return Ok(());
+    }
+    let declared: Vec<_> = shapes
+        .route_splits
+        .keys()
+        .map(|route| format!("`{route}`"))
+        .collect();
+    let declared = if declared.is_empty() {
+        "Declare one with `split` on a route's line.".into()
+    } else {
+        format!("The app declares {}.", declared.join(", "))
+    };
+    err(
+        "type-argument",
+        format!("{call} takes the literal name of a declared split. {declared}"),
+        name.span(),
+    )
+}
+
 /// Root slots and guards run before the split resource settles. A file
 /// function can call other functions but cannot read the root's derives.
-pub(super) fn split_read(
-    file: &contract_syntax::File,
+pub(super) fn split_read<'e>(
+    file: &'e contract_syntax::File,
     shapes: &Shapes,
-    expr: &Expr,
-) -> Option<Span> {
-    if shapes.route_splits.is_empty() || shapes.fns.contains_key("splitCollapsed") {
+    expr: &'e Expr,
+) -> Option<(&'static str, Span)> {
+    let read = |name: &str| {
+        let own = |read: &&&str| **read == name && !shapes.fns.contains_key(name);
+        SPLIT_READS.iter().find(own).copied()
+    };
+    if shapes.route_splits.is_empty() {
         return None;
     }
     let derives = &file.components[0].derives;
@@ -48,8 +77,8 @@ pub(super) fn split_read(
             let Expr::Call(name, _, span) = node else {
                 continue;
             };
-            if name == "splitCollapsed" {
-                return Some(*span);
+            if let Some(name) = read(name) {
+                return Some((name, *span));
             }
             if shapes.fns.contains_key(name) && functions.insert(name) {
                 work.extend(
@@ -118,6 +147,24 @@ pub(super) fn infer_call(
             r#"splitCollapsed takes a router and the literal name of a declared split, as in splitCollapsed(nav, "home")"#,
             span,
         );
+    }
+    if name == "paneHidden" && !shapes.fns.contains_key(name) {
+        let [router, route] = args else {
+            return err(
+                "type-argument",
+                r#"paneHidden takes a router and the literal name of a declared split, as in paneHidden(nav, "home")"#,
+                span,
+            );
+        };
+        if infer(router, scope, shapes)? != Ty::Record("Router".into()) {
+            return err(
+                "type-argument",
+                "paneHidden takes a router first",
+                router.span(),
+            );
+        }
+        split_name(route, name, shapes)?;
+        return Ok(Ty::Bool);
     }
     if name == "path" && !shapes.fns.contains_key(name) {
         routes::check_path(args, span, scope, shapes)?;

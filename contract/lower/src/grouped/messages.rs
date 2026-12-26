@@ -37,22 +37,24 @@ pub(super) fn stray_message(stray: &Stray) -> String {
 const HEADER_STAYS: &str = "; one that comes and goes means two `section`s under the condition, where a field in the rows loses its focus as they change";
 
 /// The edit for a chain of texts that `attr` keeps from being one.
-fn differs(tag: &str, attr: &Attr, how: &How) -> String {
+fn differs(tag: &str, arm: &str, attr: &Attr, how: &How) -> String {
     let name = &attr.name;
     let what = match how {
-        How::Alone => format!("`{name}` is on this `text`, but not on every `text` in the `{tag}`"),
+        How::Alone => {
+            format!("`{name}` is on this `{arm}`, but not on every `{arm}` in the `{tag}`")
+        }
         How::Value => format!(
-            "`{name}` has another value on this `text` than on the one before it in the `{tag}`"
+            "`{name}` has another value on this `{arm}` than on the one before it in the `{tag}`"
         ),
         How::Computed => {
-            format!("`{name}` is computed on this `text`, one of several in the `{tag}`")
+            format!("`{name}` is computed on this `{arm}`, one of several in the `{tag}`")
         }
         How::Order => format!(
-            "`{name}` is in another place on this `text` than on the one before it in the `{tag}`"
+            "`{name}` is in another place on this `{arm}` than on the one before it in the `{tag}`"
         ),
     };
     format!(
-        "{what}. A section's `{tag}` is one label, so the texts that a condition chooses take the same attributes, with the same literal values in the same order; only the words and `testId` can differ. Make `{name}` the same on each, or write one `text` with it: `text (cond ? \"A\" : \"B\") {name}=…`"
+        "{what}. A section's `{tag}` is one label, so the texts that a condition chooses take the same attributes, with the same literal values in the same order; only the words and `testId` can differ. Make `{name}` the same on each, or write one `{arm}` with it: `{arm} (cond ? \"A\" : \"B\") {name}=…`"
     )
 }
 
@@ -78,8 +80,9 @@ fn texts_chosen(node: &Node) -> Option<usize> {
 /// texts showed; this names the edit that keeps every arm, and where it goes.
 pub(super) fn label(tag: &str, children: &[Node], span: Span) -> (String, Span) {
     if let [chain] = children {
-        if let Err(Unfolded::Differs(attr, how)) = fold(chain) {
-            return (differs(tag, &attr, &how), attr.span);
+        let arm = arm_tag(tag, chain);
+        if let Err(Unfolded::Differs(attr, how)) = fold(chain, arm) {
+            return (differs(tag, arm, &attr, &how), attr.span);
         }
     }
     (shape(tag, children), span)
@@ -87,7 +90,7 @@ pub(super) fn label(tag: &str, children: &[Node], span: Span) -> (String, Span) 
 
 fn shape(tag: &str, children: &[Node]) -> String {
     if tag == "header" && !matches!(children, [Node::When { .. }]) {
-        return "Put one `text` or a `column` of text labels in the section header. A label in the column can be a `row` of one `text` and its images.".into();
+        return "Put one `text`, one `strong` for a prominent heading, or a `column` of text labels in the section header. A label in the column can be a `row` of one `text` and its images.".into();
     }
     match children {
         [chain] => match texts_chosen(chain) {
@@ -95,8 +98,10 @@ fn shape(tag: &str, children: &[Node]) -> String {
                 "write this `{tag}`'s {n} texts as one `text` whose words the same conditions choose, in order: `text (first ? \"A\" : second ? \"B\" : \"C\")` for `if first` / `else if second` / `else`. UIKit draws a section's `{tag}` as one string"
             ),
             None if tag == "header" && partial(children) => format!(
-                "give this `header` a `text` for every case, as an `else` or in one `text (cond ? \"A\" : \"B\")`{HEADER_STAYS}"
+                "give this `header` a `{arm}` for every case, as an `else` or in one `{arm} (cond ? \"A\" : \"B\")`{HEADER_STAYS}",
+                arm = arm_tag(tag, chain)
             ),
+            None if arm_tag(tag, chain) == "strong" => "put a `strong` in every case of this `header`, or write one `strong (cond ? \"A\" : \"B\")`: a heading is prominent in every case or in none".into(),
             None if partial(children) => "a `footer` that comes and goes holds one `text` in each case that shows it; with more than one such case, their components have no `state`, `resource` or `mutation`".into(),
             None => format!("a section's `{tag}` holds one `text`, the words UIKit draws there"),
         },
@@ -132,7 +137,26 @@ pub(super) fn text_label(tag: &str, children: &[Node]) -> bool {
                     .all(|label| is(label, "text") || pictured(label));
         }
     }
-    matches!(children, [only] if is(only, "text") || !partial(children) && fold(only).is_ok())
+    matches!(children, [only] if is(only, "text") || tag == "header" && is(only, "strong") || !partial(children) && fold(only, arm_tag(tag, only)).is_ok())
+}
+
+/// The tag that every arm of a label's chain has: `strong` for a prominent heading.
+fn arm_tag(tag: &str, chain: &Node) -> &'static str {
+    let strong = Node::walk(std::slice::from_ref(chain)).any(|node| is(node, "strong"));
+    if tag == "header" && strong {
+        "strong"
+    } else {
+        "text"
+    }
+}
+
+/// Whether a header's label is a prominent heading, in every case of a chain.
+pub(super) fn prominent(label: &[Node]) -> bool {
+    match label {
+        [only @ (Node::When { .. } | Node::Match { .. })] => arm_tag("header", only) == "strong",
+        [only] => is(only, "strong"),
+        _ => false,
+    }
 }
 
 /// The two arms of an `if` or a `match`.
@@ -256,8 +280,8 @@ pub(crate) fn folds(c: &Node, declaration_arms: &HashSet<(u32, u8)>) -> bool {
 }
 
 /// LLP 1116.017 D3: a `header` or `footer` whose one child is an `if` /
-/// `else if` / `else` chain, every arm one `text` with the same literal
-/// attributes, is that one `text` with its words chosen by the same
+/// `else if` / `else` chain, every arm one `text` (in a `header`, or every arm one `strong`)
+/// with the same literal attributes, is that one label with its words chosen by the same
 /// conditions in order, and its `testId` too when the arms' differ. A
 /// `match` among them is read as an `if` is, its words chosen by a `match`
 /// expression. `None` leaves the label as written. A chain is not folded
@@ -299,13 +323,14 @@ fn folded(label: &Node, declaration_arms: &HashSet<(u32, u8)>) -> Option<Node> {
     {
         return None;
     }
-    let (words, text_attrs, text_span) = fold(chain).ok()?;
+    let arm = arm_tag(tag, chain);
+    let (words, text_attrs, text_span) = fold(chain, arm).ok()?;
     Some(Node::Element {
         tag: tag.clone(),
         positional: positional.clone(),
         attrs: attrs.clone(),
         children: vec![Node::Element {
-            tag: "text".into(),
+            tag: arm.into(),
             positional: vec![words],
             attrs: text_attrs,
             children: Vec::new(),
@@ -334,8 +359,8 @@ enum How {
 
 type Folded = (Expr, Vec<Attr>, Span);
 
-/// The chain's words as one expression, with the attributes of its one `text`.
-fn fold(node: &Node) -> Result<Folded, Unfolded> {
+/// The chain's words as one expression, with the attributes of its one `label`.
+fn fold(node: &Node, label: &str) -> Result<Folded, Unfolded> {
     let arm = |nodes: &[Node]| match nodes {
         [Node::Element {
             tag,
@@ -344,10 +369,10 @@ fn fold(node: &Node) -> Result<Folded, Unfolded> {
             children,
             span,
             ..
-        }] if tag == "text" && positional.len() == 1 && children.is_empty() => {
+        }] if tag == label && positional.len() == 1 && children.is_empty() => {
             Ok((positional[0].clone(), attrs.clone(), *span))
         }
-        [inner @ (Node::When { .. } | Node::Match { .. })] => fold(inner),
+        [inner @ (Node::When { .. } | Node::Match { .. })] => fold(inner, label),
         _ => Err(Unfolded::Shape),
     };
     // A constant `if` with one live arm around an owning arm is that arm.

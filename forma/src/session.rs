@@ -504,7 +504,8 @@ fn shape(f: &Folding, retention: Option<&Retention>, vocab: &Vocab) -> String {
         let _ = writeln!(s, "axis {} {:?} {}", a.name.value, a.values, a.under_dark);
     }
     for d in &f.design.dials {
-        let _ = writeln!(s, "dial {} {}", d.name.value, d.kind.name());
+        let runtime = if d.runtime { " runtime" } else { "" };
+        let _ = writeln!(s, "dial {} {}{runtime}", d.name.value, d.kind.name());
     }
     let mut accent = Vec::new();
     let mut whole = Vec::new();

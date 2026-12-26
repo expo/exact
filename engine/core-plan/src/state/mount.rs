@@ -983,7 +983,9 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         }
         if p.router.is_some()
             && (used.contains_key("prop.navigationPresentation")
-                || !p.route_splits.is_empty() && used.contains_key("prop.navigationSplit"))
+                || !p.route_splits.is_empty()
+                    && used.contains_key("prop.navigationSplit")
+                    && splits::asks_width(p))
         {
             state.split_saved_styles.requests = Some(Default::default());
         }

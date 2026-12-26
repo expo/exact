@@ -64,6 +64,7 @@ pub struct Node {
     pub context: Option<(bool, u32)>,
     /// The buttons whose presses the element offers.
     pub actions: Vec<u32>,
+    pub shared_element: String,
     pub press: Option<(u8, [f32; 2], u32)>,
     /// The control whose press the row shows, or zero for the node itself.
     pub press_control: u32,
@@ -92,8 +93,10 @@ pub struct Node {
     pub image_url: String,
     pub placeholder: String,
     pub picker: Option<(u8, i32, i32)>,
-    /// A select's chosen index, then the title, value and state of each option.
-    pub choices: Option<(i32, Vec<(String, String, bool)>)>,
+    /// Whether a time has a date, its bounds and its step.
+    pub time: Option<(bool, [i64; 2], i32)>,
+    /// A select's chosen index, then the row, title, value and state of each option.
+    pub choices: Option<(i32, Vec<(i64, String, String, bool)>)>,
     /// A slider's value, minimum, maximum and step.
     pub range: Option<[f32; 4]>,
     pub field_insets: [f32; 4],
@@ -144,6 +147,9 @@ pub struct Applied {
 }
 
 /// The node table built from every delta applied in order.
+#[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+pub type SchemedRows = (Vec<u32>, Vec<(u32, bool, String)>);
+
 #[derive(Clone, Debug, Default)]
 pub struct Mirror {
     pub revision: u64,
@@ -156,7 +162,10 @@ pub struct Mirror {
     pub gradients: Option<gradients::GradientTail>,
     /// The removals and the rows of the last `ATOM` tail: node, dark scheme and runs with pills.
     #[cfg(all(exact_native, exact_inline_atoms))]
-    pub atoms: Option<(Vec<u32>, Vec<(u32, bool, String)>)>,
+    pub atoms: Option<SchemedRows>,
+    /// The removals and the rows of the last `DECO` tail: node, dark scheme and painted ranges.
+    #[cfg(all(exact_native, exact_field_decorations))]
+    pub decorations: Option<SchemedRows>,
     #[cfg(all(exact_native, exact_android_placement))]
     pub placements: HashMap<u32, [u32; 5]>,
     #[cfg(all(exact_native, exact_dialogs))]
@@ -212,6 +221,18 @@ impl Reader<'_> {
     fn string(&mut self) -> String {
         let n = self.u32() as usize;
         String::from_utf8(self.take(n).to_vec()).expect("utf-8 string on the wire")
+    }
+    #[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+    fn schemed_rows(&mut self, magic: &[u8; 4]) -> Option<SchemedRows> {
+        if !self.bytes[self.at..].starts_with(magic) {
+            return None;
+        }
+        self.u32();
+        let removals = self.ids();
+        let rows = (0..self.u32())
+            .map(|_| (self.u32(), self.u8() != 0, self.string()))
+            .collect();
+        Some((removals, rows))
     }
 }
 
@@ -447,12 +468,18 @@ impl Mirror {
                     node.actions = r.ids();
                     has_hints = r.u8();
                 }
+                node.shared_element = String::new();
+                if has_hints == 0x26 {
+                    node.shared_element = r.string();
+                    has_hints = r.u8();
+                }
                 let has_limit = matches!(has_hints, 9 | 11 | 13 | 14);
                 node.max_length = has_limit.then(|| r.u32());
                 if has_limit {
                     has_hints -= 8;
                 }
                 node.picker = None;
+                node.time = None;
                 node.choices = None;
                 node.range = None;
                 node.field_dark = false;
@@ -470,10 +497,15 @@ impl Mirror {
                         node.picker = Some((has_hints, r.u32() as i32, r.u32() as i32));
                         None
                     }
+                    12 => {
+                        let dated = r.u8() != 0;
+                        node.time = Some((dated, [r.u64() as i64, r.u64() as i64], r.u32() as i32));
+                        None
+                    }
                     8 => {
                         let chosen = r.u32() as i32;
                         let options = (0..r.u32())
-                            .map(|_| (r.string(), r.string(), r.u8() != 0))
+                            .map(|_| (r.u64() as i64, r.string(), r.string(), r.u8() != 0))
                             .collect();
                         node.choices = Some((chosen, options));
                         None
@@ -746,15 +778,11 @@ impl Mirror {
         }
         #[cfg(all(exact_native, exact_inline_atoms))]
         {
-            self.atoms = None;
-            if bytes[r.at..].starts_with(b"ATOM") {
-                r.u32();
-                let removals = (0..r.u32()).map(|_| r.u32()).collect();
-                let rows = (0..r.u32())
-                    .map(|_| (r.u32(), r.u8() != 0, r.string()))
-                    .collect();
-                self.atoms = Some((removals, rows));
-            }
+            self.atoms = r.schemed_rows(b"ATOM");
+        }
+        #[cfg(all(exact_native, exact_field_decorations))]
+        {
+            self.decorations = r.schemed_rows(b"DECO");
         }
         #[cfg(all(exact_native, exact_dialogs))]
         if r.at + 4 <= bytes.len()

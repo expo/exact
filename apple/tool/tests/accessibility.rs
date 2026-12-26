@@ -284,6 +284,18 @@ fn a_rounded_clip_shapes_where_a_button_is_pressed() -> Result<()> {
 }
 
 #[test]
+#[ignore = "reads and taps UIKit buttons that show a spinner or have a hit slop through XCTest"]
+fn a_native_button_shows_a_spinner_and_takes_taps_in_its_slop() -> Result<()> {
+    observe_controls(
+        "button-states",
+        "apple/tool/tests/accessibility/button-states.contract",
+        false,
+        include_str!("accessibility/ButtonStates.swift"),
+        "ButtonStates",
+    )
+}
+
+#[test]
 #[ignore = "opens the menu of a UIKit select through XCTest"]
 fn the_options_of_a_select_say_their_accessible_names() -> Result<()> {
     observe_controls(
@@ -421,6 +433,14 @@ fn inline_controls_follow_their_words_across_reflow() -> Result<()> {
                 r#"Message offers ["Unpin"] at step 2"#,
                 r#"Move a offers ["Move down"] at step 2"#,
                 "actions [[], []] at step 2"
+            ])
+        );
+        let stale = read("keeps-first-spoken")?;
+        assert_eq!(
+            stale["failures"],
+            serde_json::json!([
+                r#"the card reads 猫, Cat with ["Seen: 12 times"] at step 1"#,
+                "the box reads <Say cat> at step 1"
             ])
         );
         let observe = include_str!("accessibility/InlineSnapshot.swift")

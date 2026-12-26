@@ -523,11 +523,11 @@
   },
   {
    "property": "decorations",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "custom highlights paint the ranges of a field's text"
   },
   {
    "property": "decorationStyles",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "custom highlights paint the ranges of a field's text"
   },
   {
    "property": "alertPart",

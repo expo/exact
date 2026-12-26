@@ -302,6 +302,31 @@ fn calls<'a>(
         .chain(account_sources(plan).map(|(name, ..)| name.to_owned()))
 }
 
+/// The plan's name of each module operation that the compiler had to rename, by the exported name
+/// that a test uses. An exported name that another source has, or that two renamed operations
+/// share, names neither.
+pub(crate) fn renamed(plan: &exact_plan::Plan) -> HashMap<&str, &str> {
+    let sources: BTreeSet<&str> = plan.sources.iter().map(|s| plan.str(s.name)).collect();
+    let mut names: HashMap<&str, Option<&str>> = HashMap::new();
+    for module in &plan.modules {
+        let name = plan.str(plan.source(module.source).name);
+        let exported = plan.str(module.declared);
+        if !sources.contains(exported) {
+            names
+                .entry(exported)
+                .and_modify(|known| *known = known.filter(|known| *known == name))
+                .or_insert(Some(name));
+        }
+    }
+    (names.into_iter())
+        .filter_map(|(exported, name)| Some((exported, name?)))
+        .collect()
+}
+
+fn plan_name(renamed: &HashMap<String, String>, call: &str) -> String {
+    renamed.get(call).map_or(call, String::as_str).into()
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Faults(Arc<Mutex<Table>>);
 
@@ -548,6 +573,8 @@ pub(crate) struct Table {
     /// failed. Another call can have made that request.
     pub settled: BTreeMap<Ticket, bool>,
     modules: Vec<String>,
+    /// See [`renamed`].
+    renamed: HashMap<String, String>,
     /// The sources that read the clipboard, which in a test holds only what the app copied.
     clipboard_reads: HashMap<String, Shape>,
     pub copied: Option<String>,
@@ -728,6 +755,10 @@ impl Table {
             });
         self.permission = contract::test_permission::permission(plan);
         self.modules = module_calls(plan).collect();
+        let renamed = renamed(plan);
+        self.renamed = (renamed.iter())
+            .map(|(exported, name)| (exported.to_string(), name.to_string()))
+            .collect();
         self.clipboard_reads = clipboard_reads(plan)?;
         self.accounts = offline_account(plan)?;
         self.secret_headers.clear();
@@ -742,14 +773,20 @@ impl Table {
             }
         }
         for (name, shape) in &mut self.call_shapes {
+            let source = renamed.get(name.as_str()).copied().unwrap_or(name);
             let row = plan
                 .sources
                 .iter()
-                .find(|s| plan.str(s.name) == name)
+                .find(|s| plan.str(s.name) == source)
                 .ok_or_else(|| format!("No source declared for {name}"))?;
             *shape = Some(Shape::from_plan(plan, row.ty)?);
         }
         Ok(())
+    }
+
+    /// The plan's name of the call that a test names.
+    pub fn plan_name(&self, call: &str) -> String {
+        plan_name(&self.renamed, call)
     }
 
     pub fn arm(&mut self, step: &Step) -> bool {
@@ -801,7 +838,7 @@ impl Table {
                     }
                 };
                 let rule = armed(word, Ok(reply), None);
-                self.calls.insert(source.clone(), rule)
+                self.calls.insert(plan_name(&self.renamed, source), rule)
             }
             Step::AnswerFetch {
                 prefix,
@@ -856,7 +893,7 @@ impl Table {
                     }
                 };
                 let rule = armed(failure(), reply, Some(*times));
-                self.calls.insert(source.clone(), rule)
+                self.calls.insert(plan_name(&self.renamed, source), rule)
             }
             Step::FailSecret { name, span } => {
                 if let Some(prior) = self.secret_faults.insert(name.clone(), *span) {

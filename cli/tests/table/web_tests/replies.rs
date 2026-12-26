@@ -300,6 +300,30 @@ test "the function runs while its reply waits":
     let located = r#""packages":["@exact/location"],"grants":["geolocation"],
 "apple":{"permissions":{"NSLocationWhenInUseUsageDescription":"Shows what is near you."}},
 "permissions":{"android.permission.ACCESS_COARSE_LOCATION":"Shows what is near you."}"#;
+    // `normalize` is a standard function too, so the plan gives this operation another name.
+    let coder = r#"use normalize as itemCode from "local/item-code"
+component App:
+  mutation code as shape string
+  action look:
+    send code = itemCode(value="a1")
+  view:
+    column:
+      button "Look" press=look testId="look"
+      text (failed(code) ? "failed" : pending(code) ? "looking" : match code { case some(c) => c, case none => "" }) testId="code"
+"#;
+    let coding = r#"test "renamed operation":
+  answer call "normalize" with "B2"
+  defer call "normalize"
+  tap "look"
+  expect text "code" == "looking"
+  release call "normalize"
+  expect text "code" == "B2"
+  fail call "normalize" as unavailable times 1
+  tap "look"
+  expect text "code" == "failed"
+  expect text "code" == "B2" // wrong
+"#;
+    let modules = r#""packages":["local/item-code"]"#;
     let streams = r#""event_streams":{"latest":{"on_open":"heard","on_event":"heard","on_end":"heard","idle_ms":60000}}"#;
     let app_json =
         |rest: &str| format!(r#"{{"app":{{"id":"example.test","name":"Test"}},{rest}}}"#);
@@ -311,6 +335,7 @@ test "the function runs while its reply waits":
         (packages, reader, "", reading),
         (packages, links, "", opening),
         (located, finder, near, finding),
+        (modules, coder, "", coding),
     ] {
         only_the_wrong_lines_fail(&app_json(manifest), app, functions, suite);
     }

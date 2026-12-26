@@ -69,6 +69,36 @@ fn seeded_desktop_roles_keep_unpainted_parents_and_hidden_ancestors() {
     assert_eq!(find("Stop").state & mask, 0);
 }
 
+#[test]
+fn a_description_pair_in_a_grouped_list_is_one_stop() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        dl:
+          dt:
+            text "Meaning"
+          dd:
+            text "Cat"
+"#,
+    )
+    .unwrap();
+    let host = Host::boot(plan, "/", (), (), (360, 380)).unwrap();
+    let controls = replies(host, [Action::End]).remove(0).controls;
+    let shown = controls.iter().filter(|c| !c.hidden && !c.name.is_empty());
+    let read: Vec<_> = shown
+        .map(|c| (native::structure(c.role), c.name.as_str()))
+        .collect();
+    assert_eq!(read, [(Some(Ar::Group), "Meaning, Cat")]);
+    for text in ["Meaning", "Cat"] {
+        assert!(
+            controls.iter().any(|c| c.title == text && c.hidden),
+            "{text}"
+        );
+    }
+}
+
 pub(super) fn mount(c: &Control) -> Native {
     mount_with(&Default::default(), c)
 }

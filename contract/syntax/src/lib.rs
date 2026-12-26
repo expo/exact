@@ -198,6 +198,10 @@ pub const HOST_COMMANDS: &[&str] = &[
     "haptic",
     "openURL",
     "openWindow",
+    // `showPane("library")`, `hidePane("library")`: the list of a declared
+    // split, as its `minPane` and `maxPane` name it.
+    "showPane",
+    "hidePane",
     "load",
     // The browser reports entry and exit on the requested element through
     // `fullscreenchange`, including when the user leaves with Escape.

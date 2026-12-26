@@ -345,7 +345,8 @@ test "Sign out after loading the profile":
 ```
 
 Use the name in `app.json`’s `auth.secret` or one declared with
-`secret.keep`. Seeding `auth.secret` makes `exactAccount` return
+`secret.keep`. In `app.ts`, that takes [grants in one plain literal](typescript.md#what-a-function-can-use).
+Seeding `auth.secret` makes `exactAccount` return
 `signed-in` with subject `fixture`. Otherwise it returns `signed-out`.
 An explicit `answer call` takes precedence. By default `exactSignIn`
 returns cancelled and `exactSignOut` removes the account secret.
@@ -797,6 +798,8 @@ The app can use anything that only a host shows or performs, such as an SVG filt
 - `stopPropagation()` keeps a key or a focus change from the elements around the control. A `keydown` handler that takes only the key’s name does so too, as on iOS and macOS. Add a `KeyboardEvent` parameter to let the key go on.
 
 A few apps still cannot start, such as one with a virtualized list inside a row of another. The error says what stops the test in the web's model and in iOS's, with each line. Run that file with `exact test web`.
+
+An `app.ts` that only a browser can run, for example one that uses `navigator` or exports `shareFiles`, stops the test too. The error lists every reason with its place. If the web build accepts the app, the last line sends you to `exact test web`.
 
 When a step fails, `exact test` reports the test name, what it found and the step's file, line and column. The command exits with status 1.
 

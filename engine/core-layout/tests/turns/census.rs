@@ -283,6 +283,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "set_env_revision",
             "set_kind",
             "set_intrinsic_size",
+            "set_native_baseline",
             "set_table_span",
             "set_insets",
             "set_env",

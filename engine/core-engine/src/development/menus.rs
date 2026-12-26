@@ -21,6 +21,13 @@ fn manual(props: &Properties) -> bool {
     })
 }
 
+/// Whether the item in a menu takes the place of the button (LLP 1253.001 D1).
+fn menu_only(props: &Properties) -> bool {
+    props.carried().is_some_and(|set| {
+        matches!(set.get(PropId::MenuPlacement as u16), Some(Value::Str(menu)) if *menu == "selection only")
+    })
+}
+
 fn nonempty(value: Option<&Value>) -> Option<&Text> {
     match value {
         Some(Value::Str(name)) if !name.with_str(str::is_empty) => Some(name),
@@ -427,7 +434,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 None => Verdict::Dropped,
             });
         }
-        if self.visible_mount(id).is_none() {
+        let place = {
+            let row = self.session.as_ref()?.reader().get(id)?;
+            let parent = row.layout.and_then(|layout| layout.parent);
+            parent.filter(|_| menu_only(&row.properties)).unwrap_or(id)
+        };
+        if self.visible_mount(place).is_none() {
             return Some(Verdict::Dropped);
         }
         if matches!(event, Event::Press { .. }) {

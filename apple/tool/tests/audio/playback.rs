@@ -41,7 +41,13 @@ fn the_level_of_a_sound_follows_its_file() {
             "{level}\n{policy}{}\n{}\n{}",
             player(),
             include_str!("../../../image-pipeline/ExactAppFiles.swift"),
-            include_str!("../AudioLevel.swift")
+            include_str!("../AudioLevel.swift").replace(
+                "clip.mp4",
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../host/macos/tests/mail/clip.mp4"
+                )
+            )
         ),
         "audio level passed",
     );

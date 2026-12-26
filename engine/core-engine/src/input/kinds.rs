@@ -86,6 +86,7 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::PictureLeave => EventKind::Leavepictureinpicture,
         NativeEvent::PictureError => EventKind::Pictureinpictureerror,
         NativeEvent::ScrollDragStart => EventKind::Scrolldragstart,
+        NativeEvent::ScrollDragEnd => EventKind::Scrolldragend,
         #[cfg(exact_geometry_observers)]
         NativeEvent::Resize => EventKind::Resize,
         #[cfg(exact_geometry_observers)]

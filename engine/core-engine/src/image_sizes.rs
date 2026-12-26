@@ -39,6 +39,8 @@ pub struct VectorNodeRow {
     pub stroke: (u32, u32, u32),
     #[cfg(exact_vectors)]
     pub metrics: [u32; 4],
+    #[cfg(feature = "shape-values")]
+    pub shape: exact_vector::shapes::ShapeValues,
 }
 
 type ImageRows = (Vec<ImageNodeRow>, Vec<VectorNodeRow>);
@@ -437,6 +439,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     stroke: data.stroke,
                     #[cfg(exact_vectors)]
                     metrics: data.metrics.map(f32::to_bits),
+                    #[cfg(feature = "shape-values")]
+                    shape: crate::border::shape_values(&self.plan, kind, site, &row, paint, styles),
                 });
                 continue;
             }

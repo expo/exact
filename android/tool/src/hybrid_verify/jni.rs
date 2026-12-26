@@ -1,6 +1,7 @@
 use super::{parse_nm_symbol_line, HashSet, Result};
 use exact_core_plan::{
-    lists, needs_date_picker, open_url_required, share_required, wakelock_required,
+    lists, needs_date_picker, needs_time_picker, open_url_required, share_required,
+    wakelock_required,
 };
 use exact_plan::Plan;
 
@@ -68,6 +69,8 @@ pub(crate) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
         ("SpinbuttonStubKt", false, &[]),
         ("ExactPickerHost", needs_date_picker(plan), &[]),
         ("ExactPickerHostStubKt", false, &[]),
+        ("TimePickerKt", needs_time_picker(plan), &[]),
+        ("TimePickerStubKt", false, &[]),
         ("SelectHost", exact_core_link::plan_uses_select(plan), &[]),
         ("SelectMenuStubKt", false, &[]),
         ("PlacementNative", placement, &["scale", "answer", "scroll"]),
