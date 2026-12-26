@@ -71,6 +71,8 @@ mod motion;
 pub mod native_session;
 pub mod native_views;
 mod sdui;
+mod surface;
+pub use surface::canvas_refusals;
 mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
@@ -1246,7 +1248,8 @@ fn build_at(
                 || own.config.sounds
                 || !hooks.app_fonts.is_empty()
                 || manifest.json.get("assets").is_some()
-                || selection::drag_assets(&plan),
+                || selection::drag_assets(&plan)
+                || exact_module_schema::local::maps::has_layers(&plan),
         )?;
         haptics.stage(&bundle)?;
         publication::stage_font_stacks(&bundle, &plan)?;
