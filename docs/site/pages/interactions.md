@@ -985,6 +985,27 @@ A button, a box, a text, an image and an SVG can take `dblclick` there. `exact c
 
 See [Motion and gestures](motion.md#gestures) for the gesture clauses, their defaults and examples of drag handles.
 
+### Give a button its own hit shape
+
+A button takes a press anywhere in its box. To keep the corners out, put the button in a box with a `border-radius` and `overflow="hidden"`. On the web, iOS, Android and macOS, a press outside the rounded edge then goes to what lies below. The clip would also cut off a shadow, so draw the shadow on a box around it. That box is square, so give it `pointer-events="none"`, and give the button `pointer-events="auto"`.
+
+```contract
+component App:
+  state sent = 0
+  action send:
+    sent = sent + 1
+  view:
+    column gap=24 padding=40:
+      column width="4rem" height="4rem" border-radius="2rem" pointer-events="none" box-shadow="0 4px 8px rgba(0,0,0,0.3)":
+        box width="4rem" height="4rem" border-radius="2rem" overflow="hidden" background-color="AccentColor":
+          button "Go" appearance="none" pointer-events="auto" width="4rem" height="4rem" press=send
+      button appearance="none" width="100%" display="flex" flex-direction="row" justify-content="space-between" press=send:
+        text "Sent"
+        text `${sent}`
+```
+
+The second button does the opposite. It fills its row, so the empty space between its two texts takes the press too. For a capsule, set `border-radius` to half the shorter side. Linux and Windows refuse `box-shadow`, so leave it out there.
+
 ### Track one hold
 
 On the web, Exact sends `pointerdown`, `pointermove` and `pointerup` only for the primary pointer. With two fingers down, lifting the first ends the hold. The second finger doesn't take over. Contract's `PointerEvent` has no `isPrimary` field, and both touches can report `button == 0`.
