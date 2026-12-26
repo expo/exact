@@ -1395,6 +1395,6 @@ fn emit_font_links(selected: &SelectedPlan, swift: &mut String) {
     }
     swift_sources!(swift; !selected.custom_fonts => ["@inline(__always) func trimMacFontCaches(_ host: SessionView) {}\n\
              @inline(__always) func resolveMacCustomFont(_ host: SessionView?, _ familyIndex: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32, _ numeric: UInt32) -> NSFont? { nil }\n"]
-        else [concat!(include_str!("../../../apple/fonts/NormalBox.swift"), include_str!("../swift/NormalLine.swift"))]);
+        else concat!(include_str!("../../../apple/fonts/NormalBox.swift"), include_str!("../swift/NormalLine.swift")));
     swift_sources!(swift; selected.custom_fonts && selected.worker_engine => [include_str!("../../../apple/worker/NormalLine.swift")]);
 }
