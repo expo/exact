@@ -2200,6 +2200,7 @@ grow = [
   [10, "Open an app at its start_url when the iOS development host launches it."],
   [15, "Sliders, steppers, switches and date inputs report what the person chose in iOS apps with an account."],
   [15, "Give the Apple host hooks and the last link step their own files. The files that most changes to the Apple build touch, `swift_hooks.rs` (1,413 lines) and `swift_link.rs` (1,431), were close to the 1,500 lines that a file may have."],
+  [36, "A symbol in a Mac app, such as the chevron of a disclosure, points along the text in a section that runs right to left."],
 ]
 
 [[piece]]
@@ -3432,6 +3433,7 @@ grow = [
   [10, "A call whose answer does not fit its declared type names the place and the lengths, and no text from the answer."],
   [776, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
   [1, "Keep the box of a refused layout behind one pointer in the session. Every session held 72 bytes for the box that a solver refused last, and every host outside a product 24 more for the id that a reveal did not find."],
+  [2, "A symbol in a Mac app, such as the chevron of a disclosure, points along the text in a section that runs right to left."],
 ]
 
 [[piece]]
