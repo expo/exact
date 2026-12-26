@@ -37,6 +37,35 @@ fn cap_privacy_external_list_and_vendor_exemption() {
 }
 
 #[test]
+fn admission_leaves_line_counts_to_main() {
+    let rows = |leaf, app| {
+        format!("[[piece]]\npath='leaf'\nceiling={leaf}\n[[piece]]\npath='app'\nceiling={app}\n")
+    };
+    let found = |admission| {
+        let repo = Repo::new();
+        repo.write("pieces.toml", &rows(10, 10));
+        repo.commit();
+        let change = |repo: &Repo| {
+            repo.write("leaf/src/long.rs", &"const _: u8 = 0;\n".repeat(1501));
+            repo.write("pieces.toml", &rows(9, 11));
+        };
+        let failures = format::refusals_at(&repo, change, admission, Default::default());
+        let caps = |f: &&crate::Finding| {
+            ["revision:source-cap", "revision:piece-growth"].contains(&f.unit.as_str())
+        };
+        failures.iter().filter(caps).map(|f| f.reason.clone()).collect::<Vec<_>>()
+    };
+    let main = found(false);
+    assert!(main.iter().any(|r| r.contains("leaf/src/long.rs:1501")), "{main:?}");
+    assert!(main.iter().any(|r| r.contains("source lines exceed ceiling 9")), "{main:?}");
+    let admitted = found(true);
+    // A raise still states its reason.
+    assert_eq!(admitted.len(), 1, "{admitted:?}");
+    assert!(admitted[0].contains("Ceiling-Reason"), "{admitted:?}");
+    assert!(!admitted[0].contains("source lines exceed"), "{admitted:?}");
+}
+
+#[test]
 fn missing_list_is_explicit_and_invalid_pattern_is_not_echoed() {
     let repo = Repo::new();
     let mut opts = options(&repo);

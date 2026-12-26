@@ -1,13 +1,19 @@
 import UIKit
 
+struct HeldKey {
+  let node: UInt32, generation: UInt32, key: UIKey
+}
+
 // Observe one hardware press before UIKit edits, including presses for alert-owned fields.
 final class KeyWindow: UIWindow {
   weak var editing: UIView?
+  private lazy var inactive = SessionView.releaseKeysWhenInactive(self)
 
   override func sendEvent(_ event: UIEvent) {
     defer { super.sendEvent(event) }
     guard let keys = event as? UIPressesEvent, let screen = rootViewController as? ScreenController
     else { return }
+    _ = inactive
     for press in keys.allPresses {
       guard let key = press.key else { continue }
       switch press.phase {
@@ -15,7 +21,11 @@ final class KeyWindow: UIWindow {
         route(key, from: press.responder, on: screen)
       case .ended, .cancelled:
         // A shortcut may present a controller or change focus before key-up.
-        for host in screen.sessions { host.heldKeys[key.keyCode] = nil }
+        for host in screen.sessions {
+          if let held = host.heldKeys.removeValue(forKey: key.keyCode) {
+            host.releaseKey(held, key)
+          }
+        }
       default:
         break
       }
@@ -35,15 +45,17 @@ final class KeyWindow: UIWindow {
           node.flags & SceneFlag.disabled == 0
         else { return }
         if field.isFirstResponder {
-          let captures = SceneFlag.keyCapture | SceneFlag.disabled
-          guard
+          // An element that hears only a release has `keyCapture` alone.
+          let captures = SceneFlag.keyCapture | SceneFlag.fieldKey
+          let pressed =
             node.flags & SceneFlag.fieldKey != 0
-              || scene.keyPath(from: id).dropFirst().contains(where: {
-                (scene.node($0)?.flags ?? 0) & captures == SceneFlag.keyCapture
-              })
-          else { return }
+            || scene.keyPath(from: id).dropFirst().contains {
+              (scene.node($0)?.flags ?? 0) & (captures | SceneFlag.disabled) == captures
+            }
+          guard pressed || node.flags & captures != 0 else { return }
           // Keep the field as the event target so the recorder masks secure edits.
-          return host.receiveKey(key, id, scene, composing: field.markedTextRange != nil)
+          return host.receiveKey(
+            key, id, scene, composing: field.markedTextRange != nil, pressed: pressed)
         }
         // iPad can report an idle field as the responder. Only its page may own the shortcut.
         guard editing == nil, field.window === self, host === screen.sessions.first,
@@ -65,7 +77,8 @@ final class KeyWindow: UIWindow {
   private func keyListener(_ responder: UIView?, in host: SessionView, scene: Snapshot) -> UInt32? {
     func eligible(_ id: UInt32) -> Bool {
       guard let node = scene.node(id), node.kind != SceneKind.field.rawValue,
-        node.flags & (SceneFlag.fieldKey | SceneFlag.disabled) == SceneFlag.fieldKey
+        node.flags & (SceneFlag.fieldKey | SceneFlag.keyCapture) != 0,
+        node.flags & SceneFlag.disabled == 0
       else { return false }
       return !scene.inert(id)
     }
@@ -107,7 +120,8 @@ final class KeyWindow: UIWindow {
     }
     if let boundary { return eligible(boundary) ? boundary : nil }
     guard !scene.hasModal else { return nil }
-    return host.mountedRoots.first(where: eligible)
+    let roots = host.mountedRoots.filter(eligible)
+    return roots.first { (scene.node($0)?.flags ?? 0) & SceneFlag.fieldKey != 0 } ?? roots.first
   }
 }
 
@@ -120,16 +134,29 @@ extension Snapshot {
 }
 
 extension SessionView {
-  func receiveKey(_ key: UIKey, _ id: UInt32, _ scene: Snapshot, composing: Bool) {
+  /// UIKit keeps the press of a field that hears only the release.
+  func receiveKey(
+    _ key: UIKey, _ id: UInt32, _ scene: Snapshot, composing: Bool, pressed: Bool = true
+  ) {
     guard let target = scene.nativeTarget(id) else { return }
-    let repeated = heldKeys[key.keyCode] == id
+    let old = heldKeys[key.keyCode]
+    let repeated = old?.node == id && old?.generation == target.target.generation
     let value = keyboardPayload(key, repeated: repeated, composing: composing)
-    guard nativeInput(target, .key, value: value) else { return }
-    heldKeys[key.keyCode] = id
+    if let old, !repeated {
+      heldKeys[key.keyCode] = nil
+      releaseKey(old, key)
+    }
+    guard !pressed || nativeInput(target, .key, value: value) else { return }
+    heldKeys[key.keyCode] = HeldKey(node: id, generation: target.target.generation, key: key)
+  }
+
+  func releaseKey(_ held: HeldKey, _ key: UIKey) {
+    releaseKey(
+      held.node, held.generation, keyboardPayload(key, repeated: false, composing: false))
   }
 }
 
-private func keyboardPayload(_ key: UIKey, repeated: Bool, composing: Bool) -> String {
+func keyboardPayload(_ key: UIKey, repeated: Bool, composing: Bool) -> String {
   let modifiers = key.modifierFlags
   let chord = [
     (UIKeyModifierFlags.shift, "Shift+"), (.control, "Control+"),

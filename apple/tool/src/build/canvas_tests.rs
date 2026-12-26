@@ -99,8 +99,9 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
         ),
         (resident, canvas, remote),
     ] {
-        let (path, _) = write_shim(&app, out.path(), host, false).unwrap();
-        let manifest: toml::Value = toml::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let shim = Shim::write(&app, out.path(), host, false).unwrap();
+        let manifest: toml::Value =
+            toml::from_str(&fs::read_to_string(shim.manifest).unwrap()).unwrap();
         for (name, expected) in [
             ("exact-apple-session", session),
             ("exact-apple-development", development),
@@ -112,6 +113,76 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
             );
         }
     }
+}
+
+#[test]
+fn a_refused_data_crate_is_a_finding_about_the_app() {
+    let app = tempfile::tempdir().unwrap();
+    fs::create_dir(app.path().join("data")).unwrap();
+    let manifest = app.path().join("data/Cargo.toml");
+    fs::write(manifest, "[package]\nname = \"empty-data\"\n").unwrap();
+    let plan = contract::compile(include_str!("../../tests/canvas/resident/app.contract")).unwrap();
+    let refusal = crate::selection::canvas(&plan, app.path()).unwrap_err();
+    assert!(matches!(refusal, Failure::Check(_)), "{refusal}");
+    assert!(refusal
+        .to_string()
+        .contains("implements DataSource 0 times"));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_canvas_takes_the_apps_lock_configuration_and_state() {
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path().join("app");
+    resident::copy(&root().join("apple/tool/tests/canvas/workspace"), &app).unwrap();
+    // A path in a manifest is relative to it.
+    let edit = |file: &str, from: &str, to: &str| {
+        let text = fs::read_to_string(app.join(file)).unwrap();
+        assert!(text.contains(from), "{file}: {from}");
+        fs::write(app.join(file), text.replace(from, to)).unwrap();
+    };
+    edit("Cargo.toml", "../../../../..", root().to_str().unwrap());
+    let host = Host::Resident(ResidentKind::Canvas);
+    let target = scratch.path().join("target");
+    let command = || -> Result<_> {
+        let shim = Shim::write(&app, scratch.path(), host, false)?;
+        let flags = "['--cfg','exact_canvas_draw']";
+        let triple = catalogue::target(true);
+        let mut args = cargo_args(&["build"], triple, &target, &shim.manifest, flags)?;
+        let cargo = shim.cargo(&target, &mut args)?;
+        Ok((shim, cargo, args))
+    };
+
+    let (shim, cargo, args) = command().unwrap();
+    // A `--config` in `args` replaces each one before the subcommand.
+    assert_eq!(cargo.get_args().count(), 0);
+    let data = app.canonicalize().unwrap().join("data");
+    assert_eq!(cargo.get_current_dir(), Some(data.as_path()));
+    assert!(args.iter().any(|arg| arg == "--locked"), "{args:?}");
+    assert!(!args.iter().any(|arg| arg == "--offline"), "{args:?}");
+    let shim = shim.manifest.parent().unwrap();
+    let read = |file: &str| fs::read_to_string(shim.join(file)).unwrap();
+    assert!(read("Cargo.lock").contains("harbor.invalid"));
+    assert!(read("link.rs").contains("app_data::feeds::Feeds"));
+
+    // The app has a table for the target, so Cargo reads no `build.rustflags`.
+    assert!(
+        !args.iter().any(|arg| arg.starts_with("build.rustflags")),
+        "{args:?}"
+    );
+    assert!(!read("release.toml").contains("rustflags"));
+    let joined = args
+        .iter()
+        .filter_map(|arg| arg.strip_prefix("target."))
+        .collect::<String>();
+    for flag in ["--cfg harbor", "--cfg exact_canvas_draw", "=.=exact3"] {
+        assert!(joined.contains(flag), "{flag}: {joined}");
+    }
+
+    fs::remove_file(app.join("Cargo.lock")).unwrap();
+    let refusal = command().err().unwrap().to_string();
+    let expected = "does not use tides 1.2.0. Run cargo generate-lockfile --manifest-path";
+    assert!(refusal.contains(expected), "{refusal}");
 }
 
 #[test]
@@ -334,9 +405,8 @@ fn canvas_archives_use_the_snapshot_with_a_workspace_wrapper_configured() {
     fs::create_dir(&workspace).unwrap();
     let _cleanup = prebuilt::Building(workspace.clone());
     fs::create_dir_all(workspace.join("toolchain/device")).unwrap();
-    for input in [catalogue::RELEASE_CONFIG, catalogue::REMAP_WRAPPER] {
-        fs::copy(root().join(input), workspace.join(input)).unwrap();
-    }
+    let input = catalogue::REMAP_WRAPPER;
+    fs::copy(root().join(input), workspace.join(input)).unwrap();
     let manifest = workspace.join("Cargo.toml");
     fs::write(&manifest, "[package]\nname = 'canvas-probe'\nversion = '0.0.0'\n[lib]\npath = 'lib.rs'\ncrate-type = ['staticlib']\n").unwrap();
     let source = workspace.join("wrapper-source.rs");

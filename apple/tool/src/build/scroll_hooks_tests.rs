@@ -396,11 +396,14 @@ fn only_generated_grouped_deletes_claim_the_next_swipe() {
         "swipeTrailing=\"exact-swipe-delete\"",
         "swipeTrailing=SwipeActions(ids=[\"exact-swipe-delete\"])",
     );
+    let card = "component App:\n  state read = false\n  action remove:\n    read = true\n  view:\n    scroll height=400:\n      column delete=remove:\n        text \"A short story\"\n";
     let pin = 256 | 512 | (1 << 11);
     for (source, flags) in [
         (generated, vec![16, pin, pin, pin]),
         (authored, vec![0]),
         (&groups, vec![256]),
+        // A card is no grouped row. Its Delete is a group that a full swipe presses.
+        (card, vec![256 | 1024]),
     ] {
         let plan = contract::compile(source).unwrap();
         let plan = exact_plan::Plan::decode(&plan.encode()).unwrap();
@@ -409,7 +412,7 @@ fn only_generated_grouped_deletes_claim_the_next_swipe() {
         let rows: Vec<_> = policies
             .iter()
             .map(|(_, p)| p)
-            .filter(|p| p.grouped_edges & 1 != 0)
+            .filter(|p| p.grouped_edges & (1 | 256) != 0)
             .map(|p| p.grouped_edges & !15)
             .collect();
         assert_eq!(rows, flags);

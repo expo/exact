@@ -188,6 +188,53 @@ On iOS 26 and later, an iPhone shows search as a field or a button to fit the wi
 
 The row must be the last child of the route's outer element, and the screen needs a navigation bar. Use one search field for each screen, here or in the `header`. The web, macOS and Android draw the row where you wrote it. Linux and Windows refuse `toolbarPlacement`.
 
+### Put controls beside the search field
+
+On iOS and macOS, one control can stand with the search field and choose what it searches. Write it next to the `input`, with `toolbarPlacement="search"` and the field's `id` in `aria-controls`. A `select` becomes a row of scopes. A `button` with `aria-pressed` turns one scope on and off, and shows its image if it has one.
+
+```contract
+routes nav:
+  home "/"
+
+component App:
+  state query = ""
+  state scope = "book"
+  state pad = false
+  action search(value: string):
+    query = value
+  action choose(value: string):
+    scope = value
+  action searching(event: ToggleEvent):
+    pad = event.newState == "open"
+  action done:
+    close("words")
+  view:
+    main width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` flex=1:
+          header:
+            h1 "Words"
+            row:
+              input id="words" type="search" value=query input=search toggle=searching aria-label="Search words"
+              select value=scope change=choose aria-controls="words" aria-label="Search in" toolbarPlacement="search" searchScopeActivation="text-entry":
+                option "This Book" value="book"
+                option "Library" value="library"
+          text `${query} in ${scope}`
+          if pad:
+            button "Done" press=done
+```
+
+These choices are for the search of a route's `header` on iOS. `exact check` refuses them on the other hosts.
+
+| Write | Result |
+| --- | --- |
+| `searchScopeActivation="text-entry"` on the `select` | The scopes appear with the first character and stay until the search ends. Without it they appear with the search. |
+| `searchBarPlacement="stacked"` on the `input` | The field has a row of its own below the title at every width. Without it, or with `"automatic"`, the system chooses the place. A change during a search takes effect when the search closes. |
+| `toggle` on the `input` | A `ToggleEvent` when the search opens or closes. The search stays open while the keyboard is away or the query is empty. |
+| `close("words")` in an action | Ends the search as Cancel does. The field's `cancel` runs, and `preventDefault()` in it keeps the query. |
+
+An `option` with `disabled` stays visible and cannot be chosen, on macOS and in a page on iOS. The search bar of an iOS `header` cannot show that, so leave the option out with an `if` there.
+
 ### Hide the bar or make it clear
 
 `navigationBar` on the route's outer element takes one of five values:
@@ -201,6 +248,8 @@ The row must be the last child of the route's outer element, and the screen need
 | `opaque` | A background behind the title and buttons, also at the top of the content. |
 
 From iOS 26 an `opaque` bar has no background behind a large title, because UIKit would draw it over the title. It appears when the title shrinks. For a background from the start, give the heading a small title, such as `aria-level=2`.
+
+In an iOS [sheet](#sheets), an `opaque` bar takes the solid `background-color` of the route's outer element.
 
 `clear` and `opaque` change the iOS bar. Android, the web and macOS show your `header` as with `auto`, and Linux draws it without its background for `clear`.
 
@@ -335,7 +384,7 @@ So the example has a native tab bar on iOS and a drawn row on the Mac. Without t
 - `toolbarPlacement="sidebar-adaptable"` on the `tablist` asks for a sidebar. On iOS 18 and later a person can turn the tab bar of a wide iPad window into one and back. iPadOS picks the one that shows first. The selected tab and the screens in it stay, also if other tabs come, go or change their names. A narrow window and an iPhone keep the ordinary bar.
 - To hide a tab, set `display="none"` on it. An `if` around it changes which tabs exist.
 
-On macOS the same word moves the tabs that iOS would show in its bar out of the page and into the sidebar of the window, with their symbols, badges and order. The page gets the rest of the width. The arrow keys choose a tab, and **View > Show Sidebar** or Control-Command-S hides the sidebar and shows it again. A tab with an image from a file shows its name alone. A page that hides the `tablist` hides the sidebar with it.
+On macOS the same word moves the tabs that iOS would show in its bar out of the page and into the sidebar of the window, with their images, badges and order. The page gets the rest of the width. The arrow keys choose a tab. The button in the toolbar, **View > Show Sidebar** and Control-Command-S hide the sidebar and show it again. The main window and each [named window](windows.md#three-ways-to-open-one) remember the width of their sidebar and whether it was hidden. A page that hides the `tablist` hides the sidebar with it, and the button too.
 
 The web, Android, Linux and Windows refuse the word, so an app for them too writes `toolbarPlacement=(page.platform == "ios" || page.platform == "macos" ? "sidebar-adaptable" : "")`, with `page` from `exactPage()`. For a Mac that keeps the row in the page, leave `"macos"` out.
 
@@ -384,9 +433,19 @@ Write `modal` on the route to open a sheet on the web, iOS, macOS and Android. G
 settings "/settings" modal detents="medium,large" Settings
 ```
 
+On iOS, a solid `background-color` on the route's outer element fills the whole sheet, also behind the bar and the home indicator. The bar's title turns light or dark where the system's colour would be hard to read on it. Before iOS 26 it does so only while the page is at its top. An element that is translucent, rounded, faded or inset colours only its own box, and the sheet keeps its own background around it. Without a `background-color`, the sheet has the background of the system: white in light mode and black in dark mode.
+
 In a browser narrower than 840 pixels, `medium` opens halfway up the window. `large` leaves a gap at the top. `fit-content` fits the contents up to that same limit. With two stops, press Resize or drag the handle to switch heights. From 840 pixels on, the sheet is a centered card.
 
-The browser names the dialog after its heading and moves focus inside. Escape and a press on the dimmed page use the sheet's Back control, if present. Going back returns focus to the opener. In a browser, a modal route is a sheet only over a page that was already on the screen.
+The browser names the dialog after its heading and moves focus inside. Escape and a press on the dimmed page use the sheet's Back control, if present. Going back in a browser returns focus to the opener, unless the action also calls `focus` or `selectText`:
+
+```text
+action choose:
+  nav = back(nav)
+  focus("draft")
+```
+
+The focus then goes to `draft` at once, and it stays there or where the person moves it next. This also holds for a pushed page and for an action that opens a sheet. In a browser, a modal route is a sheet only over a page that was already on the screen.
 
 Otherwise it shows as a full page, so include a way back such as Cancel. For example, this happens when:
 

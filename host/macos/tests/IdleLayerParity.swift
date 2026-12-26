@@ -24,6 +24,8 @@ struct ExactSceneTextStyle {
   var family: UInt32 = 0
   var slant: UInt32 = 0
   var numeric: UInt32 = 0
+  var line_height_set: UInt32 = 0
+  var line_height: Float = 0
 }
 
 struct ExactSceneMeasureRun {
@@ -32,19 +34,16 @@ struct ExactSceneMeasureRun {
   var text_count: UInt32 = 0
 }
 
-struct ExactSceneMeasureStrut {
-  var size: Float = 14
-  var line_height_set: UInt32 = 0
-  var line_height: Float = 0
-}
+typealias ExactSceneResolvedStyle = ExactSceneTextStyle
 
 struct ExactSceneMeasureParagraph {
   var trim: UInt32 = 0
   var edge: UInt32 = 0
-  var strut = ExactSceneMeasureStrut()
+  var strut = ExactSceneTextStyle()
   var whitespace: UInt32 = 0
   var clamp: UInt32 = 0
   var wrap: UInt32 = 0
+  var field: UInt32 = 0
 }
 
 struct ExactSceneClipRect {
@@ -101,14 +100,6 @@ enum NativeGradient {
 }
 
 struct MacSmoothing: Hashable { func apply(to _: CGContext?) {} }
-struct MacInlineRuns: Hashable {
-  var joined: String? = nil
-  var hasPills: Bool { false }
-  func attributed(_ style: NSMutableParagraphStyle, _ color: Any, _ dark: Bool)
-    -> NSAttributedString?
-  { nil }
-}
-
 extension SceneTextView {
   func drawPills(
     _: MacLabel, _: NSAttributedString, _: [CTLine], _: [CGPoint], shortened: Bool, height: CGFloat,
@@ -159,10 +150,6 @@ func macButtonBezel(_ style: UInt32) -> MacButtonFaceSpec.Bezel { .push }
 func macApplyButtonAccent(_ face: MacButtonFace, _ accent: Bool, _ disabled: Bool) {}
 func macReturnPresses(_ view: SceneControlView) -> Bool { false }
 func bindDragLink(_ view: SceneControlView, _ a: Any?, _ b: Any?) {}
-func resolveMacCustomFont(
-  _ host: SessionView?, _ family: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32,
-  _ numeric: UInt32
-) -> NSFont? { nil }
 func macWhitespaceIsNowrap(_ w: UInt32) -> Bool { w == 1 }
 func macWhitespaceWraps(_ w: UInt32) -> Bool { w != 1 }
 func macWhitespaceIsPre(_ w: UInt32) -> Bool { w == 2 }
@@ -587,6 +574,8 @@ private func checkIdleLayerParity() {
   _ = NSApplication.shared
   checkAlphabeticEnd()
   checkLineRoom()
+  checkMixedLines()
+  checkEditorLines()
   let rect = NSRect(x: 0, y: 0, width: 640, height: 240)
   let window = ParityWindow(
     contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)

@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -623,10 +624,12 @@ internal class SheetCardLayout(
     private val availableHeightPx: () -> Int,
     private val onApplyHeightPx: (Int) -> Unit,
     private val onDragDismiss: () -> Unit,
+    private val gradients: ExactGradients? = null,
 ) : FrameLayout(context) {
     // Intercept a header drag before a field can hand the same move to the canvas.
     val content = FieldScrollLayout(context)
     private var openingCanvas: ExactCanvasView? = null
+    private var gradientPage: SceneNode? = null
     private val density: Float = context.resources.displayMetrics.density
     private val touchSlop: Float = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private val topDragBandPx: Float = 36f * density
@@ -684,6 +687,23 @@ internal class SheetCardLayout(
                 Gravity.TOP or Gravity.CENTER_HORIZONTAL,
             ),
         )
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        val page = gradientPage
+        if (EXACT_GRADIENTS_ENABLED && page != null) {
+            canvas.save()
+            canvas.translate(content.left.toFloat(), content.top.toFloat())
+            gradients?.drawBeyond(canvas, page, density, content.top, height - content.top)
+            canvas.restore()
+        }
+        super.dispatchDraw(canvas)
+    }
+
+    /** The card shows more than [page]: the handle above it, and the strip behind the navigation bar. */
+    fun syncGradient(page: SceneNode?) {
+        if (page != null || gradientPage != null) invalidate()
+        gradientPage = page
     }
 
     fun mountCanvas(canvas: ExactCanvasView, restoring: Boolean) {

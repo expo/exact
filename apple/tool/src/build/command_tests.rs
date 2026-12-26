@@ -85,10 +85,15 @@ fn seeded_capture_keys_select_editor_commands_in_order() {
         command_sources(&plan),
         expected.map(|file| crate::root().join(file))
     );
+    // A resident host can receive a range commit with any later plan.
+    let ranges = [
+        "apple/selection/EditorText.swift",
+        "apple/selection/RangeCommits.swift",
+    ];
     for plan in [&plan, &plain] {
         let commands = super::select(plan, false, false, true).unwrap();
         assert!(commands.field && commands.field_drain);
-        assert_eq!(commands.editor_sources, expected);
+        assert_eq!(commands.editor_sources, [&expected[..], &ranges].concat());
         let mut sources = Vec::new();
         assert!(!commands.link_modal_blur(false, &mut sources));
         assert!(sources.is_empty());
@@ -189,6 +194,41 @@ fn formatting_takes_the_replacement_door_of_the_captured_session() {
         "command.format",
         &["TextReplacement.swift", "ReplaceText.swift"],
     );
+}
+
+#[test]
+fn a_range_commit_brings_the_names_of_editor_texts() {
+    let plan = contract::compile(
+        r#"component App:
+  state draft = "text"
+  state saved: TextRange? = none
+  mutation result as shape RangeResult
+  action keep(range: TextRange):
+    saved = some(range)
+  action insert:
+    match saved:
+      some(range):
+        send result = commitTextRange(range=range, replacement=some("x"))
+      none:
+        draft = "x"
+  view:
+    column:
+      textarea id="note" aria-label="Note" bind=draft selectionchange=keep
+      button "Insert" press=insert
+"#,
+    )
+    .unwrap();
+    check_editor(
+        &plan,
+        "send.commitTextRange",
+        &[
+            "TextReplacement.swift",
+            "EditorText.swift",
+            "RangeCommits.swift",
+        ],
+    );
+    // The answer reaches the engine as a native event.
+    assert!(crate::selection::native_hints(&plan));
 }
 
 fn selection_source(direction: &str) -> String {
@@ -317,6 +357,7 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
                 "Share.swift",
                 "Plain.swift",
                 "Reveal.swift",
+                "RevealOffset.swift",
                 "OpenURL.swift",
             ],
         );
@@ -351,7 +392,10 @@ fn a_reveal_without_fields_or_sharing_selects_the_session_drain() {
         &mut registry,
     );
     assert!(!registry.contains("applyWindowScheme"));
-    assert_sources(&sources, &["Reveal.swift", "FieldCommands.swift"]);
+    assert_sources(
+        &sources,
+        &["Reveal.swift", "RevealOffset.swift", "FieldCommands.swift"],
+    );
     assert!(header.contains("exact_session_take_host_commands"));
     assert!(registry.contains("exact_session_acknowledge_host_commands"));
 }
@@ -475,7 +519,7 @@ fn only_a_reveal_that_names_an_action_links_the_observer_of_scroll_views() {
             &mut String::new(),
             &mut String::new(),
         );
-        let mut expected = vec!["Reveal.swift", "FieldCommands.swift"];
+        let mut expected = vec!["Reveal.swift", "RevealOffset.swift", "FieldCommands.swift"];
         if observer {
             expected.extend(["RevealResults.swift", "RevealFollowing.swift"]);
         }

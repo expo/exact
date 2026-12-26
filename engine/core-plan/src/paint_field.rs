@@ -33,6 +33,7 @@ macro_rules! paint_fields {
                 "y" if VECTOR_METRICS => VectorMetric(6),
                 "rx" if VECTOR_METRICS => VectorMetric(7),
                 "ry" if VECTOR_METRICS => VectorMetric(8),
+                "stroke_dashoffset" if VECTOR_METRICS => VectorMetric(9),
                 "border_color_top" => Border(0),
                 "border_color_right" => Border(1),
                 "border_color_bottom" => Border(2),

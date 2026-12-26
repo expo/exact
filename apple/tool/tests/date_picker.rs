@@ -216,8 +216,8 @@ fn empty_day_is_unselected_until_chosen() {
         .replace("let input = finish(request)", "finish(request) != nil")
         .replace(r#"deliver(input, "","#, r#"deliver(request.input, "","#);
     let stale_import = file.replace(
-        "let input, let self, self.deliver(input, files.payload)",
-        "input != nil, let self, self.deliver(request.input, files.payload)",
+        "let input, let self, let host = self.host, self.deliver(input, files.payload)",
+        "input != nil, let self, let host = self.host, self.deliver(request.input, files.payload)",
     );
     let recounted = file.replace(
         "controller.allowsMultipleSelection ||",

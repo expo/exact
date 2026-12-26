@@ -241,6 +241,8 @@ pub struct Inputs {
     crates: BTreeSet<PathBuf>,
     /// The manifests of the crates' workspaces, Cargo's configuration and the toolchain file.
     files: BTreeSet<PathBuf>,
+    /// Those of `files` that set up Cargo. Of two, Cargo prefers the first.
+    settings: Vec<PathBuf>,
     own_toolchain: bool,
 }
 
@@ -292,6 +294,17 @@ impl Inputs {
         env: BTreeMap<OsString, OsString>,
         supply: Supply,
     ) -> Result<Self, String> {
+        Self::linked(data, package, tree, env, supply, &CARRIER)
+    }
+
+    fn linked(
+        data: &Path,
+        package: &str,
+        tree: &Path,
+        env: BTreeMap<OsString, OsString>,
+        supply: Supply,
+        generated: &Generated,
+    ) -> Result<Self, String> {
         // Cargo also runs in the folder without links, so the paths from it start there.
         let data = &real(data);
         let folder = rust::lock_folder(data)?;
@@ -300,9 +313,33 @@ impl Inputs {
         if supply != Supply::Sdk && folder != tree {
             patched.push((read(&folder.join("Cargo.toml"))?, &folder));
         }
-        let manifest = carrier_manifest(data, package, named, &patched)?;
+        let manifest = generated.manifest((data, package), named, &patched)?;
         let lock = read(&tree.join("Cargo.lock"))?;
         Self::read(data, named, env, supply, manifest, lock)
+    }
+
+    /// The inputs of the package `generated` for the data crate in `data`, with Exact's checkout in
+    /// `tree` and the developer's shell.
+    pub fn checkout(
+        data: &Path,
+        package: &str,
+        tree: &Path,
+        generated: &Generated,
+    ) -> Result<Self, String> {
+        let supply = Supply::Checkout;
+        Self::linked(
+            data,
+            package,
+            &real(tree),
+            environment(supply),
+            supply,
+            generated,
+        )
+    }
+
+    /// The text of the generated `Cargo.toml`.
+    pub fn manifest(&self) -> &str {
+        &self.manifest
     }
 
     /// The inputs of the package with `manifest`, whose crates of Exact in `tree` are pinned by
@@ -322,16 +359,17 @@ impl Inputs {
             .filter(|file| supply != Supply::Sdk && file.exists())
             .map(|file| read(&file))
             .transpose()?;
-        let mut files = rust::settings(data, Path::new(""))?;
-        let own_toolchain = files
+        let mut settings = rust::settings(data, Path::new(""))?;
+        let own_toolchain = settings
             .iter()
             .any(|file| rust::TOOLCHAINS.iter().any(|name| file.ends_with(name)));
         let cargo_home = tool_home(data, &env, "CARGO_HOME", ".cargo");
         for file in ["config.toml", "config"] {
             if let Some(home) = &cargo_home {
-                rust::configuration(&home.join(file), &mut files)?;
+                rust::configuration(&home.join(file), &mut settings)?;
             }
         }
+        let mut files = settings.iter().cloned().collect();
         let crates = rust::crates(data, &manifest, &mut files)?;
         let inputs = Self {
             data: data.to_owned(),
@@ -344,6 +382,7 @@ impl Inputs {
             lock_folder,
             crates,
             files,
+            settings,
             own_toolchain,
         };
         inputs.one_tree(named)?;
@@ -369,8 +408,19 @@ impl Inputs {
         Ok(())
     }
 
-    /// `program` in the folder where the app's configuration and toolchain file apply, as in
-    /// `modules/<slug>/rust/`. `root` keeps Cargo's own files when the SDK builds alone.
+    /// Run `command` in the folder where the app's configuration and toolchain file apply, as in
+    /// `modules/<slug>/rust/`.
+    pub fn place(&self, command: &mut Command) -> Result<(), String> {
+        command
+            .current_dir(plain(&self.data))
+            .env_remove("RUSTUP_TOOLCHAIN");
+        if !self.own_toolchain {
+            command.env("RUSTUP_TOOLCHAIN", channel(&self.tree)?);
+        }
+        Ok(())
+    }
+
+    /// `program` where [`Inputs::place`] runs it. `root` keeps Cargo's own files when the SDK builds alone.
     fn program(&self, program: &str, root: &Path) -> Result<Command, String> {
         if self.supply == Supply::Sdk {
             return isolated(program, &self.tree, root);
@@ -379,12 +429,7 @@ impl Inputs {
         if self.supply == Supply::SdkAndApp {
             command.env_clear().envs(&self.env);
         }
-        command
-            .current_dir(plain(&self.data))
-            .env_remove("RUSTUP_TOOLCHAIN");
-        if !self.own_toolchain {
-            command.env("RUSTUP_TOOLCHAIN", channel(&self.tree)?);
-        }
+        self.place(&mut command)?;
         Ok(command)
     }
 
@@ -410,46 +455,84 @@ impl Inputs {
     /// Cargo's `command` on the package in `dir`, with the crates that [`Inputs::lock`] pinned.
     pub fn cargo(&self, command: &str, dir: &Path, root: &Path) -> Result<Command, String> {
         let mut cargo = self.tool(command, dir, root)?;
+        cargo.args(self.options());
+        Ok(cargo)
+    }
+
+    /// Cargo's options for a build with those crates.
+    pub fn options(&self) -> Vec<String> {
         // [`crate::Adapter`] catches a panic, and the app's configuration can ask for an abort.
-        for profile in ["dev", "release"] {
-            cargo.args(["--config", &format!("profile.{profile}.panic=\"unwind\"")]);
-        }
+        let unwind = |profile| {
+            let setting = format!("profile.{profile}.panic=\"unwind\"");
+            ["--config".into(), setting]
+        };
+        let mut options: Vec<String> = ["dev", "release"].into_iter().flat_map(unwind).collect();
         if self.supply != Supply::Sdk {
-            cargo.arg("--locked");
+            options.push("--locked".into());
         }
         if self.app_lock.is_none() {
-            cargo.arg("--offline");
+            options.push("--offline".into());
         }
-        Ok(cargo)
+        options
+    }
+
+    /// Whether Cargo's configuration has flags for the compiler.
+    pub fn sets_rustflags(&self) -> Result<bool, String> {
+        for file in &self.files {
+            let settings = read(file)?.parse::<toml::Table>().unwrap_or_default();
+            let targets = settings.get("target").and_then(|t| t.as_table());
+            let mut tables = targets.into_iter().flat_map(|targets| targets.values());
+            let build = settings.get("build");
+            if build.is_some_and(|table| table.get("rustflags").is_some())
+                || tables.any(|table| table.get("rustflags").is_some())
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Compile every crate with `cfgs` and with the flags of the app's Cargo configuration.
     pub fn configure(&self, cargo: &mut Command, cfgs: &[&str]) -> Result<(), String> {
-        let name = "CARGO_BUILD_RUSTFLAGS";
         let ours: Vec<&str> = cfgs.iter().flat_map(|cfg| ["--cfg", cfg]).collect();
+        let options = self.rustflags(cargo, &ours)?;
+        cargo.args(options);
+        Ok(())
+    }
+
+    /// The options that compile every crate with the flags `ours`, none with a space, and with
+    /// those of the app's Cargo configuration. They belong after Cargo's subcommand: a `--config`
+    /// there replaces each one before it.
+    pub fn rustflags(&self, cargo: &mut Command, ours: &[&str]) -> Result<Vec<String>, String> {
+        let name = "CARGO_BUILD_RUSTFLAGS";
         let text = ours.join(" ");
         let mut all = self.env.get(OsStr::new(name)).cloned().unwrap_or_default();
         all.push(" ");
         all.push(&text);
         cargo.env(name, all);
+        let (mut options, mut seen) = (Vec::new(), BTreeSet::new());
         // Cargo leaves out `build.rustflags` where a table for the target has flags.
-        for file in &self.files {
+        for file in &self.settings {
             let settings = read(file)?.parse::<toml::Table>().unwrap_or_default();
             let targets = settings.get("target").and_then(|t| t.as_table());
             for (target, table) in targets.into_iter().flatten() {
                 let Some(theirs) = table.get("rustflags") else {
                     continue;
                 };
-                // Cargo joins two lists, and takes the last of two strings.
+                // Cargo joins the lists of two files, and of two strings it takes the first here.
+                if !seen.insert(target.clone()) {
+                    continue;
+                }
                 let flags = match theirs.as_str() {
                     Some(theirs) => toml::Value::from(format!("{theirs} {text}")),
-                    None => toml::Value::from(ours.clone()),
+                    None => toml::Value::from(ours.to_vec()),
                 };
                 let target = toml::Value::from(target.as_str());
-                cargo.args(["--config", &format!("target.{target}.rustflags={flags}")]);
+                options.push("--config".into());
+                options.push(format!("target.{target}.rustflags={flags}"));
             }
         }
-        Ok(())
+        Ok(options)
     }
 
     /// Write the lock of the package in `dir`.
@@ -645,32 +728,49 @@ pub fn construct(source: &str) -> String {
     )
 }
 
-/// `patched` has the text and folder of each manifest whose patches apply. An earlier one wins.
-fn carrier_manifest(
-    data: &Path,
-    package: &str,
-    tree: &Path,
-    patched: &[(String, &Path)],
-) -> Result<String, String> {
-    let data_path = toml_path(data)?;
-    let carrier_path = toml_path(&tree.join("engine/carrier"))?;
-    let package = toml::Value::String(package.to_owned());
-    let mut patches = BTreeMap::<String, toml::Table>::new();
-    for (manifest, folder) in patched {
-        for (registry, entries) in absolute_patches(manifest, folder)? {
-            let kept = patches.entry(registry).or_default();
-            for (name, patch) in entries {
-                kept.entry(name).or_insert(patch);
+/// A package that links an app's data crate, as `app_data`, with crates of Exact.
+pub struct Generated<'a> {
+    /// The tables of the manifest above the dependencies.
+    pub head: &'a str,
+    /// The name, the folder in Exact's tree and the features of each crate.
+    pub crates: &'a [(&'a str, &'a str, &'a [&'a str])],
+}
+
+const CARRIER: Generated = Generated {
+    head: "[package]\nname = \"exact-carrier\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n\
+           [[bin]]\nname = \"exact-carrier\"\npath = \"main.rs\"\n",
+    crates: &[("exact-engine-carrier", "engine/carrier", &[])],
+};
+
+impl Generated<'_> {
+    /// `patched` has the text and folder of each manifest whose patches apply. An earlier one wins.
+    fn manifest(
+        &self,
+        (data, package): (&Path, &str),
+        tree: &Path,
+        patched: &[(String, &Path)],
+    ) -> Result<String, String> {
+        let mut patches = BTreeMap::<String, toml::Table>::new();
+        for (manifest, folder) in patched {
+            for (registry, entries) in absolute_patches(manifest, folder)? {
+                let kept = patches.entry(registry).or_default();
+                for (name, patch) in entries {
+                    kept.entry(name).or_insert(patch);
+                }
             }
         }
+        let (data, package) = (toml_path(data)?, toml::Value::from(package));
+        let mut text = format!(
+            "{}\n[dependencies]\napp-data = {{ path = {data}, package = {package} }}\n",
+            self.head
+        );
+        for (name, folder, features) in self.crates {
+            let path = toml_path(&tree.join(folder))?;
+            let features = toml::Value::from(features.to_vec());
+            text += &format!("{name} = {{ path = {path}, features = {features} }}\n");
+        }
+        Ok(text + "\n[workspace]\n\n" + &patch_sections(patches)?)
     }
-    let patches = patch_sections(patches)?;
-    Ok(format!(
-        "[package]\nname = \"exact-carrier\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n\
-                 [[bin]]\nname = \"exact-carrier\"\npath = \"main.rs\"\n\n\
-                 [dependencies]\napp-data = {{ path = {data_path}, package = {package} }}\n\
-                 exact-engine-carrier = {{ path = {carrier_path} }}\n\n[workspace]\n\n{patches}"
-    ))
 }
 
 fn toml_path(path: &Path) -> Result<toml::Value, String> {
@@ -851,7 +951,7 @@ fn source(lib: &str) -> Result<String, String> {
 
 /// The tree's `[patch]` sections, with their paths made absolute, so that a generated package
 /// compiles the crates the session did.
-pub fn patches(manifest: &str, tree: &Path) -> Result<String, String> {
+fn patches(manifest: &str, tree: &Path) -> Result<String, String> {
     patch_sections(absolute_patches(manifest, tree)?)
 }
 

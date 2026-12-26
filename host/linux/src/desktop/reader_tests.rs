@@ -66,8 +66,7 @@ fn seeded_reader_reports_load_once_after_the_first_accepted_measurement() {
     let measure = |receipt: &Arc<AtomicBool>, width| Measurement {
         delivered: Arc::downgrade(receipt),
         grant: grant.clone(),
-        width,
-        height: 120.,
+        size: Some((width, 120.)),
     };
     let check = |host: &crate::Host, expected: &str| {
         let (_, value) = host.snapshot().row::<exact_scene::Text>(count).unwrap();
@@ -84,7 +83,12 @@ fn seeded_reader_reports_load_once_after_the_first_accepted_measurement() {
     assert!(!grant.current(&host.surface(), 2));
     host.present(staged).unwrap();
     check(&host, "Loads 1");
-    host.size_document(measure(&mount, 240.)).unwrap();
+    let taller = Measurement {
+        size: Some((240., 140.)),
+        ..measure(&mount, 240.)
+    };
+    host.size_document(taller).unwrap();
+    host.frame().unwrap();
     check(&host, "Loads 1");
     let pending = Arc::default();
     host.press(host.find("replace").unwrap()).unwrap();
@@ -92,3 +96,6 @@ fn seeded_reader_reports_load_once_after_the_first_accepted_measurement() {
     host.size_document(measure(&pending, 240.)).unwrap();
     check(&host, "Loads 1");
 }
+
+#[path = "reader/display_tests.rs"]
+mod display;

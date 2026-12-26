@@ -123,12 +123,22 @@ impl Lowerer<'_> {
         &self,
         attrs: &[Attr],
     ) -> Result<Option<(String, Vec<Attr>)>, LowerError> {
+        self.class_rows_over(attrs, &[])
+    }
+
+    /// [`Self::class_rows`] of a tag whose own styles are `unwritten`.
+    pub(crate) fn class_rows_over(
+        &self,
+        attrs: &[Attr],
+        unwritten: &[(StyleId, Expr)],
+    ) -> Result<Option<(String, Vec<Attr>)>, LowerError> {
         if !attrs.iter().any(|a| a.name == "class") {
             return Ok(None);
         }
         let omitted = self.without_inherited(attrs);
         let attrs = omitted.as_deref().unwrap_or(attrs);
-        rows(attrs, &|name| self.styles.get(name).map(Vec::as_slice), &[])
+        let style = |name: &str| self.styles.get(name).map(Vec::as_slice);
+        rows(attrs, &style, unwritten)
     }
 }
 

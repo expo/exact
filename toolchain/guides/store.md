@@ -312,6 +312,14 @@ name as a bare string in `grants`. Put its purpose text under the
 [corresponding key](../../modules/AUTHORING.md#ask-for-access) in
 `apple.permissions`.
 
+If an `ios` input links an app-owned provider that requires
+`device.cloudkit`, `app.json` must grant it. The profile must allow
+`CloudKit` in `com.apple.developer.icloud-services`, the app's container in
+`com.apple.developer.icloud-container-identifiers` and `Production` in
+`com.apple.developer.icloud-container-environment`. A grant without a
+container stands for `iCloud.` and the iOS bundle ID, which is `app.id`
+unless `host.ios.bundleId` names another.
+
 With `ios-archive`, the imported app already carries its signed
 entitlements.
 

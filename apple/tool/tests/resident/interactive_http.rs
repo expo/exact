@@ -38,7 +38,7 @@ component App:
   action keep:
     send saved = desk.save(loud)
   view:
-    text loud
+    text loud overflow-wrap="anywhere"
 "#;
 
 const SHOUT: &str = "export const shout = (word: string): string => word.toUpperCase();\n";

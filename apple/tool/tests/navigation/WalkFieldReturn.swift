@@ -468,6 +468,13 @@ extension FrameObserver {
       item.preferredSearchBarPlacement = .stacked
       if #available(iOS 26.0, *) { item.searchBarPlacementAllowsToolbarIntegration = false }
     }
+    if let index = step["search-scope"].flatMap(Int.init),
+      let bar = h.navigation.values.first?.topViewController?.navigationItem.searchController?
+        .searchBar
+    {
+      bar.selectedScopeButtonIndex = index
+      bar.delegate?.searchBar?(bar, selectedScopeButtonIndexDidChange: index)
+    }
     if let change = step["toolbar-search"], let window = h.window,
       let search = h.navigation.values.first?.topViewController?.navigationItem.searchController
     {
@@ -618,6 +625,8 @@ extension FrameObserver {
       })
     {
       reading["toolbarHidden"] = nav.isToolbarHidden
+      let stack = nav.view.convert(nav.view.bounds, to: window)
+      reading["belowStack"] = window.safeAreaLayoutGuide.layoutFrame.maxY - stack.maxY
       reading["tools"] = nav.topViewController?.toolbarItems?.map { $0.title ?? "" }
       reading["toolsEnabled"] = nav.topViewController?.toolbarItems?.map(\.isEnabled)
     }
@@ -635,6 +644,7 @@ extension FrameObserver {
       reading["windowSize"] = [window.bounds.width, window.bounds.height]
       reading["searchMark"] = field.markedTextRange.flatMap { field.text(in: $0) } ?? ""
       reading["searchText"] = field.text
+      reading["searchActive"] = search.isActive
       if #available(iOS 17.0, *) {
         reading["toolFrames"] = nav.topViewController?.toolbarItems?.map {
           rect($0.frame(in: window) ?? .zero)

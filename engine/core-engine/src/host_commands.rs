@@ -58,6 +58,8 @@ pub enum HostCommand<Id = u32, Target = u32> {
     /// A Markdown command and its argument, for the selection of the named editor.
     Format(Id, Box<[String; 2]>),
     TextRange(Id, Box<TextRange>),
+    #[cfg(any(not(exact_core_product), exact_text_ranges))]
+    CommitRange(Box<crate::RangeCommit>),
     RemoveAllRanges,
     Blur,
     /// The next modal in the same action must see the editor resigned.
@@ -69,7 +71,8 @@ pub enum HostCommand<Id = u32, Target = u32> {
     HideWindow,
     SetWindowOpacity(u32),
     SetPageZoom(u64),
-    ExitFullscreen,
+    /// The window enters or leaves full screen.
+    Fullscreen(bool),
     /// Top, right, bottom and left in layout units for the following aligned reveal.
     RevealInsets(Target, [i32; 4]),
     Reveal(Target, RevealPosition),
@@ -475,6 +478,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "removeAllRanges" => appkit,
             // Keep its place among the commands that show the window.
             "hideWindow" if cfg!(feature = "kept-window") => true,
+            "requestFullscreen" => n == 0 && (appkit || cfg!(feature = "full-screen")),
+            "exitFullscreen" if cfg!(feature = "full-screen") => true,
             _ => appkit && exact_core_plan::appkit_command(name),
         });
         let session_id = self.view.scene.session();
@@ -555,7 +560,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 ("blur", args) if args.is_empty() || !cfg!(exact_field_commands) => Blur,
                 ("hideWindow", []) => HideWindow,
-                ("exitFullscreen", []) => ExitFullscreen,
+                ("requestFullscreen", []) => Fullscreen(true),
+                ("exitFullscreen", []) => Fullscreen(false),
                 (exact_core_plan::PAGE_ZOOM_COMMAND, [Value::Number(value)]) => {
                     SetPageZoom(page_zoom(*value))
                 }
@@ -586,6 +592,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             self.window.pending_host_commands.push(command);
         }
+        #[cfg(any(not(exact_core_product), exact_text_ranges))]
+        self.collect_range_commits();
     }
 
     /// UIKit can apply the current snapshot at rest before taking another.
@@ -721,6 +729,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     range.revision = scene.header.revision;
                     Some(TextRange(n, range))
                 }),
+                #[cfg(any(not(exact_core_product), exact_text_ranges))]
+                CommitRange(commit) => Some(CommitRange(commit)),
                 ReplaceText(id, edit) => node(&id).map(|n| ReplaceText(n, edit)),
                 Format(id, words) => node(&id).map(|n| Format(n, words)),
                 ScrollBy(id, delta) => node(&id).map(|n| ScrollBy(n, delta)),
@@ -806,7 +816,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 HideWindow => Some(HideWindow),
                 SetPageZoom(bits) => Some(SetPageZoom(bits)),
                 SetWindowOpacity(bits) => Some(SetWindowOpacity(bits)),
-                ExitFullscreen => Some(ExitFullscreen),
+                Fullscreen(on) => Some(Fullscreen(on)),
             };
             self.window.resolved_host_commands.extend(command);
         }

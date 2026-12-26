@@ -406,6 +406,37 @@ fn seeded_collection_commands_expire_with_the_account() {
     });
 }
 
+#[cfg(all(feature = "commands", feature = "tray"))]
+#[test]
+fn seeded_a_status_item_leaves_with_the_account_and_returns() {
+    let item = r#"column gap=8:
+      button "Notes" -exact-menu="status" title=(signedIn ? "Signed in" : "Signed out") popovertarget="item"
+      column id="item" popover="auto" role="menu" position="absolute":
+        button "Leave" press=leave"#;
+    let source = fixture::NOTES.replacen("column gap=8:", item, 1).replacen(
+        "  view:",
+        "  action leave:\n    close()\n  view:",
+        1,
+    );
+    signed_in(&source, |input, pages, list, _, store| {
+        let send = |a| input.send(a).unwrap();
+        let tip = |f: &Frame| f.status.first().map(|item| item.status.tip.clone());
+        assert_eq!(tip(&list).as_deref(), Some("Signed in"));
+        store.backend().set_locked(true);
+        send(Action::Wake);
+        // The panel drops the item with the screen, so that nobody presses a retired row.
+        let blank = page(pages);
+        assert!(matches!(blank.screen, Screen::Waiting));
+        assert_eq!(tip(&blank), None);
+        let locked = wait_for(input, pages, |f| target(f, "Sign in").is_some());
+        assert_eq!(tip(&locked).as_deref(), Some("Signed out"));
+        send(Action::Presented(locked.receipt.id));
+        let row = locked.status[0].status.menu[0].clone().unwrap();
+        send(Action::Status(row.node, row.generation));
+        wait_for(input, pages, |f| f.asked == Some(tray::Ask::Close));
+    });
+}
+
 /// A stale frame, an altered option and a retired account must each fail independently.
 #[cfg(feature = "commands")]
 #[test]

@@ -39,6 +39,9 @@ pub struct CompileSession {
     /// What the last call selected, if it was a language check for a target.
     checked: Option<CheckedSelection>,
     target_warnings: Vec<CompileError>,
+    /// The program runs without a host.
+    hostless: bool,
+    authored_test: bool,
 }
 
 impl CompileSession {
@@ -72,11 +75,24 @@ impl CompileSession {
         Self::default()
     }
 
-    /// Creates a session that reads the sources of a page for `target` (LLP 1091).
+    /// Creates a session that reads the sources of a page for `target` (LLP 1091). Without a
+    /// target, the program runs without a host: each `by platform` import reads the file it
+    /// names, and `exactPage().platform` answers `"web"` on every machine.
     pub fn for_target(target: Option<&str>) -> Self {
         Self {
             target: target.map(str::to_owned),
+            hostless: target.is_none(),
             ..Self::default()
+        }
+    }
+
+    /// Creates a [`for_target`](Self::for_target) session for authored tests, which can answer
+    /// the calls of Exact packages.
+    pub fn for_test(target: Option<&str>) -> Self {
+        Self {
+            authored_test: true,
+            hostless: true,
+            ..Self::for_target(target)
         }
     }
 
@@ -193,7 +209,8 @@ impl CompileSession {
                 .map(ActivePolicy::from_policy),
             cache: Some(&mut self.cache),
             retention: None,
-            authored_test: false,
+            authored_test: self.authored_test,
+            hostless: self.hostless,
             verification_entry: None,
             page_target: self.target.clone(),
             selected: None,
@@ -224,6 +241,26 @@ impl CompileSession {
         self.with_cx(|cx| crate::compile_path_in(cx, path))
     }
 
+    /// [`compile_path_mapped`](Self::compile_path_mapped) with the declaration sites that
+    /// verification reads.
+    pub fn compile_path_for_verification(
+        &mut self,
+        path: &Path,
+    ) -> Result<(Plan, SourceMap), CompileError> {
+        self.with_cx(|cx| crate::compile_path_for_verification_in(cx, path))
+    }
+
+    /// Compile with the origin collection port and sites captured as `capture`.
+    pub fn compile_path_captured(
+        &mut self,
+        path: &Path,
+        capture: contract_lower::CaptureSites,
+    ) -> Result<PortCompiled, CompileError> {
+        let target = self.target.clone();
+        self.with_cx(|cx| crate::collection::ported_in(cx, path, capture, target.as_deref()))
+            .map_err(crate::first)
+    }
+
     /// Compile the Contract program at `path` with all diagnostics inside this session.
     pub fn compile_path_all(
         &mut self,
@@ -233,9 +270,15 @@ impl CompileSession {
         self.with_cx(|cx| crate::compile_path_all_in(cx, path, mapped))
     }
 
-    /// Compile the Contract program at `path` with source provenance inside this session.
+    /// Compile the Contract program at `path` with source provenance inside this session. A test
+    /// session for a target also refuses what the target's host cannot run.
     pub fn compile_path_mapped(&mut self, path: &Path) -> Result<(Plan, SourceMap), CompileError> {
-        self.with_cx(|cx| crate::compile_path_mapped_in(cx, path))
+        let (plan, map) = self.with_cx(|cx| crate::compile_path_mapped_in(cx, path))?;
+        if let Some(target) = self.target.as_deref().filter(|_| self.authored_test) {
+            map.check_host_support(target, &plan)
+                .map_err(crate::first)?;
+        }
+        Ok((plan, map))
     }
 
     /// Compile for web publication inside this session, reusing cached inputs and plans.

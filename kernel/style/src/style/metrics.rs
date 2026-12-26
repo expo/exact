@@ -228,7 +228,7 @@ mod tests {
             ("grouped-header-weight", Number(600.0), Number(700.0)),
             (
                 "grouped-footer-font",
-                Text("-exact-footnote"),
+                Text("-exact-list-footer"),
                 Text("-exact-subheadline"),
             ),
             (
@@ -286,6 +286,13 @@ mod tests {
                 assert_eq!(
                     [m.macos, m.web, m.neutral, m.material, m.terminal],
                     [Text("-exact-body"); 5]
+                );
+            } else if m.name == "grouped-card-corner-shape" {
+                // Only the Apple hosts have the curve of the system's cards.
+                assert_eq!([m.ios, m.macos], [Text("-exact-continuous"); 2]);
+                assert_eq!(
+                    [m.web, m.neutral, m.material, m.terminal],
+                    [Text("unset"); 4]
                 );
             } else {
                 assert_eq!(m.web, m.ios, "{}", m.name);
@@ -515,7 +522,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             style.relative.get(StyleId::FontSize),
-            crate::style::relative::parse("-exact-footnote"),
+            crate::style::relative::parse("-exact-list-footer"),
             "a text style, which still follows the root font size"
         );
         // No row in this column: nothing is set, and it reads as `unset`.

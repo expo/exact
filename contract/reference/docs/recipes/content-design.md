@@ -116,6 +116,10 @@ component Exercise:
         button "Next" press=move(1) disabled=(index == 2)
 ```
 
+A symbol beside the changing title counts once in the width, with the `gap`
+you give the button. Write its `image` outside every `if`, with one literal
+source, such as `image "symbol:sf/book.closed"` before the `text`.
+
 In a localized app, name the same messages as the title does. The width follows
 the language, the button's style and control size, and Dynamic Type. Assistive
 tools, copy and find see only the title on the button.
