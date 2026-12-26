@@ -38,9 +38,11 @@ extension ExactMacAppDelegate {
       guard log() == events else { fatalError("\(what): \(log())") }
       clear()
     }
+    /// A video that plays reports its next time soon after.
     func clear() {
+      let old = log().count
       press("clear")
-      until("an empty log") { log().isEmpty }
+      until("a cleared log") { old == 0 || log().count < old }
     }
     func player() -> AVPlayer { (host.views[find("clip")!] as! SceneVideoView).player! }
     func isTime(_ word: String) -> Bool { Double(word) != nil }
@@ -75,12 +77,15 @@ extension ExactMacAppDelegate {
 
     // A new `loop` keeps the video going, and a looping video has no end.
     press("toggle")
-    press("last")
     press("toggle")
     until("a second start") { log().last(where: { !isTime($0) }) == "play" }
     clear()
     press("loop")
-    until("a second pass") { log().contains { (Double($0) ?? 9) < 2 } }
+    press("last")
+    until("a second pass") {
+      let times = log().compactMap(Double.init)
+      return times.contains { $0 > 7 } && times.last! < 2
+    }
     guard log().allSatisfy(isTime) else { fatalError("a new loop: \(log())") }
     press("toggle")
     until("a pause of a looping video") { log().contains("pause") }
