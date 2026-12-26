@@ -1,0 +1,38 @@
+routes nav:
+  deck "/":
+    card "/card"
+component App:
+  state cards = false
+  state frozen = false
+  state edits = 0
+  action showDeck:
+    cards = frozen ? cards : false
+  action showCards:
+    cards = frozen ? cards : true
+  action freeze:
+    frozen = !frozen
+  action openCard:
+    nav = push(nav, "/card")
+  action edit:
+    edits = edits + 1
+  view:
+    main width="100%" height="100%" position="relative" navigationBack="back":
+      for e in stack(nav) key=e.id:
+        if e.name == "deck":
+          column navigationKey=`${e.id}` navigationBar="auto" position="absolute" inset=0:
+            header:
+              h2 "Kanji"
+              row role="tablist" aria-label=(frozen ? "Frozen views" : "Views"):
+                button "Deck" role="tab" aria-selected=!cards press=showDeck
+                button "Cards" role="tab" aria-selected=cards press=showCards
+              button "More" aria-haspopup="menu" popovertarget="more"
+            column id="more" popover="auto" role="menu":
+              button "Edit" press=edit popovertarget="more" popovertargetaction="hide"
+            text `${cards ? "Cards" : "Deck"} panel, ${edits} edits`
+            button "Open card" press=openCard min-height=72
+            button "Freeze" press=freeze min-height=72
+        elif e.name == "card":
+          column navigationKey=`${e.id}` navigationBar="auto" position="absolute" inset=0:
+            header:
+              h2 "Card"
+            text "Card page"

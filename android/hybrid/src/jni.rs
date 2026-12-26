@@ -1034,11 +1034,12 @@ session_jni!(Java_exact_android_NativeMeasurement_report(
 });
 
 #[cfg(all(exact_native, exact_composition))]
-session_jni!(Java_exact_android_CompositionNative_finish(
+session_jni!(Java_exact_android_CompositionNative_report(
     env, session: &mut Session,
     revision: JLong,
     node: JInt,
     generation: JInt,
+    start: JBoolean,
     value: JString,
     data: JString,
     secure: JBoolean,
@@ -1051,7 +1052,11 @@ session_jni!(Java_exact_android_CompositionNative_finish(
     segment.push_str(&text);
     let event = exact_engine_api::Event::Native {
         target,
-        kind: exact_scene::NativeEvent::CompositionEnd,
+        kind: if start != 0 {
+            exact_scene::NativeEvent::CompositionStart
+        } else {
+            exact_scene::NativeEvent::CompositionEnd
+        },
         request,
         value: segment,
     };

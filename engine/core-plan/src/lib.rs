@@ -823,6 +823,7 @@ impl Links {
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.compositionend"))
+                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && key == "handlers.event.compositionstart"))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
                 .or_else(|| metadata(support::ATOM_PRESS && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.atompress"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))

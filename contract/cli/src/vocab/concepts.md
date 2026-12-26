@@ -1506,11 +1506,12 @@ When Find Next owns ⌘G, Grade with `aria-keyshortcuts="Meta+G"` has no key
 equivalent. Earlier UIKit, iPhone and web keep the ordinary button and any
 supported shortcut.
 
-On Mac, the placement also accepts `dock` beside a menu id or alone. A `status` hint
-must stand alone (`lower-menu-status`, LLP 1133.025). iPad ignores these hints.
-Windows ignores `dock`. `status` puts the button in the notification area, and any
-menu adds the button to the window's menu bar, with `app` in File and `about` in Help
-(LLP 1271.005 D7, D8). Write `Mod` in the shortcut, because Windows keeps `Meta`.
+The placement also accepts `icon` beside a menu id or alone, for the menu of the app's
+icon (`icon-menu` below). A `status` hint must stand alone (`lower-menu-status`,
+LLP 1133.025), and iPad ignores it. On Windows `status` puts the button in the
+notification area, and any menu adds it to the window's menu bar, with `app` in File
+and `about` in Help (LLP 1271.005 D7, D8). Write `Mod` in the shortcut there, because
+Windows keeps `Meta`.
 The agent taps the button. On Mac a root
 `-exact-menu-remove="show-tab-bar autofill close-all"` removes selected
 standard items and their menu equivalents. The fixed ids are `close-all`, `autofill`, `show-tab-bar`, `show-all-tabs`, `enter-full-screen`,
@@ -1545,6 +1546,53 @@ component App
       button "Check for Updates…" -exact-menu="app" press=checkUpdates testId="updates"
       text message
 ```
+
+## icon-menu: actions in the menu of the app's icon
+names: quick action, quick actions, Home Screen quick actions, UIApplicationShortcutItem, shortcutItems, performActionFor, 3D Touch, long press on the app icon, app shortcuts, Dock menu, applicationDockMenu, jump list
+
+`-exact-menu="icon"` lists a button or a link of the page in the menu of the app's icon: a long
+press on the Home Screen on iOS and iPadOS, and the menu of the Dock on macOS. `dock` is another
+spelling of `icon`. Linux lists the row in the application menu, where an app with collections can
+have only buttons. Windows, Android and the web show only the control in the page.
+
+```contract
+routes nav
+  home "/"
+  review "/review"
+
+component App
+  state decks = 0
+  derive due = 12 - decks
+  action follow(url: string)
+    nav = go(nav, url)
+  action addDeck
+    decks = decks + 1
+  view
+    main navigationKey=`${top(nav).id}` navigate=follow
+      if top(nav).name == "home"
+        link href="/review" -exact-menu="icon"
+          image "symbol:sf/clock"
+          text "Review"
+          text `${due} due`
+        button -exact-menu="icon" press=addDeck
+          text "New Deck"
+      text `Decks: ${decks}`
+```
+
+The first text is the row's title, unless the control has an `aria-label`, and on iOS the second
+text is its subtitle and an `image "symbol:sf/…"` its icon. The rows follow the page. iOS shows the
+first four, in document order, leaves out a `disabled` control and keeps the rows when the app
+ends. The Dock dims a `disabled` one.
+
+On iOS a link opens its `href`, as a URL would. A button runs its `press`. When its page is covered
+or the app has to start, the app opens the page first and presses the button once it is there. The
+title finds the button again, so put a count that changes in the second text. The press waits for a
+button that is not there yet until the app leaves the foreground. `exact check ios` refuses `icon`
+in an app with collections. Write `dock` there to list the row on the Mac.
+
+`host.ios.infoPlist` in app.json can list `UIApplicationShortcutItems`, which are there before the
+first launch. They come first, and one opens the path in its `UIApplicationShortcutItemUserInfo`
+under `url`.
 
 ## selection-menu: an app action beside Copy
 names: selection menu, edit menu, text selection menu, UIEditMenuInteraction, editMenuForTextIn
