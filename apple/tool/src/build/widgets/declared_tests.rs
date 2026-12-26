@@ -13,7 +13,7 @@ fn each_entry_becomes_a_widget_of_the_bundle() {
         ..Default::default()
     };
     let widgets = manifest.widgets().unwrap();
-    let swift = bundle(&widgets.iter().collect::<Vec<_>>());
+    let swift = bundle(&widgets.iter().collect::<Vec<_>>(), "");
     for part in [
         r#"StaticConfiguration(kind: "card-1", provider: WidgetProvider(kind: "card-1"))"#,
         r#".declared("Say \"hi\" \\(now)", "Card 1", [.systemSmall, .accessoryRectangular])"#,
@@ -46,6 +46,31 @@ const CARD: &str = r##"component Card
           image "assets/kettle.png" width=20 height=10 object-fit="cover" alt="A kettle"
           progress value=3 max=4 width=40
 type CardProps = { title: string }
+type Fast = { left: number, note: string? }
+component FastActivity
+  props
+    left: number
+    note: string?
+  view
+    view slot="lockScreen" data-privacy="public" background-color="#102030"
+      row gap=4
+        text (note ?? "none") font-size=10 line-height=12px
+        progress value=left max=4 width=40
+    view slot="compactLeading"
+      image "symbol:sf/flame" width=16 height=16
+    view slot="compactTrailing"
+      link `${left} h` href="/fast" font-size=10 line-height=12px
+    view slot="minimal"
+      text "m"
+    view slot="expanded"
+      view slot="leading"
+        text "l"
+      view slot="trailing"
+        text "t"
+      view slot="center"
+        text "c"
+      view slot="bottom" data-privacy="public" background-color="#405060"
+        text "b" font-size=10 line-height=12px
 component App
   view
     text "App"
@@ -56,7 +81,9 @@ fn card() -> (tempfile::TempDir, Entries) {
     let manifest = json!({
         "app": {"id": "example.card", "name": "Card"},
         "widgets": [{"kind": "card", "families": ["systemSmall"], "component": "Card",
-            "props": "CardProps", "refresh": "card", "preview": {"title": "Kettle"}}]
+            "props": "CardProps", "refresh": "card", "preview": {"title": "Kettle"}}],
+        "live_activities": [{"kind": "fast", "component": "FastActivity", "state": "Fast",
+            "preview": {"left": 3, "note": null}}]
     });
     fs::write(app.path().join("app.contract"), CARD).unwrap();
     fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
@@ -68,20 +95,41 @@ fn card() -> (tempfile::TempDir, Entries) {
 #[test]
 fn a_session_opens_the_packaged_plan() {
     let (_app, entries) = card();
-    let entry = &entries["card"];
-    assert!(exact_plan::Plan::decode(&entry.plan.encode()).is_err());
-    exact_plan::Plan::decode(&plan(entry)).unwrap();
+    for entry in ["card", "fast"].map(|kind| &entries[kind]) {
+        assert!(exact_plan::Plan::decode(&entry.plan.encode()).is_err());
+        exact_plan::Plan::decode(&plan(entry)).unwrap();
+    }
+}
+
+/// A locked phone hides each placement that does not say `data-privacy="public"`.
+#[test]
+fn the_extension_knows_the_shape_and_the_public_placements_of_an_activity() {
+    let (_app, entries) = card();
+    let table = activities(&entries);
+    let shape = contract::snapshot::shape_digest(&entries["fast"].plan);
+    assert!(table.contains(&shape), "{table}");
+    let shown = "shown: [true, false, false, false, false, false, false, true]";
+    assert!(table.contains(shown), "{table}");
+    assert!(bundle(&[], &table).contains("some Widget {\n    ActivityWidget()\n  }"));
 }
 
 #[cfg(target_os = "macos")]
-const PROBE: &str = r#"
+const PROBE: &str = r##"
 import UIKit
 @main struct Probe {
   static func main() {
+    draw("card", nil, nil)
+    for place in [0, 1, 2, 7] { draw("fast", #"{"note":"Eat","left":1}"#, place) }
+    draw("fast", #"{"left":1}"#, 0)
+  }
+  static func draw(_ kind: String, _ props: String?, _ place: Int?) {
     do {
-      let plan = try Data(contentsOf: URL(fileURLWithPath: planPath))
+      let plan = try Data(contentsOf: URL(fileURLWithPath: "\(plans)/\(kind).plan"))
       let size = CGSize(width: 140, height: 200)
-      for item in try widgetFrame(plan: plan, size: size, body: 17, date: Date()) {
+      print("\(kind) \(place ?? 0)")
+      for item in try widgetFrame(
+        plan: plan, props: props, size: size, body: 17, date: Date(), place: place)
+      {
         let frame = item.frame
         var line = "\(Int(frame.minX)),\(Int(frame.minY)) \(Int(frame.width))x\(Int(frame.height))"
         if let paint = item.paint {
@@ -106,7 +154,7 @@ import UIKit
     }
   }
 }
-"#;
+"##;
 
 #[cfg(target_os = "macos")]
 #[test]
@@ -125,13 +173,14 @@ fn the_extension_lays_out_what_the_check_admits() {
     let declared = work.join("Declared.swift");
     let swift = fs::read_to_string(&declared).unwrap();
     fs::write(&declared, swift.replace("@main ", "")).unwrap();
-    let card = work.join("card.plan");
-    fs::write(&card, plan(&entries["card"])).unwrap();
+    for (kind, entry) in &entries {
+        fs::write(work.join(format!("{kind}.plan")), plan(entry)).unwrap();
+    }
     let main = work.join("Probe.swift");
-    fs::write(&main, format!("{PROBE}let planPath = {card:?}\n")).unwrap();
+    fs::write(&main, format!("{PROBE}let plans = {work:?}\n")).unwrap();
     let probe = work.join("Probe");
     args.push(main.display().to_string());
-    args.push(session(true).unwrap().display().to_string());
+    args.push(session(true, true).unwrap().display().to_string());
     args.extend(strings(&["-emit-executable", "-o"]));
     args.push(probe.display().to_string());
     crate::run_swift(&args, &work).unwrap();
@@ -139,6 +188,7 @@ fn the_extension_lays_out_what_the_check_admits() {
     let output = simulator.run_probe(&probe).unwrap();
     let drawn = String::from_utf8_lossy(&output.stdout);
     let expected = "\
+card 0
 0,0 160x220 ground ffffffff border 2.0
 10,10 140x28 Kettle 22/400 112233ff heading
 10,40 140x23 Seen 20/700 3c3c4399
@@ -153,6 +203,7 @@ fn the_extension_lays_out_what_the_check_admits() {
 34,157 20x10 picture assets/kettle.png 0 fit 3 'A kettle'
 58,157 40x17 done 0.75
 10,157 20x10 symbol train ff0000ff fit 0 ''
+fast 0
 ";
     assert_eq!(drawn, expected, "{output:?}");
 }

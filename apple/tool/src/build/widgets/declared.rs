@@ -15,15 +15,25 @@ pub(crate) fn entries(app_dir: &Path, manifest: &contract::Manifest) -> Result<E
         .map_err(|errors| Failure::check(contract::format_compile_errors(&errors)))
 }
 
+/// The table of the `live_activities`, or nothing for an app without one.
+fn activities(entries: &Entries) -> String {
+    let mut rows = String::new();
+    for (kind, entry) in entries {
+        if let Declaration::Activity(_) = entry.declaration {
+            let shape = contract::snapshot::shape_digest(&entry.plan);
+            let shown = entry.public;
+            let _ = writeln!(
+                rows,
+                "  {kind:?}: DeclaredActivity(shape: {shape:?}, shown: {shown:?}),"
+            );
+        }
+    }
+    return_if!(rows.is_empty() => rows);
+    format!("let declaredActivities: [String: DeclaredActivity] = [\n{rows}]\n")
+}
+
 /// The `WidgetBundle` that names each entry of app.json.
-fn bundle(entries: &Entries) -> String {
-    let widgets = entries
-        .values()
-        .filter_map(|entry| match &entry.declaration {
-            Declaration::Widget(widget) => Some(widget),
-            _ => None,
-        });
-    let widgets: Vec<_> = widgets.collect();
+fn bundle(widgets: &[&contract::Widget], activities: &str) -> String {
     let hidden = exact_scene::state::HIDDEN;
     let mut swift =
         format!("import SwiftUI\nimport WidgetKit\nlet hiddenState: UInt32 = {hidden}\n");
@@ -58,30 +68,15 @@ fn bundle(entries: &Entries) -> String {
         );
         let _ = writeln!(body, "    Group{index}().body");
     }
-    if shows_activities(entries) {
+    if !activities.is_empty() {
         body += "    ActivityWidget()\n";
-        swift += "let declaredActivities: [String: DeclaredActivity] = [\n";
-        for (kind, entry) in entries {
-            if let Declaration::Activity(_) = entry.declaration {
-                let (shape, shown) = (contract::snapshot::shape_digest(&entry.plan), entry.public);
-                let _ = writeln!(
-                    swift,
-                    "  {kind:?}: DeclaredActivity(shape: {shape:?}, shown: {shown:?}),"
-                );
-            }
-        }
-        swift += "]\n";
+        swift += activities;
     }
     let _ = write!(
         swift,
         "@main struct {NAME}: WidgetBundle {{\n\x20 var body: some Widget {{\n{body}\x20 }}\n}}\n"
     );
     swift
-}
-
-fn shows_activities(entries: &Entries) -> bool {
-    let mut all = entries.values();
-    all.any(|entry| matches!(entry.declaration, Declaration::Activity(_)))
 }
 
 /// `next-trains` as `Next Trains`.
@@ -120,7 +115,15 @@ fn module(
     let (header, scene) = scene_headers(false, false, true, true, true, false);
     fs::write(work.join("Scene.h"), header)?;
     fs::write(work.join("Scene.swift"), scene)?;
-    fs::write(work.join("Declared.swift"), bundle(entries))?;
+    let widgets = entries
+        .values()
+        .filter_map(|entry| match &entry.declaration {
+            Declaration::Widget(widget) => Some(widget),
+            _ => None,
+        });
+    let activities = activities(entries);
+    let bundle = bundle(&widgets.collect::<Vec<_>>(), &activities);
+    fs::write(work.join("Declared.swift"), bundle)?;
 
     let mut args = strings(&["--sdk", sdk_name]);
     args.extend(swift_link::optimized_module(NAME, "6", sdk, triple));
@@ -132,7 +135,7 @@ fn module(
         let file = root().join(format!("apple/widget/{name}.swift"));
         args.push(file.display().to_string());
     }
-    if shows_activities(entries) {
+    if !activities.is_empty() {
         for name in ["activities/Attributes", "widget/ActivityView"] {
             let file = root().join(format!("apple/{name}.swift"));
             args.push(file.display().to_string());
@@ -194,7 +197,7 @@ pub(super) fn package(
     let work = ctx.out.join("widgets");
     let triple = ctx.triple.replace(ctx.minimum_os, minimum_os);
     let mut args = module(&work, &entries, ctx.sdk_name, ctx.sdk, &triple)?;
-    let session = session(ctx.options.simulator, shows_activities(&entries))?;
+    let session = session(ctx.options.simulator, declared("live_activities"))?;
     args.push(session.display().to_string());
     let executable = extension.join(NAME);
     args.extend(strings(&["-Xlinker", "-dead_strip", "-o"]));
