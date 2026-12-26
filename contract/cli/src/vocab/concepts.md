@@ -578,6 +578,94 @@ component App
 
 More: docs/recipes/persisted-setting.md
 
+## form: keep what a person typed, and only for that person
+names: forms, draft, drafts, unsaved, wizard
+
+A form is a route, and its component holds the text. On the web a reload, Back and Forward
+bring the text back. Another item or the next person starts empty, because each visit has its
+own state. State in the root does the opposite: a reload loses it and a sign-out leaves it.
+
+```contract
+routes nav
+  notes "/" Notes
+    note "/new" NewNote
+
+component App
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
+      outlet
+
+component Notes
+  view
+    link "New note" href=path("note") testId="new"
+
+component NewNote
+  state body = ""
+  view
+    column gap=8 padding=16
+      h1 "New note"
+      textarea bind=body aria-label="Note" testId="body"
+```
+
+- Give each step of a form its own route, so the browser's Back shows the step before.
+- In an app with a sign-in, guard the form's route and `reset` on sign-out (`contract vocab guard`).
+- To keep a form after the app closes, `persist` one record in the root that holds the owner:
+  `derive draft = kept.by == me ? kept : Draft(by=me, body="")`. Clear it on sign-out too.
+- On the web, a password field anywhere in the app turns the kept text off for every screen
+  (`web.kept-values-disabled`). Use the record there.
+
+More: docs/site/pages/forms.md
+
+## guard: a screen only for signed-in people
+names: sign-in, signin, login, log-in, sign-out, signout, logout, auth, protected route, route guard
+
+The sign-in is a route. `when … else redirect …` under another route opens it instead
+while nobody is signed in. The guarded screen draws nothing and makes no request.
+
+```contract
+routes nav
+  home "/" Home
+    when signedIn else redirect login
+  login "/login" Login
+
+component App
+  state me = "" persist
+  derive signedIn = me != ""
+  provide
+    signIn
+    signOut
+  action signIn(name: string)
+    me = name
+    nav = reset(nav, path("home"))
+  action signOut
+    me = ""
+    nav = reset(nav, path("login"))
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      outlet
+
+component Login
+  inject
+    signIn: action(string)
+  view
+    button press=signIn("Kit") testId="sign-in"
+      text "Sign in as Kit"
+
+component Home
+  inject
+    signOut: action()
+  view
+    button press=signOut testId="sign-out"
+      text "Sign out"
+```
+
+- A guard also covers the routes indented under its route.
+- `reset` ends every visit, so the browser's Back opens none of the last person's screens.
+
+More: docs/site/pages/sign-in.md
+
 ## swipe: a list row's swipe actions
 names: delete, swipe-actions, swipeActions, swipe-to-delete, swipeleft, swipeContent, swipeLeading, swipeTrailing, swipe actions
 

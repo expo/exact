@@ -506,7 +506,7 @@ An app that saves anything needs an `app.id` in `app.json`. A built app keeps it
 
 An app can call Windows itself from a [module of its own](../../../@main/modules/AUTHORING.md). Declare the module's functions in `modules/<name>/module.contract`, and list `local/<name>` under `packages` in `app.json`.
 
-```contract
+```text
 module:
   async computerName() -> string
 ```
@@ -558,7 +558,7 @@ A module can use crates when its provider is in `modules/<name>/rust/` instead o
 
 This one shows a HEIC photo on a computer without the [extensions from the Microsoft Store](#show-heic-and-avif-photos). It decodes the photo with a crate and saves a PNG for the page. In `app.json`, list `local/photo` under `packages` and give the app an `app.id`. Then declare the function in `modules/photo/module.contract`.
 
-```contract
+```contract modules/photo/module.contract
 module:
   read picture(path: string) -> string
 ```

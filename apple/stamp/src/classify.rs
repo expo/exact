@@ -694,9 +694,9 @@ fn classify_ios_key(key: &str, value: &serde_json::Value, reasons: &mut Vec<Nati
     let (kind, detail) = match key {
         "backgroundModes" if value.as_array().is_some_and(Vec::is_empty) => return,
         "webBrowser" if value == false => return,
-        "infoPlist" | "entitlements" => (
-            "raw_plist_or_entitlements_refused",
-            format!("raw `host.ios.{key}` dictionaries are refused"),
+        "entitlements" => (
+            "raw_entitlements_refused",
+            "raw `host.ios.entitlements` dictionaries are refused".into(),
         ),
         _ => (
             "manifest_native_binary",
