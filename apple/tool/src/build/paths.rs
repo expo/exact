@@ -121,6 +121,8 @@ pub(super) trait SwiftFiles {
     fn group(&mut self, directory: &str, files: &[&str]);
     /// Fields, canvases and boxes share the file that admits a focus command.
     fn focus(&mut self, enabled: bool);
+    /// Add the one writer of an element's actions when a listed file puts actions on one.
+    fn element_actions(&mut self);
 }
 
 impl SwiftFiles for Vec<PathBuf> {
@@ -148,6 +150,16 @@ impl SwiftFiles for Vec<PathBuf> {
     fn group(&mut self, directory: &str, files: &[&str]) {
         let base = root().join("apple").join(directory);
         self.extend(files.iter().map(|name| base.join(format!("{name}.swift"))));
+    }
+
+    fn element_actions(&mut self) {
+        let writers = [
+            "AccessActions.swift",
+            "ReorderGesture.swift",
+            "SwipeActions.swift",
+        ];
+        let writes = self.iter().any(|f| writers.iter().any(|w| f.ends_with(w)));
+        self.swift(writes, "accessibility/ElementActions");
     }
 }
 
