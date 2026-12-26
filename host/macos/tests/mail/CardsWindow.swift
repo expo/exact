@@ -51,6 +51,7 @@ extension ExactMacAppDelegate {
     }
 
     until("the cards") { find("A review") != nil }
+    if !window.isKeyWindow { window.becomeKey() }
     let cards = ["A short story", "An essay", "A poem"]
     let closed = edge(cards[0])
     let width = view("\(cards[0])-delete").frame.width
@@ -64,11 +65,12 @@ extension ExactMacAppDelegate {
     until("the first card's Delete") { open(cards[0]) }
     swipe(cards[1], -60)
     until("the second card's Delete") { open(cards[1]) && shut(cards[0]) }
-    let heading = NSPoint(x: at(scroll(cards[1])).x, y: 4)
+    var gap = at(scroll(cards[0]))
+    gap.y -= scroll(cards[0]).bounds.height / 2 + 8
     for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
       window.sendEvent(
         NSEvent.mouseEvent(
-          with: type, location: heading, modifierFlags: [],
+          with: type, location: gap, modifierFlags: [],
           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
           context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
     }
