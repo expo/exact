@@ -8,7 +8,7 @@
 //! two (LLP 1098 D1, D2).
 use super::{err, infer, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, File, Node, Span, TypeExpr};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// HTML's range replacement, with the field's id first (LLP 1069.001).
 pub(super) fn range_text_args(
@@ -87,11 +87,11 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "toggle" => Some("ToggleEvent"),
         // @ref LLP 1115.000 D5.5 — the history swipe the host tracks.
         "historyswipe" => Some("HistorySwipeEvent"),
-        "press" => Some("MouseEvent"),
+        "press" | "selectionpress" => Some("MouseEvent"),
         "copy" | "cut" | "paste" => Some("ClipboardEvent"),
         "selectionchange" => Some("Selection"),
         // The target as HTML's `input` and `change` leave it: its value, checked state and selection.
-        "input" | "change" | "beforeinput" => Some("InputEvent"),
+        "input" | "change" | "beforeinput" | "fieldselection" => Some("InputEvent"),
         "compositionend" => Some("CompositionEvent"),
         "focus" | "blur" | "focusin" | "focusout" => Some("FocusEvent"),
         "resize" => Some("DOMRectReadOnly"),
@@ -123,6 +123,13 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "userpromptopened" => Some("FrameUserPrompt"),
         _ => None,
     }
+}
+
+/// Whether `attr` can hand its action a `record` ([`event_record`]). A field's selection can
+/// come as a `TextRange`, which `commitTextRange` takes back (LLP 1258.001 D3.2).
+pub fn event_hands(attr: &str, record: &str) -> bool {
+    event_record(attr) == Some(record)
+        || record == exact_plan::TEXT_RANGE && matches!(attr, "fieldselection" | "selectionpress")
 }
 
 pub(super) fn declare(file: &File, shapes: &mut Shapes) {
@@ -577,21 +584,31 @@ pub(super) fn drop_unread_character(shapes: &mut Shapes) {
     }
 }
 
-const FIRST_DAY: &str = "firstDayOfWeek";
+/// The fields of the built-in clock record that cost an app something only when it reads them.
+const CLOCK_EXTRAS: [(&str, Ty); 2] = [("firstDayOfWeek", Ty::Number), ("direction", Ty::String)];
 
-/// The one field of the built-in clock record that needs a region's week.
-pub(super) fn is_first_day(shape: &str, field: &str) -> bool {
-    shape == "ExactTime" && field == FIRST_DAY
+/// One mark for each of [`CLOCK_EXTRAS`].
+pub(crate) type ClockReads = [AtomicBool; CLOCK_EXTRAS.len()];
+
+pub(super) fn read_clock(shapes: &Shapes, shape: &str, field: &str) {
+    let Some(reads) = shapes.reads_clock.as_ref().filter(|_| shape == "ExactTime") else {
+        return;
+    };
+    if let Some(i) = CLOCK_EXTRAS.iter().position(|(name, _)| *name == field) {
+        reads[i].store(true, Ordering::Relaxed);
+    }
 }
 
 /// Without a read the clock has no such field, as with [`drop_unread_character`].
-pub(super) fn drop_unread_first_day(shapes: &mut Shapes) {
-    let Some(read) = &shapes.reads_first_day else {
+pub(super) fn drop_unread_clock(shapes: &mut Shapes) {
+    let Some(reads) = &shapes.reads_clock else {
         return;
     };
-    if !read.load(Ordering::Relaxed) {
-        if let Some(fields) = shapes.map.get_mut("ExactTime") {
-            fields.retain(|(name, _)| name != FIRST_DAY);
+    if let Some(fields) = shapes.map.get_mut("ExactTime") {
+        for ((extra, _), read) in CLOCK_EXTRAS.iter().zip(reads.iter()) {
+            if !read.load(Ordering::Relaxed) {
+                fields.retain(|(name, _)| name != extra);
+            }
         }
     }
 }
@@ -613,8 +630,8 @@ pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
         }
     }
     shapes.map.entry("ExactTime".into()).or_insert_with(|| {
-        shapes.reads_first_day = Some(Default::default());
-        vec![
+        shapes.reads_clock = Some(Default::default());
+        let mut fields = vec![
             ("epochAtZero".into(), Ty::Number),
             ("utcOffset".into(), Ty::Number),
             ("locale".into(), Ty::String),
@@ -622,8 +639,9 @@ pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
             ("resolvedLocale".into(), Ty::String),
             ("timeZone".into(), Ty::String),
             ("seed".into(), Ty::Number),
-            (FIRST_DAY.into(), Ty::Number),
-        ]
+        ];
+        fields.extend(CLOCK_EXTRAS.map(|(name, ty)| (name.into(), ty)));
+        fields
     });
     shapes.map.entry("ExactAccount".into()).or_insert_with(|| {
         vec![

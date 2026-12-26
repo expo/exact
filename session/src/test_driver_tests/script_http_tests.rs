@@ -2,7 +2,7 @@
 use super::*;
 use crate::cli::{AppBuilder, TypeScriptInput};
 
-const HTTP: AppBuilder = AppBuilder {
+pub(super) const HTTP: AppBuilder = AppBuilder {
     typescript: compile,
     rust: |_, _| Ok(None),
 };
@@ -26,7 +26,7 @@ fn compile(input: TypeScriptInput) -> Result<Vec<u8>, String> {
     Ok(module.with_fetch_grants(&lines).bytes)
 }
 
-const APP: &str = r#"component App:
+pub(super) const APP: &str = r#"component App:
   state landed = 0
   state open = false
   mutation reply as shape string then land
@@ -62,7 +62,7 @@ component Panel(done: action):
     button("Save", press=save, testId="save")
 "#;
 
-const SCRIPT: &str = r#"import { fetch } from "exact:http";
+pub(super) const SCRIPT: &str = r#"import { fetch } from "exact:http";
 const url = "https://api.example.test/item";
 async function load(kind) {
   if (kind === "text") return await fetch(url);

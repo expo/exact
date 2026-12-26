@@ -573,13 +573,13 @@ impl Lowerer<'_> {
         asm: &mut Asm,
         base: u16,
         value: u16,
-        rows: &[contract_types::routes::Reservation<'_>],
+        rows: &[contract_types::routes::Reservation],
     ) {
         let mut ends = Vec::new();
         for row in rows {
             if row
                 .last()
-                .is_none_or(|&(i, _)| i != usize::from(value - base))
+                .is_none_or(|(i, _)| *i != usize::from(value - base))
             {
                 continue;
             }

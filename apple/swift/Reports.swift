@@ -225,7 +225,7 @@ extension SessionView: UIScrollViewDelegate {
       flushReports(finishedOnly: true)
     }
   }
-  func enqueueReorderAutoScroll(_ scroll: UIScrollView, interactive: Bool) {
+  func enqueueAutoScroll(_ scroll: UIScrollView, interactive: Bool) {
     enqueueScroll(scroll, allowQuiet: interactive, interactive: interactive, ending: !interactive)
   }
   private func scheduleProgrammaticSettle(_ id: UInt32, _ scroll: UIScrollView) {

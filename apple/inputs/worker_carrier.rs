@@ -253,6 +253,21 @@ worker_ffi! {
         }
     }
 
+    /// The worker publishes what changes, so main has nothing to take yet.
+    ///
+    /// # Safety
+    /// The caller exclusively owns this worker handle during the post.
+    #[cfg(any(exact_page, test))]
+    unsafe fn exact_worker_window_visibility(&mut session, focused: bool, hidden: bool) -> i32 {
+        match session.queue_signal(WorkerSignal::Page { focused, hidden }) {
+            Ok(_) => 0,
+            Err(error) => {
+                session.error = format!("window visibility refused ({error:?})");
+                -1
+            }
+        }
+    }
+
     unsafe fn exact_worker_deadline(
         &s,
         now: f64,

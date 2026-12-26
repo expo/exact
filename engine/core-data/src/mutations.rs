@@ -100,7 +100,7 @@ struct Completion {
     seq: u64,
     action: exact_plan::ActionsId,
     failed: bool,
-    /// The failure, or the reply to a `parallel` send.
+    /// The failure, or the reply that the action takes.
     outcome: Option<Value>,
     #[cfg(exact_send_keys)]
     key: Option<Value>,
@@ -217,7 +217,7 @@ impl<const F: usize> Mutation<F> {
         Some(self.active.remove(index).1)
     }
 
-    // Each accepted failure, and each reply to a parallel send, gets its own action. In
+    // Each accepted failure, and each reply that `then` takes, gets its own action. In
     // parallel mode only the highest send number publishes its result to the shared status
     // cells.
     fn conclude<const OWNERS: usize>(

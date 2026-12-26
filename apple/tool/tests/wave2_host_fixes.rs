@@ -478,13 +478,14 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "UIUserInterfaceIdiom.pad",
     );
     let chrome_src = format!(
-        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n",
+        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n{}\n",
         fs::read_to_string(swift.join("Chrome.swift")).unwrap(),
         &search[start_place..end_place],
         include_str!("../../swift/ChromeProminence.swift"),
         &navigation[start..end],
         include_str!("../../system-bars/MenuCommands.swift"),
         include_str!("navigation/BarCommands.swift"),
+        include_str!("../../swift/SheetBar.swift"),
     );
     let tmp = tempfile::tempdir().unwrap();
     let chrome_path = tmp.path().join("Chrome.swift");
@@ -725,6 +726,11 @@ extension SessionView {{
             "search replaced autocorrection",
         ),
         (
+            "controller.scopeBarActivation = .manual\n      bar.showsScopeBar = false",
+            "",
+            "a closed search showed its scopes",
+        ),
+        (
             "preserveDisabledSearch(view, disabled)",
             "",
             "sidebar enabled a disabled search field",
@@ -738,6 +744,32 @@ extension SessionView {{
             "exact_snapshot_native_chrome_control_exposed(scene.raw, node.node)",
             "true",
             "search exposure ignored coverage",
+        ),
+        (
+            "item.searchBarPlacementAllowsToolbarIntegration = true",
+            "",
+            "the search kept its old place",
+        ),
+        (
+            "if let search { _ = search.events.current(search.searchBar) }",
+            "",
+            "the search lost its editor on the way",
+        ),
+        ("search?.isActive != true", "true", "an open search moved"),
+        (
+            "    cancelled = true\n    controller.isActive = false\n",
+            "",
+            "the command left the search open",
+        ),
+        (
+            "defer { self.report(false, host) }",
+            "self.report(false, host)",
+            "the search closed before its query was kept or cleared",
+        ),
+        (
+            "if let host { events.report(false, host) }",
+            "",
+            "a header closed its search without a report",
         ),
     ] {
         assert_eq!(defaults.matches(from).count(), 1);

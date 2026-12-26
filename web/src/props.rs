@@ -131,6 +131,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
             NotYet("link transfers require browser drag delivery"),
         P::Springload =>
             Inert("the browser owns drag navigation for ordinary links"),
+        P::SearchBarPlacement | P::SearchScopeActivation => Inert("the page shows the authored control"),
         P::SearchResultsPlacement =>
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
         P::SmartQuotes | P::SmartDashes | P::TextReplacement =>

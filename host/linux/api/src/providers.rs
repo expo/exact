@@ -164,11 +164,11 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
 
 pub fn links(plan: &Plan) -> exact_core_plan::Links {
     if reminders(plan) {
-        return desktop_links();
+        return window_links(plan);
     }
     exact_core_plan::Links {
         clipboard: Some(exact_core_plan::admit_clipboard::<true>),
-        ..desktop_links()
+        ..window_links(plan)
     }
     .with_clipboard_writer(exact_core_plan::clipboard_writer_required(plan))
 }

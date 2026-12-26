@@ -1,5 +1,7 @@
 //! The cold flex path's entry: which questions it takes, and the container's own sizes.
 use super::*;
+use alloc::collections::BTreeMap;
+use core::cell::OnceCell;
 
 #[inline(never)]
 pub(crate) fn try_answer_simple_flex(
@@ -56,8 +58,11 @@ pub(super) fn solve_simple_flex(
 ) -> Option<FragmentId> {
     let tree = ctx.tree;
     let s = info.style;
-    if !root_container_is_simple(info, space)
-        || space.block_measurement_target().is_some()
+    if !root_container_is_simple(info, space) {
+        cold.note_misfit(node);
+        return None;
+    }
+    if space.block_measurement_target().is_some()
         || space.fragmentainer.is_some()
         || space.exclusions.is_some()
         || space.orthogonal_flow
@@ -90,9 +95,25 @@ pub(super) fn solve_simple_flex(
     let allowed = (u8::from(cold.has_builtin(Solver::Block)) * ALLOW_BLOCK)
         | (u8::from(cold.has_builtin(Solver::Grid)) * ALLOW_GRID)
         | (u8::from(cold.has_builtin_leaf()) * ALLOW_LEAF);
-    let again = cold.recording_obs();
+    let (in_order, reordered) = (OnceCell::new(), OnceCell::new());
+    let (mut info, mut allowed, mut again) = (info, allowed, cold.recording_obs());
+    let valid = loop {
+        let kids = info.children;
+        let valid = validate_flex_children(tree, ctx.arena, node, s, a, kids, allowed, again);
+        // In an edit, a box refused further on would have those around it lay out more in vain.
+        if valid.is_some() || allowed & ALLOW_ORDER != 0 || cold.edits() {
+            break valid;
+        }
+        cold_path();
+        let Some(kids) = children_in_order(tree, kids) else {
+            break None;
+        };
+        let children = in_order.get_or_init(|| kids);
+        info = reordered.get_or_init(|| NodeInfo { children, ..*info });
+        (allowed, again) = (allowed | ALLOW_ORDER, false);
+    };
     let Some((mut sole_flex, visible_kids, abs_count, has_container, any_explicit_flex_basis)) =
-        validate_flex_children(tree, ctx.arena, node, s, a, kids, allowed, again)
+        valid
     else {
         cold.note_misfit(node);
         return None;
@@ -149,6 +170,7 @@ pub(super) fn solve_simple_flex(
         && a == 1
         && !(c_definite[0] && height_sets_lines(tree, info, bounds.size[1], height))
     {
+        cold.note_misfit(node);
         return None;
     }
     let col_max_content = a == 1
@@ -237,6 +259,20 @@ pub(super) fn solve_simple_flex(
         cold.truncate_obs(obs_mark);
     }
     res
+}
+
+/// The children as they are laid out and listed: items in their `order` (CSS Flexbox 1 §5.4), and
+/// absolute boxes after them in document order. `None` if no item has an `order`.
+#[cold]
+fn children_in_order(tree: &dyn LayoutTree, kids: &[NodeKey]) -> Option<Vec<NodeKey>> {
+    let order = |&ch: &NodeKey| Some(tree.style(ch)).filter(|s| in_flow(s)).map(|s| s.order);
+    kids.iter().filter_map(order).find(|&order| order != 0)?;
+    let mut places = BTreeMap::new();
+    for (i, ch) in kids.iter().enumerate() {
+        let place = order(ch).map_or((i32::MAX, kids.len() + i), |order| (order, i));
+        places.insert(place, *ch);
+    }
+    Some(places.into_values().collect())
 }
 
 /// Solves a container with the buffers for its items in a frame of their own.

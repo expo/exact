@@ -4,6 +4,8 @@ use super::{examples, run, Scratch};
 mod gestures;
 #[path = "web_tests/replies.rs"]
 mod replies;
+#[path = "web_tests/web_only.rs"]
+mod web_only;
 
 const MANIFEST: &str =
     r#"{"app":{"id":"example.test","name":"Test"},"grants":["net.fetch https://api.example.com"]}"#;
@@ -328,7 +330,8 @@ fn wrong_lines(suite: &str) -> Vec<(&'static str, usize)> {
         .collect()
 }
 
-/// Both commands report the lines marked `// wrong`, and no others. Returns their messages.
+/// Both commands report the lines marked `// wrong`, and no others. Returns their messages. A
+/// warning about a reply that the app cannot use names no line.
 fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &str) -> Vec<String> {
     let files: super::Files = &[
         ("app.json", manifest.as_bytes()),
@@ -341,6 +344,7 @@ fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &st
     for command in ["exact test", "exact test web"] {
         let (out, _) = run(command, files);
         let lines: Vec<_> = (out.findings.iter())
+            .filter(|f| f.severity == exact_diag::Severity::Error)
             .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
             .collect();
         assert_eq!(lines, wrong, "{command}: {:#?}", out.findings);
@@ -869,6 +873,76 @@ component App:
 }
 
 #[test]
+fn the_earlier_of_two_routes_that_match_opens_without_a_browser() {
+    opens_the_earlier_route("exact test");
+}
+
+#[test]
+#[ignore = "launches a browser"]
+fn the_earlier_of_two_routes_that_match_opens_in_a_browser() {
+    opens_the_earlier_route("exact test web");
+}
+
+fn opens_the_earlier_route(command: &str) {
+    let app = br#"routes nav:
+  home "/"
+    newNote "/notes/new"
+    note "/notes/:id" ?tab: string = ""
+      edit "/notes/:id/edit"
+  order "/orders/:number: uint" ?page: uint = 1
+  redirect "/old/:id" -> note
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  action show(id: string):
+    nav = push(nav, path("note", id))
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      text top(nav).name testId="route"
+      text depth(nav).toString() testId="depth"
+      link "Compose" testId="compose" href="/notes/new"
+      button "Seven" testId="seven" press=show("7")
+      button "New" testId="new" press=show(top(nav).name == "home" ? "new" : "8")
+"#;
+    let suite = br#"test "literal":
+  at "/notes/new"
+  expect text "route" == "newNote"
+  expect text "depth" == "2"
+test "capture":
+  at "/notes/7"
+  expect text "route" == "note"
+  expect text "depth" == "2"
+test "Back skips the route that does not own its URL":
+  at "/notes/new/edit"
+  expect text "route" == "edit"
+  expect text "depth" == "2"
+test "a redirect to a URL that two routes match":
+  at "/old/new"
+  expect text "route" == "newNote"
+test "link and named path":
+  tap "compose"
+  expect text "route" == "newNote"
+  tap "seven"
+  expect text "route" == "note"
+test "a value that names the other route is refused":
+  tap "new"
+"#;
+    let files: super::Files = &[
+        (
+            "app.json",
+            br#"{"app":{"id":"example.test","name":"Test"}}"#,
+        ),
+        ("app.contract", app),
+        ("app.test.contract", suite),
+    ];
+    let (out, _) = run(command, files);
+    let lines: Vec<_> = (out.findings.iter())
+        .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
+        .collect();
+    assert_eq!(lines, [("verify.false", 22)], "{:#?}", out.findings);
+}
+
+#[test]
 fn web_tests_refuse_every_other_step_before_launch() {
     use contract_syntax::Step;
     use std::collections::BTreeSet;
@@ -1186,123 +1260,6 @@ fn widget_attributes_are_checked_by_host_and_named_in_refusals() {
             );
         }
     }
-}
-
-#[test]
-fn fixed_position_is_web_only_and_outside_virtual_rows() {
-    let manifest = br#"{"app":{"id":"org.example.page","name":"Page"}}"#;
-    let check = |host: &str, app: &str| {
-        run(
-            &format!("exact check {host}"),
-            &[("app.contract", app.as_bytes()), ("app.json", manifest)],
-        )
-        .0
-    };
-    let page = "component App:\n  view:\n    box position=\"fixed\" bottom=16 right=16 width=48 height=48\n";
-    let web = check("web", page);
-    assert_eq!(web.exit_code, 0, "{:?}", web.findings);
-    for host in ["ios", "android", "macos", "linux", "windows"] {
-        let out = check(host, page);
-        assert_ne!(out.exit_code, 0, "{host}");
-        assert!(
-            out.findings.iter().any(|f| f
-                .message
-                .contains(r#"`position="fixed"` is drawn on the web only"#)
-                && f.message.contains("absolute")
-                && f.range.is_some()),
-            "{host}: {:?}",
-            out.findings
-        );
-    }
-    let choice = r#"component App:
-  state pinned = false
-  view:
-    box position=(pinned ? "fixed" : "absolute") right=16
-"#;
-    let inactive = check("ios", choice);
-    assert!(inactive
-        .findings
-        .iter()
-        .any(|f| f.message.contains("drawn on the web only")));
-    let list = r#"component App:
-  view:
-    list virtualized=true height=240:
-      for i in range(100) key=i:
-        column height=40:
-          box position="fixed" top=0
-"#;
-    let guarded = r#"component App:
-  state query = ""
-  state pinned = "fixed"
-  action search(s: string):
-    query = s
-  view:
-    column:
-      input aria-label="Search" value=query input=search
-      list listStyle="none" virtualized=true height=240:
-        for i in range(100) key=i:
-          column height=40:
-            box position=(query.isEmpty() ? pinned : "absolute") top=0
-"#;
-    let shared = r#"component App:
-  view:
-    list listStyle="none" virtualized=true height=240:
-      for i in range(100) key=i:
-        column height=40:
-          Badge(label="First")
-          Badge(label="Second")
-          Badge(label="Third")
-          Badge(label="Fourth")
-          Badge(label="Fifth")
-component Badge:
-  props:
-    label: string
-  view:
-    column:
-      text label position="fixed" top=0
-"#;
-    assert_eq!(contract::compile(shared).unwrap().component_defs.len(), 1);
-    for source in [list, guarded, shared] {
-        let out = check("web", source);
-        assert_ne!(out.exit_code, 0);
-        assert!(
-            out.findings
-                .iter()
-                .any(|f| f.message.contains("Put the fixed box outside the `list`")),
-            "{:?}",
-            out.findings
-        );
-    }
-    let native = check("ios", guarded);
-    assert!(
-        native
-            .findings
-            .iter()
-            .any(|f| f.message.contains("drawn on the web only")),
-        "{:?}",
-        native.findings
-    );
-    let open = r#"component App:
-  state place: string = "absolute"
-  action set(s: string):
-    place = s
-  view:
-    column:
-      box position=place
-      input aria-label="Position" value=place input=set
-"#;
-    let out = check("ios", open);
-    assert!(
-        out.findings
-            .iter()
-            .any(|f| f.message.contains("style-binding.computed")),
-        "{:?}",
-        out.findings
-    );
-    assert!(out
-        .findings
-        .iter()
-        .all(|f| !f.message.contains("layout.position.fixed")));
 }
 
 #[test]

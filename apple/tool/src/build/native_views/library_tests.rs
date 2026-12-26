@@ -944,3 +944,24 @@ static OPEN: extern \"C\" fn() = open;
     crate::run("xcrun", &args).unwrap();
     assert_eq!(crate::run(&path("host"), &[]).unwrap(), "opened\nopened");
 }
+
+#[test]
+fn a_rust_provider_cannot_run_at_launch() {
+    let app = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"name":"Notes","id":"org.example.notes"},"packages":["local/notes"],"grants":["app.launch"]}"#;
+    let source = "use read from \"local/notes\"\n\ncomponent App:\n  resource word = read(label=\"tea\") as shape string\n  view:\n    text word\n";
+    let module = "module:\n  requires app.launch\n  read read(label: string) -> string\n";
+    write(
+        app.path(),
+        &[
+            ("app.json", manifest),
+            ("app.contract", source),
+            ("modules/notes/module.contract", module),
+            ("modules/notes/rust/lib.rs", PROVIDER),
+        ],
+    );
+    let plan = contract::compile_path(&app.path().join("app.contract")).unwrap();
+    let error = super::super::local::ios(&plan, app.path()).err().unwrap();
+    let expected = "local/notes requires app.launch, which needs a provider written in Swift";
+    assert_eq!(error, expected);
+}

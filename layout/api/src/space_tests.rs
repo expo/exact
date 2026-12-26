@@ -113,6 +113,10 @@ fn compact_space_matches_normalize_and_fast_hash() {
             node_flags: SubtreeHints::NODE_NO_OWN_BLOCK_BASIS,
             ..Default::default()
         },
+        SubtreeHints {
+            node_flags: SubtreeHints::NODE_NO_OWN_BLOCK_OFFER,
+            ..Default::default()
+        },
     ];
     for mode in [
         WritingMode::HorizontalTb,
@@ -142,5 +146,47 @@ fn compact_space_matches_normalize_and_fast_hash() {
                 }
             }
         }
+    }
+}
+
+/// A flex container answers for any height offered to it with one layout, whatever is below it.
+/// The least height and a height to measure against are questions of their own, and so is every
+/// height for a container that reads it or passes it on.
+#[test]
+fn a_flex_container_is_asked_once_for_every_height_offered() {
+    use super::*;
+    let text_below = SubtreeDeps {
+        available_block: 1,
+        ..Default::default()
+    };
+    let flex = SubtreeHints {
+        node_flags: SubtreeHints::NODE_NO_OWN_BLOCK_OFFER,
+        ..Default::default()
+    };
+    let offered = |height, fits| ConstraintSpace {
+        available: [Available::MaxContent, height],
+        ignore_own_size: [false, fits],
+        ..Default::default()
+    };
+    let [low, high] = [64, 128].map(|v| Available::Definite(LayoutUnit::from_raw(v)));
+    let same = |hints, a: ConstraintSpace, b: ConstraintSpace| {
+        a.normalize_for(&text_below, hints) == b.normalize_for(&text_below, hints)
+    };
+    for (one, other, once) in [
+        (offered(low, false), offered(high, false), true),
+        (
+            offered(low, false),
+            offered(Available::MaxContent, false),
+            true,
+        ),
+        (
+            offered(low, false),
+            offered(Available::MinContent, false),
+            false,
+        ),
+        (offered(low, true), offered(high, true), false),
+    ] {
+        assert_eq!(same(flex, one, other), once, "{one:?} {other:?}");
+        assert!(!same(SubtreeHints::default(), one, other));
     }
 }

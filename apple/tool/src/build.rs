@@ -129,6 +129,7 @@ pub fn app_upload(ibc: Option<&[u8]>) -> bool {
     })
 }
 
+mod page;
 mod products;
 pub(crate) use products::build_preparing;
 use products::{app_product, app_product_at};
@@ -240,6 +241,12 @@ fn build_at(
         None => return Err("app source needs a parent directory".into()),
     };
     let manifest = contract::Manifest::read(app_dir).map_err(Failure::check)?;
+    let any = manifest
+        .updates_use_any_expression("ios")
+        .map_err(Failure::check)?;
+    // Only a release that takes signed updates pays for them.
+    own.config.any_expression =
+        any && !options.development && app_dir.join("delivery.json").is_file();
     let shared_host = resident.is_some() || options.reference || own.is_shared_host();
     let frame_health = swift_link::frame_health(&manifest, shared_host)?;
     let manifest_id = publication::manifest_id(&action, &manifest, options)?;
@@ -269,7 +276,7 @@ fn build_at(
     };
     let admission::Admitted {
         compiled,
-        origin,
+        mut origin,
         haptics,
         app_bytecode,
         share_code,
@@ -291,6 +298,9 @@ fn build_at(
             app_worlds: &app_worlds,
         },
     )?;
+    if let Some(origin) = origin.as_mut().filter(|_| own.config.any_expression) {
+        origin.archive.code = origin.archive.code.with_any_expression();
+    }
     // Account apps dispatch through the door. Their view is never a Session pointer.
     // A shared host links both before it has seen an app's code.
     let live = own.module_host || resident.is_some_and(|(_, _, recipe)| recipe.live);
@@ -483,6 +493,7 @@ fn build_at(
             || owner.route_bar
             || search
             || selection::uikit_navigation_chrome(&plan)
+            || selection::headers::presented(&plan)
             || hooks.native_tab_bar
             || (owner.enabled && owner.insets.routed);
         sources.swift(hooks.hrefs, "controls/LinkFeedbackControl");
@@ -528,6 +539,7 @@ fn build_at(
         own.config.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         own.config.share_html = commands.share_html;
         own.config.reveal_results = commands.reveal_results;
+        own.config.text_ranges = commands.text_ranges;
         hooks.field = commands.field;
         hooks.canvas_keyboard = canvas_config.is_some_and(|config| config.canvas_keyboard);
         own.config.field_length = (origin.is_none() || account) && enabled(selection::field_length);
@@ -544,6 +556,13 @@ fn build_at(
         sources.swift(hooks.field_atom_checks, "tool/tests/fields/FieldAtomChecks");
         hooks.atom_press_checks = simulator && app == "press-atoms" && own.config.atom_press;
         sources.swift(hooks.atom_press_checks, "tool/tests/fields/AtomPressChecks");
+        hooks.run_checks = simulator && app == "inline-runs" && enabled(exact_core_plan::pads_runs);
+        sources.swift(hooks.run_checks, "tool/tests/fields/RunChecks");
+        hooks.selected_run_checks = simulator && app == "selected-runs";
+        sources.swift(
+            hooks.selected_run_checks,
+            "tool/tests/fields/SelectedRunChecks",
+        );
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
@@ -628,6 +647,7 @@ fn build_at(
                 || own.config.playback.video_reports
                 || own.config.playback.picture
                 || own.config.reveal_results
+                || own.config.text_ranges
                 || own.config.atom_press
                 || input_controls,
         );
@@ -649,10 +669,6 @@ fn build_at(
             || hooks.needs_native_hints(&plan)
             || own.config.hatches
             || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
-        // The native engine takes each header out of its page, and an observer selects it too.
-        flags.nav_chrome |=
-            (native_hints || own.config.geometry_observers) && selection::headers::presented(&plan);
-        native_hints |= flags.nav_chrome;
         sources.swift(flags.nav_chrome, "swift/Chrome");
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.shortcut_rows = !native_hints && shortcuts;
@@ -725,7 +741,9 @@ fn build_at(
                 clock,
                 scroll || reports,
                 companion,
-                hooks.needs_shown_input(dialogs.is_some() || own.config.reveal_results),
+                hooks.needs_shown_input(
+                    dialogs.is_some() || own.config.reveal_results || own.config.text_ranges,
+                ),
             )
         };
         // Swift must pass a registry to every general archive, including a literal
@@ -868,6 +886,10 @@ fn build_at(
             );
         }
         own.emit_wall_clock(session_archive, worker_engine, &mut header, &mut registry);
+        let page = is_resident
+            || session_archive.is_some_and(|archive| archive.page)
+            || canvas_config.is_some_and(|canvas| canvas.page);
+        own.emit_page(page, worker_engine, &mut header, &mut registry);
         registry += frame_health;
         own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());

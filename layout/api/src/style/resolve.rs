@@ -70,15 +70,16 @@ impl BoxStyle {
             && self.aspect_ratio.is_none()
     }
 
-    /// Whether the box gives the same width to the boxes around it whatever it holds: its
-    /// automatic minimum is at most its width (CSS Flexbox 1 §4.5).
+    /// Whether the box gives the same width to the boxes around it whatever it holds: it is out
+    /// of the flow, or its automatic minimum is at most its width (CSS Flexbox 1 §4.5).
     pub(crate) fn hides_content_width(&self) -> bool {
-        self.size[0].is_nonneg_finite_px()
-            && matches!(self.display, Display::Block | Display::Flex)
-            && self.flex_basis == LengthValue::Auto
-            && !self.has_intrinsic_bounds(0)
-            && self.aspect_ratio.is_none()
-            && self.writing == Writing::default()
+        matches!(self.position, Position::Absolute | Position::Fixed)
+            || self.size[0].is_nonneg_finite_px()
+                && matches!(self.display, Display::Block | Display::Flex)
+                && self.flex_basis == LengthValue::Auto
+                && !self.has_intrinsic_bounds(0)
+                && self.aspect_ratio.is_none()
+                && self.writing == Writing::default()
     }
 
     pub fn uses_intrinsic_keyword(&self, axis: usize) -> bool {
@@ -137,8 +138,8 @@ impl BoxStyle {
     /// Whether no scrollbar gutter takes room, and no scroll container aligns baselines.
     #[inline]
     pub fn has_no_gutter(&self) -> bool {
-        !self.has_gutter()
-            && !(self.is_scroll_container() && self.align_items == AlignItems::Baseline)
+        !self.is_scroll_container()
+            || !self.has_gutter() && self.align_items != AlignItems::Baseline
     }
 
     /// Whether the cold flex path can lay out a container of this style, whatever it holds.
@@ -157,10 +158,15 @@ impl BoxStyle {
             && !self.needs_general_sizing()
     }
 
-    /// Whether the cold flex path can place and size an in-flow item of this style.
+    /// Whether the cold flex path can place and size an in-flow item of this style in its place.
     pub fn is_plain_item(&self) -> bool {
+        self.order == 0 && self.is_plain_once_ordered()
+    }
+
+    /// [`Self::is_plain_item`], for an item that already stands where its `order` puts it.
+    #[inline]
+    pub fn is_plain_once_ordered(&self) -> bool {
         matches!(self.position, Position::Static | Position::Relative)
-            && self.order == 0
             && self.float == FloatSide::None
             && self.writing == Writing::default()
             && self.block.is_none()

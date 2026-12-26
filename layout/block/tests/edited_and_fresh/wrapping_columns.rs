@@ -151,3 +151,84 @@ fn a_wrapping_column_is_looked_for_again_in_a_turn_and_after_it_is_undone() {
     };
     undone(&mut job, &remove, true);
 }
+
+/// The row takes its height from a layout at the 100px that its column offers, where its boxes
+/// have a line each at the larger maximum. It is then stretched to 120px, where they share one.
+#[test]
+fn a_stretched_row_follows_its_height_at_the_width_it_was_offered() {
+    let wraps = |direction| BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        ..flex(direction)
+    };
+    let mut narrow = wraps(FlexDirection::Column);
+    narrow.max_size[0] = px(100.);
+    let first = text(sized(px(40.), LengthValue::Auto), 2);
+    let hidden = text(style(Display::None), 6);
+    let row = node(wraps(FlexDirection::Row), vec![first, hidden]);
+    let above = node(sized(px(120.), px(10.)), vec![]);
+    let root = block(vec![node(narrow, vec![above, row])]);
+    let edits = [0.6, 0.9].map(|share| {
+        let mut shown = sized(px(70.), LengthValue::Auto);
+        shown.max_size[0] = LengthValue::Percent(share);
+        Edit::Style(5, shown)
+    });
+    assert_fresh(root, &edits);
+}
+
+/// A text by the widths of its words.
+pub struct Uneven(&'static [i32]);
+/// At 100px the second has a line more, and their content widths are the same.
+pub const UNEVEN: [i32; 2] = [998, 999];
+/// As wide as each other on one line. The first cannot break.
+pub const UNBROKEN: [i32; 2] = [996, 997];
+impl Uneven {
+    pub fn of(n: i32) -> Option<Self> {
+        let words: [&[i32]; 4] = [&[120], &[40, 40, 40], &[60, 40, 40, 40], &[60, 60, 60]];
+        let at = [UNBROKEN, UNEVEN]
+            .as_flattened()
+            .iter()
+            .position(|&uneven| uneven == n)?;
+        Some(Self(words[at]))
+    }
+}
+impl MeasureLeaf for Uneven {
+    fn natural_block_is_final(&self) -> bool {
+        true
+    }
+    fn baseline_stays_in_box(&self) -> bool {
+        false
+    }
+    fn unwrapped_text(&self) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
+        Ok(Some([units(self.0.iter().sum()), units(16), units(12)]))
+    }
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        let width = known[0].unwrap_or(units(self.0.iter().sum()));
+        let (mut lines, mut used) = (1, 0);
+        for word in self.0 {
+            if used > 0 && units(used + word) > width {
+                (lines, used) = (lines + 1, 0);
+            }
+            used += word;
+        }
+        let height = units(16 * lines);
+        let mut metrics = LeafMetrics::fixed([width, known[1].unwrap_or(height)]);
+        metrics.contributions[1] = MinMaxSizes::fixed(height);
+        metrics.baseline = Some(units(12));
+        if known[0].is_none() {
+            metrics.contributions[0].min_content = units(*self.0.iter().max().unwrap());
+        }
+        Ok(metrics)
+    }
+}
+
+/// So does a text whose content widths, and whose lines at the width of 120px, stay as they are.
+#[test]
+fn a_stretched_text_follows_its_height_at_the_width_it_was_offered() {
+    let mut narrow = column();
+    narrow.flex_wrap = FlexWrap::Wrap;
+    narrow.max_size[0] = px(100.);
+    let above = node(sized(px(120.), px(10.)), vec![]);
+    let words = text(style(Display::Block), 1);
+    let root = block(vec![node(narrow, vec![above, words])]);
+    assert_fresh(root, &UNEVEN.map(|words| Edit::Text(3, words)));
+}

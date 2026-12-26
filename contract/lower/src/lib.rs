@@ -115,6 +115,7 @@ mod routes;
 mod row_look;
 mod scale;
 mod scroll_bounds;
+mod search;
 mod selection;
 mod shape_types;
 mod sharing;
@@ -143,6 +144,7 @@ mod timers;
 pub use timers::timer_interval;
 mod tips;
 mod tools;
+pub use tools::SKIPPED as TOOL_SKIPS;
 mod type_tokens;
 mod values;
 pub mod var_tokens;
@@ -310,6 +312,8 @@ pub(crate) struct Lowerer<'a> {
     pub atom_scopes: BTreeMap<u32, Vec<(String, String)>>,
     /// The `keyframes` declarations, by name, with what each animates (LLP 1055 D5).
     pub keyframes: BTreeMap<String, Vec<exact_motion::Property>>,
+    /// The `keyframes` that set `transform`, which is no [`exact_motion::Property`].
+    pub transform_keyframes: std::collections::BTreeSet<String>,
     /// The file's `fn` declarations, by name, expanded inline at each call
     /// (LLP 1017 P5), each with its body's repeated calls bound once.
     pub fns: BTreeMap<&'a str, (&'a FnDecl, &'a Expr)>,
@@ -367,6 +371,8 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) svg_depth: u32,
     /// The node's parent is a `div` (`view`, `column`, `row`) in a `dl`: one of its groups.
     pub(crate) in_dl_group: bool,
+    /// A `header` encloses the node being lowered.
+    pub(crate) in_header: bool,
     /// The element whose attributes are lowered has element children, which
     /// inherit its text rows (stage 6 C: no type token that varies there).
     pub(crate) element_children: bool,
@@ -374,6 +380,8 @@ pub(crate) struct Lowerer<'a> {
     /// are: 1 says it is one (LLP 1121 D8, `ElementStep::rows`).
     pub(crate) row_depth: u8,
     list_actions: list_actions::ListActions,
+    /// The state that each bound list selects into, and the slot of its range anchor.
+    list_anchors: Vec<(usize, exact_plan::SlotsId)>,
     /// Whether the enclosing element contains its exclusions (LLP 1043.000).
     parent_positioned: bool,
     /// The element whose children are being lowered, through any region arms between (an arm's root has no plan
@@ -419,6 +427,7 @@ struct Inside {
     row_depth: u8,
     site_parent: Option<u32>,
     in_dl_group: bool,
+    in_header: bool,
     route_entry_var: Option<String>,
 }
 
@@ -530,6 +539,7 @@ fn lower_with_sites(
         atoms: BTreeMap::new(),
         atom_scopes: file.atom_scopes.clone(),
         keyframes: BTreeMap::new(),
+        transform_keyframes: Default::default(),
         fns: file
             .fns
             .iter()
@@ -539,9 +549,11 @@ fn lower_with_sites(
         fn_budget: expr::FnBudget::new(file, root, selective, &types.shapes),
         svg_depth: 0,
         in_dl_group: false,
+        in_header: false,
         element_children: false,
         row_depth: 0,
         list_actions: Default::default(),
+        list_anchors: Vec::new(),
         parent_positioned: true,
         site_parent: None,
         site_slot_hosts: Vec::new(),
@@ -903,7 +915,7 @@ fn lower_body<'a>(
         );
     }
     l.tools(file)?;
-    l.timers(file, &scope)?;
+    l.timers(&scope)?;
     l.sequences(&root.sequences, &scope)?;
     // The view, inlined (by `expand`, above).
     let view = &root.view;
@@ -1022,6 +1034,9 @@ fn lower_body<'a>(
                 l.sharing.arm = None;
                 l.b.set_slot_init(l.slots[i], init);
                 l.b.set_slot_owner(l.slots[i], id);
+                for &(_, anchor) in l.list_anchors.iter().filter(|(state, _)| *state == i) {
+                    l.b.set_slot_owner(anchor, id);
+                }
             }
         }
     }
@@ -1307,6 +1322,7 @@ impl<'a> Lowerer<'a> {
             },
             site_parent: Some(step.id.0),
             in_dl_group: parent_tag == Some("dl") && tables::is_div(step.tag),
+            in_header: self.in_header || step.tag == "header",
             route_entry_var: None,
         };
         Ok((step, inside))
@@ -1330,6 +1346,7 @@ impl<'a> Lowerer<'a> {
         swap(&mut self.row_depth, &mut inside.row_depth);
         swap(&mut self.site_parent, &mut inside.site_parent);
         swap(&mut self.in_dl_group, &mut inside.in_dl_group);
+        swap(&mut self.in_header, &mut inside.in_header);
         swap(&mut self.route_entry_var, &mut inside.route_entry_var);
     }
 }
