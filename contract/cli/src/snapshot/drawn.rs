@@ -187,6 +187,7 @@ mod tests {
         for view in [
             "column gap=8 padding=6 border=\"1px solid red\" border-radius=8 background-color=\"light-dark(white, black)\"\n  text title font-weight=600 font-family=\"ui-rounded\" line-clamp=2",
             "time datetime=at format=\"countdown\" font-variant-numeric=\"tabular-nums\"",
+            "text title font-family=(at > 0 ? \"system-ui\" : \"ui-rounded\")",
         ] {
             assert_eq!(refusals(view), [], "{view}");
         }
@@ -222,6 +223,11 @@ mod tests {
                 "put it on a `column` around the text",
             ),
             ("text title font-family=\"Papyrus\"", 6, "system's fonts"),
+            (
+                "with style(font-family=\"Papyrus\")\n  text title",
+                6,
+                "system's fonts",
+            ),
             (
                 "column overflow=\"hidden\"\n  text title",
                 6,
