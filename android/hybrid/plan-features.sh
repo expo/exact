@@ -3,6 +3,7 @@
 # seldom touch the same place.
 plan_answers \
     --has-accent-color \
+    --has-access-actions \
     --has-app-sources \
     --has-audio \
     --has-backdrop-blur \
@@ -84,6 +85,7 @@ plan_answers \
     "$stage/assets/app.plan" > "$stage/plan-flags"
 read -r \
     has_accent_color \
+    has_access_actions \
     has_ibc \
     has_audio \
     has_backdrop_blur \

@@ -453,6 +453,8 @@ impl Session {
             mark_rows!(clips, MASK_CLIP);
             mark_rows!(texts, MASK_TEXT_STR);
             mark_rows!(labels, MASK_META_STR);
+            #[cfg(all(exact_native, any(exact_access_actions, not(target_os = "android"))))]
+            mark_rows!(access_actions, MASK_META_STR);
             #[cfg(all(exact_native, exact_android_frames))]
             mark_rows!(webview_sources, MASK_META_STR);
             #[cfg(exact_native)]
@@ -510,6 +512,11 @@ impl Session {
                     Some(Table::PressFeedback) => MASK_META_STR,
                     #[cfg(all(exact_native, exact_context_events))]
                     Some(Table::ContextMenu) => MASK_META_STR,
+                    #[cfg(all(
+                        exact_native,
+                        any(exact_access_actions, not(target_os = "android"))
+                    ))]
+                    Some(Table::AccessActions) => MASK_META_STR,
                     Some(Table::Paint) => MASK_PAINT,
                     Some(Table::TextColour | Table::Font | Table::Heading | Table::TextStyle) => {
                         MASK_TEXT_STYLE
@@ -1130,6 +1137,12 @@ impl Session {
                     buf.push(0x10 | press.flags as u8);
                     push_floats(&mut buf, [press.opacity, press.scale]);
                     push_u32(&mut buf, rgba_to_argb(shade(press.bg_light, press.bg_dark)));
+                }
+                #[cfg(all(exact_native, any(exact_access_actions, not(target_os = "android"))))]
+                if let Some((_, buttons)) = self.snapshot.row::<exact_scene::AccessActions>(id) {
+                    buf.push(0x23);
+                    let buttons = buttons.split(' ').flat_map(str::parse).collect::<Vec<_>>();
+                    push_ids(&mut buf, &buttons);
                 }
                 crate::fields::encode_field_hints(
                     &mut buf,

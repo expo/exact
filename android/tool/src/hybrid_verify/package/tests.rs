@@ -726,6 +726,7 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     assert!(plain.contains("HitSlopStubKt"));
     assert!(plain.contains("PressFeedbackStubKt"));
     assert!(plain.contains("ContextPressStubKt"));
+    assert!(plain.contains("ElementActionsStubKt"));
     assert!(!plain.contains("PlacementNative"));
     assert!(!plain.contains("PlacementStub"));
     for file in [field, list] {
@@ -1353,6 +1354,34 @@ fn each_box_feature_ships_only_its_own_reader() {
             assert_eq!(has(source), selected == Some(i), "{source}{style}");
             assert_eq!(has(stub), selected != Some(i), "{stub}{style}");
         }
+    }
+}
+
+#[test]
+fn only_aria_actions_ship_the_actions_of_an_element() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (actions, ships) in [("", false), (r#" aria-actions="reset""#, true)] {
+        let source = format!(
+            r#"component App:
+  state quantity = 2
+  action reset:
+    quantity = 2
+  view:
+    column:
+      text `${{quantity}} boxes`{actions}
+      button "Reset" id="reset" press=reset
+"#
+        );
+        write_contract(app, &source);
+        let plan = android::compile(app, Some(app), false).unwrap();
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, app)
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("press/ElementActions.kt"), ships);
+        assert_eq!(has("ElementActionsStub.kt"), !ships);
     }
 }
 

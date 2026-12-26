@@ -62,6 +62,8 @@ pub struct Node {
     pub hit_slop: Option<[f32; 4]>,
     /// Whether a long press runs an action, and the menu it opens or zero.
     pub context: Option<(bool, u32)>,
+    /// The buttons whose presses the element offers.
+    pub actions: Vec<u32>,
     pub press: Option<(u8, [f32; 2], u32)>,
     pub backdrop: f32,
     pub solid: u32,
@@ -422,6 +424,11 @@ impl Mirror {
                     has_hints = r.u8();
                     press
                 });
+                node.actions = Vec::new();
+                if has_hints == 0x23 {
+                    node.actions = r.ids();
+                    has_hints = r.u8();
+                }
                 let has_limit = matches!(has_hints, 9 | 11 | 13 | 14);
                 node.max_length = has_limit.then(|| r.u32());
                 if has_limit {
