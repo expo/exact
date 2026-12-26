@@ -442,7 +442,8 @@ selection_flags! {
             || base.archive_plan.mac_text_export || base.archive_plan.mac_frames || base.video_seeks || base.video_picture || exact_core_link::plan_uses_host_commands(plan)),
         share: true from exact_core_plan::any_command(plan, |name, _| name == "share"),
         open_url: true from exact_core_plan::open_url_required(plan),
-        reveal: true from exact_core_link::plan_uses_element_scroll(plan),
+        reveal: true from exact_core_link::plan_uses_element_scroll(plan)
+            || exact_core_plan::lists::uses_selection(plan),
         window_commands: true from exact_core_link::plan_uses_window_commands(plan),
         page_zoom: true from uses_page_zoom(plan),
         nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_chrome(plan),

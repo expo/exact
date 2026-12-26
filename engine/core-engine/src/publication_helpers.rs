@@ -66,18 +66,21 @@ pub(super) fn mount_view_reader(
 impl<const SELECT: u32> Sites<SELECT> {
     #[cfg(all(exact_native, exact_list_selection))]
     fn list_selection(&self, declaration: u32) -> Option<exact_plan::ActionsId> {
-        if !self.uikit || declaration == exact_core_plan::lists::VIEW {
+        let apple = self.uikit || cfg!(exact_host_appkit);
+        if !apple || declaration == exact_core_plan::lists::VIEW {
             return None;
         }
         let list = self.plan.node(exact_plan::NodesId(declaration));
         exact_core_plan::lists::selection(&self.plan, &list)
     }
 
-    /// A list that can select several rows, with UIKit's circles and its two-finger drag.
+    /// A list that answers keys on macOS, or that can select several rows with UIKit's circles
+    /// and its two-finger drag.
     #[cfg(all(exact_native, exact_list_selection))]
     pub(super) fn bound_list(&self, declaration: u32) -> bool {
-        self.list_selection(declaration)
-            .is_some_and(|action| !exact_core_plan::lists::selects_one(&self.plan, action))
+        self.list_selection(declaration).is_some_and(|action| {
+            cfg!(exact_host_appkit) || !exact_core_plan::lists::selects_one(&self.plan, action)
+        })
     }
 
     #[cfg(all(exact_native, exact_list_selection))]

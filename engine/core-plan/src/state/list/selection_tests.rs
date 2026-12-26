@@ -235,7 +235,7 @@ fn clicks_and_keys_select_what_appkits_table_selects() {
             let key = key | if far { keys::TO_END } else { 0 };
             let (changed, reached) = s.move_selection(list, key, None).unwrap();
             changed.unwrap();
-            assert_eq!(reached.is_some(), !(single && word == "all"), "{steps}");
+            assert_eq!(reached.is_some(), word != "all", "{steps}");
         }
         let kept = match s.slot(SlotsId(0)).unwrap() {
             Value::List(keys) => keys.iter().map(|k| k.as_number().unwrap()).collect(),

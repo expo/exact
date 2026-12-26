@@ -51,6 +51,8 @@ extension SceneTextView {
   return (scroll.nodeId, choosing && scroll.canConsumeWheel(dx: dx, dy: dy))
 }
 "#] else "@MainActor func macWheelScroll(_ view: NSView, _ dx: CGFloat, _ dy: CGFloat, _ choosing: Bool) -> (UInt32?, Bool) { (nil, view is NSScrollView) }\n");
+    swift_sources!(swift; selected.archive_plan.list_selection => [include_str!("../swift/ListKeys.swift")]
+        else "@inline(__always) func focusMacList(_ row: SceneControlView) {}\n");
     swift_sources!(swift; selected.history_swipe => [include_str!("../swift/HistorySwipe.swift")]
         else r#"struct MacHistoryInput {
   @inline(__always) func cancel() {}

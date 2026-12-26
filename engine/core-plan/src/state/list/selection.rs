@@ -233,7 +233,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     /// Answer a key of a focused list as AppKit's table does. The second result is the row that
-    /// the key reached.
+    /// the key reached and that the list has to show.
     pub fn move_selection(
         &mut self,
         list: SlotId,
@@ -251,7 +251,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let changed = self.sampled(now, missing, |s| {
             s.invoke(action, &args, context, |_, _| Ok(()))
         });
-        Some((changed, reached))
+        Some((changed, reached.filter(|_| key != keys::ALL)))
     }
 
     pub(in crate::state) fn press_row(

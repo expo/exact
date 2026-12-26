@@ -829,6 +829,19 @@ fn section_headers_on_main() {
     exercise_headers(false);
 }
 
+#[test]
+#[ignore = "sends the keys of a table to two lists in an offscreen AppKit window"]
+fn a_focused_list_answers_the_keys_of_a_table() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Table",
+            include_str!("list-keys.contract"),
+            include_str!("ListKeysWindow.swift"),
+        );
+    }
+}
+
 fn exercise_headers(worker: bool) {
     exercise_list_fixture(
         worker,
