@@ -970,6 +970,8 @@ game](../web/AUTHORING.md#mount-a-built-game).
   Android](../docs/site/pages/sign-in.md#sign-in-on-android).
 - On iOS, macOS and Linux, the app needs an `auth` block with
   `"kind": "oauth2-pkce"` and an account-partitioned origin collection.
+  Linux also takes [`"kind":
+  "password"`](../docs/site/pages/sign-in.md#sign-in-with-a-password-on-linux).
   On macOS, sign-in is [unverified for
   distribution](../docs/site/pages/sign-in.md#try-sign-in-on-macos). See
   the [Notes example](../docs/site/pages/notes.md).
