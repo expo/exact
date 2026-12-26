@@ -3,7 +3,7 @@
 `transition` handles changes; `keyframes` and `animation` handle entrances or loops;
 `-exact-exit-animation` for removal, `-exact-layout-transition` for layout.
 
-**Targets** Web, iOS. The web skips exit and layout animations.
+**Targets** Web, iOS
 
 ```contract
 keyframes rise:
