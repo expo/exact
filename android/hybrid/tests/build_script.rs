@@ -945,11 +945,12 @@ fn only_a_fixed_build_without_a_latest_value_stream_omits_the_sharing_of_its_cal
         ("", "release", true),
         ("emit(out.finish(), false)", "release", true),
         ("emit(out.finish(), true)", "release", false),
+        ("emit(it, true)", "release", false),
         ("emit(out.finish(), true)", "web", false),
         ("", "host-dev", false),
     ] {
         if !sample.is_empty() {
-            std::fs::write(stage.path().join("src/calls.kt"), sample).unwrap();
+            std::fs::write(stage.path().join("src/bindings_0.kt"), sample).unwrap();
         }
         let output = std::process::Command::new("/bin/sh")
             .args(["-c", &probe])

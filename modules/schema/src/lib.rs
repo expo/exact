@@ -141,6 +141,18 @@ pub enum StreamContract {
     },
 }
 
+impl StreamContract {
+    /// How many values can wait for the page, and whether a sender waits when they do. Otherwise
+    /// the oldest one gives way.
+    pub fn limit(&self) -> (u32, bool) {
+        match *self {
+            Self::LatestValue { .. } => (1, false),
+            Self::Lossless { capacity } => (capacity, true),
+            Self::LossTolerant { capacity } => (capacity, false),
+        }
+    }
+}
+
 const fn default_latest_window_ms() -> u32 {
     16
 }
