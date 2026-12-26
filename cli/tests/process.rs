@@ -16,6 +16,9 @@ mod app_folder;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "process/linux.rs"]
 mod linux;
+#[cfg(target_os = "macos")]
+#[path = "process/macos_stopped.rs"]
+mod macos_stopped;
 #[path = "process/stdin.rs"]
 mod stdin;
 #[path = "process/test_server.rs"]

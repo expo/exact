@@ -84,13 +84,13 @@ component App:
         // A carried string alone cannot draw a pill. Host admission must
         // reject the field even when the underlying engine can store it.
         assert!(missing(&atoms).is_empty(), "{name}");
-        let refused = missing(&faces).contains_key("prop.atomFaces");
-        assert_eq!(refused, name == "Android", "{name}");
+        assert!(missing(&faces).is_empty(), "{name}");
     }
     let path = std::path::Path::new("app.contract");
     let mut session = contract::CompileSession::new();
     let field = r#"textarea aria-label="Note" value="@a" atoms="mention" atomFaces=faces"#;
     let field = source.replace(r#"text "@a" markup="markdown" atoms="mention""#, field);
+    let nested = source.replace("    text ", "    text:\n      text ") + " atomFaces=faces";
     for (target, source, admitted) in [
         ("ios", source, false),
         ("ios", &format!("{source} atomFaces=faces"), true),
@@ -98,6 +98,11 @@ component App:
         ("macos", source, false),
         ("macos", &format!("{source} atomFaces=faces"), true),
         ("macos", &field, true),
+        ("android", source, false),
+        ("android", &format!("{source} atomFaces=faces"), true),
+        ("android", &field, false),
+        ("android", &nested, false),
+        ("ios", &nested, true),
         ("web", &field, true),
         ("web", source, true),
     ] {
@@ -107,8 +112,16 @@ component App:
         assert_eq!(message.is_none(), admitted, "{target}: {source}");
         assert!(message.is_none_or(|m| m.contains(target) && m.contains("`atomFaces`")));
     }
+    session.set_contract_overlay(path, source);
+    let refused = session.check_target(path, Some("linux"), &mut Default::default());
+    let message = refused.err().unwrap()[0].message.clone();
+    assert!(
+        message.contains("target web, iOS, macOS or Android"),
+        "{message}"
+    );
     for word in [
-        "`textarea` or a Markdown `text` on the web, iOS and macOS",
+        "Markdown `text` on the web, iOS, macOS and Android",
+        "`textarea` on the web, iOS and macOS",
         "role=\"none\"",
         "Other native targets refuse",
         "trailing whitespace",

@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Insets
+import android.graphics.RenderNode
 import android.os.Build
 import android.os.Looper
 import android.os.SystemClock
@@ -23,6 +24,7 @@ import com.google.android.material.bottomnavigation.BottomNavigationView
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.time.Duration
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -456,6 +458,25 @@ class NativeTabsTest {
             check(!marked || bitmap.getPixel(100, 50) == Color.BLUE) { "The page behind the bar was not painted" }
             check(drawn.all { it != marked }) { "Paint, touch and accessibility with the bar $marked: $drawn" }
             check((root.childCount == 2) == marked)
+        }
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) fun aKeyPressDrawsInARecordedWindow() {
+        scene.tabBar = row.id
+        root.sync()
+        layout(0)
+        val window = RenderNode("window").apply { setPosition(0, 0, 393, 820) }
+        fun frames() = repeat(3) {
+            root.draw(window.beginRecording())
+            window.endRecording()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        }
+        val tab = root.getChildAt(1).findViewById<View>(20)
+        check(tab.requestFocusFromTouch())
+        frames()
+        for (pressed in listOf(true, false)) {
+            tab.isPressed = pressed
+            frames()
         }
     }
 

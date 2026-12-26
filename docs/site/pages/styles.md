@@ -287,6 +287,8 @@ An iOS build reads `styles.ios.contract`, and every other build reads `styles.co
 
 A platform's file can also `use` a package that the other files do not. List the package in `packages` in `app.json`. A build links it only if its own files use it.
 
+To test a platform's own file, [run the tests as that platform](testing.md#run-the-tests-as-another-platform).
+
 ## Publish a value to a web stylesheet
 
 Declare a [CSS custom property](https://www.w3.org/TR/css-variables-1/) on a built-in element that takes styles. On an SVG, put it on `svg` itself. Shapes inside it cannot declare one. On an app-owned native view such as `map-view`, `--accent` is a module prop.
@@ -496,9 +498,29 @@ A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `t
 | Font, weight, `color`, underline | Yes | Yes | Yes | Yes |
 | `background-color` | Yes | Yes | Not drawn | Yes |
 | `padding-left`, `padding-right` | Yes | No | No | No |
+| `border` | Yes | No | No | No |
 | `href`, or `press` with a `role` | Yes | Yes | No | No |
 
-`exact check` does not report the missing ones yet. On iOS and macOS, a percentage and the padding above and below an inner `text` have no effect. Give marked words a weight or color as well, and on Linux and Windows put a `button` or `link` beside the paragraph.
+`exact check` does not report the missing ones yet. On iOS and macOS, a percentage and the padding above and below an inner `text` have no effect. They draw only `solid` and `inset` borders there, and `exact check` refuses the others. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). Give marked words a weight or color as well, and on Linux and Windows put a `button` or `link` beside the paragraph.
+
+### Put a symbol in front of a word
+
+On the web, iOS and macOS, an `image` with a `symbol:` source can stand inside a `text`, or inside one of its inner `text`s:
+
+```contract
+component Status:
+  view:
+    text:
+      text "The build is "
+      text background-color="-exact-fill" border="1px solid -exact-separator" border-radius=6 padding="0 6px 0 4px":
+        image "symbol:star" width=12 height=10 color="AccentColor" aria-label="Starred"
+        text " ready"
+      text "."
+```
+
+Write `width` and `height` in px. The symbol stands on the baseline of its line and wraps with the word behind it. A symbol taller than the letters does not make the line taller on iOS and macOS. Screen readers say its `aria-label`, and copied text leaves it out.
+
+On iOS and macOS, `exact check` refuses any other image there, and a margin or an action on the symbol. Android, Linux and Windows refuse every `image` inside a `text`. Put those images beside the `text`.
 
 ## Font sizes
 
@@ -760,11 +782,9 @@ Native hosts refuse `position="fixed"`. Use `position="absolute"` directly insid
 
 An unknown name is refused with `lower-attr-value`, which lists the names. There is no `env(keyboard-inset-height)`: `exactViewport()` reports the keyboard's height as `keyboardHeight`, and the safe area as `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft`. On an iPhone these are 0 without `viewport-fit="cover"`, because the page and its dialogs already start inside the safe area.
 
-```contract
-type Viewport = {
-  keyboardHeight: number,
-}
+Do not add `keyboardHeight` to an iOS page as padding. The page already ends at the keyboard, and `keyboardHeight` still counts the whole keyboard, so the space would be there twice. Only a `modal` route needs it: in an app that reads `keyboardHeight`, that page keeps its height. To make the room yourself, write `interactive-widget="resizes-visual"` on the app's root. The page then keeps its height on iOS and Android, as in a browser, and `padding-bottom=viewport.keyboardHeight` lifts what stands at its end. Linux refuses that value. On an iPhone without `viewport-fit="cover"` that leaves 34 points more than needed, because the page ends above the home indicator.
 
+```contract
 style Screen:
   padding-top="env(-exact-safe-area-corners-inset-top)"
   padding-bottom="calc(env(safe-area-inset-bottom) + 16px)"
@@ -772,12 +792,9 @@ style Screen:
   padding-right="max(env(safe-area-inset-right), env(-exact-readable-content-inset-right))"
 
 component App:
-  resource viewport = exactViewport() as shape Viewport
   view:
     column class=Screen gap=8:
       text "Each line keeps to a width that is comfortable to read."
-      column padding-bottom=viewport.keyboardHeight:
-        text "Above the keyboard"
 ```
 
 This app passes `exact check` on the web, iOS, Android, macOS and Linux. iOS 26 and later report each region (earlier iOS versions fall back to the safe area). Android reports the window's insets as the safe area. On a host that reports no regions, every region is the safe area.

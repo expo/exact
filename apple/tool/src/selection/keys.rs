@@ -6,7 +6,9 @@ use exact_schema::{NodeType, PropId};
 /// An ordinary separator uses the accessibility presenter. Its adjustment
 /// needs the key route too when the handler can stop propagation.
 pub(crate) fn window_keys(plan: &Plan) -> bool {
-    listeners(plan, EventKind::Keycapture).next().is_some()
+    [EventKind::Keycapture, EventKind::Keyup]
+        .into_iter()
+        .any(|event| listens(plan, event))
         || listeners(plan, EventKind::Key).any(|(_, node)| {
             !node_bindings(plan, &node).any(|b| {
                 b.is_prop(PropId::AccessibilityRole)
@@ -84,6 +86,7 @@ fn separator_keys_follow_the_authored_handler_without_selecting_fields() {
     assert!(!separator_keys(&plan(
         "view role=\"separator\"\n      input aria-label=\"Edit\" keydown=move"
     )));
+    assert!(window_keys(&plan(r#"view role="region" keyup=move"#)));
     // A hardware keyboard also moves a spinbutton that has the focus.
     let spinbutton = plan(r#"view role="spinbutton" aria-label="Boxes" tabindex=0 keydown=move"#);
     assert!(accessibility(&spinbutton));

@@ -1,6 +1,6 @@
-use crate::{sources::Sources, CompileError, Manifest, SourceMap};
+use crate::{sources::Sources, CompileError, CompileSession, Manifest, SourceMap};
 use contract_lower::{
-    termination::{Check, Coverage, Finding, Stop, OUTLET_VISITS},
+    termination::{grouped, Check, Coverage, Finding, Stop, OUTLET_VISITS},
     Bound, CaptureSites, Site, Sites, LIST_STEP_LIMIT,
 };
 use exact_plan::{Plan, RegionKind};
@@ -108,11 +108,12 @@ fn join<'a>(open: Vec<(&'a str, Open<'a>)>) -> Vec<(&'a str, Open<'a>)> {
 }
 
 /// One warning for the findings over the limit that repeat the same derive and need the same
-/// edit, in full at the worst place. The other places follow with how many times the limit each takes.
+/// edit, in full at the worst place. The other places follow with the list steps each takes.
 fn worst(findings: &[Finding<CompileError>], source: &str, app: &Path) -> Vec<CompileError> {
-    let times = |f: &Finding<_>| f.stop.as_ref().and_then(|stop| stop.times);
-    let mut over: Vec<_> = findings.iter().filter(|f| times(f).is_some()).collect();
-    // Of two equal ones, a derive or an action has a name to look for.
+    let steps = |f: &Finding<_>| f.stop.as_ref().and_then(|stop| stop.steps);
+    let mut over: Vec<_> = findings.iter().filter(|f| steps(f).is_some()).collect();
+    // Of two about equal ones, a derive or an action has a name to look for.
+    let times = |f: &Finding<_>| steps(f).map(|n| n.div_ceil(LIST_STEP_LIMIT));
     over.sort_by_key(|f| (std::cmp::Reverse(times(f)), f.site.starts_with("render")));
     let mut groups: Vec<(&Finding<_>, Vec<String>)> = Vec::new();
     for finding in over {
@@ -131,8 +132,8 @@ fn worst(findings: &[Finding<CompileError>], source: &str, app: &Path) -> Vec<Co
         };
         let span = finding.error.span;
         let place = place(&file(&finding.error, source, app), span.line, span.col);
-        let times = times(finding).unwrap_or_default();
-        others.push(format!("{place} {} ({times} times)", finding.site));
+        let steps = grouped(steps(finding).unwrap_or_default());
+        others.push(format!("{place} {} ({steps} steps)", finding.site));
     }
     let message = |(first, others): (&Finding<CompileError>, Vec<String>)| {
         let mut error = first.error.clone();
@@ -464,17 +465,19 @@ fn warnings(check: Check<'_>, (sites, sources): (&Sites, &Sources)) -> Vec<Findi
 }
 
 fn source_map(path: &Path, plan: &Plan) -> Result<SourceMap, String> {
-    let (mapped, map) = crate::compile_path_for_verification(path).map_err(|error| {
-        format!(
-            "The mapped compile failed. Resolve the diagnostic and run exact verify again. {error}"
-        )
-    })?;
-    if mapped.encode() != plan.encode() {
-        return Err(
-            "the app changed while locating termination warnings. Run exact verify again.".into(),
-        );
+    let encoded = plan.encode();
+    // The walked plan is the session's, which runs without a host, or that of a host's engine.
+    for mut session in [CompileSession::for_target(None), CompileSession::new()] {
+        let (mapped, map) = session.compile_path_for_verification(path).map_err(|error| {
+            format!(
+                "The mapped compile failed. Resolve the diagnostic and run exact verify again. {error}"
+            )
+        })?;
+        if mapped.encode() == encoded {
+            return Ok(map);
+        }
     }
-    Ok(map)
+    Err("the app changed while locating termination warnings. Run exact verify again.".into())
 }
 
 /// Request a source map if an unmapped list-step diagnostic fell back to
