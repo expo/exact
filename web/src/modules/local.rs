@@ -331,7 +331,7 @@ fn wire_type(schema: &ModuleSchema, ty: &TypeRef) -> TypeRef {
 }
 
 pub(super) fn provider_api(schema: &ModuleSchema) -> Value {
-    let wire_type = |ty| wire_type(schema, ty);
+    let wire_type = |ty: &TypeRef| wire_type(schema, ty);
     let fields = |fields: &[FieldDecl]| -> BTreeMap<String, TypeRef> {
         let wire = |f: &FieldDecl| match wire_type(&f.ty) {
             inner if f.optional && !matches!(inner, TypeRef::Option { .. }) => TypeRef::Option {
