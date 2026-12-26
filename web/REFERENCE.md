@@ -468,13 +468,15 @@ use. If there are none, `blocked_by` gives the reasons.
 
 ### Escaped paths and redirects
 
-The default `location` reader requires each literal to be an identifier.
-The publisher, browser and static host split paths at slashes, decode each
-segment once as UTF-8 and match literals case-sensitively. For example,
+The `location` reader checks links on the web and opens addresses on native
+hosts. The reader, publisher, browser and static host split paths at slashes,
+decode each segment once as UTF-8 and match literals case-sensitively. For example,
 `/%2B/:id` matches both `/+/x` and `/%2b/x`. Capturing `%252F` gives `%2F`.
 
 The web build rejects route literals with an escaped slash (`%2F`), backslash
-(`%5C`), NUL (`%00`), a malformed escape or invalid UTF-8.
+(`%5C`), NUL (`%00`), a malformed escape or invalid UTF-8. A `path()` link to a
+route with an escaped literal prints the canonical path. `path("studio")` for
+`studio "/a b/studio"` is `/a%20b/studio`.
 
 When neither `web_routes.client_shell` nor `web.snapshots` is set, the build
 includes a fully escaped spelling of each non-root literal path in `routes.json`.
