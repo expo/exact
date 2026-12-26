@@ -3,6 +3,8 @@ import UIKit
 
 @inline(__always)
 private func outerShadowLayers<T: UIView>(_: T, _: UInt32) -> [CALayer] { [] }
+@inline(__always)
+private func resizeOuterShadows<T: UIView>(_: T, _: UInt32, with _: CALayer) {}
 
 /// Session-owned model transforms.
 @MainActor
@@ -237,11 +239,11 @@ private final class PresentationPolicy {
   var background: BackgroundTransition?
   private var previous: [ObjectIdentifier: [String: CGFloat]] = [:]
   private var layers: [CALayer] = []
-  private var fadingShadows: [CALayer] = []
+  private var shadows: [CALayer] = []
   private let keys = [
     "transform.scale.x", "transform.scale.y", "opacity", "transform.translation.x",
     "transform.translation.y", "bounds.size.height", "position.y", "bounds.size.width",
-    "position.x", "transform.rotation.z",
+    "position.x", "transform.rotation.z", "shadowPath",
   ]
   init(_ row: ExactSceneTransform) { self.row = row }
 
@@ -258,12 +260,11 @@ private final class PresentationPolicy {
   private func clearAnimations() {
     background?.cancel()
     background = nil
-    for layer in layers {
-      if row.continuous != 0 { layer.cornerCurve = .circular }
+    for layer in layers where row.continuous != 0 { layer.cornerCurve = .circular }
+    for layer in layers + shadows + shadows.compactMap(\.mask) {
       for key in keys { layer.removeAnimation(forKey: "exact." + key) }
     }
-    for layer in fadingShadows { layer.removeAnimation(forKey: "exact.opacity") }
-    fadingShadows.removeAll()
+    shadows.removeAll()
     layers.removeAll()
     previous.removeAll()
   }
@@ -310,9 +311,17 @@ private final class PresentationPolicy {
       background.painted(target, reduced: UIAccessibility.isReduceMotionEnabled)
     }
     if row.transitions == 64 && row.continuous == 0 { return }
-    if !transformsOnly && row.transitions & 2 != 0 {
-      fadingShadows = outerShadowLayers(host, row.node)
+    // Outer shadows are siblings of the face and play copies of its tracks. A new one joins them.
+    let face = faceLayer(layers)
+    let outer = outerShadowLayers(host, row.node)
+    let joining = outer.filter { !shadows.contains($0) }
+    if !joining.isEmpty {
+      for key in keys {
+        guard let track = face?.animation(forKey: "exact." + key) else { continue }
+        for shadow in joining { shadow.add(track, forKey: "exact." + key) }
+      }
     }
+    shadows = outer
     for layer in layers {
       if row.continuous != 0 { layer.cornerCurve = .continuous }
       guard row.transitions != 0 else { continue }
@@ -330,8 +339,8 @@ private final class PresentationPolicy {
       ) {
         let old = values.updateValue(value, forKey: key)
         let name = "exact." + key
-        // Only the face owns the fade, including its starting point on reversal.
-        let mirrors = key == "opacity" && layer === faceLayer(layers) ? fadingShadows : []
+        // The face alone supplies the starting point on reversal.
+        let mirrors = layer === face ? shadows : []
         func cancel() {
           layer.removeAnimation(forKey: name)
           for shadow in mirrors { shadow.removeAnimation(forKey: name) }
@@ -400,6 +409,9 @@ private final class PresentationPolicy {
         }
       }
       previous[id] = values
+    }
+    if !transformsOnly, row.transitions & 24 != 0, !shadows.isEmpty, let face {
+      resizeOuterShadows(host, row.node, with: face)
     }
   }
 }

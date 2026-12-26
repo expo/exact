@@ -985,6 +985,51 @@ final class SessionView: UIView {
         _ = presenter.release(id)
         check(hidden && shown && follows && outer.allSatisfy { $0.animation(forKey: fadeKey) == nil },
               "the outer shadows did not follow the highlight opacity")
+
+        // A box that moves and grows, turns back halfway and then takes one more shadow.
+        row.transitions = 4 | 8
+        (row.angle, row.scale, row.scale_y) = (0, 1, 1)
+        (row.translate_timing.duration, row.height_timing.duration) = (0.8, 0.8)
+        func grow(_ height: CGFloat, _ x: Float) {
+            row.tx = x
+            s.transform = row
+            presenter.sync(id, on: self)
+            (box.bounds.size.height, box.center.y) = (height, height / 2)
+            presenter.finish(in: self)
+        }
+        func copies(_ count: Int) -> Bool {
+            ["transform.translation.x", "bounds.size.height", "position.y"].allSatisfy { key in
+                let tracks = ([box.layer] + (shadows[id] ?? [])).map { layer -> [Double] in
+                    guard let track = layer.animation(forKey: "exact." + key) as? CABasicAnimation else { return [] }
+                    return [track.beginTime, track.duration]
+                        + [track.fromValue, track.toValue].map { ($0 as! NSNumber).doubleValue }
+                }
+                return tracks.count == count + 1 && tracks.allSatisfy { !$0.isEmpty && $0 == tracks[0] }
+            }
+        }
+        // Core Animation keeps a track on a layer in the tree until the clock of the layer ends it.
+        let late = CALayer()
+        for shadow in outer + [late] { layer.addSublayer(shadow) }
+        func hold(_ speed: Float, _ time: Double) {
+            for l in [box.layer, late] + outer { (l.speed, l.timeOffset) = (speed, time) }
+            CATransaction.flush()
+        }
+        hold(0, 2)
+        grow(80, 0)
+        grow(160, 40)
+        let started = copies(2)
+        hold(0, 2.4)
+        grow(80, 0)
+        let turned = copies(2)
+        shadows[id] = outer + [late]
+        presenter.finish(in: self)
+        let joined = copies(3)
+        _ = presenter.release(id)
+        let left = shadows[id]!.flatMap { $0.animationKeys() ?? [] }
+        check(started && turned && joined && left.isEmpty,
+              "the outer shadows did not follow the moving box")
+        hold(1, 0)
+        for shadow in outer + [late] { shadow.removeFromSuperlayer() }
         shadows.removeValue(forKey: id)
         s.effects.removeValue(forKey: id)
         applyNativeAppearance(id)
@@ -1426,7 +1471,7 @@ final class SessionView: UIView {
             "only-top-sheet": ["the inner sheet bypassed the outer sheet"],
             "stale-gradient": ["the gradient reversed or missed the box"],
             "flush-gesture": ["gesture drew before the rest of the frame"],
-            "omit-fade-shadow": ["the outer shadows did not follow the highlight opacity"],
+            "omit-fade-shadow": ["the outer shadows did not follow the highlight opacity", "the outer shadows did not follow the moving box"],
             "omit-translation-shadow": ["translation missed the shadow"],
             "omit-gesture-shadow": ["outer shadow missed the first gesture sample"],
             "scroll-surface-occludes": ["front scroller hides overflowing control behind it"],
