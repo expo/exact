@@ -2170,6 +2170,7 @@ grow = [
   [1, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
   [18, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
   [2, "Index once what each element of a plan holds. Admission asks a selection group, a hidden box and a line that shrinks to its box what they hold."],
+  [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
 ]
 
 [[piece]]
@@ -3367,6 +3368,7 @@ grow = [
   [9, "Compile only the plan validator that a product selects."],
   [27, "Index once what each element of a plan holds. Admission asks a selection group, a hidden box and a line that shrinks to its box what they hold."],
   [13, "Keep a query's panic in its call, and follow deletions and broken links in dev. Three gaps for an app that brings its own Rust:"],
+  [89, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
 ]
 
 [[piece]]
@@ -6508,6 +6510,7 @@ grow = [
   [5, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
   [2, "A blurred inset shadow draws the same way on screen and in a picture, and its spread keeps the authored opacity."],
   [35, "A large paste into a macOS textarea is reported once, and AppKit's own edits have the names of a browser."],
+  [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
 ]
 
 [[piece]]
