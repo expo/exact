@@ -188,7 +188,10 @@ fn a_dead_press_says_where_its_rows_show() {
     }
     // A native button's press restyles no child. One that the app draws does.
     for (look, native) in [("", true), (" appearance=\"none\"", false)] {
-        let button = format!("button press=flip{look}:\n{}", nested(&held("view#dot")));
+        let button = format!(
+            "button press=flip aria-label=\"A\"{look}:\n{}",
+            nested(&held("view#dot"))
+        );
         let alone = row("", &button).replace(" press=flip role=\"button\" aria-label=\"Row\"", "");
         let message = warned(&alone).unwrap();
         assert!(message.starts_with(start), "{message}");

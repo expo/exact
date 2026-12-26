@@ -56,6 +56,8 @@ export function registerChildLooks(publish, visit) {
     visit(publish(`child-looks-${dev}`, source, dev), async (page, url) => {
       await page.goto(url.href);
       await page.emulateMedia({reducedMotion: 'reduce'});
+      // A headless browser's pointer can start at the corner, over the first row.
+      await page.mouse.move(600, 600);
       const at = name => page.getByTestId(name);
       const style = (name, row) => at(name).evaluate((node, row) => getComputedStyle(node)[row], row);
       const opacity = () => Promise.all(['one dot', 'two dot', 'one held', 'two held', 'outer mark', 'inner mark']
