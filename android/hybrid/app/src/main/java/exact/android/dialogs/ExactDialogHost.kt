@@ -161,6 +161,7 @@ internal class ExactDialogHost(
         var backdropInsetsApplied: Boolean = false,
         var lastCardGravity: Int = 0,
         var lastSurfaceBg: Int = Int.MIN_VALUE,
+        var lastGround: Int = Int.MIN_VALUE,
         var contentHeightDp: Float = 0f,
         var barInsets: SheetBarInsets = SheetBarInsets(0, 0),
         var lastBars: SheetBars? = null,
@@ -907,6 +908,7 @@ internal class ExactDialogHost(
                     }
                 }
             },
+            gradients = scene.gradients,
         )
         card.clipToOutline = true
         lateinit var sheetCanvas: ExactCanvasView
@@ -1174,8 +1176,11 @@ internal class ExactDialogHost(
             }
             val bottomRadiusPx = if (spec.kind == 3) topRadiusPx else 0f
             if (backdrop != null) {
-                if (surfaceBg != record.lastSurfaceBg) {
-                    record.surfaceLuminance = if (surfaceBg == Color.TRANSPARENT) null else Color.luminance(surfaceBg)
+                val ground = scene.gradients.bottomColor(node.id, surfaceBg)
+                card.syncGradient(node.takeIf { ground != Color.TRANSPARENT && scene.gradients.hasGradient(it.id) })
+                if (ground != record.lastGround) {
+                    record.surfaceLuminance = if (ground == Color.TRANSPARENT) null else Color.luminance(ground)
+                    record.lastGround = ground
                 }
                 val bars = sheetBars(
                     record.barInsets, card.paddingBottom, record.surfaceLuminance,
