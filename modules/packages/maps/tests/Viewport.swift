@@ -8,9 +8,10 @@ import enum ExactModules.ModuleCallError
   _ map: MapInstance, _ camera: MKMapView, _ center: MapCenter, _ zoom: Double,
   _ wait: @MainActor (UInt, () -> Bool) -> Void
 ) throws {
+  let double = "@2x.png"
   let folder = Bundle.main.resourceURL!.appendingPathComponent("assets")
   try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-  for name in ["shop@2x.png", "shop-on@2x.png"] {
+  for name in ["shop\(double)", "shop-on\(double)"] {
     let bitmap = NSBitmapImageRep(
       bitmapDataPlanes: nil, pixelsWide: 80, pixelsHigh: 120, bitsPerSample: 8, samplesPerPixel: 4,
       hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -32,7 +33,7 @@ import enum ExactModules.ModuleCallError
   func view() -> MKAnnotationView? { camera.view(for: pin()) }
   let price = MapMarker(id: "flat", coordinate: center, label: "$249")
 
-  try place(shop("assets/shop@2x.png"), mapType: .satellite)
+  try place(shop("assets/shop\(double)"), mapType: .satellite)
   wait(#line) { view() != nil }
   let (first, shown) = (pin(), view()!)
   let point = camera.convert(first.coordinate, toPointTo: camera)
@@ -43,7 +44,7 @@ import enum ExactModules.ModuleCallError
   precondition(camera.preferredConfiguration is MKImageryMapConfiguration)
 
   let image = shown.image
-  try place(shop("assets/shop-on@2x.png", 100), price)
+  try place(shop("assets/shop-on\(double)", 100), price)
   precondition(pin() === first && view() === shown && shown.image !== image)
   precondition(abs(shown.convert(shown.bounds, to: camera).midX - point.x - 100) < 1)
   precondition(camera.preferredConfiguration is MKStandardMapConfiguration)
@@ -52,11 +53,11 @@ import enum ExactModules.ModuleCallError
   precondition(view() === shown && camera.annotations.count == 2)
 
   // The price has no priority and stays. The shop returns as soon as it has room.
-  try place(shop("assets/shop@2x.png", 0, 1), price)
+  try place(shop("assets/shop\(double)", 0, 1), price)
   wait(#line) { view()?.isHidden == true }
-  try place(shop("assets/shop@2x.png", 100, 1), price)
+  try place(shop("assets/shop\(double)", 100, 1), price)
   wait(#line) { view()?.isHidden == false }
-  try place(shop("assets/shop@2x.png", 0), price)
+  try place(shop("assets/shop\(double)", 0), price)
   wait(#line) { camera.annotations.allSatisfy { camera.view(for: $0)?.isHidden == false } }
 
   // The session hands every prop over as text.

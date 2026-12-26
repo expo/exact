@@ -1234,7 +1234,8 @@ test('standard map hides a covered marker until there is room', async () => {
       {id: 'station', coordinate, label: 'Central Station', collisionPriority: 1, ...more},
       {id: 'flat', coordinate, label: '$249'}]});
     const emitted = [];
-    const view = new View({element: document.body, props: props(), implementation: {styleUrl: '/style.json', images: {'assets/shop.png': '/shop.png'}},
+    const double = 'assets/shop' + '@2x.png';
+    const view = new View({element: document.body, props: props(), implementation: {styleUrl: '/style.json', images: {'assets/shop.png': '/shop.png', [double]: '/shop.png'}},
       events: {emit: (...args) => emitted.push(args)}});
     const root = view.host.shadowRoot;
     const [station, price] = ['station', 'flat'].map(id => view.markers.get(id).getElement());
@@ -1255,9 +1256,9 @@ test('standard map hides a covered marker until there is room', async () => {
     view.setProps(props({collisionPriority: undefined}));
     states.push(seen());
     const first = view.markers.get('station');
-    const look = () => [station.childElementCount, station.textContent, station.style.translate];
+    const look = () => [station.childElementCount, station.textContent, station.style.translate, station.querySelector('img')?.style.zoom];
     const looks = [];
-    for (const image of ['assets/shop.png', undefined]) {
+    for (const image of ['assets/shop.png', double, undefined]) {
       view.setProps(props({collisionPriority: undefined, image, anchor: 'bottom'}));
       looks.push(look());
     }
@@ -1270,7 +1271,7 @@ test('standard map hides a covered marker until there is room', async () => {
   const [both, one] = [['visible', 'visible'], ['hidden', 'visible']];
   expect(result.states).toEqual([one, both, one, both, both]);
   expect(result.focused).toEqual([true, false]);
-  expect(result.looks).toEqual([[1, '', '0px -50%'], [0, 'Central Station', '']]);
+  expect(result.looks).toEqual([[1, '', '0px -50%', '1'], [1, '', '0px -50%', '0.5'], [0, 'Central Station', '', undefined]]);
   expect(result.kept).toBe(true);
   expect(result.emitted).toEqual(['unavailable: Use a collisionPriority fr', 'unavailable: Add assets/none.png to the']);
 });

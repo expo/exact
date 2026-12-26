@@ -747,7 +747,7 @@ place. Children can stand in `if` and `for`. In a loop, the `key` is the
 
 ```contract
 for shop in shops key=shop.id:
-  map-marker coordinate=shop.at label=shop.name image=(shop.id == chosen ? "assets/shop-on@2x.png" : "assets/shop@2x.png") anchor="bottom"
+  map-marker coordinate=shop.at label=shop.name image=(shop.id == chosen ? "assets/shop-on.png" : "assets/shop.png") anchor="bottom"
 ```
 
 A list that is already in state can also be bound to `polylines`, `polygons`

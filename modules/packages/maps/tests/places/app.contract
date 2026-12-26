@@ -57,7 +57,7 @@ component App:
           if !filtered:
             map-polyline id="metro" coordinates=[west, east] color="#d42e12" width=6 zIndex=1
           for place in places key=place.id:
-            map-marker coordinate=place.at label=place.name image=(selected == place.id ? "assets/cafe-on@2x.png" : "assets/cafe@2x.png") anchor="bottom"
+            map-marker coordinate=place.at label=place.name image=(selected == place.id ? "assets/cafe-on.png" : "assets/cafe.png") anchor="bottom"
           map-marker id="platform" coordinate=platform label="Central Station" collisionPriority=1
           map-marker id="flat" coordinate=station label="$249"
         if card:

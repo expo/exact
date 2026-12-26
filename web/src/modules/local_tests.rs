@@ -383,7 +383,7 @@ fn a_map_publishes_its_pictures_and_may_miss_optional_fields() {
     let plan = crate::plan::Plan::new(&compiled);
     let mut images = crate::assets::map_images(&plan);
     images.sort();
-    assert_eq!(images, ["assets/cafe-on@2x.png", "assets/cafe@2x.png"]);
+    assert_eq!(images, ["assets/cafe-on.png", "assets/cafe.png"]);
 
     let api = super::local::provider_api(&maps::projected(true));
     let optional = serde_json::json!(TypeRef::Option {
