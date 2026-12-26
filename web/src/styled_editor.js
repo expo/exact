@@ -244,7 +244,10 @@ function styledEditor(){
   }
   // Replace a range of the visible text. All of it stands for the whole source.
   function edit(a,b,size,data,type,prior){
-    const all=a===0&&b===size,left=all?0:sourceAt(a,true);
+    const all=a===0&&b===size;
+    let left=all?0:sourceAt(a,true);
+    // The start of an item's line is before the spaces that its level replaces.
+    if(/LineBackward$/.test(type))left=n._indents?.find(([,j])=>j===left)?.[0]??left;
     return splice(left,all?value.length:b===a?left:sourceAt(b,false),data,type,prior);
   }
 /*beforeinput{*/  // An edit that the editor makes itself has no event of the browser before it.
@@ -362,8 +365,10 @@ function styledEditor(){
       const back=e.inputType.endsWith('Backward'),near=e.getTargetRanges()[0];
       let a=visibleAt(start),b=visibleAt(end),done;
       if(a===b){
-        // The indentation of an item goes one character at a time before its line joins another.
-        if(back&&n._indents.some(([i,j])=>i<start&&start<=j))done=splice(start-1,start,'',e.inputType);
+        // The indentation of an item goes before its line joins another, one character at a time
+        // unless a word or the line is deleted.
+        const indent=back&&n._indents.find(([i,j])=>i<start&&start<=j);
+        if(indent)done=splice(e.inputType==='deleteContentBackward'?start-1:indent[0],start,'',e.inputType);
         else if(shown[back?a-1:b]==='\n')back?a--:b++;
         else if(near&&!near.collapsed){
           // Firefox also removes the line break after a space that ends its line.

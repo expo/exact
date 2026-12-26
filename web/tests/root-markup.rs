@@ -113,11 +113,11 @@ fn fixed_markdown_keeps_its_formatting_on_an_interactive_page() {
 }
 
 #[test]
-fn a_static_route_has_no_marker_rules_of_changing_markdown() {
+fn a_static_route_has_no_rules_of_changing_markdown_or_its_field() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("app.json"),
-        r#"{"name":"Notes","app":{"id":"dev.exact.notes","name":"Notes"},"web_live_markdown":true}"#,
+        r#"{"name":"Notes","app":{"id":"dev.exact.notes","name":"Notes"},"web_live_markdown":true,"web_styled_markdown":true}"#,
     )
     .unwrap();
     std::fs::write(
@@ -127,6 +127,7 @@ fn a_static_route_has_no_marker_rules_of_changing_markdown() {
   home "/" render=build
 component App:
   state count = 0
+  state draft = ""
   action more:
     if count < 3:
       count = count + 1
@@ -137,6 +138,7 @@ component App:
       if top(nav).name == "note":
         button "Add" press=more
         text `- item ${count}` markup="markdown"
+        textarea aria-label="Draft" markup="markdown" bind=draft
       if top(nav).name == "home":
         a href="/note"
           text "Note"
@@ -153,7 +155,9 @@ component App:
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     for (file, expected) in [("index.html", false), ("note/index.html", true)] {
         let html = std::fs::read_to_string(out.join(file)).unwrap();
-        assert_eq!(html.contains("[data-exact-layout=i]"), expected, "{file}");
+        for rule in ["[data-exact-layout=i]", "[data-exact-line]"] {
+            assert_eq!(html.contains(rule), expected, "{file} {rule}");
+        }
     }
 }
 

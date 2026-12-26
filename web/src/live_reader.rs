@@ -74,6 +74,8 @@ impl markup_tree::Lower for Runs {
         Self::Text {
             text: bars.into(),
             role: exact_markdown::Role::Ink,
+            // The element around the marker has its size.
+            scale: 1.0,
             ..marker.clone()
         }
     }

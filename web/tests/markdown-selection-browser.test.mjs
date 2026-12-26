@@ -580,7 +580,7 @@ component App:
 test('changing Markdown and its field keep the lists, quotes and code of fixed Markdown',async()=>{
   const app=mkdtempSync(join(tmpdir(),'exact-structure-')),out=join(app,'site');
   const long='Ask both teams which list they keep';
-  const source=`# Plan\n\n- ${long}\n  - Sales\n    - North\n- [x] Done\n\n3. three\n\n> Quoted\n> > Inner\n> - ${long}\n\n\`\`\`\nlet a;\n\`\`\`\n\n---`;
+  const source=`# Plan\n\n- ${long}\n  - Sales\n    - North\n- [x] Done\n\n3. three\n\n> Quoted\n> > Inner\n> - ${long}\n>     - Small\n\n\`\`\`\nlet a;\n\`\`\`\n\n---`;
   let browser,server;
   try{
     writeFileSync(join(app,'app.json'),JSON.stringify({name:'Notes',app:{name:'Notes',id:'dev.exact.notes'},
@@ -628,9 +628,13 @@ test('changing Markdown and its field keep the lists, quotes and code of fixed M
     await live.locator('li').first().waitFor();
     const fixed=await outline('fixed');
     // A wrapped line, without its hanging space, starts under the text of its item, one step in for each level.
-    expect(fixed.filter(([,,edges])=>edges.length).map(([,,edges])=>edges)).toEqual([[40],[80],[120],[40],[40],[40]]);
+    expect(fixed.filter(([,,edges])=>edges.length).map(([,,edges])=>edges)).toEqual([[40],[80],[120],[40],[40],[40],[120]]);
     expect(await outline('live')).toEqual(fixed);
     expect(await live.getByText('Quoted').evaluate(n=>getComputedStyle(n).opacity)).toBe('0.62');
+    // The bar of a quoted item is as small as its bullet, which has a wrapper of its own.
+    const bar=id=>page.getByTestId(id).getByText('▎').last().evaluate(n=>getComputedStyle(n).fontSize);
+    expect(await bar('fixed')).toBe('12px');
+    expect(await bar('live')).toBe('12px');
 
     await page.getByRole('button',{name:'Edit'}).click();
     const field=page.getByLabel('Draft');
@@ -638,7 +642,7 @@ test('changing Markdown and its field keep the lists, quotes and code of fixed M
     const lines=()=>field.evaluate(n=>[...n.children].map(line=>
       ['line','level','quote'].map(name=>line.getAttribute('data-exact-'+name)??'').join(' ').trim()));
     expect(await lines()).toEqual(['h1','','bullet 1','bullet 2','bullet 3','done 1','','ordered 1','',
-      'body  1','body  2','bullet 1 1','','fence','code','fence','','rule']);
+      'body  1','body  2','bullet 1 1','bullet 3 1','','fence','code','fence','','rule']);
     const text=n=>field.locator('[data-exact-line]',{hasText:n}).last().evaluate(line=>{
       const left=line.parentElement.getBoundingClientRect().left;
       return [...line.children].filter(n=>!n.hasAttribute('data-exact-marker')).flatMap(n=>
@@ -649,6 +653,12 @@ test('changing Markdown and its field keep the lists, quotes and code of fixed M
     const style=(kind,name)=>field.locator(`[data-exact-line=${kind}]`).first().evaluate((n,name)=>getComputedStyle(n)[name],name);
     expect(await style('code','backgroundColor')).not.toBe('rgba(0, 0, 0, 0)');
     expect(await style('rule','backgroundImage')).toContain('gradient');
+    // A quotation dims its whole line, with the bullet of an item.
+    expect(await field.locator('[data-exact-marker]').evaluateAll(n=>n.map(n=>
+      getComputedStyle(n).opacity*getComputedStyle(n.parentElement).opacity))).toEqual(Array(7).fill(.62));
+    // Without a layer around the defaults, their higher specificity would win.
+    await page.addStyleTag({content:':where([data-exact-line=code]){background-color:rgb(1,2,3)}'});
+    expect(await style('code','backgroundColor')).toBe('rgb(1, 2, 3)');
     expect(await field.getByText('Done').evaluate(n=>getComputedStyle(n).textDecorationLine)).toBe('line-through');
 
     // The lines are elements. Keys cross them as they cross the lines of plain text.
@@ -688,6 +698,18 @@ test('changing Markdown and its field keep the lists, quotes and code of fixed M
       await put(value,start,end);
       for(const key of keys)await page.keyboard.press(key);
       expect(await state(),JSON.stringify([value,start,keys])).toEqual(after);
+    }
+    // Commands without a key on every platform, such as Command-Backspace. A plain field gives the same text.
+    const cdp=await page.context().newCDPSession(page);
+    for(const [command,value,start,after] of [
+      ['deleteToBeginningOfLine','one\ntwo',4,['onetwo',3,3]],
+      ['deleteToBeginningOfLine','- one\n  - two',8,['- one\n- two',6,6]],
+      ['deleteToBeginningOfLine','- one\n  - two',12,['- one\no',6,6]],
+      ['deleteWordBackward','- one\n  - two',8,['- one\n- two',6,6]],
+    ]){
+      await put(value,start);
+      await cdp.send('Input.dispatchKeyEvent',{type:'rawKeyDown',commands:[command]});
+      expect(await state(),command+start).toEqual(after);
     }
 
     // The preview keeps the element of an item that stays, and drops a number that goes.

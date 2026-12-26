@@ -351,7 +351,7 @@ On iOS and macOS every `format` command edits the native text area, and VoiceOve
 
 Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
 
-List items hang and nest in this field. It dims a quotation beside a bar for each level, strikes through a done task, shades fenced code and draws a divider as a line. Each paragraph is an element with these attributes, which a style sheet on the page can select:
+List items hang and nest in this field. It dims each paragraph of a quotation beside a bar for each level, strikes through a done task, shades fenced code and draws a divider as a line. Each paragraph is an element with these attributes, which a style sheet on the page can select:
 
 - `data-exact-line` names the kind: `body`, `h1` to `h6`, `bullet`, `ordered`, `task`, `done`, `rule`, `fence`, `code`, `footnote`, `table`, `embed`, `image` or `video`. A blank line has none.
 - `data-exact-level` is the level of a list item, from 1.

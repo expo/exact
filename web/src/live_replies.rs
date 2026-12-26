@@ -27,7 +27,7 @@ background:var(--exact-bar,none 0)/var(--exact-bars) 100% no-repeat,\
 var(--exact-rule,none) 0/100% 1px no-repeat content-box}\
 [data-exact-level]{--exact-hang:1.5em;text-indent:calc(-1*var(--exact-hang))}\
 [data-exact-line=ordered]{--exact-hang:2.5em}\
-[data-exact-marker]{opacity:.62}\
+[data-exact-line]:not([data-exact-quote])>[data-exact-marker]{opacity:.62}\
 [data-exact-marker]::after{content:'\\9';tab-size:var(--exact-hang)}\
 [data-exact-quote]{opacity:.62;--exact-bar:repeating-linear-gradient(90deg,currentColor 0 3px,transparent 3px 14px) 0}\
 [data-exact-quote]:dir(rtl){--exact-bar:repeating-linear-gradient(-90deg,currentColor 0 3px,transparent 3px 14px) 100%}\
@@ -109,10 +109,6 @@ impl Replies {
             box-sizing:border-box;padding-inline-start:28px;--exact-padding-inline-start:28px;\
             &:dir(ltr){--exact-padding-left:28px}&:dir(rtl){--exact-padding-right:28px}}}");
         css.push_if(self.styled || self.upgrades(), "[data-exact-editor][contenteditable]{white-space:pre-wrap;overflow-wrap:anywhere}[data-exact-editor][contenteditable]:empty::before{content:attr(placeholder);color:GrayText;pointer-events:none}");
-        css.push_if(
-            self.markdown_editor && (self.styled || self.upgrades()),
-            LINES,
-        );
     }
 
     pub fn select_reader(&mut self, site: usize, text: Code) {
@@ -265,6 +261,10 @@ pub fn editor(plan: &Plan, site: usize, tag: &str, attrs: &mut Vec<String>) -> S
         let markup = props::has_prop(plan, site, PropId::Markup);
         if atoms || markup {
             attrs.push("'data-exact-editor':''".into());
+        }
+        let replies = &plan.facts.replies;
+        if markup && (replies.styled || replies.upgrades()) {
+            plan.facts.part_rules.borrow_mut().insert(LINES.into());
         }
         if plan.facts.replies.handle_sites.contains(&site) {
             return ",handles:true".into();
