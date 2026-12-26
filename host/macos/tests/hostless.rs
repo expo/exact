@@ -1286,7 +1286,9 @@ fn macos_wave6_dogfood_regressions_hold() {
     assert!(session.contains(r#"case "submit": return timed { deliverAppFieldSubmit(self, id) }"#));
 
     // 6. Router split columns, live-clock-before-open ordering, and Direct Metal World fixes.
-    assert!(router.contains("SlotKey(outlet: e.outlet, column: e.column)"));
+    assert!(router.contains(
+        "SlotKey(outlet: e.outlet, column: e.column, sidebar: e.node == mountedSidebar)"
+    ));
     let install_idx = session.find("installAppClock(self, raw)").unwrap();
     let open_idx = session.find("openAppSession(self, raw, startURL)").unwrap();
     assert!(
