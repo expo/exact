@@ -12038,7 +12038,9 @@ rename the `…` router; the snapshot reader reserves that binding for entry dat
 
 ### `snapshot-refresh`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+widget …: `refresh` names `…` of the root component; give it the type `{ date: number, props: … }[]`, with the date in Unix milliseconds
+```
 
 ### `snapshot-request`
 

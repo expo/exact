@@ -62,8 +62,9 @@ fn safe_area(value: &Value, column: Column) -> Option<Declaration> {
     ))
 }
 
-// A class choice can omit a list's own padding on one arm. The product
-// evaluates that arm through the parser instead of the literal metric link.
+// A class choice can omit a list's own padding on one arm, and a windowed section's footer
+// chooses the margin below it. The product evaluates each arm through the parser instead of
+// the literal metric link.
 pub(super) fn product_literal(
     plan: &Plan,
     b: &BindingsRow,
@@ -79,12 +80,23 @@ pub(super) fn product_literal(
     } else {
         Roles::read(None)
     };
-    if !b.written
-        && matches!(
-            value.as_str(),
-            Some("-exact-grouped-list-bottom" | "-exact-grouped-compact-list-top")
-        )
-    {
+    // A Mac session opens in the web column.
+    let session = if column == Column::Mac {
+        Column::Web
+    } else {
+        column
+    };
+    let chosen = match value.as_str().filter(|_| !b.written) {
+        Some("-exact-grouped-list-bottom" | "-exact-grouped-compact-list-top") => Some(column),
+        // The section's top margin is a literal, which the session's column decides.
+        Some(
+            "-exact-grouped-section-bottom"
+            | "-exact-grouped-section-bottom-footer"
+            | "-exact-grouped-compact-section-bottom",
+        ) => Some(session),
+        _ => None,
+    };
+    if let Some(column) = chosen {
         return metric_with_roles(plan, b, value, column, allow_roles);
     }
     if value.as_str().and_then(calc::math_function).is_some()
@@ -92,12 +104,7 @@ pub(super) fn product_literal(
             .and_then(super::style_operand)
             .is_some_and(|p| p.accepts_math_input())
     {
-        let column = if column == Column::Mac {
-            Column::Web
-        } else {
-            column
-        };
-        return parse_in_column(plan, b, value, column);
+        return parse_in_column(plan, b, value, session);
     }
     parse_with_roles(plan, b, value, allow_roles)
 }
