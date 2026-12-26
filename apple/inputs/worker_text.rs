@@ -37,9 +37,12 @@ impl StyledPlatform for ContextStyledMeasure {
         self.request(r, 0)
     }
 
-    #[cfg(exact_native)]
     fn measure_single_line_field(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
         self.request(r, 1)
+    }
+
+    fn measure_field(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+        self.request(r, 2)
     }
 }
 

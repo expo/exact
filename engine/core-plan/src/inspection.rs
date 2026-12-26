@@ -243,7 +243,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
         };
         #[cfg(not(exact_core_no_std))]
-        if !apple && host != AdmissionHost::Portable && presentation::swipe_group(p, &b).is_some() {
+        if !apple && host != AdmissionHost::Portable && presentation::authored_swipe_group(p, &b) {
             emit("value.SwipeActions");
         }
         missing_typography |= !missing_typography
@@ -303,12 +303,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             emit(&format!("value.{key}"));
         }
         #[cfg(not(exact_core_no_std))]
-        if apple
+        let refused_transition = apple
             && matches!(key.as_str(), "style.transition" | "style.layout_transition")
-            && styles.is_none_or(|s| !presentation::transition_supported(p, &b, host, s.parse))
-        {
-            emit(&format!("value.{key}"));
-        }
+            && styles.is_none_or(|s| !presentation::transition_supported(p, &b, host, s.parse));
         let style = rule.and_then(Lower::style);
         // A style row nothing lowers asks no style link of its product.
         let lowered = b.kind == BindingKind::Style && !matches!(rule, Some(Lower::Metadata));
@@ -329,6 +326,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         let mut c = CheckedBinding {
             rule_idx,
             written: b.written,
+            #[cfg(not(exact_core_no_std))]
+            refused_transition,
+            #[cfg(not(exact_core_no_std))]
+            svg_transition: apple && key == "style.transition" && presentation::names_svg(p, &b),
             ..Default::default()
         };
         let mut closed = false;
@@ -524,6 +525,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             styled && b.is_style(StyleId::FlexDirection) && sites::reverses_scroll(p, &b);
         c.node_check |= c.reverse_scroll
             || c.check_press_target
+            || c.refused_transition
+            || c.svg_transition
             || c.refused_axis.is_some()
             || selected::needs_node_check::<SELECT>(&b, rule, c.computed);
         next += 1;
@@ -711,6 +714,16 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             let is_text = matches!(lookup(&key), Some(Lower::Node(k)) if k.is_text());
             (catalog::name(catalog::NODES, n.node_type.into()), is_text)
         });
+        if cfg!(not(exact_core_product))
+            && matches!(host, UIKit | AppKit)
+            && name == Some("Image")
+            && runs::in_text(&opt_outs.mounts, &n)
+            && !runs::run_symbol(p, &n)
+        {
+            let key = "nodes.image-in-text";
+            site(AdmissionSite::Node(node_id), key);
+            a.count_str(key, 1, true);
+        }
         node_counts[n.node_type as usize] += 1;
         arm_nodes += usize::from(n.arm.is_some());
         surface_nodes += usize::from(n.surface.is_some());
@@ -787,6 +800,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         && paragraph_menu_veto(p, &n).is_none() =>
                 {
                     Some("handlers.contextmenu-conditional")
+                }
+                E::Hover
+                    if !matches!(host, UIKit | AppKit)
+                        && p.takes_record(core::iter::once(p.handler(id)), 1, |_| true) =>
+                {
+                    Some("handlers.hover-event")
                 }
                 E::Drop if !node_bindings(p, &n).any(|b| b.is_prop(PropId::DropAccept)) => {
                     Some("handlers.drop-target")
@@ -1019,6 +1038,13 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             {
                 mark(location, "value.style.press_haptic", true);
             }
+            #[cfg(not(exact_core_no_std))]
+            // The vector catalogue checks the lists on the elements of a drawing.
+            if !sites::in_svg(&n)
+                && (checked.refused_transition || checked.svg_transition && name != Some("Svg"))
+            {
+                mark(AdmissionSite::Binding(id), &format!("value.{bname}"), true);
+            }
             if checked.reverse_scroll && matches!(name, Some("ScrollView" | "List")) {
                 mark(location, ReverseScroll.key(), true);
             }
@@ -1065,6 +1091,21 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         .is_some_and(|check| check(p, &n, &b)))
             {
                 mark(location, "value.style.transform_origin", true);
+            }
+            // The label that paints the box of a run draws solid edges only.
+            if cfg!(not(exact_core_product))
+                && matches!(host, UIKit | AppKit)
+                && rule
+                    .and_then(Lower::style)
+                    .is_some_and(|style| style.border_style_side().is_some())
+                && !matches!(
+                    b.direct_text(p),
+                    Some("none" | "hidden" | "solid" | "inset")
+                )
+                && name == Some("Text")
+                && runs::in_text(&opt_outs.mounts, &n)
+            {
+                mark(location, "value.style.border_style-run", true);
             }
             // A container declaration needs inherited invalidation on all its symbol descendants.
             if name != Some("Image")
@@ -1187,6 +1228,16 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         a.count(ordinal("node", catalog::NODES, ty as u16), count, true);
     }
     a.count_str("nodes.arm", arm_nodes, true);
+    // The web's page takes the click itself. A portable engine presents no gesture.
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    if host != AdmissionHost::Portable {
+        presentation::cancel_press_sites(p, |at| {
+            if let Some(at) = at {
+                site(at, presentation::CANCEL_PRESS);
+            }
+            a.count_str(presentation::CANCEL_PRESS, 1, true);
+        });
+    }
     if !theme::contextual(links) {
         a.count_str("nodes.surface", surface_nodes, true);
     }
@@ -1227,9 +1278,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     if let Some(walk) = paragraphs {
         walk(p, &mut a, &mut site);
     }
+    // The loop above has checked an image among the runs of a paragraph.
+    let placed =
+        |i| matches!(host, UIKit | AppKit) && node(i).node_type == vocab::NodeType::Image as u8;
     tree_gaps(
         &boxes,
-        |i| node(i).parent.map(|n| n.0 as usize),
+        |i| node(i).parent.filter(|_| !placed(i)).map(|n| n.0 as usize),
         supports_colour_roles(links.style_column) && links.property_mask & LITERAL_COLOURS == 0,
         |key| a.count_str(key, 1, true),
     );

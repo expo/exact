@@ -51,7 +51,9 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 
 ## Names, images and headings
 
-- Give an image an `alt`. Use `alt=""` for a decorative one. The web refuses an image with neither. The other hosts accept it without a warning, so check the web even if you do not ship it.
+- Give an image an `alt`. Use `alt=""` for a decorative one. An image inside a named control, such as `button aria-label="Add"`, or inside a box with `aria-hidden=true` needs neither.
+- Name a `dialog` with `aria-label`, or with `aria-labelledby` and the `id` of its heading. An alert can take its name from its first text.
+- The web refuses an image or a dialog that breaks these rules. On iOS, macOS, Android, Linux and Windows, `exact check` and the build warn, and the warning says what to add.
 - Use `h1` to `h6`, or `role="heading"` with `aria-level`. macOS reads a heading as plain text, so VoiceOver on a Mac cannot jump between them.
 - Name a control with `aria-label` in an app that ships on Linux or Windows. Both refuse `aria-labelledby`.
 - On iOS, macOS and Android, `aria-labelledby` names a control from a `text` with that `id`. Write a literal `id`, or give both attributes the same expression: `` text label id=`t-${id}` `` and `` input aria-labelledby=`t-${id}` ``. Use each `id` once.

@@ -345,7 +345,7 @@ fn warned_file(name: &str, src: &str) -> Vec<(String, u32, String)> {
 fn an_image_source_that_is_neither_a_symbol_nor_a_file_is_named_with_its_repair() {
     // habit-tracker, `EmptyState(symbol="sparkles")` drew a blank, and event-rsvp's
     // `symbol="calendar"` the same; the warning points at the call's own line.
-    let src = "use EmptyState from \"exact:content\"\ncomponent App\n  view\n    column\n      EmptyState(symbol=\"sparkles\", title=\"Nothing\", message=\"Add one\")\n      image \"gear\"\n      image \"banner\"\n";
+    let src = "use EmptyState from \"exact:content\"\ncomponent App\n  view\n    column\n      EmptyState(symbol=\"sparkles\", title=\"Nothing\", message=\"Add one\")\n      image \"gear\" alt=\"\"\n      image \"banner\" alt=\"\"\n";
     let got = warned_file("blank", src);
     assert_eq!(
         got.iter()
@@ -363,7 +363,7 @@ fn an_image_source_that_is_neither_a_symbol_nor_a_file_is_named_with_its_repair(
         "{got:?}"
     );
     // A role, an Apple name, a file, a URL, a computed source: all drawn.
-    let fine = "component App\n  state s = \"x\"\n  view\n    column\n      image \"symbol:heart\"\n      image \"symbol:sf/heart.text.square\"\n      image \"logo.png\"\n      image \"/img/logo\"\n      image \"https://example.com/a\"\n      image s\n";
+    let fine = "component App\n  state s = \"x\"\n  view\n    column\n      image \"symbol:heart\" alt=\"\"\n      image \"symbol:sf/heart.text.square\" alt=\"\"\n      image \"logo.png\" alt=\"\"\n      image \"/img/logo\" alt=\"\"\n      image \"https://example.com/a\" alt=\"\"\n      image s alt=\"\"\n";
     assert_eq!(warned(fine), []);
 }
 
@@ -751,7 +751,7 @@ const COMMAND: &str = "lower-command-id";
 #[test]
 fn a_command_to_an_id_no_element_has_is_named() {
     let app = |command: &str, attr: &str| {
-        format!("component App\n  action act\n    {command}\n  view\n    column\n      dialog {attr}\n        text \"Ask\"\n      button press=act\n        text \"Act\"\n")
+        format!("component App\n  action act\n    {command}\n  view\n    column\n      dialog {attr} aria-label=\"Ask\"\n        text \"Ask\"\n      button press=act\n        text \"Act\"\n")
     };
     for command in [
         "scrollIntoView(\"ask\", block=\"end\", behavior=\"smooth\")",

@@ -17,6 +17,10 @@ const APP: &str = r#"component App:
     said = text
   action post:
     postMessage("hello", "deck")
+  action finish:
+    postMessage("finish", "deck")
+  action finished:
+    said = "closed"
   action again:
     reload("mail")
   view:
@@ -24,17 +28,18 @@ const APP: &str = r#"component App:
       text "Above"
       iframe id="mail" "/mail.html" sandbox="" load=loaded width="100%"
       text `Loads ${loads}`
-      iframe id="deck" "/deck.html" sandbox="allow-scripts" message=heard width="100%"
+      iframe id="deck" "/deck.html" sandbox="allow-scripts" message=heard close=finished width="100%"
       text `Said ${said}`
       button "Post" press=post
       button "Again" press=again
+      button "Finish" press=finish
       column height=600 flex-shrink=0
         text "End"
 "#;
 const MAIL: &str = r#"<style>body{margin:0;height:60px;background:#00ff00}</style><body><script>document.body.style.background = "red"</script>"#;
 const DECK: &str = r#"<style>body{margin:0;height:80px;background:#0000ff}</style><input style="width:90%;height:30px" onfocus="parent.postMessage('focus', '*')" onkeydown="if (event.key == 'x') parent.postMessage('typed', '*')"><script>
 addEventListener("mousedown", () => parent.postMessage("press", "*"));
-addEventListener("message", event => { if (event.source !== null) return; parent.postMessage("heard " + event.data, "*"); location = "about:blank"; });
+addEventListener("message", event => { if (event.source !== null) return; if (event.data == "finish") return close(); parent.postMessage("heard " + event.data, "*"); location = "about:blank"; });
 </script>"#;
 
 /// Every widget of the window, in order.
@@ -68,6 +73,15 @@ async fn until(what: &str, mut done: impl FnMut() -> bool) {
             window().inspect(|window| window.close());
             panic!("{what}");
         }
+        glib::timeout_future(Duration::from_millis(20)).await;
+    }
+}
+
+/// Wait for a condition in a page.
+async fn settles(tab: &Tab, condition: &'static str) {
+    let start = Instant::now();
+    while tab.run(condition).await != Some(1.) {
+        assert!(start.elapsed() < Duration::from_secs(10), "{condition}");
         glib::timeout_future(Duration::from_millis(20)).await;
     }
 }
@@ -210,6 +224,9 @@ fn seeded_documents_show_between_native_text_and_talk_with_the_app() {
         )
         .await;
         until("the page scrolls", || top() < before).await;
+
+        press("Finish").emit_clicked();
+        says("Said closed").await;
         done.set(true);
         window.close();
     });
@@ -237,11 +254,18 @@ impl Tab {
     }
 
     fn open(app: Rc<App>, address: &str, page: Page) -> Self {
+        let tab = Self::within(Window::new(), app, address, page);
+        tab.mount.root.set_size_request(400, 300);
+        tab.window.set_child(Some(&tab.mount.root));
+        tab.window.present();
+        tab
+    }
+
+    /// A page for a window that has more in it.
+    fn within(window: Window, app: Rc<App>, address: &str, page: Page) -> Self {
         let (tx, actions) = mpsc::channel();
         let mut mount = Mount::new(tx, app);
-        mount.root.set_size_request(400, 300);
-        let window = Window::builder().child(&mount.root).build();
-        window.present();
+        mount.root.set_size_request(400, 60);
         let target = exact_scene::Target::new(1, 1, 1);
         let grant = Grant {
             visit: 1,
@@ -338,11 +362,16 @@ fn answer(mut stream: std::net::TcpStream, port: u16, seen: &Asked) {
         location = n == 20 ? "/go" : "GOES";
         for (let i = 0; i < 10; i++) setTimeout(add);
     }, 10)</script>"#;
+    let windows = r#"<body style="margin:0"><style>a,form,button{display:block;height:50px;margin:0}</style><a href="/linked" target="_blank">Link</a><button onclick="window.open('/scripted')">Open</button><form action="/search" target="_blank"><button name="q" value="tea">Search</button></form><form action="/mailed" method="post" target="_blank"><button>Mail</button></form><form action="/order" method="post"><button>Order</button></form><a href="/next">Next</a><script>window.open("/unasked")</script>"#;
     let next = if path == "/calm" { "/go" } else { "/next" };
     let race = race.replace("GOES", &goes).replace("FRAME", &frame);
     let body = format!(
         r#"<body style="margin:0"><style>a{{display:block;height:100px}}</style><a href="http://localhost:{port}/other">Out</a><a href="{next}">Next</a><a href="file:///etc/hostname">File</a><script>document.body.dataset.ran = 1; if (location.pathname == "/leave") location = "http://localhost:{port}/left"</script><button style="display:block;height:100px" onclick="location = 'http://localhost:{port}/left'">Leave</button><iframe hidden src="{inner}"></iframe>{race}"#
     );
+    let body = match path.as_str() {
+        "/windows" => windows.into(),
+        _ => body,
+    };
     if path == "/go" {
         let _ = write!(stream, "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/raced\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         return;
@@ -491,13 +520,264 @@ fn seeded_a_document_hears_a_text_with_every_character() {
         for action in tab.actions.try_iter() {
             match action {
                 Action::Approve(_, answer) => drop(answer.send(true)),
-                Action::Message(message) => heard = Some(message.text),
+                Action::Message(message) => heard = message.text,
                 _ => {}
             }
         }
         heard.is_some()
     }));
     assert_eq!(heard.as_deref(), Some("heard a\0é"));
+    tab.window.destroy();
+}
+
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool and WebKitGTK 6"]
+fn seeded_the_keyboard_opens_the_links_of_a_document_without_scripts() {
+    const LINKS: &str = r#"<p><a href="https://example.invalid/NAME/1">One</a> <a href="https://example.invalid/NAME/2">Two</a>"#;
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let list = opened.clone();
+    let app = Rc::new(App {
+        browse: Box::new(move |address| list.borrow_mut().push(address.to_owned())),
+        ..App::new(None)
+    });
+    let fixed = gtk4::Fixed::new();
+    let window = Window::builder().child(&fixed).build();
+    let button = |y| {
+        let button = gtk4::Button::with_label("App");
+        fixed.put(&button, 0., y);
+        button
+    };
+    let before = button(0.);
+    let documents = [("a", LINKS), ("b", LINKS), ("text", "Nothing to press")];
+    let mut y = 0.;
+    let tabs = documents.map(|(name, html)| {
+        y += 100.;
+        let page = Page::Document {
+            html: html.replace("NAME", name).into(),
+            scripts: false,
+        };
+        let tab = Tab::within(window.clone(), app.clone(), name, page);
+        fixed.put(&tab.mount.root, 0., y);
+        tab
+    });
+    let list = gtk4::ScrolledWindow::builder().height_request(20).build();
+    fixed.put(&list, 0., 270.);
+    let after = button(400.);
+    let page = Page::Document {
+        html: r#"<body data-keys="" onkeydown="this.dataset.keys += event.key">Type"#.into(),
+        scripts: true,
+    };
+    let typed = Tab::within(window.clone(), app.clone(), "typed", page);
+    fixed.put(&typed.mount.root, 0., 500.);
+    window.present();
+    let [a, b, text] = &tabs;
+    glib::MainContext::default().block_on(async {
+        until("the documents", || {
+            let loaded = tabs.iter().filter(|tab| tab.loads() == 1).count() == 3;
+            loaded && typed.loads() == 1 && a.view().can_focus() && b.view().can_focus()
+        })
+        .await;
+        let key = async |key: &str| {
+            input(&window, None, &["key", key]).await;
+        };
+        // Enter on the link that has the focus opens the address it leads to.
+        let opens = async |address: &str| {
+            let count = opened.borrow().len();
+            key("Return").await;
+            until(address, || opened.borrow().len() > count).await;
+            let last = opened.borrow().last().cloned().unwrap();
+            assert_eq!(last, format!("https://example.invalid/{address}"));
+        };
+        before.grab_focus();
+        for address in ["a/1", "a/2", "b/1", "b/2"] {
+            key("Tab").await;
+            opens(address).await;
+        }
+        key("Tab").await;
+        until("the list after a document", || list.has_focus()).await;
+        key("Tab").await;
+        until("the document without a link", || {
+            text.mount.root.has_focus()
+        })
+        .await;
+        key("Tab").await;
+        until("the end of the documents", || after.has_focus()).await;
+        key("shift+Tab").await;
+        until("the last document", || text.mount.root.has_focus()).await;
+        key("shift+Tab").await;
+        until("the list before it", || list.has_focus()).await;
+        for address in ["b/2", "b/1", "a/2", "a/1"] {
+            key("shift+Tab").await;
+            opens(address).await;
+        }
+        key("shift+Tab").await;
+        until("the start of the documents", || before.has_focus()).await;
+        // A press on another page moves the focus there. The last Tab stays behind.
+        key("Tab").await;
+        until("the first document", || a.view().has_focus()).await;
+        key("Tab").await;
+        settles(a, "Number(document.activeElement.textContent == 'Two')").await;
+        input(&window, Some((&typed.view(), 1., 1.)), &["click", "1"]).await;
+        until("the pressed page", || typed.view().has_focus()).await;
+        key("x").await;
+        settles(&typed, "Number(document.body.dataset.keys.endsWith('x'))").await;
+        assert_eq!(
+            typed.run("document.body.dataset.keys.length").await,
+            Some(1.)
+        );
+    });
+    window.destroy();
+}
+
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool and WebKitGTK 6"]
+fn seeded_a_web_page_sends_forms_and_opens_windows_only_when_its_sandbox_says_so() {
+    let (home, asked) = server();
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let list = opened.clone();
+    let app = Rc::new(App {
+        browse: Box::new(move |address| list.borrow_mut().push(address.to_owned())),
+        ..App::new(None)
+    });
+    let address = format!("{home}/windows");
+    glib::MainContext::default().block_on(async {
+        // The rows of the page, from the top.
+        let rows = [0, 1, 2, 3, 4, 5].map(|row| row as f32 * 50. + 25.);
+        let [link, script, search, mail, order, next] = rows;
+        let press = async |tab: &Tab, y: f32| {
+            input(&tab.window, Some((&tab.view(), 20., y)), &["click", "1"]).await;
+        };
+        let shut = Tab::new(app.clone(), &address, "allow-scripts");
+        until("the page", || shut.loads() == 1).await;
+        for y in rows {
+            press(&shut, y).await;
+        }
+        until("the last press", || {
+            shut.address() == format!("{home}/next")
+        })
+        .await;
+        assert_eq!(*opened.borrow(), [""; 0]);
+        shut.window.destroy();
+
+        let open = Tab::new(
+            app.clone(),
+            &address,
+            "allow-scripts allow-forms allow-popups",
+        );
+        until("the page with more", || open.loads() == 1).await;
+        for (y, path) in [
+            (link, "/linked"),
+            (script, "/scripted"),
+            (search, "/search?q=tea"),
+        ] {
+            press(&open, y).await;
+            until(path, || !opened.borrow().is_empty()).await;
+            assert_eq!(opened.take(), [format!("{home}{path}")]);
+        }
+        // An address would leave out what this form posts.
+        press(&open, mail).await;
+        press(&open, order).await;
+        until("a form", || open.address() == format!("{home}/order")).await;
+        open.window.destroy();
+        let heads = asked.lock().unwrap().clone();
+        let sent = heads.iter().filter(|(path, _)| path == "/order");
+        let methods: Vec<_> = sent.map(|(_, head)| head.starts_with("POST ")).collect();
+        assert_eq!(methods, [true]);
+        assert_eq!(*opened.borrow(), [""; 0]);
+    });
+}
+
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with WebKitGTK 6"]
+fn seeded_a_document_ends_its_messages_once() {
+    const PAGE: &str = r#"<script>addEventListener("message", event => {
+        if (event.source === null) parent.postMessage("last", "*");
+        else if (event.data == "last") { close(); parent.postMessage("late", "*"); }
+    }); parent.postMessage("ready", "*")</script>"#;
+    let page = Page::Document {
+        html: PAGE.into(),
+        scripts: true,
+    };
+    let mut tab = Tab::open(Default::default(), "/deck.html", page);
+    let heard = RefCell::new(Vec::new());
+    let hear = |tab: &Tab| {
+        for action in tab.actions.try_iter() {
+            match action {
+                Action::Approve(_, answer) => drop(answer.send(true)),
+                Action::Message(message) if message.active.upgrade().is_some() => {
+                    heard
+                        .borrow_mut()
+                        .push(message.text.unwrap_or("closed".into()));
+                }
+                _ => {}
+            }
+        }
+        heard.borrow().join(" ")
+    };
+    // WebKit reports the end of the process as it does a crash.
+    let end = |tab: &Tab| unsafe {
+        type End = unsafe extern "C" fn(*mut glib::gobject_ffi::GObject);
+        let library = libloading::Library::new(tab.mount.app.library).unwrap();
+        let end = library.get::<End>(b"webkit_web_view_terminate_web_process\0");
+        end.unwrap()(tab.view().upcast_ref::<glib::Object>().as_ptr());
+    };
+    let refused = |tab: &Tab| tab.view().is::<Label>();
+    glib::MainContext::default().block_on(async {
+        until("the document", || hear(&tab) == "ready").await;
+        tab.mount.ask(Ask::Post("end".into()));
+        until("the end", || hear(&tab) == "ready last closed").await;
+        // The document stays, and neither side hears the other.
+        tab.mount.ask(Ask::Post("end".into()));
+        assert_eq!(tab.run("1").await, Some(1.));
+        assert_eq!(hear(&tab), "ready last closed");
+        end(&tab);
+        until("the refusal", || refused(&tab)).await;
+        assert_eq!(hear(&tab), "ready last closed");
+
+        tab.mount.ask(Ask::Reload { whole: false });
+        until("the document again", || {
+            hear(&tab) == "ready last closed ready"
+        })
+        .await;
+        end(&tab);
+        until("the end of the process", || {
+            hear(&tab) == "ready last closed ready closed"
+        })
+        .await;
+        assert!(refused(&tab));
+    });
+    tab.window.destroy();
+}
+
+#[gtk4::test]
+#[ignore = "requires an isolated display with WebKitGTK 6"]
+fn seeded_a_document_is_as_wide_as_its_box_on_a_display_without_a_resolution() {
+    gtk4::Settings::default().unwrap().set_gtk_xft_dpi(0);
+    let page = Page::Document {
+        html: r#"<body style="margin:0"><div style="height:25vw">Wide</div>"#.into(),
+        scripts: false,
+    };
+    let fixed = gtk4::Fixed::new();
+    let window = Window::builder().child(&fixed).build();
+    let tab = Tab::within(window, Default::default(), "/wide.html", page);
+    fixed.put(&tab.mount.root, 0., 0.);
+    tab.window.present();
+    let mut height = None;
+    glib::MainContext::default().block_on(async {
+        until("a height", || {
+            for action in tab.actions.try_iter() {
+                match action {
+                    Action::Approve(_, answer) => drop(answer.send(true)),
+                    Action::Measured(measured) => height = measured.size,
+                    _ => {}
+                }
+            }
+            height.is_some()
+        })
+        .await;
+        assert_eq!(height, Some((400., 100.)));
+        assert_eq!(tab.run("innerWidth").await, Some(400.));
+    });
     tab.window.destroy();
 }
 

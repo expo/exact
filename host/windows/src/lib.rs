@@ -579,7 +579,7 @@ impl Program {
             #[cfg(feature = "before-unload")]
             ("close", 0) => false,
             #[cfg(feature = "resident")]
-            ("close" | "focus" | "hideWindow", 0) => false,
+            ("close" | "focus" | "hideWindow" | "requestFullscreen" | "exitFullscreen", 0) => false,
             #[cfg(feature = "shell")]
             ("showModal" | "close", 1) => false,
             ("scrollIntoView", 7) if cfg!(feature = "list-seek") => false,

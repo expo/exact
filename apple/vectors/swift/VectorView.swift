@@ -64,6 +64,12 @@ public final class VectorView: UIView {
   private var scrubTargets: [ChartScrubTarget] = []
   private var chartTitle: String?
   public var onScrub: ((ChartScrubTarget?) -> Void)?
+  #if VECTOR_MOTION
+    /// Set by the app. A change without it shows at once.
+    public var animation: VectorAnimation?
+    /// The last valid outline of each shape that moves. A flat one is not in the model.
+    private var outlines: [Int: CGPath] = [:]
+  #endif
   #if VECTOR_SEEDS
     public private(set) var geometryWrites = 0
     public private(set) var paintPasses = 0
@@ -116,9 +122,15 @@ public final class VectorView: UIView {
     }
     pathWires.removeAll()
     metricValues.removeAll()
+    #if VECTOR_MOTION
+      outlines.removeAll()
+    #endif
     self.record = newRecord
     if canReuse {
       for (node, layer) in zip(newRecord.nodes, layers) {
+        #if VECTOR_MOTION
+          layer.removeAllAnimations()
+        #endif
         applyGeometry(node, to: layer)
       }
     } else {
@@ -175,6 +187,9 @@ public final class VectorView: UIView {
       shape.lineCap = s.cap == .round ? .round : (s.cap == .square ? .square : .butt)
       shape.lineJoin = s.join == .round ? .round : (s.join == .bevel ? .bevel : .miter)
       shape.miterLimit = s.miter
+      #if VECTOR_MOTION
+        shape.dash(s)
+      #endif
       #if VECTOR_SEEDS
         if Self.seed == "butt" { shape.lineCap = .butt }
         if Self.seed == "nonzero" { shape.fillRule = .nonZero }
@@ -190,6 +205,9 @@ public final class VectorView: UIView {
           mask.bounds = box
           mask.position = box.origin
         }
+        #if VECTOR_MOTION
+          if node.dashed { mask.enlarge() }
+        #endif
         return mask
       }
     #endif
@@ -197,7 +215,11 @@ public final class VectorView: UIView {
       // The record moves a clip to an enclosing group, so the mask is free.
       if let s = node.shape, let outline { gradient?.setOutline(s, outline) }
     #endif
-    l.setAffineTransform(node.transform ?? .identity)
+    #if VECTOR_MOTION
+      l.setAffineTransform(node.dashed ? node.reduced : node.transform ?? .identity)
+    #else
+      l.setAffineTransform(node.transform ?? .identity)
+    #endif
     l.opacity = node.opacity
   }
 
@@ -221,6 +243,9 @@ public final class VectorView: UIView {
     guard let node = record.boundShapes[index], let layer = layers[node] as? CAShapeLayer,
       let shape = record.nodes[node].shape, metricValues[index] != value
     else { return }
+    #if VECTOR_MOTION
+      let old = metricValues[index]
+    #endif
     metricValues[index] = value
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -228,13 +253,20 @@ public final class VectorView: UIView {
     switch record.rows[index].what {
     case 4:
       let box = shape.path.boundingBoxOfPath
-      if value > 0 && max(abs(box.midX), abs(box.midY)) + value <= runtimeMaxCoord {
-        let rect = CGRect(
-          x: box.midX - value, y: box.midY - value, width: 2 * value, height: 2 * value)
+      let drawn = value > 0 && max(abs(box.midX), abs(box.midY)) + value <= runtimeMaxCoord
+      let rect = CGRect(
+        x: box.midX - value, y: box.midY - value, width: 2 * value, height: 2 * value)
+      if drawn {
         layer.path = CGPath(ellipseIn: rect, transform: nil)
       } else {
         layer.path = CGMutablePath()
       }
+      #if VECTOR_MOTION
+        if let timing = record.nodes[node].motion[.outline] {
+          let point = value == 0 ? CGPath(ellipseIn: rect, transform: nil) : nil
+          reshape(node, layer, drawn ? layer.path : point, closed: true, timing)
+        }
+      #endif
     case 5:
       let width = value >= 0 && value <= runtimeMaxStrokeWidth ? value : 0
       record.nodes[node].shape?.width = width
@@ -245,6 +277,16 @@ public final class VectorView: UIView {
       let trait = traitCollection
       layer.strokeColor = color(
         shape.stroke, opacity, trait: trait, dark: trait.userInterfaceStyle == .dark)
+      #if VECTOR_MOTION
+        layer.fade(from: shape.strokeOpacity, to: opacity)
+      #endif
+    #if VECTOR_MOTION
+      case 7:
+        // An offset without its whole periods has lost the way it came.
+        let moves = [old, value].allSatisfy { $0.map { abs($0) <= runtimeMaxCoord } ?? false }
+        let timing = moves ? record.nodes[node].motion[.dashOffset] : nil
+        layer.shift(to: shape.phase(value), timing, by: animation)
+    #endif
     default: break
     }
   }
@@ -256,10 +298,18 @@ public final class VectorView: UIView {
     else { return }
     pathWires[node] = wire
     let path: CGPath
+    #if VECTOR_MOTION
+      var (outline, closed): (CGPath?, Bool) = (nil, false)
+    #endif
     if let data = Data(base64Encoded: wire), let decoded = try? VectorRecord.decodeRuntime(data),
       decoded.nodes.count == 1, let shape = decoded.nodes[0].shape
     {
-      path = shape.path
+      #if VECTOR_MOTION
+        (outline, closed) = (shape.path, shape.closed)
+        path = shape.closed && shape.path.isFlat ? CGMutablePath() : shape.path
+      #else
+        path = shape.path
+      #endif
     } else {
       path = CGMutablePath()
     }
@@ -267,14 +317,33 @@ public final class VectorView: UIView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     layer.path = path
+    #if VECTOR_MOTION
+      if let timing = record.nodes[node].motion[.outline] {
+        reshape(node, layer, outline, closed: closed, timing)
+      }
+    #endif
     CATransaction.commit()
   }
+
+  #if VECTOR_MOTION
+    private func reshape(
+      _ node: Int, _ layer: CAShapeLayer, _ outline: CGPath?, closed: Bool,
+      _ timing: VectorTiming
+    ) {
+      layer.reshape(from: outlines[node], to: outline, closed: closed, timing, by: animation)
+      outlines[node] = outline
+    }
+  #endif
 
   /// Set a row's colour (a fill, stroke or `color` bound to state).
   public func setRow(_ index: Int, color: UIColor?) {
     guard rowColors[index] != color else { return }
     rowColors[index] = color
-    repaint()
+    #if VECTOR_MOTION
+      repaint(moves: true)
+    #else
+      repaint()
+    #endif
   }
 
   public override func traitCollectionDidChange(_ previous: UITraitCollection?) {
@@ -349,7 +418,8 @@ public final class VectorView: UIView {
     return alpha == 1 ? resolved : resolved.copy(alpha: resolved.alpha * alpha)
   }
 
-  private func repaint() {
+  /// Only a row moves a colour. A theme or an inherited colour changes at once.
+  private func repaint(moves: Bool = false) {
     #if VECTOR_SEEDS
       paintPasses += 1
     #endif
@@ -362,8 +432,16 @@ public final class VectorView: UIView {
       #if VECTOR_SEEDS
         layerWrites += 1
       #endif
-      shape.fillColor = color(s.fill, s.fillOpacity, trait: trait, dark: dark)
-      shape.strokeColor = color(s.stroke, s.strokeOpacity, trait: trait, dark: dark)
+      #if VECTOR_MOTION
+        let motion = moves ? node.motion : [:]
+        let fill = color(s.fill, s.fillOpacity, trait: trait, dark: dark)
+        shape.paint(.fill, fill, motion[.fill], by: animation)
+        let stroke = color(s.stroke, s.strokeOpacity, trait: trait, dark: dark)
+        shape.paint(.stroke, stroke, motion[.stroke], by: animation)
+      #else
+        shape.fillColor = color(s.fill, s.fillOpacity, trait: trait, dark: dark)
+        shape.strokeColor = color(s.stroke, s.strokeOpacity, trait: trait, dark: dark)
+      #endif
       #if VECTOR_SEEDS
         if Self.seed == "fill" && s.fill == .none { shape.fillColor = textColor.cgColor }
       #endif

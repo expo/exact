@@ -68,6 +68,7 @@ exact-grants = { path = "../../../grants" }
 exact-js-ibex = { path = "../../../js/ibex" }
 exact-js-ibex-compile = { path = "../../../js/ibex-compile" }
 exact-module-schema = { path = "../../../modules/schema" }
+exact-scene = { path = "../../../scene" }
 exact-windows-editor = { path = "../editor" }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "webp"] }
 png = "0.18"

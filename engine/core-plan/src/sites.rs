@@ -55,6 +55,12 @@ pub(super) fn svg_part(n: &NodesRow) -> bool {
     NodeType::from_wire(n.node_type).is_some_and(|ty| ty == NodeType::SvgGroup || ty.is_svg_shape())
 }
 
+/// An element inside an `svg`, a definition included.
+#[cfg(not(exact_core_no_std))]
+pub(super) fn in_svg(n: &NodesRow) -> bool {
+    NodeType::from_wire(n.node_type).is_some_and(|ty| ty != NodeType::Svg && ty.svg_tag().is_some())
+}
+
 /// Whole minutes since midnight for a canonical HH:mm control value.
 pub fn clock_minutes(value: &str) -> Option<u16> {
     let [a @ b'0'..=b'2', b @ b'0'..=b'9', b':', c @ b'0'..=b'5', d @ b'0'..=b'9'] =
@@ -810,6 +816,22 @@ pub fn sizing_titles(p: &Plan) -> bool {
     p.bindings
         .iter()
         .any(|b| b.is_prop(PropId::TextReservation))
+}
+
+/// Whether content that `display` hides follows the control that opens it, as in a `details`.
+pub fn disclosures(p: &Plan) -> bool {
+    let binds = |n: &NodesRow, found: fn(&BindingsRow) -> bool| {
+        node_bindings(p, n).any(|b| found(&b) && b.direct_text(p).is_none())
+    };
+    p.nodes.iter().enumerate().any(|(at, opener)| {
+        binds(&opener, |b| b.is_prop(PropId::AccessibilityExpanded))
+            && opener.parent.is_some()
+            && p.nodes
+                .iter()
+                .skip(at + 1)
+                .find(|n| n.parent == opener.parent)
+                .is_some_and(|content| binds(&content, |b| b.is_style(StyleId::Display)))
+    })
 }
 
 /// Whether the drag of a scroller can put a field's keyboard away (`keyboardDismissMode`).

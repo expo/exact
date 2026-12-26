@@ -165,6 +165,10 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
         include_str!("../../../modules/apple-runtime/ExactAppModules.swift"),
         include_str!("../swift/TextMark.swift"),
         include_str!("../../../apple/fonts/LineRoom.swift"),
+        include_str!("../../../apple/fonts/NormalBox.swift"),
+        include_str!("../swift/NormalLine.swift"),
+        include_str!("../swift/GrowingEditor.swift"),
+        include_str!("MixedLines.swift"),
         include_str!("IdleLayerParity.swift"),
     ]);
 }
@@ -266,6 +270,7 @@ fn spring_link_rechecks_the_window_hit_and_presented_destination() {
 fn held_keys_keep_their_order_and_pass_a_silent_worker() {
     run_appkit(&[
         include_str!("../swift/WorkerShortcut.swift"),
+        include_str!("../swift/KeyRelease.swift"),
         include_str!("KeyQueue.swift"),
     ]);
 }

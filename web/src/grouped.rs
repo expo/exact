@@ -247,7 +247,7 @@ impl Part {
                 if(g.attrs.role==='list')g.attrs.role='group';
                 else {{
                     const item={item};
-                    const card=c=>c.tag!=='div'?c:{{...c,attrs:{{...c.attrs,role:'group'}},children:c.children.map(item)}};
+                    const card=c=>c.tag!=='div'||!c.attrs.role?c:{{...c,attrs:{{...c.attrs,role:'group'}},children:c.children.map(item)}};
                     {project_sections}
                 }}
                 return g;
