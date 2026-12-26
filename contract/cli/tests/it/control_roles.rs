@@ -599,6 +599,32 @@ fn search_placement_requires_one_editor_and_an_apple_presenter() {
     .unwrap();
     check("ios").unwrap();
     refused("android");
+    // Segments can show one scope as unavailable. The search bar of an iOS header cannot.
+    let indexing = scopes.replace("value=\"all\"", "value=\"all\" disabled=(scope == \"one\")");
+    let header = indexing
+        .replace("    column:\n", "    header:\n      row:\n")
+        .replace("      input", "        input")
+        .replace("      select", "        select")
+        .replace("        option", "          option");
+    for (text, host) in [(&indexing, "ios"), (&indexing, "macos"), (&header, "macos")] {
+        std::fs::write(&path, text).unwrap();
+        check(host).unwrap();
+    }
+    std::fs::write(&path, &header).unwrap();
+    let errors = check("ios")
+        .err()
+        .expect("an iOS header disabled one scope");
+    assert!(errors[0]
+        .message
+        .contains("cannot show one scope as unavailable"));
+    assert_eq!(errors[0].span.line, 12);
+    let left_out = header.replace(
+        "          option \"All\" value=\"all\" disabled=(scope == \"one\")",
+        "          if scope == \"one\":\n            option \"All\" value=\"all\"",
+    );
+    assert_ne!(left_out, header);
+    std::fs::write(&path, left_out).unwrap();
+    check("ios").unwrap();
     for invalid in [
         scopes.replace("value=\"one\"", "value=\"all\""),
         scopes.replace("change=choose", ""),

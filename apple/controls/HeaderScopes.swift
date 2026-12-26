@@ -33,7 +33,7 @@ extension SearchEvents {
     }
     objc_setAssociatedObject(
       bar, Self.key, (item.node, node.generation), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    let (titles, selected) = scene.searchOptions(item.node)
+    let (titles, _, selected) = scene.searchOptions(item.node)
     if bar.scopeButtonTitles != titles { bar.scopeButtonTitles = titles }
     if bar.selectedScopeButtonIndex != selected { bar.selectedScopeButtonIndex = selected }
     bar.accessibilityLabel = scene.name(item.node)

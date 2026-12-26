@@ -440,12 +440,16 @@ fn search_menu_behind_a_sheet() {
 }
 
 fn exercise_search(worker: bool) {
-    exercise_list_fixture(
-        worker,
-        "Search",
-        include_str!("search.contract"),
-        include_str!("SearchWindow.swift"),
-    );
+    let window = include_str!("SearchWindow.swift");
+    exercise_list_fixture(worker, "Search", &search_fixture(), window);
+}
+
+/// The fixture builds for iOS too, whose header cannot show an unavailable scope.
+fn search_fixture() -> String {
+    let option = r#"option "All Collections" value="all""#;
+    let source = include_str!("search.contract");
+    assert!(source.contains(option));
+    source.replace(option, &format!("{option} disabled=indexing"))
 }
 
 #[test]
@@ -619,7 +623,7 @@ component App
 #[test]
 #[ignore = "checks region-only style reads in a split window"]
 fn header_search_regions() {
-    let source = include_str!("search.contract")
+    let source = search_fixture()
         .replace(
             "var(--exact-safe-area-inset-left)",
             "var(--exact-layout-margins-inset-left, 9px)",

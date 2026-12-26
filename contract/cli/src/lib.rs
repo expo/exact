@@ -78,6 +78,7 @@ mod fact_enums;
 mod image_sources;
 mod map;
 mod scrolling;
+mod search_controls;
 pub use scrolling::target_links;
 mod midi;
 mod module_events;

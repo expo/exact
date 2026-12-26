@@ -288,14 +288,23 @@ extension ExactMacAppDelegate {
     guard let local = find("local"), let page = search()?.searchField else {
       fatalError("page search")
     }
+    guard let closed = scopes(), closed.window === window, closed.isEnabled else {
+      fatalError("missing active scopes")
+    }
+    check(closed.isEnabled(forSegment: 0) && !closed.isEnabled(forSegment: 1))
+    closed.selectedSegment = 1
+    check(closed.sendAction(closed.action, to: closed.target) && closed.selectedSegment == 0)
+    // A press settles a composition, so the scope becomes available on a timer.
+    press("index")
     check(host.focusMacNodeById(local, notifyEngine: true))
     guard let edit = page.currentEditor() as? NSTextView else { fatalError("missing page editor") }
     edit.setMarkedText(
       "かな", selectedRange: NSRange(location: 2, length: 0),
       replacementRange: NSRange(location: 0, length: 0))
-    guard let mounted = scopes(), mounted.window === window, mounted.isEnabled else {
-      fatalError("missing active scopes")
-    }
+    until("available scope") { scopes()?.isEnabled(forSegment: 1) == true }
+    check(text("chosen") == "current" && scopes()?.selectedSegment == 0)
+    check(page.currentEditor() === edit && edit.markedRange().length == 2)
+    guard let mounted = scopes() else { fatalError("missing available scopes") }
     mounted.selectedSegment = 1
     check(mounted.sendAction(mounted.action, to: mounted.target))
     until("selected scope") { text("chosen") == "all" }

@@ -1,0 +1,140 @@
+//! The control of a search field: a `button` or a `select` beside an `input type="search"`, with
+//! `toolbarPlacement="search"` (LLP 1263.002 D1).
+
+use crate::lowered::word;
+use contract_lower::LowerError;
+use contract_syntax::{Attr, Expr, File, Node};
+use std::collections::HashSet;
+
+/// The options of a scope selector, where a condition can leave one out.
+fn scope_options<'a>(nodes: &'a [Node], out: &mut Vec<&'a [Attr]>) -> bool {
+    nodes.iter().all(|node| match node {
+        Node::Element { tag, attrs, .. } if tag == "option" => {
+            out.push(attrs);
+            true
+        }
+        Node::When {
+            then, otherwise, ..
+        } => scope_options(then, out) && scope_options(otherwise, out),
+        _ => false,
+    })
+}
+
+/// UIKit's search bar takes only titles for its scopes, so a header cannot show one as unavailable.
+fn header_scopes(root: &[Node]) -> Result<(), LowerError> {
+    let headers = Node::walk(root).filter_map(|node| match node {
+        Node::Element { tag, children, .. } if tag == "header" => Some(children),
+        _ => None,
+    });
+    for node in headers.flat_map(|children| Node::walk(children)) {
+        let Node::Element {
+            tag,
+            attrs,
+            children,
+            ..
+        } = node
+        else {
+            continue;
+        };
+        if tag != "select" || word(attrs, "toolbarPlacement") != Some("search") {
+            continue;
+        }
+        let mut options = Vec::new();
+        scope_options(children, &mut options);
+        let off = |a: &&Attr| a.name == "disabled" && !matches!(a.value, Expr::Bool(false, _));
+        if let Some(a) = options.into_iter().flatten().find(off) {
+            return Err(LowerError {
+                id: "lower-attr-value",
+                message: "The search bar of an iOS header cannot show one scope as unavailable. Leave this option out with an `if` while it is unavailable, or move the field and its select below the header.".into(),
+                span: a.span,
+            });
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn check(file: &File, host: Option<&str>) -> Result<(), LowerError> {
+    fn may_be_search(value: &Expr) -> bool {
+        match value {
+            Expr::Str(s, _) => s == "search",
+            Expr::Ternary(_, yes, no, _) => may_be_search(yes) || may_be_search(no),
+            _ => true,
+        }
+    }
+    for component in &file.components {
+        let root = component.view.as_slice();
+        if host == Some("ios") {
+            header_scopes(root)?;
+        }
+        for siblings in std::iter::once(root).chain(Node::walk(root).flat_map(Node::child_lists)) {
+            let mut placed = false;
+            for node in siblings {
+                let Node::Element {
+                    tag,
+                    attrs,
+                    children,
+                    ..
+                } = node
+                else {
+                    continue;
+                };
+                let Some(request) = attrs.iter().rev().find(|a| a.name == "toolbarPlacement")
+                else {
+                    continue;
+                };
+                let refuse = |fix: &str| LowerError {
+                    id: "lower-attr-value",
+                    message: format!(r#"toolbarPlacement="search" {fix}"#),
+                    span: request.span,
+                };
+                if !may_be_search(&request.value) {
+                    continue;
+                }
+                if !matches!(request.value, Expr::Str(..)) {
+                    return Err(refuse(
+                        "must be literal. Set toolbarPlacement to a fixed string or omit it.",
+                    ));
+                }
+                if !matches!(host, None | Some("ios" | "macos")) {
+                    return Err(refuse("requires iOS or macOS. Omit the placement and put the control beside the field."));
+                }
+                let has = |name| attrs.iter().any(|a| a.name == name);
+                match tag.as_str() {
+                    "button" if has("aria-pressed") && has("press") => {}
+                    "select" if has("value") && has("change") && !has("multiple") => {
+                        let mut options = Vec::new();
+                        let mut values = HashSet::new();
+                        if !scope_options(children, &mut options)
+                            || options.is_empty()
+                            || !(options.iter())
+                                .all(|attrs| word(attrs, "value").is_some_and(|v| values.insert(v)))
+                        {
+                            return Err(refuse("needs options with distinct literal values. Give each option its own value."));
+                        }
+                    }
+                    _ => return Err(refuse("needs a button with aria-pressed and press or a single select with value and change.")),
+                }
+                let owner = word(attrs, "aria-controls").filter(|id| !id.trim().is_empty());
+                let mut fields = siblings.iter().filter_map(|n| match n {
+                    Node::Element { tag, attrs, .. }
+                        if tag == "input" && word(attrs, "type") == Some("search") =>
+                    {
+                        Some(attrs)
+                    }
+                    _ => None,
+                });
+                if placed
+                    || owner.is_none()
+                    || fields.next().and_then(|a| word(a, "id")) != owner
+                    || fields.next().is_some()
+                {
+                    return Err(refuse(
+                        r#"needs one control beside one input type="search". Set aria-controls to that input's id."#,
+                    ));
+                }
+                placed = true;
+            }
+        }
+    }
+    Ok(())
+}

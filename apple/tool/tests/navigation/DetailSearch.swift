@@ -54,6 +54,7 @@ final class Snapshot {
   var allowed = true
   var first = "Current Collection"
   var selected = "current"
+  var unavailable: UInt32?
   func parent(_ id: UInt32) -> Int64 {
     if id == 14 || id == 15 { return 13 }
     return wrapped ? 16 : 11
@@ -69,7 +70,8 @@ final class Snapshot {
   func node(_ id: UInt32) -> ExactContentOwnerId? {
     ExactContentOwnerId(
       node: id, generation: id == 12 ? fieldGeneration : generation,
-      flags: SceneFlag.editable | (searchFlags & 2 == 0 ? 0 : SceneFlag.disabled))
+      flags: SceneFlag.editable
+        | (searchFlags & 2 == 0 && id != unavailable ? 0 : SceneFlag.disabled))
   }
   func row<T>(_ id: UInt32, _ table: Table) -> T? {
     if table == .controllermargins { return minimums[id] as? T }
@@ -398,6 +400,17 @@ func checkSearchClear() {
     inline.selectedSegmentIndex == 1 && inline.titleForSegment(at: 0) == "Current Collection")
   field.text = ""
   field.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0))
+  scene.unavailable = 14
+  inline.apply(host, 13)
+  precondition(!inline.isEnabledForSegment(at: 0) && inline.isEnabledForSegment(at: 1))
+  inline.selectedSegmentIndex = 0
+  inline.sendActions(for: .valueChanged)
+  precondition(
+    inline.selectedSegmentIndex == 1 && host.choices == ["all"], "chose an unavailable option")
+  scene.unavailable = nil
+  inline.apply(host, 13)
+  precondition(inline.isEnabledForSegment(at: 0) && inline.selectedSegmentIndex == 1)
+  precondition(field.markedTextRange.flatMap { field.text(in: $0) } == "かな")
   host.decline = true
   inline.selectedSegmentIndex = 0
   inline.sendActions(for: .valueChanged)
