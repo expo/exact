@@ -600,6 +600,10 @@ Per-platform host settings, how people install the app and where its updates com
 
 Do not edit the four `toolchain` keys by hand.
 
+### Updates with new expressions
+
+Set `"updates": { "expressions": "any" }` under `host.ios` or `host.macos` to let signed updates use expressions that the release does not. It makes the executable larger. See [Let updates use new expressions](../../toolchain/guides/app.md#let-updates-use-new-expressions) for the sizes and for what still needs a new binary.
+
 ### Share Keychain items on iOS
 
 To share a sign-in item between two apps on the same team, add the same group to each app’s `app.json`.

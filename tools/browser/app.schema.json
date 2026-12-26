@@ -1942,6 +1942,18 @@
               "description": "NSLocalNetworkUsageDescription string (enables NSAllowsLocalNetworking in Info.plist).",
               "x-ios-impact": "stamp-plist"
             },
+            "updates": {
+              "description": "What signed updates may bring to an installed release (LLP 1172.014 E2). expressions \"any\" links the whole evaluator into a release that has delivery.json. An update may then use a condition or calculation that the build did not. Omit it to link only the app's own expressions.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["expressions"],
+              "properties": {
+                "expressions": {
+                  "const": "any"
+                }
+              },
+              "x-ios-impact": "metadata-only"
+            },
             "gameMode": {
               "type": "boolean",
               "description": "Enable iOS Game Mode (LSSupportsGameMode / high refresh rate).",
@@ -2064,6 +2076,18 @@
           "type": "object",
           "description": "The macos host's settings.",
           "properties": {
+            "updates": {
+              "description": "What signed updates may bring to an installed release (LLP 1172.014 E2). expressions \"any\" links the whole evaluator into a release that has delivery.json. An update may then use a condition or calculation that the build did not. Omit it to link only the app's own expressions.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["expressions"],
+              "properties": {
+                "expressions": {
+                  "const": "any"
+                }
+              },
+              "x-ios-impact": "metadata-only"
+            },
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "infoPlist": {
               "type": "object",

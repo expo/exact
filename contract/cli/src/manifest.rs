@@ -453,6 +453,21 @@ impl Manifest {
         }
     }
 
+    /// Whether `host.<platform>.updates` asks for every expression in the release, so that a
+    /// signed update can use one that the build's own plan lacks (LLP 1172.014 E2).
+    pub fn updates_use_any_expression(&self, platform: &str) -> Result<bool, String> {
+        let path = format!("/host/{platform}/updates");
+        let Some(updates) = self.json.pointer(&path) else {
+            return Ok(false);
+        };
+        if *updates == serde_json::json!({"expressions": "any"}) {
+            return Ok(true);
+        }
+        Err(format!(
+            "host.{platform}.updates takes {{\"expressions\": \"any\"}}. Omit it to link only the expressions of the app."
+        ))
+    }
+
     /// Where a language's module runs on `platform` (LLP 1027.002 D1, §6):
     /// `typescript.placement` or `rust.placement`, overridden by
     /// `platforms.<platform>.placement`; `main` unless declared. The
