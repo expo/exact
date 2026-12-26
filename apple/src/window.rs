@@ -515,6 +515,19 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
                 range.mode as u32,
             ],
         ),
+        #[cfg(any(not(exact_core_product), exact_text_ranges))]
+        HostCommand::CommitRange(commit) => {
+            let ([node, mount, edits], [start, end]) = (commit.text, commit.offsets);
+            let ticket = [commit.ticket as u32, (commit.ticket >> 32) as u32];
+            let replacement = commit.replacement.as_deref();
+            parts.extend((replacement.unwrap_or("").chars()).map(|c| (97, u32::from(c))));
+            parts.push((98, replacement.is_some().into()));
+            fixed(
+                90..=96,
+                node,
+                &[mount, edits, start, end, ticket[0], ticket[1]],
+            )
+        }
         HostCommand::ReplaceText(node, edit) => {
             parts.reserve(usize::from(edit.range.is_some()) * 2 + edit.text.chars().count() + 1);
             if let Some([start, end]) = edit.range {

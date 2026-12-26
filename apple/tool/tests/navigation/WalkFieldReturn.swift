@@ -618,6 +618,8 @@ extension FrameObserver {
       })
     {
       reading["toolbarHidden"] = nav.isToolbarHidden
+      let stack = nav.view.convert(nav.view.bounds, to: window)
+      reading["belowStack"] = window.safeAreaLayoutGuide.layoutFrame.maxY - stack.maxY
       reading["tools"] = nav.topViewController?.toolbarItems?.map { $0.title ?? "" }
       reading["toolsEnabled"] = nav.topViewController?.toolbarItems?.map(\.isEnabled)
     }

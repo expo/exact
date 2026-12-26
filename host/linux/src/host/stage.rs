@@ -312,26 +312,26 @@ impl<
                 };
                 self.recolour();
             }
-            #[cfg(feature = "pages")]
+            #[cfg(any(feature = "pages", feature = "reader"))]
             ("postMessage", Some(text)) => {
                 if let [_, id, _] = arguments {
                     let id = id.as_str().unwrap_or_default();
-                    self.asks.push((id.into(), pages::Ask::Post(text.into())));
+                    self.asks.push((id.into(), asks::Ask::Post(text.into())));
                 }
             }
-            #[cfg(feature = "pages")]
+            #[cfg(any(feature = "pages", feature = "reader"))]
             ("reload", Some(id)) => {
                 let whole = arguments.get(1) == Some(&Value::Bool(true));
-                self.asks.push((id.into(), pages::Ask::Reload { whole }));
+                self.asks.push((id.into(), asks::Ask::Reload { whole }));
             }
             #[cfg(feature = "pages")]
             ("navigate", Some(id)) => {
                 let address = arguments.get(1).and_then(Value::as_str).unwrap_or_default();
                 match exact_core_link::reader::page_address(address) {
-                    Some(address) => self.asks.push((id.into(), pages::Ask::Navigate(address))),
+                    Some(address) => self.asks.push((id.into(), asks::Ask::Navigate(address))),
                     None => {
                         eprintln!("navigate takes an http or https address or about:blank, not {address:?}");
-                        self.asks.push((id.into(), pages::Ask::Refused));
+                        self.asks.push((id.into(), asks::Ask::Refused));
                     }
                 }
             }
@@ -339,11 +339,11 @@ impl<
             ("traverseHistory", Some(id)) => {
                 if let Some(Value::Number(delta)) = arguments.get(1) {
                     self.asks
-                        .push((id.into(), pages::Ask::Traverse(*delta as i32)));
+                        .push((id.into(), asks::Ask::Traverse(*delta as i32)));
                 }
             }
             #[cfg(feature = "pages")]
-            ("stopLoading", Some(id)) => self.asks.push((id.into(), pages::Ask::Stop)),
+            ("stopLoading", Some(id)) => self.asks.push((id.into(), asks::Ask::Stop)),
             ("blur", _) => {
                 self.blur = self.editor.as_ref().map(|e| e.field);
                 self.stale |= self.blur.is_some();

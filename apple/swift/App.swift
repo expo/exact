@@ -310,6 +310,8 @@ class ScreenController: WindowScreen {
       view.addSubview(session)
       installAppTransport(self, session)
       installIbexCarrier(self, session)
+      followPage(self, session)
+      adoptLaunchedModules(self, session)
       #if !RESIDENT
         session.open(location, launching: true)
         if i == 0, let activity = restorationActivity {
@@ -674,6 +676,8 @@ private func keepsViewportHeight(_: some UIView) -> Bool { false }
 @MainActor private func readsKeyboardHeight(_: some UIView) -> Bool { false }
 private func scheduleModalBoundsSyncHook(_: some UIView) {}
 private func installIbexCarrier<S: UIViewController, V: UIView>(_: S, _: V) {}
+@MainActor private func followPage(_: some UIViewController, _: some UIView) {}
+@MainActor private func adoptLaunchedModules(_: some UIViewController, _: some UIView) {}
 private func usesOwnerViewport(_: some UIView) -> Bool { false }
 private func prepareKeyboardHost<S: UIViewController>(_: S) {}
 private func recordKeyboardLayout<S: UIViewController>(_: S, _: CGRect, _: CGFloat?) {}

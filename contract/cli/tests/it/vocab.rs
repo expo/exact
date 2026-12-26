@@ -488,7 +488,6 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("reachstart", "view", "reachstart=done"),
         ("reachend", "view", "reachend=done"),
         ("text-transform", "input", "text-transform=\"uppercase\""),
-        ("transform", "view", "transform=\"skewX(10deg)\""),
         ("selectionchange", "view", "selectionchange=done"),
         ("beforeinput", "view", "beforeinput=done"),
         ("compositionend", "view", "compositionend=got"),
@@ -1051,21 +1050,16 @@ fn placeholder_answers_with_its_block() {
 }
 
 #[test]
-fn transform_vocab_names_the_box_refusal_and_individual_properties() {
+fn transform_vocab_names_the_functions_and_the_individual_properties() {
     let text = stdout(&vocab(&["transform"]));
     let json: Value = serde_json::from_str(&stdout(&vocab(&["--json", "transform"]))).unwrap();
-    assert!(text.contains("only on SVG elements"), "{text}");
-    assert!(json["attribute"]["only"]
-        .as_str()
-        .unwrap()
-        .contains("SVG elements"));
     for note in [text.as_str(), json["attribute"]["note"].as_str().unwrap()] {
         for expected in [
             "`transform`",
-            "deferred",
-            "`rotate`",
+            "at most 8 2D functions",
+            "`skewX`",
             "translate=\"0px 25px\"",
-            "scale=0.8",
+            "The web alone draws",
         ] {
             assert!(note.contains(expected), "{expected}: {note}");
         }

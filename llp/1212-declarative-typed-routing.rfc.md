@@ -89,7 +89,7 @@ routes nav
 
 A `fragment EditorSteps():` inside `routes` groups relative child rows. Each call to `EditorSteps()` under a named route inserts those children in order. A row `sentence "sentence" Sentence` under `cardsEdit "/cards/:id/edit"` becomes `cardsEdit.sentence` at `/cards/:id/edit/sentence`. It inherits the parent's path captures and types and keeps its own query, guard and presentation. A redirect can name a mounted child, subject to the same parameter rules as any other target. The compiler rejects recursive calls, duplicate names and parameters that hide a capture. Even unused fragments must declare relative children. Only expanded rows enter the plan.
 
-Mounted children follow the same URL overlap rules as absolute rows. Compare decoded literals and report the declaration and mount when paths overlap. On the web, `web_routes.reserved_literals` permits ordered overlaps (LLP 1172.011 §1). Check relative paths at each outlet after substituting its captures (LLP 1212.002 D3).
+Mounted children follow the same URL overlap rules as absolute rows. Compare decoded literals and report the declaration and mount when paths overlap. Ordered overlaps are permitted (LLP 1172.011 §1). Check relative paths at each outlet after substituting its captures (LLP 1212.002 D3).
 
 For tabbed apps (`apps/shop`), an optional `shell` component wraps `<outlet />` for custom tab bars without owning stacks:
 

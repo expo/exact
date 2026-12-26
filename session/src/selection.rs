@@ -125,7 +125,7 @@ impl<E: Carries + Resolved + Provenance> State<E> {
             .as_deref()
             .ok_or_else(|| no_selection("The session holds no app"))?;
         let held = self.mounted_identity(&selected).map_err(no_selection)?;
-        let (label, mut site) = selected_site(app, selected, file, &site, None)?;
+        let (label, mut site) = selected_site(app, None, selected, file, &site, None)?;
         site.held = Some(held);
         Ok((label, site))
     }

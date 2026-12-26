@@ -12,6 +12,15 @@ const HOOKS: [&str; 4] = [
 ];
 const START: &str = "if(document.prerendering)document.addEventListener('prerenderingchange',startClock,{once:true});else startClock();";
 
+/// The timer that a deadline of the app sets. A development session finds the next deadline by it.
+pub(crate) fn deadline(development: bool) -> &'static str {
+    choose(
+        development,
+        "(globalThis.exactDeadline??setTimeout)",
+        "setTimeout",
+    )
+}
+
 pub(crate) fn enabled(plan: &Plan) -> bool {
     !plan.timers.is_empty()
 }
@@ -55,7 +64,7 @@ pub(crate) fn action_clock(plan: &Plan) -> bool {
         }
         plan.view_handlers()
             .map(|h| h.action)
-            .chain(plan.mutation_actions())
+            .chain(plan.eventless_actions())
             .any(|id| reads(plan, plan.action(id).body))
     })
 }
@@ -72,10 +81,21 @@ pub(crate) fn cold_origin(plan: &Plan, timers: &[usize]) -> String {
     )
 }
 
-pub(crate) fn handoff(indices: &[usize]) -> String {
+/// Whether the timer repeats at an interval read when it arms.
+pub(crate) fn computed_interval(plan: &Plan, index: usize) -> bool {
+    let t = &plan.timers[index];
+    t.interval_ms == 0 && !t.once && !t.frame && !t.change
+}
+
+pub(crate) fn handoff(plan: &Plan, indices: &[usize]) -> String {
+    // A timer that repeats needs the interval it armed with after it moves to its chunk.
+    let interval = pick(
+        indices.iter().any(|&i| computed_interval(plan, i)),
+        "A[j].d=T[i].d;",
+    );
     let indices = serde_json::to_string(indices).unwrap();
     format!(
-        "regionState.clock=(A,K,n)=>{{const from=c.now();{indices}.forEach((j,i)=>{{A[j].k=T[i].k===null?null:K[j];A[j].at=n+Math.max(0,T[i].at-from)}});}};"
+        "regionState.clock=(A,K,n)=>{{const from=c.now();{indices}.forEach((j,i)=>{{A[j].k=T[i].k===null?null:K[j];A[j].at=n+Math.max(0,T[i].at-from);{interval}}});}};"
     )
 }
 
@@ -171,17 +191,15 @@ pub(crate) fn wire(
         } else {
             ("const ", format!("delay{i}"))
         };
+        let read = choose(computed_interval(plan, i), "clockInterval", "clockDelay");
         prepare.push_str(&format!(
-            "{declaration}{slot}=timing[{i}]!==null&&timing[{i}]!=={previous}?clockDelay({delay}):null;"
+            "{declaration}{slot}=timing[{i}]!==null&&timing[{i}]!=={previous}?{read}({delay}):null;"
         ));
         release.push_str(&format!("if({slot}!==null)T[{i}].d={slot};"));
     }
-    let computed = !release.is_empty()
-        || plan
-            .timers
-            .iter()
-            .skip(root)
-            .any(|t| t.interval_ms == 0 && !t.frame && !t.change);
+    let intervals = plan.timers.indices().any(|i| computed_interval(plan, i));
+    let delayed = |t: &exact_plan::TimersRow| t.interval_ms == 0 && t.once && !t.frame && !t.change;
+    let computed = plan.timers.iter().any(delayed);
     if instances {
         release.insert_str(0, "clockApply(clockStaged);clockStaged=null;");
     }
@@ -196,6 +214,11 @@ pub(crate) fn wire(
         .replace(HOOKS[3], retire(frames))
         .replace(HOOKS[1], &prepare);
     let mut helper = String::from(include_str!("clock.js"));
+    helper.patch("setTimeout", deadline(plan.facts.development))?;
+    if plan.facts.development {
+        const WAIT: &str = "Math.min(2147483647,Math.ceil(t.at-n))";
+        helper.patch(WAIT, &format!("{WAIT},Math.ceil(t.at-n)"))?;
+    }
     if instances {
         helper.before("const t=T.reduce", "if(clockRunning)return;")?;
         helper.patch(
@@ -211,6 +234,7 @@ pub(crate) fn wire(
         helper = interval(&helper)?;
     }
     helper.push_if(computed, include_str!("clock-delay.js"));
+    helper.push_if(intervals, include_str!("clock-interval.js"));
     if frames {
         helper.before("t.k=k;", "if(t.frame)t.epoch++;")?;
         helper.before("const t=T.reduce", "syncFrames();")?;
@@ -232,6 +256,12 @@ pub(crate) fn wire(
         if own().any(|t| t.keyed) {
             rows.patch("JSON.stringify(k)", "clockKey(k)")?;
             rows.push_str("function clockKey(k){if(typeof k[0]==='number'&&!Number.isFinite(k[0]))throw Error('NonFiniteKey: use a finite number for the key of a task');return JSON.stringify(k);}");
+        }
+        // An interval checks its own value, so rows without a computed `after` omit `clockDelay`.
+        if (plan.timers.indices().skip(root)).any(|i| computed_interval(plan, i))
+            && !own().any(delayed)
+        {
+            rows.patch("clockDelay(row.dv())", "row.dv()")?;
         }
         // The root's change tasks run first. Give the changes of one commit the same time.
         if own().any(|t| t.change) && plan.timers.iter().take(root).any(|t| t.change) {
@@ -275,12 +305,16 @@ fn elapsed_runtime(plan: &Plan, mut runtime: String) -> Result<String, String> {
             return Ok(runtime);
         }
     }
-    let clock = if plan.facts.development {
-        "globalThis.exactClock?.now()??(globalThis.exactSessionCold?0:performance.now())"
-    } else {
-        "globalThis.exactClock?.now()??performance.now()"
-    };
-    runtime.push_str(&format!("function sessionElapsed(){{const now={clock};return document.prerendering?0:now-(r._exactClockOrigin??=now);}}if(document.prerendering)document.addEventListener('prerenderingchange',sessionElapsed,{{once:true}});else sessionElapsed();\n"));
+    // An interactive session counts only what `exact clock` moved, as the engine does.
+    let moved = pick(
+        plan.facts.development,
+        "if(globalThis.exactSessionCold&&!globalThis.exactClock)return (globalThis.exactSessionMoved?.()??0)-$movedAtLoad;",
+    );
+    runtime.push_if(
+        plan.facts.development,
+        "const $movedAtLoad=globalThis.exactSessionMoved?.()??0;",
+    );
+    runtime.push_str(&format!("function sessionElapsed(){{{moved}const now=globalThis.exactClock?.now()??performance.now();return document.prerendering?0:now-(r._exactClockOrigin??=now);}}if(document.prerendering)document.addEventListener('prerenderingchange',sessionElapsed,{{once:true}});else sessionElapsed();\n"));
     Ok(runtime)
 }
 

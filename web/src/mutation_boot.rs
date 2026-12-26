@@ -22,6 +22,7 @@ pub(super) fn activate(
     first: Option<&First>,
     (published, boot_validation): (String, &str),
     locals: bool,
+    tools: &str,
 ) -> Checked<Boot> {
     let Build {
         development,
@@ -47,6 +48,9 @@ pub(super) fn activate(
     let opening = guards.then(|| crate::routes::requests::guard_opening(foreign, waits, part));
     let opening = opening.unwrap_or_default();
     let asks = js.len();
+    if guards && data_module && plan.facts.route_options.client_shell {
+        js.push_str(&crate::routes::requests::opening_views(plan, startup));
+    }
     js.push_if(!startup, &opening);
     if plan.facts.tx_split {
         page.boot.writer.relative_to(js.len());
@@ -96,6 +100,7 @@ pub(super) fn activate(
             locals,
             controls,
             traversal,
+            tools,
         ));
     } else {
         if !boot_validation.is_empty() {
@@ -178,12 +183,15 @@ pub(super) fn activate(
                 // The route loader owns both pauses and keeps capturing presses
                 // until it calls the continuation with the prepared descriptors.
                 let view = if isolated { "publishedView" } else { "view" };
-                js.push_str("for(const body of queued)turn(body);}turn.boot=[];");
+                js.push_str("for(const body of queued)turn(body);");
+                js.push_str(tools);
+                js.push_str("}turn.boot=[];");
                 let refused = pick(guards, "r._refused?null:");
                 write!(js, "const resume=activate.bind(null,{refused}{view}());").unwrap();
                 js.push_str("if(document.currentScript)resume();else return [coldMatch,resume];");
             }
         }
+        js.push_if(!cooperative, tools);
         js.push_str("})();</script>");
     }
     Ok(Boot {

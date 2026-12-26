@@ -349,7 +349,12 @@ impl Lowerer<'_> {
         svg::check_svg_content(tag, in_svg, parent_tag, *span)?;
         // Keep a rejected transform out of the remaining attribute checks,
         // including containing-block validation, while preserving its refusal.
-        let (boxed, class_len) = match crate::box_transform::lower(tag, in_svg, expanded) {
+        let (boxed, class_len) = match crate::box_transform::lower(
+            tag,
+            in_svg,
+            expanded,
+            self.animates_transform(expanded),
+        ) {
             Ok(rows) => (rows, class_len),
             Err(error) => {
                 self.errors.push(native::name_the_fix(n, error));
@@ -364,6 +369,9 @@ impl Lowerer<'_> {
             }
         };
         let expanded = boxed.as_deref().unwrap_or(expanded);
+        if let Some(a) = (boxed.iter().flatten()).find(|a| a.name == "transform") {
+            self.note_transform(&a.value, a.span);
+        }
         self.check_svg(tag, parent_tag, expanded)?;
         let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
         let vertical =

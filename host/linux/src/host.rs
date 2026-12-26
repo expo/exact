@@ -30,6 +30,8 @@ use std::sync::Arc;
 mod admit;
 #[cfg(feature = "artwork")]
 pub mod artwork;
+#[cfg(any(feature = "pages", feature = "reader"))]
+pub(crate) mod asks;
 #[cfg(feature = "toggles")]
 pub mod choosing;
 #[cfg(feature = "dialogs")]
@@ -152,7 +154,7 @@ impl Calls for () {
 
 /// What carries the plan's HTTP work.
 pub trait Http {
-    #[cfg(all(target_os = "linux", feature = "reader-trial"))]
+    #[cfg(all(target_os = "linux", feature = "reader"))]
     fn documents(&self) -> Option<&crate::desktop::reader::Documents> {
         None
     }
@@ -246,7 +248,8 @@ pub enum Aimed {
     feature = "commands",
     feature = "desktop-audio",
     feature = "pages",
-    feature = "range-text"
+    feature = "range-text",
+    feature = "reader"
 ))]
 pub(crate) fn editor_node(scene: &TerminalCompanion, id: &str) -> Option<u32> {
     let mut nodes = scene
@@ -368,8 +371,8 @@ pub struct Host<
     #[cfg(feature = "range-text")]
     replacement: Option<(u32, Box<crate::TextReplacement>)>,
     /// What actions asked of an `iframe`, with its `id`.
-    #[cfg(feature = "pages")]
-    asks: Vec<(String, pages::Ask)>,
+    #[cfg(any(feature = "pages", feature = "reader"))]
+    asks: Vec<(String, asks::Ask)>,
     #[cfg(feature = "pages")]
     entry: pages::Entry,
     editor: Option<Editing>,
@@ -440,7 +443,7 @@ impl<C: Calls, H: Http> Host<C, H> {
 }
 
 impl<C: Calls, H: Http> Host<C, H> {
-    #[cfg(all(target_os = "linux", feature = "reader-trial"))]
+    #[cfg(all(target_os = "linux", feature = "reader"))]
     pub(crate) fn size_document(
         &mut self,
         measurement: crate::desktop::reader::Measurement,
@@ -1283,7 +1286,7 @@ impl<
         self.follow_page(changed)
     }
 
-    #[cfg(feature = "place")]
+    #[cfg(any(feature = "place", feature = "kept-window"))]
     fn follow_page(&mut self, changed: Result<bool, impl std::fmt::Debug>) -> Result<(), String> {
         if changed.map_err(|e| format!("window state: {e:?}"))? {
             self.settle()?;

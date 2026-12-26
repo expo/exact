@@ -202,6 +202,8 @@ The row must be the last child of the route's outer element, and the screen need
 
 From iOS 26 an `opaque` bar has no background behind a large title, because UIKit would draw it over the title. It appears when the title shrinks. For a background from the start, give the heading a small title, such as `aria-level=2`.
 
+In an iOS [sheet](#sheets), an `opaque` bar takes the solid `background-color` of the route's outer element.
+
 `clear` and `opaque` change the iOS bar. Android, the web and macOS show your `header` as with `auto`, and Linux draws it without its background for `clear`.
 
 A `chrome` block in the route's component sets the same things in one place:
@@ -330,10 +332,12 @@ So the example has a native tab bar on iOS and a drawn row on the Mac. Without t
 - Text inside a box in a tab, such as `row: text "3"`, is its badge on iOS.
 - `rel="search"` marks one tab as the search tab on iOS 18 and later.
 - `appearance="none"` on the `tablist` keeps your own drawing on iOS.
-- `toolbarPlacement="sidebar-adaptable"` on the `tablist` lets a person turn the tab bar of a wide iPad window into a sidebar and back, on iOS 18 and later. iPadOS picks the one that shows first. The selected tab and the screens in it stay, also if other tabs come, go or change their names. A narrow window and an iPhone keep the ordinary bar.
+- `toolbarPlacement="sidebar-adaptable"` on the `tablist` asks for a sidebar. On iOS 18 and later a person can turn the tab bar of a wide iPad window into one and back. iPadOS picks the one that shows first. The selected tab and the screens in it stay, also if other tabs come, go or change their names. A narrow window and an iPhone keep the ordinary bar.
 - To hide a tab, set `display="none"` on it. An `if` around it changes which tabs exist.
 
-A sidebar needs iOS. The Mac accepts the word and keeps the row. The web, Android, Linux and Windows refuse it, so an app for them too writes `toolbarPlacement=(page.platform == "ios" ? "sidebar-adaptable" : "")`, with `page` from `exactPage()`.
+On macOS the same word moves the tabs that iOS would show in its bar out of the page and into the sidebar of the window, with their symbols, badges and order. The page gets the rest of the width. The arrow keys choose a tab, and **View > Show Sidebar** or Control-Command-S hides the sidebar and shows it again. A tab with an image from a file shows its name alone. A page that hides the `tablist` hides the sidebar with it.
+
+The web, Android, Linux and Windows refuse the word, so an app for them too writes `toolbarPlacement=(page.platform == "ios" || page.platform == "macos" ? "sidebar-adaptable" : "")`, with `page` from `exactPage()`. For a Mac that keeps the row in the page, leave `"macos"` out.
 
 [Recipe: tabs](../../@main/contract/reference/docs/recipes/tabs.md) has a tab bar that shrinks as the page scrolls.
 
@@ -379,6 +383,8 @@ Write `modal` on the route to open a sheet on the web, iOS, macOS and Android. G
 ```text
 settings "/settings" modal detents="medium,large" Settings
 ```
+
+On iOS, a solid `background-color` on the route's outer element fills the whole sheet, also behind the bar and the home indicator. The bar's title turns light or dark where the system's colour would be hard to read on it. Before iOS 26 it does so only while the page is at its top. An element that is translucent, rounded, faded or inset colours only its own box, and the sheet keeps its own background around it. Without a `background-color`, the sheet has the background of the system: white in light mode and black in dark mode.
 
 In a browser narrower than 840 pixels, `medium` opens halfway up the window. `large` leaves a gap at the top. `fit-content` fits the contents up to that same limit. With two stops, press Resize or drag the handle to switch heights. From 840 pixels on, the sheet is a centered card.
 
