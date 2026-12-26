@@ -51,6 +51,33 @@ const ROWS: &str = r#"      list virtualized=true height=100:
 "#;
 
 #[test]
+#[ignore = "changes controls under a pushed page in an offscreen AppKit window"]
+fn controls_changed_under_a_page_work_when_it_goes() {
+    exercise_covered("target/macos-covered-window", "");
+}
+
+#[test]
+#[ignore = "changes controls under a pushed page, with Core on a worker"]
+fn controls_changed_under_a_page_work_when_it_goes_on_a_worker() {
+    exercise_covered("target/macos-worker-covered", ROWS);
+}
+
+fn exercise_covered(out: &str, rows: &str) {
+    let app = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app": {"name": "Covered", "id": "org.example.covered"}}"#;
+    std::fs::write(app.path().join("app.json"), manifest).unwrap();
+    let source = [include_str!("covered.contract"), rows].concat();
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join(out),
+        "Covered",
+        include_str!("CoveredWindow.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "exercises the native pop-up with Core on a worker"]
 fn controlled_selection_on_a_worker() {
     let app = tempfile::tempdir().unwrap();
