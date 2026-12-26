@@ -24,7 +24,7 @@ pub mod test_permission;
 mod apple;
 pub use apple::{
     apple_access, apple_provider, check_ios_background, ios_background_audio, ios_calls_requested,
-    requests_background_audio, AppleAccess, AppleAccessError, AppleProvider,
+    requests_background_audio, AppleAccess, AppleAccessError, AppleProvider, LAUNCH,
 };
 mod info_keys;
 pub use info_keys::info_keys;
@@ -71,6 +71,8 @@ struct Interface {
 pub mod maps;
 #[path = "../../packages/barcode-scanner/src/schema.rs"]
 pub mod scanner;
+#[path = "../../packages/shader/src/schema.rs"]
+pub mod shader;
 #[path = "../../packages/translation/src/schema.rs"]
 pub mod translation;
 pub use maps::PACKAGE_ID as MAPS;

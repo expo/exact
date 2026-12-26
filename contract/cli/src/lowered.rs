@@ -6,6 +6,7 @@
 use super::*;
 use crate::cx::CompileCx;
 use contract_lower::{ComponentTier, DeclaredView, LowerOptions, LoweredPlan};
+use contract_syntax::ModuleKind;
 use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
 use std::collections::BTreeMap;
 
@@ -155,7 +156,7 @@ fn compile_path_lowered(
             // Unit commands need a private mutation to receive a test reply.
             for m in &mut file.modules {
                 if answers_in_tests(&m.package, &m.request)
-                    && m.kind != contract_syntax::ModuleKind::Event
+                    && !matches!(m.kind, ModuleKind::Event | ModuleKind::Surface)
                 {
                     m.package.insert_str(0, "local/");
                 }

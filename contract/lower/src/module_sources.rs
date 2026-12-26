@@ -1,7 +1,7 @@
 //! The sources of each used module, including packages used through a view alone.
 
 use crate::{LowerError, Lowerer};
-use contract_syntax::{File, Node};
+use contract_syntax::{File, ModuleKind, Node};
 use contract_types::{ComponentTypes, Ty};
 
 impl Lowerer<'_> {
@@ -76,7 +76,7 @@ impl Lowerer<'_> {
         for m in file.modules.iter().filter(|m| {
             !is_schema(m)
                 && used.contains(&declaration(m))
-                && m.kind != contract_syntax::ModuleKind::Event
+                && !matches!(m.kind, ModuleKind::Event | ModuleKind::Surface)
         }) {
             let options = format!("{}__options", m.name);
             let params = match self.types.shapes.map.contains_key(&options) {

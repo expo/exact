@@ -13,6 +13,9 @@ use windows::Win32::{
 };
 use windows_core::{Interface, Result, BSTR, HSTRING};
 
+#[cfg(feature = "modules")]
+#[path = "support/bounds.rs"]
+mod bounds;
 #[cfg(feature = "standard")]
 #[path = "support/hints.rs"]
 mod hints;
@@ -326,6 +329,10 @@ fn seeded_the_smallest_program_names_its_page_and_takes_a_press() -> Result<()> 
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-plain"), PAGE, check)
 }
+
+#[cfg(feature = "standard")]
+#[path = "support/scroll.rs"]
+mod scroll;
 
 #[cfg(feature = "standard")]
 #[path = "../../tests/desktop/range.rs"]

@@ -422,6 +422,35 @@ fn resident_canvas_captures_presses_without_a_reader_in_the_initial_plan() {
 }
 
 #[test]
+fn a_development_host_takes_the_keys_of_the_apps_canvas() {
+    for (attributes, chosen) in [
+        ("", (false, false)),
+        ("tabindex=0 keydown=hear", (true, false)),
+        ("tabindex=0 keydown=hear inputmode=\"text\"", (true, true)),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state last = ""
+  action hear(key: string):
+    last = key
+  view:
+    canvas surface=rectangle(2) width=12 height=12 {attributes}
+"#
+        ))
+        .unwrap();
+        for resident in [false, true] {
+            let config = Configuration::for_plan(&plan, resident);
+            assert_eq!(
+                (config.key_canvas, config.canvas_keyboard),
+                chosen,
+                "{attributes} {resident}"
+            );
+            assert_eq!(config.field_keys, chosen.0, "{attributes}");
+        }
+    }
+}
+
+#[test]
 fn canvas_composition_uses_the_shown_native_entry() {
     for handler in ["input=edit", "compositionend=finish"] {
         let plan = contract::compile(&format!(

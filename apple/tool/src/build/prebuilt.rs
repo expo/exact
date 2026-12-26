@@ -197,6 +197,7 @@ impl Recipe {
             (true, "exact_scene_admission"),
             (canvas, "exact_canvas_draw"),
             (canvas, "exact_apple_canvas"),
+            (!canvas, "exact_tab_images"),
             (!canvas, "exact_vectors"),
             (!canvas, "exact_vector_images"),
             (!canvas, "exact_select_control"),
@@ -206,6 +207,7 @@ impl Recipe {
             (!canvas, "exact_key_routes"),
             (!canvas, "exact_context_events"),
             (!canvas || app.localized, "exact_wall_clock"),
+            (shared || app.page, "exact_page"),
             (!canvas || app.localized, "exact_localized"),
             (self.kind.calls(), "exact_app_calls"),
             (shared || app.markdown, "exact_apple_markdown"),
@@ -257,6 +259,7 @@ impl Recipe {
             (ordinary, "AUTHORED_INERT"),
             (true, "COLOUR_SCOPES"),
             (ordinary, "IMAGES"),
+            (ordinary, "REMOTE_TAB_ICONS"),
             (ordinary, "IMAGE_CONTROL_HIT"),
             (ordinary, "VECTORS"),
             (true, "ACCESSIBILITY"),
@@ -706,6 +709,7 @@ pub(super) fn stamp_with<'a>(
     )?
     .with_protocol_routes(exact_module_schema::local::protocol_routes(app)?);
     opts.app_accent = exact_core_link::app_accent(&plan);
+    opts.start_location = opts.start_location.filter(|_| plan.router.is_some());
     module_pack::compile_host_icons(&manifest, app, "iphonesimulator", &bundle, &mut opts)?;
     let plist = exact_apple_stamp::plist::render_info_plist(&opts);
     fs::write(bundle.join("Info.plist"), &plist)?;

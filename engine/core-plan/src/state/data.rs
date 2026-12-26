@@ -297,6 +297,9 @@ pub(super) struct Staging<'a> {
     pub candidate: Candidate<Value>,
     pub affected: BTreeSet<usize>,
     pub questions: BTreeMap<usize, Question>,
+    /// See [`visits::Edits::opened`].
+    #[cfg(exact_list_selection)]
+    pub opened: Vec<Context<Value>>,
 }
 
 impl Staging<'_> {
@@ -314,6 +317,18 @@ impl Staging<'_> {
             &mut self.affected,
             exact_core_eval::equivalent,
         )
+    }
+
+    /// Ask again for each visit's resources that read one of these slots.
+    pub(super) fn ask_visits(&mut self, edited: impl Fn(u32) -> bool) -> Result<(), CoreFault> {
+        for input in &self.plan.visit_inputs {
+            if !input.initial_only && edited(input.slot.0) {
+                let data = self.state.data.as_ref().ok_or(CoreFault::InvalidPlan)?;
+                let resource = input.resource.0 as usize;
+                self.affected.insert(data.binding(resource));
+            }
+        }
+        Ok(())
     }
 
     pub fn mutations<const SELECT: u32>(
@@ -696,7 +711,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             false,
             values,
             #[cfg(feature = "app-modules")]
-            None,
+            &mut core::iter::empty(),
         )
     }
 
@@ -714,6 +729,32 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         value: Value,
         now: Option<f64>,
     ) -> Result<Vec<SlotsId>, ActionError> {
+        let reader = self.sample_reader(cap, &value)?;
+        self.commit_sample(&[reader], value, now)
+    }
+
+    /// Commit one value of a shared subscription for all its readers in one turn, or for none.
+    #[cfg(feature = "app-modules")]
+    pub fn publish_shared_value(
+        &mut self,
+        readers: &[Capability],
+        value: Value,
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        let readers = readers
+            .iter()
+            .map(|&cap| self.sample_reader(cap, &value))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.commit_sample(&readers, value, now)
+    }
+
+    /// The resource that takes `value`, with the position the value gets there.
+    #[cfg(feature = "app-modules")]
+    fn sample_reader(
+        &self,
+        cap: Capability,
+        value: &Value,
+    ) -> Result<(usize, Capability, u64), ActionError> {
         let Some(crate::WorkTarget::Resource(index)) = self.work_target(cap) else {
             return Err(ActionError::MissingRouter);
         };
@@ -723,6 +764,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if !value.conforms(&self.plan, self.plan.resources[index].ty) {
             return Err(ActionError::MissingRouter);
         }
+        Ok((index, cap, sequence))
+    }
+
+    #[cfg(feature = "app-modules")]
+    fn commit_sample(
+        &mut self,
+        readers: &[(usize, Capability, u64)],
+        value: Value,
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        // The last reader takes the value itself, so a single one costs no copy.
+        let values = core::iter::repeat_n(value, readers.len()).map(Sample::Value);
         let writes = self.sampled(now, ActionError::MissingRouter, |s| {
             s.settle_with_reply(
                 &Context::default(),
@@ -731,11 +784,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 None,
                 false,
                 [],
-                Some((index, Sample::Value(value))),
+                &mut readers.iter().map(|reader| reader.0).zip(values),
             )
         })?;
         if let Some(data) = self.data_mut() {
-            data.confirm_sample(index, cap, sequence);
+            for &(index, cap, sequence) in readers {
+                data.confirm_sample(index, cap, sequence);
+            }
         }
         Ok(writes)
     }
@@ -755,7 +810,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             landed,
             [],
             #[cfg(feature = "app-modules")]
-            None,
+            &mut core::iter::empty(),
         );
         match result {
             Ok(writes) => Ok(Delivered {

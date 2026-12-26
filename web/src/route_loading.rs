@@ -63,7 +63,6 @@ pub(crate) fn blocked(plan: &Plan, split: bool, app: &[(bool, &'static str)]) ->
 /// module. An app with fewer than two authored routes has no result.
 pub(crate) fn shell(
     plan: &Plan,
-    documents: &[(String, String)],
     files: &Files,
     regions: Option<&serde_json::Value>,
     wrote_notfound: bool,
@@ -78,7 +77,7 @@ pub(crate) fn shell(
         loading.blocked_by = holding(app.iter().copied());
         loading
             .blocked_by
-            .extend(regions::data_split::shell_blockers(plan, documents));
+            .extend(regions::data_split::shell_blockers(plan));
         if loading.blocked_by.is_empty() {
             loading.blocked_by.push(OWN_VIEW);
         }
@@ -175,7 +174,7 @@ fn drawn(plan: &Plan, documents: &[(String, String)]) -> Result<BTreeMap<usize, 
         .collect();
     let draws = |arms| -> BTreeSet<usize> {
         let mut selected = plan.selection();
-        selected.facts.route_arms = Some(arms);
+        selected.facts.route_arms = Some(arms).into();
         let nodes = selected.nodes.iter().enumerate();
         nodes
             .filter(|(_, n)| regions::included(&selected, n.parent, n.arm))
@@ -194,12 +193,12 @@ fn drawn(plan: &Plan, documents: &[(String, String)]) -> Result<BTreeMap<usize, 
             // A test written inside the route's own view belongs to it. One in a component that
             // the view calls does not: its argument can name another route.
             let own: BTreeMap<u32, usize> = targets.excluded(name).collect();
-            let within = |at| {
-                plan.arm_path(at).any(|(arm, region)| {
-                    own.get(&region.0) == Some(&0)
-                        && plan.region(region).arms.iter().next() == Some(arm)
-                })
-            };
+            let outside = plan.arms_where(|arm, region| {
+                own.get(&region.0) != Some(&0)
+                    || plan.region(region).arms.iter().next() != Some(arm)
+            });
+            let within =
+                |at: Option<exact_plan::ArmsId>| at.is_some_and(|arm| !outside[arm.0 as usize]);
             // Another test can rule out a view there for every route, as for the first entry of
             // a trail. A splitter need not settle that test, so the view still counts.
             let written = plan.nodes.iter().enumerate();

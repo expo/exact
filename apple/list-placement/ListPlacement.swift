@@ -157,7 +157,7 @@ extension SessionView {
     let state = ListPlacementHost.on(snapshot).state(id, node.generation)
     let earlier: ListPlacementRow? = snapshot.row(id, .scrollplacement)
     guard row.sequence > state.sequence, row.sequence != earlier?.sequence,
-      !state.placesEnd(row)
+      state.asksWrappers(row)
     else { return }
     state.incoming = row.sequence
     state.origin = scroll.contentOffset.y
@@ -398,7 +398,10 @@ extension SessionView {
         let end = max(-inset.top, scroll.contentSize.height - scroll.bounds.height + inset.bottom)
         let y = placed.end ? end : min(end, max(-inset.top, requested))
         if y != scroll.contentOffset.y {
-          scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: false)
+          let next = CGPoint(x: scroll.contentOffset.x, y: y)
+          if placed.end || !carryReveal(scroll, next) {
+            scroll.setContentOffset(next, animated: false)
+          }
         }
       }
       answer(session, snapshot, scroll, placed.answer)
@@ -430,3 +433,5 @@ extension SessionView {
     }
   }
 }
+
+private func carryReveal(_: some UIScrollView, _: CGPoint) -> Bool { false }

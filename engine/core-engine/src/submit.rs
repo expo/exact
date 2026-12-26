@@ -219,7 +219,13 @@ pub(super) fn native_flags<const SELECT: u32>(
                 EventKind::Contextmenu => flags |= flag::NATIVECONTEXTMENU,
                 #[cfg(any(exact_host_appkit, exact_key_routes))]
                 EventKind::Keycapture => flags |= flag::FIELDKEY | flag::KEYCAPTURE,
-                EventKind::Key => flags |= flag::FIELDKEY,
+                EventKind::Key => {
+                    flags |= flag::FIELDKEY;
+                    #[cfg(any(not(exact_core_product), exact_key_routes))]
+                    if site.node_type == NodeType::Canvas as u8 && opens_keyboard(&row.properties) {
+                        flags |= flag::FIELDEDITABLE;
+                    }
+                }
                 EventKind::Focus => flags |= flag::FIELDFOCUS,
                 EventKind::Blur => flags |= flag::FIELDBLUR,
                 _ => {}
@@ -227,6 +233,13 @@ pub(super) fn native_flags<const SELECT: u32>(
         }
     }
     (flags, preview)
+}
+
+/// A focused canvas asks for the software keyboard with `inputmode="text"`.
+#[cfg(all(exact_native, any(not(exact_core_product), exact_key_routes)))]
+fn opens_keyboard(props: &exact_core::scene_delta::Properties) -> bool {
+    crate::carried::owned_text(props, PropId::InputMode)
+        .is_some_and(|mode| mode.eq_ignore_ascii_case("text"))
 }
 
 #[cfg(exact_native)]
@@ -451,6 +464,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             verdict = self.deliver_action(slot, kind, payload, writes);
             if verdict != Verdict::Accepted {
+                return verdict;
+            }
+            // `focus` and `blur` do not bubble, so only their bubbling pair can stop here.
+            #[cfg(not(exact_core_product))]
+            if matches!(kind, EventKind::Focusin | EventKind::Focusout)
+                && self.authored_test()
+                && self.session.as_ref().is_some_and(|s| s.stopped_key())
+            {
                 return verdict;
             }
         }
@@ -928,23 +949,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             } => (revision == target.revision && generation == target.generation)
                 .then_some(*input)
                 .ok_or(Verdict::Dropped),
-            // Account origins post counted activations and list edits with the displayed target.
             #[cfg(exact_native)]
             Event::Native {
                 target,
                 ref mut kind,
-                ref value,
                 request: _request,
                 ..
-            } if captured
-                || cfg!(exact_list_selection)
-                    && *kind == NativeEvent::ControlChange
-                    && _request == 0
-                    && matches!(value.as_str(), "true" | "false")
-                || cfg!(exact_press_detail)
-                    && *kind == NativeEvent::Activate
-                    && !value.is_empty() =>
-            {
+            } if captured => {
                 if !self.native_receiver(*kind) {
                     return Err(Verdict::AppRefused);
                 }
@@ -957,17 +968,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if matches!(*kind, NativeEvent::IntrinsicSize | NativeEvent::RevealEnd) {
                     return Ok(*input);
                 }
-                if let Some(_id) = self.navigable(target, *kind) {
-                    #[cfg(exact_list_selection)]
-                    if !captured
-                        && *kind == NativeEvent::ControlChange
-                        && !self
-                            .view
-                            .sites
-                            .selection_row(self.session.as_ref().unwrap().core(), _id)
-                    {
-                        return Err(Verdict::Dropped);
-                    }
+                if self.navigable(target, *kind).is_some() {
                     return Ok(*input);
                 }
                 #[cfg(exact_canvas_pans)]

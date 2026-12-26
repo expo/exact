@@ -94,11 +94,12 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
     }
     // @ref LLP 1096 D2, LLP 1125 D10 — the sound first, then `at`, `gain`,
     // `group`, `playbackRate` and `pan`, `none` where the author left the
-    // default (now, 1, no group, 1, centred).
+    // default (now, 1, no group, 1, centred), and `loop` where it is written.
     if name == "playSound" {
         let src = args.iter().find(|a| !matches!(a, Expr::NamedArg(..)));
         return std::iter::once(src)
             .chain(["at", "gain", "group", "playbackRate", "pan"].map(named))
+            .chain(named("loop").map(Some))
             .collect();
     }
     // @ref LLP 1125 D7 — the output and the data, then `at` (`none` for now).
@@ -795,6 +796,14 @@ fn compile_call(
     }
     if contract_types::records::builds_record(name, args, span, scope, &l.types.shapes) {
         return record(l, asm, name, args, scope, locals);
+    }
+    if let (contract_types::BUILTIN_SOME, [value]) = (name, args) {
+        let held = compile(l, asm, value, scope, locals)?;
+        if matches!(held, Ty::Option(_)) {
+            return Ok(held);
+        }
+        asm.simple(Opcode::Some);
+        return Ok(Ty::Option(Box::new(held)));
     }
     if let Some((f, shared)) = l.fns.get(name).copied() {
         let share = !motion && l.fn_budget.shared.contains_key(name);

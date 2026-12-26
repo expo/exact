@@ -5,6 +5,7 @@ use contract::PortCompiled::{Collection, Ordinary};
 use exact_apple_tool::admit as ios;
 use exact_core_plan::{AdmissionHost, AdmissionSite};
 use exact_diag::{ids, Applicability, Diagnostic, FileEdit, Fix, Id, Range, Replacement};
+use exact_module_schema::local::LAUNCH;
 use exact_op::{Outcome, Request};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -41,7 +42,8 @@ fn check_standalone(
             || m.frame_health_core()
             || m.json.get("share_target").is_some()
             || (host == "ios"
-                && (m.json.get("watch").is_some() || (linked && m.json.get("auth").is_some())))
+                && (m.json.get("watch").is_some()
+                    || (linked && (m.json.get("auth").is_some() || m.runs_at_launch()))))
     }) else {
         return Ok(None);
     };
@@ -61,9 +63,14 @@ fn check_standalone(
         return Err("Remove controls for this host or profile. Use a standalone iOS development build from source with the direct profile and --sdk simulator or --sdk device --unsigned.".into());
     }
     if host == "ios" && !release && !source_ios {
-        // The prebuilt hosts link neither feature.
-        let mut features = ["auth", "share_target"].into_iter();
-        if let Some(name) = features.find(|name| manifest.json.get(name).is_some()) {
+        // The prebuilt hosts link none of these features.
+        let mut features = [
+            ("auth", manifest.json.get("auth").is_some()),
+            ("share_target", manifest.json.get("share_target").is_some()),
+            (LAUNCH, manifest.runs_at_launch()),
+        ]
+        .into_iter();
+        if let Some((name, _)) = features.find(|(_, used)| *used) {
             return Err(format!("{name} needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately."));
         }
     }
@@ -983,6 +990,20 @@ fn check_report(
         // `--strict` fails on a warning, so it omits what a shipped app runs without.
         let warn = request.verb == "check" && !request.flag("strict");
         if warn && !findings.iter().any(is_error) {
+            let own = |id: &&str| id.starts_with("local/");
+            let modules = host == "ios" && plan.package_extensions().values().any(own);
+            let refusal = modules.then(|| super::dev::module_refusal(app_dir, false));
+            if let Some(Err((message, setting))) = refusal {
+                let entry = app_dir.join("app.contract").display().to_string();
+                let build = "cargo run --locked -p exact-apple-tool -- build simulator core --app";
+                let fix = Fix::command(
+                    "Build a standalone app from the root of an Exact checkout",
+                    Applicability::None,
+                    build.split(' ').chain([entry.as_str()]),
+                );
+                let finding = Diagnostic::new(ids::CHECK_WARNING, message);
+                findings.push(finding.actual(setting.unwrap_or("modules".into())).fix(fix));
+            }
             let (mut warned, mut sources) = (contract::unheeded_uses(&plan, host), None);
             if host == "ios" && !is_origin {
                 warned.extend(ios::development_styles(&plan, false));

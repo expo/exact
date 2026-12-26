@@ -71,6 +71,7 @@ pub(crate) mod head;
 mod height_drag;
 pub(crate) mod img_dims;
 mod keyframes;
+mod known_values;
 pub(crate) mod leaf_updates;
 mod leaving;
 mod list_maximum;
@@ -298,6 +299,13 @@ fn prepare_inner(
     let authored = compiled;
     let mut compiled = compiled.clone();
     lower_plan(&mut compiled, admitted, !options.development)?;
+    let mut expansions = std::borrow::Cow::Borrowed(map.expansions());
+    if !options.development && !census.check_only {
+        let settled = known_values::settle(compiled, &expansions)
+            .map_err(input_error("Repair the plan expression"))?;
+        compiled = settled.0;
+        expansions = std::borrow::Cow::Owned(settled.1);
+    }
     let reading = timed();
     let compiled_text = map.compiled_sources().collect::<BTreeMap<_, _>>();
     // Reuse the SourceMap's already-loaded sources and design directly instead of
@@ -452,7 +460,7 @@ fn prepare_inner(
     let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(&compiled);
     let mut plan = plan::Plan::new(&compiled);
     plan.event_fields = Some(map.event_fields());
-    plan.expansions = Some(map.expansions());
+    plan.expansions = Some(&expansions);
     readers.check_baked(&plan, &mut replies, map, app)?;
     plan.facts.replies = replies;
     plan.locations = Some(&locations);
@@ -556,6 +564,7 @@ fn prepare_inner(
     world::Worlds::init(
         manifest,
         &mut plan,
+        map,
         census,
         app,
         &mut external_inputs,
@@ -596,7 +605,8 @@ fn prepare_inner(
         census,
     )?;
     page_scroll::admit(&plan, census, standalone, snapshot.is_some());
-    let preview_head = previews.document_head(&census.frame_sizing, &mut assets);
+    let preview_head =
+        previews.document_head(&census.frame_sizing, options.development, &mut assets);
     let control_mode_css = std::mem::take(&mut census.mode_css);
     let control_paired_paint = census.paired_paint;
     let base_live = (drag || resource::live(&plan, snapshot.is_some())) && !literal_mode;
@@ -817,7 +827,8 @@ fn prepare_inner(
             .check_screens()
             .map_err(input_error("Keep only metadata and discovery links"))?;
     }
-    census.map_in_head = collected.site_head.moves_map();
+    let preview_script = preview_head.contains("<script").then_some(&*preview_head);
+    census.map_in_head = collected.site_head.moves_map() || preview_script.is_some();
     census.sdui_document = uses_sdui && census.embed.is_none();
     let tx_split = region_tx::check_eligible(
         &plan,
@@ -1029,7 +1040,7 @@ fn prepare_inner(
             if let Some((range, _)) = import_map.remove(file) {
                 collected
                     .site_head
-                    .combine(bytes, range, &collected.head)
+                    .combine(bytes, range, &collected.head, preview_script)
                     .map_err(input_error("Check host.web.head"))?;
             }
         }
@@ -1117,7 +1128,7 @@ fn prepare_inner(
         assets::image_paths::check(&plan, routed, &files, census);
     }
     if census.refusals.is_empty() {
-        census.finish(&plan, base_live || census.local_turn)?;
+        census.finish(&plan, base_live || census.local_turn, &routes, map, app)?;
     }
     let mut ranges = provenance::NodeRanges::new(map);
     let mut warnings = collected.warnings;
@@ -1128,6 +1139,7 @@ fn prepare_inner(
     if census.refusals.is_empty() {
         warnings.extend(motion_warning);
         warnings.extend(routes::split::sheet_notes(&plan, map, app));
+        warnings.extend(drawing::keyboard_notes(&plan, map, app));
     }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
         warnings.extend(routes::kept_values_note(&plan, map, app));
@@ -1158,7 +1170,7 @@ fn prepare_inner(
         ];
         let loading = if client_shell {
             let (regions, wrote) = (census.regions.as_ref(), map.wrote_notfound());
-            route_loading::shell(&plan, &routes, &files, regions, wrote, &app_rules)
+            route_loading::shell(&plan, &files, regions, wrote, &app_rules)
         } else {
             let blocked = || route_loading::blocked(&plan, split, &app_rules);
             route_loading::read(&plan, &routes, &files, map.wrote_notfound(), blocked)
@@ -1256,6 +1268,8 @@ pub(crate) mod census_tests;
 pub(crate) mod expr_tests;
 #[cfg(test)]
 pub(crate) mod external_paths_tests;
+#[cfg(test)]
+mod many_routes_tests;
 #[cfg(test)]
 pub(crate) mod regressions_tests;
 #[cfg(test)]

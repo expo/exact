@@ -78,7 +78,7 @@ color scheme](../web/AUTHORING.md#read-the-browser-clock-and-color-scheme).
 
 ### Clock fields
 
-Every host accepts all eight fields of `exactTime()`.
+Every host accepts all nine fields of `exactTime()`.
 
 | Field | Type | Value |
 |---|---|---|
@@ -87,6 +87,7 @@ Every host accepts all eight fields of `exactTime()`.
 | `locale` | `string` | Language, such as `"en-US"` |
 | `formatLocale` | `string` | Locale for dates and numbers |
 | `resolvedLocale` | `string` | Locale of the strings table that `t` reads. Without a table, the device's or browser's `locale` on every host |
+| `direction` | `string` | `"ltr"` or `"rtl"`: the direction in which the page is laid out. It follows the strings table that `t` reads, and is `"ltr"` without a table |
 | `timeZone` | `string` | Time zone, such as `"Europe/Paris"` |
 | `firstDayOfWeek` | `number` | First day of the week, from 1 for Monday to 7 for Sunday |
 | `seed` | `number` | Random whole number below 2^32, new at each launch |
@@ -116,19 +117,47 @@ browser that does not report week data gives 7.
 | `devicePixelRatio` | `number?` | Web | `none` |
 | `displayMode` | `string` | Web | `"standalone"` on iOS, `"browser"` on Android, macOS, Linux and Windows |
 | `pointer` | `string` | Web | `"fine"` |
-| `hover` | `string` | None | `"hover"`. The web refuses it |
+| `hover` | `string` | Web | `"hover"` |
+| `anyPointer` | `string[]` | Web | `["coarse"]` on iOS and Android, `["fine"]` elsewhere |
+| `anyHover` | `string` | Web | `"none"` on iOS and Android, `"hover"` elsewhere |
+| `visualViewport` | `width`, `height`, `offsetLeft`, `offsetTop` and `scale`, each a `number` | Web | The size of the window, offsets of 0 and a scale of 1 |
 | `update` | `string` | None | `"fast"`. The web refuses it |
 | `colorGamut` | `string` | None | `"srgb"`. The web refuses it |
 | `dynamicRange` | `string` | None | `"standard"`. The web refuses it |
 | `gpuTier` | `string` | None | `"unknown"`. The web refuses it |
+
+`pointer` and `hover` describe the main input. `anyPointer` lists `"coarse"`,
+then `"fine"`, for each kind of pointer that is present, and `anyHover` is
+`"hover"` when any of them can hover. A laptop with a touch screen gives
+`"fine"` and `["coarse", "fine"]`, so a control that must suit a finger tests
+`viewport.anyPointer.includes("coarse")`. The web follows
+[`any-pointer` and `any-hover`](https://developer.mozilla.org/en-US/docs/Web/CSS/@media/any-pointer)
+as devices come and go. Native hosts do not report an attached mouse or touch
+screen.
+
+`visualViewport` is the part of the page that the person sees while they zoom
+with two fingers, in the page's CSS pixels, as in the web's
+[`VisualViewport`](https://developer.mozilla.org/en-US/docs/Web/API/VisualViewport).
+It changes at most once a frame. Declare the fields that you read:
+
+```contract
+type Seen = { width: number, scale: number }
+type View = { anyPointer: string[], visualViewport: Seen }
+component App:
+  resource view = exactViewport() as shape View
+  view:
+    column:
+      button "Send" height=(view.anyPointer.includes("coarse") ? 44 : 28)
+      text `${view.visualViewport.width} at ${view.visualViewport.scale}`
+```
 
 ### Page fields
 
 | Field | Type | Measured on | Value elsewhere |
 |---|---|---|---|
 | `platform` | `string` | All | |
-| `visibilityState` | `string` | Web, Android, macOS, Windows | `"visible"` |
-| `hasFocus` | `bool` | Web, Android, macOS, Linux, Windows | `true` |
+| `visibilityState` | `string` | Web, iOS, Android, macOS, Windows | `"visible"` |
+| `hasFocus` | `bool` | Web, iOS, Android, macOS, Linux, Windows | `true` |
 | `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
 | `canShareFiles` | `bool` | Web | `false` |
 | `canSharePictures` | `bool` | None | `true` on iOS and macOS, `false` elsewhere |
@@ -146,6 +175,14 @@ collections can also follow the network with `networkChanges()` from
 [`@exact/device`](PACKAGES.md#exactdevice) and [ask the server again after a
 reconnect](PACKAGES.md#send-again-after-a-reconnect). On iOS, the app must
 also omit Canvas drawers and `worlds`.
+
+On iOS, `visibilityState` is `"hidden"` while the window's
+[scene](https://developer.apple.com/documentation/uikit/uiscene/activationstate-swift.enum)
+is in the background: the person went to the Home Screen or another app, or
+locked the screen. `hasFocus` is `true` while the scene is active. A call or
+Control Center over the app makes it `false` and leaves the page `"visible"`.
+In an iOS app that declares an origin collection, both keep the value in the
+last column.
 
 On macOS, `visibilityState` is `"hidden"` and `hasFocus` is `false` in these
 cases:
@@ -180,6 +217,33 @@ component App:
     every(1000, advance)
   view:
     text `Seconds in view: ${seconds}`
+```
+
+To refresh when the person comes back, note that the page was hidden, and do
+both steps with `change`. A phone can suspend the app before an
+`after` or `every` that starts in the background runs, so a timer can miss
+the visit to another app.
+
+```contract
+type Page = { visibilityState: string }
+
+source headline() -> string:
+  url "https://news.example/headline"
+
+component App:
+  state left = false
+  resource page = exactPage() as shape Page
+  resource latest = headline() as shape string else empty()
+  action leave:
+    left = true
+  action comeBack:
+    refresh latest
+  task leaving when page.visibilityState == "hidden" key=page.visibilityState:
+    change(leave)
+  task returned when left && page.visibilityState == "visible" key=page.visibilityState:
+    change(comeBack)
+  view:
+    text latest
 ```
 
 ## Read the app's release
@@ -588,9 +652,10 @@ component App:
 and Android keep it between 0.25 and 4. `currentTime` is a position in
 seconds. The player jumps there each time the value changes.
 
-On the web, in a standalone iOS app and on Android, a `video` reports
-`play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. They
-also fire when the viewer uses the playback controls:
+On the web, in a standalone iOS or Mac app and on Android, a `video`
+reports `play`, `pause`, `ended`, `error`, `timeupdate` and
+`durationchange`. They also fire when the viewer uses the playback
+controls:
 
 ```contract
 component App:

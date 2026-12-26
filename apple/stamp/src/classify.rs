@@ -290,14 +290,7 @@ pub(crate) fn classify_and_compile(
                 "Use a host with the built-in copyText writer or a per-app link.",
             );
         }
-        classify_manifest(
-            &manifest,
-            template,
-            unused,
-            plan.router.is_some(),
-            stock_copy,
-            &mut reasons,
-        );
+        classify_manifest(&manifest, template, unused, stock_copy, &mut reasons);
         if req.app_dir.join("delivery.json").is_file() {
             push(
                 &mut reasons,
@@ -428,6 +421,9 @@ pub(crate) fn classify_and_compile(
         };
         if exact_core_link::plan_uses_video(full) && !linked("exact/video", "video") {
             standalone("video_unsupported", "video playback");
+        }
+        if manifest.runs_at_launch() {
+            standalone("app_launch_unsupported", "app.launch support");
         }
         let mut unsupported = |kind: &str, feature: &str| {
             let detail = format!(
@@ -622,7 +618,6 @@ fn classify_manifest(
     manifest: &contract::Manifest,
     template: &HostTemplate,
     unused_local_packages: bool,
-    routed: bool,
     stock_copy: bool,
     reasons: &mut Vec<NativeReason>,
 ) {
@@ -665,8 +660,6 @@ fn classify_manifest(
                 }
                 _ => {}
             },
-            Some(NativeBinary)
-                if key == "start_url" && (!routed || matches!(value.as_str(), Some("" | "/"))) => {}
             Some(NativeBinary) if key == "packages" && unused_local_packages => {}
             Some(NativeBinary)
                 if stock_copy
@@ -724,10 +717,10 @@ fn classify_native_key(
         "frame_health" if !manifest.frame_health_core() => return,
         "rust" if manifest.rust_mode("ios", true).ok() == Some("off") => return,
         "color_scheme_dark" if value.get("icons").is_none() => return,
-        "worlds" if value.as_object().is_some_and(|m| m.is_empty()) => return,
-        "worlds" if value.is_object() => (
+        "worlds" | "surfaces" if value.as_object().is_some_and(|m| m.is_empty()) => return,
+        "worlds" | "surfaces" if value.is_object() => (
             "world_unlinked",
-            "build a standalone app on macOS to link the Rust game crates in `worlds`".into(),
+            format!("build a standalone app on macOS to link the Rust crates in `{key}`"),
         ),
         "link" | "modules" | "launch" | "widgets" | "live_activities" | "protocol_handlers"
         | "data" | "background_tasks"
