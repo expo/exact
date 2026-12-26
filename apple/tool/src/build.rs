@@ -456,6 +456,8 @@ fn build_at(
         own.config.date_picker = hooks.date_picker.any();
         own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
+        own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
+        sources.swift(own.config.button_subtitles, "glass/ButtonSubtitle");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.appearance_acceptance, "tool/tests/appearance/Checks");
@@ -547,6 +549,10 @@ fn build_at(
         hooks.smart_typing = hooks.field && enabled(selection::smart_typing);
         own.config.composition = hooks.field
             && captured_inputs::add_composition_sources(&mut sources, &plan, reloadable);
+        let paste = reloadable && !canvas && origin.is_none();
+        hooks.textarea = textarea;
+        hooks.select_paste(&plan, paste, &mut sources);
+        (own.config.paste, own.config.paste_html) = (hooks.paste, hooks.paste_html);
         flags.field_policy = own.config.field_length || enabled(selection::field_policy);
         let shared_submit = reloadable && !canvas;
         let field_submit;
@@ -588,8 +594,12 @@ fn build_at(
             || hooks.context_events
             || hooks.refresh
             || own.config.list_selection;
-        let native_interactions =
-            direct_input || keys || hooks.gesture_commits || search || own.config.composition;
+        let native_interactions = direct_input
+            || keys
+            || hooks.gesture_commits
+            || search
+            || own.config.composition
+            || hooks.paste;
         captured_inputs::add_event_sources(
             &mut sources,
             &plan,
@@ -1078,6 +1088,8 @@ fn build_at(
             sources.push(root().join("apple/accessibility/Accessibility.swift"));
             let default_focus = enabled(exact_core_plan::default_focus);
             sources.swift(default_focus, "accessibility/DefaultFocus");
+            let access_actions = enabled(exact_core_plan::access_actions);
+            sources.swift(access_actions, "accessibility/AccessActions");
             if hooks.accessibility_acceptance {
                 sources.group("tool/tests/accessibility", &["Checks", "Reference", "Tree"]);
             }
@@ -1153,6 +1165,7 @@ fn build_at(
         own.config.header_default = hooks.header_default;
         hooks.select_menus(&mut registry, &mut sources, chrome, menus, contexts);
         hooks.select_list_paint(&plan, dynamic_core || ordinary_resident, &mut sources);
+        sources.element_actions();
         if own.packages.push_notifications() {
             let environment = swift(simulator || development, "sandbox", "production");
             registry += &format!("let exactPushEnvironment = {environment:?}\n");
