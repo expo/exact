@@ -62,7 +62,7 @@ pub const PROBES: &[Probe] = &[
         swift: "photos.swift",
         support: &[],
         rust_core: None,
-        checks: 13,
+        checks: 15,
     },
 ];
 
@@ -540,6 +540,25 @@ pub const SEEDS: &[Seed] = &[
             "",
         )],
         message: "a second pick while one is pending was accepted",
+    },
+    Seed {
+        tag: "photos-order",
+        probe: "photos",
+        dir: "photos",
+        file: "ExactPhotos.swift",
+        edits: &[(
+            "(0..<count).compactMap",
+            "(0..<count).reversed().compactMap",
+        )],
+        message: "the photos came back in the order they loaded",
+    },
+    Seed {
+        tag: "photos-off-main",
+        probe: "photos",
+        dir: "photos",
+        file: "ExactPhotos.swift",
+        edits: &[("{ @Sendable in", "{")],
+        message: "crashed during: returning the picked photos",
     },
     Seed {
         tag: "photos-destroy-settles",

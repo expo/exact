@@ -65,7 +65,7 @@ private final class PendingPick: @unchecked Sendable {
   let requestId: UInt64
   var completion: (@Sendable (Result<[ExactPickedPhoto], Error>) -> Void)?
   var progress: [Progress] = []
-  var delegate: PickerDelegate?
+  var delegate: ExactPhotosPickerDelegate?
   weak var controller: PHPickerViewController?
 
   init(
@@ -116,22 +116,36 @@ private final class PhotosSessionState: @unchecked Sendable {
   }
 }
 
+/// One selected item: what the adapter reads from a `PHPickerResult`, which only the system
+/// can create.
+struct ExactPhotosSelection {
+  let provider: NSItemProvider
+  let assetIdentifier: String?
+}
+
 /// Routes one controller's callbacks to the pick it was presented for, so a controller whose
 /// pick was retired can never settle a later pick.
 @MainActor
-private final class PickerDelegate: NSObject, PHPickerViewControllerDelegate {
-  weak var pick: PendingPick?
-  weak var session: ExactPhotosSession?
+final class ExactPhotosPickerDelegate: NSObject, PHPickerViewControllerDelegate {
+  private weak var pick: PendingPick?
+  private weak var session: ExactPhotosSession?
 
-  init(pick: PendingPick, session: ExactPhotosSession) {
+  fileprivate init(pick: PendingPick, session: ExactPhotosSession) {
     self.pick = pick
     self.session = session
   }
 
   func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
     picker.dismiss(animated: true)
+    finish(
+      results.map {
+        ExactPhotosSelection(provider: $0.itemProvider, assetIdentifier: $0.assetIdentifier)
+      })
+  }
+
+  func finish(_ selection: [ExactPhotosSelection]) {
     guard let pick, let session else { return }
-    session.finishPicking(pick, results: results)
+    session.finishPicking(pick, selection: selection)
   }
 }
 
@@ -273,7 +287,7 @@ public final class ExactPhotosSession: NSObject, ExactPhotosPickerSlice, @unchec
     }
     let pick = PendingPick(requestId: context.requestId, completion: completion)
     let picker = PHPickerViewController(configuration: makeConfiguration())
-    let delegate = PickerDelegate(pick: pick, session: self)
+    let delegate = ExactPhotosPickerDelegate(pick: pick, session: self)
     picker.delegate = delegate
     try state.lock.withLock {
       if state.destroyed {
@@ -291,14 +305,15 @@ public final class ExactPhotosSession: NSObject, ExactPhotosPickerSlice, @unchec
 
   /// Loads and stages `pick`'s selection. The pick stays active until its loads finish, so
   /// cancellation and `destroy()` can still win it; a lost claim unstages what was loaded.
+  /// The loads finish in any order; the pick returns the items in the order of `selection`.
   @MainActor
-  fileprivate func finishPicking(_ pick: PendingPick, results: [PHPickerResult]) {
+  fileprivate func finishPicking(_ pick: PendingPick, selection: [ExactPhotosSelection]) {
     guard state.lock.withLock({ state.active === pick }) else { return }
-    if results.isEmpty {
+    if selection.isEmpty {
       _ = settle(pick, .failure(ModuleCallError.cancelled(requestId: pick.requestId)))
       return
     }
-    guard results.count <= policy.maxCount else {
+    guard selection.count <= policy.maxCount else {
       let error = ModuleCallError.invalidArgument(
         field: "results",
         detail: "selection exceeds limit \(policy.maxCount)"
@@ -310,13 +325,14 @@ public final class ExactPhotosSession: NSObject, ExactPhotosPickerSlice, @unchec
     let group = DispatchGroup()
     let resultsLock = NSLock()
     final class CollectBox: @unchecked Sendable {
-      var picked: [ExactPickedPhoto] = []
+      var picked: [Int: ExactPickedPhoto] = [:]
       var firstError: Error?
     }
     let collected = CollectBox()
+    let count = selection.count
 
-    for result in results {
-      let provider = result.itemProvider
+    for (index, item) in selection.enumerated() {
+      let provider = item.provider
       let typeId: String
       if policy.allowImages && provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
         typeId = UTType.image.identifier
@@ -338,7 +354,7 @@ public final class ExactPhotosSession: NSObject, ExactPhotosPickerSlice, @unchec
 
       group.enter()
       let fileName = state.allocatePickName()
-      let assetId = result.assetIdentifier ?? fileName
+      let assetId = item.assetIdentifier ?? fileName
       let progress = provider.loadFileRepresentation(forTypeIdentifier: typeId) {
         [weak self] url, error in
         defer { group.leave() }
@@ -356,7 +372,7 @@ public final class ExactPhotosSession: NSObject, ExactPhotosPickerSlice, @unchec
             fileName: fileName,
             typeId: typeId
           )
-          resultsLock.withLock { collected.picked.append(staged) }
+          resultsLock.withLock { collected.picked[index] = staged }
         } catch {
           resultsLock.withLock { collected.firstError = collected.firstError ?? error }
         }
@@ -370,8 +386,11 @@ public final class ExactPhotosSession: NSObject, ExactPhotosPickerSlice, @unchec
       }
     }
 
-    group.notify(queue: .global(qos: .userInitiated)) {
-      let (items, err) = resultsLock.withLock { (collected.picked, collected.firstError) }
+    // `@Sendable` keeps this block off the main actor. Without it Swift 6 gives the block this
+    // method's isolation and traps when the global queue runs it.
+    group.notify(queue: .global(qos: .userInitiated)) { @Sendable in
+      let (picked, err) = resultsLock.withLock { (collected.picked, collected.firstError) }
+      let items = (0..<count).compactMap { picked[$0] }
       if let err {
         self.unstage(items.map(\.stagedFileUrl))
         _ = self.settle(pick, .failure(err))
