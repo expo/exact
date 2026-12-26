@@ -1,6 +1,6 @@
 // A stream follows its arguments (LLP 1016.000 D7).
 import {expect, test} from 'bun:test';
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
@@ -18,7 +18,7 @@ async function until(predicate,description){
 const frame=value=>'data: '+JSON.stringify(value)+'\n\n';
 
 // `extra` adds declarations beside the stream, which select another gate runtime of the page.
-const roomApp=({source='',extra='',views='',context=''}={})=>`type Event = { text: string }
+const roomApp=({source='',extra='',views='',context='',args='id, token'}={})=>`type Event = { text: string }
 source room(id: string, token: string) -> Event:
 ${source||`  origin serving
   url "/rooms/{id}/events"
@@ -32,7 +32,7 @@ component App:
   state opens = 0
   state ends = 0
 ${extra.split('---')[1]??''}
-  resource event = room(${context?'id) with token':'id, token)'} when open as shape Event?
+  resource event = room(${context?'id) with token':args+')'} when open as shape Event?
   action opened:
     opens = opens + 1
   action record:
@@ -111,7 +111,7 @@ async function rooms(source,drive,{dev=false,socket=false,script}={}){
     page.on('pageerror',error=>errors.push(error.message));
     await page.goto(server.url.href,{waitUntil:'domcontentloaded'});
     const text=id=>page.getByTestId(id).textContent();
-    await drive({page,calls,text,
+    await drive({out,page,calls,text,
       show:(id,value)=>until(async()=>await text(id)===value,id+'='+value),
       press:name=>page.getByRole('button',{name,exact:true}).click(),
       call:async n=>{await until(()=>calls.length>n,'connection '+n);return calls[n];}});
@@ -168,7 +168,7 @@ test(`a stream follows its room, ${name}, dev=${dev}`,()=>rooms(roomApp(options)
   first.send(frame({text:'a1'}));
   await show('event','a1');
   await show('status','ready');
-  if(options!==byRow)await show('current','current');
+  await show('current','current');
   if(options.views?.includes('names'))await show('names','title p title q');
   // The reader yields after 32 events, so the rest of this chunk is in its buffer at the press.
   await page.evaluate(()=>{
@@ -208,6 +208,26 @@ test(`a stream follows its room, ${name}, dev=${dev}`,()=>rooms(roomApp(options)
   expect(await call(3)).toMatchObject({room:'a',token:'two'});
   expect(calls.length).toBe(4);
 },{dev}),30000);
+
+for(const [args,follows] of [['id, token',true],['"a", "one"',false]])
+test('only a stream whose arguments can change has the script for it, follows='+follows,()=>rooms(roomApp({...byKey,args}),async({out,call,show,press})=>{
+  const files=[...new Bun.Glob('**/*.{html,js,mjs}').scanSync(out)].map(f=>readFileSync(join(out,f),'utf8'));
+  expect(files.some(text=>text.includes('streamsMoved('))).toBe(follows);
+  const first=await call(0);
+  first.send(frame({text:'a1'}));
+  await show('event','a1');
+  await show('current','current');
+  await show('names','title p title q');
+  await press('Toggle');
+  await until(()=>first.closed,'the stream to close');
+  await show('current','old');
+  await press('Toggle');
+  const second=await call(1);
+  expect(second).toMatchObject({room:'a',token:'one'});
+  second.send(frame({text:'a2'}));
+  await show('event','a2');
+  await show('current','current');
+}),30000);
 
 test('a quick switch there and back leaves one connection',()=>rooms(roomApp(),async({page,call,calls,text,show,press})=>{
   const first=await call(0);

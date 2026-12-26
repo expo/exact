@@ -316,7 +316,8 @@ pub(crate) fn reopen(plan: &Plan, mut runtime: String) -> Result<String, String>
     }
     let mut rows = String::new();
     for (index, row) in plan.resources.iter().enumerate() {
-        if row.args.len != 0 && plan.facts.replies.streams(row.name) {
+        let fixed = |arg| crate::bindings::settled(plan, plan.arg(arg).expr, None);
+        if plan.facts.replies.streams(row.name) && !row.args.iter().all(fixed) {
             let none = crate::resource::sources::resource(plan, row)?;
             rows.push_str(&format!("{index}:[()=>{none},{}],", row.context));
         }

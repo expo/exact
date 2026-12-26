@@ -309,13 +309,7 @@ impl Manifest {
                 return Err(fail(format!("WebSocket source `{name}` requires the web publisher. Use a separate HTTP source on this target.")));
             }
             let resources = file.components.iter().flat_map(|c| &c.resources);
-            let one_shot = resources
-                .clone()
-                .any(|r| r.placeholder.as_ref().is_some_and(|p| p.source == *name))
-                || file
-                    .collections()
-                    .iter()
-                    .any(|c| c.served.as_ref().is_some_and(|s| s.source == *name));
+            let one_shot = previews(file, name);
             let mut owners = resources.filter(|r| r.source == *name);
             if let Some(target) = source.socket_target() {
                 if !file
@@ -954,6 +948,13 @@ impl Manifest {
             .unwrap_or(if platform == "web" { "0" } else { "A" })
             .to_string()
     }
+}
+
+/// Whether a placeholder or a served collection reads one answer from the source `name`.
+pub(crate) fn previews(file: &contract_syntax::File, name: &str) -> bool {
+    let mut resources = file.components.iter().flat_map(|c| &c.resources);
+    resources.any(|r| r.placeholder.as_ref().is_some_and(|p| p.source == *name))
+        || (file.collections().iter()).any(|c| c.served.as_ref().is_some_and(|s| s.source == *name))
 }
 
 /// Standard base64 with padding, as `keys` validated it.

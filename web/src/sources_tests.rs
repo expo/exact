@@ -43,6 +43,22 @@ fn seeded_source_runtime_hooks_refuse_missing_text() {
 }
 
 #[test]
+fn a_page_that_tells_what_is_current_needs_a_turn_with_its_scene() {
+    let source = include_str!("../../apps/web-fixture/turn-shop/app.contract")
+        .replace("${pending(products)}", "${current(products)}");
+    let compiled = contract::compile(&source).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    plan.facts.binding_graph.set(true);
+    let turn = crate::mutation::plan_transaction(&plan);
+    let wire = |turn| super::wire(&plan, turn, &Default::default(), false, false);
+    // This page updates the leaves of its rows, so it has a statement of its own.
+    let error = wire(turn.clone()).unwrap_err();
+    assert_eq!(error, "The turn prepares no scene");
+    let wired = wire(crate::leaf_updates::turn(&plan, turn).unwrap()).unwrap();
+    assert!(wired.contains("$settled();prepared=leafPrepare(saved.slots,view);"));
+}
+
+#[test]
 fn field_defaults_project_only_declared_own_module_properties() {
     let source = r#"type Row = { __proto__: string = "ok", pin: bool = true }
 component App:
