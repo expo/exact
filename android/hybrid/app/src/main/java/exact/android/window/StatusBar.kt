@@ -5,6 +5,7 @@ import android.graphics.Matrix
 import android.graphics.Path
 import android.graphics.Region
 import android.os.Build
+import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import java.nio.ByteBuffer
@@ -28,18 +29,20 @@ open class StatusHost : PlacementOwner() {
     }
 }
 
+@Suppress("DEPRECATION")
 internal fun SceneState.applyStatus(view: ExactCanvasView, paint: CanvasPrimitives) {
-    if (Build.VERSION.SDK_INT < 30) return
-    val controller = view.windowInsetsController ?: return
-    val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
     val light = if (view.renderRootOverride != 0) {
         // A dialog owns a separate window. Its card can sit below the status band.
         icons[nodeById(view.renderRootOverride)] ?: view.isDarkMode
     } else if (icons.isEmpty()) view.isDarkMode else {
-        val top = view.rootWindowInsets?.getInsets(WindowInsets.Type.statusBars())?.top ?: return
+        val insets = view.rootWindowInsets ?: return
+        val top = if (Build.VERSION.SDK_INT >= 30) insets.getInsets(WindowInsets.Type.statusBars()).top else insets.stableInsetTop
         val probe = projection ?: StatusProjection().also { projection = it }
         probe.resolve(this, view, paint, top) ?: view.isDarkMode
     }
+    if (Build.VERSION.SDK_INT < 30) return view.rootView.showDarkIcons(!light, View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR)
+    val controller = view.windowInsetsController ?: return
+    val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
     val flags = if (light) 0 else mask
     if (controller.systemBarsAppearance and mask != flags) controller.setSystemBarsAppearance(flags, mask)
 }
