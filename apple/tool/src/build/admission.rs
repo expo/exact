@@ -3,6 +3,12 @@ use super::*;
 use contract::SourceMap;
 use exact_plan::Plan;
 
+/// The command that a refusal names to build the app again.
+pub(super) fn build_fix(platform: &str) -> [&str; 7] {
+    let tool = "exact-apple-tool";
+    ["cargo", "run", "-p", tool, "--", "build", platform]
+}
+
 pub(super) struct Request<'a> {
     pub(super) source: &'a Path,
     pub(super) app_dir: &'a Path,

@@ -138,6 +138,8 @@ mod tests {
         };
         assert_eq!(timelines(&entries, &plan).unwrap(), [expected]);
         // The app answers it, so neither the bake nor `app.ts` needs a function.
+        let request = "exactFetch(`https://example.com/${clock.epochAtZero}`)";
+        let plan = crate::compile(&source.replace(request, "exactTime()")).unwrap();
         let declared = super::super::source_plan(&entries, &plan).unwrap();
         assert!(!declared
             .sources
