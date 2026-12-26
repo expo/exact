@@ -348,6 +348,9 @@ component App
   is the root's `navigationBack` runs your action and titles the button. Android, Linux and
   the web add no Back button and draw that control in the `header`, so write one there:
   `button id="back" press=back aria-label="Back"` with `image "symbol:back"`.
+  They draw the `header` as an ordinary box: `display="flex" align-items="center"` on it and
+  `flex=1` on the heading, or on a `column` around the heading and its subtitle, put its
+  parts in one row.
 - The Back button's title: exact3 leaves UIKit's default back button, which on iOS 26 and
   later is a bare chevron. For "‹ Settings", put a
   `button id="back" press=back` with `text "Settings"` (no `‹`: iOS draws it) in the pushed
