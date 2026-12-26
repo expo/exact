@@ -96,7 +96,6 @@ fn a_range_comes_only_from_the_host_and_goes_only_to_a_commit() {
             18,
             "`range=` takes",
         ),
-        ("shape RangeResult", "string", 18, "RangeResult"),
         (
             "some(range)\n  action edit",
             "some(TextRange(start=0, end=1))\n  action edit",
@@ -130,6 +129,10 @@ fn a_range_comes_only_from_the_host_and_goes_only_to_a_commit() {
         assert_eq!(at, line, "{to}: {message}");
         assert!(message.contains(says), "{to}: {message}");
     }
+    let other = APP.replace("shape RangeResult", "shape Answer");
+    let (_, line, message) = refused(&(other + "type Answer = { status: string }\n"), "ios");
+    assert_eq!(line, 18, "{message}");
+    assert!(message.contains("answers a `RangeResult`"), "{message}");
     // Any other parameter of a selection action is told which types it can have.
     let other = APP.replace("edit(range: TextRange)", "edit(range: string)");
     let other = other.replace("range.start < range.end ? some(range) : none", "none");

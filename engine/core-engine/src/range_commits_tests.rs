@@ -2,14 +2,7 @@ use super::*;
 use crate::failure_tests::grid_engine;
 use exact_scene::NativeEvent;
 
-const APP: &str = r#"component Edit(pick: action(TextRange), look: action(MouseEvent))
-  view
-    row
-      input id="word" type="text" aria-label="Word" value="xxab"
-      button "Edit" id="edit" aria-controls="word" -exact-menu="selection" press=pick
-      button "Look" id="look" aria-controls="word" -exact-menu="selection" press=look
-      button "Copy" id="copy" aria-controls="word" -exact-menu="selection"
-component App
+const APP: &str = r#"component App
   state note = "xxab"
   state pending: TextRange? = none
   state log = ""
@@ -47,6 +40,13 @@ component App
       Edit(pick=remember, look=look)
       button "Check" id="check" press=check
       button "Save" id="save" press=save
+component Edit(pick: action(TextRange), look: action(MouseEvent))
+  view
+    row
+      input id="word" type="text" aria-label="Word" value="xxab"
+      button "Edit" id="edit" aria-controls="word" -exact-menu="selection" press=pick
+      button "Look" id="look" aria-controls="word" -exact-menu="selection" press=look
+      button "Copy" id="copy" aria-controls="word" -exact-menu="selection"
 "#;
 
 struct App {

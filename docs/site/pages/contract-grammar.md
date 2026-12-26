@@ -1490,6 +1490,8 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `select` | A text field | | `InputEvent` | Web |
 | `select` | A Markdown editor | `selection: MarkdownSelection` | | Web |
 | `selectionchange` | A text field | | `InputEvent` | Web, iOS, macOS |
+| `selectionchange` | A plain text `input` or `textarea` | | `TextRange`, in place of the `InputEvent` | iOS, macOS |
+| `press` | A button with `-exact-menu="selection"` | | `MouseEvent` or [`TextRange`](#replace-a-range-later) | iOS, macOS |
 | `selectionchange` | A `text` | | `Selection` | Web, macOS |
 | `selectionchange` | A [preview column with `data-markdown-source`](../../@main/web/DATA.md#quote-across-a-markdown-preview) | | `Selection` | Web |
 | `atompress` | Text or a field with `atoms` | | `AtomEvent` | [iOS and macOS](#press-a-pill) |
@@ -1752,6 +1754,8 @@ The fields of each record, in order, with each field's Contract type.
 | `FocusEvent` | `target: string`, `relatedTarget: string?`, `within: bool` ([web only](#focus)) |
 | `CompositionEvent` | `data: string` (the committed text) |
 | `Selection` | `text: string`, `start: number`, `end: number`, `rects: Geometry[]` |
+| `TextRange` | `start: number`, `end: number` ([only from a field](#replace-a-range-later)) |
+| `RangeResult` | `status: enum<"applied", "current", "stale", "composing", "readonly", "invalid">`, `range: TextRange?` |
 | `Geometry` | `x: number`, `y: number`, `width: number`, `height: number`, `provisional: bool`, `unavailable: bool` |
 | `MarkdownSelection` | `formats: string`, `mixed: bool`, `link: string`, `unavailable: string`, `atom: string` |
 | `AtomEvent` | `kind: string`, `source: string`, `href: string`, `start: number`, `end: number`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool` |
@@ -1810,6 +1814,50 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Linux. iOS refuses the direction. |
 | `setRangeText(id, text[, start, end[, mode]])` | Replaces a range of a field. The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Linux |
 | `removeAllRanges()` | Clears the selection. | macOS |
+
+#### Replace a range later
+
+`setRangeText` replaces whatever the field holds when the command runs. A transcript or a translation arrives later, when the person can have changed the text. On iOS and macOS, take the selection as a `TextRange` and send it back with the answer:
+
+```contract
+component App:
+  state note = ""
+  state saved: TextRange? = none
+  state kept = ""
+  mutation result as shape RangeResult then finish
+  action remember(range: TextRange):
+    saved = some(range)
+  action insert(transcript: string):
+    kept = transcript
+    match saved:
+      some(range):
+        send result = commitTextRange(range=range, replacement=some(transcript))
+      none:
+        note = note + transcript
+  action finish:
+    if result?.status == some("applied"):
+      kept = ""
+  view:
+    column:
+      textarea(id="note", bind=note, selectionchange=remember, aria-label="Note")
+      button("Insert", press=insert("Buy milk"))
+      text(kept)
+```
+
+| `status` | Meaning | `range` |
+| --- | --- | --- |
+| `applied` | The text replaced the range, as one step of the system's Undo. | The inserted text. `none` if the app's own `input` handler changed it again. |
+| `current` | `replacement=none` asked only for a check, and the range is unchanged. | The same range |
+| `stale` | The range has ended. Nothing changed. | `none` |
+| `composing` | An input method has marked text. Nothing changed. | `none` |
+| `readonly` | The field is read-only, disabled or inert. Nothing changed. | `none` |
+| `invalid` | An offset is past the text or inside a character. Nothing changed. | `none` |
+
+A range ends with any edit, with a composition, with Undo, with a write by the app that changes the text and when the field is removed. An edit that puts the same text back ends it too. Losing the focus, moving the selection and changing other state leave it valid.
+
+A field cannot see that another record with the same text took its place. Draw the field in a keyed row, or in a component with a key, as in `CardField(card=card) key=card.id`. The other record then has a field of its own, and the range ends.
+
+An insertion leaves the focus where it is, with one exception: a single-line field on macOS takes it, because AppKit gives the field an editor and its Undo only while it has the focus. A password field gives no range.
 
 ### Text and the clipboard
 

@@ -46,9 +46,11 @@ fn app_actions_join_the_appkit_selection_menu() {
 
 /// Only a plan with a virtual list can run its engine on the worker.
 fn with_list(app: &str) -> String {
+    let end = app.find("component Word").unwrap_or(app.len());
+    let (app, rest) = app.split_at(end);
     format!(
         "{app}      list virtualized=true height=20 estimated-item-height=20:\n        \
-         for row in [\"row\"] key=row:\n          text row\n"
+         for row in [\"row\"] key=row:\n          text row\n{rest}"
     )
 }
 
