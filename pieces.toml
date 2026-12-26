@@ -3403,6 +3403,7 @@ grow = [
   [4, "Give media and the workspace table their own files in the native tables. `native_tables.rs` held 1,480 of the 1,500 lines that a file may have."],
   [7, "Send dblclick to every element of a macOS window. macOS accepted `dblclick` outside a workspace list and never sent it, so one click could select a card but a double-click could not edit it."],
   [55, "The engine gives out the waiting rows between the frames of an opening page, and all of them before a command that can name one."],
+  [11, "Give each reply to a parallel mutation to its `then` action."],
 ]
 
 [[piece]]
