@@ -46,6 +46,7 @@ macro_rules! library {
 }
 
 library! {
+    webkit_web_context_get_default() -> Obj;
     webkit_web_view_get_type() -> GType;
     webkit_web_view_load_uri(Obj, Text);
     webkit_web_view_load_html(Obj, Text, Text);
@@ -66,7 +67,6 @@ library! {
     webkit_user_content_filter_unref(gpointer);
     webkit_user_content_manager_new() -> Obj;
     webkit_user_content_manager_add_filter(Obj, gpointer);
-    webkit_user_content_manager_remove_filter(Obj, gpointer);
     webkit_user_content_manager_add_script(Obj, gpointer);
     webkit_user_content_manager_register_script_message_handler(Obj, Text, Text) -> gboolean;
     webkit_user_content_manager_register_script_message_handler_with_reply(Obj, Text, Text) -> gboolean;
@@ -117,7 +117,7 @@ library! {
     #[cfg(feature = "guest-trial")]
     soup_message_headers_append(gpointer, Text, Text);
     jsc_value_get_context(Obj) -> Obj;
-    jsc_value_new_string(Obj, Text) -> Obj;
+    jsc_value_new_string_from_bytes(Obj, *mut GBytes) -> Obj;
     jsc_value_is_number(Obj) -> gboolean;
     jsc_value_to_double(Obj) -> f64;
     jsc_value_is_string(Obj) -> gboolean;
@@ -156,6 +156,13 @@ fn raw(object: &impl IsA<Object>) -> Obj {
 }
 
 impl WebKit {
+    /// Hold the context of WebKit for good. Once a web page has come and gone, WebKit aborts when
+    /// it frees the context at the end of the process.
+    pub fn keep_context(&self) {
+        let context: Object = unsafe { from_glib_none((self.webkit_web_context_get_default)()) };
+        std::mem::forget(context);
+    }
+
     pub fn view(&self, properties: &[(&str, Value)]) -> Option<Widget> {
         let class = unsafe { from_glib((self.webkit_web_view_get_type)()) };
         let builder = Object::builder_with_type(class);
@@ -253,8 +260,13 @@ impl WebKit {
         )
     }
 
-    /// A content manager that applies a list of blocking rules, and the list.
-    pub async fn content(&self, rules: Bytes) -> Option<(Object, Filter)> {
+    /// What a view may load and which scripts of the host run in it.
+    pub fn content(&self) -> Object {
+        unsafe { from_glib_full((self.webkit_user_content_manager_new)()) }
+    }
+
+    /// Apply a list of blocking rules to what the pages of a content manager load.
+    pub async fn restrict(&self, content: &Object, rules: Bytes) -> Option<()> {
         let folder = tempfile::tempdir().ok()?;
         let path = folder.path().to_str()?;
         let store: Object = unsafe {
@@ -283,19 +295,11 @@ impl WebKit {
             },
         )
         .await?;
-        let filter = Filter(filter, self.webkit_user_content_filter_unref);
-        let content = unsafe { from_glib_full((self.webkit_user_content_manager_new)()) };
-        self.apply(&content, &filter, true);
-        Some((content, filter))
-    }
-
-    /// Start or stop applying a list to what the pages of a content manager load.
-    pub fn apply(&self, content: &Object, filter: &Filter, on: bool) {
-        let change = match on {
-            true => self.webkit_user_content_manager_add_filter,
-            false => self.webkit_user_content_manager_remove_filter,
-        };
-        unsafe { change(raw(content), filter.0) }
+        unsafe {
+            (self.webkit_user_content_manager_add_filter)(raw(content), filter);
+            (self.webkit_user_content_filter_unref)(filter);
+        }
+        Some(())
     }
 
     /// Run a script at the start of the page, in a world of its own.
@@ -348,7 +352,7 @@ impl WebKit {
         asked: impl Fn(Reply) + 'static,
     ) -> Option<()> {
         let calls = ReplyCalls {
-            string: self.jsc_value_new_string,
+            string: self.jsc_value_new_string_from_bytes,
             give: self.webkit_script_message_reply_return_value,
             unref: self.webkit_script_message_reply_unref,
         };
@@ -457,15 +461,6 @@ impl WebKit {
     }
 }
 
-/// A compiled list of blocking rules.
-pub struct Filter(gpointer, unsafe extern "C" fn(gpointer));
-
-impl Drop for Filter {
-    fn drop(&mut self) {
-        unsafe { (self.1)(self.0) }
-    }
-}
-
 /// A script that waits for the app. WebKit takes an answer as no act of the person, which it
 /// does take a script of the host for.
 pub struct Reply {
@@ -476,7 +471,7 @@ pub struct Reply {
 
 #[derive(Clone, Copy)]
 struct ReplyCalls {
-    string: unsafe extern "C" fn(Obj, Text) -> Obj,
+    string: unsafe extern "C" fn(Obj, *mut GBytes) -> Obj,
     give: unsafe extern "C" fn(gpointer, Obj),
     unref: unsafe extern "C" fn(gpointer),
 }
@@ -484,6 +479,7 @@ struct ReplyCalls {
 impl Reply {
     pub fn give(self, text: &str) {
         unsafe {
+            let text = Bytes::from(text.as_bytes());
             let string = (self.calls.string)(raw(&self.context), text.to_glib_none().0);
             let string: Object = from_glib_full(string);
             (self.calls.give)(self.reply, raw(&string));

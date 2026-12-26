@@ -775,8 +775,6 @@ async fn session(
     };
     #[cfg(not(feature = "commands"))]
     let window = new_window(&name);
-    #[cfg(feature = "reader")]
-    reader::traversal(&window);
     let ground: Ground = glib::Object::new();
     ground.set_size_request(320, 360);
     let fixed = Fixed::new();

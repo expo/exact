@@ -241,7 +241,7 @@ impl Message {
 
 // Traverse adjacent document and scroll controls in the displayed
 // container. Keep GTK's usual key handling elsewhere.
-pub(super) fn traversal(window: &gtk4::Window) {
+fn traversal(window: &gtk4::Window) {
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
     keys.connect_key_pressed(|controller, key, _, modifiers| {
@@ -365,6 +365,7 @@ impl App {
                 eprintln!("{UNSAFE}");
                 return Err(UNSAFE);
             }
+            webkit.keep_context();
             Ok(Rc::new(webkit))
         };
         self.webkit.get_or_init(open).clone()
@@ -420,6 +421,14 @@ impl Mount {
         let root = Overlay::new();
         root.set_overflow(gtk4::Overflow::Hidden);
         root.add_css_class("exact-reader");
+        root.connect_realize(|root| {
+            const KEYS: &str = "exact-readers";
+            let window = root.root().and_downcast::<gtk4::Window>();
+            if let Some(window) = window.filter(|window| !window.has_css_class(KEYS)) {
+                window.add_css_class(KEYS);
+                traversal(&window);
+            }
+        });
         Self {
             root,
             tx,
@@ -458,6 +467,8 @@ impl Mount {
             size: Cell::new(size),
             serial: Cell::new(0),
             ready: Cell::new(false),
+            home: OnceCell::new(),
+            steps: RefCell::new(Some(Vec::new())),
             delivered: RefCell::default(),
             failed: Cell::new(false),
             posts: RefCell::default(),
@@ -519,6 +530,11 @@ struct Load {
     size: Cell<Size>,
     serial: Cell<u64>,
     ready: Cell<bool>,
+    /// The site of a web page once its first page is there. The view cannot tell it later: while
+    /// a step waits, the view gives the address of that step.
+    home: OnceCell<Option<String>>,
+    /// The steps that wait for the rule that keeps the page on its site, until it is there.
+    steps: RefCell<Option<Vec<glib::Object>>>,
     // Only the mount owns this receipt. A queued report cannot outlive the
     // document, even if its replacement has the same source and generation.
     delivered: RefCell<Arc<AtomicBool>>,
@@ -604,10 +620,37 @@ fn refuse(owner: &Weak<Load>) {
 }
 
 const RULE: &[u8] = br#"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^data:"},"action":{"type":"ignore-previous-rules"}}]"#;
-/// WebKit does not tell whether the page or a frame in it takes a step. This rule stops only the
-/// page, before its request.
-const LEAVING: &[u8] = br#"[{"trigger":{"url-filter":".*","resource-type":["document"],"load-context":["top-frame"]},"action":{"type":"block"}}]"#;
 const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'; script-src";
+
+/// Keep a web page on its site. WebKit does not tell whether the page or a frame in it takes a
+/// step, so a rule for the top frame alone stops the page before its request.
+async fn stay(webkit: Rc<WebKit>, owner: Weak<Load>, content: glib::Object, site: Option<String>) {
+    let rule = async {
+        let mut own = String::new();
+        for c in site?.chars() {
+            if !c.is_ascii_alphanumeric() && !"-_:/".contains(c) {
+                own.push_str(r"\\");
+            }
+            own.push(c);
+        }
+        let top = r#""resource-type":["document"],"load-context":["top-frame"]"#;
+        let rules = format!(
+            r#"[{{"trigger":{{"url-filter":".*",{top}}},"action":{{"type":"block"}}}},{{"trigger":{{"url-filter":"^{own}/",{top}}},"action":{{"type":"ignore-previous-rules"}}}}]"#
+        );
+        let rules = glib::Bytes::from_owned(rules.into_bytes());
+        webkit.restrict(&content, rules).await
+    };
+    let kept = rule.await.is_some();
+    let Some(load) = owner.upgrade() else {
+        return;
+    };
+    for step in load.steps.take().unwrap_or_default() {
+        webkit.decide(&step, kept);
+    }
+    if !kept {
+        refuse(&owner);
+    }
+}
 
 async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()> {
     let app = owner.upgrade()?.app.clone();
@@ -617,7 +660,9 @@ async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()>
                 "{POLICY} {}",
                 if scripts { "'unsafe-inline'" } else { "'none'" }
             );
-            let content = webkit.content(glib::Bytes::from_static(RULE)).await?.0;
+            let content = webkit.content();
+            let rule = glib::Bytes::from_static(RULE);
+            webkit.restrict(&content, rule).await?;
             if scripts {
                 listen(&webkit, &content, owner, "null", false)?;
             }
@@ -627,7 +672,7 @@ async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()>
                 ..Guest::new(network, &content, &policy)
             };
             let view = prepare(&webkit, owner, guest)?;
-            navigation(&webkit, &view, owner, "about:blank".into(), |_| ());
+            navigation(&webkit, &view, owner, "about:blank".into());
             // WebKit's hidden text input traps Tab even on a page with nothing to focus.
             view.set_can_focus(scripts);
             // Standards mode keeps body metrics independent of the old viewport.
@@ -640,9 +685,7 @@ async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()>
         }
         Page::Web(sandbox) => {
             let network = app.network(&webkit, has(&sandbox, "allow-same-origin"))?;
-            let rule = glib::Bytes::from_static(LEAVING);
-            let (content, leaving) = webkit.content(rule).await?;
-            webkit.apply(&content, &leaving, false);
+            let content = webkit.content();
             // The page gets the flags that the attribute gives a frame.
             let policy = format!("sandbox {sandbox}");
             let guest = Guest {
@@ -652,10 +695,7 @@ async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()>
             };
             let view = prepare(&webkit, owner, guest)?;
             let source = owner.upgrade()?.grant.source.clone();
-            let guard = webkit.clone();
-            navigation(&webkit, &view, owner, String::new(), move |leaves| {
-                guard.apply(&content, &leaving, leaves);
-            });
+            navigation(&webkit, &view, owner, String::new());
             webkit.load(&view, &source);
         }
         #[cfg(feature = "guest-trial")]
@@ -671,7 +711,9 @@ pub(super) fn check_process() -> Result<(), String> {
     gtk4::init().map_err(|e| e.to_string())?;
     let webkit = App::default().webkit()?;
     let probe = async {
-        let content = webkit.content(glib::Bytes::from_static(RULE)).await?.0;
+        let content = webkit.content();
+        let rule = glib::Bytes::from_static(RULE);
+        webkit.restrict(&content, rule).await?;
         let network = webkit.network(None);
         let policy = format!("{POLICY} 'none'");
         let view = webkit.view(&Guest::new(&network, &content, &policy).properties(&webkit))?;
@@ -773,13 +815,18 @@ fn prepare(webkit: &Rc<WebKit>, owner: &Weak<Load>, guest: Guest<'_>) -> Option<
         }
         Some(true.to_value())
     });
-    let ready = owner.clone();
+    let (ready, committed, content) = (owner.clone(), webkit.clone(), guest.content.clone());
     view.connect_local("load-changed", false, move |values| {
         let load = ready.upgrade().filter(|load| !load.failed.get())?;
         let event = webkit::number(&values[1]);
         if load.web() {
-            load.ready
-                .set(load.ready.get() || event == webkit::COMMITTED);
+            if event == webkit::COMMITTED && !load.ready.replace(true) {
+                let view = values[0].get::<Widget>().unwrap();
+                let site = committed.address(&view).as_deref().and_then(origin);
+                let _ = load.home.set(site.clone());
+                let (webkit, owner) = (committed.clone(), ready.clone());
+                glib::spawn_future_local(stay(webkit, owner, content.clone(), site));
+            }
             if event == webkit::FINISHED {
                 load.report(None);
             }
@@ -792,27 +839,32 @@ fn prepare(webkit: &Rc<WebKit>, owner: &Weak<Load>, guest: Guest<'_>) -> Option<
     Some(view)
 }
 
-/// `scheme://host:port` of an address on the web.
+/// The `scheme://host` or `scheme://host:port` of an address on the web.
 fn origin(address: &str) -> Option<String> {
     let url = glib::Uri::parse(address, glib::UriFlags::SCHEME_NORMALIZE).ok()?;
     let (scheme, host) = (url.scheme(), url.host()?);
     let web = matches!(scheme.as_str(), "http" | "https") && !host.is_empty();
-    web.then(|| format!("{scheme}://{host}:{}", url.port()).to_ascii_lowercase())
+    let host = match host.contains(':') {
+        true => format!("[{host}]"),
+        false => host.into(),
+    };
+    let port = match url.port() {
+        -1 => String::new(),
+        port => format!(":{port}"),
+    };
+    web.then(|| format!("{scheme}://{host}{port}").to_ascii_lowercase())
+}
+
+fn secure(address: &str) -> bool {
+    origin(address).is_some_and(|origin| origin.starts_with("https:"))
 }
 
 /// The page stays at its own address. A link that the person presses opens in their browser when
-/// it leads elsewhere. `leaving` hears before each other step whether it leaves the site.
-fn navigation(
-    webkit: &Rc<WebKit>,
-    view: &Widget,
-    owner: &Weak<Load>,
-    expected: String,
-    leaving: impl Fn(bool) + 'static,
-) {
+/// it leads elsewhere.
+fn navigation(webkit: &Rc<WebKit>, view: &Widget, owner: &Weak<Load>, expected: String) {
     let first = Cell::new(true);
     let (webkit, owner) = (webkit.clone(), owner.clone());
     view.connect_local("decide-policy", false, move |values| {
-        let view = values[0].get::<Widget>().unwrap();
         let decision = values[1].get::<glib::Object>().unwrap();
         let kind = webkit::number(&values[2]);
         let allow = |allow| {
@@ -822,10 +874,10 @@ fn navigation(
         let Some(load) = owner.upgrade().filter(|load| !load.failed.get()) else {
             return allow(false);
         };
-        // Until its first page is there, a server can send the frame on to another address.
-        let home = |address: &str| match load.ready.get() {
-            true => origin(address) == webkit.address(&view).as_deref().and_then(origin),
-            false => true,
+        // Until its first page is there, a server can send the frame on to another secure address.
+        let home = |address: &str| match load.home.get() {
+            Some(home) => origin(address) == *home,
+            None => secure(address) || !secure(&load.grant.source),
         };
         if kind == webkit::RESPONSE {
             let response = webkit.response(&decision);
@@ -860,9 +912,18 @@ fn navigation(
             (load.app.browse)(&step.address);
             return allow(false);
         }
-        leaving(!home(&step.address));
         let inside = web || step.address.starts_with("about:");
-        allow(load.web() && kind == webkit::NAVIGATION && inside)
+        if !(load.web() && kind == webkit::NAVIGATION && inside) {
+            return allow(false);
+        }
+        if load.home.get().is_none() {
+            return allow(home(&step.address));
+        }
+        if let Some(steps) = load.steps.borrow_mut().as_mut() {
+            steps.push(decision.clone());
+            return Some(true.to_value());
+        }
+        allow(true)
     });
 }
 

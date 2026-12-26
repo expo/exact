@@ -223,7 +223,7 @@ fn widget_text(widget: &Widget) -> Option<String> {
     Some(label.text().into())
 }
 
-/// A window with one page of the web, whose worker approves everything.
+/// A window with one page, whose worker approves everything.
 struct Tab {
     window: Window,
     mount: Mount,
@@ -233,6 +233,10 @@ struct Tab {
 
 impl Tab {
     fn new(app: Rc<App>, address: &str, sandbox: &str) -> Self {
+        Self::open(app, address, Page::Web(sandbox.into()))
+    }
+
+    fn open(app: Rc<App>, address: &str, page: Page) -> Self {
         let (tx, actions) = mpsc::channel();
         let mut mount = Mount::new(tx, app);
         mount.root.set_size_request(400, 300);
@@ -247,11 +251,7 @@ impl Tab {
             source: address.into(),
         };
         let (width, pixels) = (400., 400);
-        mount.open(
-            grant,
-            Some(Page::Web(sandbox.into())),
-            Size { width, pixels },
-        );
+        mount.open(grant, Some(page), Size { width, pixels });
         let loads = Cell::new(0);
         Self {
             window,
@@ -266,7 +266,8 @@ impl Tab {
             match action {
                 Action::Approve(_, answer) => drop(answer.send(true)),
                 Action::Measured(m) => {
-                    assert!(m.size.is_none());
+                    let web = self.mount.load.as_ref().unwrap().web();
+                    assert_eq!(m.size.is_none(), web);
                     self.loads.set(self.loads.get() + 1);
                 }
                 _ => {}
@@ -323,9 +324,28 @@ fn answer(mut stream: std::net::TcpStream, port: u16, seen: &Asked) {
         "/again" => format!("http://localhost:{port}/inner"),
         _ => "about:blank".into(),
     };
+    // Frames of the site, or of another one, ask while the page goes elsewhere.
+    let (goes, frame) = match path.as_str() {
+        "/race" => (format!("http://localhost:{port}/raced"), "/inner".into()),
+        "/crowd" => ("/calm".into(), format!("http://localhost:{port}/inner")),
+        _ => Default::default(),
+    };
+    let race = r#"<script>let n = 0; if ("GOES") setInterval(() => {
+        if (n >= 100) return;
+        location = n % 20 ? "GOES" : "/go";
+        for (let i = 0; i < 10; i++) setTimeout(() => {
+            document.body.append(Object.assign(document.createElement("iframe"), { src: "FRAME?" + ++n, hidden: true }));
+        });
+    }, 10)</script>"#;
+    let next = if path == "/calm" { "/go" } else { "/next" };
+    let race = race.replace("GOES", &goes).replace("FRAME", &frame);
     let body = format!(
-        r#"<body style="margin:0"><style>a{{display:block;height:100px}}</style><a href="http://localhost:{port}/other">Out</a><a href="/next">Next</a><a href="file:///etc/hostname">File</a><script>document.body.dataset.ran = 1; if (location.pathname == "/leave") location = "http://localhost:{port}/left"</script><button style="display:block;height:100px" onclick="location = 'http://localhost:{port}/left'">Leave</button><iframe hidden src="{inner}"></iframe>"#
+        r#"<body style="margin:0"><style>a{{display:block;height:100px}}</style><a href="http://localhost:{port}/other">Out</a><a href="{next}">Next</a><a href="file:///etc/hostname">File</a><script>document.body.dataset.ran = 1; if (location.pathname == "/leave") location = "http://localhost:{port}/left"</script><button style="display:block;height:100px" onclick="location = 'http://localhost:{port}/left'">Leave</button><iframe hidden src="{inner}"></iframe>{race}"#
     );
+    if path == "/go" {
+        let _ = write!(stream, "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/raced\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return;
+    }
     seen.lock().unwrap().push((path, head));
     let length = body.len();
     let _ = write!(
@@ -387,6 +407,30 @@ fn seeded_a_web_page_stays_at_its_address_and_in_its_sandbox() {
         assert!(!went("/left"), "the other site had a request");
         leaves.window.destroy();
 
+        let races = Tab::new(shared.clone(), &format!("{home}/race"), "allow-scripts");
+        until("a page with many frames", || {
+            races.loads();
+            let asked = asked.lock().unwrap();
+            let frames = asked.iter().filter(|(at, _)| at.starts_with("/inner?"));
+            frames.count() >= 50
+        })
+        .await;
+        glib::timeout_future(Duration::from_millis(500)).await;
+        assert!(!went("/raced"), "the other site had a request");
+        assert_eq!(races.address(), format!("{home}/race"));
+        races.window.destroy();
+        let crowd = Tab::new(shared.clone(), &format!("{home}/crowd"), "allow-scripts");
+        until("a step inside the site", || {
+            crowd.loads() > 0 && crowd.address() == format!("{home}/calm")
+        })
+        .await;
+        // The server sends this link on to the other site.
+        press(&crowd, 150.).await;
+        until("a link that is sent on", || opened.borrow().len() == 3).await;
+        assert!(opened.borrow()[2].ends_with("/raced"), "{opened:?}");
+        assert!(!went("/raced"), "the other site had a request");
+        crowd.window.destroy();
+
         let mut again = Tab::new(shared.clone(), &format!("{home}/again"), "allow-scripts");
         for (loads, whole) in [(1, false), (2, true)] {
             until("a page to load again", || again.loads() == loads).await;
@@ -399,6 +443,18 @@ fn seeded_a_web_page_stays_at_its_address_and_in_its_sandbox() {
         assert_eq!(past_caches.collect::<Vec<_>>(), [false, false, true]);
         assert!(went("/inner"), "a frame of a page shows another site");
         again.window.destroy();
+
+        // A link of a document opens in the browser too.
+        let link = Page::Document {
+            html: r#"<a href="https://example.invalid/more" style="display:block">More</a>"#.into(),
+            scripts: false,
+        };
+        let mail = Tab::open(shared.clone(), "/mail.html", link);
+        until("a document", || mail.loads() == 1).await;
+        press(&mail, 15.).await;
+        until("a link of a document", || opened.borrow().len() == 4).await;
+        assert_eq!(opened.borrow()[3], "https://example.invalid/more");
+        mail.window.destroy();
 
         // Only `allow-same-origin` keeps a cookie for the next start of the app.
         for (path, sandbox, start, kept) in [
@@ -419,6 +475,86 @@ fn seeded_a_web_page_stays_at_its_address_and_in_its_sandbox() {
             tab.window.destroy();
         }
     });
+}
+
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool and WebKitGTK 6"]
+fn seeded_a_document_hears_a_text_with_every_character() {
+    let page = Page::Document {
+        html: DECK.into(),
+        scripts: true,
+    };
+    let mut tab = Tab::open(Default::default(), "/deck.html", page);
+    tab.mount.ask(Ask::Post("a\0é".into()));
+    let mut heard = None;
+    glib::MainContext::default().block_on(until("the text", || {
+        for action in tab.actions.try_iter() {
+            match action {
+                Action::Approve(_, answer) => drop(answer.send(true)),
+                Action::Message(message) => heard = Some(message.text),
+                _ => {}
+            }
+        }
+        heard.is_some()
+    }));
+    assert_eq!(heard.as_deref(), Some("heard a\0é"));
+    tab.window.destroy();
+}
+
+/// An address on `localhost` that answers with a redirect. The certificate is its own.
+fn moved(folder: &std::path::Path, to: &str) -> (String, std::process::Child) {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = port.local_addr().unwrap().port().to_string();
+    let key = "req -x509 -newkey rsa:2048 -nodes -subj /CN=localhost -keyout key.pem -out cert.pem";
+    let log = std::fs::File::create(folder.join("log")).unwrap();
+    let openssl = |args: &str| {
+        let mut run = Command::new("openssl");
+        run.args(args.split(' ')).current_dir(folder);
+        run.stdout(Stdio::null()).stderr(log.try_clone().unwrap());
+        run
+    };
+    assert!(openssl(key).status().unwrap().success());
+    let answer = format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\n\r\n");
+    std::fs::write(folder.join("moved"), answer).unwrap();
+    let serve = format!("s_server -accept {port} -key key.pem -cert cert.pem -HTTP");
+    let server = openssl(&serve).spawn().unwrap();
+    (format!("https://localhost:{port}/moved"), server)
+}
+
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with openssl and WebKitGTK 6"]
+fn seeded_a_secure_page_is_not_sent_on_to_a_plain_address() {
+    let (home, asked) = server();
+    let folder = tempfile::tempdir().unwrap();
+    let (address, mut server) = moved(folder.path(), &format!("{home}/plain"));
+    let app = Rc::new(App::new(Some(folder.path().join("web"))));
+    let webkit = app.webkit().unwrap();
+    unsafe {
+        // Trust the certificate of the test.
+        type Trust = unsafe extern "C" fn(*mut glib::gobject_ffi::GObject, i32);
+        let library = libloading::Library::new(app.library).unwrap();
+        let trust = library
+            .get::<Trust>(b"webkit_network_session_set_tls_errors_policy\0")
+            .unwrap();
+        trust(app.network(&webkit, true).unwrap().as_ptr(), 0);
+    }
+    glib::MainContext::default().block_on(async {
+        glib::timeout_future(Duration::from_millis(500)).await;
+        let tab = Tab::new(app.clone(), &address, "allow-same-origin");
+        until("an answer", || {
+            tab.loads() > 0 || tab.mount.load.as_ref().unwrap().failed.get()
+        })
+        .await;
+        let log = std::fs::read_to_string(folder.path().join("log")).unwrap();
+        assert!(log.contains("FILE:moved"), "no redirect: {log}");
+        let went = asked.lock().unwrap().clone();
+        assert_eq!((tab.loads(), went.len()), (0, 0), "{went:?}");
+        let label = tab.view().downcast::<Label>().unwrap();
+        assert_eq!(label.text(), FAILED);
+        tab.window.destroy();
+    });
+    server.kill().unwrap();
+    server.wait().unwrap();
 }
 
 #[test]
