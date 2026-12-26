@@ -447,6 +447,10 @@ component App:
 completes. Add the `clipboard.write` grant to `app.json`. The app does not
 need to list `@exact/clipboard`.
 
+On the web, `copyText` in a
+[`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the
+text of the copy in progress.
+
 ```json
 {
   "app": { "id": "com.example.notes", "name": "Notes" },

@@ -383,8 +383,10 @@ The feed uses unseeded list resources with an empty placeholder, scalar
 record fields and constant string arguments. A press can pass scalar arguments
 to an action that assigns a value or refreshes a resource. You can match
 `failure(feed)` inside a keyed loop or put the loop inside a match arm.
-Show the failure's `code` and the list's `length`. The build refuses the
-host-specific failure message and a whole list interpolated as text.
+Show the failure's `code` and the list's `length`. The feed has no mutation,
+`pages` or event stream, so the build refuses the failure's `message`. See
+[when a page can show the message](../docs/site/pages/contract.md#limit-how-long-a-request-may-take).
+The build also refuses a whole list interpolated as text.
 The build omits unused state, actions and sources.
 
 The page keeps at most the last 64 entries of each diagnostic list.

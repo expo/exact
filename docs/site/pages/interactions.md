@@ -793,6 +793,7 @@ component Queue:
             text "5 min"
 ```
 
+- iOS, macOS and Android draw the swipe. The web, Linux and Windows refuse `delete` on a card, so give it a visible Delete button there instead.
 - Swipe a card a little to show Delete. On iOS and macOS, a full swipe deletes, showing Delete on one card closes the other, and VoiceOver offers Delete as an action of the card.
 - Put the card in a `column`, a `scroll` or another box whose children go down the page. In a `row` or a grid, `exact check` warns that `delete` does nothing.
 - A `width` or `height` of the card includes its padding, as with `box-sizing="border-box"`.
@@ -861,6 +862,27 @@ section:
   row:
     text "Amount"
 ```
+
+A section's `footer` can come and go while its rows stay. Put the `if`
+inside the `footer`, around its `text`:
+
+```text
+section:
+  row:
+    input value=name input=edit aria-label="Deck name"
+  footer:
+    if name == "":
+      text "Enter a deck name"
+```
+
+While the condition is false, the section has no footer and no space for
+one. The field in the row stays mounted. A `header` needs a `text` for every
+case, as in `text (busy ? "Saving" : "Details")`.
+
+With `virtualized=true`, an `"inset-grouped"` or `"grouped"` list refuses such
+a footer (`lower-grouped-list`), unless the section sets a fixed
+`margin-bottom` of its own, such as `margin-bottom=16`. Otherwise, give the
+footer a `text` for every case, or remove `virtualized`.
 
 ### Confirm before removing a row
 
