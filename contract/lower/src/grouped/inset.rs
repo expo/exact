@@ -15,10 +15,13 @@ pub(crate) const CARD_INSET: &str = "cardInset";
 pub(crate) struct Sheet {
     pub style: &'static str,
     inset: Option<(f64, Span)>,
+    /// Its host gives every section the same margins, and none collapses.
+    pub(super) windowed: bool,
 }
 
 pub(crate) fn sheet(tag: &str, attrs: &[Attr]) -> Result<Option<Sheet>, LowerError> {
     let style = style(tag, attrs)?;
+    let windowed = crate::collection::is_virtual_list(tag, attrs);
     let mut inset = None;
     if let Some(a) = attrs.iter().rev().find(|a| a.name == CARD_INSET) {
         if !matches!(style, Some("inset-grouped" | "grouped")) {
@@ -29,7 +32,11 @@ pub(crate) fn sheet(tag: &str, attrs: &[Attr]) -> Result<Option<Sheet>, LowerErr
             );
         }
         if matches!(&a.value, Expr::Str(value, _) if value == "automatic") {
-            return Ok(style.map(|style| Sheet { style, inset: None }));
+            return Ok(style.map(|style| Sheet {
+                style,
+                inset: None,
+                windowed,
+            }));
         }
         let Some(value) =
             crate::values::numeric_literal(&a.value).filter(|v| *v >= 0. && v.is_finite())
@@ -45,6 +52,7 @@ pub(crate) fn sheet(tag: &str, attrs: &[Attr]) -> Result<Option<Sheet>, LowerErr
     Ok(style.map(|style| Sheet {
         style,
         inset: inset.filter(|_| style == "inset-grouped"),
+        windowed,
     }))
 }
 

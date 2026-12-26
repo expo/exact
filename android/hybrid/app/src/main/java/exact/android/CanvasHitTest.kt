@@ -8,7 +8,7 @@ internal typealias ListLanding = () -> Pair<Float, Float>?
 internal class CanvasHitResult(
     private val rootOverride: Int = 0,
     private val wheel: Boolean = false,
-) : ToggleHit() {
+) : AtomHit() {
     var pressableId = 0
     var pressableGen = 0
     var pressableX = 0f
@@ -341,6 +341,7 @@ private fun hitTestNode(
         out.include(node)
         return true
     }
+    if (INLINE_ATOMS && out.pressAtom(node, sx, sy, nx, ny)) return true
     if (TEXT_SELECTION && node.isSelectable) {
         out.textId = node.id
         out.hitAny = true

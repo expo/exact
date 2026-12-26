@@ -87,6 +87,7 @@ paths = [
     "apple/tool/tests/carrier/server.rs",
     "apple/tool/tests/fields/selection-menu.contract",
     "apple/tool/tests/fields/text-ranges.contract",
+    "apple/tool/tests/gestures/card-delete/app.contract",
     "apple/tool/tests/native_views/fixture.rs",
     "apple/tool/src/selection.rs",
     "apple/tool/src/selection/appkit.rs",

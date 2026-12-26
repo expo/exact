@@ -75,10 +75,10 @@ than the beta still needs that reason answered.
   `host/web/`, `host/web-capabilities/`, `markdown/editor/`, and exact2-only `tools/browser/`
   scripts): `8f99fc310` (shared `web/serve/`, `web/motion/`, `store/collection-host/typed-slab.js`,
   `modules/web/`, and `tools/browser/` browser/schema/test helpers remain).
-- **Personal and time-dependent pages rendered for a request** (LLP 1153.004, LLP 1207 D8).
-  The owner waiver of 2026-12-23 covers anonymous request documents, without scripts or
-  taken over by the browser with their answers. Request pages that read an account, the
-  viewport, the clock, persisted state or a timer remain deferred.
+- **Personal pages rendered for a request** (LLP 1153.004, LLP 1207 D8). The owner waiver of
+  2026-12-23 covers anonymous request documents, without scripts or taken over by the browser
+  with their answers. Request pages that read an account remain deferred, and so do documents
+  without scripts that read the viewport, the clock, persisted state or a timer.
 - **Further investment in Thin Hermes** (`js/hermes`, `js/hermes-sys`, `tools/hermes-thin`). Retired
   in favor of `ibex3` behind `js/api` (LLP 1207 D3, LLP 1208).
 - **The earlier custom JavaScript prototype** (`js/vm`, `js/builtins`, LLP 1189) and W3 interim
@@ -264,7 +264,10 @@ than the beta still needs that reason answered.
   2026-12-23 covers literal affine transforms on UIKit and AppKit, and
   local static clips and opaque white geometric masks on UIKit. A shipping
   app port uses 369 clip paths. The owner released local static linear and
-  radial gradients on UIKit on 2026-12-23. External references, bounding-box
+  radial gradients on UIKit on 2026-12-23. The standing waiver of the same
+  day admits transitions and a bound dash offset on UIKit, which were
+  requested. Motion on the other hosts, keyframes in a drawing, computed
+  lists on its elements, external references, bounding-box
   content units, translucent masks, repeated gradients and focal points
   remain outside this subset.
 

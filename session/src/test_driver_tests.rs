@@ -95,6 +95,8 @@ mod refusal_tests;
 mod select_text_tests;
 #[path = "test_driver_tests/setting_address_tests.rs"]
 mod setting_address_tests;
+#[path = "test_driver_tests/target_tests.rs"]
+mod target_tests;
 #[path = "test_driver_tests/timeout_tests.rs"]
 mod timeout_tests;
 #[path = "test_driver_tests/toggle_tap_tests.rs"]
@@ -656,7 +658,7 @@ fn request(cwd: &Path, file: &str) -> exact_op::Request {
         target: Some(file.into()),
         more: vec![],
         flags: Default::default(),
-        args: Default::default(),
+        args: [("target", None)].into(),
         argv: vec![],
         cwd: cwd.into(),
     }

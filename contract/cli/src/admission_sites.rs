@@ -563,8 +563,19 @@ impl SourceMap {
                 format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web, iOS or macOS."),
             ));
         }
-        if matches!(target, "ios" | "macos") {
-            errors.extend(sites.undrawn_atoms.map(|span| {
+        let apple_atoms = sites.apple_atoms.filter(|_| target == "android");
+        if let Some(span) = apple_atoms {
+            errors.push(refusal(
+                "lower-atom-field",
+                span,
+                "`android` draws inline atoms in a `text` that is not inside another, and not in a `textarea`. Move the `text` out, or remove `atoms` and `atomFaces` to show the source.".into(),
+            ));
+        }
+        if matches!(target, "ios" | "macos" | "android") {
+            let undrawn = sites
+                .undrawn_atoms
+                .filter(|_| sites.undrawn_atoms != apple_atoms);
+            errors.extend(undrawn.map(|span| {
                 refusal(
                     "lower-atom-field",
                     span,
@@ -574,7 +585,7 @@ impl SourceMap {
         } else if let Some(span) = sites.atoms {
             errors.push(refusal(
                 "lower-atom-field", span,
-                format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web."),
+                format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source, or target web, iOS, macOS or Android."),
             ));
         }
         for (tag, uses) in &sites.svg_filters {
@@ -611,15 +622,6 @@ impl SourceMap {
                     "lower-button-style-attr",
                     span,
                     format!("`{target}` shows the two `text`s of a native button on one line and cannot stack them. Write one `text`, or a custom button (`appearance=\"none\"`) with both, or target web or iOS."),
-                ));
-            }
-        }
-        if matches!(target, "ios" | "macos") {
-            for &span in &sites.titles_beside_symbol {
-                errors.push(refusal(
-                    "lower-button-style-attr",
-                    span,
-                    format!("`{target}` does not yet keep a button as wide as its longest title when an `image` stands beside the title. The web, Android, Linux and Windows do. Here, give the button a `width` instead of `-exact-sizing-titles`, or remove its `image`."),
                 ));
             }
         }

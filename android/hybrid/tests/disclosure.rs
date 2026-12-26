@@ -155,6 +155,22 @@ fn the_arrow_stands_at_the_far_edge_in_the_colour_of_a_row_that_a_finger_can_hit
 }
 
 #[test]
+fn a_finger_can_hit_any_summary_whose_app_sets_no_smaller_height() {
+    let page = NOTES.replace("STYLE", "") + "\nstyle Low\n  min-height = 30\n";
+    for (own, height) in [
+        ("display=\"flex\"", 48.0),
+        ("display=\"flex\" padding=4", 48.0),
+        ("display=\"flex\" min-height=30", 30.0),
+        ("min-height=30", 30.0),
+        ("class=Low", 30.0),
+    ] {
+        let label = format!("summary testId=\"label\" {own}:");
+        let app = App::start(&page.replace("summary testId=\"label\":", &label));
+        assert_eq!(app.1.absolute(app.id("label"))[3], height, "{own}");
+    }
+}
+
+#[test]
 fn an_edit_that_ends_as_its_section_closes_reaches_the_app() {
     let mut app = App::boot("");
     app.press("label");

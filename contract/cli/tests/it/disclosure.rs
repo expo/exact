@@ -108,13 +108,19 @@ fn a_disclosure_that_state_cannot_follow_is_refused() {
 
 #[test]
 fn a_host_without_the_element_names_what_to_write() {
-    let path = std::path::Path::new("app.contract");
-    let tv = contract::CompileSession::new().check_path_source_for_target(path, NOTE, Some("tvos"));
+    let check = |host| {
+        let path = std::path::Path::new("app.contract");
+        contract::CompileSession::new().check_path_source_for_target(path, NOTE, Some(host))
+    };
+    let tv = check("tvos");
     let terminal = contract::compile_terminal(NOTE).unwrap_err();
     for refusal in [&tv.diagnostics[0].error, &terminal] {
         let instead = "a `button` with `aria-expanded=open`";
         assert_eq!(refusal.id, "lower-details");
         assert!(refusal.message.contains(instead), "{}", refusal.message);
+    }
+    for host in ["web", "linux", "android", "windows"] {
+        assert!(check(host).ok, "{host}");
     }
 }
 
