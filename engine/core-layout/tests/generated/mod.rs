@@ -1125,18 +1125,18 @@ pub fn generate(
                 Op::Multiline(at, multiline)
             }),
             13 => {
-                // A native button with a caption is removed more often than chance.
+                // A native button with a caption and a keyed row are removed more often than chance.
                 let with_caption = buttons
                     .iter()
                     .copied()
                     .filter(|&b| !children(&after, b).is_empty())
                     .collect::<Vec<_>>();
-                let list = if bits.next(2) == 0 && !with_caption.is_empty() {
-                    with_caption
-                } else {
-                    removable.clone()
+                let list = match bits.next(4) {
+                    0 | 1 if !with_caption.is_empty() => &with_caption,
+                    2 if !rows.is_empty() => &rows,
+                    _ => &removable,
                 };
-                pick(&list, bits).map(|at| {
+                pick(list, bits).map(|at| {
                     let left = children(&after, at);
                     // The engine removes a box with everything in it. The core alone is asked for
                     // less, but not to leave the parts of a table without the box around them, or

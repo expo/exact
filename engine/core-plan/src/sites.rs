@@ -403,6 +403,8 @@ pub struct Site {
     #[cfg(exact_native)]
     pub selection_change: bool,
     #[cfg(exact_native)]
+    pub composition_start: bool,
+    #[cfg(exact_native)]
     pub composition_end: bool,
     #[cfg(exact_native)]
     pub paste: bool,
@@ -474,6 +476,10 @@ impl Site {
             #[cfg(exact_native)]
             selection_change: node.node_type == NodeType::TextInput as u8
                 && handles(p, &node, EventKind::Selectionchange),
+            #[cfg(exact_native)]
+            composition_start: cfg!(any(not(exact_core_product), exact_composition))
+                && node.node_type == NodeType::TextInput as u8
+                && handles(p, &node, EventKind::Compositionstart),
             #[cfg(exact_native)]
             composition_end: cfg!(any(not(exact_core_product), exact_composition))
                 && node.node_type == NodeType::TextInput as u8
@@ -725,7 +731,7 @@ pub(crate) fn table_part(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
 }
 pub(super) fn form_control(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     if n.node_type != NodeType::Control as u8 {
-        return None;
+        return (crate::COLOR_WELLS && color_input(p, n)).then_some(LayoutKind::Color);
     }
     let ty = literal_text(p, n, PropId::Type);
     let role = literal_text(p, n, PropId::AccessibilityRole);
@@ -742,6 +748,10 @@ pub(super) fn form_control(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
         _ if role == Some("switch") => LayoutKind::Switch,
         _ => LayoutKind::Checkbox,
     })
+}
+
+fn color_input(p: &Plan, n: &NodesRow) -> bool {
+    n.node_type == NodeType::TextInput as u8 && literal_text(p, n, PropId::Type) == Some("color")
 }
 
 fn controls_of_kind(p: &Plan, kind: LayoutKind) -> impl Iterator<Item = NodesId> + '_ {
@@ -800,6 +810,10 @@ pub fn needs_slider(p: &Plan) -> bool {
 
 pub fn needs_stepper(p: &Plan) -> bool {
     controls_of_kind(p, LayoutKind::Stepper).next().is_some()
+}
+
+pub fn needs_color_well(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| color_input(p, &n))
 }
 
 /// Whether a native host can offer `node` as the app's own spinbutton. Assistive technology
@@ -868,6 +882,24 @@ pub fn keyboard_dismissal(p: &Plan) -> bool {
             .any(|b| b.is_prop(PropId::KeyboardDismissMode))
 }
 
+/// The canvases and boxes that take keys: each has `tabindex` and `keydown`.
+pub fn key_surfaces(p: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
+    crate::native_tables::listeners(p, EventKind::Key)
+        .map(|(_, node)| node)
+        .filter(|node| {
+            [NodeType::View as u8, NodeType::Canvas as u8].contains(&node.node_type)
+                && node_bindings(p, node).any(|b| b.is_prop(PropId::TabIndex))
+        })
+}
+
+/// Whether a canvas that takes keys can open the software keyboard.
+pub fn canvas_keyboard(p: &Plan) -> bool {
+    key_surfaces(p).any(|node| {
+        node.node_type == NodeType::Canvas as u8
+            && node_bindings(p, &node).any(|b| b.is_prop(PropId::InputMode))
+    })
+}
+
 pub fn range_input(p: &Plan, node: &NodesRow) -> bool {
     form_control(p, node) == Some(LayoutKind::Range)
 }
@@ -928,6 +960,7 @@ pub(super) fn selected_layout_kind<const LISTS: bool, const ROWS: u32>(
             .or_else(|| form_control(p, n)),
         Some(NodeType::Pressable) => button_box(p, n).then_some(LayoutKind::ButtonBox),
         Some(NodeType::View) => view_kind(p, n),
+        Some(NodeType::TextInput) => form_control(p, n),
         _ => None,
     };
     if special.is_some() {

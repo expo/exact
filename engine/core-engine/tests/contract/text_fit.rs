@@ -113,7 +113,12 @@ fn a_line_shrinks_to_its_box_and_no_further_than_its_limit() {
         (
             "between",
             r#"font-size=20.1 width=100.46875 text-fit="shrink 50%""#,
-            20.09375,
+            // In a Mac app a line is a whole number of points wide.
+            if cfg!(all(exact_native, exact_host_appkit)) {
+                20.
+            } else {
+                20.09375
+            },
         ),
         ("none", r#"font-size=20 width=75 text-fit="none""#, 20.),
         ("plain", "font-size=20 width=75", 20.),

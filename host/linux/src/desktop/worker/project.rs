@@ -440,6 +440,7 @@ pub(super) fn project<const MOTION: bool>(
                 port = Some(Port {
                     extent,
                     hide_bars: flags & flag::SCROLLBARHIDDEN != 0,
+                    leftward: flags & flag::LAYOUTRTL != 0,
                     quiet: host.engine.scroll_quiet_interval(node),
                     joins_press: host.joins_press,
                     program,

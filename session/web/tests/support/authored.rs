@@ -287,6 +287,7 @@ fn each_case_hands_its_own_launch_settings_to_the_browser() {
   size 390x844
   prefer prefers-color-scheme dark
   prefer prefers-reduced-motion reduce
+  prefer pointer coarse
   epoch "2026-03-08T06:59:59Z"
   time-zone "America/New_York"
   locale "fr-FR"
@@ -295,6 +296,8 @@ fn each_case_hands_its_own_launch_settings_to_the_browser() {
   before data
 test "none":
   expect text "draft" == "new"
+test "a pen":
+  prefer pointer pen
 test "limits":
   stored draft "{draft}"
   stored panel "{panel}"
@@ -316,6 +319,7 @@ test "long state":
                 {"name":"prefers-color-scheme","value":"dark"},
                 {"name":"prefers-reduced-motion","value":"reduce"},
             ],
+            "touch": true,
             "epoch": 1_772_953_199_000_i64, "zone": "America/New_York", "locale": "fr-FR",
             "stored": [[draft_key, false, "\"saved\""], [panel_key, true, "\"closed\""]],
             "calls": true,
@@ -330,9 +334,13 @@ test "long state":
         ran.launches[2]["stored"][1][2].as_str().unwrap().len(),
         16_384
     );
-    for (row, limit) in [(3, "16,384 bytes"), (4, "65,536 UTF-16 code units")] {
+    for (row, reason) in [
+        (2, "unsupported test preference `prefer pointer pen`"),
+        (4, "16,384 bytes"),
+        (5, "65,536 UTF-16 code units"),
+    ] {
         let why = ran.rows[row]["failures"][0].as_str().unwrap();
-        assert!(why.contains(limit), "{why}");
+        assert!(why.contains(reason), "{why}");
     }
 }
 

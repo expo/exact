@@ -111,8 +111,19 @@ const VIDEO_PICTURE: bool = cfg!(any(
     exact_video_picture,
     not(any(exact_core_product, target_os = "android"))
 ));
+/// Whether this product can draw the system's colour well, as UIKit and AppKit do.
+pub const COLOR_WELLS: bool = cfg!(all(
+    exact_native,
+    not(target_os = "linux"),
+    any(
+        exact_color_input,
+        not(any(exact_core_product, exact_android_canvas))
+    )
+));
 /// Whether a reveal can run an action with its result (LLP 1070.000 §1).
 const REVEAL_RESULTS: bool = cfg!(any(not(exact_core_product), exact_reveal_results));
+/// Whether a row can say that its swipe actions opened or closed (LLP 1263.004 D14).
+pub const SWIPE_TOGGLES: bool = cfg!(any(not(exact_core_product), exact_swipe_toggles));
 /// Whether a field gives an action its range and takes it back (LLP 1258.001 D3.2).
 const TEXT_RANGES: bool = cfg!(any(not(exact_core_product), exact_text_ranges));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
@@ -136,7 +147,7 @@ pub use queries::{
     dialog_commands_required, direct_dialog_commands_required, document_command,
     document_commands_required, frame_command, haptic_commands_required, has_app_sources,
     hears_paste, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
-    open_url_required, paste_html_required, root_font_command_required, route_sheets,
+    open_url_required, paste_html_required, root_font_command_required, route_sheets, routes_keys,
     share_html_required, share_required, shares_stream, shares_streams, sounds_required,
     surface_resource_reads, uses_range_frame, FRAME_EVENTS,
 };
@@ -154,10 +165,10 @@ pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
 pub use runs::{any_run, pads_runs, run_binds, symbol_runs};
 pub use sites::literal_text;
 pub use sites::{
-    alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, cuts_middle,
-    disclosures, enclosing_row, file_inputs, follows_box_around, gaps_lines, handles,
-    hosts_spinbutton, is_own_spinbutton, keyboard_dismissal, mount_parents, needs_clips,
-    needs_date_picker, needs_slider_text, needs_switch, needs_toggle, node_bindings,
+    alert_checkboxes, bound_overflow, bound_overflows, button_box, canvas_keyboard, clock_minutes,
+    cuts_middle, disclosures, enclosing_row, file_inputs, follows_box_around, gaps_lines, handles,
+    hosts_spinbutton, is_own_spinbutton, key_surfaces, keyboard_dismissal, mount_parents,
+    needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_toggle, node_bindings,
     own_spinbutton, permanent_title, plain_line, pressed_look, pressed_row, pressed_rows,
     range_input, range_inputs, shrinks_one_line, sizing_titles, BindingKey, Site,
 };
@@ -166,7 +177,7 @@ pub use sites::{
     button_symbol, implicit_control_size, measured_button_style, needs_button_face,
     needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
-pub use sites::{needs_slider, needs_stepper};
+pub use sites::{needs_color_well, needs_slider, needs_stepper};
 pub mod visibility;
 pub use exact_scroll_placement::{
     Ack as PlacementAck, Payload as PlacementPayload, Request as PlacementRequest,
@@ -175,6 +186,8 @@ pub use exact_scroll_placement::{
 pub use state::hooks::{geometry_record, ActionHook, CanonicalPlanOptions, RootSettings};
 #[cfg(not(exact_core_product))]
 pub use state::DevelopmentLaunch;
+#[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+pub use state::HeldCall;
 #[cfg(exact_host_appkit)]
 pub use state::HistoryStep;
 #[cfg(not(exact_core_no_std))]
@@ -268,10 +281,10 @@ pub use links::{
     BORDERS, BOUND_STYLE, CALL_SENDS, CARRIED, CENTERED_CAPTION, CLIPBOARD_WRITER, CLIPS,
     COMPONENTS, CONTROLS, DECODE_COMPONENTS, DISPLAY_TOGGLE, DYNAMIC_SOURCES, GUARD_CALLS,
     HIDDEN_TEXT, HOST_COMMANDS, HTTP_SENDS, IMAGES, IMAGE_ERRORS, KEYED_REGIONS, LAUNCH_ROOTED,
-    LISTS, LITERAL_COLOURS, MOUNTED_STYLE, MUTATION_OWNERS, NATIVE_BAR, OPTIONAL_DISPLAY,
-    ORIENTATIONLOCK, PAGINATED, PAINT_ORDER, POSITION_CHOICES, PROPERTY_WORDS, READS, REGIONS,
-    ROOT_FONT, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SCROLL_ACTIONS, SOURCES, STATEFUL, STYLED,
-    STYLE_MASK, TABS, TEXT_ROOT, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
+    LISTS, MOUNTED_STYLE, MUTATION_OWNERS, NATIVE_BAR, OPTIONAL_DISPLAY, ORIENTATIONLOCK,
+    PAGINATED, PAINT_ORDER, POSITION_CHOICES, PROPERTY_WORDS, READS, REGIONS, ROOT_FONT, ROUTES,
+    SCHEDULED, SCHEDULED_HTTP_SENDS, SCROLL_ACTIONS, SOURCES, STATEFUL, STYLED, STYLE_MASK, TABS,
+    TEXT_ROOT, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
 };
 pub(crate) use links::{forest, held};
 pub use regions::{paragraph_regions, select_mounts, DescriptionMargins, RegionLinks, RegionTree};
@@ -697,7 +710,9 @@ impl Links {
         let clipboard_writer = self.property_mask & CLIPBOARD_WRITER != 0
             && (host.supports_clipboard()
                 || host == AdmissionHost::Portable && self.clipboard.is_some());
-        let routes = appkit || (uikit && cfg!(any(not(exact_native), exact_key_routes)));
+        let routes = appkit
+            || (uikit || host == AdmissionHost::AndroidCanvas)
+                && cfg!(any(not(exact_native), exact_key_routes));
         let players = AUDIO_REPORTS && (apple || host == AdmissionHost::AndroidCanvas);
         let image_errors = apple
             || players
@@ -817,6 +832,7 @@ impl Links {
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.compositionend"))
+                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && key == "handlers.event.compositionstart"))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
                 .or_else(|| metadata(support::ATOM_PRESS && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.atompress"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))

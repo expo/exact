@@ -38,6 +38,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         value: &str,
         writes: &mut Vec<Write>,
     ) -> Option<Verdict> {
+        if kind == NativeEvent::IntrinsicSize {
+            let session = self.view.scene.session();
+            let (_, resource) = self.webview_target(session, target)?;
+            let Some((width, height, source)) = fit(value) else {
+                return Some(Verdict::AppRefused);
+            };
+            let fits = self.webview_source_matches(session, target, source)
+                && self.webview_size(session, target, resource, width, height);
+            return Some(if fits {
+                Verdict::Accepted
+            } else {
+                Verdict::Dropped
+            });
+        }
         let read = match kind {
             NativeEvent::Navigate => report,
             NativeEvent::Message => message,
@@ -56,6 +70,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         Some(self.deliver_action(slot, event, Some(record), writes))
     }
+}
+
+/// Three lines: the width of the frame, the height of its document at that width, and the
+/// declared source, which can hold line breaks.
+#[cfg(all(exact_native, exact_android_frames))]
+fn fit(value: &str) -> Option<(f32, f32, &str)> {
+    let (width, rest) = value.split_once('\n')?;
+    let (height, source) = rest.split_once('\n')?;
+    Some((width.parse().ok()?, height.parse().ok()?, source))
 }
 
 /// The id of the message, the origin that the platform gives, the declared source and the text.
