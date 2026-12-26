@@ -145,7 +145,7 @@ mod watch;
 #[cfg(test)]
 use launch_link_tests::plist;
 pub use paths::{build_scroll_only_automation_seed, catalogue_archive, fold_sdk_source};
-pub use publication::{build_app_with_launch_audit, outcome};
+pub use publication::{build_app_with_launch_audit, one_account_window, outcome};
 use publication::{development_sites, launch_link, worlds};
 pub use scene_headers::scene_headers;
 pub(crate) use swift_flags::swift_args;
@@ -718,7 +718,7 @@ fn build_at(
         {
             return Err(message.into());
         }
-        multiple_scenes = publication::supports_multiple_scenes(&plan);
+        multiple_scenes = publication::declares_multiple_scenes(&plan, origin.is_some());
         // A header that the bar shows needs a view to hide it in the page.
         let appearance = hooks.select_appearance(
             &plan,
