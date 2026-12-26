@@ -872,12 +872,12 @@ component Task:
       left = e.x
       top = e.y + e.height + 4
   view:
-    column:
+    main width="100%" height="100%" position="relative":
       text:
         text "Waits for "
-        text "Review" padding="0 6px" border="1px solid #8e8e93" border-radius=6 hover=point
+        text "Review" padding="0 6px" border="1px solid -exact-separator" border-radius=6 hover=point
       if open:
-        text "Two people have it open." position="fixed" left=left top=top
+        text "Two people have it open." position="absolute" left=left top=top
 ```
 
 ### Track one hold

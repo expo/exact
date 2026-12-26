@@ -14,9 +14,27 @@ func inlineTextType(_ host: SessionView, _ node: ExactSceneNode, _ type: UIView.
 }
 
 /// The part of a control in the line under the pointer.
-@MainActor func inlineBox(_ view: UIView, _ pointer: UIGestureRecognizer) -> CGRect? {
+@MainActor func inlineBox(
+  _ host: SessionView, _ view: UIView, _ pointer: UIGestureRecognizer
+) -> CGRect? {
   let point = pointer.location(in: view)
-  return (view as? InlineControl)?.fragments.first { $0.contains(point) }
+  guard let control = view as? InlineControl,
+    let line = control.fragments.first(where: { $0.contains(point) })
+  else { return nil }
+  return lineBox(control.fragments, line, host.snapshot, UInt32(control.tag))
+}
+
+/// The box of an inline element in one line, from its parts, with its border above and below.
+@MainActor func lineBox(_ parts: [CGRect], _ line: CGRect, _ scene: Snapshot?, _ id: UInt32)
+  -> CGRect
+{
+  let near = parts.filter { $0.minY < line.maxY && $0.maxY > line.minY }
+  var box = near.reduce(CGRect.null) { $0.union($1) }
+  if let edges: ExactScenePaint = scene?.row(id, .paint) {
+    box.origin.y -= CGFloat(edges.top)
+    box.size.height += CGFloat(edges.top + edges.bottom)
+  }
+  return box
 }
 
 // A paragraph with a symbol inside it links the concrete overload.
@@ -154,7 +172,7 @@ final class InlineLabel: TypographyLabel {
     laySymbols(self, text) { _, _, range in
       let layout = held ?? SelectionLayout(self, text)
       held = layout
-      return layout.rectangles(range)
+      return layout.rectangles(range).filter { $0.intersects(self.bounds) }
     }
     guard !controls.isEmpty else { return }
     let layout = SelectionLayout(self, text)

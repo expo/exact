@@ -121,6 +121,9 @@ private final class HoverSample: UIEvent {
     check(
       icon.accessibilityLabel == "Uses Starchip now",
       "a symbol is \(icon.accessibilityLabel ?? "silent")")
+    let (line, lost) = (label("cut"), view("lost"))
+    let away = lost.convert(lost.bounds, to: line)
+    check(!away.isEmpty && !away.intersects(line.bounds), "a cut symbol stands at \(away)")
     let copied = copy(view("group"))
     check(copied == "Run npm run check now", "a group copies \(copied ?? "nothing")")
     press("room") { self.press("wrapped") { self.press("cut") { self.select() } } }
@@ -186,6 +189,7 @@ private final class HoverSample: UIEvent {
       (at, state) = (point, next)
       host.perform(NSSelectorFromString("runHoverChanged:"), with: pointer)
     }
+    let star = view("star").frame
     func over() -> [String] { (label("over").text ?? "").components(separatedBy: ",") }
     let box = text.convert(boxes[1], to: host)
     for (x, hears) in [(boxes[1].midX, true), (boxes[1].maxX + 20, false)] {
@@ -193,6 +197,11 @@ private final class HoverSample: UIEvent {
       let hit = host.window?.hitTest(point, with: HoverSample())
       check((hit === text) == hears, "a pointer at \(x) reaches \(String(describing: hit))")
     }
+    // The reader of a selectable box lies over its paragraphs, and leaves such an element free.
+    let grouped = label("grouped")
+    let word = CGPoint(x: grouped.bounds.maxX - 8, y: 11)
+    let hit = host.window?.hitTest(grouped.convert(word, to: nil), with: HoverSample())
+    check(hit === grouped, "a pointer in a selectable box reaches \(String(describing: hit))")
     move(CGPoint(x: boxes[1].midX, y: boxes[1].midY), .began)
     wait({ over().first == "true" }) {
       let found = over()
@@ -205,6 +214,9 @@ private final class HoverSample: UIEvent {
       move(CGPoint(x: 2, y: 11), .changed)
       self.wait({ over().first == "false" }) {
         self.check(over() == ["false", "0", "0", "0", "0", "mouse"], "it leaves with \(over())")
+        // The pointer changed the color of the symbol, which keeps its place.
+        let now = self.view("star").frame
+        self.check(now == star, "a symbol with another color moves from \(star) to \(now)")
         self.finish()
       }
     }

@@ -449,8 +449,8 @@ component Status:
   view:
     text:
       text "The build is "
-      text background-color="#e5e5ea" border="1px solid #c7c7cc" border-radius=6 padding="0 6px 0 4px":
-        image "symbol:star" width=12 height=10 color="#ff9500" aria-label="Starred"
+      text background-color="-exact-fill" border="1px solid -exact-separator" border-radius=6 padding="0 6px 0 4px":
+        image "symbol:star" width=12 height=10 color="AccentColor" aria-label="Starred"
         text " ready"
       text "."
 ```

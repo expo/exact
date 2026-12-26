@@ -711,6 +711,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     inlineHits = MacInlineHits()
     inlineToolTips.textChanged(self)
     atomsChanged(self)
+    symbolsChanged(self)
     super.invalidateDisplay()
   }
 
@@ -1170,6 +1171,7 @@ class SceneBitmapView: SceneDrawingView {
 // A paragraph with a symbol inside it links the concrete overload.
 @inline(__always) private func laySymbols<T>(_: T) {}
 @inline(__always) private func atomsChanged<T>(_: T) {}
+@inline(__always) private func symbolsChanged<T>(_: T) {}
 @inline(__always) private func atomHit<T>(_: T, _: NSPoint) -> NSView? { nil }
 @inline(__always) private func waitsForAtoms<T>(_: T) -> Bool { false }
 @inline(__always) private func placeAtoms<T>(_ text: T, _: NSView) -> T { text }

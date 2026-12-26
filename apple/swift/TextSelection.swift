@@ -178,6 +178,7 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
     return visit { label in
       let local = label.convert(point, from: self)
       return label.bounds.contains(local) && !(label.hitTest(local, with: event) is UIControl)
+        && hoverHit(label, local, event) == nil
     }
   }
 
@@ -446,6 +447,7 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
 }
 
 // A text with inline atoms links the concrete overload.
+@inline(__always) private func hoverHit<T>(_: T, _: CGPoint, _: UIEvent?) -> UIView? { nil }
 @inline(__always) private func copiedText<T>(_ text: String, _: NSRange, _: () -> [T]) -> String {
   text
 }

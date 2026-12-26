@@ -30,7 +30,7 @@ extension SessionView {
     switch sample.state {
     case .began where !sample.entered:
       if let view = sample.view {
-        let box = hoverBox(self, view, sample, inlineBox(view, sample))
+        let box = hoverBox(self, view, sample, inlineBox(self, view, sample))
         sample.entered = deliverHover(view, entered: true, box)
       }
     case .ended, .cancelled:
@@ -58,6 +58,6 @@ extension SessionView {
 ) -> String { "" }
 
 // A control inside a paragraph links the concrete overload.
-@MainActor @inline(__always) private func inlineBox<T: UIView>(_: T, _: UIGestureRecognizer)
-  -> CGRect?
-{ nil }
+@MainActor @inline(__always) private func inlineBox<T: UIView>(
+  _: some UIView, _: T, _: UIGestureRecognizer
+) -> CGRect? { nil }

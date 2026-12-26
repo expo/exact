@@ -38,6 +38,7 @@ component App:
       text testId="hidden" width=190 flex-shrink=0 line-clamp=1 text-overflow="ellipsis" overflow="hidden":
         text "A first line that is wider than its label "
         Command(line="exact check")
+        image "symbol:star" testId="lost" width=12 height=10 aria-hidden=true
       text testId="reader" width=190 flex-shrink=0 user-select="text":
         text "Run "
         Command(line="exact check")
@@ -100,10 +101,10 @@ component App:
         text "Run "
         text "exact check and then build" font-family="monospace" font-size=13 background-color="#ff0000" border="2px solid #0000ff" border-radius=4 padding-left=6 padding-right=10 hover=hear
         text " now"
-      text testId="icon" align-self="flex-start" flex-shrink=0:
-        text "Uses "
+      text testId="icon" width=190 flex-shrink=0:
+        text (on ? "It uses " : "Uses ")
         text background-color="#ff0000" padding="0 4px":
-          image "symbol:star" testId="star" width=12 height=10 color="#0000ff" aria-label="Star"
+          image "symbol:star" testId="star" width=12 height=10 color=(over == "" ? "#0000ff" : "#008000") aria-label="Star"
           text "chip"
         text " now"
       text over testId="over"

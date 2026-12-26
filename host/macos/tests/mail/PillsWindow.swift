@@ -233,9 +233,13 @@ extension ExactMacAppDelegate {
         near(paragraph(name).bounds.width, wanted + after)
       else { fatalError("\(name) is \(paragraph(name).bounds) with \(shown), wanted \(wanted)") }
     }
-    // A symbol stands on the baseline of its line, in the pill of its element.
-    let star = host.testIds.first { $0.value == "star" }.flatMap { host.views[$0.key] }!
-    let place = star.convert(star.bounds, to: paragraph("icon"))
+    // A symbol stands on the baseline of its line, in the pill of its element. The pointer above
+    // changed its color, and it keeps its place.
+    func symbol(_ name: String, in owner: String) -> CGRect {
+      let view = host.testIds.first { $0.value == name }.flatMap { host.views[$0.key] }!
+      return view.convert(view.bounds, to: paragraph(owner))
+    }
+    let place = symbol("star", in: "icon")
     let baseline = (22 - (body.ascender - body.descender)) / 2 + body.ascender
     guard near(place.minX, width("Uses ", body) + 4), near(place.width, 12),
       near(place.maxY, baseline), near(place.height, 10)
@@ -243,6 +247,9 @@ extension ExactMacAppDelegate {
     guard case let pill = pills("icon"), pill.count == 1,
       near(pill[0].box.width, 4 + 12 + width("chip", body) + 4)
     else { fatalError("the pill of a symbol is \(pills("icon"))") }
+    guard case let lost = symbol("lost", in: "hidden"), !lost.isEmpty,
+      !lost.intersects(paragraph("hidden").bounds)
+    else { fatalError("a symbol in a hidden line stands at \(symbol("lost", in: "hidden"))") }
     let words = "Run exact check and then exact build macos --release now"
     guard
       paragraph("padded").accessibilityValue() as? String == words
@@ -295,6 +302,14 @@ extension ExactMacAppDelegate {
       }
       guard inks[0] == inks[1] else { fatalError("\(name) has the ink of a link") }
       press(name)
+    }
+    // The symbol follows the text before it, also when the paragraph keeps its size.
+    for (words, count) in [("It uses ", 1), ("Uses ", 0)] {
+      press("turn")
+      window.layoutIfNeeded()
+      guard pills("turned").count == count,
+        near(symbol("star", in: "icon").minX, width(words, body) + 4)
+      else { fatalError("a symbol behind \(words) stands at \(symbol("star", in: "icon"))") }
     }
   }
 }

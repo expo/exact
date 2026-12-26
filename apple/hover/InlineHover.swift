@@ -4,7 +4,7 @@ private let hoverKey = NSAttributedString.Key("ExactInlineHover")
 
 /// Hears the pointer for the elements of a paragraph, which have no view with a size.
 private final class RunHover: UIHoverGestureRecognizer {
-  weak var host: SessionView?
+  var paragraph = 0
   /// The elements under the pointer, from the outside in.
   var shown: [UInt32] = []
 }
@@ -35,20 +35,24 @@ private final class RunHover: UIHoverGestureRecognizer {
 /// Listens on the label of a paragraph while one of its elements hears the pointer.
 @MainActor func hearHover(_ host: SessionView, _ text: NSAttributedString, _ label: UIView?) {
   guard let label else { return }
-  let known = label.gestureRecognizers?.first { $0 is RunHover }
+  let known = label.gestureRecognizers?.lazy.compactMap { $0 as? RunHover }.first
   var hears = false
   text.enumerateAttribute(hoverKey, in: NSRange(location: 0, length: text.length)) {
     value, _, stop in
     if value != nil { (hears, stop.pointee) = (true, true) }
   }
-  if hears, known == nil {
-    let hover = RunHover(target: host, action: #selector(SessionView.runHoverChanged(_:)))
-    hover.host = host
+  guard hears else {
+    if let known { label.removeGestureRecognizer(known) }
+    return
+  }
+  let hover =
+    known ?? RunHover(target: host, action: #selector(SessionView.runHoverChanged(_:)))
+  if known == nil {
     hover.cancelsTouchesInView = false
     label.addGestureRecognizer(hover)
-  } else if !hears, let known {
-    label.removeGestureRecognizer(known)
   }
+  // A list gives the label of a row that went away to another one.
+  if hover.paragraph != label.tag { (hover.paragraph, hover.shown) = (label.tag, []) }
 }
 
 /// The element of a paragraph at a point, with the boxes of all such elements.
@@ -86,21 +90,14 @@ extension SessionView {
     for id in sample.shown.reversed() where !next.contains(id) {
       if let view = views[id] { deliverHover(view, entered: false) }
     }
-    let entered = next.filter { !sample.shown.contains($0) }
-    sample.shown = next
-    guard let line = hit?.0 else { return }
-    for id in entered {
-      guard let view = views[id] else { continue }
-      var box = parts.reduce(CGRect.null) { box, part in
-        let near = part.0.minY < line.maxY && part.0.maxY > line.minY
-        return near && hovered(snapshot, part.1, in: paragraph).contains(id)
-          ? box.union(part.0) : box
-      }
-      if let edges: ExactScenePaint = snapshot.row(id, .paint) {
-        box.origin.y -= CGFloat(edges.top)
-        box.size.height += CGFloat(edges.top + edges.bottom)
-      }
-      deliverHover(view, entered: true, hoverBox(self, label, sample, box))
+    let line = hit?.0 ?? .null
+    sample.shown = next.filter { id in
+      if sample.shown.contains(id) { return true }
+      guard let view = views[id] else { return false }
+      let own = parts.filter { hovered(snapshot, $0.1, in: paragraph).contains(id) }.map(\.0)
+      return deliverHover(
+        view, entered: true,
+        hoverBox(self, label, sample, lineBox(own, line, snapshot, id)))
     }
   }
 }
