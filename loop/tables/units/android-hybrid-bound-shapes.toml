@@ -3,6 +3,7 @@ gate = false
 package = "exact-android"
 paths = [
     "android/hybrid",
+    "engine/core-engine/src/border.rs",
     "engine/core-link/src/predicates.rs",
     "engine/core-plan/build.rs",
     "engine/core-plan/src/code.rs",
@@ -10,5 +11,6 @@ paths = [
     "kernel",
     "scene/images/generator",
     "scene/tables/scene.json",
+    "vector",
 ]
 reason = "Check shapes that follow data in the scene Android reads, in a build that selects them."

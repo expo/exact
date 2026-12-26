@@ -38,7 +38,7 @@ internal fun BoundShapes?.opacity(): Float =
 
 /** The outline to draw in place of [baked], which gives a circle its centre and any shape its fill rule. */
 internal fun BoundShapes?.outline(baked: Path, circle: Boolean, decode: (ByteBuffer) -> Path): Path {
-    val shape = this ?: return Path()
+    val shape = this ?: return NO_OUTLINE
     shape.path?.let { return it }
     val path = if (circle) shape.circle(baked) else shape.decoded(decode)
     path.fillType = baked.fillType
@@ -68,6 +68,8 @@ private fun BoundShapes.decoded(decode: (ByteBuffer) -> Path): Path {
         Path()
     }
 }
+
+private val NO_OUTLINE = Path()
 
 // The runtime limits of `vector/src/record.rs`.
 private const val MAX_STROKE_WIDTH = 64f

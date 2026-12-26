@@ -1292,6 +1292,7 @@ fn sounds_end_together_and_start_only_with_a_new_hit() {
 
 /// The two drawings and the outline that `BoundShapesTest.kt` reads.
 fn write_bound_shapes(dir: &Path) {
+    use exact_vector::record::{RUNTIME_MAX_COORD, RUNTIME_MAX_STROKE_WIDTH};
     let plan = contract::compile(
         r#"component App:
   state outline = "M1 2L3 4"
@@ -1314,4 +1315,10 @@ fn write_bound_shapes(dir: &Path) {
     .unwrap();
     let outline = exact_vector::lower::path_wire("M1 2L3 4").unwrap();
     fs::write(dir.join("outline.bin"), outline).unwrap();
+    let limits = [RUNTIME_MAX_COORD, RUNTIME_MAX_STROKE_WIDTH];
+    fs::write(
+        dir.join("limits.bin"),
+        limits.map(f32::to_le_bytes).concat(),
+    )
+    .unwrap();
 }

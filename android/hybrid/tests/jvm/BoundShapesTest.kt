@@ -54,6 +54,9 @@ object BoundShapesTest {
         val baked = ByteBuffer.wrap(File(dir, "vectors.bin").readBytes()).order(ByteOrder.LITTLE_ENDIAN)
         val outline = File(dir, "outline.bin").readBytes()
         val wire = Base64.getEncoder().encode(outline)
+        val limits = ByteBuffer.wrap(File(dir, "limits.bin").readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+        val farthest = limits.getFloat() - 12
+        val widest = limits.getFloat()
         val first = baked.getInt(4)
         val second = baked.getInt(12 + baked.getInt(8))
         val renderer = ExactVectorRenderer(AssetManager::class.java.getConstructor(File::class.java).newInstance(dir))
@@ -83,12 +86,12 @@ object BoundShapesTest {
         }
         same(emptyList<Float>(), draw(first)[0].points, "a part without values draws no outline")
 
-        for (radius in listOf(0f, -1f, Float.NaN, Float.POSITIVE_INFINITY, 99_989f)) {
+        for (radius in listOf(0f, -1f, Float.NaN, Float.POSITIVE_INFINITY, farthest + 1)) {
             same(emptyList<Float>(), circle(radius).single().points, "radius $radius")
         }
-        same(99_988f, circle(99_988f).single().radius, "the farthest edge can reach the coordinate limit")
-        for (width in listOf(0f, -1f, Float.NaN, 64.5f)) same(0, circle(4f, width).size, "stroke width $width")
-        same(64f, circle(4f, 64f).single().width, "the widest stroke")
+        same(farthest, circle(farthest).single().radius, "the farthest edge can reach the coordinate limit")
+        for (width in listOf(0f, -1f, Float.NaN, widest + 0.5f)) same(0, circle(4f, width).size, "stroke width $width")
+        same(widest, circle(4f, widest).single().width, "the widest stroke")
         for (opacity in listOf(0f, -1f, Float.NaN)) same(0, circle(4f, 2f, opacity).size, "opacity $opacity")
         same(255, circle(4f, 2f, 7f).single().alpha, "opacity over 1")
 
