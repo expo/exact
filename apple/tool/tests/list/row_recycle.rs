@@ -76,7 +76,7 @@ fn row_recycle_seed_wrapper_anchors_match_current_swift_sources() -> Result<()> 
         swift_dir.join("ApplierApply.swift"),
         swift_dir.join("ApplierTake.swift"),
         swift_dir.join("Reports.swift"),
-        swift_dir.join("Hover.swift"),
+        root().join("apple/hover/Hover.swift"),
         swift_dir.join("ImageView.swift"),
         swift_dir.join("ImageHost.swift"),
     ];
