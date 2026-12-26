@@ -1178,6 +1178,10 @@ component App
     let mac = emit_appkit(&plan, false, false, true, false).unwrap_err();
     assert!(mac.contains("timeline"), "{mac}");
 
+    // Nothing has to follow the drag.
+    let alone = format!("component App\n  view\n    scroll height=100 {card}\n");
+    admit_ios(&contract::compile(&alone).unwrap(), false).unwrap();
+
     let source = "value.style.drag_timeline";
     let ends = "value.style.animation_range";
     let scroller = format!(r#"{card} scroll-timeline="--feed x""#);
@@ -1186,6 +1190,9 @@ component App
         (&scroller, range, Some(source)),
         (card, "", Some(ends)),
         (card, r#"animation-range="0px 50%""#, Some(ends)),
+        (card, r#"animation-range="0px -64px""#, None),
+        (card, r#"animation-range="entry 0px exit 64px""#, Some(ends)),
+        (card, r#"animation-range="cover 0px 64px""#, Some(ends)),
         (r#"-exact-drag-timeline="none""#, range, None),
         (r#"scroll-timeline="--grade x""#, "", None),
     ] {
@@ -1197,6 +1204,89 @@ component App
             (key, key.is_some()),
             "{card} {range}: {text}"
         );
+    }
+}
+
+/// A name belongs to the nearest element that declares or scopes it.
+#[test]
+fn ios_checks_the_range_of_what_follows_the_drag_in_scope() {
+    let drag = r#"box gesture="swipe(right)" -exact-drag-timeline="--grade x""#;
+    let feed = r#"scroll height=100 scroll-timeline="--grade""#;
+    let follower = r#"text "Good" animation="fade 1s linear both" animation-timeline="--grade" "#;
+    let points = r#"animation-range="0px 64px""#;
+    for (view, refused) in [
+        // Each follower has the source it is in.
+        (
+            format!("{drag}\n        {follower}\n      {feed}\n        {follower}{points}"),
+            true,
+        ),
+        (
+            format!("{drag}\n        {follower}{points}\n      {feed}\n        {follower}"),
+            false,
+        ),
+        (
+            format!("{drag}\n        {feed}\n          {follower}"),
+            false,
+        ),
+        (
+            format!("{feed}\n        {drag}\n          {follower}"),
+            true,
+        ),
+        // A follower beside the drag needs a scope around both.
+        (format!("{drag}\n      {follower}"), false),
+        (
+            format!("box timeline-scope=\"--grade\"\n        {drag}\n        {follower}"),
+            true,
+        ),
+        // The caller of a component and the content of a slot are around it.
+        (format!("{drag}\n        Mark()"), true),
+        (format!("Card()\n        {follower}"), true),
+        (format!("Card()\n        {follower}{points}"), false),
+        // Each arm of a choice is checked.
+        (
+            format!("{drag}\n        {follower}animation-range=(on ? \"0px 64px\" : \"0% 50%\")"),
+            true,
+        ),
+        (
+            format!("{drag}\n        {follower}animation-range=(on ? \"0px 64px\" : \"0px 9px\")"),
+            false,
+        ),
+        (
+            format!(
+                "{}\n        {follower}",
+                drag.replace("\"--grade x\"", "(on ? \"--grade x\" : \"none\")")
+            ),
+            true,
+        ),
+    ] {
+        let source = format!(
+            r#"keyframes fade
+  from opacity=0
+  to opacity=1
+component App
+  state on = true
+  view
+    column
+      {view}
+component Mark
+  view
+    {follower}
+component Card
+  slot
+  view
+    {drag}
+      children
+"#
+        );
+        let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{source}{e:?}"));
+        let error = admit_ios(&plan, false).err();
+        let text = error.as_deref().unwrap_or_default();
+        assert_eq!(
+            text.contains("value.style.animation_range"),
+            refused,
+            "{view}: {text}"
+        );
+        assert_eq!(error.is_some(), refused, "{view}: {text}");
     }
 }
 

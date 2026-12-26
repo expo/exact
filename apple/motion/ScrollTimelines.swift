@@ -153,17 +153,19 @@ import UIKit
   }
 
   /// The drag of `id` presents its element at `offset`, or no longer exists. A drag has no extent,
-  /// so a range in percent leaves its timeline inactive.
+  /// so a range in percent leaves its timeline inactive. A range that descends runs backwards.
   func follow(_ id: UInt32, _ offset: CGPoint?, _ host: MotionHost, _ session: SessionView) {
     guard let source = rows[id]?.timeline, source.drag, let consumers = targets[id] else { return }
     let at = offset.map { Double(source.horizontal ? $0.x : $0.y) }
     for node in consumers {
       guard let row = rows[node] else { continue }
       let t = row.timeline
+      let a = Double(t.start)
+      let b = Double(t.end)
       let shown = t.percentMask == 0 ? at : nil
       host.seek(
         node, specs: row.specs,
-        progress: shown.map { progress($0, Double(t.start), Double(t.end)) }, direct: true,
+        progress: shown.map { b < a ? (a - $0) / (a - b) : progress($0, a, b) }, direct: true,
         on: session)
     }
   }

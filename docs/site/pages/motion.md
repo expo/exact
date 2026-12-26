@@ -230,9 +230,9 @@ component App:
       text result
 ```
 
-The animation moves in the same frame as the element, also while the element springs back or to its `commit` distance. No action runs until the release. `x` is positive to the right and `y`, the default, is positive downward, so `animation-range="-64px 0px"` covers a drag to the left. Put `timeline-scope` on a parent of both to let an element outside the card follow the drag.
+The animation moves in the same frame as the element, also while the element springs back or to its `commit` distance. No action runs until the release. `x` is positive to the right and `y`, the default, is positive downward, so a label that fades in on a drag to the left has `animation-range="0px -64px"`. Put `timeline-scope` on a parent of both to let an element outside the card follow the drag.
 
-The element with `-exact-drag-timeline` needs a `gesture` that moves it and cannot also have a `scroll-timeline` (`value.style.drag_timeline`). A drag has no length to take a percentage of, so `animation-range` needs two lengths (`value.style.animation_range`). macOS, Android, Linux and the web refuse `-exact-drag-timeline`. With Reduce Motion on, the animation still follows the finger, as the element does.
+The element with `-exact-drag-timeline` needs a `gesture` that moves it and cannot also have a `scroll-timeline` (`value.style.drag_timeline`). A drag has no length to take a percentage of and no named ranges such as `entry`, so `animation-range` needs two lengths (`value.style.animation_range`). macOS, Android, Linux and the web refuse `-exact-drag-timeline`. With Reduce Motion on, the animation still follows the finger, as the element does.
 
 ### Clocks that no host plays yet
 
@@ -644,7 +644,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `style.animation_timeline` | macOS, Android, Linux | `animation-timeline` with any value. |
 | `value.style.animation_timeline` | iOS | `animation-timeline` with `scroll()` or `view()`. |
 | `value.style.drag_timeline` | iOS | `-exact-drag-timeline` on an element without a `gesture`, or beside a `scroll-timeline`. |
-| `value.style.animation_range` | iOS | An animation that follows a drag has no `animation-range`, or one with a percentage. |
+| `value.style.animation_range` | iOS | An animation that follows a drag has no `animation-range`, or one with a percentage or a named range. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
 | `value.style.layout_transition` | Android | A layout transition on a `scroll`, a box whose `overflow` scrolls, a field, a video, a native view, a `dialog`, a popover or a `button` with children. |
 | `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |

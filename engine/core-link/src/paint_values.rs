@@ -288,11 +288,12 @@ pub(super) fn timeline(
     timeline::link();
     let mut patch = StyleProps::default();
     let id = super::set_binding_style(&mut patch, binding, value, p).ok()?;
+    // A drag's text has the axis after the name.
     let key = |name: &str| {
         p.strings
             .iter()
             .flat_map(|s| s.split(','))
-            .position(|s| s.trim() == name)
+            .position(|s| s.split_ascii_whitespace().next() == Some(name))
             .and_then(|i| u32::try_from(i + 1).ok())
     };
     Some(match id {

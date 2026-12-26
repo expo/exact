@@ -1059,7 +1059,7 @@ pub(crate) fn cancel_press_sites(p: &Plan, mut report: impl FnMut(Option<crate::
 
 /// Report each drag timeline that nothing can drive, and each `animation-range` that a drag cannot
 /// resolve. The element needs a gesture that moves it, and one element carries one timeline. A
-/// drag has no extent, so both ends of the range are lengths.
+/// drag has no extent and no named ranges, so both ends of the range are lengths.
 #[cfg(not(exact_core_product))]
 pub(crate) fn drag_timeline_sites(
     plan: &Plan,
@@ -1070,46 +1070,92 @@ pub(crate) fn drag_timeline_sites(
     if !(plan.bindings.iter()).any(|b| b.is_style(StyleId::DragTimeline)) {
         return;
     }
+    let of = |node: NodesId, style| {
+        (plan.node(node).bindings.iter()).filter(move |&id| plan.binding(id).is_style(style))
+    };
+    // Each arm of a choice counts. A value from state or data has no literal to check.
+    let literals = |id| crate::literal_values(plan, &plan.binding(id)).unwrap_or_default();
     let read = |id| {
         let binding = plan.binding(id);
-        let value = crate::literal_value(plan, &binding)?;
-        match parse(plan, &binding, &value)? {
-            crate::Declaration::Timeline(timeline) => Some(timeline),
-            _ => None,
-        }
+        literals(id)
+            .into_iter()
+            .filter_map(move |value| match parse(plan, &binding, &value)? {
+                crate::Declaration::Timeline(timeline) => Some(timeline),
+                _ => None,
+            })
     };
-    let (mut drags, mut scrolls) = (Vec::new(), Vec::new());
-    for (i, node) in plan.nodes.iter().enumerate() {
-        let of = |style| (node.bindings.iter()).filter(move |&id| plan.binding(id).is_style(style));
-        let scroll = of(StyleId::ScrollTimelineName).next().is_some();
-        scrolls.extend(of(StyleId::ScrollTimelineName).filter_map(read));
-        for id in of(StyleId::DragTimeline) {
-            let drag = read(id);
-            if matches!(drag, Some(Timeline::Drag(0, _))) {
+    let scopes = |node, name| {
+        of(node, StyleId::TimelineScope).flat_map(read).any(
+            |t| matches!(t, Timeline::Scope(names) if names[..] == [0] || names.contains(&name)),
+        )
+    };
+    let mut index = Default::default();
+    let mounts = crate::Mounts::<{ u32::MAX }>::new(plan, &mut index);
+    let nodes = || (0..plan.nodes.len() as u32).map(NodesId);
+    // Each name that a drag gives, with the elements where a follower finds it: the dragged
+    // element, and the nearest scope around it.
+    let mut drags = Vec::new();
+    for node in nodes() {
+        let scroll = of(node, StyleId::ScrollTimelineName).next().is_some();
+        for id in of(node, StyleId::DragTimeline) {
+            let names: Vec<_> = read(id)
+                .map(|t| {
+                    if let Timeline::Drag(name, _) = t {
+                        name
+                    } else {
+                        0
+                    }
+                })
+                .collect();
+            if !names.is_empty() && names.iter().all(|&name| name == 0) {
                 continue;
             }
-            if scroll || !may_have_gesture(plan, &node) {
-                let at = crate::AdmissionSite::NodeBinding(NodesId(i as u32), id);
+            let row = plan.node(node);
+            if scroll || !may_have_gesture(plan, &row) {
+                let at = crate::AdmissionSite::NodeBinding(node, id);
                 report(at, "value.style.drag_timeline");
             }
-            if let Some(Timeline::Drag(name, _)) = drag {
-                drags.push(name);
+            for name in names.into_iter().filter(|&name| name != 0) {
+                drags.push((name, node));
+                mounts.ancestors_until(row.parent, row.arm, None, |at, _, _| {
+                    let scope = scopes(at, name);
+                    if scope {
+                        drags.push((name, at));
+                    }
+                    scope
+                });
             }
         }
     }
-    for (i, node) in plan.nodes.iter().enumerate() {
-        let of = |style| (node.bindings.iter()).filter(move |&id| plan.binding(id).is_style(style));
-        let consumer = of(StyleId::AnimationTimeline).find(|&id| {
-            matches!(read(id), Some(Timeline::Consumer(name))
-                if drags.contains(&name) && !scrolls.contains(&Timeline::Source(name)))
+    let follows = |node, name| {
+        let mut found = false;
+        mounts.ancestors_until(Some(node), None, None, |at, _, _| {
+            let drag = drags.contains(&(name, at));
+            found |= drag;
+            drag || scopes(at, name)
+                || of(at, StyleId::ScrollTimelineName)
+                    .flat_map(read)
+                    .any(|t| t == Timeline::Source(name))
+        });
+        found
+    };
+    for node in nodes() {
+        let consumer = of(node, StyleId::AnimationTimeline).find(|&id| {
+            read(id).any(|t| matches!(t, Timeline::Consumer(name) if follows(node, name)))
         });
         let Some(consumer) = consumer else { continue };
-        let range = of(StyleId::AnimationRange).last();
-        let refused = range
-            .is_none_or(|id| matches!(read(id), Some(Timeline::Range(_, percent)) if percent != 0));
+        let range = of(node, StyleId::AnimationRange).last();
+        let refused = range.is_none_or(|id| {
+            // `entry`, `cover` and `normal` are words. A length starts with a digit, sign or dot.
+            let named = |text: &str| {
+                text.split_ascii_whitespace()
+                    .any(|word| word.starts_with(|c: char| c.is_ascii_alphabetic()))
+            };
+            read(id).any(|t| matches!(t, Timeline::Range(_, percent) if percent != 0))
+                || literals(id).iter().any(|v| v.as_str().is_some_and(named))
+        });
         if refused {
-            let at = range.unwrap_or(consumer);
-            let at = crate::AdmissionSite::NodeBinding(NodesId(i as u32), at);
+            let at = crate::AdmissionSite::NodeBinding(node, range.unwrap_or(consumer));
             report(at, "value.style.animation_range");
         }
     }

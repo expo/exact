@@ -65,7 +65,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
         ("value.style.animation_timeline", r#"On iOS, give the scroller a name with `scroll-timeline="--feed y"` and use `animation-timeline="--feed"` on the animated view."#),
         ("value.style.drag_timeline", r#"Give this element the `gesture` that moves it, as in `gesture="swipe(right)" -exact-drag-timeline="--grade x"`, and put a `scroll-timeline` on another element."#),
-        ("value.style.animation_range", r#"Give the element that follows a drag two lengths, as in `animation-range="0px 64px"`. A drag has no length to take a percentage of."#),
+        ("value.style.animation_range", r#"Give the element that follows a drag two lengths, as in `animation-range="0px 64px"`. A drag has no length to take a percentage of, and no named ranges."#),
         ("style.animation_timeline", TIMELINE_HINT),
         ("style.animation_range", TIMELINE_HINT),
         ("style.drag_timeline", "Remove `-exact-drag-timeline` on this host. Only iOS drives keyframes from a drag."),

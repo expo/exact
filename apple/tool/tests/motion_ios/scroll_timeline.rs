@@ -46,6 +46,13 @@ pub(super) fn checks() -> String {
             ..range.clone()
         },
     );
+    let back = encode(
+        &[fade.clone()],
+        WireTimeline {
+            range: [16., 0.],
+            ..range.clone()
+        },
+    );
     let mut responsive = fade.clone();
     responsive.stops[0].opacity = None;
     responsive.stops[1].opacity = Some(0.);
@@ -252,6 +259,12 @@ pub(super) fn checks() -> String {
     for id: UInt32 in [3, 4] {{ tree.keyframeWires[id] = Array({share:?}.utf8) }}
     root.syncMotionApply([2, 3, 4])
     move(8, 12, 1)
+    // A range that descends runs backwards.
+    for id: UInt32 in [3, 4] {{ tree.keyframeWires[id] = Array({back:?}.utf8) }}
+    root.syncMotionApply([3, 4])
+    move(4, 12, 0.75)
+    move(12, 12, 0.25)
+    move(20, 12, 0)
     for id: UInt32 in [3, 4] {{ tree.keyframeWires[id] = Array({food:?}.utf8) }}
     root.syncMotionApply([3, 4])
     move(8, 12, 0.5)
