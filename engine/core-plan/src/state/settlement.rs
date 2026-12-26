@@ -285,6 +285,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let ActionIntents {
                 #[cfg(exact_list_selection)]
                 boot_questions,
+                #[cfg(exact_list_selection)]
+                mut locals,
                 mut writes,
                 mut journal,
                 mut demands,
@@ -359,6 +361,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 check_value(&self.plan, row.ty, value, false)
                     .map_err(|e| refuse(ActionError::write(e, name), CoreFault::TypeMismatch))?;
             }
+            #[cfg(not(exact_list_selection))]
             let mut locals = LocalWrites::new();
             // Only the last assignment to the router reaches admission.
             let mut did_reset = false;
@@ -416,6 +419,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 affected: state.graph.clock_readers(clock_changed),
                 #[cfg(exact_list_selection)]
                 questions: boot_questions,
+                #[cfg(exact_list_selection)]
+                opened: Vec::new(),
                 #[cfg(not(exact_list_selection))]
                 questions: BTreeMap::new(),
             };
@@ -535,21 +540,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             let edited_visit = DATA && state.visit_inputs.is_some() && !locals.is_empty();
             if edited_visit {
-                let data = state.data.as_ref().ok_or(CoreFault::InvalidPlan)?;
-                for input in &self.plan.visit_inputs {
-                    if !input.initial_only
-                        && locals
-                            .values()
-                            .any(|writes| writes.contains_key(&input.slot.0))
-                    {
-                        staging
-                            .affected
-                            .insert(data.binding(input.resource.0 as usize));
-                    }
-                }
+                staging.ask_visits(|id| locals.values().any(|writes| writes.contains_key(&id)))?;
             }
+            // A list that opens can order the keys of a visit that no event came from.
+            let own = |(address, writes): (&_, &BTreeMap<u32, _>)| {
+                let owner = |slot: &u32| Some(context.owner_slot(*slot)?.0 == address);
+                writes.keys().all(|slot| owner(slot) == Some(true))
+            };
             // A demand can wake other requests through a root resource's flags.
             let local_only = edited_visit
+                && (!cfg!(exact_list_selection) || locals.iter().all(own))
                 && demands.is_empty()
                 && staging.candidate.changes.is_empty()
                 && !clock_changed;
@@ -619,6 +619,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             Some(visits::Edits {
                                 state,
                                 writes: &locals,
+                                #[cfg(exact_list_selection)]
+                                opened: &staging.opened,
                                 only: local_only.then_some(context),
                             }),
                         )
@@ -738,7 +740,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         let reordered = staging
                             .reconcile_selection::<DATA, SELECT>(
                                 turn,
-                                &locals,
+                                &mut locals,
                                 self.styles.as_deref(),
                                 &refused_style,
                             )
