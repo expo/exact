@@ -188,6 +188,53 @@ On iOS 26 and later, an iPhone shows search as a field or a button to fit the wi
 
 The row must be the last child of the route's outer element, and the screen needs a navigation bar. Use one search field for each screen, here or in the `header`. The web, macOS and Android draw the row where you wrote it. Linux and Windows refuse `toolbarPlacement`.
 
+### Put controls beside the search field
+
+On iOS and macOS, one control can stand with the search field and choose what it searches. Write it next to the `input`, with `toolbarPlacement="search"` and the field's `id` in `aria-controls`. A `select` becomes a row of scopes. A `button` with `aria-pressed` turns one scope on and off, and shows its image if it has one.
+
+```contract
+routes nav:
+  home "/"
+
+component App:
+  state query = ""
+  state scope = "book"
+  state pad = false
+  action search(value: string):
+    query = value
+  action choose(value: string):
+    scope = value
+  action searching(event: ToggleEvent):
+    pad = event.newState == "open"
+  action done:
+    close("words")
+  view:
+    main width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` flex=1:
+          header:
+            h1 "Words"
+            row:
+              input id="words" type="search" value=query input=search toggle=searching aria-label="Search words"
+              select value=scope change=choose aria-controls="words" aria-label="Search in" toolbarPlacement="search" searchScopeActivation="text-entry":
+                option "This Book" value="book"
+                option "Library" value="library"
+          text `${query} in ${scope}`
+          if pad:
+            button "Done" press=done
+```
+
+These choices are for the search of a route's `header` on iOS. `exact check` refuses them on the other hosts.
+
+| Write | Result |
+| --- | --- |
+| `searchScopeActivation="text-entry"` on the `select` | The scopes appear with the first character and stay until the search ends. Without it they appear with the search. |
+| `searchBarPlacement="stacked"` on the `input` | The field has a row of its own below the title at every width. Without it, or with `"automatic"`, the system chooses the place. A change during a search takes effect when the search closes. |
+| `toggle` on the `input` | A `ToggleEvent` when the search opens or closes. The search stays open while the keyboard is away or the query is empty. |
+| `close("words")` in an action | Ends the search as Cancel does. The field's `cancel` runs, and `preventDefault()` in it keeps the query. |
+
+An `option` with `disabled` stays visible and cannot be chosen, on macOS and in a page on iOS. The search bar of an iOS `header` cannot show that, so leave the option out with an `if` there.
+
 ### Hide the bar or make it clear
 
 `navigationBar` on the route's outer element takes one of five values:

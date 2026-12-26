@@ -324,7 +324,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     | RemoveAllRanges | ScrollBy(..) | Reveal(..) => continue,
                     FocusWindow => ("focus", Vec::new()),
                     HideWindow => ("hideWindow", Vec::new()),
-                    ExitFullscreen => ("exitFullscreen", Vec::new()),
+                    Fullscreen(true) => ("requestFullscreen", Vec::new()),
+                    Fullscreen(false) => ("exitFullscreen", Vec::new()),
                     SetWindowOpacity(bits) => {
                         let value = Value::Number(f32::from_bits(bits).into());
                         ("setWindowOpacity", alloc::vec![value])

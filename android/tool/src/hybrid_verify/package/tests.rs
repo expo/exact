@@ -722,6 +722,7 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     assert!(plain.contains("StatusBarStubKt"));
     assert!(plain.contains("BorderPatternStubKt"));
     assert!(plain.contains("BoxShadowStubKt"));
+    assert!(plain.contains("ImageBlurStubKt"));
     assert!(plain.contains("HitSlopStubKt"));
     assert!(plain.contains("PressFeedbackStubKt"));
     assert!(!plain.contains("PlacementNative"));
@@ -1308,6 +1309,7 @@ fn each_box_feature_ships_only_its_own_reader() {
         ("paint/BorderPattern.kt", "BorderPatternStub.kt"),
         ("paint/BoxShadow.kt", "BoxShadowStub.kt"),
         ("press/PressFeedback.kt", "PressFeedbackStub.kt"),
+        ("paint/ImageBlur.kt", "ImageBlurStub.kt"),
     ];
     for (style, selected) in [
         ("", None),
@@ -1316,6 +1318,10 @@ fn each_box_feature_ships_only_its_own_reader() {
         (dashed, Some(1)),
         (shadow, Some(2)),
         (" -exact-press-opacity=0.5", Some(3)),
+        (
+            "\n      image \"assets/a.png\" filter=\"blur(4px)\"",
+            Some(4),
+        ),
     ] {
         let body = format!("button \"Add\"{style}");
         let sources = Features::for_plan(&hello_plan(dir.path(), &body))

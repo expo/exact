@@ -164,10 +164,13 @@ const CASES: &[Case] = &[
         fixed: &[("  task goTimer when on\n    every(1000, go)\n", "text \"a\"")],
     },
     Case {
-        wrote: ("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    footer\n      if on\n        text \"On\" testId=\"on\"\n      else\n        text \"Off\""),
+        wrote: ("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    footer\n      if on\n        text \"On\" color=\"red\"\n      else\n        text \"Off\""),
         id: "lower-grouped-list",
-        leads: "write this `footer`'s 2 texts as one `text` whose words the same conditions choose",
-        fixed: &[("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    footer\n      text (on ? \"On\" : \"Off\")")],
+        leads: "`color` is on this `text`, but not on every `text` in the `footer`",
+        fixed: &[
+            ("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    footer\n      if on\n        text \"On\" color=\"red\"\n      else\n        text \"Off\" color=\"red\""),
+            ("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    footer\n      text (on ? \"On\" : \"Off\") color=(on ? \"red\" : \"blue\")"),
+        ],
     },
     Case {
         wrote: ("  state bill = \"\"\n  derive amount = parseFloat(bill)\n", "text `${amount}`"),
