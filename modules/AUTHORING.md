@@ -3020,7 +3020,7 @@ In `Library.swift`, add `Row.tag: Row.factory { _, events in Row(events: events)
 to `views`, and this class.
 
 ```swift
-/// Each row has one of these. A row that takes over a view gets the new key here.
+/// Each row makes one of these and drops it when the row leaves the list.
 private final class Row: LocalLibrary_ArticleRow {
   private let anchor = ExactNativeView()
   override var view: ExactNativeView { anchor }
@@ -3045,10 +3045,9 @@ private final class Row: LocalLibrary_ArticleRow {
 ```
 
 The rectangle and the bounds are in the coordinates of the row's own view, so
-they stay right when the list scrolls or a row changes its height. When a row
-takes over the view of a row that scrolled away, `update` runs with the new
-key first. The list keeps some rows ready outside the screen. They answer only
-if the rectangle reaches them.
+they stay right when the list scrolls or a row changes its height. The list
+keeps some rows ready outside the screen. They answer only if the rectangle
+reaches them.
 
 On iOS, `bind` on a list needs a standalone app, so
 [build one from a clone of Exact](https://exact.expo.dev/docs/platforms/ios#build-a-standalone-simulator-app)

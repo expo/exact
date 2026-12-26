@@ -47,7 +47,7 @@ private final class Selection: LocalLibrary_ArticleSelection {
   }
 }
 
-/// Each row has one of these. A row that takes over a view gets the new key here.
+/// Each row makes one of these and drops it when the row leaves the list.
 private final class Row: LocalLibrary_ArticleRow {
   private let anchor = ExactNativeView()
   override var view: ExactNativeView { anchor }
