@@ -11,6 +11,23 @@ impl DataSource for NoData {
     }
 }
 
+const HOSTS: [&str; 6] = ["web", "android", "ios", "macos", "linux", "windows"];
+
+const SWIPE: &str = r#"scroll swipeContent="r" swipeTrailing="pin" overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory"
+  link id="r" href="/a" testId="swiped" width="100%" flex-shrink=0
+    text "Notes"
+    Count(value=5)
+  button "Pin" id="pin" press=flip"#;
+
+/// The row stands in a wrapper and in one arm.
+const WRAPPED_SWIPE: &str = r#"scroll swipeContent="r" swipeTrailing="pin" overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory"
+  row width="100%" flex-shrink=0
+    if on
+      link id="r" href="/a" width="100%"
+        text "Notes"
+        Count(value=5)
+  button "Pin" id="pin" press=flip"#;
+
 /// `rows` in a section of an inset-grouped list, and `more` after the list.
 fn app(rows: &str, more: &str) -> String {
     let indent = |text: &str, by: &str| {
@@ -18,7 +35,7 @@ fn app(rows: &str, more: &str) -> String {
         lines.collect::<String>()
     };
     format!(
-        "use Badge, Count from \"exact:content\"\ncomponent App\n  state on = true\n  action flip\n    on = !on\n  view\n    column testId=\"root\"\n      list listStyle=\"inset-grouped\" flex=1\n        section\n{}{}",
+        "use Badge, Count from \"exact:content\"\ncomponent App\n  state on = true\n  state waiting: option<number> = some(6)\n  action flip\n    on = !on\n  view\n    column testId=\"root\"\n      list listStyle=\"inset-grouped\" flex=1\n        section\n{}{}",
         indent(rows, "          "),
         indent(more, "      ")
     )
@@ -43,7 +60,8 @@ fn refused(source: &str, host: Option<&str>) -> Vec<(String, String)> {
             (at.to_owned(), d.error.message.clone())
         })
         .collect();
-    assert_eq!(report.ok, found.is_empty(), "{host:?}: {source}");
+    let all = &report.diagnostics;
+    assert_eq!(report.ok, found.is_empty(), "{host:?}: {source}\n{all:?}");
     found
 }
 
@@ -73,8 +91,9 @@ link href="/pair" testId="pair"
   Count(value=9)
 link href="/badge" testId="badge"
   text "Drafts" flex=1 min-width=0
-  Badge(label="0", tint=none)"#;
-    let source = app(rows, "");
+  Badge(label="0", tint=none)
+"#;
+    let source = app(&format!("{rows}{SWIPE}"), "");
     let plan = contract::compile_path_source(Path::new("app.contract"), &source).unwrap();
     let mut runner = Runner::boot(
         plan,
@@ -141,6 +160,9 @@ link href="/badge" testId="badge"
             "a title with its value, a count and a chevron"
         );
         assert_eq!(pair[1].props.str(PropId::Text), Some("9"));
+        let swiped = parts("swiped");
+        assert_eq!(swiped.len(), 3, "a title, a count and a chevron");
+        assert_eq!(swiped[1].props.str(PropId::Text), Some("5"));
         let mut badge = parts("badge").remove(1);
         while let Some(inner) = badge.children().first() {
             badge = kernel.node(*inner).unwrap();
@@ -183,6 +205,9 @@ fn a_count_stands_after_the_title_of_a_links_row() {
         "link href=\"/a\" requires=\"value-row\"\n  text \"A\"\n  text \"B\"\n  Count(value=3)",
         "for i in range(2) key=i\n  link href=\"/a\"\n    text \"A\"\n    if on\n      Count(value=i)",
         "link href=\"/a\"\n  text \"A\"\n  if on\n    Count(value=3)\n  else\n    Count(value=4)",
+        "link href=\"/a\"\n  text \"A\"\n  match waiting\n    some(n)\n      Count(value=n)\n    none",
+        SWIPE,
+        WRAPPED_SWIPE,
     ] {
         assert_eq!(refused(&app(row, ""), None), [], "{row}");
     }
@@ -197,12 +222,60 @@ fn a_count_stands_after_the_title_of_a_links_row() {
             "link href=\"/a\" display=\"flex\" flex-direction=\"column\"\n  text \"A\"\n  Count(value=3)",
             "",
         ),
+        (
+            "link href=\"/a\"\n  text \"A\"\n  if on\n    Count(value=3)\n  else\n    text \"B\"\n    text \"C\"",
+            "",
+        ),
         ("text \"A\"", "Count(value=3)"),
         ("text \"A\"", "link href=\"/a\"\n  text \"A\"\n  Count(value=3)"),
     ] {
-        let found = refused(&app(row, more), None);
-        assert_eq!(found.len(), 1, "{row}\n{more}: {found:?}");
-        assert!(found[0].0.starts_with("Count"), "{found:?}");
-        assert!(found[0].1.starts_with("Put `Count` directly in a `link`"));
+        for host in [None].into_iter().chain(HOSTS.map(Some)) {
+            let found = refused(&app(row, more), host);
+            assert_eq!(found.len(), 1, "{host:?}: {row}\n{more}: {found:?}");
+            assert!(found[0].0.starts_with("Count"), "{found:?}");
+            assert!(found[0].1.starts_with("Put `Count` directly in a `link`"));
+        }
+    }
+}
+
+/// `Count` where it works and its replacement elsewhere, with `count` in the first arm.
+fn by_platform(count: &str) -> String {
+    let row = format!(
+        "link href=\"/notes\" testId=\"notes\"
+  text \"Notes\"
+  if page.platform == \"web\" || page.platform == \"android\"
+{count}
+  else
+    if on
+      text \"three\"
+    image \"symbol:forward-chevron\" alt=\"\""
+    );
+    let page = "component App\n  resource page = exactPage() as shape Page\n";
+    app(&row, "").replace("component App\n", page) + "type Page = { platform: string }\n"
+}
+
+#[test]
+fn an_arm_for_the_platform_holds_the_count_where_it_works() {
+    let source = by_platform("    Count(value=3)");
+    for host in [None].into_iter().chain(HOSTS.map(Some)) {
+        assert_eq!(refused(&source, host), [], "{host:?}");
+    }
+    for host in HOSTS {
+        let path = Path::new("app.contract");
+        let mut session = contract::CompileSession::new();
+        session.set_contract_overlay(path, source.as_str());
+        let admitted = session.check_target(path, Some(host), &mut Default::default());
+        let plan = match admitted.unwrap_or_else(|e| panic!("{host}: {e:?}")) {
+            contract::PortCompiled::Ordinary(plan, _) => plan,
+            _ => panic!("{host}: one program"),
+        };
+        let counts = ["web", "android"].contains(&host);
+        let replaced = plan.strings.iter().any(|s| s == "three");
+        assert_eq!(replaced, !counts, "{host}");
+    }
+    // The count must still be in its place in the arm that shows it.
+    let wrong = by_platform("    Count(value=3)\n    text \"more\"");
+    for host in [None, Some("web"), Some("android"), Some("ios")] {
+        assert_eq!(refused(&wrong, host).len(), 1, "{host:?}");
     }
 }
