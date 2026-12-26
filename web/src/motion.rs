@@ -520,6 +520,11 @@ impl Motion {
     pub(crate) fn enabled(&self) -> bool {
         self.wasm || self.pan
     }
+
+    /// Whether the page runs the gesture program, so that its policy must admit Wasm.
+    pub(crate) fn links_wasm(&self) -> bool {
+        self.wasm
+    }
 }
 
 /// The number that each value of a style selects, as an expression over the live state. It is an

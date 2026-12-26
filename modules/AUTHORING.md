@@ -542,19 +542,21 @@ must be listed. An import used only for its type brings in no provider.
   On every host but Linux and tvOS a stream can take arguments, as in
   `stream observeDeck(deck: string, search: string): DeckPage latest-value`.
 - A view has typed props, events with zero or one payload, and commands.
-  Give each command target a stable, unique `id`. Call
+  Give each command target a literal `id`. Call
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
   Commands targeting a hidden or retired instance can fail.
+- Declare the action in the component that places the view. Place the view there
+  once, outside any `for`, and give no other element of the component its `id`.
+  The command then goes to the view of the same component instance, so the
+  component can be a [routed screen](#translate-inside-a-routed-screen), serve
+  several routes or be repeated in a `for`. If the check says that the ID
+  `must identify exactly one` view, move the view and its action into a
+  component of their own.
 - A view can send its events while another page covers it, for example to
   report a count after a prop changed there. The standard input events, such as
   `press` and `change`, are dropped on a covered page. All events are dropped
   when the view is `disabled` or the app sets `inert` on it or around it.
-- A command cannot target a view inside a `for`, including
-  `for e in stack(nav)`. The check says that the ID `must identify exactly one`
-  view. Pass the request as a prop instead: declare `prop zoomed: number = 0`, add
-  one to a state from the action, bind `zoomed` to that state, and act in the
-  provider when the number changes.
 
 In an async function in `app.ts`, you can await an `async` or `present`
 operation. For example, add `import { describe as describeMeter } from "local/meter"`
@@ -2727,6 +2729,50 @@ window. The selected bar should stay orange, with one event in total.
 Press **Translate second**, dismiss the [system translation view](https://developer.apple.com/documentation/swiftui/view/translationpresentation%28ispresented%3Atext%3Aattachmentanchor%3Aarrowedge%3Areplacementaction%3A%29)
 and press **Translate first**. On iPad or Mac, check the popover's
 sentence and attachment each time. Both paragraphs should stay unchanged.
+
+#### Translate inside a routed screen
+
+Declare the action in the component that places the anchor. Each visit to a
+route is an instance of its component, so the command goes to the anchor of the
+visit that ran the action. Two routes can share the component, and a visit
+further down the stack keeps its own anchor.
+
+```contract
+use translation-anchor from "local/stats"
+
+routes nav:
+  home "/" Home:
+    review "/review/:id" Study
+    deck "/deck/:id" Study
+  notfound NotFound
+
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+
+component Home:
+  view:
+    column:
+      link "Review" href=path("review", "today")
+      link "Animals" href=path("deck", "animals")
+
+component Study(id: string):
+  state sentence = "猫がいます。"
+  action show:
+    translation-anchor.show(target="anchor", sentence=sentence)
+  view:
+    column:
+      text id
+      column position="relative":
+        text sentence
+        translation-anchor id="anchor" position="absolute" inset=0 pointer-events="none" sentence=sentence
+      button "Translate" press=show
+
+component NotFound:
+  view:
+    text "Not found"
+```
 
 ### Tell the system which rows are selected
 

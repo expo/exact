@@ -1024,7 +1024,8 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
     fs::write(root.join("empty.jar"), empty).unwrap();
     let empty = root.join("empty.jar");
     let empty = empty.to_str().unwrap();
-    run(&out, "python3", &["-I", "-c", render, ".", empty, empty]);
+    let kotlin = std::env::var("KOTLIN_STDLIB").unwrap_or(empty.into());
+    run(&out, "python3", &["-I", "-c", render, ".", empty, &kotlin]);
     let rules = fs::read_to_string(out.join("consumer.pro")).unwrap();
     for rule in [
         "-dontwarn javax.annotation.**",
