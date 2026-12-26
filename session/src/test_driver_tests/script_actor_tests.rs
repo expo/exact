@@ -1,5 +1,6 @@
 //! The session actor of `app.ts`: the functions that `dataActor` names share one module.
-use super::script_http_tests::reported_of;
+use super::script_http_tests::{reported_of, HTTP};
+use super::Dir;
 
 const MANIFEST: &str = r#"{"app":{"id":"dev.exact.notes","name":"Notes"},
   "dataActor":{"scope":"session-reset","sources":["addNote","notes","session"]}}"#;
@@ -263,4 +264,25 @@ fn a_missing_request_names_an_error_that_belongs_to_no_call() {
         panic!("{rows:?}");
     };
     assert!(failure.contains("nobody waits"), "{failure}");
+}
+
+#[test]
+fn an_opened_session_refuses_an_actor() {
+    let app = Dir::fresh().unwrap();
+    for (name, text) in [
+        ("app.json", MANIFEST),
+        ("app.contract", APP),
+        ("app.ts", SCRIPT),
+        ("grants.txt", "net.fetch https://api.example.test"),
+    ] {
+        std::fs::write(app.0.join(name), text).unwrap();
+    }
+    let session = crate::default_dir(&app.0).unwrap();
+    let carriers = crate::AppCarriers::with_builder(crate::built_carrier(), HTTP);
+    let started = crate::start_app_verifying(&session, &app.0, Default::default(), carriers, None);
+    let why = started.err().expect("the session starts");
+    assert!(
+        why.contains("dataActor") && why.contains("Run `exact test`"),
+        "{why}"
+    );
 }
