@@ -359,9 +359,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     guard covers, let host, panel.view is SceneContent else {
       return covers || panel.lastLayout != nil ? frame.origin : .zero
     }
-    // The modal fills the window, and the document it is laid out in starts where the page does.
-    let page = host.contentRect
-    return host.convert(frame.offsetBy(dx: page.minX, dy: page.minY).origin, to: nil)
+    // The modal fills the window. The engine laid the dialog out in the document's viewport.
+    let document = host.contentRect
+    return host.convert(frame.offsetBy(dx: document.minX, dy: document.minY).origin, to: nil)
   }
 
   class ContentController: UIViewController, UIGestureRecognizerDelegate {

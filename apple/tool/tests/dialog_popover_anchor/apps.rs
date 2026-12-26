@@ -158,7 +158,8 @@ fn dialogs_keep_their_place_in_every_kind_of_page() -> Result<()> {
         ("dialog-plain", single("")),
         ("dialog-cover", single(" viewport-fit=\"cover\"")),
         ("dialog-bar", routed(bar, "0px")),
-        // A page that reads its own safe area gets the whole window.
+        // This page reads its own insets. Its text stays inside the safe area, and its dialogs are
+        // laid out in the whole window.
         (
             "dialog-owner",
             routed(":\n", "var(--exact-safe-area-inset-top)"),
@@ -184,12 +185,13 @@ final class Observe: XCTestCase {{
       app.launch()
       XCTAssertTrue(app.staticTexts["Head"].waitForExistence(timeout: 10), name)
       let window = app.windows.firstMatch.frame
-      let head = app.staticTexts["Head"].frame.minY
-      let foot = app.staticTexts["Foot"].frame.maxY
+      var head = app.staticTexts["Head"].frame.minY
+      var foot = app.staticTexts["Foot"].frame.maxY
       let bar = app.navigationBars.firstMatch
       switch name {{
       case "dialog-plain": XCTAssertTrue(head > 20 && foot < window.maxY - 20, "\(name) \(head) \(foot)")
       case "dialog-bar": XCTAssertTrue(bar.exists && head >= bar.frame.maxY - 1, "\(name) \(head)")
+      case "dialog-owner": (head, foot) = (window.minY, window.maxY)
       default: XCTAssertTrue(head < 1 && foot > window.maxY - 1, "\(name) \(head) \(foot)")
       }}
       let texts = app.staticTexts
