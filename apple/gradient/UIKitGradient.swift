@@ -38,10 +38,12 @@ import UIKit
   // A box without a size has no row. Its layers stay, because a transition can still close it. A
   // gradient that the same change removes stays too, because nothing tells the two apart.
   if bounds.isEmpty, snapshot.row(id, .lineargradient) as ExactSceneLinearGradient? == nil,
-    let layer = NativeGradient.current(view)?.layer, layer.superlayer === owner
+    let layer = NativeGradient.current(view)?.layer
   {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
+    // Painting a box of another size removes what is in its paint layer.
+    if layer.superlayer !== owner { owner.insertSublayer(layer, at: 0) }
     layer.frame = bounds
     for above in layer.sublayers ?? [] { above.frame = layer.bounds }
     return CATransaction.commit()

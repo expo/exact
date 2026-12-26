@@ -249,6 +249,17 @@ extension SessionView {
     check(
       gradient.superlayer === box.layer && gradient.bounds.height == 0,
       "a closing box lost its gradient")
+    // An uneven corner gives the box a paint layer, which drops its sublayers at each new size.
+    var corner = ExactScenePaint()
+    (corner.node, corner.top_left_x, corner.top_left_y) = (id, 12, 12)
+    s.paint = corner
+    size(300)
+    size(0)
+    check(
+      gradient.superlayer === self.layers[id] && gradient.superlayer != nil
+        && gradient.bounds.height == 0,
+      "a closing box with an uneven corner lost its gradient")
+    s.paint = nil
     size(100)
     box.layer.removeAnimation(forKey: key)
     _ = resizeGradient(self, id, with: box.layer)
