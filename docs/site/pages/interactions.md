@@ -41,7 +41,7 @@ component Signup:
 - A text field or a `select` passes a `string`, a range a `number`, and a checkbox or switch a `bool`. An optional last parameter of type `InputEvent` adds the selection and the kind of edit. [Events](contract-grammar.md#events) lists every event and the fields of its record.
 - `textarea` takes the same `value`, `input` and `change` as a text field.
 - A field passes a number as text. For a price, see how to [read an amount of money](controls.md#read-an-amount-of-money).
-- iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. Android refuses inputs for a time. See [Controls on each host](controls.md).
+- iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. See [Controls on each host](controls.md).
 - Every host refuses `input type="radio"`. Use a `select` for one choice among several.
 - On macOS and iOS, a `readonly` date or time input shows a disabled picker.
 - On macOS and iOS, an empty date or time input shows a symbol. Its picker opens on a suggestion and sends nothing until someone chooses a value.
@@ -608,8 +608,52 @@ component Chapters:
 - A `testId` does not replace the `id`, except on Linux and Windows. `exact check` warns when `scrollIntoView`, `focus` or `showModal` names an `id` that nothing in the app has.
 - If no element on the screen has the `id`, nothing moves. A development build says so on the web in the browser console, on macOS in the terminal and on iOS in the device log.
 - `scrollBy("id", x, y)` works on the web, iOS and macOS. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own.
-- On the web, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
+- On the web, iOS and macOS, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - There is no `scrollTo`.
+
+### Hold new rows while a finger drags a list
+
+On Android, `scrolldragstart` runs when a finger begins to drag a `scroll` or `list`, and `scrolldragend` runs once when it lets go or the system takes the touch away. To keep a refresh from replacing the rows under the finger, publish it after the drag, or after the momentum that follows:
+
+```contract
+component Photos:
+  state photos = ["Harbor", "Forest"]
+  state moving = false
+  state waiting = false
+  action publish:
+    photos = ["Sunrise", "Harbor", "Forest"]
+    waiting = false
+  action refreshed:
+    if moving:
+      waiting = true
+    else:
+      publish()
+  action grabbed:
+    moving = true
+  action released(e: ScrollDragEvent):
+    moving = e.settling
+    if waiting && !e.settling:
+      publish()
+  action settled:
+    moving = false
+    if waiting:
+      publish()
+  view:
+    column:
+      button "Refresh" press=refreshed
+      list height=300 scrolldragstart=grabbed scrolldragend=released scrollend=settled:
+        for photo in photos key=photo:
+          text photo height=200
+```
+
+- `e.settling` is `true` when the list moves on, by momentum or to a snap position. A `scrollend` follows once it stops. Without `settling`, the list is already at rest.
+- `e.velocityX` and `e.velocityY` are in CSS pixels per millisecond, positive as the offsets grow. `e.targetLeft` and `e.targetTop` say where the list will stop.
+- A drag that the system cancels has no velocity, and `settling` is `false`.
+- A finger that rests on the list without moving it is not a drag. A finger that stops partway through a drag still holds the list.
+- A wheel, a keyboard and `scrollIntoView` send neither event, and neither does a change of the rows.
+- If the list leaves the page during the drag, no `scrolldragend` runs.
+
+A standalone iOS app sends `scrolldragstart` only. The web, macOS, Linux and Windows send neither, and `exact check` names the event it refuses.
 
 ### How a reveal ended
 
@@ -939,6 +983,33 @@ component Setting(name: string, value: string):
       text name
       text value
 ```
+
+To say in the source that two texts are a label and its value, write a `dl` with one `dt` and one `dd`. The row gets the same layout. Beside a value with `line-clamp=1`, the title keeps its full width. Put a `link` around the `dl` to open an editor. The link covers the whole row and gets the platform's disclosure chevron, unless you write an accessory of your own.
+
+```contract
+routes nav:
+  settings "/":
+    meaning "/meaning"
+
+component App:
+  state preview = "A small animal with fur"
+  view:
+    list listStyle="inset-grouped":
+      section:
+        dl:
+          dt:
+            text "Language"
+          dd:
+            text "English"
+        link href="/meaning":
+          dl:
+            dt:
+              text "Meaning"
+            dd:
+              text preview line-clamp=1
+```
+
+In an app, a screen reader stops once on the row and reads the title and the current value, such as "Language, English". A link reads both as its name, and the chevron is silent. On the web the list keeps its HTML elements. A symbol can stand before the `dl` in a `link` or a `row`. A `dl` with several terms, or with a `display` of its own, keeps your layout.
 
 For a long grouped list, set `virtualized=true` and repeat one `section` per key. Each section loads near the screen with its header, its rows and any footer. In an app for iOS, macOS, Android, Linux or Windows, a section with more than 16 rows in one keyed `for` loads only the rows near the screen. The web loads every row of the section. `scrollIntoView` takes the key of a section and, in an app, also the key of a row inside one. Estimate the height of a whole section, including the space between cards.
 
@@ -1295,6 +1366,8 @@ component Talk:
 Call `haptic(kind)` in an action to request feedback after the action commits. Use `"selection"`, an impact such as `"impact-light"`, or an outcome such as `"success"`, `"warning"` or `"error"`.
 
 On iOS the command plays a haptic.
+
+On macOS it plays one of the trackpad's three [feedback patterns](motion.md#press-feedback). A Mac without a haptic trackpad does nothing.
 
 On Android the active view requests [touch feedback](https://developer.android.com/develop/ui/views/haptics/haptic-feedback) without the `VIBRATE` permission. The device and the user's touch feedback settings determine what plays.
 

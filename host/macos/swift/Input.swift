@@ -345,10 +345,11 @@ extension SessionView {
     return toWorld && forwardMacWorldKey(self, event: event, down: true)
   }
 
-  // Hidden commands have no layout. AppKit sizes native toolbar items separately.
+  // Hidden commands have no layout. AppKit sizes native toolbar items separately, and a menu item
+  // can take the place of its button.
   func hasCommandLayout(_ node: ExactSceneNode, in snapshot: Snapshot) -> Bool {
     node.width > 0 || node.height > 0 || isAppToolbarChromeNode(snapshot, node.node)
-      || macSidebarTab(snapshot, node.node)
+      || macSidebarTab(snapshot, node.node) || macMenuOnly(snapshot, node.node)
   }
 
   func performAccessiblePress(

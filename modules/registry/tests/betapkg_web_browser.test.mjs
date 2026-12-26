@@ -222,7 +222,7 @@ const SEEDS = [
   { tag: "photos-revoke", file: "photos/web/photos.mjs", edits: [["    for (const url of objectUrls) {\n      revokeObjectURL(url);\n    }\n", ""]], fails: "photos: destroy revokes the staged object URLs" },
   { tag: "local-server-refusal", file: "local-server/web/local-server.mjs", edits: [['throw new DeclaredRefusalError("bindLoopback");', "return { listenerId: 1 };"]], fails: "local-server: bindLoopback is the declared Web refusal" },
   { tag: "notifications-permission", file: "notifications/web/notifications.mjs", edits: [["    requireGranted();\n    clearTimer(reminder.id);", "    clearTimer(reminder.id);"]], fails: "notifications: a reminder without the permission is refused and leaves no record" },
-  { tag: "sign-in-apple-destroy", file: "sign-in/web/apple.mjs", edits: [["      endActive?.();\n", ""]], fails: "sign-in: destroy ends an Apple sign-in the provider never answers" },
+  { tag: "sign-in-apple-destroy", file: "sign-in/web/apple.mjs", edits: [['      attempt?.abort(makeError("SESSION_DESTROYED"', '      void (makeError("SESSION_DESTROYED"']], fails: "sign-in: destroy ends an Apple sign-in the provider never answers" },
   { tag: "media-fragmented-by-type", file: "media/web/audio.mjs", edits: [["fragmentedMp4 = await hasMovieFragment(blob);", 'fragmentedMp4 = /mp4/i.test(String(rec?.mimeType ?? ""));']], fails: "media: an MP4 recording with one moov and no moof is not fragmented MP4" },
   { tag: "media-moof", file: "media/web/audio.mjs", edits: [['if (type === "moof") return true;', 'if (type === "moof") return false;']], fails: "media: an MP4 recording with a moof box is fragmented MP4" },
   { tag: "media-camera-revoke", file: "media/web/camera.mjs", edits: [["          URLObj.revokeObjectURL(url);\n", ""]], fails: "media: destroy revokes the photo's object URL" },
@@ -322,6 +322,87 @@ component App:
     rmSync(app, {recursive: true, force: true});
   }
 }, 30000);
+
+for (const engine of ["chromium", "firefox", "webkit"]) test(`a published app signs in again after its window was closed or cancelled in ${engine}`, async () => {
+  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
+  const app = mkdtempSync(join(tmpdir(), "exact-sign-in-window-"));
+  const browser = await suiteBrowser(engine);
+  const callback = "https://app.example/callback", idp = `${server.url.origin}/idp/hold`;
+  const source = `use openAuthSession, AuthResult from "@exact/auth-session"
+use getInfo, DeviceInfo from "@exact/device"
+component App:
+  mutation signed as shape AuthResult
+  mutation other as shape AuthResult
+  mutation info as shape DeviceInfo
+  action sign:
+    send signed = openAuthSession(url="${idp}", callback="${callback}", state="one")
+  action again:
+    send other = openAuthSession(url="${idp}", callback="${callback}", state="other")
+  action stop:
+    signed = none
+  action read:
+    send info = getInfo()
+  view:
+    column:
+      button "Sign in" press=sign
+      button "Other" press=again
+      button "Cancel" press=stop
+      button "Read" press=read
+      text (match failure(signed) { case some(why) => why.code, case none => pending(signed) ? "waiting" : "idle" }) testId="signed"
+      text (match failure(other) { case some(why) => why.message, case none => pending(other) ? "waiting" : "idle" }) testId="other"
+      text (match info { case some(_) => "read", case none => "none" }) testId="info"
+`;
+  try {
+    writeFileSync(join(app, "app.contract"), source);
+    writeFileSync(join(app, "app.json"), JSON.stringify({
+      app: {id: "dev.exact.signin", name: "Sign in"}, packages: ["@exact/auth-session", "@exact/device"],
+      grants: ["auth.callback", "auth.callback " + callback],
+    }));
+    const site = join(app, "site");
+    const built = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"], {cwd: ROOT});
+    expect(built.exitCode, built.stdout.toString()).toBe(0);
+    writeFileSync(site + ".json", built.stdout);
+    await withStaticHandler(site, async origin => {
+      const context = await browser.newContext();
+      try {
+        const page = await context.newPage();
+        await page.goto(origin);
+        const press = name => page.getByRole("button", {name, exact: true}).click();
+        const shows = (id, text) => page.getByTestId(id).filter({hasText: text}).waitFor({timeout: 5000});
+        const opened = async name => {
+          const [window] = await Promise.all([context.waitForEvent("page", {timeout: 5000}), press(name)]);
+          await window.getByText("waiting").waitFor();
+          return window;
+        };
+        let window = await opened("Sign in");
+        // The other packages answer while a person signs in.
+        await press("Read");
+        await shows("info", "read");
+        await press("Other");
+        await shows("other", "a sign-in window is already open");
+        await window.close();
+        window = await opened("Other");
+        await shows("signed", "Cancelled");
+        await window.close();
+        window = await opened("Sign in");
+        await shows("signed", "waiting");
+        await Promise.all([window.waitForEvent("close", {timeout: 5000}), press("Cancel")]);
+        await shows("signed", "idle");
+        // A second press replaces the call, and with it the window.
+        window = await opened("Sign in");
+        const next = await opened("Sign in");
+        expect(window.isClosed()).toBe(true);
+        await shows("signed", "waiting");
+        expect(next.isClosed()).toBe(false);
+      } finally {
+        await context.close();
+      }
+    });
+  } finally {
+    await browser.close();
+    rmSync(app, {recursive: true, force: true});
+  }
+}, 60000);
 
 test("a published app makes a passkey, signs in with it and keeps the derived value from its server", async () => {
   const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
@@ -594,20 +675,29 @@ test("published sign-in passes each configured client ID to its browser SDK", as
   try {
     writeFileSync(join(app, "app.json"), JSON.stringify({
       app: {id: "dev.exact.notes", name: "Notes"},
-      packages: ["@exact/sign-in"],
+      packages: ["@exact/sign-in", "@exact/device"],
       grants: ["signin.apple", "signin.google"],
       config: {"@exact/sign-in": {"apple.clientId": apple, "google.serverClientId": google}},
     }));
     writeFileSync(join(app, "app.contract"), `use signInWithApple, signInWithGoogle, SignInCredential from "@exact/sign-in"
+use getInfo, DeviceInfo from "@exact/device"
 component App:
+  mutation info as shape DeviceInfo
   mutation apple as shape SignInCredential
   mutation google as shape SignInCredential
   action openApple:
     send apple = signInWithApple(nonce="apple-test-12345678")
   action openGoogle:
     send google = signInWithGoogle(nonce="google-test-12345678")
+  action stop:
+    google = none
+  action read:
+    send info = getInfo()
   view:
     column:
+      button "Stop" press=stop
+      button "Read" press=read
+      text (match info { case some(_) => "read", case none => "" }) testId="info"
       button "Apple" press=openApple
       text (match apple { case some(x) => x.userId, case none => match failure(apple) { case some(e) => e.code, case none => "" } }) testId="Apple"
       button "Google" press=openGoogle
@@ -627,7 +717,8 @@ component App:
         let request;
         window.google = {accounts: {id: {
           initialize(options) { request = options; },
-          prompt() { request.callback({credential: token(request.client_id, request.nonce)}); },
+          prompt() { if (window.held) window.shown = true; else request.callback({credential: token(request.client_id, request.nonce)}); },
+          cancel() { window.held = false; },
         }}};
       });
       await page.goto(origin);
@@ -636,8 +727,23 @@ component App:
         await page.getByRole("button", {name: provider}).click();
         replies.push(await page.getByTestId(provider).filter({hasText: /\S/}).textContent());
       }
-      await page.close();
       expect(replies).toEqual([apple, google]);
+      // A prompt that nobody answers holds no other package, and a cancelled one makes room.
+      const hold = async () => {
+        await page.evaluate(() => { window.held = true; window.shown = false; });
+        await page.getByRole("button", {name: "Google"}).click();
+        await page.waitForFunction(() => window.shown, null, {timeout: 5000});
+      };
+      await hold();
+      await page.getByRole("button", {name: "Read"}).click();
+      await page.getByTestId("info").filter({hasText: "read"}).waitFor({timeout: 5000});
+      await page.getByRole("button", {name: "Stop"}).click();
+      await page.waitForFunction(() => !window.held, null, {timeout: 5000});
+      await page.getByTestId("Google").filter({hasNotText: /\S/}).waitFor({state: "attached", timeout: 5000});
+      await hold();
+      await page.getByRole("button", {name: "Google"}).click();
+      await page.getByTestId("Google").filter({hasText: google}).waitFor({timeout: 5000});
+      await page.close();
     });
   } finally {
     await browser.close();

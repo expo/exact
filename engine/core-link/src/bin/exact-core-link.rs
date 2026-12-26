@@ -75,6 +75,7 @@ const QUERIES: &[&str] = &[
     "--has-select",
     "--has-set-scheme",
     "--has-share",
+    "--has-shared-elements",
     "--has-sizing-titles",
     "--has-slider",
     "--has-sounds=<app.json>",
@@ -85,6 +86,7 @@ const QUERIES: &[&str] = &[
     "--has-text-language",
     "--has-text-selection",
     "--has-tier2",
+    "--has-time-picker",
     "--has-toggles",
     "--has-transforms",
     "--has-vectors",
@@ -160,7 +162,11 @@ fn main() {
                 "--has-scroll-snap" => native_tables::uses_scroll_snap(&plan),
                 "--has-press-detail" => plan.reads_mouse_record(),
                 "--has-list-placement" => exact_core_plan::lists::places(&plan),
-                "--has-layout-motion" => exact_core_plan::presentation::uses_layout_motion(&plan),
+                "--has-layout-motion" => {
+                    exact_core_plan::presentation::uses_layout_motion(&plan)
+                        || exact_core_plan::shared_elements(&plan)
+                }
+                "--has-shared-elements" => exact_core_plan::shared_elements(&plan),
                 "--has-list-reveals" => exact_core_link::plan_uses_element_scroll(&plan),
                 "--has-field-commands" => exact_core_link::plan_uses_field_commands(&plan),
                 flag if flag.starts_with("--has-clipboard-writer=") => {
@@ -201,11 +207,13 @@ fn main() {
                 "--has-own-spinbutton" => exact_core_plan::own_spinbutton(&plan),
                 "--has-sizing-titles" => exact_core_plan::sizing_titles(&plan),
                 "--has-date-picker" => exact_core_plan::needs_date_picker(&plan),
+                "--has-time-picker" => exact_core_plan::needs_time_picker(&plan),
                 "--has-disclosures" => exact_core_plan::disclosures(&plan),
                 "--has-invokers" => native_tables::uses_invokers(&plan),
                 "--has-pull-refresh" => exact_core_link::plan_uses_refresh(&plan),
                 "--has-key-routes" => exact_core_plan::routes_keys(&plan),
                 "--has-keyboard-dismissal" => exact_core_plan::keyboard_dismissal(&plan),
+                "--has-scroll-drags" => exact_core_plan::scroll_drags(&plan),
                 "--has-dialogs" => {
                     exact_core_link::plan_uses_dialogs(&plan)
                         || exact_core_link::plan_uses_route_sheets(&plan)

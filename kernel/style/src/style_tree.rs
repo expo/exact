@@ -7,7 +7,9 @@
 //! inheritance (`computed`, `source_of`, `starts`, `says`, `color_scheme_dark`),
 //! inline-run queries, and `<select>` choices without linking `exact-kernel`.
 
-use crate::control::{control_kind, is_option_node, option_label, Choice, ControlKind};
+use crate::control::{
+    control_kind, is_option_group, is_option_node, option_label, Choice, ControlKind,
+};
 use crate::generated::{
     Appearance, BorderStyle, ColorScheme, MetricValue, NodeType, PropId, StyleId, StyleMask,
     StyleProps, TextAlign, WhiteSpace, METRICS, TEXT_STYLES,
@@ -637,16 +639,29 @@ impl StyleTree {
         .then_some(node)
     }
 
-    fn options<'a>(&'a self, select: &'a StyleNode) -> impl Iterator<Item = &'a StyleNode> {
-        select
-            .children
+    fn children<'a>(&'a self, node: &'a StyleNode) -> impl Iterator<Item = &'a StyleNode> {
+        node.children
             .iter()
             .filter_map(|&id| self.by_id.get(id))
             .map(|idx| &self.nodes[idx])
-            .filter(|n| is_option_node(n.node_type, &n.props))
     }
 
-    fn option_choice(node: &StyleNode) -> Choice {
+    /// The options in tree order, those of a group in its place, and whether each is disabled.
+    fn options<'a>(&'a self, select: &'a StyleNode) -> impl Iterator<Item = (&'a StyleNode, bool)> {
+        let disabled = |n: &StyleNode| n.props.bool(PropId::Disabled).unwrap_or(false);
+        self.children(select).flat_map(move |child| {
+            let group = is_option_group(child.node_type, &child.props).then_some(child);
+            let off = group.is_some_and(disabled);
+            group
+                .into_iter()
+                .flat_map(|group| self.children(group))
+                .chain(group.is_none().then_some(child))
+                .filter(|n| is_option_node(n.node_type, &n.props))
+                .map(move |n| (n, off || disabled(n)))
+        })
+    }
+
+    fn option_choice((node, disabled): (&StyleNode, bool)) -> Choice {
         let label = option_label(node.props.str(PropId::Text).unwrap_or(""));
         Choice {
             view: node.id,
@@ -656,7 +671,7 @@ impl StyleTree {
                 .map(str::to_owned)
                 .unwrap_or_else(|| label.clone()),
             label,
-            disabled: node.props.bool(PropId::Disabled).unwrap_or(false),
+            disabled,
         }
     }
 
@@ -673,7 +688,7 @@ impl StyleTree {
         let select = self.select(view)?;
         let mut options = self.options(select);
         let chosen = if let Some(target) = select.props.str(PropId::Value) {
-            options.find(|n| {
+            options.find(|(n, _)| {
                 if let Some(value) = n.props.str(PropId::Value) {
                     return value == target;
                 }
@@ -688,7 +703,7 @@ impl StyleTree {
             let first = options.next()?;
             std::iter::once(first)
                 .chain(options)
-                .find(|n| !n.props.bool(PropId::Disabled).unwrap_or(false))
+                .find(|(_, disabled)| !disabled)
                 .unwrap_or(first)
         };
         Some(Self::option_choice(chosen))

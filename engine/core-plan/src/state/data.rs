@@ -488,8 +488,9 @@ impl Staging<'_> {
         answer: Answer,
     ) -> Result<(), CoreFault> {
         let data = self.state.data.as_ref();
+        let refused = matches!(answer, Err(ref cause) if cause.1);
         let current = answer.is_ok()
-            || data.is_some_and(|d| {
+            || data.filter(|_| !refused).is_some_and(|d| {
                 #[cfg(feature = "app-modules")]
                 if d.stream_sequence(resource).is_some() {
                     return false;
@@ -510,7 +511,9 @@ impl Staging<'_> {
             let cause = Failure::option(answer.as_ref().err().filter(|_| !reread));
             self.stage(turn, index, cause)?;
         }
-        if let Ok(value) = answer {
+        let first = data.filter(|_| refused);
+        let first = first.and_then(|d| d.resources().stand_ins().nth(resource));
+        if let Some(value) = answer.ok().or(first.cloned()) {
             self.value(turn, resource, value)?;
         }
         Ok(())
@@ -567,6 +570,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// The canonical asked arguments currently held for root resource `index`, if any.
     pub fn resource_asked(&self, index: usize) -> Option<&[Value]> {
         self.data()?.resource_asked(index)
+    }
+    /// After the server refused resource `index` to this person, no earlier answer comes back.
+    pub fn drop_kept(&mut self, index: usize) {
+        if let Some(state) = self.state.as_mut() {
+            if let Some(seed) = &mut state.kept_seed {
+                seed.remove_resource(&self.plan, index);
+            }
+            if let Some(data) = &mut state.data {
+                data.forget_answer(index);
+            }
+        }
     }
     pub fn work_state(&self, cap: Capability) -> TicketState {
         self.data().map_or(TicketState::Unknown, |d| d.state(cap))

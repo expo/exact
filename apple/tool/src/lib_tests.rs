@@ -239,6 +239,12 @@ fn build_request_checks_the_plan_before_prebuilding() {
     };
     let refusing = root().join("apps/caltrain/app.contract");
     let accepted = root().join("apps/hello/app.contract");
+    // Only its data keeps this app out of a release: `exact dev ios` opens every screen.
+    let compiled = contract::compile_path_ported_for_target(&refusing, "ios").unwrap();
+    let contract::PortCompiled::Ordinary(screens, _) = compiled else {
+        panic!("this app has no collection");
+    };
+    admit_ios_plan(&screens, refusing.parent().unwrap(), false).unwrap();
     let refused = build_request_from(&request, &refusing, prebuild_probe);
     let [finding] = refused.findings.as_slice() else {
         panic!("{:?}", refused.findings);
@@ -317,6 +323,7 @@ fn build_request_checks_the_plan_before_prebuilding() {
     for hint in [
         "iframe",
         "app-owned widget",
+        "`by platform`",
         "Build a widget",
         "modules/AUTHORING.md",
     ] {

@@ -188,9 +188,11 @@ impl Session {
             {
                 *entry |= MASK_TEXT_STYLE;
             }
-            // Each calendar button caption combines the ISO value and current bounds.
+            // The record of a date or time button combines the ISO value and current bounds.
             #[cfg(all(exact_native, exact_date_input))]
-            if _item.node.kind == Kind::Date as u32 && bit & (MASK_TEXT_STR | MASK_META_STR) != 0 {
+            if bit & (MASK_TEXT_STR | MASK_META_STR) != 0
+                && crate::fields::date_or_time(snapshot, id).is_some()
+            {
                 *entry |= MASK_META_STR | MASK_TEXT_STR;
             }
             #[cfg(all(exact_native, exact_select_control))]
@@ -258,7 +260,11 @@ impl Session {
                     }
                 }
             }
-            #[cfg(any(exact_keyboard_dismissal, not(target_os = "android")))]
+            #[cfg(any(
+                exact_keyboard_dismissal,
+                exact_scroll_drags,
+                not(target_os = "android")
+            ))]
             for row in &rev.scroll_extents {
                 add_mask(row.node, MASK_GEOM);
             }
@@ -442,7 +448,7 @@ impl Session {
             mark_rows!(images, MASK_META_STR | MASK_TEXT_STYLE);
             #[cfg(all(exact_native, exact_date_input))]
             for row in &rev.form_controls {
-                if crate::fields::is_date(snapshot, row.node) {
+                if crate::fields::date_or_time(snapshot, row.node).is_some() {
                     add_mask(row.node, MASK_META_STR);
                 }
             }
@@ -485,7 +491,11 @@ impl Session {
                     #[cfg(exact_native)]
                     Some(Table::ScrollPosition) => MASK_GEOM,
                     Some(Table::ScrollExtent) if self.prev_quiet.contains_key(&id) => {
-                        #[cfg(any(exact_keyboard_dismissal, not(target_os = "android")))]
+                        #[cfg(any(
+                            exact_keyboard_dismissal,
+                            exact_scroll_drags,
+                            not(target_os = "android")
+                        ))]
                         add_mask(id, MASK_GEOM);
                         MASK_SCROLL
                     }
@@ -1170,6 +1180,11 @@ impl Session {
                     buf.push(0x23);
                     let buttons = buttons.split(' ').flat_map(str::parse).collect::<Vec<_>>();
                     push_ids(&mut buf, &buttons);
+                }
+                #[cfg(all(exact_native, any(exact_shared_elements, not(target_os = "android"))))]
+                if let Some(name) = self.engine.shared_element(id).filter(|n| !n.is_empty()) {
+                    buf.push(0x26);
+                    push_str(&mut buf, &name);
                 }
                 crate::fields::encode_field_hints(
                     &mut buf,

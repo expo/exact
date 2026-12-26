@@ -36,7 +36,7 @@ component App:
         .expect("static animation=none and -exact-press-opacity=1 must stay admitted on macOS");
     let press_plan = contract::compile(press_src).unwrap();
     exact_macos::admit::admit_plan(&press_plan, &tmp, false)
-        .expect("macOS shows the resting style of a button with press feedback");
+        .expect("macOS draws the press feedback of a button");
 
     let dir = tmp.join("anim");
     fs::create_dir_all(&dir).unwrap();

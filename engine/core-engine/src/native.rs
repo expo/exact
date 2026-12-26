@@ -21,6 +21,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(exact_field_decorations)]
 pub(super) mod decorations;
 
+#[cfg(exact_invokers)]
+mod details;
 mod navigation;
 mod transfer;
 
@@ -64,7 +66,8 @@ fn remove_named_node(names: &mut NamedNodes, name: Option<String>, node: u32) {
 /// Native dialog rows depend on the whole subtree, including text changed by an edit.
 pub(super) fn needs_dialogs(plan: &Plan) -> bool {
     exact_core_plan::needs_dialogs(plan)
-        || cfg!(exact_invokers) && exact_core_plan::access_actions(plan)
+        || cfg!(exact_invokers)
+            && (exact_core_plan::access_actions(plan) || exact_core_plan::access_details(plan))
 }
 
 /// The dialog facts a node contributes: whether it is a dialog's root, its id where an
@@ -87,8 +90,23 @@ pub(super) struct Dialogs {
     ids: BTreeMap<u32, String>,
     targets: NamedNodes,
     parts: BTreeMap<u32, (Properties, bool)>,
+    /// The elements that offer a list as their details, by the id of the list.
+    #[cfg(exact_invokers)]
+    offers: NamedNodes,
     #[cfg(exact_popover_anchor)]
     names: BTreeMap<u32, anchors::Names>,
+}
+
+#[cfg(exact_invokers)]
+fn offered_lists(props: &Properties) -> Vec<String> {
+    let columns = props.carried();
+    let ids = columns
+        .as_ref()
+        .and_then(|c| c.get(PropId::AccessibilityDetails as u16));
+    let Some(Value::Str(ids)) = ids else {
+        return Vec::new();
+    };
+    ids.with_str(|ids| ids.split_ascii_whitespace().map(String::from).collect())
 }
 
 #[derive(Clone, PartialEq)]
@@ -296,6 +314,10 @@ impl Dialogs {
             self.ids.insert(node, id);
         }
         if let Some(part) = entry.part {
+            #[cfg(exact_invokers)]
+            for id in offered_lists(&part.0) {
+                self.offers.entry(id).or_default().insert(node);
+            }
             self.parts.insert(node, part);
         }
         #[cfg(exact_popover_anchor)]
@@ -326,9 +348,22 @@ impl Dialogs {
             .any(|x| self.roots.contains_key(&x))
     }
 
+    /// Whether an element offers a list around `node` as its details.
+    #[cfg(exact_invokers)]
+    fn in_details(&self, scene: &Snapshot, node: u32) -> bool {
+        !self.offers.is_empty()
+            && core::iter::successors(Some(node), |&x| scene.parent(x))
+                .filter_map(|x| self.ids.get(&x))
+                .any(|id| self.offers.contains_key(id))
+    }
+
     pub fn remove(&mut self, node: u32) {
         self.roots.remove(&node);
-        self.parts.remove(&node);
+        let _part = self.parts.remove(&node);
+        #[cfg(exact_invokers)]
+        for id in _part.iter().flat_map(|(props, _)| offered_lists(props)) {
+            remove_named_node(&mut self.offers, Some(id), node);
+        }
         #[cfg(exact_popover_anchor)]
         self.names.remove(&node);
         remove_named_node(&mut self.targets, self.ids.remove(&node), node);
@@ -368,6 +403,11 @@ impl Dialogs {
         if self.turns(scene, node) {
             return false;
         }
+        // A term can enter or leave a list whose own facts stay the same.
+        #[cfg(exact_invokers)]
+        if self.in_details(scene, node) {
+            return false;
+        }
         // A named box can enter or leave far from the popover it places.
         #[cfg(exact_popover_anchor)]
         if self.names.get(&node) != next.and_then(|e| e.names.as_ref()) {
@@ -403,6 +443,8 @@ impl Dialogs {
                     PropId::Popovertarget,
                     #[cfg(exact_invokers)]
                     PropId::AccessibilityActions,
+                    #[cfg(exact_invokers)]
+                    PropId::AccessibilityDetails,
                     #[cfg(exact_interest)]
                     PropId::Interestfor,
                 ]
@@ -453,7 +495,7 @@ impl Dialogs {
     ) -> Result<(), String> {
         use exact_core_plan::native_tables::{is_popover_command, uikit_admits_popover_close};
         #[cfg(exact_invokers)]
-        use exact_scene::AccessActions;
+        use exact_scene::{AccessActions, AccessDetails};
         use exact_scene::{Dialog, DialogPart, Invocation};
         #[cfg(test)]
         assert!(!self.refuse_rebuild, "rebuilt unrelated dialogs");
@@ -462,6 +504,7 @@ impl Dialogs {
         tables.sides.invocations.clear();
         tables.sides.context_menus.clear();
         tables.sides.access_actions.clear();
+        tables.sides.access_details.clear();
         // The projection has already placed every row, including rows shifted by splices.
         let item_at = |node| {
             numbers
@@ -543,23 +586,34 @@ impl Dialogs {
         };
         for (&node, (props, _)) in &self.parts {
             #[cfg(exact_invokers)]
-            if let Some(Value::Str(ids)) = props
-                .carried()
-                .as_ref()
-                .and_then(|c| c.get(PropId::AccessibilityActions as u16))
-            {
-                let targets = ids.with_str(|ids| {
-                    // A row whose own button is not mounted offers no other row's button.
+            if let Some(columns) = props.carried() {
+                // A row whose own element is not mounted offers no other row's.
+                let named = |prop: PropId, read: &dyn Fn(u32) -> Option<String>| {
+                    let Some(Value::Str(ids)) = columns.get(prop as u16) else {
+                        return String::new();
+                    };
                     let row = scope(node);
-                    let found = ids
-                        .split_ascii_whitespace()
-                        .filter_map(|id| find(node, id))
-                        .filter(|&target| row.starts_with(&scope(target)))
-                        .map(|target| target.to_string());
-                    found.collect::<Vec<_>>().join(" ")
+                    ids.with_str(|ids| {
+                        ids.split_ascii_whitespace()
+                            .filter_map(|id| find(node, id))
+                            .filter(|&target| row.starts_with(&scope(target)))
+                            .filter_map(read)
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                };
+                let targets = named(PropId::AccessibilityActions, &|target| {
+                    Some(target.to_string())
                 });
                 if !targets.is_empty() {
                     insert(&mut tables.sides, AccessActions::new(node), targets);
+                }
+                let items = named(PropId::AccessibilityDetails, &|target| {
+                    let items = details::groups(reader, numbers.id(target)?);
+                    (!items.is_empty()).then_some(items)
+                });
+                if !items.is_empty() {
+                    insert(&mut tables.sides, AccessDetails::new(node), items);
                 }
             }
             let context = if UIKIT_BAR_MENUS {
@@ -778,6 +832,8 @@ pub(super) fn has_dialog_prop(props: &Properties) -> bool {
         PropId::ContextPopover,
         #[cfg(exact_invokers)]
         PropId::AccessibilityActions,
+        #[cfg(exact_invokers)]
+        PropId::AccessibilityDetails,
         #[cfg(exact_interest)]
         PropId::Interestfor,
     ]

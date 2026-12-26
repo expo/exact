@@ -207,5 +207,14 @@
   "starter-3d-low-nightly": {
     "total": 216492,
     "grow": []
+  },
+  "dice-nightly": {
+    "total": 162813,
+    "grow": []
+  },
+  "dice-stable": {
+    "total": 184847,
+    "grow": [],
+    "tierAllowance": {"bytes": 21504, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds"}
   }
 }

@@ -30,13 +30,14 @@ fn apply_and_texts(
     engine: &mut CoreEngine,
     scene: &mut exact_scene::Snapshot,
 ) -> (Vec<String>, Vec<u32>) {
-    let rev = engine.take_revision().unwrap().expect("revision");
-    scene.apply(&rev).expect("apply revision");
-    engine.acknowledge(Acknowledgement::new(
-        rev.header.session,
-        rev.header.revision,
-        rev.header.generation,
-    ));
+    while let Some(rev) = engine.take_revision().unwrap() {
+        scene.apply(&rev).expect("apply revision");
+        engine.acknowledge(Acknowledgement::new(
+            rev.header.session,
+            rev.header.revision,
+            rev.header.generation,
+        ));
+    }
     let tables = scene.tables();
     let texts: Vec<String> = tables
         .sides
@@ -607,4 +608,110 @@ fn kept_conditional_304_promotes_current_zero_rewrite_and_scrubs_vary_star_or_no
         shop_work[0].cacheable,
         "apps/shop read-only GraphQL POST homeRaw must set Work.cacheable == true"
     );
+}
+
+/// A kept answer opens a guarded page without a connection. It ends with a refusal of the server.
+#[test]
+fn a_refusal_of_the_server_ends_a_kept_answer() {
+    const APP: &str = r#"type Session = {
+  signedIn: bool,
+}
+type News = {
+  title: string,
+}
+source getSession() -> Session:
+  url "https://notes.example/session"
+source getNews() -> News:
+  url "https://notes.example/news"
+routes nav:
+  home "/"
+  account "/account"
+    when session.signedIn else redirect login
+  login "/login"
+component App:
+  resource session = getSession() as shape Session else empty() keep
+  resource news = getNews() as shape News else empty(title="none") keep
+  action again():
+    refresh session
+    refresh news
+  view:
+    column:
+      text top(nav).name
+      text news.title
+      text current(session) || current(news) ? "current" : "stale"
+      button "Again" press=again
+"#;
+    let plan = contract::compile(APP).unwrap();
+    let vp = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let answer = |status: u16, body: &str| Reply::Response {
+        status,
+        headers: vec![],
+        body: body.into(),
+    };
+    let deliver = |engine: &mut CoreEngine, reply: &Reply| {
+        let work = engine.take_work();
+        assert_eq!(work.len(), 2);
+        for ask in work {
+            let verdict = engine.deliver(&ask.capability, reply.clone());
+            assert_eq!(verdict, Verdict::Accepted);
+        }
+    };
+    let ready = answer(200, r#"{"signedIn":true,"title":"first"}"#);
+    let opened = |image: &[u8]| {
+        let mut engine = CoreEngine::new(&plan, 1, test_host(vp)).unwrap();
+        engine.open_kept("/account", image).unwrap();
+        (engine, exact_scene::Snapshot::default())
+    };
+    let shows = |texts: &[String], wanted: &[&str]| {
+        for text in ["account", "login", "first", "none", "current", "stale"] {
+            let shown = texts.iter().any(|t| t == text);
+            assert_eq!(shown, wanted.contains(&text), "{text}: {texts:?}");
+        }
+    };
+    let (mut first, mut scene) = opened(&[]);
+    deliver(&mut first, &ready);
+    let (texts, _) = apply_and_texts(&mut first, &mut scene);
+    shows(&texts, &["account", "first", "current"]);
+    let image = first.take_kept().unwrap();
+
+    let offline = Reply::Failed {
+        kind: FailureKind::Network,
+        message: "offline".into(),
+    };
+    for failure in [offline, answer(500, "{}")] {
+        let (mut engine, mut scene) = opened(&image);
+        let (texts, _) = apply_and_texts(&mut engine, &mut scene);
+        shows(&texts, &[]);
+        deliver(&mut engine, &failure);
+        let (texts, _) = apply_and_texts(&mut engine, &mut scene);
+        shows(&texts, &["account", "first", "stale"]);
+        assert_eq!(engine.take_kept(), None);
+    }
+    for status in [401, 403] {
+        // A launch with the kept answers, and a session that has fresh ones.
+        let (launch, launched) = opened(&image);
+        let (mut session, mut shown) = opened(&[]);
+        deliver(&mut session, &ready);
+        session.take_kept().unwrap();
+        let (_, buttons) = apply_and_texts(&mut session, &mut shown);
+        session.post(Event::Press { node: buttons[0] });
+        assert_eq!(session.run(), Verdict::Accepted);
+        for (mut engine, mut scene) in [(launch, launched), (session, shown)] {
+            deliver(&mut engine, &answer(status, "{}"));
+            let (texts, buttons) = apply_and_texts(&mut engine, &mut scene);
+            shows(&texts, &["login", "none", "stale"]);
+            let image = engine.take_kept().expect("the kept answers are gone");
+            let image = exact_core_plan::kept::KeptImage::decode(&plan, &image).unwrap();
+            assert!(image.entries.is_empty());
+            // Asking again brings back nothing while the answer is on its way.
+            engine.post(Event::Press { node: buttons[0] });
+            assert_eq!(engine.run(), Verdict::Accepted);
+            let (texts, _) = apply_and_texts(&mut engine, &mut scene);
+            shows(&texts, &["login", "none", "stale"]);
+        }
+    }
 }

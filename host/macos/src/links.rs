@@ -274,7 +274,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     ]);
     swift_sources!(swift; selected.selection_actions => [
         include_str!("../swift/SelectionActions.swift")
-    ]);
+    ] else "@inline(__always) func macMenuOnly(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }\n");
     crate::links_desktop::emit_selection(selected, &mut swift);
     swift_sources!(swift; selected.growing_textarea => [include_str!("../swift/GrowingEditor.swift")]);
     emit_field_and_tier2_links(selected, &mut swift);
@@ -1352,6 +1352,10 @@ func configureMacVectorView(
     case (6, let node?): vecView.setStrokeOpacity(node, CGFloat(val.stroke_opacity))
 "#),
         optional(selected.vector_dashes, r#"    case (7, let node?): vecView.setDashOffset(node, CGFloat(val.dash_offset))
+    case (8, let node?):
+      vecView.setDashes(node, row == nil ? "" : stringBytes {
+        exact_snapshot_side_text(snapshot.raw, SceneTable.vectorpaint.rawValue, UInt64(val.node), $0)
+      })
 "#),
         r#"    default: break
     }

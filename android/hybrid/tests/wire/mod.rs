@@ -64,6 +64,7 @@ pub struct Node {
     pub context: Option<(bool, u32)>,
     /// The buttons whose presses the element offers.
     pub actions: Vec<u32>,
+    pub shared_element: String,
     pub press: Option<(u8, [f32; 2], u32)>,
     /// The control whose press the row shows, or zero for the node itself.
     pub press_control: u32,
@@ -92,6 +93,8 @@ pub struct Node {
     pub image_url: String,
     pub placeholder: String,
     pub picker: Option<(u8, i32, i32)>,
+    /// Whether a time has a date, its bounds and its step.
+    pub time: Option<(bool, [i64; 2], i32)>,
     /// A select's chosen index, then the title, value and state of each option.
     pub choices: Option<(i32, Vec<(String, String, bool)>)>,
     /// A slider's value, minimum, maximum and step.
@@ -445,12 +448,18 @@ impl Mirror {
                     node.actions = r.ids();
                     has_hints = r.u8();
                 }
+                node.shared_element = String::new();
+                if has_hints == 0x26 {
+                    node.shared_element = r.string();
+                    has_hints = r.u8();
+                }
                 let has_limit = matches!(has_hints, 9 | 11 | 13 | 14);
                 node.max_length = has_limit.then(|| r.u32());
                 if has_limit {
                     has_hints -= 8;
                 }
                 node.picker = None;
+                node.time = None;
                 node.choices = None;
                 node.range = None;
                 node.field_dark = false;
@@ -466,6 +475,11 @@ impl Mirror {
                     }
                     2 => {
                         node.picker = Some((has_hints, r.u32() as i32, r.u32() as i32));
+                        None
+                    }
+                    12 => {
+                        let dated = r.u8() != 0;
+                        node.time = Some((dated, [r.u64() as i64, r.u64() as i64], r.u32() as i32));
                         None
                     }
                     8 => {

@@ -125,6 +125,25 @@ fn text_calls_leave_the_scripts_of_other_pages_alone() {
     }
 }
 
+/// A derive whose text can grow refuses it at the native limit, in the turn that made it.
+#[test]
+fn a_derive_that_can_lengthen_text_carries_the_size_check() {
+    for (call, measured) in [
+        ("word.toUpperCase()", true),
+        ("word.normalize(\"NFKC\")", true),
+        ("foldAccents(word)", true),
+        ("word.trim()", false),
+    ] {
+        for route in ["", BUILD_ROUTE] {
+            let source = format!(
+                "{route}component App:\n  state word = \"a b\"\n  derive caption = {call}\n  action edit(v: string):\n    word = v\n  view:\n    column:\n      input value=word input=edit aria-label=\"Word\"\n      text caption\n"
+            );
+            let html = build(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
+            assert_eq!(html.contains(",67108864)"), measured, "{call}: {html}");
+        }
+    }
+}
+
 // Stored text can feed its own growth on the next turn. A label cannot.
 #[test]
 fn only_stored_text_carries_the_size_check() {

@@ -266,7 +266,7 @@ internal class FailedPresentation(
 
 internal object NativeMeasurement {
     @JvmStatic external fun report(
-        handle: Long, revision: Long, node: Int, generation: Int, width: Float, height: Float,
+        handle: Long, revision: Long, node: Int, generation: Int, width: Float, height: Float, baseline: Float,
     ): Boolean
 }
 
@@ -275,7 +275,9 @@ internal fun NativeViewHostSlot.observeNativeUpdates(
     measure: ((Long) -> Boolean) -> Unit,
 ) {
     shared.onRetry = retry
-    shared.onIntrinsicSize = { rev, node, gen, width, height ->
-        measure { handle -> NativeMeasurement.report(handle, rev, node, gen, width, height) }
+    shared.onIntrinsicSize = { rev, node, gen, width, height, baseline ->
+        measure { handle ->
+            NativeMeasurement.report(handle, rev, node, gen, width, height, baseline ?: Float.NaN)
+        }
     }
 }

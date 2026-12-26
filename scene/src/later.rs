@@ -58,8 +58,9 @@ impl Visit for Without<'_> {
 struct Only<'a>(&'a Sides, &'a Ids, Sides);
 impl Visit for Only<'_> {
     fn side<R: Side>(&mut self) {
-        let (from, to) = (R::of(self.0), R::of_mut(&mut self.2));
+        let from = R::of(self.0);
         if R::BY_NODE && !from.is_empty() {
+            let to = R::of_mut(&mut self.2);
             for key in self.1.iter().map(|&node| u64::from(node)) {
                 if let Some(row) = from.get(&key) {
                     to.insert(key, row.clone());

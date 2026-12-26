@@ -382,7 +382,8 @@ pub(super) fn fill_deferred_minimums(
 /// item whose base size is under its minimum takes no part in the shrinking (CSS Flexbox 1
 /// §9.7 step 2). With the minimum for a base size it does, which changes the other items only
 /// where factors sum to less than 1. Otherwise one ratio of shrinking fills the line, and the
-/// item ends at its minimum at any ratio.
+/// item ends at its minimum at any ratio, and frozen unless its share rounds to nothing
+/// ([`resolve_line_flex`]).
 pub(super) fn reveal_held_bases(
     line: &mut [SimpleItem],
     m: &ContainerMetrics,
@@ -504,7 +505,10 @@ pub(super) fn resolve_line_flex(
             violations += viol;
         }
         if violations == 0 {
-            return Some(());
+            // A share that rounds to nothing leaves an item at the minimum that stands for its
+            // base size, whose weight then moved the rounding of the others.
+            let hidden = |it: &SimpleItem| !it.frozen && it.base_held_at_minimum(a);
+            return (growing || !line.iter().any(hidden)).then_some(());
         }
         let target_sign = violations.signum() as i8;
         for it in line.iter_mut() {

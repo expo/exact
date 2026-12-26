@@ -337,7 +337,7 @@ For a web-only cache, queue or image, enable `"modules": ["app-sources"]` in `ap
 
 ## Split code into files
 
-`app.ts` imports other files of the app by relative path, with named imports, such as `import { words } from "./text"`.
+`app.ts` imports other files of the app by relative path, with named imports, such as `import { words } from "./text"`. The path can also end in `.ts`, as in `"./text.ts"`, on every host.
 
 - To run on every host, import only `.ts` files inside the app folder with named imports.
 - The web refuses packages from `node_modules`, default exports, re-exports and `import()`. Native builds can bundle pure packages from `node_modules` and accept default exports and re-exports inside imported files.
@@ -345,7 +345,7 @@ For a web-only cache, queue or image, enable `"modules": ["app-sources"]` in `ap
 - Linux and Windows builds, and builds of an app with `dataActor`, never try the `browser` condition and refuse a package that writes a key it computes, as `table[key] = value` does in Zod 4. `exact test` builds an app with `dataActor` the same way. For other apps, such a package can run in `exact test` and still fail on Linux or Windows. To avoid the difference, copy the function you need into a file beside `app.ts`.
 - A file that `app.ts` imports only for its types, with `import type`, is checked but not published.
 - On the web, each file can be at most 256 KiB.
-- Native hosts refuse an export of `app.ts` that Contract does not call, other than `grants` (`contract-ts-exports`). Keep helpers in another file, as `words` is in `text.ts`.
+- Native hosts refuse an export of `app.ts` that Contract does not call, other than `grants` (`contract-ts-exports`). Keep helpers in another file, as `words` is in `text.ts`. An app that exports `pickFiles`, `saveFile` or `shareFiles` builds only for the web, so [run its tests in a browser](testing.md#run-a-file-in-a-browser).
 - `app.ts` can import operations and types from an app-owned `local/<slug>` module listed in `app.json` (on the web, iOS, macOS and Android).
 - `app.ts` can also import operations and types from a [standard package](../../@main/modules/PACKAGES.md#call-a-package-from-typescript) listed in `app.json`, such as `import { getCurrentPosition } from "@exact/location"`. Operations that need a press stay in Contract.
 
@@ -521,6 +521,8 @@ Builds for iOS, macOS and Android, `exact open`, `exact test` and `exact verify`
 export const grants = `clock
 crypto.random`;
 ```
+
+A build reads this value without running the file. It can come from strings, templates, `+`, a list joined in place such as `["clock", "crypto.random"].join("\n")`, and top-level `const` strings declared above it in `app.ts`. The build refuses a value that calls a function or comes from another file, and names the line.
 
 Named sources receive no `Storage` object. Native builds and the hostless runner refuse `sqlite.open` in `grants`. For [data kept on the device](data.md), check which hosts support `persist` and `collection`. If your iOS app needs SQLite, [keep the connection on a Swift module](#keep-a-client-for-one-ios-session) and expose each transaction as one async operation.
 

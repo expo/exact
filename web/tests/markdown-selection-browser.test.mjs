@@ -782,3 +782,275 @@ test.each(engines)('%s: changing Markdown and its field keep the lists, quotes a
     rmSync(app,{recursive:true,force:true});
   }
 },30000);
+
+test.each(engines)('%s: Markdown is formatted up to its limit in bytes, and the rest stays source',async engine=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-long-markdown-')),out=join(app,'site');
+  // Fills `limit` bytes, with `end` as the last of them.
+  const fill=(limit,end)=>'p'.repeat(limit-end.length-1)+'\n'+end;
+  const windows=fill(16384,'a\r\n\r\n\r\n')+'z',blank='\r\n'+'b'.repeat(16384);
+  let browser,server;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Notes',app:{name:'Notes',id:'dev.exact.notes'},
+      data:['markdown-tables','markdown-preview'],web_live_markdown:true,web_styled_markdown:true}));
+    writeFileSync(join(app,'app.contract'),`component App:
+  state open = false
+  state body = ""
+  state selected = ""
+  action show:
+    open = true
+  action windows:
+    body = ${JSON.stringify(windows).replaceAll('\\r','\\u000d')}
+  action blank:
+    body = ${JSON.stringify(blank).replaceAll('\\r','\\u000d')}
+  action pick(s: Selection):
+    selected = s.start.toString() + "/" + s.end.toString() + " " + s.text
+  view:
+    column:
+      button "Edit" press=show
+      if open:
+        textarea aria-label="Draft" markup="markdown" bind=body
+      text body testId="live" markup="markdown" user-select="text" selectionchange=pick
+      text body testId="table" markup="markdown" data-markdown-tables="true"
+      text body testId="preview" markup="markdown" data-markdown-preview="true"
+      button "Windows" press=windows
+      button "Blank" press=blank
+      text selected testId="selected"
+`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,1200)).toBe(0);
+    server=site(out);
+    browser=await suiteBrowser(engine);
+    const page=await browser.newPage(),errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.setDefaultTimeout(10000);
+    await page.goto(server.url);
+    await page.getByRole('button',{name:'Edit'}).click();
+    const field=page.getByLabel('Draft'),live=page.getByTestId('live'),table=page.getByTestId('table');
+    // The app draws the new source in the same turn as the input.
+    const put=value=>field.evaluate((n,value)=>{
+      n.focus();n.value=value;n.setSelectionRange(value.length,value.length);
+      n.dispatchEvent(new InputEvent('input',{bubbles:true}));
+    },value);
+    const items=()=>field.locator('[data-exact-line=bullet]').count();
+    const text=node=>node.evaluate(n=>n.textContent);
+    await put('**ready**');
+    await live.getByText('ready',{exact:true}).waitFor();
+
+    // 1,000 items of four pieces each are within both limits.
+    await put(Array(1000).fill('- **b** it').join('\n'));
+    expect([await items(),await live.locator('li').count()]).toEqual([1000,1000]);
+    expect([await text(field),await text(live)].some(s=>s.includes('**'))).toBe(false);
+
+    // The limit counts the 9 bytes of a line, not its 5 units.
+    const line='- 日本\n',full=line.repeat(2300)+'\n**end**';
+    await put(full);
+    const cut=Math.floor(16384/9);
+    expect([await items(),await live.locator('li').count()]).toEqual([2300,cut]);
+    const rest=full.slice(cut*line.length);
+    expect(await live.evaluate(n=>[n.lastElementChild.tagName,n.lastElementChild.textContent])).toEqual(['DIV',rest]);
+    // A selection across the end of the formatted part keeps its source offsets.
+    await live.evaluate(n=>{
+      const item=[...n.querySelectorAll('li')].at(-1),range=document.createRange();
+      const texts=document.createTreeWalker(item,NodeFilter.SHOW_TEXT);
+      range.setStart(texts.nextNode(),0);range.setEnd(n.lastElementChild.firstChild,3);
+      getSelection().removeAllRanges();getSelection().addRange(range);
+    });
+    const at=cut*line.length;
+    await page.waitForFunction(()=>document.querySelector('[data-testid=selected]').textContent);
+    expect(await text(page.getByTestId('selected'))).toBe(`${at-line.length+2}/${at+3} 日本\n- 日`);
+
+    // The field stops at 64 KiB. Its last lines stay editable source.
+    const long='- **b** it\n'.repeat(6000)+'**end**';
+    await put(long);
+    const drawn=Math.floor(65536/11);
+    expect(await items()).toBe(drawn);
+    expect(await field.evaluate(n=>[...n.children].at(-1).textContent)).toBe('**end**');
+    await page.keyboard.type('!');
+    expect(await field.evaluate(n=>[n.value,n.selectionStart])).toEqual([long+'!',long.length+1]);
+    // One line over the limit has no whole line to format.
+    await put('**a** '+'b'.repeat(16384));
+    expect(await live.evaluate(n=>[n.childElementCount,n.textContent.slice(0,6)])).toEqual([0,'**a** ']);
+
+    // A table has no limit of its own. Filling short rows has one.
+    const cells=()=>table.evaluate(n=>[n.querySelectorAll('tr').length,n.querySelectorAll('td').length]);
+    await put('| a | b |\n|---|---|\n'+'| **c** | d |\n'.repeat(400));
+    expect(await cells()).toEqual([401,800]);
+    await put('|'+'a|'.repeat(300)+'\n|'+'-|'.repeat(300)+'\n'+'|x|\n'.repeat(300));
+    expect(await cells()).toEqual([301,300]);
+    // Two tables of 201 filled rows with 200 cells pass the limit of 65,536 together.
+    const wide='|'+'a|'.repeat(200)+'\n|'+'-|'.repeat(200)+'\n'+'|x|\n'.repeat(200);
+    await put(wide+'\n'+wide);
+    expect(await cells()).toEqual([402,200*200+200]);
+
+    // The break before the rest is outside a table and the marker of an item.
+    const tail=node=>node.evaluate(n=>[n.querySelector('table')?.textContent,n.lastElementChild.textContent]);
+    await put(fill(65536,'| a | b |\n|---|---|\n')+'| 1 | 2 |');
+    expect(await tail(table)).toEqual(['ab','| 1 | 2 |']);
+    await put(fill(16384,'- a\n- \n')+'- b');
+    expect(await live.locator('li').last().evaluate(n=>[n.firstElementChild.textContent,n.textContent])).toEqual(['','\n']);
+    // Blank lines at the limit belong to the rest, also with CRLF.
+    await page.getByRole('button',{name:'Windows'}).click();
+    expect((await tail(live))[1]).toBe('\r\n\r\nz');
+    // A blank line is no part to format.
+    await page.getByRole('button',{name:'Blank'}).click();
+    expect(await live.evaluate(n=>[n.childElementCount,n.textContent.slice(0,3)])).toEqual([0,'\r\nb']);
+    // A part that shows nothing, here an opening fence, leaves the rest whole.
+    await put('```\n'+'b'.repeat(16384));
+    expect(await text(live)).toBe('\n'+'b'.repeat(16384));
+    // A preview without words before the limit shows the source and has no title.
+    const preview=page.getByTestId('preview');
+    for(const start of ['\n','```\n']){
+      await put('Title');
+      expect(await preview.getAttribute('title')).toBe('Title');
+      await put(start+'b'.repeat(65536));
+      expect((await text(preview)).slice(0,start.length+1)).toBe(start+'b');
+      expect(await preview.getAttribute('title')).toBe(null);
+    }
+    expect(errors).toEqual([]);
+  }finally{
+    server?.close();
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+},30000);
+
+test.each(engines.flatMap(engine=>[[engine,''],[engine,'labels']]))
+('%s: the styled field keeps the lines that an edit leaves alone, and draws what a full build draws %s',async(engine,labels)=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-kept-lines-')),out=join(app,'site');
+  const atoms=labels?' atoms="mention" atomFaces=faces atompress=pressed':'';
+  let browser,server;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Notes',app:{name:'Notes',id:'dev.exact.notes'},
+      web_styled_markdown:true}));
+    writeFileSync(join(app,'app.contract'),`${labels&&'atom mention prefix="@"\n'}component App:
+  state open = false
+  state body = ""
+  state other = ""${labels&&`
+  state faces: AtomFace[] = [AtomFace(source="@ada", label="Ada", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="")]
+  action pressed(e: AtomEvent):
+    other = e.source`}
+  action show:
+    open = true
+  view:
+    column:
+      button "Edit" press=show
+      if open:
+        textarea aria-label="Draft" markup="markdown" bind=body${atoms}
+        textarea aria-label="Full" markup="markdown" bind=other${atoms}
+`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,1200)).toBe(0);
+    server=site(out);
+    browser=await suiteBrowser(engine);
+    const page=await browser.newPage(),errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.setDefaultTimeout(4000);
+    await page.goto(server.url);
+    await page.getByRole('button',{name:'Edit'}).click();
+    const field=page.getByLabel('Draft');
+    const put=value=>field.evaluate((n,value)=>{
+      n.focus();n.value=value;n.setSelectionRange(value.length,value.length);
+      n.dispatchEvent(new InputEvent('input',{bubbles:true}));
+    },value);
+    await put('- ready');
+    await field.locator('[data-exact-line=bullet]').waitFor();
+
+    // The count of lines that the next edits replace.
+    const mark=()=>field.evaluate(n=>{for(const line of n.children)line._kept=true});
+    const fresh=()=>field.evaluate(n=>Array.from(n.children).filter(line=>!line._kept).length);
+    await put(Array(400).fill('- **b** it @ada').join('\n'));
+    await mark();
+    await page.keyboard.type('!');
+    expect(await fresh()).toBe(1);
+    await field.evaluate(n=>n.setSelectionRange(160,160));
+    await mark();
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('new');
+    expect(await fresh()).toBe(2);
+    // Drawing the same text again leaves the caret to the browser.
+    expect(await field.evaluate(n=>{
+      const own=Selection.prototype.setBaseAndExtent;
+      let calls=0;
+      Selection.prototype.setBaseAndExtent=function(...points){calls++;return own.apply(this,points)};
+      n._styled.refresh();
+      Selection.prototype.setBaseAndExtent=own;
+      return calls;
+    })).toBe(0);
+    // An opened fence makes one block of code of all lines after it, until it goes.
+    await put('a\n\n- b\n- c\n\nd');
+    await field.evaluate(n=>n.setSelectionRange(1,1));
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('```');
+    const kinds=()=>field.locator('[data-exact-line]').evaluateAll(n=>n.map(n=>n.getAttribute('data-exact-line')).join(' '));
+    expect(await kinds()).toBe('body fence code');
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await kinds()).toBe('body bullet bullet body');
+
+    const same=()=>field.evaluate(n=>{
+      const full=document.querySelector('[aria-label=Full]');
+      full.value='';full.value=n.value;
+      const at=(root,node,k)=>{
+        const path=[k];
+        for(;node!==root;node=node.parentNode)path.unshift([...node.parentNode.childNodes].indexOf(node));
+        return path.join('.');
+      };
+      const points=(root,r)=>[at(root,r.startContainer,r.startOffset),at(root,r.endContainer,r.endOffset)].join();
+      const tokens=root=>JSON.stringify([...root.querySelectorAll('[data-exact-atom]')].map(n=>n._token));
+      const sites=root=>Array.from({length:n.value.length+1},(_,i)=>points(root,root.createValueRange(i,i))).join(' ');
+      const facts=root=>[root.innerHTML,tokens(root),sites(root)];
+      const mine=facts(n),built=facts(full);
+      const caret=points(n,getSelection().getRangeAt(0));
+      return mine.every((fact,i)=>fact===built[i])&&caret===points(full,full.createValueRange(n.selectionStart,n.selectionEnd))
+        ?'same':{value:n.value,selection:[n.selectionStart,n.selectionEnd],mine,built,caret};
+    });
+    // The same words in another style.
+    await put('*b*\n\n- c\n- d');
+    await put('**b**\n\n- c\n- d');
+    expect(await same()).toBe('same');
+    // A browser can also remove a line, or add an element beside the lines.
+    for(const edit of [n=>n.children[1].remove(),n=>n.children[1].before(document.createElement('p'))]){
+      await field.evaluate(edit);
+      await field.evaluate(n=>n._styled.refresh());
+      expect(await same()).toBe('same');
+    }
+
+    const seed=11719;
+    let state=seed;
+    const below=n=>(state=(Math.imul(state,1103515245)+12345)>>>0,(state>>>8)%n),pick=list=>list[below(list.length)];
+    const keys=['x','y',' ',' ','*','**','`','```','|','[','](https://example.org)','#','- ','> ','1. ','  ','~~','@ada','@bo','---'];
+    const pastes=['- a\n- b @bo','```\nlet a;\n```\n','3. x\n4. y\n','| a | b |\n|---|---|\n| 1 | 2 |\n','**bold\nbreak**',
+      '[two\nlines](https://example.org)','\n\n','> q\n> - z\n','- [x] done\n  - [ ] not','# T\n'];
+    const cdp=engine==='chromium'&&await page.context().newCDPSession(page);
+    await put(pastes.join('\n'));
+    for(let step=0;step<240;step++){
+      if(below(2))await field.evaluate((n,[a,size])=>{
+        const at=Math.floor(a*n.value.length);
+        n.setSelectionRange(at,at+size);
+      },[below(1000)/1000,below(4)?0:below(30)]);
+      const kind=pick(['type','type','type','enter','back','back','delete','paste','undo','undo','redo','compose']);
+      if(kind==='type')await page.keyboard.type(pick(keys));
+      else if(kind==='enter')await page.keyboard.press('Enter');
+      else if(kind==='back')await page.keyboard.press('Backspace');
+      else if(kind==='delete')await page.keyboard.press('Delete');
+      else if(kind==='undo')await page.keyboard.press('ControlOrMeta+z');
+      else if(kind==='redo')await page.keyboard.press('ControlOrMeta+Shift+z');
+      else if(kind==='paste')await field.evaluate((n,text)=>{
+        const clipboardData=new DataTransfer();
+        clipboardData.setData('text/plain',text);
+        n.dispatchEvent(new ClipboardEvent('paste',{clipboardData,cancelable:true}));
+      },pick(pastes));
+      else if(cdp){
+        await cdp.send('Input.imeSetComposition',{text:'に',selectionStart:1,selectionEnd:1});
+        await cdp.send('Input.imeSetComposition',{text:'にほ',selectionStart:2,selectionEnd:2});
+        // An empty commit cancels the composition.
+        await cdp.send('Input.insertText',{text:pick(['日本',''])});
+      }
+      expect(await same(),`seed ${seed}, step ${step}: ${kind}`).toBe('same');
+    }
+    expect(errors).toEqual([]);
+  }finally{
+    server?.close();
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+},60000);

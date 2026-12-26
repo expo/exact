@@ -685,6 +685,15 @@ impl Pass<'_> {
                 let item = Value::measured(first.size, Form::Text, input);
                 self.list(count, item, input)
             }
+            // At most one cluster for each UTF-16 unit, and all of the text in one.
+            Graphemes => {
+                let count = self.graph.split_text(first.size);
+                steps = Some(count);
+                let segment = Value::measured(count, Form::Text, input);
+                let index = Value::measured(count, Form::Nonnegative, input);
+                let item = self.record(vec![segment, index]);
+                self.list(count, item, input)
+            }
             Join => {
                 steps = Some(first.size);
                 let item = self.element(first);
@@ -836,9 +845,20 @@ impl Pass<'_> {
                 Value::measured(first.size, Form::Text, input)
             }
             // One UTF-16 unit becomes at most three, as `ΐ` does in uppercase.
-            ToLowerCase | ToUpperCase => {
+            // The accent fold keeps at most three for each of U+1D160's two.
+            ToLowerCase | ToUpperCase | FoldAccents => {
                 let three = self.graph.number(3);
                 let size = self.graph.pair(Op::Product, first.size, three);
+                Value::measured(size, Form::Text, input)
+            }
+            // UAX #15's largest expansions in UTF-16: `U+1F82` in NFD, `U+FDFA` in NFKC.
+            Normalize => {
+                let growth = match second.literal {
+                    Literal::Text(form) if !self.plan.str(form).contains('K') => 4,
+                    _ => 18,
+                };
+                let growth = self.graph.number(growth);
+                let size = self.graph.pair(Op::Product, first.size, growth);
                 Value::measured(size, Form::Text, input)
             }
             ReplaceAll => {
@@ -878,7 +898,7 @@ impl Pass<'_> {
             }
             Fragment => self.unknown(Form::Text, Input::Route),
             PerformanceNow => self.unknown(Form::Number, Input::Clock),
-            IsEmpty | StartsWith | EndsWith => self.other(),
+            IsEmpty | StartsWith | EndsWith | IsIdeographic => self.other(),
             ToString if self.kind(first) == Some(exact_plan::TypeKind::String) => first,
             ToString if self.kind(first) == Some(exact_plan::TypeKind::Number) => {
                 Value::measured(self.graph.number(PRINTED_SCALAR), Form::Text, input)
@@ -898,7 +918,7 @@ impl Pass<'_> {
         };
         let remedy = match f {
             Range => Remedy::Range,
-            Split => Remedy::Split,
+            Split | Graphemes => Remedy::Split,
             Flat => Remedy::Flat,
             _ => Remedy::List,
         };

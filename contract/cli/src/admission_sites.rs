@@ -30,6 +30,15 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
     let native = matches!(target, "android" | "ios" | "macos");
     let rows = native.then(|| crate::page_growth::unscrolled_rows(plan));
     let mut uses = Vec::from_iter(rows.flatten());
+    if matches!(target, "ios" | "macos") {
+        for (index, node) in plan.nodes.iter().enumerate() {
+            let shared = |id: &BindingsId| plan.binding(*id).is_prop(PropId::SharedElement);
+            if let Some(id) = node.bindings.iter().find(shared) {
+                let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
+                uses.push((site, "iOS and macOS do not play `sharedElement` yet. The element shows in its new place at once.".into()));
+            }
+        }
+    }
     if target != "android" {
         return uses;
     }
@@ -558,6 +567,12 @@ impl SourceMap {
                 "route-split-target",
                 span,
                 Plan::SPLIT_REMEDY.into(),
+            ));
+        }
+        if let Some((name, span)) = &sites.pane_choice {
+            let name = format!("`{name}`");
+            errors.extend(crate::module_targets::pane_choice_refusal(
+                target, &name, *span,
             ));
         }
         if let Some(span) = sites
