@@ -1,7 +1,7 @@
 //! Presses that a person makes on a large page before its script has arrived.
 //!
 //! LLP 1172.011.000 §9 states the rule and its limits.
-use super::{admission, ColdControls};
+use super::{admission, ColdControls, Inert};
 use crate::{
     active,
     control_emission::{optional, pick},
@@ -242,9 +242,13 @@ pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
         format!("&&!(ran&&/^({})$/.test(at))", places(&presses.held))
     });
     let same = pick(!presses.still, "&&at===site(k)");
+    let open = match cold.inert {
+        Inert::Ancestors => "n.matches('button:enabled:not([inert],[inert] *)')".into(),
+        inert => format!("n.matches('button:enabled')&&!{}", inert.blocks("n")),
+    };
     let (declared, ran) = pick(held, ("let ran;", "ran=1;"));
     format!(
-        "function drain(refused){{const log=r._log||[],site=k=>/^n?({kept})(?!\\d)/.exec(k)?.[1];{declared}r._log=r.onclick=r.oninput=null;for(const [n,e,k] of log){{{media}if(refused||log.off||!n)continue;const at=site(n._k??n.dataset.k??n.dataset.x);if(at{same}&&n.matches('button:enabled:not([inert],[inert] *)')&&n.onclick{first}){{{ran}n.onclick(e);}}}}}}"
+        "function drain(refused){{const log=r._log||[],site=k=>/^n?({kept})(?!\\d)/.exec(k)?.[1];{declared}r._log=r.onclick=r.oninput=null;for(const [n,e,k] of log){{{media}if(refused||log.off||!n)continue;const at=site(n._k??n.dataset.k??n.dataset.x);if(at{same}&&{open}&&n.onclick{first}){{{ran}n.onclick(e);}}}}}}"
     )
 }
 
