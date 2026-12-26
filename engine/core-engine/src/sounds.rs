@@ -391,6 +391,8 @@ component App:
         std::fs::write(dir.path().join("app.contract"), APP).unwrap();
         let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
         let mut h = sounding(&plan);
+        h.apply(&Input::Open("/"));
+        h.apply(&Input::Present);
         let mut voices = Voices::default();
         let mut run = |inputs: &[&'static str]| {
             let mut ops = vec![];

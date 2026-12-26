@@ -259,7 +259,10 @@ fn a_loop_joins_its_ends_and_changes_across_the_seam_until_it_is_stopped() {
         let words = [kind, 1].into_iter().chain(values.map(f64::to_bits));
         words.flat_map(u64::to_ne_bytes).collect::<Vec<u8>>()
     };
-    let samples: Vec<f32> = (0..101).map(|i| (i * 37 % 101) as f32 / 101.).collect();
+    // Its first sample is not the silence that lies beyond a clip.
+    let samples: Vec<f32> = (0..101)
+        .map(|i| ((i * 37 + 50) % 101) as f32 / 101.)
+        .collect();
     let centre = (PI / 4.).cos();
     for rate in [1., 1.5] {
         let (mut remote, mut mixer) = mixer(vec![Clip {
