@@ -7,26 +7,13 @@ use std::fmt::Write as _;
 /// The first iOS whose widgets have a container background. An older iPhone runs the app alone.
 const MINIMUM_OS: &str = "17.0";
 
-fn entries(
+/// The build calls this once before the app's link, which takes minutes.
+pub(crate) fn entries(
     app_dir: &Path,
     manifest: &contract::Manifest,
 ) -> Result<std::collections::BTreeMap<String, contract::snapshot::Entry>> {
     compile_drawn(app_dir, manifest)
         .map_err(|errors| Failure::check(contract::format_compile_errors(&errors)))
-}
-
-/// Refuse before the app's link, which takes minutes.
-pub(crate) fn check(
-    app_dir: &Path,
-    manifest: &contract::Manifest,
-    plan: &exact_plan::Plan,
-    standalone: bool,
-) -> Result<()> {
-    return_if!(manifest.json.pointer("/widgets/0").is_none() => Ok(()));
-    reject_if!(!standalone || publication::supports_multiple_scenes(plan) => Failure::check(
-        "The iPhone widget needs a standalone, single-window app without collections, Canvas drawers or worlds. Remove `widgets` from app.json to build the app alone."
-    ));
-    entries(app_dir, manifest).map(drop)
 }
 
 /// The `WidgetBundle` that names each entry of app.json.
