@@ -345,9 +345,13 @@ impl Lowerer<'_> {
             return Ok(());
         }
         crate::var_tokens::carried(&mut self.cx, a)?;
-        if a.name == "-exact-menu" {
-            crate::menus::check_menu_placement(tag, a)?;
-        }
+        let placed;
+        let a = if a.name == "-exact-menu" {
+            placed = crate::menus::menu_placement(tag, a)?;
+            &placed
+        } else {
+            a
+        };
         // HTML's global `title` on any element but `head`: advisory text, the platform's
         // tooltip; `head`'s is the document's.
         if a.name == "title" && tag != "head" {
@@ -688,6 +692,11 @@ impl Lowerer<'_> {
                         sites.default_focus.get_or_insert(a.span);
                     }
                 }
+                if prop == PropId::Lang {
+                    if let Some(sites) = &mut self.sites {
+                        sites.text_language.get_or_insert(a.span);
+                    }
+                }
                 if prop == PropId::NeutralValue {
                     if let Some(sites) = &mut self.sites {
                         sites.neutral_value.get_or_insert(a.span);
@@ -722,7 +731,10 @@ impl Lowerer<'_> {
                 use values::PropSyntax;
                 if matches!(
                     prop,
-                    PropId::SmartQuotes | PropId::SmartDashes | PropId::TextReplacement
+                    PropId::SmartQuotes
+                        | PropId::SmartDashes
+                        | PropId::TextReplacement
+                        | PropId::WritingSuggestions
                 ) && control != Some("field")
                     && tag != "textarea"
                 {

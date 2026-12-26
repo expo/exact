@@ -31,8 +31,10 @@ pub(crate) struct Features {
     link_role: bool,
     progress: bool,
     decoration: bool,
+    language: bool,
     overflow: bool,
     scroll_snap: bool,
+    pull_refresh: bool,
     rounded_clips: bool,
     gradients: bool,
     atoms: bool,
@@ -81,6 +83,7 @@ impl Features {
         let colours = link::plan_uses_android_palette(plan);
         let material = link::material_sp(plan);
         let decoration = link::plan_uses_text_decoration(plan);
+        let language = exact_core_plan::text_language(plan);
         let typography =
             tier2 || images || material.is_some() || link::plan_uses_android_typography(plan);
         let keyboard = crate::uses_ime(plan);
@@ -93,6 +96,8 @@ impl Features {
             plan.reads_mouse_record()
                 .then_some("--cfg=exact_press_detail"),
         );
+        let swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
+        flags.extend(swipe_toggles.then_some("--cfg=exact_swipe_toggles"));
         let localized = plan.locale.is_some();
         if localized {
             flags.extend(["--cfg=exact_localized", "--cfg=exact_wall_clock"]);
@@ -100,6 +105,7 @@ impl Features {
         flags.extend((!colours).then_some("--cfg=exact_no_scene_colours"));
         flags.extend(typography.then_some("--cfg=exact_typography"));
         flags.extend(decoration.then_some("--cfg=exact_text_decoration"));
+        flags.extend(language.then_some("--cfg=exact_text_language"));
         flags.extend(tier2.then_some("--cfg=exact_tier2_text"));
         flags.extend(images.then_some("--cfg=exact_canvas_images"));
         flags.extend(image_sizes.then_some("--cfg=exact_android_image_sizes"));
@@ -137,6 +143,7 @@ impl Features {
             material_backdrop: crate::needs_material_backdrop(plan),
             overflow: link::plan_uses_android_overflow(plan),
             scroll_snap: exact_core_plan::native_tables::uses_scroll_snap(plan),
+            pull_refresh: link::plan_uses_refresh(plan),
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             child_order: crate::needs_child_order(plan),
             select: link::plan_uses_select(plan),
@@ -151,11 +158,13 @@ impl Features {
             hit_slop: link::plan_uses_hit_slop(plan),
             press: link::plan_uses_press_feedback(plan),
             access_actions: exact_core_plan::access_actions(plan),
-            paragraphs: atoms || link::plan_uses_paragraphs(plan),
+            // The paragraph's measurer takes the language of a plain text too.
+            paragraphs: atoms || language || link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
             link_role: link::plan_uses_link_role(plan),
             progress: link::plan_uses_android_progress(plan),
             decoration,
+            language,
             colours,
             viewport_scheme: crate::reads_viewport_scheme(plan),
             set_scheme: link::plan_uses_set_scheme(plan),
@@ -215,8 +224,10 @@ impl Features {
             (self.overflow, "scroll", "WheelScroll"),
             (self.overflow, "scroll", "SceneOverflow"),
             (self.scroll_snap, "scroll", "ScrollSnap"),
+            (self.pull_refresh, "scroll", "PullRefresh"),
             (self.rounded_clips, "scroll", "RoundedClips"),
             (self.child_order, "order", "ChildOrder"),
+            (self.keyboard, "order", "NodeViews"),
             (self.select, "pickers", "SelectMenu"),
             (self.border_patterns, "paint", "BorderPattern"),
             (self.box_shadows, "paint", "BoxShadow"),
@@ -248,6 +259,7 @@ impl Features {
             (self.images && self.image_sizes, "images", "ImageSizes"),
             (hit_test, "geometry", "VirtualHitTest"),
             (self.decoration, "text", "TextDecoration"),
+            (self.language, "text", "TextLanguage"),
             (self.text_selection, "text", "TextSelection"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),
@@ -471,6 +483,7 @@ pub(crate) fn compile_rust(
         (features.select, "--cfg=exact_select_control"),
         (features.toggles, "--cfg=exact_android_toggles"),
         (features.toggles, "--cfg=exact_control_label"),
+        (features.pull_refresh, "--cfg=exact_pull_refresh"),
         (features.slider, "--cfg=exact_android_slider"),
         (
             features.slider || features.own_spinbutton,

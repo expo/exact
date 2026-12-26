@@ -29,7 +29,6 @@ pub(super) struct CheckedBinding {
     /// The list names a value that only a drawing has.
     pub(super) svg_transition: bool,
     pub(super) percent_block_offset: bool,
-    pub(super) border: u8,
     pub(super) written: bool,
     pub(super) node_check: bool,
     pub(super) refused_layout: bool,

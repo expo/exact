@@ -106,6 +106,7 @@ pub struct TypographyRows {
     pub text_box: u8,
     /// `0` = `none`, `1` = `uppercase`, `2` = `lowercase`, `3` = `capitalize`.
     pub text_transform: u8,
+    pub language: super::Language,
 }
 
 impl TypographyRows {
@@ -188,6 +189,7 @@ impl ComputedStyle {
                 (P::TEXT_BOX_TRIM, Some(V::Keyword(n))) => rows.text_box |= n as u8,
                 (P::TEXT_BOX_EDGE, Some(V::Keyword(n))) => rows.text_box |= (n as u8) << 2,
                 (P::TEXT_TRANSFORM, Some(V::Keyword(n))) => rows.text_transform = n as u8,
+                (P::LANGUAGE, Some(V::Language(n))) => rows.language = n,
                 _ => continue,
             }
         }
@@ -246,6 +248,7 @@ impl ComputedStyle {
             P::WRITING_MODE,
             P::TEXT_TRANSFORM,
             P::TEXT_BOX_EDGE,
+            P::LANGUAGE,
         ]
         .iter()
         .any(|&p| self.extension(p) != other.extension(p))
@@ -267,6 +270,7 @@ impl ComputedStyle {
                 && P::WRITING_MODE.0 >= P::LETTER_SPACING.0
                 && P::TEXT_TRANSFORM.0 >= P::LETTER_SPACING.0
                 && P::TEXT_BOX_EDGE.0 >= P::LETTER_SPACING.0
+                && P::LANGUAGE.0 >= P::LETTER_SPACING.0
         );
         let Some(parent) = parent else { return Ok(()) };
         if !parent.may_have_typography() {
@@ -290,7 +294,8 @@ impl ComputedStyle {
                     | P::TEXT_WRAP_STYLE
                     | P::WRITING_MODE
                     | P::TEXT_TRANSFORM
-                    | P::TEXT_BOX_EDGE,
+                    | P::TEXT_BOX_EDGE
+                    | P::LANGUAGE,
                     Some(v),
                 ) => {
                     if self.extension(prop).is_none() {

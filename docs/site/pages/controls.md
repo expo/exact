@@ -18,7 +18,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Date (`input type="date"`) | Yes | Yes | Yes | Yes | Yes | Refused |
 | Time (`input type="time"`) | Yes | Yes | Yes | Refused | Yes | Refused |
 | Date and time (`input type="datetime-local"`) | Yes | Yes | Yes | Refused | Refused | Refused |
-| Colour (`input type="color"`) | Yes | Not yet | Refused | Refused | Not yet | Refused |
+| Colour (`input type="color"`) | Yes | Yes | Yes | Refused | Not yet | Refused |
 | File (`input type="file"`) | Refused | Yes | Yes | Refused | Yes | Refused |
 | Progress bar (`progress value=…`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Spinner (`progress`) | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -26,8 +26,8 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 "Refused" means `exact check` refuses the control, and "Not yet" means `exact check` accepts it without drawing a native widget yet. Each host draws these controls where the table says "Yes":
 
 - **Web:** `<button>`, `<input>`, `<textarea>`, `<input role="switch">`, `<select>`, and `<progress>`.
-- **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UISlider`, `UIStepper`, `UIDatePicker`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
-- **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSStepper`, `NSDatePicker` (date, time or both), `NSOpenPanel` behind an `NSButton` (file), a drawn bar (progress), and `NSProgressIndicator` (spinner).
+- **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UISlider`, `UIStepper`, `UIDatePicker`, `UIColorWell` with `UIColorPickerViewController`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
+- **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSStepper`, `NSDatePicker` (date, time or both), `NSColorWell`, `NSOpenPanel` behind an `NSButton` (file), a drawn bar (progress), and `NSProgressIndicator` (spinner).
 - **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker, a `DatePickerDialog` for a date, and a canvas for buttons, switches, checkboxes, sliders, progress bars and spinners. [What Android shows](platforms/android.md#what-android-shows) covers the controls marked "Not yet".
 - **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A file button opens a `GtkFileDialog`.
 - **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring.
@@ -127,6 +127,8 @@ component App:
 Put a form in a `scroll`. When the keyboard opens on iOS, the page ends at its top edge, also in a `modal` route, so a row of buttons below the `scroll` stands just above the keys. In an app that reads `keyboardHeight` from `exactViewport()`, a `modal` route keeps its height, and you make that room yourself. The `scroll` moves the focused field up to the middle of the space that is left, or until the form ends. The next field and the button after it then show above the keys, as they do in a phone's browser. In a sheet that grows when its keyboard opens, the field takes its place in the larger space. On Android the `scroll` moves only until the field itself shows, so give the field a `scroll-margin-bottom` as tall as what must stay in view below it. Outside a `scroll`, content that does not fit above the keyboard stays covered.
 
 iOS and macOS can turn a typed straight quote into a curly one and two hyphens into a dash. Where the text must stay as typed, as in a tag, a code or a search, write `-exact-smart-quotes=false` or `-exact-smart-dashes=false` on the `input` or `textarea`. With `markup="markdown"` both are off unless you write `true`. On macOS, `-exact-text-replacement=false` also keeps the person's own text replacements out of the field. iOS cannot turn these off for one field and ignores that attribute. On the web, the browser decides.
+
+A browser can offer to finish a sentence as a person types. Where the words must be their own, as in an answer to a question, write HTML's [`writingsuggestions=false`](https://html.spec.whatwg.org/multipage/interaction.html#writing-suggestions) on the `input` or `textarea`. It changes that field only and leaves spelling, correction and smart punctuation as they are. A field without it follows the page around it, and then the browser. Only the web takes it so far: `exact check` refuses it for iOS, macOS, Android, Linux and Windows.
 
 ### Choose the keyboard type
 
@@ -339,6 +341,31 @@ Both system pickers count minutes from the hour, so a `step` has to divide the h
 
 A browser accepts a typed time between two steps, so check the value in the action there. Linux offers every minute.
 
+### Choose a colour
+
+`input type="color"` shows a colour and opens the system's colour picker. Its value is text such as `"#336699"`: a `#`, six lower-case hex digits and no opacity. This app shows each colour in the preview while you try it, and saves the one you keep:
+
+```contract
+component App:
+  state tint = "#336699"
+  state saved = "#336699"
+  action preview(value: string):
+    tint = value
+  action save(value: string):
+    saved = value
+  action reset:
+    tint = saved
+  view:
+    column gap=12 padding=16 align-items="flex-start":
+      input type="color" value=tint input=preview change=save aria-label="Highlight color"
+      text "Highlighted text" background-color=tint
+      button "Reset" press=reset
+```
+
+`input` runs for each colour that you try. `change` runs once, when the picker closes on another colour than it opened on. When the app writes another colour in between, the control and the open picker show it. As in a browser, a value that is not written `#rrggbb` shows black.
+
+On iOS the picker is a sheet on an iPhone and a popover on an iPad. On macOS it is the system's colour panel, which closes the choice when you close the panel or open it for another control. VoiceOver reads the `aria-label` and the colour. Android and Windows refuse the control, and Linux shows a text field. There, offer the colours as buttons or in a `select`.
+
 ### State-bound attributes on the web
 
 Bind the attribute to the state it follows. For example, `button "Minus" press=dec disabled=(count == 0)` starts disabled when the count is zero. A press on a second button that raises the count to one enables Minus.
@@ -368,7 +395,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 - On the web, the arrow keys move focus between the tabs of a `tablist`: left and right, or up and down with `aria-orientation="vertical"`.
 - On Linux, the arrow keys move to the next or previous `tab` or `radio` button in its group and press it.
 - On iOS, a `row role="radiogroup"` of two or more plain native `radio` buttons is a segmented control. A tap on the selected segment runs its `press` again, for example to scroll the shown list back to its start.
-- On macOS, a `tablist` or `radiogroup` is an `NSSegmentedControl` when it holds two or more native buttons with the matching role and only text inside. A `radio` button can instead hold a single `symbol:` image, and its `aria-label` then names the segment. Neither the group nor its buttons have a background or border of their own or a key or hover action, and a symbol has no tint. Each group counts for itself: one with a `tab` or `radio` button of your own drawing, or with `appearance="none"`, stays a row of single buttons beside others that are segmented controls.
+- On macOS, a `tablist` or `radiogroup` is an `NSSegmentedControl` when it holds two or more native buttons with the matching role and only text inside, one of them is selected, and they stand in one row with no gap between them. A `radio` button can instead hold a single `symbol:` image, and its `aria-label` then names the segment. Neither the group nor its buttons have a background or border of their own, the buttons have no key or hover action, and a symbol has no tint. Each group counts for itself: one with a `tab` or `radio` button of your own drawing, or with `appearance="none"`, stays a row of single buttons beside others that are segmented controls.
 
 Exact supplies no arrow keys for other group roles, such as `listbox` and `toolbar`. `exact check` warns `lower-role-keys` unless the group or its members have a `keydown` action.
 
@@ -451,7 +478,7 @@ On Android, a `label` can wrap a text field, a `textarea`, a checkbox, a switch 
 
 A `placeholder` is not a name, and neither is a symbol's own name, so a button that holds only `image "symbol:add"` needs an `aria-label`. A control with `aria-hidden` needs none. Neither does a button directly in a route's `header` with `-exact-button-role="close"`, `"cancel"` or `"confirm"`, because [iOS and macOS name it](navigation.md#close-cancel-and-done-with-the-systems-words). The other hosts refuse that attribute, so leave it out there and give the button a title. [`lower-control-unnamed`](../../@main/diag/REFERENCE.md#lower-control-unnamed) reports a control that nothing names, and [`lower-control-image-unnamed`](../../@main/diag/REFERENCE.md#lower-control-image-unnamed) a control that shows only an image.
 
-Linux and Windows refuse `aria-labelledby`, so name a control with `aria-label` in an app that ships on either host. Both also refuse `aria-description`, `aria-current`, `aria-required`, `aria-disabled`, `aria-valuetext` and `aria-activedescendant`. Windows refuses `aria-describedby` too. On Linux, that attribute describes a button, link, checkbox, switch, slider or single-line text field with the text of the elements whose `id`s it lists. [Accessibility and screen readers](accessibility.md#states) shows which states each host reads out.
+Linux and Windows refuse `aria-labelledby`, so name a control with `aria-label` in an app that ships on either host. Both also refuse `aria-description`, `aria-current`, `aria-required`, `aria-disabled`, `aria-valuetext` and `aria-activedescendant`. Both accept `aria-describedby`, which describes a control with the text of the elements whose `id`s it lists. On Linux, that works on a button, link, checkbox, switch, slider or text field. [Accessibility and screen readers](accessibility.md#states) shows which states each host reads out.
 
 A `role` must be an ARIA role: `exact check` refuses a misspelt one, such as `role="buton"` (`lower-unknown-role`). iOS and macOS refuse some roles:
 
@@ -466,7 +493,7 @@ These roles pass on every host: `alert`, `group`, `heading`, `list`, `listitem`,
 
 ## Accent colour on controls
 
-An `accent-color` on a control or on an element around it, or an `AccentColor` token in the app's [Forma design](forma.md), sets a control's accent colour. Some hosts keep the platform's accent on some controls, such as macOS on a switch or a slider. `exact check` warns `forma-unreachable` for each, but only for the hosts that the app ships: the keys under `host` in `app.json`. `exact check web`, or another command that names a host, warns only about that host.
+An `accent-color` on a control or on an element around it, or an `AccentColor` token in the app's [Forma design](forma.md), sets a control's accent colour. Some hosts keep the platform's accent on some controls, such as macOS on a switch or a slider. `exact check` warns `forma-unreachable` for each, but only for the hosts that the app ships: the keys under `host` in `app.json`. `exact check <host>`, such as `exact check macos`, limits this warning to that host.
 
 ```contract
 component App:
@@ -479,7 +506,7 @@ component App:
       input type="range" min=0 max=10 value=5 aria-label="Level"
 ```
 
-With `"host": {"ios": {"minimumOS": "17.0"}, "macos": {"minimumOS": "14.0"}}` in `app.json`, this app passes `exact check` on the web, iOS, macOS, Android and Linux, with a warning that macOS draws the switch and the slider in the system accent. Without the `host` keys, `exact check` does not warn.
+With `"host": {"ios": {"minimumOS": "17.0"}, "macos": {"minimumOS": "14.0"}}` in `app.json`, this app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows. Plain `exact check` and `exact check macos` warn that macOS draws the switch and the slider in the system accent. Without the `host` keys, `exact check` does not warn.
 
 ## Content helpers
 

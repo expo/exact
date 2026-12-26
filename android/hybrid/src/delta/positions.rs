@@ -115,6 +115,16 @@ impl Session {
                 _ => 0,
             };
         }
+        #[cfg(all(exact_native, any(exact_pull_refresh, not(target_os = "android"))))]
+        if let Some((refresh, _)) = self.snapshot.row::<exact_scene::Refresh>(id) {
+            // Bit 0 is `refreshing` and bit 1 a handler.
+            if refresh.flags & 1 != 0 {
+                wire_flags |= crate::FLAG_REFRESHING;
+            }
+            if refresh.flags & 2 != 0 {
+                wire_flags |= crate::FLAG_REFRESH;
+            }
+        }
         #[cfg(all(exact_native, any(exact_android_selection, not(target_os = "android"))))]
         if n.kind == Kind::Text as u32
             && self
@@ -279,7 +289,12 @@ impl Session {
         {
             return false;
         }
-        #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
+        #[cfg(any(
+            exact_list_reveals,
+            exact_field_commands,
+            exact_android_frames,
+            exact_media_seek
+        ))]
         if !self.host_commands.is_empty() {
             return false;
         }

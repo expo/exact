@@ -112,3 +112,64 @@ fn a_ticket_says_when_a_list_can_drop_the_target_on_the_way() {
         assert_eq!(last.as_str(), Some("superseded"));
     }
 }
+
+#[test]
+fn the_answer_to_a_selection_runs_its_action_with_the_range() {
+    let plan = contract::compile(
+        r#"component App
+  state log = ""
+  state last = 2
+  action selected(ticket: number, outcome: string, start: number, end: number)
+    log = `${log}${ticket} ${outcome} ${start} ${end}, `
+  action pick
+    setSelectionRange("draft", 1, 2, then=selected(last))
+    setSelectionRange("draft", 0, 1)
+    setSelectionRange("nowhere", 1, 2, then=selected(9))
+    setSelectionRange("draft", 0 / 0, 2, then=selected(10))
+    last = 3
+  task loaded mount
+    after(10, pick)
+  view
+    column
+      textarea id="draft" aria-label="Draft" value="A猫B"
+"#,
+    )
+    .unwrap();
+    let mut host = grid_engine(&plan, 7, 180.);
+    host.open("/").unwrap();
+    let h = host.take_revision().unwrap().unwrap().header;
+    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+    assert_eq!(host.acknowledge(ack), Verdict::Accepted);
+    assert_eq!(host.clock_due(Some(10.)), Some(Verdict::Accepted));
+    let commands = host.take_host_commands();
+    let [HostCommand::TextRange(field, first), HostCommand::TextRange(_, plain), HostCommand::TextRange(0, missing), HostCommand::TextRange(0, invalid)] =
+        &commands[..]
+    else {
+        panic!("wrong commands: {commands:?}");
+    };
+    assert_eq!((first.offsets, first.revision), ([1, 2], h.revision));
+    assert_eq!(plain.ticket, 0);
+    let mut answer = |ticket: u32, outcome: &str| {
+        host.post(Event::Native {
+            target: exact_scene::Target::new(h.revision, *field, 1),
+            kind: exact_scene::NativeEvent::RevealEnd,
+            request: ticket.into(),
+            value: outcome.into(),
+        });
+        let verdict = host.run();
+        let log = host.slot_by_name("log").unwrap();
+        (verdict, log.as_str().unwrap().to_owned())
+    };
+    let mut log = String::new();
+    // The value is the one that the call was made with, and the same range answers again.
+    for (ticket, outcome, line) in [
+        (first.ticket, "selected 1 2", "2 selected 1 2, "),
+        (missing.ticket, "unavailable", "9 unavailable -1 -1, "),
+        (invalid.ticket, "composing", "10 composing -1 -1, "),
+    ] {
+        assert_eq!(answer(ticket, "caret").0, Verdict::AppRefused);
+        log += line;
+        assert_eq!(answer(ticket, outcome), (Verdict::Accepted, log.clone()));
+        assert_eq!(answer(ticket, outcome), (Verdict::Dropped, log.clone()));
+    }
+}

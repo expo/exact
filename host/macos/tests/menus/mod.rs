@@ -152,6 +152,8 @@ fn menu_names_and_sections_keep_the_existing_placement_rules() {
         "file separator separator",
         "dock dock menu(Message)",
         "dock search",
+        "icon dock",
+        "icon search",
         "search file",
     ] {
         let bad = source.replace("separator menu(Message)", invalid);
@@ -167,6 +169,9 @@ fn dock_callback_follows_the_placement_token() {
     };
     for (placement, dock) in [
         ("dock", true),
+        ("icon", true),
+        ("separator menu(Move icon here) icon", true),
+        ("menu(Move icon here)", false),
         ("file dock", true),
         ("dock menu(Move To…)", true),
         ("menu(Move To…) dock", true),

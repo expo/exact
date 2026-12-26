@@ -237,6 +237,20 @@ internal object NativeViewOcclusionAndLifecycleTest {
         root.sourceChildren = root.children
         root.children = intArrayOf(2, 3, 5, 6, 7, 4)
         requireEquals(anchors, neighbors(), "raising native view 4 preserves its TalkBack neighbors")
+
+        // The canvas lists a field with its own nodes, and a native view stands next to it.
+        s.nodes.getValue(3).kind = KIND_FIELD
+        val besideField = computeNativeViewTraversalNeighbors(s, setOf(4), setOf(2, 3, 7)).getValue(4)
+        requireEquals(NativeViewProjection.TraversalAnchor(afterVirtualId = 3, beforeVirtualId = 7), besideField, "after the field")
+        val canvas = ExactCanvasView(Context())
+        val field = View(Context())
+        val native = View(Context())
+        SharedNativeModuleState.ChildAccessibilityDelegate(
+            null, "app", canvas, { "" }, { "" }, { false }, { besideField }, { if (it == 3) field else null },
+        ).let { native.accessibilityDelegate = it }
+        val info = native.createAccessibilityNodeInfo()
+        requireTrue(info.traversalAfterView === field) { "the field's own view" }
+        requireTrue(info.traversalBeforeView === canvas && info.traversalBeforeVirtualId == 7) { "a node of the canvas" }
     }
 
     private fun testScrollableAncestorTouchActionRestrictions() {

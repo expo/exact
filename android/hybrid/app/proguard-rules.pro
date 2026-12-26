@@ -139,6 +139,9 @@
 -keep class exact.local.*.RustProvider {
     native <methods>;
 }
+-keep class exact.local.*.RustStream {
+    native <methods>;
+}
 -keep class exact.android.NativeMeasurement {
     public static native <methods>;
 }

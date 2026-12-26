@@ -79,7 +79,7 @@ dialog | closedby | cancel close
 
 ## rules
 - Payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
-- Text `input`/`change` can pass an `InputEvent` after text.
+- Text `input`/`change` can add an `InputEvent`.
 
 ```contract
 component App:

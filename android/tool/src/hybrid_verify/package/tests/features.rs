@@ -195,6 +195,31 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
 }
 
 #[test]
+fn a_language_selects_its_scene_row_and_the_paint_that_reads_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (body, selected) in [(r#"text "骨" lang="ja""#, true), (r#"text "骨""#, false)] {
+        let features = Features::for_plan(&hello_plan(dir.path(), body));
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        for (flag, with) in [
+            ("--cfg=exact_text_language", selected),
+            ("--cfg=exact_typography", selected),
+            // A language brings no colour roles, which this build could not draw.
+            ("--cfg=exact_no_scene_colours", true),
+        ] {
+            assert_eq!(features.link_flags.contains(&flag), with, "{body} {flag}");
+        }
+        for name in ["TextLanguage", "Paragraph"] {
+            let has = |file: String| sources.iter().any(|p| p.ends_with(&file));
+            assert_eq!(has(format!("{name}.kt")), selected, "{body} {name}");
+            assert_eq!(has(format!("{name}Stub.kt")), !selected, "{body} {name}");
+        }
+    }
+    // The scene calls a function of this file, so its class belongs in the package.
+    assert!(!compile_only_classes(&root).any(|name| name == "TextLanguageKt"));
+}
+
+#[test]
 fn set_scheme_selects_its_bridge_in_kotlin_and_rust() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -272,6 +297,18 @@ fn only_a_section_that_closes_selects_the_host_code_that_puts_its_editors_away()
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("fields/Disclosure.kt"), closes, "{view}");
         assert_eq!(has("DisclosureStub.kt"), !closes, "{view}");
+    }
+}
+
+#[test]
+fn only_a_row_that_hears_its_swipe_links_the_report() {
+    for (toggle, selected) in [("", false), (" toggle=swiped", true)] {
+        let source = format!(
+            "component App:\n  state shown = true\n  action remove:\n    shown = false\n  action swiped(e: ToggleEvent):\n    shown = e.newState == \"open\"\n  view:\n    column:\n      row delete=remove{toggle}:\n        text `${{shown}}`\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let flags = Features::for_plan(&plan).link_flags;
+        assert_eq!(flags.contains(&"--cfg=exact_swipe_toggles"), selected);
     }
 }
 
@@ -548,6 +585,21 @@ fn only_a_select_ships_its_menu() {
 }
 
 #[test]
+fn only_a_refresh_ships_its_indicator() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (attributes, ships) in [("", false), ("refreshing=true ", true)] {
+        let body = format!("scroll {attributes}height=200:\n      text \"Hello\"");
+        let sources = Features::for_plan(&hello_plan(dir.path(), &body))
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("PullRefreshStub.kt"), !ships);
+        assert_eq!(has("scroll/PullRefresh.kt"), ships);
+    }
+}
+
+#[test]
 fn only_a_field_selects_keyboard_motion() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -575,6 +627,8 @@ fn only_a_field_selects_keyboard_motion() {
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("KeyboardMotionStub.kt"), !moves);
         assert_eq!(has("keyboard/KeyboardMotion.kt"), moves);
+        assert_eq!(has("order/NodeViews.kt"), moves);
+        assert_eq!(has("NodeViewsStub.kt"), !moves);
         assert_eq!(has("KeyboardDismissalStub.kt"), body != chat);
         assert_eq!(has("keyboard/KeyboardDismissal.kt"), body == chat);
         assert_eq!(has("FieldSchemeStub.kt"), !scheme);

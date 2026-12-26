@@ -91,6 +91,7 @@ object AppHttpRequestTest {
             Thread.sleep(10)
         }
         findsTheFileOfAPart()
+        namesTheFolderOfTheAppsFiles()
         println("AppHttpRequestTest passed")
     }
 
@@ -109,6 +110,23 @@ object AppHttpRequestTest {
         equal(clip.path, find("app:/tmp/clip"))
         equal(null, find("app:/tmp/other"))
         equal(null, find("app:/tmp/../tmp/clip"))
+    }
+
+    /** The step after it takes no name, for `exactBodyTo`. The other steps stay with the client. */
+    private fun namesTheFolderOfTheAppsFiles() {
+        val context = object : ContextWrapper(null) {
+            override fun getFilesDir() = File("/app/files")
+        }
+        val asked = ArrayList<Int>()
+        val client = appDownloadClient(context, object : AppHttpClient() {
+            override fun step(step: Int, id: Long, data: ByteBuffer): ByteArray? {
+                asked.add(step)
+                return null
+            }
+        })
+        equal("/app/files/data", client.step(6, 0, ByteArray(0))?.let { String(it) })
+        for (step in 0..5) equal(null, client.step(step, 1, ByteArray(0)))
+        equal((0..5).toList(), asked)
     }
 
     private fun equal(expected: Any?, actual: Any?) = check(expected == actual) { "expected $expected, got $actual" }

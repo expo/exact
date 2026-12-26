@@ -203,6 +203,10 @@ final class AppearanceChecks {
       readParagraph(host)
       return
     }
+    if CommandLine.arguments.contains("--paint-inks") {
+      readInks(host)
+      return
+    }
     if CommandLine.arguments.contains("--paint-window") {
       readWindowPaint(host)
       return
@@ -534,6 +538,79 @@ final class AppearanceChecks {
       check(abs(restored - start) < 0.5, "middle slot after reverse jump refresh=\(refresh)")
     }
   }
+  /// The opaque colours of a rendered view from left to right, with each channel as 0 or 1.
+  func inks(_ view: UIView) -> [[Int]] {
+    let scale = 3
+    let width = Int(view.bounds.width) * scale
+    let height = Int(view.bounds.height) * scale
+    guard
+      let ctx = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+      let bytes = ctx.data?.assumingMemoryBound(to: UInt8.self)
+    else { return [] }
+    ctx.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+    view.layer.render(in: ctx)
+    var found: [[Int]] = []
+    for x in 0..<width {
+      for y in 0..<height {
+        let pixel = bytes + (y * width + x) * 4
+        guard pixel[3] > 250, (0..<3).allSatisfy({ pixel[$0] < 60 || pixel[$0] > 200 })
+        else { continue }
+        let ink = (0..<3).map { pixel[$0] > 200 ? 1 : 0 }
+        if found.last != ink { found.append(ink) }
+      }
+    }
+    return found
+  }
+
+  func readInks(_ host: SessionView) {
+    func report() {
+      writePaint([
+        "refusal": host.failure?.text ?? "", "comparisons": comparisons, "failures": failures,
+      ])
+    }
+    guard let scene = host.snapshot,
+      scene.order.contains(where: { scene.name($0) == "Stage \(stage)" }),
+      let pair = host.views.first(where: { $0.value.accessibilityIdentifier == "runs" }),
+      let window = host.window
+    else {
+      paintTicks += 1
+      if paintTicks < 400 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.next() }
+        return
+      }
+      let shown = host.views.values.compactMap(\.accessibilityIdentifier).sorted()
+      check(false, "missing paragraph beside \(shown)")
+      report()
+      return
+    }
+    check(
+      type(of: pair.value) == host.tier2TextViewType(pair.key), "expected a shaped paragraph")
+    let black = [0, 0, 0]
+    let white = [1, 1, 1]
+    let looks: [(UIUserInterfaceStyle, [[Int]])] = [
+      (.light, [black, [0, 0, 1], black]),
+      (.dark, [white, [1, 1, 0], stage == 0 ? [0, 1, 0] : [1, 0, 0], white]),
+    ]
+    // The new dark ink arrives while the paragraph is dark, and its glyphs stay the same.
+    for (style, expected) in stage == 0 ? looks : looks.reversed() {
+      window.overrideUserInterfaceStyle = style
+      if #available(iOS 17, *) { window.updateTraitsIfNeeded() }
+      let found = inks(pair.value)
+      check(found == expected, "inks \(found) in style \(style.rawValue)")
+    }
+    guard stage == 0 else {
+      report()
+      return
+    }
+    stage = 1
+    paintTicks = 0
+    button("Advance")?.sendActions(for: .touchUpInside)
+    DispatchQueue.main.async { self.next() }
+  }
+
   func readParagraph(_ host: SessionView) {
     func report() {
       writePaint([
