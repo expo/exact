@@ -62,7 +62,7 @@ fn runtime(
     deferred: bool,
     shell: bool,
     contexts: &BTreeMap<String, &str>,
-    late: &[String; 2],
+    late: &[String; 3],
 ) -> String {
     let restore = if groups.is_empty() {
         String::new()
@@ -133,14 +133,14 @@ fn runtime(
         )
     });
     // `n` stands in the control whose action it runs. A submit button also runs its form's. Some
-    // controls take a press through a listener and have no `onclick`.
+    // controls take a press through a listener and have no `onclick`, so `others` names them.
     let (late, waits) = if late.iter().all(String::is_empty) {
         (String::new(), "")
     } else {
-        let [press, submit] = late;
+        let [press, submit, others] = late;
         let why = "exact: a press from before the page was ready did nothing. Its command needs a more recent press.";
         (
-            format!("late=n=>{{const at=(e,sites)=>e&&sites&&RegExp(`^[nf]?(${{sites}})(?!\\d)`).test(e._k??e.dataset.k??e.dataset.x);for(let e=n;e&&e!==r;e=e.parentElement){{const form=e.type==='submit'&&e.form,late=at(e,'{press}')||at(form,'{submit}');if(late||e.onclick||form)return late&&!navigator.userActivation?.isActive&&!console.warn('{why}');}}}},"),
+            format!("late=n=>{{const at=(e,sites)=>e&&sites&&RegExp(`^[nf]?(${{sites}})(?!\\d)`).test(e._k??e.dataset.k??e.dataset.x);for(let e=n;e&&e!==r;e=e.parentElement){{const form=e.type==='submit'&&e.form,late=at(e,'{press}')||at(form,'{submit}');if(late||e.onclick||form||at(e,'{others}'))return late&&!navigator.userActivation?.isActive&&!console.warn('{why}');}}}},"),
             "&&!late(n)",
         )
     };

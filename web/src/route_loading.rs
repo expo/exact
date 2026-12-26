@@ -69,7 +69,8 @@ pub(crate) fn shell(
     wrote_notfound: bool,
     app: &[(bool, &'static str)],
 ) -> Option<Loading> {
-    if authored(plan, wrote_notfound).len() < 2 {
+    let authored = authored(plan, wrote_notfound);
+    if authored.len() < 2 {
         return None;
     }
     let mut loading = Loading::default();
@@ -87,7 +88,9 @@ pub(crate) fn shell(
     loading.separate = plan
         .routes
         .iter()
-        .map(|row| plan.str(row.name))
+        .enumerate()
+        .filter(|(index, _)| authored.contains(index))
+        .map(|(_, row)| plan.str(row.name))
         .filter(|name| {
             let module = regions["templates"][name].as_str();
             module.is_some_and(|path| files.get(&path[1..]).is_some_and(|js| view(js)))

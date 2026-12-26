@@ -87,12 +87,15 @@ component App:
     nav = push(nav, url)
   action edit:
     nav = replace(nav, "/?q=edit")
+  action add:
+    count = count + 100
   view:
     column:
       text count.toString() testId="count"
       text searchParam(top(nav), "q") testId="query"
       button "Edit" press=edit testId="edit"
       button "Next" press=visit("/solo") testId="next"
+      button "Add" press=add testId="add"
       link href="/solo" testId="plain":
         text "Plain"
       link href="/solo" press=visit("/solo") testId="link":
@@ -129,6 +132,9 @@ component App:
     .replace('      text count', `      button "Copy" press=copy testId="copy"
       button "Watched" press=copy hover=over testId="watched"
       input type="checkbox" checked=pointed press=copy aria-label="Boxed" testId="boxed"
+      row role="button" aria-label="Row" press=copy testId="row":
+        button "Over" press=add hover=over testId="over"
+        input type="checkbox" checked=pointed press=add aria-label="Inner" testId="inner"
       button "Part" press=visit("/solo#part") testId="part"
       text top(nav).fragment testId="fragment"
       column width=300 height=64 testId="card" gesture="swipe(both, knee=64, commit=110)" swipeleft=left
@@ -545,8 +551,75 @@ async function heldCopy(browser, recent, seed, control = 'copy') {
 const ranHeld = reading => assert.deepEqual(reading, {held: 1, count: '1', warnings: 0, again: 1});
 const droppedHeld = reading => assert.deepEqual(reading, {held: 0, count: '1', warnings: 1, again: 1});
 
-// Opens the solo view from `control` while its module cannot be fetched (`gone` answers 404):
-// the page after that, and after the module is back and the control is pressed again.
+// Presses a control inside a row whose own press copies text, too late for the row's command: the
+// count, to which the control's own press adds 100, the copies and the warnings.
+async function heldInside(browser, control, seed) {
+  let reading;
+  await withPublicationHost(sites.press.out, async origin => {
+    const {page, errors} = await openPage(browser);
+    await serveItems(page);
+    await seed?.(page);
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'userActivation', {value: {isActive: false}});
+      navigator.clipboard.writeText = async () => { window.copied = true; };
+    });
+    let warnings = 0;
+    page.on('console', message => { warnings += message.type() === 'warning'; });
+    const held = Promise.withResolvers();
+    await page.route('**/regions/**', async route => { await held.promise; await route.fallback(); });
+    await page.goto(origin, {waitUntil: 'domcontentloaded'});
+    await page.getByTestId(control).click();
+    await page.getByTestId('research').click();
+    held.resolve();
+    await texted(page, 'value', 'research');
+    reading = {count: await page.getByTestId('count').textContent(), copied: await page.evaluate(() => !!window.copied), warnings};
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+  return reading;
+}
+const ranInside = reading => assert.deepEqual(reading, {count: '101', copied: false, warnings: 0});
+
+// Opens the solo view from `control` after its file is gone, and presses Add before the server says
+// so: the address, the count and the documents opened.
+async function actedMeanwhile(browser, name, control, seed) {
+  let reading;
+  const site = sites[name], {solo} = site.regions.templates;
+  await withPublicationHost(site.out, async origin => {
+    const {page, errors} = await openPage(browser);
+    await serveItems(page);
+    await seed?.(page);
+    let documents = 0;
+    page.on('request', request => { documents += request.isNavigationRequest(); });
+    const asked = Promise.withResolvers(), answer = Promise.withResolvers(), answered = Promise.withResolvers();
+    await page.route('**' + solo, async route => {
+      if (route.request().method() !== 'HEAD') return route.fulfill({status: 404});
+      asked.resolve();
+      await answer.promise;
+      await route.fulfill({status: 404});
+      answered.resolve();
+    });
+    await page.goto(origin);
+    await page.waitForFunction(() => !!document.querySelector('[data-testid=next]').onclick);
+    await page.getByTestId('research').click();
+    await texted(page, 'value', 'research');
+    await page.getByTestId(control).click();
+    await asked.promise;
+    await page.getByTestId('add').click();
+    await texted(page, 'count', '101');
+    answer.resolve();
+    await answered.promise;
+    await page.waitForTimeout(300);
+    reading = {url: page.url().slice(origin.length - 1), count: await page.getByTestId('count').textContent(), documents, errors};
+    await page.close();
+  });
+  return reading;
+}
+const keptAct = reading => assert.deepEqual(reading, {url: '/research', count: '101', documents: 1, errors: []});
+
+// Opens the solo view from `control` while its module cannot be fetched (`gone` answers 404, or a page in
+// place of the script if it is 'page'): the page after that, and after
+// the module is back and the control is pressed again.
 async function failedView(browser, name, control, gone, seed) {
   let reading;
   const site = sites[name], {solo} = site.regions.templates;
@@ -556,7 +629,8 @@ async function failedView(browser, name, control, gone, seed) {
     await seed?.(page);
     let documents = 0, lost = true;
     page.on('request', request => { documents += request.isNavigationRequest(); });
-    await page.route('**' + solo, route => !lost ? route.fallback() : gone ? route.fulfill({status: 404}) : route.abort());
+    await page.route('**' + solo, route => !lost ? route.fallback() : !gone ? route.abort() :
+      route.fulfill(gone === 'page' ? {contentType: 'text/html', body: '<!doctype html>'} : {status: 404}));
     await page.goto(origin);
     await page.waitForFunction(() => !!document.querySelector('[data-testid=next]').onclick);
     await page.getByTestId('research').click();
@@ -759,6 +833,7 @@ for (const engine of Object.keys(engines)) {
       ranHeld(await heldCopy(browser, true, null, control));
       droppedHeld(await heldCopy(browser, false, null, control));
     }));
+    for (const control of ['over', 'inner']) ranInside(await heldInside(browser, control));
   }, 60000);
 
   test(`${engine} a client shell runs a gesture and a live reader under its policy`, async () => {
@@ -791,6 +866,8 @@ for (const engine of Object.keys(engines)) {
         failedAsStated(await failedView(browser, name, control, gone), control, gone))));
       // The new document keeps the fragment that the action named.
       if (name === 'press') failedAsStated(await failedView(browser, name, 'part', true), 'part', true);
+      failedAsStated(await failedView(browser, name, 'next', 'page'), 'next', 'page');
+      for (const control of ['next', 'plain']) keptAct(await actedMeanwhile(browser, name, control));
     }, 60000);
   }
 
@@ -1377,7 +1454,23 @@ test('the failed-view check refuses a runtime that only reports the failure', as
   const browser = await suiteBrowser('chromium', engines.chromium);
   for (const gone of [false, true]) {
     const reading = await failedView(browser, 'press', 'plain', gone, page => seedRuntime(page, sites.press, text =>
-      replaceOnce(text, "console.error(error);fetch('/'+error.path", "console.error(error);return;fetch('/'+error.path")));
+      replaceOnce(text, "fetch('/'+error.path", "return;fetch('/'+error.path")));
     assert.throws(() => failedAsStated(reading, 'plain', gone));
+  }
+}, 120000);
+test('the inner-press check refuses a runtime that asks only for onclick', async () => {
+  const browser = await suiteBrowser('chromium', engines.chromium);
+  for (const control of ['over', 'inner']) {
+    const reading = await heldInside(browser, control, page => seedRuntime(page, sites.press, text =>
+      text.replace(/\|\|form\|\|at\(e,'[\d|]+'\)/, '||form')));
+    assert.throws(() => ranInside(reading), control);
+  }
+}, 120000);
+test('the failed-view check refuses a runtime that forgets what the person did meanwhile', async () => {
+  const browser = await suiteBrowser('chromium', engines.chromium);
+  for (const name of ['press', 'form']) {
+    const reading = await actedMeanwhile(browser, name, 'next', page => seedRuntime(page, sites[name], text =>
+      replaceOnce(text, 'if(turns!==regionTurns)gone=false;', '')));
+    assert.throws(() => keptAct(reading), name);
   }
 }, 120000);

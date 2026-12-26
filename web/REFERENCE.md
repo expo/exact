@@ -432,12 +432,14 @@ Other large views load on first use, so opening an unvisited screen can
 require a connection. If the download fails, the page and its address stay
 as they were, the console names the error, and the next press tries again.
 If the server no longer has the file, as after a new release, the browser
-opens the screen as a new page and unsaved state is lost.
+opens the screen as a new page and unsaved state is lost. A press during that
+check keeps the page and its state instead.
 
 A press from before the page is ready runs once it is. The browser allows
 some commands, such as `copyText` and `openURL`, only shortly after a press.
 If the page takes longer than that, it drops a press that can reach such a
-command or an operation of an app module, and warns in the console.
+command or a module operation that can need a press, and warns in the
+console. An `async` operation of a `local/*` module needs none.
 
 Direct comparisons such as `if top(nav).name == "item":` let the build
 identify a route's view without rendering it. A derived condition can
@@ -446,7 +448,8 @@ splits only if it sends data or a request reads the route. Shells with extra
 documents, route guards, declared tabs, a drawing, a world, a height drag or
 no qualifying views keep one script. So does an app whose own module or
 installed provider has code that can start a worker, run Wasm or `eval`, or
-load a script.
+load a script. An app with a live Markdown reader splits in that case too,
+because its page has the same policy without the split.
 
 In the output of `exact --static-web build APP --out dist --json`,
 `result.route_loading.separate` lists the routes whose views load on first

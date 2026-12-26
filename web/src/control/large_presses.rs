@@ -175,24 +175,31 @@ fn settled(plan: &Plan, codes: Vec<Code>, moving: &BTreeSet<u32>) -> bool {
 }
 
 /// The controls whose press, and the fields whose submit, can reach a command, or a module's
-/// operation, that the browser refuses without a recent press.
-pub(crate) fn late_presses(plan: &Plan) -> [String; 2] {
-    let calls = !plan.facts.modules.can_share_data();
+/// operation, that the browser refuses without a recent press. Then the other controls with a
+/// press, if there are any of the first two.
+pub(crate) fn late_presses(plan: &Plan) -> [String; 3] {
+    let modules = &plan.facts.modules;
     let needs = |i: &Instruction| match i.op {
         Opcode::Command => {
             crate::commands::needs_activation(plan, plan.str(StrId(i.args[0] as u32)))
         }
-        Opcode::Send => calls && !fetched(plan, StrId(i.args[1] as u32)),
+        Opcode::Send => modules.needs_press(plan, plan.str(StrId(i.args[1] as u32))),
         _ => false,
     };
-    [EventKind::Press, EventKind::Submit].map(|event| {
-        let late = plan.nodes.iter().enumerate().filter(|(_, node)| {
-            authored(plan, node)
-                .filter(|h| h.event == event)
-                .any(|h| active::walk(plan, codes(plan, h)).iter().any(needs))
+    let sites = |event, late| {
+        let sites = plan.nodes.iter().enumerate().filter(move |(_, node)| {
+            let mut own = authored(plan, node).filter(|h| h.event == event).peekable();
+            own.peek().is_some()
+                && own.any(|h| active::walk(plan, codes(plan, h)).iter().any(needs)) == late
         });
-        places(&late.map(|(site, _)| site).collect())
-    })
+        places(&sites.map(|(site, _)| site).collect())
+    };
+    let late = [EventKind::Press, EventKind::Submit].map(|event| sites(event, true));
+    let others = optional(late.iter().any(|sites| !sites.is_empty()), || {
+        sites(EventKind::Press, false)
+    });
+    let [press, submit] = late;
+    [press, submit, others]
 }
 
 /// Whether the app declares this source with a `url`. The browser, a module or a game answers

@@ -67,6 +67,9 @@ pub(crate) struct Modules {
     /// An action can reach `copyText`, and the app has its grant.
     pub(crate) copies: bool,
     needs_activation: bool,
+    /// The operations of `local/*` packages that their schema lets run without a recent press,
+    /// each with its extension.
+    press_free: BTreeSet<(String, String)>,
     /// A script of the app or of a provider can need more than the policy of a split page admits.
     beyond_policy: bool,
     /// A `local/*` provider can start a worker of `modules/web`.
@@ -92,6 +95,23 @@ impl Modules {
     /// Held clicks in a shared document cannot supply transient activation.
     pub(crate) fn can_share_data(&self) -> bool {
         !self.needs_activation && self.loaders.keys().all(|id| id.starts_with("local/"))
+    }
+
+    /// Whether the browser can refuse what this operation does without a recent press. Only the
+    /// schema of a `local/*` package can rule that out. The adapter of a standard package can need
+    /// a press that its schema does not state.
+    pub(crate) fn needs_press(&self, plan: &Plan, name: &str) -> bool {
+        if let Some(row) = plan.module_named(name) {
+            let of = |id| plan.str(id).to_owned();
+            return !self
+                .press_free
+                .contains(&(of(row.extension), of(row.declared)));
+        }
+        // Without `app-sources`, `app.ts` can use no browser interface except through a `local/*`
+        // operation that it imports.
+        let app = &plan.facts.app_module;
+        app.has_source(name)
+            && (app.has_owned_sources() || app.local_imports && self.needs_activation)
     }
 
     /// Whether the app's module files run under a split client shell's policy. A page with a live
@@ -390,6 +410,10 @@ impl Modules {
         for (ext, pkg) in own {
             let bundle = local::bundle(plan, app, pkg, &mut views, assets, &mut local_grants)?;
             modules.needs_activation |= bundle.needs_activation;
+            let free = bundle.press_free.into_iter();
+            modules
+                .press_free
+                .extend(free.map(|op| (ext.to_owned(), op)));
             modules.local_workers |= bundle.workers;
             loaders.insert(ext.to_owned(), bundle.path);
         }
@@ -908,19 +932,25 @@ fn beyond_policy(path: &str, js: &[u8], workers: bool) -> bool {
     const WORKERS: [&str; 3] = ["Worker", "SharedWorker", "serviceWorker"];
     const NAMES: [&str; 4] = ["WebAssembly", "importScripts", "eval", "Function"];
     let text = String::from_utf8_lossy(js);
+    // An element name and a scheme can have capitals.
+    let lower = text.to_ascii_lowercase();
     let script = ["\"script\"", "'script'", "`script`"];
-    // `import x from "https://…"` and `import("https://…")`.
+    // `import x from "https://…"` and `import("//…")`.
     let remote = |(at, _): (usize, &str)| {
-        let before = text[..at].trim_end_matches(['"', '\'', '`']).trim_end();
+        let before = lower[..at].trim_end_matches("https:");
+        let before = before.trim_end_matches("http:");
+        let Some(before) = before.strip_suffix(['"', '\'', '`']) else {
+            return false;
+        };
         ["from", "import", "import("]
             .iter()
-            .any(|import| before.ends_with(import))
+            .any(|import| before.trim_end().ends_with(import))
     };
     path.ends_with(".wasm")
         || NAMES.iter().any(|name| word(&text, name))
         || !workers && WORKERS.iter().any(|name| word(&text, name))
-        || script.iter().any(|tag| text.contains(tag))
-        || text.match_indices("http").any(remote)
+        || script.iter().any(|tag| lower.contains(tag))
+        || lower.match_indices("//").any(remote)
 }
 
 pub(crate) fn app_sources(manifest: &Value) -> bool {
@@ -1010,9 +1040,13 @@ mod tests {
             ("a.js", "await WebAssembly.instantiate(bytes)", true),
             ("a.js", "new Function('return 1')", true),
             ("a.js", "document.createElement('script')", true),
+            ("a.js", "document.createElement('SCRIPT')", true),
             ("a.js", "import x from 'https://cdn.example/x.js'", true),
             ("a.js", "await import(`https://cdn.example/x.js`)", true),
+            ("a.js", "await import('//cdn.example/x.js')", true),
+            ("a.js", "import x from 'HTTPS://cdn.example/x.js'", true),
             ("a.js", "await fetch('https://api.example/x')", false),
+            ("a.js", "import x from './x.js' // the local one", false),
             ("a.wasm", "", true),
         ] {
             let named = |workers| super::beyond_policy(path, js.as_bytes(), workers);

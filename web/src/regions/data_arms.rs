@@ -10,7 +10,8 @@
 //! An ordinary action stays refused until a new attempt (LLP 1177.022 I1).
 //! If the browser has already moved to the address, a failed fetch goes back to the visit that
 //! the page shows. If the server answers without the file, a new release has replaced it, and
-//! the page loads the document of the address (`view-failed.js`).
+//! the page loads the document of the address (`view-failed.js`). A turn that ran before the
+//! server answered can hold newer state, and then the page stays.
 //! A document that a guard refuses is empty by then. It opens the page that the guard names as a
 //! document of its own.
 //! A document loads its own routes before activation.
@@ -27,7 +28,7 @@ pub(super) const ARM_EXPORT: &str = "export function regionArm($a){";
 pub(super) const ARM_BYTES: usize = 1_024;
 const HEAD: &str = "function regionLibrary($c){";
 /// The names the moved views add to the library and read from the runtime module.
-const NAMES: [&str; 12] = [
+const NAMES: [&str; 13] = [
     "regionTurn",
     "regionWait",
     "regionArm",
@@ -38,6 +39,7 @@ const NAMES: [&str; 12] = [
     "regionLoaded",
     "regionModule",
     "regionShown",
+    "regionTurns",
     "regionSeen",
     "regionFailed",
 ];

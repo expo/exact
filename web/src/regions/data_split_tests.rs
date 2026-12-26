@@ -904,6 +904,85 @@ fn a_client_shell_splits_with_a_press_command_a_mode_media_motion_or_a_module() 
     }
 }
 
+/// The compiler writes a `notfound` route for an app that draws its stack. The report lists only
+/// the routes of the author.
+#[test]
+fn a_client_shell_leaves_out_the_notfound_route_that_the_compiler_wrote() {
+    let mut source = String::from(
+        r#"component App:
+  action visit(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString():
+      for e in stack(nav) key=e.id:
+        column navigationKey=e.id.toString():
+          button "Next" press=visit("/page1")
+"#,
+    );
+    let pages: Vec<String> = (1..8).map(|i| format!("page{i}")).collect();
+    for page in &pages {
+        source.push_str(&format!("          if e.name == \"{page}\":\n"));
+        for row in 0..48 {
+            source.push_str(&format!("            text \"Screen {page} row {row}\"\n"));
+        }
+    }
+    let app = local_app(true, &source);
+    let dir = app.path().to_str().unwrap();
+    let (result, _temp) = publish(dir, ColdEntries::Automatic, Default::default());
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let result = &result.result;
+    assert!(result["regions"]["templates"]["notfound"].is_string());
+    let separate = &result["route_loading"]["separate"];
+    assert_eq!(separate, &serde_json::json!(pages));
+}
+
+/// Each app also has a module, or another operation, that the browser can refuse late.
+#[test]
+fn a_held_press_waits_only_for_the_operation_it_calls() {
+    use serde_json::json;
+    let late = |app: &tempfile::TempDir, files: &[(&str, &str)]| {
+        for (path, text) in files {
+            let path = app.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let dir = app.path().to_str().unwrap();
+        let (result, temp) = publish(dir, ColdEntries::Automatic, Default::default());
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let runtime = result.result["regions"]["continuation"].as_str().unwrap();
+        let runtime = std::fs::read_to_string(site(&temp).join(&runtime[1..])).unwrap();
+        runtime.contains("!late(n)")
+    };
+    let twice = format!("{TWICE_TS}n * 2 }}; }}\n");
+    let send = local_routes(true, 48);
+    let top = format!("use networkChanges, NetworkState from \"@exact/device\"\n{OUT}");
+    let action = format!("  resource link = networkChanges() as shape NetworkState\n{SEND}");
+    let button = "      text link.connection\n      button \"Twice\" press=ask\n";
+    let packages = json!({"packages": ["@exact/device"]});
+    shell_with(&send, packages, [&top, &action, button]);
+    assert!(!late(&send, &[("app.ts", &twice)]));
+    let files = [
+        (
+            "modules/bell/module.contract",
+            "module:\n  async tune() -> unit\n  present ring() -> unit\n",
+        ),
+        (
+            "modules/bell/web/index.mjs",
+            "export async function tune() {}\nexport async function ring() {}\n",
+        ),
+    ];
+    for (name, gated) in [("tune", false), ("ring", true)] {
+        let app = local_routes(true, 48);
+        let parts = [
+            &format!("use {name} from \"local/bell\"\n"),
+            &format!("  action press:\n    {name}()\n"),
+            "      button \"Bell\" press=press\n",
+        ];
+        shell_with(&app, json!({"packages": ["local/bell"]}), parts);
+        assert_eq!(late(&app, &files), gated, "{name}");
+    }
+}
+
 #[test]
 fn a_whole_client_shell_names_its_reasons() {
     use serde_json::json;
