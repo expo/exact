@@ -513,11 +513,10 @@ names: day, today, clock, time, Date, exactTime
 
 With `resource time = exactTime()`, read `time.epochAtZero + performanceNow()` when
 writing an entry. A display clock can be a minute behind at midnight. `time.utcOffset`
-is the offset now. For a stored or imported time, `utcOffsetAt(at, time.timeZone)` gives
-the reader’s offset at that instant in minutes east of UTC, so a time in July reads the
-same in December. It returns `none` for an unknown zone or invalid instant. Use the
-result in `formatTime(at, offset, "short")`, and in `formatDate(at, offset, "iso")` for
-a day key such as `"2026-03-14"`.
+is the offset now. For a stored or imported time, pass `time.timeZone` in its place, so a
+time in July reads the same in December: `formatTime(at, time.timeZone, "short")`,
+`formatDay(at, shown, time.timeZone, "day")`, and `formatDate(at, time.timeZone, "iso")` for
+a day key such as `"2026-03-14"`. An unknown zone or invalid instant prints `""`.
 
 ```contract
 component App

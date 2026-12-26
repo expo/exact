@@ -158,6 +158,30 @@ fn a_length_of_time_is_shown_in_whole_units() {
     }
 }
 
+#[test]
+fn a_zone_is_a_string_and_an_offset_is_a_number() {
+    let app = |ty: &str, zone: &str, call: &str| {
+        contract::compile(&format!(
+            "type Row = {{\n  zone: {ty},\n}}\ncomponent App:\n  state row = Row(zone={zone})\n  view:\n    text {call}\n"
+        ))
+    };
+    for call in [
+        r#"formatDay(0, 0, row.zone, "day")"#,
+        r#"formatDate(0, row.zone, "iso")"#,
+        r#"formatTime(0, row.zone, "short")"#,
+    ] {
+        app("string", r#""Asia/Kolkata""#, call).unwrap();
+        app("number", "330", call).unwrap();
+        let error = app("string?", "none", call).unwrap_err();
+        assert_eq!(error.id, "type-argument", "{call}: {error}");
+        assert!(error.message.contains("names a time zone"), "{error}");
+        assert!(app("number | string", "330", call).is_err(), "{call}");
+    }
+    // Only the offset takes a name.
+    let error = app("string", r#""UTC""#, r#"formatDay(0, row.zone, 0, "day")"#).unwrap_err();
+    assert_eq!(error.id, "type-argument", "{error}");
+}
+
 /// D9: a style is a string literal the roster lists, written at the call.
 #[test]
 fn a_style_is_a_listed_literal() {
@@ -188,6 +212,10 @@ fn a_style_is_a_listed_literal() {
     ] {
         assert!(message.contains(fragment), "{message}");
     }
+    refused(
+        r#"formatTime(createdAt, offset, "short")"#,
+        r#"formatTime(createdAt, "en-US", "short")"#,
+    );
     refused(r#""compact")"#, r#"(likes > 1 ? "compact" : "compact"))"#);
     refused(r#"offset, "short")"#, r#"offset, `short`)"#);
     // LLP 1116.020 D8: `formatDay`'s mode likewise.

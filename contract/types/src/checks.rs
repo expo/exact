@@ -31,6 +31,23 @@ pub(super) fn roster_accepts(f: exact_plan::Stdlib, spec: &str, t: &Ty) -> bool 
     }
 }
 
+/// The parameter of `f` that takes minutes east of UTC, or the name of an IANA zone.
+pub fn offset_param(f: exact_plan::Stdlib) -> Option<usize> {
+    use exact_plan::Stdlib;
+    match f {
+        Stdlib::FormatTime | Stdlib::FormatDate => Some(1),
+        Stdlib::FormatDay => Some(2),
+        _ => None,
+    }
+}
+
+/// Whether text is a language and region such as `en-US`, the web's first
+/// argument for a format and never a zone.
+pub(super) fn names_a_language(arg: &Expr) -> bool {
+    matches!(arg, Expr::Str(s, _) if matches!(s.as_bytes(), [a, b, b'-', c, d]
+        if [a, b].iter().all(|x| x.is_ascii_lowercase()) && [c, d].iter().all(|x| x.is_ascii_uppercase())))
+}
+
 /// A roster parameter as a refusal spells it.
 pub(super) fn roster_spelling(f: exact_plan::Stdlib, spec: &str) -> &str {
     use exact_plan::Stdlib;
