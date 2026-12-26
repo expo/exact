@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from itertools import groupby
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -309,6 +310,7 @@ def scales(shown):
     # each scale. In another one, Wayland's points can be up to half a pixel away from the pixels.
     until("maximised window", lambda: shell.key(SUPER, UP) or (
         shown.lines((WIDTH, HEIGHT), "maximised")[0] == LEFT))
+    old = None
     for scale in (1.0, 2.0, 1.5, 1.25):
         since = shown.now()
         shell.scale(scale)
@@ -328,8 +330,11 @@ def scales(shown):
         # A point further down the canvas starts at another part of a pixel.
         shell.key(KEY_M)
         until("moved canvas", lambda: shown.lines(size, f"moved at scale {scale}")[1] != top)
-        drew = set(shown.told(since, "drew"))
-        assert drew <= {f"drew {size[0]} {size[1]} {scale:g}"}, (scale, drew)
+        new = f"drew {size[0]} {size[1]} {scale:g}"
+        # A draw at the old scale can still come first, for the pointer that left the canvas.
+        drew = [line for line, _ in groupby(shown.told(since, "drew"))]
+        assert drew in ([new], [old, new]), (scale, drew)
+        old = new
         print(f"scale {scale}: {size[0]} by {size[1]} pixels", flush=True)
         # The next scale would move the page under the pointer, and the surface draws for each move.
         shell.move(0, 0)
