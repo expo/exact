@@ -312,8 +312,10 @@ component App
                     image "symbol:forward-chevron"
         if e.name == "recipe"
           column navigationKey=`${e.id}` position="absolute" inset=0
-            header padding="8px 16px"
-              text e.params.name role="heading" aria-level=2
+            header display="flex" align-items="center" gap=8 padding="8px 16px"
+              button id="back" press=back aria-label="Back"
+                image "symbol:back"
+              text e.params.name role="heading" aria-level=2 flex=1
             text "Two eggs, a cup of flour, a cup of milk." padding=16 testId="recipe-body"
 ```
 
