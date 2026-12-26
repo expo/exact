@@ -532,10 +532,15 @@ object PlainStubParityTest {
             .arg(&plain_compile_cp)
             .arg(format!("-Xfriend-paths={}", stub_classes.display()))
             .arg(&plain_test_src)
+            .arg(root.join("android/hybrid/app/src/main/java/exact/android/scroll/ScrollDrags.kt"))
             .arg("-d")
             .arg(&plain_test_classes),
         "kotlinc PlainStubParityTest against stub_classes",
     );
+    // An app that hears drags need not place its lists. Its package has no placement classes.
+    let drags = fs::read(plain_test_classes.join("exact/android/ScrollDrags.class")).unwrap();
+    let placement = b"exact/android/PlacementStub";
+    assert!(!drags.windows(placement.len()).any(|w| w == placement));
     fs::remove_file(stub_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/SelectMenuStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();

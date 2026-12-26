@@ -32,7 +32,7 @@ internal class ScrollDrags(private val view: ExactCanvasView, private val scene:
         if (node == null) return
         val density = view.primitives.density
         // Core can have moved the rows under this finger. The canvas's own offset follows later.
-        val shift = scene.placements.shownScrollY(scene, node) - node.scrollY
+        val shift = if (LIST_PLACEMENT) scene.placements.shownScrollY(scene, node) - node.scrollY else 0f
         var left = node.scrollX
         var top = node.scrollY
         // A fling against an edge ends where it starts.
