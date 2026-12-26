@@ -378,7 +378,7 @@ color-profile = "color-profile" "--" NAME row ;
   Linux and Windows refuse `sound` declarations and these commands, as do iOS and macOS apps with `worlds` or a `collection`, iOS apps with a `canvas` drawer, and the shared and prebuilt iOS hosts. To hear declared sounds on iOS, [build a standalone app](platforms/ios.md#build-a-standalone-simulator-app). Installed Android toolchains and the Windows builder refuse them too, so build the Android app from a source checkout or [install the audio module](../../@main/modules/AUTHORING.md#schedule-short-sounds).
 - `timeline Beat` names an animation clock. The compiler reads `animation-timeline=Beat` as `-exact-clock(Beat)`. All five hosts refuse that clock. The web accepts [CSS scroll and view timelines](../../@main/web/ELEMENTS-AND-STYLES.md) such as `animation-timeline="--feed"`, `animation-timeline="scroll()"` and `animation-timeline="view()"`. On iOS, give the scroller a name with `scroll-timeline="--feed y"` and set `animation-timeline="--feed"` on the animated view.
 - `decoration` [colours a range](#decorations) in a plain `textarea` on iOS.
-- `atom` shows part of a text as an inline label. On iOS and macOS a [`textarea` or a Markdown `text`](#atoms) draws it, and on the web a [`textarea`](../../@main/web/DATA.md#edit-plain-text-with-mentions) does. It takes `prefix="@"`, or `link="user:"` or `link="relative"` with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. The web takes an atom's colours from `atomFaces` and refuses style rows on the declaration.
+- `atom` shows part of a text as an inline label. On iOS and macOS a [`textarea` or a Markdown `text`](#atoms) draws it. So does the web, in a [`textarea`](../../@main/web/DATA.md#edit-plain-text-with-mentions) or a [Markdown `text`](../../@main/web/DATA.md#open-something-from-a-label-in-a-message). It takes `prefix="@"`, or `link="user:"` or `link="relative"` with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. The web takes an atom's colours from `atomFaces` and refuses style rows on the declaration.
 - `color-profile` registers an ICC profile with `src="assets/…"` and optional `rendering-intent` (`"relative-colorimetric"`, `"absolute-colorimetric"`, `"perceptual"` or `"saturation"`).
 
 ### decorations
@@ -437,7 +437,7 @@ A link with a declared scheme is a pill even without a face, so `atomFaces=[]` i
 
 The declaration takes `color`, `background-color`, `border`, `border-radius` in px, `text-decoration-line`, `padding-inline`, `gap` and `-exact-icon-size`. Both hosts refuse `outline` and do not use `:hover` or `:checked`.
 
-A line can break before or after a pill but not inside it. A pill wider than its line shortens its label. Copying from a text with `user-select="text"` gives the Markdown source of each pill. A press on a pill does nothing.
+A line can break before or after a pill but not inside it. A pill wider than its line shortens its label. Copying from a text with `user-select="text"` gives the Markdown source of each pill on iOS and macOS, and its label on the web.
 
 In a `textarea` the value stays the Markdown source. An arrow key passes a pill in one step. Backspace selects a pill, and a second Backspace deletes it. The pill stays while you edit the paragraph around it.
 
@@ -453,6 +453,32 @@ component Recipients:
   view:
     textarea value=to input=edit atoms="mention" atomFaces=[AtomFace(source="@ada", label="Ada", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="")] aria-label="To"
 ```
+
+#### Press a pill
+
+On iOS and macOS, `atompress` on the `text` or the `textarea` runs an action when a person presses one of its pills. It needs `atoms` on the same element. The press does not reach a `press` around the text.
+
+```contract
+atom who link="who:"
+atom tag link="tag:" role="none"
+
+component App:
+  state open = ""
+  state draft = "Ask [Sam](who:1) about [new](tag:7)"
+  action pressed(e: AtomEvent):
+    open = e.href
+  view:
+    column:
+      text "By [Sam](who:1)" markup="markdown" atoms="who" atomFaces=[] atompress=pressed
+      textarea bind=draft markup="markdown" atoms="who tag" atomFaces=[] atompress=pressed aria-label="Message"
+      text open
+```
+
+The [`AtomEvent`](#event-records) names the pill. `kind` is its declaration and `source` its whole token. `href` is the link's address as the Markdown writes it, or `""` for a `prefix` token. `start` and `end` are the token's place in the Markdown when the person pressed, in UTF-16 units. A press opens nothing by itself, also not a web address. Call `openURL(e.href)` or go to a page in the action.
+
+The `role` of the declaration decides what a pill is. With `role="button"`, which it has when you leave `role` out, or `role="link"`, a person can press it, and VoiceOver reads it as a button or a link of its own. With `role="none"` it cannot be pressed. Give that role to a pill that only shows something.
+
+In a field a press leaves the selection and the focus as they are. For a pill that a person can remove, put the button beside the field: a pill has no part of its own to press. In a `text` on macOS, Tab stops at each of these pills where it [stops at a button](accessibility.md#focus), and Return presses one. Space also presses one whose role is `"button"`.
 
 iOS and macOS refuse `atoms` without `atomFaces`. The other native targets refuse them everywhere. An app that uses `atomFaces` also links the image loader, because an icon can be a picture.
 
@@ -1423,7 +1449,7 @@ The web follows the document direction. On native hosts, give each button a fixe
 | Over the button | `center` |
 | Not set | `none` |
 
-On the web, use [`anchor-name` and `position-anchor`](interactions.md#popovers) to choose another box in place of the button. `span-right` starts the popover at the anchor’s left edge and extends it to the right. The other `span-` values follow the same pattern.
+On the web, iOS, macOS and Linux, use [`anchor-name` and `position-anchor`](interactions.md#popovers) to choose another box in place of the button. `span-right` starts the popover at the anchor’s left edge and extends it to the right. The other `span-` values follow the same pattern.
 
 ## Events
 
@@ -1466,7 +1492,8 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `selectionchange` | A text field | | `InputEvent` | Web, iOS, macOS |
 | `selectionchange` | A `text` | | `Selection` | Web, macOS |
 | `selectionchange` | A [preview column with `data-markdown-source`](../../@main/web/DATA.md#quote-across-a-markdown-preview) | | `Selection` | Web |
-| `atompress` | Text or a field with `atoms` | | `AtomEvent` | None yet |
+| `atompress` | Text with `atoms` | | `AtomEvent` | [Web](../../@main/web/DATA.md#open-something-from-a-label-in-a-message), [iOS and macOS](#press-a-pill) |
+| `atompress` | A field with `atoms` | | `AtomEvent` | [iOS and macOS](#press-a-pill) |
 
 `select` on a text field always passes its record, so its action must take it.
 

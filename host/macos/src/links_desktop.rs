@@ -211,6 +211,11 @@ struct MacExportCommand {
     swift_sources!(swift; selected.archive_plan.inline_atoms => [
         include_str!("../../../apple/fonts/AtomPill.swift"),
         include_str!("../swift/AtomText.swift"),
+        if selected.archive_plan.atom_press {
+            concat!(include_str!("../../../apple/fonts/AtomPress.swift"), include_str!("../swift/AtomPress.swift"))
+        } else {
+            include_str!("../../../apple/fonts/NoAtomPress.swift")
+        },
         optional(selected.text_selection && selected.native_hints, include_str!("../swift/AtomReader.swift"))
     ]);
     swift_sources!(swift; selected.inline_paragraphs || selected.origin => [
@@ -698,6 +703,10 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
 }"#], "false";
     }
 
+    hooks! { swift, selected.toolbar_menus();
+        "toolbarMenuButton(_ title: String, _ target: AnyObject, _ action: Selector) -> NSButton?" =>
+            "MacToolbarMenuButton(title: title, target: target, action: action)", "nil";
+    }
     hooks! { swift, selected.context_menus && selected.native_hints;
         "snapshotContextMenuTarget(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{
   let row: ExactSceneContextMenu? = snapshot.row(id, .contextmenu)
