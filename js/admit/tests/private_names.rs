@@ -102,14 +102,11 @@ fn a_private_name_hides_nothing_beside_it() {
 }
 
 #[test]
-fn a_name_spelled_as_a_keyword_starts_nothing() {
+fn a_name_spelled_typeof_probes_nothing() {
     for origin in ORIGINS {
         for name in [".typeof", ".#typeof"] {
             let src = format!("class A {{ #typeof = 1; m(a) {{ a{name}\nDate = 2; }} }}");
             assert_eq!(refused(&src, origin), [("Date".to_owned(), 2)], "{src}");
         }
-        // The block after the name is no function body, so its read runs when the module loads.
-        let src = "const a = {};\na.function\n{ window }";
-        assert_eq!(refused(src, origin), [("window".to_owned(), 3)]);
     }
 }

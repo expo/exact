@@ -245,9 +245,7 @@ fn inspect(
                 &tokens[i - 1].kind,
                 TokKind::Ident(id) if matches!(id.as_ref(), "export" | "default" | "async")
             );
-        let is_name = follows_name_op(&tokens, i);
         match &tok.kind {
-            TokKind::Ident(_) if is_name => {}
             TokKind::Ident(id) if id == "async" => {
                 pending_async = true;
             }
@@ -360,6 +358,7 @@ fn inspect(
         let top_brace = brace_flags.last().copied().unwrap_or(0);
         let in_obj_literal = top_brace & BRACE_OBJ != 0;
         let in_class_body = top_brace & BRACE_CLASS != 0;
+        let is_name = follows_name_op(&tokens, i);
         let prev_is_typeof = i > 0
             && matches!(&tokens[i - 1].kind, TokKind::Ident(id) if id == "typeof")
             && !follows_name_op(&tokens, i - 1)
