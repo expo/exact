@@ -213,7 +213,12 @@ pub fn verify(
 ) -> Result<Receipt, Refusal> {
     options.wanted()?;
     let entry = app.join("app.contract");
-    let (plan, map, collection) = match contract::compile_path_for_verification(&entry) {
+    // A host's own engine names its platform itself.
+    let mut session = match options.built {
+        Built::Host(_) => contract::CompileSession::new(),
+        Built::Development => contract::CompileSession::for_target(None),
+    };
+    let (plan, map, collection) = match session.compile_path_for_verification(&entry) {
         Ok((plan, map)) => (plan, map, false),
         Err(error) if error.id == "lower-collection-port" => {
             if matches!(options.built, Built::Host(_)) {
@@ -221,8 +226,12 @@ pub fn verify(
                     "Select hostless verification for an origin collection.".into(),
                 ));
             }
-            let origin = contract::compile_path_collection_mapped(&entry)
+            let sites = contract_lower::CaptureSites::WithOmissions;
+            let origin = (session.compile_path_captured(&entry, sites))
                 .map_err(|why| Refusal::NoApp(why.to_string()))?;
+            let contract::PortCompiled::Collection(origin) = origin else {
+                return Err(Refusal::NoApp("the app changed while it compiled".into()));
+            };
             (origin.plan.plan().clone(), origin.map, true)
         }
         Err(error) => return Err(Refusal::NoApp(error.to_string())),

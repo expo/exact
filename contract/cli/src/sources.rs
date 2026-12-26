@@ -384,8 +384,8 @@ impl Loader<'_, '_> {
                 file.library_packages = library.packages;
                 file.design = design;
                 file.package_designs = package_designs;
-                // A test session answers `exactPage().platform` with the platform it runs on.
-                let tested = (self.cx.authored_test).then_some(exact_plan::page::HOST_PLATFORM);
+                // A test without a target answers `exactPage().platform` as the web.
+                let tested = self.cx.authored_test.then_some("web");
                 let selected = self
                     .cx
                     .page_target

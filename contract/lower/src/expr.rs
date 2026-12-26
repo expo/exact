@@ -914,14 +914,16 @@ fn compile_call(
         crate::formats::time_zones(&mut l.b, &args[f.arity() - 1]);
     }
     if f.platform() {
-        match l.cx.shortcut_platform {
-            Some("web") => {
-                asm.load_resource(l.keyboard()?).field(0);
-            }
-            host => {
-                asm.str(l.b.str(host.unwrap_or(exact_plan::page::HOST_PLATFORM)));
-            }
-        }
+        let platform = match l.cx.shortcut_platform {
+            Some("web") if !l.cx.hostless => None,
+            // No browser reports a keyboard, so `Mod` is Control as on one that is not Apple's.
+            Some("web") | None if l.cx.hostless => Some("linux"),
+            host => Some(host.unwrap_or(exact_plan::page::HOST_PLATFORM)),
+        };
+        match platform {
+            Some(name) => asm.str(l.b.str(name)),
+            None => asm.load_resource(l.keyboard()?).field(0),
+        };
     }
     if f.localized() {
         if let (Stdlib::FormatDate, Some(Expr::Str(style, _))) = (f, args.get(2)) {

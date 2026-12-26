@@ -199,15 +199,8 @@ impl Compiled {
 
     /// Keep declaration provenance for checks, without recording caller locations.
     pub fn for_verification(app: &Path) -> Result<Self, String> {
-        Self::verification_with_refusal(app, |error| error.to_string())
-    }
-
-    /// Keep verification sites and let the host classify compiler refusals.
-    pub fn verification_with_refusal(
-        app: &Path,
-        refuse: impl FnOnce(contract::CompileError) -> String,
-    ) -> Result<Self, String> {
-        let (plan, map) = contract::compile_path_for_verification(app).map_err(refuse)?;
+        let (plan, map) =
+            contract::compile_path_for_verification(app).map_err(|error| error.to_string())?;
         Self::from_map(app, plan, &map)
     }
 

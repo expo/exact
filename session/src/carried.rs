@@ -761,7 +761,7 @@ impl crate::startup::SuiteBuild {
         tell: Tell,
     ) -> Result<Option<Hostless>, String> {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        if let (Some(_), CompileMode::Authored | CompileMode::Development) = (faults, mode) {
+        if faults.is_some() && !matches!(mode, CompileMode::Verification) {
             if let Module::TypeScript(bytes) = self.module(app, plan, map, true)? {
                 let script = script(plan, bytes, faults)?;
                 let run = |hear| Running::Script(crate::scripts::Scripts::new(script, hear));
