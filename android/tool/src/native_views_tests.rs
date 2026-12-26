@@ -1223,6 +1223,33 @@ fn push_through_generated_calls() {
 }
 
 #[test]
+#[ignore = "requires the Android SDK, Gradle and Java 17 or newer"]
+fn only_an_iframe_with_a_tab_setting_links_webkit() {
+    let jdk = tools::Jdk::resolve(&["java"]);
+    std::env::set_var("KOTLIN_STDLIB", tools::kotlin(&jdk).1);
+    std::env::set_var("EXACT_ANDROID_JAR", tools::android_jar(36, true));
+    std::env::set_var("EXACT_AAPT2", crate::hybrid_sdk(false).unwrap().0.aapt2);
+    std::env::set_var("EXACT_ANDROID_PACKAGE", "dev.exact.tab");
+    for (setting, linked) in [
+        (r#"sandbox="allow-scripts""#, false),
+        (r#"partition="persist:work""#, true),
+    ] {
+        let source = format!(
+            "component App\n  view\n    iframe src=\"https://example.com/\" {setting}\n"
+        );
+        let (dir, plan, _) = compile_app(r#"{"app":{"id":"dev.exact.tab","name":"Tab"}}"#, &source);
+        let out = dir.path().join("staged");
+        stage_android_native_views(&plan, &dir.path().join("app"), &out).unwrap();
+        let holds = std::fs::read_dir(&out).into_iter().flatten().any(|file| {
+            let bytes = std::fs::read(file.unwrap().path()).unwrap();
+            let name = b"androidx/webkit/ProfileStore.class";
+            bytes.windows(name.len()).any(|at| at == name)
+        });
+        assert_eq!(holds, linked, "{setting}");
+    }
+}
+
+#[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn rust_through_generated_calls() {
     run_generated_calls("../android-runtime", "notes", "exact.android.RustTestKt");

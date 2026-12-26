@@ -584,16 +584,24 @@ impl Libraries {
     }
 
     /// Link the locked project of a standard package. The package approves what its libraries
-    /// declare, so the app does not have to.
+    /// declare in `reviewed`, so the app does not have to.
     pub(super) fn link_package(
         &mut self,
         id: &str,
-        android: &Path,
-        inputs: &[PathBuf],
+        files: &[(&str, &str)],
+        reviewed: &str,
+        native: Option<(&str, &str)>,
         out: &Path,
         min_sdk: u32,
     ) -> Result<()> {
-        let reviewed = exact_pkg_notifications::ANDROID_PUSH_MANIFEST;
+        let project = tempfile::tempdir_in(out).map_err(|e| e.to_string())?;
+        let sdk = project.path().join("SDK");
+        std::fs::create_dir_all(sdk.join("gradle")).map_err(|e| e.to_string())?;
+        let mut inputs = Vec::new();
+        for (name, text) in files {
+            super::write(&sdk, name, text)?;
+            inputs.push(sdk.join(name));
+        }
         let mut approvals = Approvals::default();
         let mut allowed = Requests::new();
         manifest(
@@ -604,9 +612,10 @@ impl Libraries {
             &mut approvals,
         );
         let keys = self.approvals.adopt(approvals);
-        self.natives
-            .allow(exact_pkg_notifications::ANDROID_PUSH_NATIVE);
-        for (name, source) in self.link(id, android, inputs, Some(out), min_sdk)? {
+        if let Some(entry) = native {
+            self.natives.allow(entry);
+        }
+        for (name, source) in self.link(id, project.path(), &inputs, Some(out), min_sdk)? {
             if !allowed.iter().any(|(known, _)| *known == name) {
                 self.refusals.push(format!(
                     "{id} -> {source}: {name} is not in the package's reviewed manifest."
