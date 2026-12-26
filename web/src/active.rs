@@ -1032,7 +1032,7 @@ pub(crate) fn component_args<'a>(plan: &'a Plan) -> impl Iterator<Item = Code> +
 /// Inputs driven by requests, mutation replies and timers outside the view.
 pub(crate) fn extend_async_inputs(plan: &Plan, codes: &mut Vec<Code>) {
     codes.extend(plan.all_resource_inputs());
-    codes.extend(plan.mutation_actions().map(|id| plan.action(id).body));
+    codes.extend(plan.eventless_actions().map(|id| plan.action(id).body));
     codes.extend(plan.all_timer_codes());
 }
 
@@ -1070,7 +1070,7 @@ pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
         let mut bodies = handler_roots(plan, |_| true);
         bodies.extend(plan.facts.replies.actions().map(|id| plan.action(id).body));
         bodies.extend(plan.timers.iter().map(|t| plan.action(t.action).body));
-        bodies.extend(plan.mutation_actions().map(|id| plan.action(id).body));
+        bodies.extend(plan.eventless_actions().map(|id| plan.action(id).body));
         stores(plan, bodies, false)
     })
 }

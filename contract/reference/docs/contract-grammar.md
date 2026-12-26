@@ -445,8 +445,7 @@ Exact 3 runtimes do not yet execute all of them:
   `formatTime`, `formatDate`, `formatDateRange`, `formatDuration`, `formatNumber` and `formatDay`
   use the selected table on every host.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
-  the compiler refuses `elementFromPoint`, `elementsFromPoint` and
-  `sharedFiles`. For `params`, pass the literal name
+  the compiler refuses `sharedFiles`. For `params`, pass the literal name
   of a path parameter, as in `params(nav, "id")`.
   Live `formatNumber` calls support every style, including an optional
   fraction digit count for `"decimal"` and `"percent"`. Live formats use the selected

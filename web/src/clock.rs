@@ -55,7 +55,7 @@ pub(crate) fn action_clock(plan: &Plan) -> bool {
         }
         plan.view_handlers()
             .map(|h| h.action)
-            .chain(plan.mutation_actions())
+            .chain(plan.eventless_actions())
             .any(|id| reads(plan, plan.action(id).body))
     })
 }

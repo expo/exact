@@ -538,6 +538,53 @@ fn tabs_without_query_keys_encode_just_the_checked_context() {
 }
 
 #[test]
+fn escaped_redirects_agree_between_location_and_the_browser() {
+    let source = r#"routes nav
+  home "/"
+  studio "/a%20b/studio"
+  item "/é/:id"
+  redirect "/old%20page" -> studio
+  redirect "/%61rchive/:id" -> item
+  redirect "/%3Aid/x" -> home
+component App
+  view
+    text top(nav).url
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let cases = [
+        ("/old%20page", "/a%20b/studio"),
+        ("/%6fld%20page", "/a%20b/studio"),
+        ("/archive/x%20y", "/%C3%A9/x%20y"),
+        ("/%c3%a9/1", "/%C3%A9/1"),
+    ];
+    let raw: Vec<_> = cases.iter().map(|(raw, _)| (*raw, false)).collect();
+    let results = eval_js_codec(&emit_for_plan(&plan), &raw);
+    for ((raw, expected), browser) in cases.iter().zip(results) {
+        assert_eq!(crate::routes::address(&plan, raw).unwrap(), *expected);
+        assert_eq!(browser["url"], *expected, "{raw}: {browser}");
+    }
+    // An escaped colon is text. It does not make this source match every first segment.
+    assert!(crate::routes::address(&plan, "/other/x").is_err());
+    let other = eval_js_codec(&emit_for_plan(&plan), &[("/other/x", false)]);
+    assert_eq!(other[0]["reason"], "UnknownRoute");
+    // A table of plain literals carries no code for escapes.
+    let plain = contract::compile(
+        &source
+            .replace("%20", "")
+            .replace("%61", "a")
+            .replace("%3A", "")
+            .replace('é', "e"),
+    )
+    .unwrap();
+    let js = emit_for_plan(&Plan::new(&plain));
+    assert!(
+        js.contains("target.parts.map(tp=>") && !js.contains("literals"),
+        "{js}"
+    );
+}
+
+#[test]
 fn cross_host_rust_and_emitted_js_agree_on_contexts_redirects_fragments_and_types() {
     let source = r#"routes nav
   tab home "/"

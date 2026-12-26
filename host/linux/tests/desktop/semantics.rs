@@ -1100,6 +1100,7 @@ fn button_window(input: Sender<Action>) -> WindowState {
         serial: Rc::default(),
         widgets: HashMap::new(),
         spare: None,
+        parked: Default::default(),
         sources: Default::default(),
         #[cfg(feature = "providers")]
         views: Default::default(),

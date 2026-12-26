@@ -111,7 +111,7 @@ func measureStyledTextMac(
       let end = start + Int(run.text_count)
       return end <= arena.count ? String(decoding: arena[start..<end], as: UTF8.self) : ""
     }
-    if !holdsAtom(runBuf, arena) && runBuf.count == 1 {
+    if !holdsAtom(runBuf, arena) && !holdsRoom(runBuf, arena) && runBuf.count == 1 {
       let run = runBuf[0]
       let font = runFont(run)
       let text = normalizeMacWhitespace(runText(run), whitespace: p.whitespace)
@@ -137,8 +137,10 @@ func measureStyledTextMac(
       var attrs: [NSAttributedString.Key: Any] = [.font: font]
       if run.style.spacing != 0 { attrs[.kern] = CGFloat(run.style.spacing) }
       if let paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
-      composed.append(atomRun(NSAttributedString(string: runText(run), attributes: attrs)))
+      let text = NSAttributedString(string: runText(run), attributes: attrs)
+      composed.append(atomRun(roomRun(text, idx)))
     }
+    holdRooms(composed)
     adviseAtoms(composed)
     let width = fittingWidth(offer, composed, p.wrap, &breaks)
     answer(
@@ -151,6 +153,11 @@ func measureStyledTextMac(
 @inline(__always) private func holdsAtom<T>(_: T, _: UnsafeBufferPointer<UInt8>) -> Bool { false }
 @inline(__always) private func atomRun<T>(_ run: T) -> T { run }
 @inline(__always) private func adviseAtoms<T>(_: T) {}
+
+// A paragraph with padding inside it links the concrete overloads.
+@inline(__always) private func holdsRoom<T>(_: T, _: UnsafeBufferPointer<UInt8>) -> Bool { false }
+@inline(__always) private func roomRun<T>(_ run: T, _: Int) -> T { run }
+@inline(__always) private func holdRooms<T>(_: T) {}
 
 func normalizeMacWhitespace(_ input: String, whitespace: UInt32) -> String {
   if macWhitespaceIsPre(whitespace) {
