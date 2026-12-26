@@ -225,6 +225,8 @@ pub const HOST_COMMANDS: &[&str] = &[
     "navigate",
     "traverseHistory",
     "stopLoading",
+    // `replyMessage(e.id, text)` answers the document that sent the `FrameMessage` `e`.
+    "replyMessage",
     // @ref LLP 1020.002 D7 — WebDriver BiDi's `browsingContext.captureScreenshot`:
     // a picture of the frame's guest into an `app:/` file, answered by `capture=`.
     "captureScreenshot",
@@ -388,7 +390,8 @@ pub fn typed_event<'a>(event: &'a str, control: Option<&str>) -> &'a str {
     match event {
         "selectionchange" if ast::edits_text(control) => "fieldselection",
         "press" if control == Some("selection") => "selectionpress",
-        "navigate" if control == Some("iframe") => "framenavigate",
+        "navigate" if matches!(control, Some("iframe" | "iframe origins")) => "framenavigate",
+        "message" if control == Some("iframe origins") => "framemessage",
         "load" if control == Some("image") => "imageload",
         _ => event,
     }

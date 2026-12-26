@@ -16,6 +16,7 @@ spirv = { version = "0.4", optional = true }
 naga-types = "=31.0.1"
 
 [dev-dependencies]
+exact-gpu-cells = { path = "../cells" }
 exact-gpu-web-fixture = { path = "../web/fixture" }
 exact-gpu-wgpu = { path = "../wgpu" }
 pollster = "1"

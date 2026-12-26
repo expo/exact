@@ -1026,6 +1026,54 @@ fn radio_segments_follow_the_plan_and_reloadable_host() {
 }
 
 #[test]
+fn inert_tabs_link_only_beside_a_native_bar_in_an_app_with_inert() {
+    let page = |tabs: &str| {
+        format!(
+            r#"
+routes nav:
+  tab home "/"
+  tab more "/more"
+component App:
+  action pick(tab: string):
+    nav = select(nav, tab)
+  view:
+    column width="100%" height="100%" navigationKey=`${{top(nav).id}}`:
+      text "Home"
+      row role="tablist"{tabs}:
+        for tab in ["home", "more"] key=tab:
+          button role="tab" aria-selected=(nav.tab == tab) press=pick(tab) flex=1:
+            image "symbol:book"
+            text tab
+"#
+        )
+    };
+    let selects = |source: &str, dynamic_core| {
+        let mut sources = Vec::new();
+        select_opt_in_hosts(
+            &contract::compile(source).unwrap(),
+            &super::root().join("apps/hello"),
+            false,
+            false,
+            dynamic_core,
+            &mut sources,
+            &super::core_product::Selected::of(&super::BuildAction::Link),
+        )
+        .unwrap();
+        let linked = |name: &str| sources.iter().any(|s| s.ends_with(name));
+        (
+            linked("tabs/TabBarHost.swift"),
+            linked("tabs/InertTabs.swift"),
+        )
+    };
+    assert_eq!(selects(&page(""), false), (true, false));
+    assert_eq!(selects(&page(""), true), (true, true));
+    let inert = page(r#" inert=(nav.tab == "more")"#);
+    assert_eq!(selects(&inert, false), (true, true));
+    let drawn = page(r#" appearance="none" inert=true"#);
+    assert_eq!(selects(&drawn, false), (false, false));
+}
+
+#[test]
 fn only_observed_editors_link_selection_beside_a_search_field() {
     for editor in ["input", "textarea"] {
         for (handler, observed) in [("", false), ("selectionchange=moved", true)] {

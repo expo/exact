@@ -346,7 +346,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             Gap::Frame(message) => (
                 "host.android.iframe".into(),
                 message,
-                r#"Use an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts". It takes the load, navigate, currententrychange, navigatesuccess and navigateerror handlers."#.into(),
+                r#"Use an HTTPS source with a `partition`, or an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts". It takes the load, navigate, currententrychange, navigatesuccess and navigateerror handlers, and message with `messageOrigins`."#.into(),
             ),
         };
         PresenterRefusal { key, message, repair, sites }

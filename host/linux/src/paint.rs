@@ -718,7 +718,7 @@ fn node<'scene, const HARDWARE: bool>(
         || (delegated
             && (menu
                 || matches!(kind, Kind::Canvas | Kind::Pressable)
-                || meta.is_some_and(|m| m.has_gesture || m.height_owner)));
+                || meta.is_some_and(|m| m.has_gesture || m.height_owner || m.motion.is_some())));
     // The corners of the node's own shape, and its padding edge if it has a border.
     let (mut radii, mut widths) = (SQUARE, [0; 4]);
     #[cfg(feature = "glass")]

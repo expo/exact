@@ -441,7 +441,7 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         ),
         (
             "forget-cancelled-bar",
-            "nav.setNavigationBarHidden(restoreHidden, animated: false)",
+            "self.setBarHidden(nav, restoreHidden)",
             "_ = nav",
             "tab switch lost cancelled Back recovery",
         ),

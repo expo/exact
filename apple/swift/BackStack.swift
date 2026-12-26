@@ -107,9 +107,7 @@ extension SessionView {
     UIView.performWithoutAnimation {
       try? presentEntries(animatePush: false)
       #if BACK_GUARDS
-        if backGuardsActive, let entries = snapshot?.entries {
-          entries.withUnsafeBufferPointer { applyBackGuards($0) }
-        }
+        if backGuardsActive, let entries = snapshot?.entries { applyBackGuards(entries) }
       #endif
       #if NAV_CHROME
         applyNavigationChrome(changed: true, coverage: [])
