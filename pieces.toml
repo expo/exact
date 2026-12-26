@@ -2175,6 +2175,7 @@ grow = [
   [1, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
   [18, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
   [2, "Index once what each element of a plan holds. Admission asks a selection group, a hidden box and a line that shrinks to its box what they hold."],
+  [4, "Every native host draws a seed for `exactTime()` at launch, as the web does."],
   [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
 ]
 
@@ -4894,6 +4895,7 @@ grow = [
   [2, "Name the persisted state whose saved value was not read, and why, in the page's console or the device's log (LLP 1172.009 E9)."],
   [6, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
   [44, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
+  [2, "Every native host draws a seed for `exactTime()` at launch, as the web does."],
 ]
 
 [[piece]]
@@ -6598,6 +6600,7 @@ check = "cargo test -p exact-origin-state"
 seeded = "cargo test -p exact-origin-state seeded_"
 interface = "engine/origin-state/src/lib.rs"
 ceiling = 3270
+grow = [[12, "Every native host draws a seed for `exactTime()` at launch, as the web does."]]
 
 [[piece]]
 path = "game/fixtures/vector-swarm"
