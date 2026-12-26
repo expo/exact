@@ -254,6 +254,10 @@ component App:
 A refused or failed call leaves the mutation failed. Read its code with
 `match failure(info) { case some(x) => x.code, case none => "" }`.
 
+On the web, a call that waits for the person, such as a file picker or a
+permission prompt, does not hold the calls of other packages. Set its mutation
+to `none` to cancel it. A later answer is then dropped.
+
 ## Packages
 
 The tables list all declared operations, including those a host refuses.

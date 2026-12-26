@@ -246,13 +246,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   }
   mounted.dataSources = async () => (await ensure("app")).impl;
   mounted.call = (extension, op, args = [], signal, command, sample) => {
-    /*waits{*/
-    // This call waits for a person. Other calls must not queue behind it.
-    if (extension === "location") return ensure(extension).then(entry => {
-      if (!entry || destroyed) throw Error("Cancelled");
-      return entry.impl[op](args[0], signal);
-    });
-    /*}else{*//*}waits*//*typed{*/
+    /*typed{*/
     if (extension.startsWith("local/")/*streams{*/ || standardStreams[extension]?.streams[op]/*}else{*//*}streams*/) {
       if (destroyed || signal?.aborted) return Promise.reject(Error("module-cancelled"));
       const lease = new AbortController(), cancel = () => lease.abort();
@@ -267,7 +261,13 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
         calls.delete(lease);
       });
     }
-    /*}else{*//*}typed*/
+    /*}else{*//*}typed*//*waits{*/
+    // This call waits for a person. Other calls must not queue behind it.
+    if (extension === "location") return ensure(extension).then(entry => {
+      if (!entry || destroyed || signal?.aborted) throw Error("Cancelled");
+      return entry.impl[op](args[0], signal);
+    });
+    /*}else{*//*}waits*/
     /*login{*/const login = extension === "app" && options.login?.();
     /*}else{*//*}login*/const run = callQueue.then(async () => {
       /*login{*/if (login) login.signal.throwIfAborted();
@@ -280,7 +280,10 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       signal?.throwIfAborted();
       return signal ? fn(args[0], signal) : fn(...args);
     });
-    callQueue = run.catch(() => {});
+    /*reads{*/
+    // The browser can ask the person before it reads the clipboard. Later calls must not wait for that.
+    if (extension === "clipboard" && op === "readText") return run;
+    /*}else{*//*}reads*/callQueue = run.catch(() => {});
     return run;
   };
   /*typed{*/
