@@ -155,8 +155,10 @@ fn a_page_with_message_origins_sends_a_record() {
         let error = contract::compile(&source.replace(from, to)).unwrap_err();
         format!("[{}] {}", error.id, error.message)
     };
-    let text = refused("heard(e: FrameMessage)", "heard(e: number)");
-    assert!(text.contains("FrameMessage"), "{text}");
+    let action = source.split_once("  view").unwrap().0;
+    let number = "component App\n  state last = 0\n  action heard(e: number)\n    last = e\n";
+    let wrong = refused(action, number);
+    assert!(wrong.contains("FrameMessage"), "{wrong}");
     let bare = refused(r#" messageOrigins="https://pay.example.com""#, "");
     assert!(
         bare.contains("FrameMessage") || bare.contains("messageOrigins"),
