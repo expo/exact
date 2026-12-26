@@ -44,6 +44,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_paste_html)");
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
+    println!("cargo:rustc-check-cfg=cfg(exact_media_seek)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
     println!("cargo:rustc-check-cfg=cfg(exact_reveal_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_swipe_toggles)");
@@ -66,6 +67,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
     println!("cargo:rustc-check-cfg=cfg(exact_markdown_labels)");
     println!("cargo:rustc-check-cfg=cfg(exact_sdui)");
+    println!("cargo:rustc-check-cfg=cfg(exact_text_language)");
     println!("cargo:rustc-check-cfg=cfg(exact_back_fence_active)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_dynamic_host)");
@@ -166,6 +168,9 @@ fn sides_visit() -> String {
                 None => "#[cfg(not(any(target_os = \"ios\", exact_no_scene_colours)))] ".into(),
                 Some("sdui") => {
                     "#[cfg(all(not(any(target_os = \"ios\", exact_no_scene_colours)), any(not(target_os = \"android\"), exact_sdui)))] ".into()
+                }
+                Some("text_language") => {
+                    "#[cfg(any(exact_text_language, not(any(target_os = \"android\", target_os = \"ios\", exact_no_scene_colours))))] ".into()
                 }
                 Some(other) => panic!("map the sparse scene feature {other} to its selection"),
             }

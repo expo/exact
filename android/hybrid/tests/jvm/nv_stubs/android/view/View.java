@@ -91,6 +91,9 @@ public class View {
     public WindowInsetsController getWindowInsetsController() { return insetsControllerForTest; }
     public WindowInsets getRootWindowInsets() { return rootInsetsForTest; }
     public View getRootView() { return this; }
+    private int systemUiVisibility;
+    public int getSystemUiVisibility() { return systemUiVisibility; }
+    public void setSystemUiVisibility(int flags) { systemUiVisibility = flags; }
     public android.os.IBinder getWindowToken() { return null; }
     public void getLocationInWindow(int[] out) { getLocationOnScreen(out); }
     public android.graphics.drawable.Drawable getBackground() { return null; }

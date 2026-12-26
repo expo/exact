@@ -578,6 +578,12 @@ impl SourceMap {
         {
             errors.push(error);
         }
+        if let Some(error) = sites
+            .text_language
+            .and_then(|span| crate::module_targets::text_language_refusal(target, span))
+        {
+            errors.push(error);
+        }
         if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
             errors.push(refusal(
                 "lower-attr-tag", span,
@@ -1001,6 +1007,8 @@ impl SourceMap {
                     _ if clipboard => exact_core_plan::clipboard_command(plan, called),
                     "scrollBy.page" => called == "scrollBy" && arity == 2,
                     "requestFullscreen.window" => called == "requestFullscreen" && arity == 0,
+                    "scrollIntoView.then" => called.starts_with(exact_plan::REVEAL_THEN),
+                    "setSelectionRange.then" => called.starts_with(exact_plan::SELECTION_THEN),
                     "openURL.reply" => called == "openURL" && arity == 2,
                     "setSelectionRange.direction" => called == "setSelectionRange" && arity == 4,
                     _ if host == "macos" && AppKit.is_text_export(plan, called, arity) => {

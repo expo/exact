@@ -1679,8 +1679,8 @@ component App
 Other hosts refuse the value with `lower-menu-placement`. A search field, a password field, a
 field with `multiple` and a field whose `type` is not a literal take no action. Put an ordinary button beside the field there.
 
-## text-range: replace the text that a late answer belongs to
-names: TextRange, commitTextRange, RangeResult, dictation, transcript, stale selection
+## text-range: replace the text that a late answer belongs to, and learn what a field selected
+names: TextRange, commitTextRange, RangeResult, dictation, transcript, stale selection, setSelectionRange then, selection result, same selection, marked text
 
 On iOS and macOS a `TextRange` is a selection that belongs to one text in one field. It has `start`
 and `end`, in UTF-16 offsets. Only the host makes one: `selectionchange=act` on a plain field, or
@@ -1724,6 +1724,38 @@ component App
 - Two records with the same text look alike to the field. Give each record a field of its own, so
   that the other record ends the range: `for card in [current] key=card.id`, with the field in it.
 - A password field gives no range. Other hosts refuse the type with `lower-text-range`.
+
+`selectionchange` runs only when a selection changes. On the web, iOS and macOS, `then=` on
+`setSelectionRange` runs an action once for each call, also when the field already had the range.
+The action takes the values you pass, then `outcome: string, start: number, end: number`.
+
+```contract
+component App
+  state draft = "A猫B"
+  state request = 0
+  state ready = false
+  action selected(ticket: number, outcome: string, start: number, end: number)
+    if ticket == request
+      ready = outcome == "selected" && start == 1 && end == 2
+  action selectWord
+    let next = request + 1
+    request = next
+    ready = false
+    focus("draft")
+    setSelectionRange("draft", 1, 2, then=selected(next))
+  view
+    column
+      textarea id="draft" bind=draft aria-label="Draft"
+      button "Select word" press=selectWord
+      button "Next" disabled=!ready
+```
+
+- `selected`: the field has the range from `start` to `end`, in UTF-16 offsets. An offset past the
+  text moves to its end, so compare them with the ones you asked for.
+- `composing`: an input method has marked text, and that text stays. Ask again in `compositionend`.
+- `unavailable`: the field is missing, hidden, disabled or behind a dialog, has no focus on iOS, or
+  its text or selection changed first. The offsets of a refusal are -1.
+- On the web, an action cannot name itself with `then=`.
 
 ## ::placeholder: a text field's placeholder colour
 names: placeholder, placeholder-color, -exact-placeholder-color, placeholderTextColor, ::before, ::after

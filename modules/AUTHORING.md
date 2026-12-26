@@ -3555,6 +3555,12 @@ Ask for access from the foreground request. For example, call
 `try await self.context.request(.camera, for: call)` in Swift or
 `context.requestPermission("android.permission.CAMERA")` in Kotlin.
 
+In Kotlin, `requestPermission` returns `false` when access is denied. It
+throws `SecurityException` if Android interrupts the request without an
+answer, and the call fails unless you catch it. To report that case, catch
+the exception and return your own result, such as `"unanswered"` from an
+operation declared `-> string`.
+
 On Apple, `media.microphone` needs a nonblank purpose in
 `apple.permissions.NSMicrophoneUsageDescription`, and `photos.library`
 needs one in `apple.permissions.NSPhotoLibraryUsageDescription`.

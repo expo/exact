@@ -31,6 +31,7 @@ pub(crate) struct Features {
     link_role: bool,
     progress: bool,
     decoration: bool,
+    language: bool,
     overflow: bool,
     scroll_snap: bool,
     pull_refresh: bool,
@@ -82,6 +83,7 @@ impl Features {
         let colours = link::plan_uses_android_palette(plan);
         let material = link::material_sp(plan);
         let decoration = link::plan_uses_text_decoration(plan);
+        let language = exact_core_plan::text_language(plan);
         let typography =
             tier2 || images || material.is_some() || link::plan_uses_android_typography(plan);
         let keyboard = crate::uses_ime(plan);
@@ -103,6 +105,7 @@ impl Features {
         flags.extend((!colours).then_some("--cfg=exact_no_scene_colours"));
         flags.extend(typography.then_some("--cfg=exact_typography"));
         flags.extend(decoration.then_some("--cfg=exact_text_decoration"));
+        flags.extend(language.then_some("--cfg=exact_text_language"));
         flags.extend(tier2.then_some("--cfg=exact_tier2_text"));
         flags.extend(images.then_some("--cfg=exact_canvas_images"));
         flags.extend(image_sizes.then_some("--cfg=exact_android_image_sizes"));
@@ -155,11 +158,13 @@ impl Features {
             hit_slop: link::plan_uses_hit_slop(plan),
             press: link::plan_uses_press_feedback(plan),
             access_actions: exact_core_plan::access_actions(plan),
-            paragraphs: atoms || link::plan_uses_paragraphs(plan),
+            // The paragraph's measurer takes the language of a plain text too.
+            paragraphs: atoms || language || link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
             link_role: link::plan_uses_link_role(plan),
             progress: link::plan_uses_android_progress(plan),
             decoration,
+            language,
             colours,
             viewport_scheme: crate::reads_viewport_scheme(plan),
             set_scheme: link::plan_uses_set_scheme(plan),
@@ -254,6 +259,7 @@ impl Features {
             (self.images && self.image_sizes, "images", "ImageSizes"),
             (hit_test, "geometry", "VirtualHitTest"),
             (self.decoration, "text", "TextDecoration"),
+            (self.language, "text", "TextLanguage"),
             (self.text_selection, "text", "TextSelection"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),

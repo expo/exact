@@ -345,6 +345,39 @@ component Row
 }
 
 #[test]
+fn android_moves_a_video_or_an_audio_and_refuses_fast_seek_without_one() {
+    // A computed id keeps the compiler from naming the player.
+    let plan = |player: &str| {
+        contract::compile(&format!(
+            r#"component App
+  state track = "one"
+  action go
+    fastSeek(track, 2)
+  action pick
+    track = "two"
+  view
+    column
+      button "Go" press=go
+      button "Pick" press=pick
+{player}"#
+        ))
+        .unwrap()
+    };
+    for target in android_targets() {
+        for player in ["audio \"song.mp3\"", "video \"clip.mp4\""] {
+            let plan = plan(&format!("      {player} id=track\n"));
+            require_presenters(&plan, Some(target)).unwrap();
+            let checked = crate::DYNAMIC
+                .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
+                .unwrap();
+            assert!(checked.missing.is_empty(), "{:?}", checked.missing);
+        }
+        let error = require_presenters(&plan(""), Some(target)).unwrap_err();
+        assert!(error.contains("`fastSeek` needs a `video`"), "{error}");
+    }
+}
+
+#[test]
 fn android_links_a_range_and_refuses_the_inputs_it_cannot_draw() {
     for (kind, repair) in [
         ("range", None),
@@ -1355,6 +1388,28 @@ fn a_plan_or_its_replacement_selects_the_row_and_order_readers_it_declares() {
             for marker in [GRID_ROWS, ITEM_ORDER] {
                 assert_eq!(links.matches(marker).count(), 1, "{attrs}");
             }
+        }
+    }
+}
+
+#[test]
+fn only_a_declared_language_or_a_replaceable_plan_selects_text_language() {
+    use exact_plan::code_links::TEXT_LANGUAGE;
+    for (attribute, selected) in [("", false), (r#"lang="ja""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    text \"骨\" {attribute}\n"
+        ))
+        .unwrap();
+        assert_eq!(crate::archive_code(&plan).links(TEXT_LANGUAGE), selected);
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(TEXT_LANGUAGE), selected);
+            assert_eq!(
+                links.contains("exact_core_layout::with_typography"),
+                selected
+            );
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(TEXT_LANGUAGE).count(), 1);
         }
     }
 }

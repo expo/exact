@@ -1197,8 +1197,8 @@ class SceneBitmapView: SceneDrawingView {
 @inline(__always) private func shownText<T>(_ text: T) -> T { text }
 @inline(__always) private func atomSpeech<T>(_: T) -> String? { nil }
 // An app with a heading links the concrete overloads.
-@inline(__always) private func headingRole<T>(_ role: T) -> T { role }
-@inline(__always) private func macHeadingLevel<T>(_: @autoclosure () -> T) -> Int? { nil }
+@inline(__always) func headingRole<T>(_ role: T) -> T { role }
+@inline(__always) func macHeadingLevel<T>(_: @autoclosure () -> T) -> Int? { nil }
 // An app with a labelled text links the concrete overload.
 @inline(__always) func macName<T>(_: @autoclosure () -> T) -> String? { nil }
 // Pills that hear a press link these.

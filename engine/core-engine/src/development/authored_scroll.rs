@@ -198,18 +198,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Column::Float(bits) => Some(*bits),
                 _ => None,
             };
+            let [horizontal, left] = core.computed_style(id).map_or([false; 2], |style| {
+                [style.horizontal_scroll(), style.scrolls_left()]
+            });
             let mut asked = [request(PropId::ScrollLeft), request(PropId::ScrollTop)];
             if bounds.travel().0 > 0.
                 && exact_core_plan::lists::scroll_opens_at_end(&row.properties)
             {
-                asked[0] = Some(f64::MAX.to_bits());
+                asked[0] = Some(if left { f64::MIN } else { f64::MAX }.to_bits());
             }
             if asked != [None; 2] {
                 requests.insert(id, asked);
             }
-            let horizontal = core
-                .computed_style(id)
-                .is_some_and(|style| style.horizontal_scroll());
             let (axis, maximum) = match (horizontal, bounds.travel()) {
                 (true, (across, _)) => (0, across),
                 (false, (_, down)) => (1, down),
@@ -218,7 +218,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let requested = asked[axis]
                 .filter(|bits| applied.is_none_or(|applied| applied[axis] != Some(*bits)))
                 .map(f64::from_bits)
-                .filter(|request| request.is_finite());
+                .filter(|request| request.is_finite())
+                // An offset is a distance from the start, and `scrollLeft` counts down to the left.
+                .map(|request| {
+                    if horizontal && left {
+                        -request
+                    } else {
+                        request
+                    }
+                });
             let next = requested.unwrap_or(offset).clamp(0., maximum);
             if next != offset {
                 view.numbers.remember_offset(id, next);

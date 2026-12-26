@@ -104,6 +104,9 @@ pub(super) fn style_entries<const EMIT: bool>(
         if b.kind != exact_plan::BindingKind::Style {
             photo |= b.id == exact_kernel_style::PropId::TransformDragFor as u16;
             styled |= b.id == exact_kernel_style::PropId::FontShorthand as u16;
+            if exact_core_plan::typography_style(&b) {
+                (styled, typography) = (true, true);
+            }
             continue;
         }
         if exact_core_plan::typography_style(&b) {

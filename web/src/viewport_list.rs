@@ -249,7 +249,10 @@ pub(crate) fn region(
         navigation |= pane;
     }
     // A tab stack can change the pane even when the captured visit stays equal.
-    let deps = crate::bindings::subtree_inputs(plan, codes, scope, navigation)?;
+    let mut deps = crate::bindings::subtree_inputs(plan, codes, scope, navigation)?;
+    if navigation {
+        deps.extend(crate::bindings::split_revision(plan));
+    }
     let inputs = crate::shapes::inputs(plan, scope, deps);
     let rows = value
         .strip_prefix("...")
