@@ -3,7 +3,6 @@
 
 use super::helpers::declarations;
 use super::{described, name_error, use_error, Loader};
-use crate::manifest::Inspected;
 use crate::preflight::selected_targets;
 use crate::resolve::{resolve_reading_in, Origin, Refusal, ResolveInputs, Resolved, Unreadable};
 use crate::{CompileError, Manifest, PreflightDiagnostic, RelatedLocation, MODULE_TARGETS};
@@ -95,21 +94,21 @@ impl Loader<'_, '_> {
         &mut self,
         entry: &Entry<'_>,
         app: &Path,
-        document: &Inspected,
+        (manifest, path, bytes): (&Manifest, &Path, &[u8]),
         check_watch: bool,
         diagnostics: &mut Vec<PreflightDiagnostic>,
     ) {
         let of_manifest = |issue: &PreflightDiagnostic| !issue.pointer.is_empty();
-        let hosts = selected_targets(&document.0.json, None);
+        let hosts = selected_targets(&manifest.json, None);
         if hosts.is_empty() || !diagnostics.iter().any(of_manifest) {
             return;
         }
         let mut refused = Vec::new();
         for host in hosts {
             self.cx.page_target = Some(host.to_owned());
-            let path = entry.path.to_path_buf();
+            let file = entry.path.to_path_buf();
             let mut loader =
-                Loader::new(self.cx, entry.root, entry.path, path, entry.src, entry.key);
+                Loader::new(self.cx, entry.root, entry.path, file, entry.src, entry.key);
             loader.manifest_root = self.manifest_root;
             refused.extend(loader.admit_document(
                 app,
@@ -117,7 +116,7 @@ impl Loader<'_, '_> {
                 Some(entry.src),
                 entry.data_module,
                 Some(host),
-                document.clone(),
+                (manifest.clone(), path.into(), Vec::new(), bytes.into()),
                 &[],
                 false,
                 check_watch,

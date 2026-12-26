@@ -792,8 +792,8 @@ impl Loader<'_, '_> {
                 roots: roots(key),
                 data_module,
             };
-            let document = (manifest.clone(), path.clone(), Vec::new(), bytes.clone());
-            self.keep_refusals_of_hosts(&entry, app_root, &document, check_watch, &mut diagnostics);
+            let document = (&manifest, path.as_path(), bytes.as_slice());
+            self.keep_refusals_of_hosts(&entry, app_root, document, check_watch, &mut diagnostics);
         }
         if let (Some(paths), Some(lookups)) = (&mut self.cx.observed_paths, provider_lookups) {
             paths.extend(lookups);
