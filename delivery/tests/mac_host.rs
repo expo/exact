@@ -182,6 +182,27 @@ fn an_ios_update_with_another_widget_is_refused_by_its_name() {
     }
 }
 
+/// The release of an earlier binary would give the new one's widgets values of another shape.
+#[test]
+fn a_new_binary_with_another_widget_starts_with_its_own_release() {
+    for (kind, kept) in [("card#1", true), ("card#2", false)] {
+        let mut fixture = Fixture::new();
+        let widget = |row: &str| format!("{IOS_WIDGET}{row}");
+        let caps = &mut fixture.envelope.linked_capabilities;
+        caps.retain(|cap| !cap.starts_with("host."));
+        caps.insert(widget("card#1"));
+        let id = fixture.install(&mut fixture.open(), 2, &[("hello.plan", PLAN)]);
+        let caps = &mut fixture.envelope.linked_capabilities;
+        caps.remove(&widget("card#1"));
+        caps.insert(widget(kind));
+        let selected = match kept {
+            true => ActiveRelease::Staged(id),
+            false => ActiveRelease::Embedded,
+        };
+        assert_eq!(fixture.open().select_launch().unwrap(), selected, "{kind}");
+    }
+}
+
 /// A plan names a drawing by number, so an Apple app takes the drawings of the plan it runs.
 #[test]
 fn an_apple_update_brings_the_drawings_of_its_plan() {
