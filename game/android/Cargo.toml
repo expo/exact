@@ -6,6 +6,9 @@ license.workspace = true
 description = "Opt-in Android standalone Vulkan game host adapter over exact-game-mount (LLP 1183.026, LLP 1183.014)"
 publish = false
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_multi_touch)'] }
+
 # A development build that reads each tick (LLP 1183.014 N14).
 [features]
 readings = ["exact-game-hosted/dev-observer"]
@@ -36,6 +39,7 @@ exact-game-audio-player = { path = "../player" }
 exact-game-sound = { path = "../sound" }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dev-dependencies]
+exact-game-dice = { path = "../fixtures/dice" }
 exact-game-drift.workspace = true
 exact-game-greybox = { path = "../fixtures/greybox" }
 exact-game-bake.workspace = true

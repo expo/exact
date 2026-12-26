@@ -267,6 +267,7 @@ host_tool exact-android-tool \
 
 world_crate=$(awk -F= '$1=="world_package"{print $2}' "$stage/world-table.meta")
 world_game=$(awk -F= '$1=="world_stem"{print $2}' "$stage/world-table.meta")
+world_cfgs=$(awk -F= '$1=="world_multi_touch" && $2==1{print " --cfg exact_game_two_contacts --cfg exact_game_multi_touch"}' "$stage/world-table.meta")
 if [ -n "$export_kit" ] && [ "$use_core:$world_game:$play_input:${CARGO_TARGET_DIR:-}" != "1:::" ]; then
     echo "Export a core APK without worlds or Cargo target directory overrides." >&2
     exit 2
@@ -369,6 +370,7 @@ if [ -d "$nv_stage/src/assets" ]; then
 fi
 has_app_http=0
 has_app_upload=0
+has_app_download=0
 if [ "$has_ibc" = "1" ]; then
     if [ ! -s "$stage/assets/app.ibc" ]; then
         echo "error: app sources require nonempty assets/app.ibc" >&2
@@ -377,6 +379,7 @@ if [ "$has_ibc" = "1" ]; then
     host_tool exact-android-tool ibex-features "$stage/assets/app.ibc" >> "$stage/providers.meta"
     has_app_http=$(provider_flag app_http)
     has_app_upload=$(provider_flag app_upload)
+    has_app_download=$(provider_flag app_download)
 else
     rm -f "$stage/assets/app.ibc"
 fi
@@ -420,6 +423,10 @@ if [ "$has_text_box" = 1 ]; then
 fi
 if [ "$has_text_decoration" = 1 ]; then
     rustflags="--cfg exact_text_decoration $rustflags"
+fi
+if [ "$has_text_language" = 1 ]; then
+    has_font_typography=1
+    rustflags="--cfg exact_text_language $rustflags"
 fi
 # A pill stands among styled runs, and its icon can be a picture that only the running app names.
 if [ "$has_atoms" = 1 ]; then
@@ -465,12 +472,15 @@ for option in \
     "$has_video:--cfg exact_video" \
     "$has_audio:--cfg exact_audio" \
     "$has_player_events:--cfg exact_audio_reports" \
+    "$has_media_seek:--cfg exact_media_seek" \
     "$has_field_commands:--cfg exact_field_commands" \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_invokers:--cfg exact_invokers" \
     "$has_key_routes:--cfg exact_key_routes" \
     "$has_access_actions:--cfg exact_access_actions" \
     "$has_keyboard_dismissal:--cfg exact_keyboard_dismissal" \
+    "$has_scroll_drags:--cfg exact_scroll_drags" \
+    "$has_pull_refresh:--cfg exact_pull_refresh" \
     "$has_select:--cfg exact_select_control" \
     "$has_toggles:--cfg exact_android_toggles --cfg exact_control_label" \
     "$has_slider:--cfg exact_android_slider --cfg exact_slider_text" \
@@ -520,8 +530,10 @@ for option in \
     "$has_layout_motion:layout_motion" \
     "$has_open_url:android_open_url" \
     "$has_share:android_share" \
+    "$has_shared_elements:shared_elements" \
     "$has_sounds:sounds" \
     "$has_root_settings:root_settings" \
+    "$has_swipe_toggles:swipe_toggles" \
     "$has_wakelock:wakelock"
 do
     if [ "${option%%:*}" = 1 ]; then
@@ -561,6 +573,9 @@ if [ "$has_app_http" = 1 ]; then
 fi
 if [ "$has_app_upload" = 1 ]; then
     rustflags="--cfg exact_app_upload $rustflags"
+fi
+if [ "$has_app_download" = 1 ]; then
+    rustflags="--cfg exact_app_download $rustflags"
 fi
 if [ "$profile" = host-dev ]; then
     rustflags="--cfg exact_android_diagnostics $rustflags"
@@ -628,7 +643,7 @@ for option in \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \
     "$has_reduced_motion:motion:Java_exact_android_MotionNative_set;" \
     "$has_set_scheme:scheme:Java_exact_android_SchemeNative_take;" \
-    "$has_composition:composition:Java_exact_android_CompositionNative_finish;" \
+    "$has_composition:composition:Java_exact_android_CompositionNative_report;" \
     "$has_key_routes:keys:Java_exact_android_KeyNative_send;" \
     "$has_image_sizes:images:Java_exact_android_images_ImageNative_report;" \
     "$has_placement:placement:Java_exact_android_PlacementNative_*;" \
@@ -681,7 +696,7 @@ fi
 if [ "$has_colour_roles" != "1" ]; then
     link_cfg="$link_cfg --cfg exact_no_scene_colours"
 fi
-selection="${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_scene_admission}-${has_colour_roles}-${has_placement}"
+selection="${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_scene_admission}-${has_colour_roles}-${has_text_language}-${has_placement}"
 if [ "$has_open_url" = 1 ]; then
     link_cfg="$link_cfg --cfg exact_android_open_url"
     selection="$selection-url"
@@ -818,7 +833,7 @@ if [ -n "$world_game" ]; then
         export CARGO_TARGET_DIR="$root/target/android/world-target-$pkg"
         export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
         export CC_aarch64_linux_android="$clang"
-        export RUSTFLAGS="--cfg exact_baked_shaders -C link-arg=-Wl,-z,max-page-size=16384"
+        export RUSTFLAGS="--cfg exact_baked_shaders$world_cfgs -C link-arg=-Wl,-z,max-page-size=16384"
         run_locked_cdylib_build "$world_lock" "$stage/unstripped/libexact_surface.so" "" "" \
             cargo build --offline --manifest-path "$stage/world-table/Cargo.toml" \
             --release --target aarch64-linux-android \
@@ -870,14 +885,18 @@ for f in "$host_dir"/*.kt; do
         PressFeedbackStub.kt) [ "$has_press" = 0 ] || f="$host_dir/press/PressFeedback.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
         TextDecorationStub.kt) [ "$has_text_decoration" = 0 ] || f="$host_dir/text/TextDecoration.kt" ;;
+        TextLanguageStub.kt) [ "$has_text_language" = 0 ] || f="$host_dir/text/TextLanguage.kt" ;;
         TextSelectionStub.kt) [ "$has_text_selection" = 0 ] || f="$host_dir/text/TextSelection.kt" ;;
         WheelScrollStub.kt)
             [ "$profile" != host-dev ] && [ "$has_scene_overflow" = 0 ] || f="$host_dir/scroll/WheelScroll.kt"
             ;;
+        ScrollDragsStub.kt) [ "$has_scroll_drags" = 0 ] || f="$host_dir/scroll/ScrollDrags.kt" ;;
+        PullRefreshStub.kt) [ "$has_pull_refresh" = 0 ] || f="$host_dir/scroll/PullRefresh.kt" ;;
         ScrollSnapStub.kt) [ "$has_scroll_snap" = 0 ] || f="$host_dir/scroll/ScrollSnap.kt" ;;
         PopoverAnchorStub.kt) [ "$has_popover_anchor" = 0 ] || f="$host_dir/dialogs/PopoverAnchor.kt" ;;
         PopoverStub.kt) [ "$has_popovers" = 0 ] || f="$host_dir/dialogs/Popover.kt" ;;
         RouteSheetsStub.kt) [ "$has_route_sheets" = 0 ] || f="$host_dir/dialogs/RouteSheets.kt" ;;
+        SharedElementsStub.kt) [ "$has_shared_elements" = 0 ] || f="$host_dir/motion/SharedElements.kt" ;;
         RouteZoomStub.kt) [ "$has_route_zoom" = 0 ] || f="$host_dir/motion/RouteZoom.kt" ;;
         SoundsStub.kt) [ "$has_sounds" = 0 ] || { set -- "$@" "$stage/SoundSession.kt" "$host_dir/sounds/SoundOutput.kt"; f="$host_dir/sounds/Sounds.kt"; } ;;
         ElementActionsStub.kt) [ "$has_access_actions" = 0 ] || f="$host_dir/press/ElementActions.kt" ;;
@@ -891,6 +910,7 @@ for f in "$host_dir"/*.kt; do
         MaterialBackdropStub.kt) [ "$material_backdrop" = 0 ] || f="$host_dir/glass/MaterialBackdrop.kt" ;;
         BoundShapesStub.kt) [ "$bound_shapes" = 0 ] || f="$host_dir/vectors/BoundShapes.kt" ;;
         ExactPickerHostStub.kt) [ "$has_date_picker" != 1 ] || f="$host_dir/pickers/ExactPickerHost.kt" ;;
+        TimePickerStub.kt) [ "$has_time_picker" != 1 ] || f="$host_dir/pickers/TimePicker.kt" ;;
         SelectMenuStub.kt) [ "$has_select" != 1 ] || f="$host_dir/pickers/SelectMenu.kt" ;;
         InputEditText.kt) [ "$has_inputs" != 0 ] || f="$host_dir/fields/InputEditTextStub.kt" ;;
     esac
@@ -989,6 +1009,7 @@ for f in "$host_dir"/*.kt; do
         "$has_video:ExactVideoHostStub.kt" \
         "$has_audio:ExactAudioHostStub.kt" \
         "$has_player_events:media/PlayerReports.kt" \
+        "$has_media_seek:media/MediaSeek.kt" \
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
         "$has_local_calls:ExactLocalCallsStub.kt" \
@@ -1052,6 +1073,11 @@ if [ "$has_app_upload" = 1 ]; then
     [ "$has_images$has_video$has_audio" != 000 ] || set -- "$@" "$host_dir/images/AppFiles.kt"
 elif [ "$has_app_http" = 1 ]; then
     set -- "$@" "$host_dir/ibex/AppUploadStub.kt"
+fi
+if [ "$has_app_download" = 1 ]; then
+    set -- "$@" "$host_dir/ibex/AppDownload.kt"
+elif [ "$has_app_http" = 1 ]; then
+    set -- "$@" "$host_dir/ibex/AppDownloadStub.kt"
 fi
 if [ "$has_clipboard" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/clipboard/ExactClipboardWriter.kt" \
@@ -1166,25 +1192,26 @@ compile_host() {
         cd "$stage/classes/exact/android"
         rm -f ImageEventsStubKt.class images/ImageResultsStubKt.class images/ImageDataStubKt.class LayoutPanStubKt.class \
             LinkRoleStubKt.class ExactProtocolStubKt.class \
-            SettingsStubKt.class ScrollSnapStubKt.class orientation/ScreenActivityStubKt.class \
+            SettingsStubKt.class ScrollSnapStubKt.class PullRefreshStubKt.class orientation/ScreenActivityStubKt.class \
             HapticsStubKt.class ShareStubKt.class SoundsStubKt.class \
             power/WakeActivityStubKt.class StatusBarStubKt.class BorderPatternStubKt.class BoxShadowStubKt.class ImageBlurStubKt.class \
             PopoverAnchorStubKt.class PopoverStubKt.class RouteSheetsStubKt.class RouteZoomStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
             InlineControlsStubKt.class OpenUrlStubKt.class ExactGradientsStubKt.class AtomsStubKt.class \
             ExactBackdropBlurStubKt.class CanvasEffectsKt.class SceneOverflowStubKt.class \
-            TextBoxStubKt.class TextSelectionStubKt.class TextDecorationStubKt.class TextDecorationKt.class CaretStubKt.class \
+            TextBoxStubKt.class TextSelectionStubKt.class TextDecorationStubKt.class TextDecorationKt.class TextLanguageStubKt.class CaretStubKt.class \
             TapPositionsStubKt.class ExactPickerHostStubKt.class CompositionStubKt.class DisclosureStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
-            SelectMenuStubKt.class \
+            SelectMenuStubKt.class TimePickerStubKt.class \
             ExactLocalCallsStubKt.class ExactAudioHostStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class PreferredLanguagesStubKt.class \
-            RustSourcesStubKt.class AppHttpStubKt.class AppUploadStubKt.class \
-            ExactPageStubKt.class PlayerReportsStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class KeyboardDismissalStubKt.class KeySurfaceStubKt.class \
+            RustSourcesStubKt.class AppHttpStubKt.class AppUploadStubKt.class AppDownloadStubKt.class \
+            ExactPageStubKt.class PlayerReportsStubKt.class MediaSeekStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class KeyboardDismissalStubKt.class KeySurfaceStubKt.class \
             ProgressStubKt.class TogglesStubKt.class SliderStubKt.class SpinbuttonStubKt.class AppSchemeStubKt.class \
             MaterialBackdropStubKt.class BoundShapesStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
-            FieldSchemeStubKt.class ExactDynamicPaletteStubKt.class \
+            ScrollDragsStubKt.class FieldSchemeStubKt.class ExactDynamicPaletteStubKt.class \
             InputEditTextStubKt.class GrowingFieldStubKt.class DeliveryStubKt.class FieldLengthStubKt.class \
             WheelScrollStubKt.class ExactDocumentActivityStubKt.class \
             PressDetailStubKt.class ContextPressStubKt.class ExactExternalLinkStubKt.class \
-            HitSlopStubKt.class PressFeedbackStubKt.class ElementActionsStubKt.class NodeViewsStubKt.class
+            HitSlopStubKt.class PressFeedbackStubKt.class ElementActionsStubKt.class NodeViewsStubKt.class \
+            SharedElementsStubKt.class SharedElementsStub.class
     )
     if [ "$has_frames" = 0 ]; then
         rm -f "$stage/classes/exact/android/ExactFrameHostStubKt.class" \

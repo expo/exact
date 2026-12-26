@@ -9,8 +9,7 @@ use core::cell::RefCell;
 use exact_core_eval::ResourcePart;
 
 mod geometry;
-pub use geometry::geometry_record;
-pub(super) use geometry::Geometry;
+pub use geometry::{geometry_record, Geometry, RangeReader};
 
 /// A session's host preferences for declared root `state ... persist` values.
 /// Return `None` for absent or unreadable settings. Saves follow accepted turns.
@@ -100,28 +99,34 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
     /// What this turn can read from the last layout. A hook can evaluate write arguments
     /// outside the admitted plan, so it can read all of it.
-    pub fn layout_reads(&self, plan: LayoutReads) -> LayoutReads {
-        let hooked = self.state.as_ref().is_some_and(|s| s.action_hook.is_some());
+    pub fn layout_reads(&self) -> LayoutReads {
+        let Some(state) = self.state.as_ref() else {
+            return LayoutReads::default();
+        };
+        let hooked = state.action_hook.is_some();
         LayoutReads {
-            any: plan.any || hooked,
-            langs: plan.langs || hooked,
+            any: state.layout_reads.any || hooked,
+            langs: state.layout_reads.langs || hooked,
+            #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+            scrollers: state.layout_reads.scrollers || hooked,
         }
     }
 
-    /// Install each element's border box `[x, y, width, height]` and viewport override
-    /// from one publication for `measure(id)` and `frame(id)` during action evaluation, and
-    /// each element's `lang` for `langOf(id)`.
-    pub fn set_action_frames(
-        &mut self,
-        layout: BTreeMap<String, [f64; 4]>,
-        transformed: BTreeMap<String, [f64; 4]>,
-        langs: Vec<(String, Option<String>)>,
-    ) {
+    /// Install what actions can measure in one publication.
+    pub fn set_action_geometry(&mut self, geometry: Geometry) {
         if let Some(state) = self.state.as_mut() {
-            state.geometry_frames.frames = layout;
-            state.geometry_frames.transformed = transformed;
-            state.geometry_frames.langs = langs;
+            state.action_geometry = geometry;
         }
+    }
+
+    /// Accept each selection of an editor once, in the host's order.
+    #[cfg(any(exact_selection_events, not(exact_core_product)))]
+    pub fn observe_selection(&mut self, revision: u64) -> bool {
+        self.state.as_mut().is_some_and(|state| {
+            let newer = revision > state.selection_revision;
+            state.selection_revision = state.selection_revision.max(revision);
+            newer
+        })
     }
 
     /// Enable account mode (`exactAccount` caching and sealed header handles) on this session.

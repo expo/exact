@@ -8,8 +8,8 @@ mod interactive;
 pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
     use exact_core_plan::vocab::{NodeType, PropId, StyleId::*};
 
-    if crate::plan_uses_composition_end(plan) {
-        return Err("For compositionend on Windows, supply --host-pack STAGE built with the Android hybrid host for this plan.".into());
+    if crate::plan_uses_composition(plan) {
+        return Err("For compositionstart or compositionend on Windows, supply --host-pack STAGE built with the Android hybrid host for this plan.".into());
     }
     let paragraphs = crate::plan_uses_paragraphs(plan);
     if plan.nodes.iter().any(|node| {
@@ -181,9 +181,9 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         HitSlop,
         InitialColour,
         Input(String),
-        PullToRefresh,
         Frame(String),
         FrameCommand(String),
+        Seek,
     }
 
     let mut gaps = BTreeMap::<Gap, BTreeSet<_>>::new();
@@ -196,6 +196,12 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             false
         });
     }
+    if exact_core_plan::uses_media_seek(p)
+        && !crate::plan_uses_video(p)
+        && !exact_core_plan::native_tables::uses_audio(p)
+    {
+        gaps.entry(Gap::Seek).or_default();
+    }
     let mut record = |gap, site| gaps.entry(gap).or_default().insert(site);
     for (i, node) in p.nodes.iter().enumerate() {
         use exact_core_plan::{native_tables::unsupported_field_type, vocab};
@@ -205,11 +211,8 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             let kind = if field {
                 unsupported_field_type(p, &b)
             } else {
-                b.direct_text(p).filter(|kind| {
-                    control
-                        && b.is_prop(vocab::PropId::Type)
-                        && matches!(*kind, "radio" | "time" | "datetime-local")
-                })
+                b.direct_text(p)
+                    .filter(|kind| control && b.is_prop(vocab::PropId::Type) && *kind == "radio")
             };
             if let Some(kind) = kind {
                 record(
@@ -218,9 +221,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 );
             }
         }
-    }
-    for site in crate::refresh_sites(p) {
-        record(Gap::PullToRefresh, site);
     }
     if crate::reader::selected(p) {
         let command = crate::reader::android_command(p);
@@ -327,21 +327,19 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 format!("Android cannot display `input type=\"{kind}\"`."),
                 match kind.as_str() {
                     "radio" => "Use a `select`, or a `role=\"radiogroup\"` of `button role=\"radio\"` choices.",
-                    "time" => "Use a `select` of the times to offer, or a text field.",
-                    "datetime-local" => "Use `input type=\"date\"` for the day, and a `select` or a text field for the time.",
                     _ => "Use a `select` of the values to offer, or a text field.",
                 }
                 .into(),
-            ),
-            Gap::PullToRefresh => (
-                "host.android.pull-to-refresh".into(),
-                "Android has no pull-to-refresh control for a `scroll` or `list`.".into(),
-                REFRESH_REPAIR.into(),
             ),
             Gap::FrameCommand(name) => (
                 format!("command.{name}"),
                 format!("`{name}` needs an `iframe`, and this app has none."),
                 "Add an `iframe` with that `id`, or remove the command.".into(),
+            ),
+            Gap::Seek => (
+                "command.fastSeek".into(),
+                "`fastSeek` needs a `video` or an `audio`, and this app has none.".into(),
+                "Add a player with that `id`, or remove the command.".into(),
             ),
             Gap::Frame(message) => (
                 "host.android.iframe".into(),

@@ -245,6 +245,10 @@ impl super::SwiftHooks {
         self.window_host && self.route_splits.iter().any(|s| s.3 > s.2)
     }
 
+    pub(crate) fn hides_panes(&self) -> bool {
+        self.window_host && self.route_split && self.pane_choice
+    }
+
     pub(crate) fn attach_window_sources(&self, sources: &mut Vec<PathBuf>) {
         let root = crate::root();
         if self.window_host {
@@ -552,6 +556,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         view_margins: selection::native_property(plan, &safe_area::MARGIN_PROPERTIES),
         // UIKit extends the detail under the primary and supplies its safe area.
         enabled: plan.route_splits.iter().any(|s| s.max_pane > s.min_pane)
+            || plan.pane_slots().next().is_some()
             || chain
             || bar_width
             || vertical_bar
@@ -1100,11 +1105,16 @@ public func exactUIKitGroupedInsets(
         } else {
             ""
         };
+        let columns = if self.hides_panes() {
+            "paneColumnFrames(view, activeCols, height)"
+        } else {
+            "FoldHost.columnFrames(session: view.session, activeCols: activeCols, height: height)"
+        };
         let _ = write!(
             out,
             "@MainActor func prepareFoldHost(_ view: SessionView) {{ FoldHost.ensure(on: view) }}\n\
              @MainActor func sendViewportSample(_ view: SessionView, _ session: UnsafeMutableRawPointer, _ size: CGSize, _ font: Float, _ insets: ExactSafeAreaInsets, _ changed: Bool) -> Int32? {{ FoldHost.ensure(on: view).sendSample(session: session, view: view, size: size, font: font, insets: insets, changed: changed) }}\n\
-             @MainActor func engineSplitColumnFrames(_ view: SessionView, activeCols: [UInt32], height: CGFloat) -> [CGRect] {{ FoldHost.columnFrames(session: view.session, activeCols: activeCols, height: height) }}\n\
+             @MainActor func engineSplitColumnFrames(_ view: SessionView, activeCols: [UInt32], height: CGFloat) -> [CGRect] {{ {columns} }}\n\
              @MainActor func settleFoldDisplay(_ view: SessionView) {{ FoldHost.attached(to: view)?.settleDisplayed() }}\n\
              @MainActor func closeFoldHost(_ view: SessionView) {{ FoldHost.detach(from: view) }}\n\
              @MainActor func foldInstantFrame(_ view: SessionView, _ id: UInt32, _ object: UIView, _ target: UIView) -> Bool {{ FoldHost.attached(to: view)?.instantFrame(id, object, target) ?? false }}\n\

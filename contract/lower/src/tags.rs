@@ -375,6 +375,12 @@ pub fn tag(name: &str) -> Option<Tag> {
             fixed_props: &[(PropId::SemanticTag, "option")],
             positional: Some(PropId::Text),
         },
+        // HTML's `optgroup`: options under a heading in the menu, laid out no more than they are.
+        // Its `label` is its accessible name (`attrs.rs`).
+        "optgroup" => view(
+            &[(StyleId::Display, "none")],
+            &[(PropId::SemanticTag, "optgroup")],
+        ),
         // @ref LLP 1048.003 D1 — the document's metadata: no space, no children.
         "head" => Tag {
             node_type: NodeType::Head,
@@ -534,6 +540,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "cut" => Handler("cut"),
         "paste" => Handler("paste"),
         "beforeinput" => Handler("beforeinput"),
+        "compositionstart" => Handler("compositionstart"),
         "compositionend" => Handler("compositionend"),
         "selectionchange" => Handler("selectionchange"),
         "reachstart" => Handler("reachstart"),
@@ -680,6 +687,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "action" => Prop(Action),
         "aria-label" => Prop(AccessibilityLabel),
         "aria-actions" => Prop(AccessibilityActions),
+        "aria-details" => Prop(AccessibilityDetails),
+        "speak-as" => Prop(AccessibilitySpeakAs),
         "-exact-menu" => Prop(MenuPlacement),
         "-exact-menu-remove" => Prop(MenuRemove),
         "-exact-menu-keys" => Prop(MenuKeys),
@@ -703,6 +712,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "autocapitalize" => Prop(Autocapitalize),
         "autocorrect" => Prop(Autocorrect),
         "spellcheck" => Prop(Spellcheck),
+        "writingsuggestions" => Prop(WritingSuggestions),
         "-exact-smart-quotes" => Prop(SmartQuotes),
         "-exact-smart-dashes" => Prop(SmartDashes),
         "-exact-text-replacement" => Prop(TextReplacement),
@@ -996,6 +1006,8 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "hint" | "accessibilityHint" => "aria-description",
         "headingLevel" => "aria-level",
         "accessibilityActions" | "accessibilityCustomActions" => "aria-actions",
+        "accessibilityCustomContent" => "aria-details",
+        "speechSpellsOutCharacters" | "speechAlwaysIncludesPunctuation" => "speak-as",
         "accessibilityDefaultFocus" => "-exact-accessibility-default-focus",
         "neutralValue" => "-exact-neutral-value",
         "inputMode" | "keyboardType" => "inputmode",

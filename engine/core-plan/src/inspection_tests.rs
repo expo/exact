@@ -42,7 +42,6 @@ fn inspection_keeps_solver_caption_and_binding_refusals_in_wire_order() {
             ("layout.solver.grid", 1),
             ("style-binding.computed", 1),
             ("style-binding.control-inheritance", 1),
-            ("value.style.press_haptic", 1),
         ]
         .into_iter()
         .map(|(key, n)| (key.to_owned(), n))
@@ -52,10 +51,6 @@ fn inspection_keeps_solver_caption_and_binding_refusals_in_wire_order() {
         .map(|i| (Binding(BindingsId(i)), "style-binding.implied".to_owned()))
         .into();
     expected.extend([
-        (
-            NodeBinding(NodesId(2), BindingsId(9)),
-            "value.style.press_haptic".to_owned(),
-        ),
         (
             NodeBinding(NodesId(4), BindingsId(12)),
             "style-binding.computed".to_owned(),

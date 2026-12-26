@@ -488,6 +488,14 @@ fn set(
         if field == PaintField::ColorScheme {
             return super::parse_scalar_open(plan, binding, value);
         }
+        #[cfg(any(not(exact_core_product), exact_vectors))]
+        if field == PaintField::StrokeDasharray {
+            // The vector catalogue has the dashes of a literal, so the scene carries none.
+            return match super::literal_value(plan, binding) {
+                Some(_) => Some(Declaration::Clear),
+                None => super::parse_scalar_open(plan, binding, value),
+            };
+        }
         if field.is_timeline() {
             return paint_values::timeline(plan, binding, value).map(Declaration::Timeline);
         }

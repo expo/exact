@@ -682,6 +682,8 @@ impl<'a, const META: bool> Lowering<'a, META> {
                     .map(|i| b.styles.remove(i))
                     .is_some()
         };
+        let apple = matches!(self.catalogue, Catalogue::Appkit | Catalogue::Uikit);
+        let dash_list = apple && take_metric(StyleId::StrokeDasharray);
         let radius = ty == NodeType::SvgCircle && take_metric(StyleId::R);
         let width = take_metric(StyleId::StrokeWidth);
         let alpha = take_metric(StyleId::StrokeOpacity);
@@ -859,6 +861,9 @@ impl<'a, const META: bool> Lowering<'a, META> {
         if alpha {
             paint.shape.stroke_opacity = 1.;
         }
+        if dash_list {
+            paint.shape.dashes.clear();
+        }
         let geometry = if live_path {
             Some(Geometry::Path(Vec::new()))
         } else if ty == NodeType::SvgGroup {
@@ -867,7 +872,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
             self.geometry(site, ty, &text, &lengths)
         };
         // The host measures an outline whose dashes move.
-        let live = live_path || radius || dash_offset;
+        let live = live_path || radius || dash_offset || dash_list;
         if live && !measures && !paint.shape.dashes.is_empty() {
             return self.refuse(site, "dashes on a bound outline", "Use a solid stroke or a literal outline");
         }
@@ -941,14 +946,14 @@ impl<'a, const META: bool> Lowering<'a, META> {
             None => [None; 2],
         };
         let gradient = fill.is_some() || stroke.is_some();
-        if gradient && (live_path || radius) || stroke.is_some() && (width || alpha || dash_offset) {
+        if gradient && (live_path || radius) || stroke.is_some() && (width || alpha || dash_offset || dash_list) {
             return self.refuse(
                 site,
                 "a gradient on bound geometry or a bound stroke",
                 "Use literal geometry, or a colour in place of the gradient",
             );
         }
-        let dashed = paint.strokes() && !paint.shape.dashes.is_empty();
+        let dashed = paint.strokes() && (dash_list || !paint.shape.dashes.is_empty());
         if outline_motion.is_some() && dashed && measured.is_some() {
             let what = format!("bound geometry on <{}> that moves with pathLength", ty.svg_tag().unwrap_or("?"));
             return self.refuse_transition(
@@ -976,8 +981,9 @@ impl<'a, const META: bool> Lowering<'a, META> {
         };
         let stroked = index + if split { 1 + u16::from(filled) } else { 0 };
         self.scratch.path_lengths.extend(measured.filter(|_| dashed).map(|units| (stroked, units)));
-        // The host sets an offset before the outline, so one that moves is measured again with it.
+        // The host sets a list and an offset before the outline, so one that moves is measured again with them.
         for (on, what) in [
+            (dash_list && dashed, Dynamic::Dashes(stroked)),
             (dash_offset && dashed, Dynamic::DashOffset(stroked)),
             (live_path, Dynamic::Path(index)),
             (radius && !live_path, Dynamic::Radius(index)),
@@ -1002,7 +1008,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 let outlined = Shape { fill: Paint::None, ..shape };
                 let parts = [
                     (filled.fill != Paint::None, filled, fill),
-                    (outlined.stroke != Paint::None || width || alpha || dash_offset, outlined, stroke),
+                    (outlined.stroke != Paint::None || width || alpha || dash_offset || dash_list, outlined, stroke),
                 ];
                 for (_, shape, reference) in parts.into_iter().filter(|p| p.0) {
                     self.shape_node(
@@ -1209,6 +1215,12 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 None => self.refuse(site, format!("stroke-dasharray {s:?}"), "Write none or non-negative numbers"),
             },
             Some(Value::Num(n)) if n > 0.0 => p.shape.dashes = vec![n as f32, n as f32],
+            Some(Value::Bound) if matches!(self.catalogue, Catalogue::Appkit | Catalogue::Uikit) => self.dynamic_style(
+                site,
+                StyleId::StrokeDasharray,
+                "Write a literal list here, or bind it on each shape",
+            ),
+            Some(Value::Bound) => self.dynamic_style(site, StyleId::StrokeDasharray, "Write a literal list"),
             Some(v) => self.refuse(site, format!("stroke-dasharray {v:?}"), "Write it as a literal"),
         }
         p

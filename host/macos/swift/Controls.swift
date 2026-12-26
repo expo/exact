@@ -20,7 +20,7 @@ class SceneBoxView: SceneLayerNode {
   var hasAuthoredPaint: Bool { paint != nil }
 
   private var hasLayerExtras: Bool {
-    NativeGradient.current(self) != nil || backgroundTransition.active || groupedLines.shape != nil
+    NativeGradient.current(self) != nil || backgroundTransition.active || groupedLines.active
   }
   var canReusePaint: Bool { painted != nil && !headerFace.pinned && !hasLayerExtras }
   func invalidateLayer() { painted = nil }
@@ -347,7 +347,9 @@ class SceneBoxView: SceneLayerNode {
   // Serve role, subrole, label and enabled state directly without AppKit attribute storage.
   override func accessibilityRole() -> NSAccessibility.Role? { axRole }
   override func accessibilitySubrole() -> NSAccessibility.Subrole? { assignedSubrole }
-  override func accessibilityLabel() -> String? { axLabel.isEmpty ? nil : axLabel }
+  override func accessibilityLabel() -> String? {
+    axLabel.isEmpty || isMacHeading(axRole) ? nil : axLabel
+  }
   override func isAccessibilityEnabled() -> Bool { axEnabled }
   override func setAccessibilityRole(_ value: NSAccessibility.Role?) { axRole = value }
   override func setAccessibilitySubrole(_ value: NSAccessibility.Subrole?) {
@@ -375,7 +377,7 @@ class SceneBoxView: SceneLayerNode {
   override func isAccessibilityElement() -> Bool {
     guard !axHidden else { return false }
     return isPressable || axRole == .list || axRole == .button || axRole == .checkBox
-      || axRole == .radioButton
+      || axRole == .radioButton || isMacHeading(axRole)
       || !axLabel.isEmpty
   }
 
@@ -711,6 +713,7 @@ class SceneControlView: MacInterestControl {
   }
 
   func setPressed(_ value: Bool) {
+    if value != pressed { drawMacPress(self, value) }
     pressed = value
     needsDisplay = true
   }
@@ -749,6 +752,7 @@ class SceneControlView: MacInterestControl {
   override func resetForRecycle(newId: UInt32) {
     super.resetForRecycle(newId: newId)
     bindDragLink(self, nil, nil)
+    if pressed { forgetMacPress(self) }
     (onPress, pressed) = (nil, false)
     if choiceSelected { setAccessibilitySelected(false) }
     clearNativeButton()
@@ -849,3 +853,6 @@ final class SceneProgressView: SceneBoxView {
 
 // An app whose tabs can be a sidebar links the concrete overload.
 @inline(__always) private func pageBesideSidebar<T>(_: T) -> SessionView? { nil }
+
+// An app with a heading links the concrete overload.
+@inline(__always) private func isMacHeading<T>(_: T) -> Bool { false }

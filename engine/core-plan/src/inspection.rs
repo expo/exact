@@ -335,7 +335,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             svg_transition: apple && key == "style.transition" && presentation::names_svg(p, &b),
             ..Default::default()
         };
-        let mut closed = false;
         if let Some(reason) = unlinked {
             if bound_overflow(p, &b) {
                 c.refused_axis = Some("style.unlinked");
@@ -348,7 +347,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 refused_layout += 1;
                 c.refused_layout = true;
             }
-        } else if words && host != UIKit && key == "style.press_haptic" {
+        } else if words && !apple && key == "style.press_haptic" {
             c.check_press_target = code::selected_press_cue::<SELECT>(p, &b, links.property_mask);
         } else if let Some(rule) = rule {
             match scan.literal(&code_at(b.expr)) {
@@ -392,7 +391,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                             || *placed_grid
                             || styles.and_then(|unit| (unit.grid?.tracks)(p, &b)).is_none());
                     let (mut block, mut none, mut other_display) = (false, false, false);
-                    closed = SELECT & BOUND_STYLE != 0
+                    let closed = SELECT & BOUND_STYLE != 0
                         && code::guarded_values::<SELECT>(p, &b, |v| {
                             if style == Some(P::DISPLAY) {
                                 let word = v.as_str()?;
@@ -622,6 +621,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         .native
         .filter(|t| host == AdmissionHost::Portable && t.desktop_audio);
     let has_drag_start = lookup("handlers.event.scrolldragstart").is_some();
+    let has_drag_end = lookup("handlers.event.scrolldragend").is_some();
     let has_refresh = lookup("handlers.event.refresh").is_some();
     #[cfg(not(exact_core_no_std))]
     let android_motion = styled
@@ -745,7 +745,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         if words && name == Some("TextInput") {
             let bad = n.bindings.iter().filter(|&id| {
                 binding(id).literal.is_some()
-                    && native_tables::unsupported_field_type(p, &p.binding(id)).is_some()
+                    && native_tables::unsupported_field_type(p, &p.binding(id))
+                        .is_some_and(|word| !(crate::COLOR_WELLS && word == "color"))
             });
             a.count_str("value.prop.type", bad.count(), true);
         }
@@ -806,6 +807,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 E::Selectionchange if uikit && !native_tables::editor(p, &n, Site::SELECTION) => {
                     Some("handlers.selectionchange-target")
                 }
+                #[cfg(not(exact_core_no_std))]
+                E::Toggle if matches!(host, UIKit | AppKit) && presentation::has_swipe(p, &n) => {
+                    Some("handlers.swipe-toggle")
+                }
+                #[cfg(not(exact_core_no_std))]
+                E::Toggle if host == AndroidCanvas && !presentation::has_swipe(p, &n) => {
+                    Some("handlers.toggle-target")
+                }
                 // UIKit reports the search of a header, and no popover.
                 E::Toggle if uikit && name != Some("TextInput") => Some("handlers.toggle-target"),
                 E::Submit
@@ -844,6 +853,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 }
                 E::Scrolldragstart if has_drag_start && !is_refresh_owner(n.node_type) => {
                     Some("handlers.scrolldragstart-target")
+                }
+                E::Scrolldragend if has_drag_end && !is_refresh_owner(n.node_type) => {
+                    Some("handlers.scrolldragend-target")
                 }
                 E::Refresh if has_refresh && !is_refresh_owner(n.node_type) => {
                     Some("handlers.refresh-target")
@@ -1015,6 +1027,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             let refused = match b.style_id() {
                 Some(StyleId::FieldSizing | StyleId::Resize) => !sites::editor_sizing(p, &n, &b),
+                #[cfg(exact_text_fit)]
+                Some(StyleId::Fit) if apple => {
+                    let runs = |id| leaf(id) || runs::sized_runs(&opt_outs.mounts, id);
+                    !sites::shrinks_lines(p, node_id, &b, runs)
+                }
                 #[cfg(exact_text_fit)]
                 Some(StyleId::Fit) => !sites::shrinks_one_line(p, node_id, &b, leaf),
                 _ => false,

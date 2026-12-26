@@ -855,7 +855,7 @@ internal class ExactNativeViewHost private constructor(
         }
         binding.nonce += 1L
         val mine = binding.nonce
-        var size: Pair<Float, Float>? = null
+        var size: Triple<Float, Float, Float?>? = null
         val events = ExactNativeEvents(
             emit = { wireKind, value ->
                 shared.enqueueEvent {
@@ -871,16 +871,20 @@ internal class ExactNativeViewHost private constructor(
                     }
                 }
             },
-            onIntrinsicSize = { w, h ->
+            onIntrinsicSize = { w, h, baseline ->
                 require(w.isFinite() && h.isFinite() && w > 0f && h > 0f) {
                     "Intrinsic size must be finite and positive"
                 }
+                require(baseline == null || baseline in 0f..h) {
+                    "First baseline must be between the top and the height of the view"
+                }
+                val reported = Triple(w, h, baseline)
                 shared.enqueueEvent {
                     if (!destroyed && binding.nonce == mine && !shared.destroyed &&
-                        scene.nodes[binding.nodeId]?.generation == binding.generation && size != (w to h)
+                        scene.nodes[binding.nodeId]?.generation == binding.generation && size != reported
                     ) {
-                        size = w to h
-                        shared.onIntrinsicSize?.invoke(scene.revision, binding.nodeId, binding.generation, w, h)
+                        size = reported
+                        shared.onIntrinsicSize?.invoke(scene.revision, binding.nodeId, binding.generation, w, h, baseline)
                     }
                 }
             },

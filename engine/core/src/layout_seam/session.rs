@@ -124,6 +124,7 @@ impl LayoutRow {
             ..*self
         })
     }
+    #[cfg(test)]
     pub(super) fn output(&self) -> LayoutOutput {
         self.output_with_style(&self.style.get())
     }
@@ -941,6 +942,20 @@ impl Turn<'_> {
             }
             s.layout.needs_flush = true;
             Ok(())
+        })
+    }
+    /// Replace what a native view reported: its natural size and its first baseline in points.
+    #[cfg(any(not(exact_core_product), exact_native))]
+    pub fn set_native_measurement(
+        &mut self,
+        id: SlotId,
+        size: Option<(f32, f32)>,
+        baseline: Option<f32>,
+    ) -> Result<(), CoreFault> {
+        self.set_intrinsic_size(id, size)?;
+        self.stage(|s| match s.layout_links.driver.as_mut() {
+            Some(driver) => driver.set_native_baseline(id, baseline),
+            None => Ok(()),
         })
     }
     /// Set or clear the other titles of a native button, `\n`-separated, on its caption.

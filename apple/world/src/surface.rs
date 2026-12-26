@@ -1,23 +1,18 @@
 //! Rows of the world table that an app's `Surface` draws (LLP 1009).
 use crate::{AppleDeviceEvent, Sides, WorldSession};
-use exact_game_core::PointerPhase;
 use exact_game_host::{Made, Refusal};
+use exact_game_mount::Posted;
 use exact_game_surface::HostEvent;
 pub use exact_gpu_surface::Surface;
 use exact_gpu_surface::{Input, Key, Phase, Pointer};
 
+/// The places of the queue that moves leave free, for the presses and keys that must end.
+const KEPT: usize = 16;
+
 impl HostEvent for AppleDeviceEvent {
     fn input(&self) -> Option<Input<'_>> {
         match self {
-            Self::Pointer { phase, at } => Some(Input::Pointer(Pointer {
-                phase: match phase {
-                    PointerPhase::Down => Phase::Down,
-                    PointerPhase::Move => Phase::Move,
-                    PointerPhase::Up => Phase::Up,
-                    PointerPhase::Cancel => Phase::Cancel,
-                },
-                at: at.map(|v| v as f32),
-            })),
+            Self::Surface(pointer) => Some(Input::Pointer(*pointer)),
             Self::Action { name, down } => Some(Input::Key(Key {
                 code: name,
                 down: *down,
@@ -43,6 +38,28 @@ impl WorldSession {
         if self.link.set_args(args) {
             self.draw.request_draw();
         }
+    }
+    /// Passes a finger or the mouse. Answers whether the surface will hear it: a move gives way
+    /// when little room is left, and a hover always finds room.
+    pub fn point(&self, pointer: Pointer, timestamp_s: f64) -> bool {
+        if matches!(pointer.phase, Phase::Hover | Phase::Leave) {
+            self.gesture(Input::Pointer(pointer));
+            return true;
+        }
+        let at = self.clocks.event_time(timestamp_s);
+        let event = AppleDeviceEvent::Surface(pointer);
+        let mut handle = self.handle();
+        let room = pointer.phase != Phase::Move || handle.room() > KEPT;
+        room && handle.input(Posted::Device { at, event }).is_ok()
+    }
+    /// Adds a hover, a wheel or a pinch step to those that the next frame takes.
+    pub fn gesture(&self, step: Input<'_>) {
+        self.link.step(step);
+        self.draw.request_draw();
+    }
+    /// The text that the surface described last, if it is a new one.
+    pub fn take_description(&self) -> Option<String> {
+        self.link.take_description()
     }
     /// The oldest message that the surface sent and no call has taken.
     pub fn take_message(&self) -> Option<String> {

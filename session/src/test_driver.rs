@@ -338,14 +338,22 @@ pub(crate) fn undeclared_call(
     let declared: Vec<_> = (exact_core_plan::app_sources(plan).into_iter())
         .chain(modules)
         .collect();
+    let renamed = crate::test_faults::renamed(plan);
     steps.iter().find_map(|step| {
         let (statement, source) = named_call(step)?;
-        if declared.contains(source) {
+        let name = renamed.get(source.as_str()).copied().unwrap_or(source);
+        if declared.iter().any(|known| known == name) {
             return None;
         }
+        let exported = |name: &String| {
+            let mut names = renamed.iter().filter(|(_, planned)| *planned == name);
+            names
+                .next()
+                .map_or(name.clone(), |(own, _)| own.to_string())
+        };
         let allowed = match declared.as_slice() {
             [] => "none".into(),
-            names => names.join(", "),
+            names => names.iter().map(exported).collect::<Vec<_>>().join(", "),
         };
         Some((
             step.span(),

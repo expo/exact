@@ -191,3 +191,75 @@ component App:
         contract_lower::lower(&checked, &analysis, None).unwrap();
     }
 }
+
+#[test]
+fn an_option_group_stands_in_a_select_with_a_label_and_options() {
+    let app = |view: &str| format!("component App:\n  view:\n    {view}\n");
+    let select = |body: &str| app(&format!("select aria-label=\"Type\":\n      {body}"));
+    let option = "option \"Basic\" value=\"basic\"";
+    for (source, id, text) in [
+        (
+            select(&format!("optgroup label=\"A\":\n        optgroup label=\"B\":\n          {option}")),
+            "lower-option-parent",
+            "holds no other `optgroup`",
+        ),
+        (
+            select(&format!("optgroup label=\"A\":\n        if true:\n          optgroup label=\"B\":\n            {option}")),
+            "lower-option-parent",
+            "holds no other `optgroup`",
+        ),
+        (
+            app(&format!("column:\n      optgroup label=\"A\":\n        {option}")),
+            "lower-option-parent",
+            "`optgroup` belongs in a `select`",
+        ),
+        (
+            select("optgroup label=\"A\":\n        text \"Basic\""),
+            "lower-option-parent",
+            "holds `option`s, not `text`",
+        ),
+        (
+            select(&format!("optgroup:\n        {option}")),
+            "lower-attr-value",
+            "needs a `label`",
+        ),
+        (
+            select(&format!("optgroup \"A\":\n        {option}")),
+            "lower-attr-value",
+            "needs a `label`",
+        ),
+        (
+            select(&format!("optgroup label=\"A\" color=\"red\":\n        {option}")),
+            "lower-attr-tag",
+            "takes no `color`",
+        ),
+        (
+            format!("style Red:\n  color=\"red\"\n\n{}", select(&format!("optgroup label=\"A\" class=Red:\n        {option}"))),
+            "lower-attr-tag",
+            "takes no `class`",
+        ),
+        (
+            app("button \"Go\" label=\"A\""),
+            "lower-unknown-attr",
+            "`aria-label`",
+        ),
+    ] {
+        let (found, message) = compile_err(&source);
+        assert_eq!(found, id, "{source}{message}");
+        assert!(message.contains(text), "{source}{message}");
+    }
+}
+
+#[test]
+fn the_lint_beside_another_error_knows_the_label_of_a_group() {
+    let lint = |view: &str| -> Vec<_> {
+        let source = format!("component App:\n  view:\n    {view}\n");
+        contract_lower::lint(&contract_syntax::parse(&source).unwrap())
+            .into_iter()
+            .map(|e| e.id)
+            .collect()
+    };
+    let group = "select aria-label=\"Type\":\n      optgroup label=\"A\":\n        option \"Basic\" value=\"basic\"";
+    assert!(lint(group).is_empty(), "{:?}", lint(group));
+    assert_eq!(lint("button \"Go\" label=\"A\""), ["lower-unknown-attr"]);
+}

@@ -306,6 +306,8 @@ pub(crate) fn table_rows<'a, 'b>(
         .map(move |(_, r)| cells(&source[r.clone()]))
 }
 
+// A pipe directly after a backslash is text, even in code and after another
+// backslash (GFM §4.10).
 fn cells(line: &str) -> Vec<&str> {
     let t = line.trim();
     let t = t.strip_prefix('|').unwrap_or(t);
@@ -313,13 +315,12 @@ fn cells(line: &str) -> Vec<&str> {
         .strip_suffix('|')
         .filter(|s| !s.ends_with('\\'))
         .unwrap_or(t);
-    let (mut out, mut start, mut escaped) = (Vec::with_capacity(4), 0, false);
-    for (i, &b) in t.as_bytes().iter().enumerate() {
-        if b == b'|' && !escaped {
+    let (mut out, mut start) = (Vec::with_capacity(4), 0);
+    for (i, _) in t.match_indices('|') {
+        if !t[..i].ends_with('\\') {
             out.push(t[start..i].trim());
             start = i + 1;
         }
-        escaped = b == b'\\' && !escaped;
     }
     out.push(t[start..].trim());
     out
@@ -454,6 +455,14 @@ pub fn plain(source: &str) -> String {
     plain_with(source, &crate::Atoms::default())
 }
 
+/// The text a reader sees of a cell of [`Segment::Table`], where `\|` is a
+/// pipe even in a code span (GFM §4.10).
+pub fn plain_cell(cell: &str) -> String {
+    let atoms = crate::Atoms::default();
+    let analysis = crate::style::analyze_for_pieces(cell, &atoms, true);
+    plain_of(cell, 0..cell.len(), &atoms, &analysis)
+}
+
 /// The plain text of `range` (UTF-16) of `source`, each atom its label (⌘⇧C
 /// of a selection, LLP 1045.000 D5). The whole source decides what is
 /// syntax: a selection inside a code block keeps its `*` and `_`, and one
@@ -475,6 +484,15 @@ pub fn plain_with(source: &str, atoms: &crate::Atoms) -> String {
 /// replacement, or nothing.
 fn plain_in(source: &str, within: std::ops::Range<usize>, atoms: &crate::Atoms) -> String {
     let analysis = crate::style::analyze_with(source, None, atoms);
+    plain_of(source, within, atoms, &analysis)
+}
+
+fn plain_of(
+    source: &str,
+    within: std::ops::Range<usize>,
+    atoms: &crate::Atoms,
+    analysis: &crate::style::Analysis,
+) -> String {
     let mut skips: Vec<(std::ops::Range<usize>, &str)> =
         Vec::with_capacity(analysis.hidden.len() + analysis.atoms.len() + analysis.replaced.len());
     skips.extend(analysis.hidden.iter().map(|r| (r.clone(), "")));

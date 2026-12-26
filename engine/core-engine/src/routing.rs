@@ -249,6 +249,7 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
         return Some(("/".into(), Entries::default()));
     };
     let router = routes.router(value).expect("validated router");
+    let geom = session.hide_panes(geom);
     let url = routes.spelled(value, |router| spelled(plan, router))??;
     let mut entries = Entries::default();
     #[cfg(all(exact_native, exact_host_appkit))]
@@ -269,7 +270,7 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
         &routes.table,
         &router,
         routes.presentations(),
-        routes.splits(),
+        session.split_panes(routes),
         geom,
         |visit| session.presentation_request(visit),
     );
@@ -326,17 +327,26 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
     // entries count from the first tab, native entries from the selected root.
     if !plan.route_splits.is_empty() {
         let (outlet_x, outlet_w, rtl, has_placeholder) = outlet_geometry(session, geom.width_px);
-        if has_placeholder || (cfg!(exact_host_appkit) && pair.is_some()) {
+        let hiding = exact_route::PANES && geom.hidden_panes() != 0;
+        if has_placeholder || hiding || (cfg!(exact_host_appkit) && pair.is_some()) {
             let active = exact_route::active_split_layout(
                 &router,
                 &projected,
-                routes.splits(),
+                session.split_panes(routes),
                 geom,
                 outlet_x,
                 outlet_w,
                 rtl,
                 has_placeholder,
             );
+            if hiding && active.pane_hidden() {
+                let tab = projected[active.active_start].presented_stack;
+                for (row, _) in entries.rows.values_mut() {
+                    if row.modal_group == 0 && row.column == 0 && row.presented_stack == tab {
+                        *row = row.with_presenter_live(true);
+                    }
+                }
+            }
             #[cfg(exact_host_appkit)]
             if let Some((detail, _)) = pair {
                 let column = entries.rows[&detail].0.column;
@@ -453,10 +463,10 @@ pub fn checked(routes: RouteLinks) -> RouteLinks {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// Whether a mounted page has changed the presentation it requests since the entries were
-    /// projected. The panes' layout already follows the new request.
+    /// Whether a mounted page has changed the presentation or the column width it requests since
+    /// the entries were projected. The panes' layout already follows the new request.
     pub(super) fn requests_changed(&self) -> bool {
-        let changed = |session: &Session<DATA, SELECT>| session.presentation_requests_changed();
+        let changed = |session: &Session<DATA, SELECT>| session.pane_requests_changed();
         ROUTES && self.session.as_ref().is_some_and(changed)
     }
 
@@ -505,7 +515,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 now.follow(*before);
             }
             (self.url, *entries) = (next_url, next);
-            session.presentation_requests_projected();
+            session.pane_requests_projected();
         }
     }
 

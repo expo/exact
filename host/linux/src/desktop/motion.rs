@@ -14,6 +14,7 @@ pub(super) struct Motion {
     rotate: Value,
     transitions: Transitions,
     animations: Animations,
+    exit: Animations,
 }
 
 impl Motion {
@@ -24,10 +25,13 @@ impl Motion {
         let [x, y, across, down] = style.translate.map(f64::from);
         let [wide, high] = style.scale.map(f64::from);
         let transitions = style.transition.map(|text| Transitions::parse(&text));
-        let animations = style.animation.map(|text| {
+        let list = |text: Option<String>| {
+            let Some(text) = text else {
+                return Ok(Animations::NONE);
+            };
             exact_core_plan::named_animations(plan, &text)
                 .ok_or_else(|| format!("Linux cannot read the animation {text:?}"))
-        });
+        };
         Ok(Box::new(Self {
             translate: Value::four(x, y, across, down),
             scale: Value::new(wide, high),
@@ -36,7 +40,8 @@ impl Motion {
                 .transpose()
                 .map_err(|e| e.to_string())?
                 .unwrap_or(Transitions::NONE),
-            animations: animations.transpose()?.unwrap_or(Animations::NONE),
+            animations: list(style.animation)?,
+            exit: list(style.exit)?,
         }))
     }
 }
@@ -45,6 +50,11 @@ impl Motion {
 pub(super) trait Play {
     /// Take the box's new values, and draw it where it is on the way there.
     fn place(&self, c: &Control, widget: &Widget);
+    /// Whether the box plays an exit now that its element is gone.
+    fn exits(&self, target: Target) -> bool;
+    /// Play it. `root` is the box, or what a list has around it. It takes no input and stays over
+    /// its siblings, with all `parts` in it.
+    fn leave(&self, target: Target, root: Widget, parts: Vec<Native>);
     /// Every box of the frame is placed.
     fn commit(&self);
 }
@@ -59,6 +69,20 @@ struct Moved {
     /// GTK last placed the widget away from its layout.
     posed: Cell<bool>,
     kept: bool,
+    exit: Animations,
+    leaving: Option<Leaving>,
+}
+
+struct Leaving {
+    #[allow(dead_code, reason = "a provider view goes blank with its record")]
+    parts: Vec<Native>,
+    root: Widget,
+    /// Where the layout had the root.
+    place: gsk::Transform,
+}
+
+fn key(target: Target) -> u64 {
+    u64::from(target.generation) << 32 | u64::from(target.node)
 }
 
 const SLOTS: [Slot; 5] = [
@@ -70,6 +94,12 @@ const SLOTS: [Slot; 5] = [
 ];
 
 impl Moved {
+    fn within(&self, boxes: &[Widget]) -> bool {
+        boxes
+            .iter()
+            .any(|b| self.widget == *b || self.widget.is_ancestor(b))
+    }
+
     fn show(&mut self, slot: Slot, value: Value) {
         self.shown[SLOTS.iter().position(|s| *s == slot).unwrap()] = value;
         match slot {
@@ -99,7 +129,7 @@ impl Moved {
     /// GTK draws and picks with the transform of the last allocation.
     #[allow(deprecated)]
     fn pose(&self) {
-        let rests = self.rests();
+        let rests = self.rests() && self.leaving.is_none();
         if rests && !self.posed.get() {
             return;
         }
@@ -113,7 +143,15 @@ impl Moved {
         let part = |pixels: f64, percent: f64, side: f32| {
             pixels as f32 + percent as f32 / 100. * side + side / 2.
         };
-        let placed = parent.child_transform(w).unwrap_or_default();
+        let mut placed = parent.child_transform(w).unwrap_or_default();
+        if let Some(Leaving { root, place, .. }) = &self.leaving {
+            if root == w {
+                placed = place.clone();
+            } else {
+                let (width, height) = (root.allocated_width(), root.allocated_height());
+                root.allocate(width, height, -1, Some(place.clone()));
+            }
+        }
         let transform = placed
             .translate(&Point::new(part(by.x, by.z, wide), part(by.y, by.w, high)))
             .rotate(turn.x as f32)
@@ -153,6 +191,34 @@ impl State {
             if let Some(value) = self.engine.sampled_value(key, slot) {
                 moved.show(slot, value);
             }
+        }
+    }
+
+    /// Take out the boxes whose exit is over, and what is inside them.
+    fn release(&mut self, over: impl Fn(&Engine, u64, &Moved) -> bool) -> Vec<Moved> {
+        let State { engine, boxes, .. } = self;
+        let gone: Vec<_> = boxes
+            .iter()
+            .filter(|(key, m)| over(engine, **key, m))
+            .filter_map(|(_, m)| Some(m.leaving.as_ref()?.root.clone()))
+            .collect();
+        if gone.is_empty() {
+            return Vec::new();
+        }
+        let out = boxes.extract_if(|_, moved| moved.within(&gone));
+        out.map(|(key, moved)| {
+            engine.remove(key);
+            moved
+        })
+        .collect()
+    }
+}
+
+/// The player is not borrowed here: a widget that goes can call back.
+fn discard(gone: Vec<Moved>) {
+    for left in gone.iter().filter_map(|m| m.leaving.as_ref()) {
+        if let Some(parent) = left.root.parent().and_downcast::<Fixed>() {
+            parent.remove(&left.root);
         }
     }
 }
@@ -236,8 +302,8 @@ impl Player {
 
     /// Draw what moves at `now`, in seconds. Returns when it changes next.
     pub(super) fn step(&self, now: f64) -> Option<f64> {
-        let mut state = self.state.borrow_mut();
-        let state = &mut *state;
+        let mut borrowed = self.state.borrow_mut();
+        let state = &mut *borrowed;
         let now = now.max(state.engine.now());
         state.engine.present_frame(now).ok()?;
         state.engine.advance(now).ok()?;
@@ -251,7 +317,14 @@ impl Player {
         if moved {
             self.request_pose();
         }
-        state.engine.next_change()
+        let end = |engine: &Engine, key, m: &Moved| engine.exit_end(key, m.exit.0.len());
+        let gone = state.release(|engine, key, m| end(engine, key, m).is_some_and(|at| at <= now));
+        let leaving = state.boxes.iter().filter(|(_, m)| m.leaving.is_some());
+        let ends = leaving.filter_map(|(key, m)| end(&state.engine, *key, m));
+        let next = ends.chain(state.engine.next_change()).reduce(f64::min);
+        drop(borrowed);
+        discard(gone);
+        next
     }
 
     #[cfg(test)]
@@ -292,7 +365,12 @@ impl Player {
             return;
         }
         let window = self.window.upgrade().filter(|w| w.is_mapped());
-        let Some(window) = window.filter(|_| !self.state.borrow().engine.quiescent()) else {
+        // The engine rests while keyframes without a property play. Their box still has to go.
+        let busy = {
+            let state = self.state.borrow();
+            !state.engine.quiescent() || state.boxes.values().any(|m| m.leaving.is_some())
+        };
+        let Some(window) = window.filter(|_| busy) else {
             return;
         };
         let weak = Rc::downgrade(self);
@@ -334,7 +412,9 @@ impl Player {
         state.still = !window.settings().is_gtk_enable_animations();
         let still = state.still;
         state.engine.set_still(still);
-        let keys: Vec<_> = state.boxes.keys().copied().collect();
+        let gone = state.release(|_, _, _| still);
+        let live = state.boxes.iter().filter(|(_, m)| m.leaving.is_none());
+        let keys: Vec<_> = live.map(|(key, _)| *key).collect();
         for key in keys {
             for slot in SLOTS {
                 if let Some(target) = state.engine.target(key, slot).filter(|_| still) {
@@ -345,6 +425,7 @@ impl Player {
             state.show(key);
         }
         drop(state);
+        discard(gone);
         self.commit_poses();
     }
 
@@ -357,7 +438,7 @@ impl Player {
 impl Play for Rc<Player> {
     fn place(&self, c: &Control, widget: &Widget) {
         let Some(motion) = &c.motion else { return };
-        let key = u64::from(c.target.generation) << 32 | u64::from(c.target.node);
+        let key = key(c.target);
         let mut state = self.state.borrow_mut();
         let state = &mut *state;
         let paint = c.background.unwrap_or_default();
@@ -369,6 +450,8 @@ impl Play for Rc<Player> {
                 widget: widget.clone(),
                 size,
                 animations: motion.animations.clone(),
+                exit: motion.exit.clone(),
+                leaving: None,
                 paint,
                 posed: Cell::new(before.as_ref().is_some_and(|m| m.posed.get())),
                 cover: before.map(|m| m.cover).unwrap_or_default(),
@@ -409,11 +492,41 @@ impl Play for Rc<Player> {
         state.show(key);
     }
 
+    fn exits(&self, target: Target) -> bool {
+        let state = self.state.borrow();
+        let exit = state.boxes.get(&key(target)).map(|m| &m.exit);
+        exit.is_some_and(|e| !state.still && !e.0.is_empty() && e.validate_ending().is_ok())
+    }
+
+    fn leave(&self, target: Target, root: Widget, parts: Vec<Native>) {
+        let mut state = self.state.borrow_mut();
+        let State { engine, boxes, .. } = &mut *state;
+        let Some(moved) = boxes.get_mut(&key(target)) else {
+            return;
+        };
+        let Some(parent) = root.parent().and_downcast::<Fixed>() else {
+            return;
+        };
+        let _ = engine.play_exit(key(target), &moved.exit);
+        // GTK measures a container up to the far corner of each child, so it counts for nothing
+        // out there. `restack` puts the siblings that stay before it, so it is drawn over them.
+        let place = parent.child_transform(&root).unwrap_or_default();
+        parent.move_(&root, -1e6, -1e6);
+        root.set_can_target(false);
+        root.set_can_focus(false);
+        root.update_state(&[gtk4::accessible::State::Hidden(true)]);
+        moved.leaving = Some(Leaving { parts, root, place });
+    }
+
     fn commit(&self) {
         let mut state = self.state.borrow_mut();
         let State { engine, boxes, .. } = &mut *state;
-        boxes.retain(|key, moved| {
-            let kept = std::mem::take(&mut moved.kept);
+        let leaving = boxes.values().filter_map(|m| m.leaving.as_ref());
+        let leaving: Vec<_> = leaving.map(|l| l.root.clone()).collect();
+        let gone = boxes.extract_if(|key, moved| {
+            // The container of a box can go before the exit in it is over.
+            let kept = std::mem::take(&mut moved.kept)
+                || moved.widget.root().is_some() && moved.within(&leaving);
             if !kept {
                 engine.remove(*key);
                 moved.cover.cover(&moved.widget, String::new());
@@ -422,11 +535,13 @@ impl Play for Rc<Player> {
                     parent.queue_allocate();
                 }
             }
-            kept
+            !kept
         });
+        let gone: Vec<_> = gone.collect();
         // `place` has drawn these values.
         engine.frame();
         drop(state);
+        drop(gone);
         self.commit_poses();
     }
 }
