@@ -68,7 +68,7 @@ impl Rect {
 
 /// Each painted edge and its inverse use the same whole-pixel rounding.
 /// Staging and input can refer to different grids until presentation succeeds.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Grid {
     layout: (u32, u32),
     pixels: (u32, u32),
@@ -122,7 +122,7 @@ impl Grid {
         Rect::new(x, y, self.x(r.x + r.w) - x, self.y(r.y + r.h) - y)
     }
 
-    pub(crate) fn radii(self, radii: Radii) -> Radii {
+    pub fn radii(self, radii: Radii) -> Radii {
         if self.layout == self.pixels {
             return radii;
         }

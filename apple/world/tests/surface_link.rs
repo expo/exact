@@ -2,7 +2,8 @@
 use exact_apple_world::{surface, AppleWindow, Sides, WorldRow, WorldSession};
 use exact_game_host::ViewFacts;
 use exact_gpu_surface::{
-    Arg, Args, Cx, Gpu, Input, Next, Phase, Pipeline, Pointer, Refusal, Surface, View, Wheel,
+    Arg, Args, Cx, Font, Glyphs, Gpu, Input, Next, Phase, Pipeline, Pointer, Refusal, Surface,
+    View, Wheel,
 };
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -72,6 +73,66 @@ const EAR: WorldRow = WorldRow {
     make: |_args, _kept, _at, sides| surface::make::<Ear>("ear", sides),
     saves: false,
 };
+
+/// Sends the pixels of an "a" in the app's font.
+#[cfg(target_vendor = "apple")]
+struct Letter;
+#[cfg(target_vendor = "apple")]
+impl Surface for Letter {
+    const PIPELINES: &'static [Pipeline] = &[];
+    fn new(cx: &mut Cx) -> Result<Self, Refusal> {
+        let font = Font {
+            family: "Term",
+            weight: 400,
+            italic: false,
+            size: 16.0,
+        };
+        let drawn = cx.glyphs().rasterize("a", &font);
+        cx.send(format!("{drawn:?}"))?;
+        Ok(Self)
+    }
+    fn device(&mut self, _gpu: &mut Gpu<'_>) -> Result<(), Refusal> {
+        Ok(())
+    }
+    fn draw(&mut self, _view: &View, _gpu: &mut Gpu<'_>) -> Result<Next, Refusal> {
+        Ok(Next::Rest)
+    }
+}
+
+#[cfg(target_vendor = "apple")]
+#[test]
+fn a_surface_draws_in_the_font_that_the_app_declares() {
+    fn row<const DECLARED: bool>() -> String {
+        const FACES: &[surface::Face] = &[surface::Face {
+            family: "Term",
+            source: concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../layout/corpus/data/flow-square.ttf"
+            ),
+            weights: [400; 2],
+            italic: false,
+        }];
+        let session = mounted(&WorldRow {
+            surface: "letter",
+            make: |_args, _kept, _at, mut sides| {
+                sides.fonts = if DECLARED { FACES } else { &[] };
+                surface::make::<Letter>("letter", sides)
+            },
+            saves: false,
+        });
+        wait("letter", || session.take_message())
+    }
+    let mut own = exact_game_os_text::SystemGlyphs::new(&[]);
+    let font = Font {
+        family: "system-ui",
+        weight: 400,
+        italic: false,
+        size: 16.0,
+    };
+    let system = format!("{:?}", own.rasterize("a", &font));
+    assert_eq!(row::<false>(), system);
+    assert_ne!(row::<true>(), system);
+}
 
 fn mounted(row: &WorldRow) -> WorldSession {
     let facts = ViewFacts {

@@ -91,9 +91,15 @@ import UIKit
     }
     withoutMotionActions {
       for (id, row) in rows where row.timeline.consumer != 0 {
-        guard let source = resolve(id, row.timeline.consumer),
-          let scroll = session.views[source] as? UIScrollView
-        else {
+        guard let source = resolve(id, row.timeline.consumer) else {
+          host.seek(id, specs: row.specs, progress: nil, on: session)
+          continue
+        }
+        if rows[source]?.timeline.drag == true {
+          targets[source, default: []].append(id)
+          continue
+        }
+        guard let scroll = session.views[source] as? UIScrollView else {
           host.seek(id, specs: row.specs, progress: nil, on: session)
           continue
         }
@@ -105,10 +111,32 @@ import UIKit
       }
       releaseDelegates()
       for id in targets.keys {
-        if let scroll = session.views[id] as? UIScrollView {
+        if rows[id]?.timeline.drag == true {
+          let offset =
+            gestureMotionPose(session, id)?.transform.offset
+            ?? gestureMotionTarget(session, id)?.offset ?? .zero
+          follow(id, offset, host, session)
+        } else if let scroll = session.views[id] as? UIScrollView {
           seek(id, scroll, host, session)
         }
       }
+    }
+  }
+
+  /// `offset` is the translation on screen, during the drag and as the release settles.
+  func follow(_ id: UInt32, _ offset: CGPoint, _ host: MotionHost, _ session: SessionView) {
+    guard let source = rows[id]?.timeline, source.drag, let consumers = targets[id] else { return }
+    let at = Double(source.horizontal ? offset.x : offset.y)
+    for node in consumers {
+      guard let row = rows[node] else { continue }
+      let t = row.timeline
+      let (a, b) = (Double(t.start), Double(t.end))
+      // A range that descends runs forwards as the drag moves left or up.
+      let progress = a == b ? (at < a ? -1 : 1) : (at - a) / (b - a)
+      // A drag has no length to take a percentage of.
+      host.seek(
+        node, specs: row.specs, progress: t.percentMask == 0 ? progress : nil, byFinger: true,
+        on: session)
     }
   }
 

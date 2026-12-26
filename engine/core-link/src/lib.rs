@@ -133,6 +133,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         shared_derives: exact_core_eval::shares(plan),
         run_room: exact_core_plan::pads_runs(plan),
         text_language: exact_core_plan::text_language(plan),
+        theme_modes: !plan.axes.is_empty(),
     }
 }
 
@@ -333,6 +334,9 @@ fn link_product<const EMIT: bool>(
     }
     if reach == Reach::Development || exact_core_plan::text_language(p) {
         out.push_str(exact_plan::code_links::TEXT_LANGUAGE);
+    }
+    if any || !p.axes.is_empty() {
+        out.push_str(exact_plan::code_links::THEME_MODES);
     }
     let labels = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
     if labels && (reach == Reach::Development || exact_core_plan::pads_runs(p)) {

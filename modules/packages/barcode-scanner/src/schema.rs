@@ -57,12 +57,13 @@ pub fn schema() -> ModuleSchema {
         ),
     ];
     let provider = &mut schema.providers[0];
-    provider.default_for_targets = vec![Target::Ios, Target::Web];
+    provider.default_for_targets = vec![Target::Ios, Target::Android, Target::Web];
     provider.targets = Target::ALL
         .into_iter()
         .map(|target| {
             let binding = match target {
                 Target::Ios => Some("AVCaptureMetadataOutput"),
+                Target::Android => Some("CameraDevice"),
                 Target::Web => Some("BarcodeDetector"),
                 _ => None,
             };
@@ -72,7 +73,7 @@ pub fn schema() -> ModuleSchema {
                 min_os: None,
                 binding: binding.map(Into::into),
                 refusal_reason: binding.is_none().then(|| {
-                    "The live scanner runs on iOS and the web. Offer a text field for the code here."
+                    "The live scanner runs on iOS, Android and the web. Offer a text field for the code here."
                         .into()
                 }),
                 predicates: vec![],
@@ -86,19 +87,27 @@ pub fn schema() -> ModuleSchema {
         name: NAMES.into(),
         link_unit: "exact_pkg_barcode_scanner_formats".into(),
         grants: vec![],
-        contributions: vec![BundleContribution::AdapterSources {
-            target: Target::Ios,
-            paths: vec![
-                "swift/Formats.swift".into(),
-                "swift/SupportedFormats.swift".into(),
-                VIEWLESS.into(),
-            ],
-        }],
+        contributions: vec![
+            BundleContribution::AdapterSources {
+                target: Target::Ios,
+                paths: vec![
+                    "swift/Formats.swift".into(),
+                    "swift/SupportedFormats.swift".into(),
+                    VIEWLESS.into(),
+                ],
+            },
+            BundleContribution::AdapterSources {
+                target: Target::Android,
+                paths: vec!["android/Formats.kt".into()],
+            },
+        ],
         ..slice.clone()
     };
-    slice
-        .contributions
-        .push(BundleContribution::AdapterSources {
+    slice.contributions.extend([
+        BundleContribution::AndroidPermission {
+            name: "android.permission.CAMERA".into(),
+        },
+        BundleContribution::AdapterSources {
             target: Target::Ios,
             paths: vec![
                 "swift/BarcodeScanner.swift".into(),
@@ -106,7 +115,18 @@ pub fn schema() -> ModuleSchema {
                 "swift/Formats.swift".into(),
                 "swift/Sightings.swift".into(),
             ],
-        });
+        },
+        BundleContribution::AdapterSources {
+            target: Target::Android,
+            paths: vec![
+                "android/BarcodeScanner.kt".into(),
+                "android/Camera.kt".into(),
+                "android/Codes.kt".into(),
+                "android/Formats.kt".into(),
+                "android/Sightings.kt".into(),
+            ],
+        },
+    ]);
     schema.slices.push(names);
     schema.operations[0].slice = NAMES.into();
     schema

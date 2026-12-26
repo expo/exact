@@ -303,6 +303,8 @@ pub(super) struct SwiftHooks {
     /// A canvas opens the software keyboard.
     pub canvas_keyboard: bool,
     pub shortcuts: bool,
+    pub undo_button: bool,
+    pub pad_buttons: bool,
     pub press_detail: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
@@ -389,6 +391,7 @@ pub(super) struct SwiftHooks {
     pub refresh: bool,
     pub motion: bool,
     pub scroll_timelines: bool,
+    pub drag_timelines: bool,
     pub native_tab_bar: bool,
     pub remote_tab_icons: bool,
     pub custom_fonts: bool,

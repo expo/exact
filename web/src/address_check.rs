@@ -46,7 +46,8 @@ pub(crate) const PROPERTIES: [PropId; 8] = [
 ];
 
 pub(crate) fn url_arguments(plan: &Plan) -> Result<BTreeMap<StrId, Vec<usize>>, String> {
-    let mut arguments = BTreeMap::new();
+    let shares = (plan.sources.iter()).filter(|s| plan.str(s.name) == exact_plan::SHARE_SEND);
+    let mut arguments: BTreeMap<_, _> = shares.map(|s| (s.name, vec![2])).collect();
     for fetch in &plan.fetches {
         let source = plan.source(fetch.source).name;
         let params: BTreeMap<_, _> = plan
@@ -168,13 +169,15 @@ impl Sink {
             } => {
                 let action = plan.str(plan.actions[action].name);
                 let name = plan.str(plan.mutations[mutation].name);
-                let source = plan.str(source);
-                (
-                    format!(
+                let sink = match plan.str(source) {
+                    exact_plan::SHARE_SEND => {
+                        format!("the URL passed to `share` in action `{action}`")
+                    }
+                    source => format!(
                         "the request URL of mutation `{name}` from `{source}` in action `{action}`"
                     ),
-                    declared(name).or_else(|| declared(action)),
-                )
+                };
+                (sink, declared(name).or_else(|| declared(action)))
             }
             Self::Property { site, property } => (
                 format!("the node's URL property `{}`", property.name()),

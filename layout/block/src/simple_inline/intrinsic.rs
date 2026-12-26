@@ -1,6 +1,5 @@
 //! Synchronous cold `QuestionKind::Intrinsic` fast path for plain horizontal blocks.
 use super::super::geometry::*;
-use super::MAX_BLOCK_INLINE_DEPTH;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -18,7 +17,7 @@ pub(super) fn try_answer_cold_block_intrinsic(
     budget: &mut Budget,
     depth: u8,
 ) -> Option<MinMaxSizes> {
-    if depth >= MAX_BLOCK_INLINE_DEPTH {
+    if depth >= cold.depth() {
         return None;
     }
     if budget.remaining < (u32::from(depth) + 1) * 8 {

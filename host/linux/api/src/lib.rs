@@ -992,6 +992,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | GlassTint
                         | TintColor
                         | ColorScheme
+                        | Mode
                         | AccentColor
                         | CaretColor
                         | PositionType
@@ -1230,13 +1231,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | ListRows
                         | ListItemKey
                         | ReachMargin
-                ) {
-                    if let Some(attr) = prop.widget_aria() {
-                        return Err(format!(
-                            "Linux does not support `{}`. Remove it for Linux.",
-                            attr.name
-                        ));
-                    }
+                ) && prop.widget_aria().is_none()
+                {
                     return Err(format!("unsupported Linux property {prop:?}"));
                 }
                 if matches!(prop, Href | Command | SemanticTag) {

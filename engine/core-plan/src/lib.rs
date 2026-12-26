@@ -67,6 +67,8 @@ pub use exact_core_eval::{untyped, ReadSite, Trap};
 pub use paint::{named_animations, parse_keyframe_animation};
 mod field;
 pub mod icons;
+#[cfg(exact_theme_modes)]
+pub mod modes;
 pub use field::style_refusal;
 pub mod live_time;
 mod panels;
@@ -175,10 +177,10 @@ pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, canvas_keyboard, clock_minutes,
     cuts_middle, disclosures, enclosing_row, file_inputs, follows_box_around, gaps_lines, handles,
     hosts_spinbutton, is_own_spinbutton, key_surfaces, keyboard_dismissal, mount_parents,
-    needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_time_picker,
-    needs_toggle, node_bindings, own_spinbutton, permanent_title, plain_line, pressed_look,
-    pressed_row, pressed_rows, range_input, range_inputs, scroll_drags, shrinks_one_line,
-    sizing_titles, BindingKey, Site,
+    names_shortcut, needs_clips, needs_date_picker, needs_slider_text, needs_switch,
+    needs_time_picker, needs_toggle, node_bindings, own_spinbutton, permanent_title, plain_line,
+    pressed_look, pressed_row, pressed_rows, range_input, range_inputs, scroll_drags,
+    shrinks_one_line, sizing_titles, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -514,6 +516,11 @@ pub fn button_role(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ButtonRole)
 }
 
+/// Whether an alert asks for the platform's caution symbol.
+pub fn critical_alert(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::Severity)
+}
+
 /// Whether a native button shows the system's spinner.
 pub fn button_spinner(plan: &Plan) -> bool {
     let spinner = |s: &str| s.starts_with(exact_schema::BUTTON_SPINNER);
@@ -525,6 +532,11 @@ pub fn default_focus(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
 }
 
+/// Whether an element names keys that press it.
+pub fn key_shortcuts(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
+}
+
 /// Whether a slider's fill starts at a neutral value.
 pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
@@ -533,6 +545,27 @@ pub fn slider_neutral(plan: &Plan) -> bool {
 /// Whether an element offers the presses of other buttons to assistive technology.
 pub fn access_actions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActions)
+}
+
+/// Whether an app builds its own list box, tree or grid, or describes the place of an element
+/// in a list, a tree or a grid. A role that the plan does not close can be one of them.
+pub fn access_sets(plan: &Plan) -> bool {
+    use crate::vocab::PropId;
+    plan.bindings.iter().any(|b| {
+        let Some(prop) = PropId::from_wire(b.id).filter(|_| b.kind == BindingKind::Prop) else {
+            return false;
+        };
+        let mut set = prop.widget_aria().is_some();
+        if prop == PropId::AccessibilityRole {
+            let closed = closed_words(plan, &b, |words| {
+                set |= words
+                    .split_ascii_whitespace()
+                    .any(|word| matches!(word, "listbox" | "tree" | "grid" | "treegrid"));
+            });
+            set |= !closed;
+        }
+        set
+    })
 }
 
 /// Whether an element offers a description list to assistive technology.
@@ -911,6 +944,8 @@ impl Links {
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView.then" | "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
+                    // A test answers it. No native host can yet.
+                    "send.@share" | "completion.@share" => authored && !cfg!(exact_native),
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,

@@ -961,6 +961,42 @@ fn android_check_warns_about_each_keyboard_event_it_does_not_send() {
 }
 
 #[test]
+fn a_check_names_each_widget_attribute_that_its_screen_reader_does_not_get() {
+    let source = r#"component App:
+  view:
+    column role="grid" aria-label="Month" aria-rowcount=6 aria-readonly=true:
+      row role="row" aria-rowindex=2:
+        text "4" role="gridcell"
+"#;
+    let warned = |target: &str| {
+        let out = run_app(&format!("exact check {target}"), source);
+        assert_eq!(out.exit_code, 0, "{target}: {:?}", out.findings);
+        let about = |f: &&exact_diag::Diagnostic| f.message.contains("its screen reader");
+        let read = |f: &exact_diag::Diagnostic| {
+            assert_eq!(f.id, "check.warning", "{f:?}");
+            assert!(f.message.contains("`aria-label`"), "{f:?}");
+            let attribute = f.message.split('`').nth(1).unwrap().to_owned();
+            (f.range.as_ref().unwrap().line, attribute)
+        };
+        out.findings
+            .iter()
+            .filter(about)
+            .map(read)
+            .collect::<Vec<_>>()
+    };
+    let named = |uses: &[(usize, &str)]| {
+        Vec::from_iter(uses.iter().map(|(line, name)| (*line, name.to_string())))
+    };
+    let readonly = (3, "aria-readonly");
+    let numbers = [(3, "aria-rowcount"), (4, "aria-rowindex")];
+    let mut mac = warned("macos");
+    mac.sort();
+    assert_eq!(mac, named(&[readonly, numbers[0], numbers[1]]));
+    assert_eq!(warned("android"), named(&[readonly]));
+    assert_eq!(warned("linux"), named(&numbers));
+}
+
+#[test]
 fn android_check_accepts_the_keys_of_a_canvas_and_of_what_is_around_it() {
     let warned = |tab: &str, action: &str| {
         let source = format!(
@@ -1019,10 +1055,13 @@ component Field(name: string, value: string, type: action(string), named: action
 }
 
 #[test]
-fn android_check_warns_about_each_animation_it_does_not_play() {
+fn android_check_warns_about_each_animation_it_does_not_play_as_written() {
     let source = r#"keyframes pulse:
-  from opacity=0.4
+  from opacity=0.4 scale="0.5 1"
   to opacity=1
+
+keyframes glow:
+  to background-color="red"
 
 component App:
   state busy = false
@@ -1032,7 +1071,10 @@ component App:
     main:
       button "Flip" press=flip
       text "Busy" animation=(busy ? "pulse 1s" : "none")
-      text "Still" animation="none"
+      text "Glow" animation="glow 1s, pulse 1s"
+      box animation="pulse 1s" gesture="pan"
+      box animation="pulse 1s"
+      box animation="none" gesture="pan"
       if busy:
         text "Leaving" -exact-exit-animation="pulse 200ms"
 "#;
@@ -1045,9 +1087,8 @@ component App:
         };
         out.findings.iter().map(line).collect::<Vec<_>>()
     };
-    assert_eq!(warned("exact check android"), [12, 15]);
-    // The animated text plays on a host with keyframes.
-    assert!(warned("exact check macos").is_empty());
+    assert_eq!(warned("exact check android"), [16, 17, 21]);
+    assert!(warned("exact check ios").is_empty());
 }
 
 #[test]

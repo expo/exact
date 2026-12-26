@@ -182,6 +182,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
             page: mask & 16 != 0,
+            activities: mask & 32 != 0,
         };
         let (_, _, args) = selected.recipe(
             "row/session",
@@ -268,6 +269,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         assert_eq!(flags.contains("exact_localized"), selected.localized);
         assert_eq!(flags.contains("exact_wall_clock"), selected.wall_clock);
         assert_eq!(flags.contains("exact_page"), selected.page);
+        assert_eq!(flags.contains("exact_activities"), selected.activities);
         assert_eq!(
             flags.contains("exact_bundle_version"),
             selected.bundle_version
@@ -511,9 +513,11 @@ fn ink_overflow_is_linked_only_when_lines_can_be_tight() {
     ] {
         let plan =
             contract::compile(&format!("component App:\n  state tight = true\n{body}")).unwrap();
+        let hooks = crate::build::swift_hooks::SwiftHooks::default();
         for reloadable in [false, true] {
+            let reload = reloadable.then_some(&hooks);
             let mut sources = Vec::new();
-            crate::build::swift_link::text_sources(&mut sources, true, true, &plan, reloadable);
+            crate::build::swift_link::text_sources(&mut sources, true, true, &plan, reload);
             assert_eq!(
                 sources.iter().any(|p| p.ends_with("LineHeight.swift")),
                 expected || reloadable,
@@ -538,9 +542,11 @@ fn markdown_labels_select_native_run_records_and_the_reader() {
         let archive = SessionArchive::for_plan(&plan, false, None);
         assert_eq!(archive.is_some(), expected, "{markup}");
         assert_eq!(crate::selection::native_hints(&plan), expected, "{markup}");
+        let hooks = crate::build::swift_hooks::SwiftHooks::default();
         for reloadable in [false, true] {
+            let reload = reloadable.then_some(&hooks);
             let mut sources = Vec::new();
-            crate::build::swift_link::text_sources(&mut sources, true, true, &plan, reloadable);
+            crate::build::swift_link::text_sources(&mut sources, true, true, &plan, reload);
             for file in ["MarkdownWire.swift", "MarkdownText.swift"] {
                 assert_eq!(
                     sources.iter().any(|p| p.ends_with(file)),

@@ -236,7 +236,7 @@ impl Session {
         before_open: impl FnOnce(&mut crate::core_engine::CoreEngine) -> Result<(), String>,
     ) -> Result<Self, String> {
         let mut engine = crate::core_engine::boot_in_app(
-            app.app.clone(),
+            app,
             session_id,
             is_primary,
             rooted,
@@ -245,10 +245,6 @@ impl Session {
             wake,
         )
         .map_err(|r| format!("the session refused the plan: {r}"))?;
-        #[cfg(any(test, exact_root_settings))]
-        if let Some(settings) = &app.settings {
-            engine.set_root_settings(settings.clone());
-        }
         before_open(&mut engine)?;
         if !is_primary || rooted {
             inputs.kept = None;
@@ -325,6 +321,17 @@ impl Session {
             self.pump_loader(now_ms);
         }
         changed
+    }
+
+    /// Take what the app's other windows did: a sign-out or a saved setting (`LLP 1172.009` E7).
+    /// When this is true, the host drains the session.
+    pub fn wake_window(&mut self, now_ms: u64) -> bool {
+        let fenced = self.sync_auth_fence_at(now_ms);
+        let adopted = self.engine.take_adopted_settings();
+        if adopted {
+            self.pump_loader(now_ms);
+        }
+        fenced || adopted
     }
 
     /// Drain pending outbound multi-window intents (`Open` / `Close`).

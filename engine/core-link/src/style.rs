@@ -18,6 +18,9 @@ use exact_plan::{BindingsRow, Plan, Value};
 mod box_values;
 #[path = "math.rs"]
 pub mod math;
+#[cfg(exact_theme_modes)]
+#[path = "style_modes.rs"]
+pub(crate) mod modes;
 #[path = "paint_values.rs"]
 pub(crate) mod paint_values;
 #[path = "theme_batch.rs"]
@@ -128,7 +131,10 @@ pub(crate) fn parse_with_roles_and_themes(
     if read.iter().any(|name| scale::is_base(name)) {
         return None;
     }
-    declaration.map(|decl| (decl, read))
+    let declaration = declaration?;
+    #[cfg(exact_theme_modes)]
+    let declaration = modes::vary(plan, binding, value, allow_roles, declaration, &read)?;
+    Some((declaration, read))
 }
 
 pub(crate) fn parse_with_roles(
@@ -263,14 +269,17 @@ pub(super) fn literal_pair(colour: ColorValue) -> Option<[u32; 2]> {
 }
 
 pub(super) fn theme_colour_value<'p>(plan: &'p Plan, name: &str) -> Option<&'p str> {
-    exact_core_plan::theme_colour_with(plan, name, |css| {
-        exact_kernel_style::Color::parse(css).is_some()
-            || matches!(
-                ColorValue::parse_light_dark(css),
-                Some(ColorValue::LightDark(..) | ColorValue::Wide(_))
-            )
-            || roles::role(css).is_some_and(|role| !roles::tint(role))
-    })
+    exact_core_plan::theme_colour_with(plan, name, own_colour)
+}
+
+/// Whether a token's text is a colour of its own, which no tint around it decides.
+pub(crate) fn own_colour(css: &str) -> bool {
+    exact_kernel_style::Color::parse(css).is_some()
+        || matches!(
+            ColorValue::parse_light_dark(css),
+            Some(ColorValue::LightDark(..) | ColorValue::Wide(_))
+        )
+        || roles::role(css).is_some_and(|role| !roles::tint(role))
 }
 
 fn fixed_or_pair<T>(colour: ColorValue, fixed: fn(u32) -> T, pair: fn([u32; 2]) -> T) -> Option<T> {
@@ -361,6 +370,11 @@ fn set(
                 Declaration::Paint(PaintOp::layout_duration(s.to_bits()))
             }))
         };
+    }
+    #[cfg(exact_theme_modes)]
+    if id == K::Mode {
+        let pin = exact_core_plan::modes::pin(plan, value.as_str()?);
+        return Some(Declaration::Set(pin));
     }
     if id == K::ControlSize || id == K::ControlCornerStyle {
         let prop = if id == K::ControlSize {
@@ -569,6 +583,11 @@ fn set(
         // Contextual lookups require a selected theme or a host colour receipt, except fixed
         // `family` theme tokens (`kind == 6`) resolved directly onto `plan.stacks`.
         let lower = text.to_ascii_lowercase();
+        #[cfg(exact_theme_modes)]
+        let ink = matches!(id, K::TextColor | K::PlaceholderColor)
+            && exact_core_plan::modes::token(plan, text.trim()).is_some();
+        #[cfg(not(exact_theme_modes))]
+        let ink = false;
         let fixed_family_token = id == K::FontFamily
             && plan.theme.iter().any(|r| {
                 r.kind == 6
@@ -590,6 +609,7 @@ fn set(
                 && !exact_kernel_style::style::env::reads_window_insets(&lower)
                 && !lower.contains(exact_kernel_style::style::env::KEYBOARD_BOTTOM))
             || (!fixed_family_token
+                && !ink
                 && exact_kernel_style::style::theme::names(text.trim())
                 && roles::role(text).is_none())
         {
@@ -1057,7 +1077,8 @@ thread_local! {
     pub(super) static THEME_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn plan_theme_table(plan: &Plan) -> exact_kernel_style::style::theme::Table {
+/// The theme as `tuple` of the design's modes has it. The first is the default.
+fn plan_theme_table(plan: &Plan, tuple: usize) -> exact_kernel_style::style::theme::Table {
     #[cfg(test)]
     THEME_BUILDS.set(THEME_BUILDS.get() + 1);
     use exact_kernel_style::style::theme::{self, Kind};
@@ -1078,7 +1099,7 @@ fn plan_theme_table(plan: &Plan) -> exact_kernel_style::style::theme::Table {
         }
         let varies = row.slices.len > 0;
         let raw = if varies {
-            plan.str(plan.theme_slices[row.slices.start as usize].value)
+            plan.str(plan.theme_slices[row.slices.start as usize + tuple].value)
         } else {
             plan.str(row.value)
         };

@@ -120,6 +120,7 @@ grow = [
   [60, "The iOS Simulator defect runner checks the visible detail and UIKit history in three builds. The macOS cold replay takes 3,479.225 s."],
   [57, "Adding bound field edits to defects-ios-simulator alongside native history brings the macOS cold replay to 3,536.684 s."],
   [131, "The multi-touch game row, apportioned its declared 150 s until an hourly run measures it, builds the game crates with its own configuration in the shared build directory."],
+  [120, "The push row also runs the barcode scanner over pictures, apportioned its declared 180 s until an hourly run measures it, in the shared build directory."],
 ]
 
 [shared_writers]

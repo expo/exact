@@ -141,6 +141,10 @@ pub fn linked_colour<'p>(p: &'p Plan, name: &str, colours: &[(&str, &str)]) -> O
 }
 
 fn fixed_colour<'p>(p: &'p Plan, row: &ThemeRow) -> Option<&'p str> {
+    #[cfg(exact_theme_modes)]
+    if crate::modes::follows(row) {
+        return None;
+    }
     let value = p.str(row.value);
     let literal = is_hex(value)
         || value
@@ -198,6 +202,11 @@ pub(crate) fn token<'p>(p: &'p Plan, name: &str, contextual: bool) -> Option<(u8
 }
 
 fn read_token<'p>(p: &'p Plan, row: &ThemeRow, contextual: bool) -> Option<(u8, &'p str)> {
+    // A colour with a value for each mode reaches its reader by name.
+    #[cfg(exact_theme_modes)]
+    if crate::modes::follows(row) {
+        return None;
+    }
     let text = if contextual {
         p.str(row.value)
     } else if row.kind == 0 {

@@ -47,7 +47,7 @@ fn standard_package_roster_validates_generates_and_builds_pure_host_support_tabl
             .iter()
             .filter(|p| p.tier == RosterTier::Tier1B)
             .count(),
-        4
+        5
     );
     assert_eq!(
         roster
@@ -61,7 +61,7 @@ fn standard_package_roster_validates_generates_and_builds_pure_host_support_tabl
             .iter()
             .filter(|p| p.wave == RolloutWave::Wave2)
             .count(),
-        9
+        10
     );
 
     // Unique IDs, clean validation, all-7-target coverage, and multi-target codegen.
@@ -220,6 +220,11 @@ fn e14_multi_capability_app_per_artifact_containment_and_toolchain_manifest() {
             SymbolRef::View {
                 package_id: schema.package_id.clone(),
                 name: view.name.clone(),
+            }
+        } else if let Some(stream) = schema.streams.first() {
+            SymbolRef::Stream {
+                package_id: schema.package_id.clone(),
+                name: stream.name.clone(),
             }
         } else {
             continue;
