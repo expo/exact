@@ -103,8 +103,8 @@ pub(crate) fn numeric(plan: &Plan, ty: TypesId) -> bool {
                 .is_some_and(|elem| plan.type_(elem).kind == TypeKind::Number)
 }
 
-/// A page that would otherwise use direct assignments needs a turn when
-/// a binding has no direct writer or an action exceeds the scalar emitter.
+/// A page that would otherwise use direct assignments needs a turn when a binding has no direct
+/// writer, a loop repeats an active site or an action exceeds the scalar emitter.
 pub(crate) fn needs_turns(plan: &Plan) -> bool {
     *plan.facts.scalar_fallback.get_or_init(|| {
         if plan.handlers.is_empty()
@@ -122,7 +122,11 @@ pub(crate) fn needs_turns(plan: &Plan) -> bool {
             return crate::bindings::changing_props(plan)
                 .any(|(node, b)| probe.binding(plan, &node, &b).is_err())
                 || crate::regions::emitted_handlers(plan)
-                    .any(|id| probe.handler(plan, id).is_err());
+                    .any(|id| probe.handler(plan, id).is_err())
+                || plan.view_nodes().any(|(_, node)| {
+                    crate::regions::emitted_node(plan, &node)
+                        && crate::admission::repeats_active(plan, &node)
+                });
         }
         // A sibling can have a scalar action but a label only turns can update.
         let mut census = crate::census::Census::default();
@@ -130,9 +134,9 @@ pub(crate) fn needs_turns(plan: &Plan) -> bool {
             .filter(|(_, node)| {
                 node.node_type != NodeType::Head as u8 && crate::regions::emitted_node(plan, node)
             })
-            .any(|(site, _)| {
+            .any(|(site, node)| {
                 probe.node(plan, NodesId(site as u32), "", None, false, &mut census);
-                !census.refusals.is_empty()
+                !census.refusals.is_empty() || crate::admission::repeats_active(plan, &node)
             })
     })
 }
@@ -146,6 +150,19 @@ pub(crate) fn writes_again(plan: &Plan) -> bool {
             .flatten()
             .filter(|op| op.op == Opcode::StoreSlot);
         (writes.skip(1)).any(|op| plan.router.is_none_or(|r| op.args[0] != u64::from(r.0)))
+    })
+}
+
+/// Whether an action refreshes after a write or another refresh. The resource script takes one
+/// of them, so the page needs turns.
+pub(crate) fn refreshes_after(plan: &Plan) -> bool {
+    crate::regions::emitted_handlers(plan).any(|id| {
+        let code = plan.code(plan.action(plan.handler(id).action).body);
+        exact_plan::bytecode::instructions(code)
+            .flatten()
+            .filter(|op| matches!(op.op, Opcode::StoreSlot | Opcode::Refresh))
+            .skip(1)
+            .any(|op| op.op == Opcode::Refresh)
     })
 }
 
@@ -278,6 +295,11 @@ impl Active {
             return Ok(None);
         }
         let prop = prop.ok_or("active binding needs the script with turns")?;
+        reject_if(
+            prop == PropId::ImageSource
+                && crate::projection::props::artwork::drawn(plan, node, &body.value),
+            "a changing symbol needs the script with turns",
+        )?;
         self.keep(plan, &slots)?;
         Ok(Some((prop, body.value)))
     }
@@ -514,7 +536,7 @@ impl Active {
                 plan,
                 plan.multiple_handlers(),
                 false,
-                cold.sent(),
+                cold.sent() + crate::preview::attached(plan),
                 crate::press_keys::selected(plan),
                 !plan.disabled_fieldsets().is_empty(),
             ));
@@ -712,6 +734,7 @@ impl Active {
             for ((_, (node, prop)), value) in updates {
                 value.helpers(&mut helpers);
                 let value = value.js();
+                let attribute = crate::projection::props::written(plan, *node as usize, *prop);
                 if let Some(write) = crate::head::write_text(*prop, &value) {
                     js.push_str(&write);
                 } else if *prop == PropId::Value && settling_text && node == delivery_node {
@@ -721,15 +744,13 @@ impl Active {
                     js.push_str(&format!(
                             "{{const v=String({value});if(n{node}.model!==v)controlPublish(n{node},v,false);}}"
                         ));
-                } else if let Disposition::Attribute(name, Printer::Presence, _) =
-                    disposition(*prop)
-                {
+                } else if let Some((name, Printer::Presence)) = attribute {
                     js.push_str(&format!("n{node}.toggleAttribute('{name}',{value});"));
                 } else if *prop == PropId::ImageSource {
                     js.push_str(&format!(
                             "if(n{node}.getAttribute('src')!=={value})n{node}.setAttribute('src',$image({value}));"
                         ));
-                } else if let Disposition::Attribute(name, _, _) = disposition(*prop) {
+                } else if let Some((name, _)) = attribute {
                     let value = if *prop == PropId::AccessibilityExpanded {
                         format!("String({value})")
                     } else {
@@ -966,7 +987,7 @@ pub(crate) fn visit_row(plan: &Plan, node: &exact_plan::NodesRow) -> Option<Regi
                     pending.push((derive.body, derive.owner));
                 }
                 Opcode::LoadItem => {
-                    let &(_, row) = plan.lexical_arms(arm).get(id)?;
+                    let (_, row) = plan.lexical_arm(arm, id)?;
                     if visit_stack(plan, row) {
                         return Some(row);
                     }
@@ -1011,7 +1032,7 @@ pub(crate) fn component_args<'a>(plan: &'a Plan) -> impl Iterator<Item = Code> +
 /// Inputs driven by requests, mutation replies and timers outside the view.
 pub(crate) fn extend_async_inputs(plan: &Plan, codes: &mut Vec<Code>) {
     codes.extend(plan.all_resource_inputs());
-    codes.extend(plan.mutation_actions().map(|id| plan.action(id).body));
+    codes.extend(plan.eventless_actions().map(|id| plan.action(id).body));
     codes.extend(plan.all_timer_codes());
 }
 
@@ -1049,7 +1070,7 @@ pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
         let mut bodies = handler_roots(plan, |_| true);
         bodies.extend(plan.facts.replies.actions().map(|id| plan.action(id).body));
         bodies.extend(plan.timers.iter().map(|t| plan.action(t.action).body));
-        bodies.extend(plan.mutation_actions().map(|id| plan.action(id).body));
+        bodies.extend(plan.eventless_actions().map(|id| plan.action(id).body));
         stores(plan, bodies, false)
     })
 }
@@ -1086,6 +1107,15 @@ pub(crate) fn depends_on_route(plan: &Plan, code: Code) -> bool {
 }
 
 pub(crate) fn changing_regions(plan: &Plan) -> bool {
+    // A selection of timers can write fewer slots.
+    if !plan.timers.is_whole() {
+        return changes_regions(plan);
+    }
+    let known = &plan.facts.view.changing_regions;
+    *known.get_or_init(|| changes_regions(plan))
+}
+
+fn changes_regions(plan: &Plan) -> bool {
     // The resource runtime already observes its gates and arguments. Only local
     // reads in the region itself or a derive require the transaction runtime.
     let roots = plan
@@ -1182,11 +1212,15 @@ pub(crate) fn keep_focused_row(
 
 /// A new key can replace a row even when the list itself is constant.
 pub(crate) fn focus_placement(plan: &Plan, embedded: bool) -> bool {
-    if plan.regions.is_empty() || !can_move_focus(plan, embedded) {
-        return false;
-    }
+    !plan.regions.is_empty()
+        && can_move_focus(plan, embedded)
+        && inputs_change(plan, placement(plan).collect())
+}
+
+/// Whether a turn or a reply can change what the inputs read.
+pub(crate) fn inputs_change(plan: &Plan, inputs: Vec<Code>) -> bool {
     let mut changes = false;
-    view_inputs(plan, placement(plan).collect(), false, |op, id| match op {
+    view_inputs(plan, inputs, false, |op, id| match op {
         Opcode::LoadSlot => changes |= !crate::bindings::fixed_slot(plan, id),
         op => changes |= reads_request_state(op),
     });

@@ -126,8 +126,10 @@ fn sanitize_embed_body(
         ("document.addEventListener('", "__on(document,'"),
         ("r.addEventListener('", "__on(r,'"),
         ("routeSplitMedia.addEventListener('", "__on(routeSplitMedia,'"),
+        ("const domId=node.id", "const domId=__ownId(node.id)"),
         ("new ResizeObserver(", "new __RO("),
         ("new MutationObserver(", "new __MO("),
+        ("new IntersectionObserver(intersectReport,", "__io(intersectReport,"),
         ("new BroadcastChannel(", "new __BC("),
     ];
     let shape_sites;
@@ -300,6 +302,16 @@ pub(crate) fn bundle_module(
         raw_body.to_mut().push_str(include_str!("retry-masks.js"));
     }
     let mut sanitized_body = sanitize_embed_body(&raw_body, &page.shape_data, embed.history)?;
+    // A mount that refuses its first address still holds listeners, and the hash of the window.
+    let address = match embed.history {
+        HistoryMode::Document => "location.pathname+location.search",
+        _ => "routeEmbedAddress()",
+    };
+    const REFUSED: &str = "r.textContent=JSON.stringify(refusal);return";
+    sanitized_body = sanitized_body.replace(
+        &format!("{REFUSED};"),
+        &format!("{REFUSED} {{destroy,navigate(){{}},url:{address}}};"),
+    );
     let (cancel, retire) = if plan.reads_split() {
         // A refused initial URL returns before the platform subscription exists.
         sanitized_body
@@ -327,7 +339,14 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
     if page.command_key {
         adapter.push_str(&crate::shortcuts::init("r"));
     }
+    adapter.extend(crate::css_sheet::anchors(plan, "r"));
     adapter.extend(plan.facts.motion.closing_script("r"));
+    if !page.activation.is_empty() {
+        adapter.extend(plan.facts.motion.layout_script(plan, "r", true));
+    }
+    if crate::scroll_start::selected(plan) {
+        adapter.push_str(&crate::scroll_start::embedded());
+    }
     if page.boot.widget_press {
         adapter.push_str(&crate::press_keys::install("r,routeEmbedAc.signal"));
     }
@@ -339,6 +358,11 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
         ));
     }
 
+    if page.boot.disclosure {
+        adapter.push(';');
+        adapter.push_str(&crate::disclosure::install("r,routeEmbedAc.signal"));
+    }
+
     let form_ref = if crate::control::submit::needed(plan) {
         adapter.push_str(&crate::control::submit::install(true));
         ",'form'"
@@ -346,7 +370,7 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
         ""
     };
     let navigate_body = if plan.router.is_some() {
-        "if(typeof turn==='function'&&typeof routeMove==='function'){turn(()=>{nav=routeMove('open',nav,String(url||'/'));});}else if(typeof routeURL==='function'&&typeof patch==='function'){const d=routeURL(String(url||'/'),true);nav=[0,d.row.name,d.url,'',[],d.fragment||''];patch(r,view());}"
+        "if(routeEmbedAc.signal.aborted)return;if(typeof turn==='function'&&typeof routeMove==='function'){turn(()=>{nav=routeMove('open',nav,String(url||'/'));});}else if(typeof routeShow==='function'){routeShow(String(url||'/'),true);patch(r,view());}"
     } else {
         "void url;"
     };
@@ -362,6 +386,16 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
     } else {
         "appendChild"
     };
+    // The id that the app wrote. `instPrefix` puts the instance before it.
+    let own_id = crate::control_emission::pick(
+        sanitized_body.contains("__ownId("),
+        "const __ownId=id=>!shadow&&id.startsWith(instId+'-')?id.slice(instId.length+1):id;\n  ",
+    );
+    // An observer that starts after `destroy` ends at its first report.
+    let intersections = crate::control_emission::pick(
+        sanitized_body.contains("__io("),
+        "const __io=(run,area)=>{const o=new IntersectionObserver((...a)=>routeEmbedAc.signal.aborted?o.disconnect():run(...a),area);__obs.push(o);return o;};\n  ",
+    );
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
     let mut out = format!(
@@ -371,14 +405,14 @@ const __SHADOW_CSS={shadow_css_json};\n\
 const __LIGHT_CSS={light_css_json};\n\
 const __INITIAL_HTML={initial_html_json};\n\
 const __APP_HASH={app_hash_json};\n\
-const __IDREF_ATTRS=new Set(['aria-controls','aria-labelledby','aria-describedby','aria-activedescendant','popovertarget','commandfor','for'{form_ref}]);\n\
+const __IDREF_ATTRS=new Set(['aria-actions','aria-controls','aria-labelledby','aria-describedby','aria-activedescendant','popovertarget','commandfor','for'{form_ref}]);\n\
 export function mount(host,opts={{}}){{\n\
   const {{initialUrl='/',shadow=true,storageKey,signal}}=opts;\n\
   {cancel}const routeEmbedInitUrl=String(initialUrl||'/');\n\
   const routeEmbedStorageKey=typeof storageKey==='string'?storageKey:'';\n\
   const instId='ex'+(++__exactInstSeq);\n\
   const instPrefix=id=>shadow?id:(id?instId+'-'+id:id);\n\
-  let container;\n\
+  {own_id}let container;\n\
   if(shadow){{\n\
     const sr=host.shadowRoot||host.attachShadow({{mode:'open'}});\n\
     sr.textContent='';\n\
@@ -433,7 +467,7 @@ export function mount(host,opts={{}}){{\n\
   const __obs=[],__chans=[],__timers=new Set();\n\
   const __RO=typeof ResizeObserver==='function'?class extends ResizeObserver{{constructor(cb){{super(cb);__obs.push(this);}}}}:class{{observe(){{}}disconnect(){{}}}};\n\
   const __MO=typeof MutationObserver==='function'?class extends MutationObserver{{constructor(cb){{super(cb);__obs.push(this);}}}}:class{{observe(){{}}disconnect(){{}}}};\n\
-  const __BC=typeof BroadcastChannel==='function'?class extends BroadcastChannel{{constructor(n){{super(n);__chans.push(this);}}}}:class{{postMessage(){{}}close(){{}}}};\n\
+  {intersections}const __BC=typeof BroadcastChannel==='function'?class extends BroadcastChannel{{constructor(n){{super(n);__chans.push(this);}}}}:class{{postMessage(){{}}close(){{}}}};\n\
   const __sig=s=>{{if(!s)return routeEmbedAc.signal;if(typeof AbortSignal!=='undefined'&&typeof AbortSignal.any==='function')return AbortSignal.any([routeEmbedAc.signal,s]);const ac=new AbortController(),end=e=>ac.abort(e?.target?.reason);if(routeEmbedAc.signal.aborted||s.aborted)ac.abort(routeEmbedAc.signal.aborted?routeEmbedAc.signal.reason:s.reason);else{{routeEmbedAc.signal.addEventListener('abort',end,{{once:true,signal:ac.signal}});s.addEventListener('abort',end,{{once:true,signal:ac.signal}});}}return ac.signal;}};\n\
   const __on=(t,ev,fn,opt)=>t?.addEventListener?.(ev,fn,typeof opt==='object'&&opt?{{...opt,signal:__sig(opt.signal)}}:{{capture:!!opt,signal:routeEmbedAc.signal}});\n\
   const addEventListener=(t,fn,opt)=>__on(window,t,fn,opt);\n\

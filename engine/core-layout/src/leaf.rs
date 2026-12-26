@@ -7,7 +7,7 @@ use core::cell::{Cell, RefCell};
 use exact_core::{
     layout_seam::{
         font_size, form_control_size, native_button_size, FontSize, LayoutDriver, LayoutKind,
-        MeasureFont, Measurement, OwnedTextRun, TextSource, SIZING_TITLES,
+        MeasureFont, Measurement, OwnedTextRun, TextSource, BUTTON_SUBTITLES, SIZING_TITLES,
     },
     style_ir::{ComputedStyle, TypographyRows},
     CoreFault, SlotId,
@@ -28,8 +28,20 @@ pub(crate) use reservation::auto_ratio;
 pub(crate) use reservation::uncaptured;
 #[cfg(exact_select_control)]
 mod select;
+mod subtitle;
 mod width_cache;
 use width_cache::TypographicLeaf;
+
+/// What the leaves of a driver tell it beside their sizes.
+#[derive(Default)]
+pub(crate) struct Asked {
+    /// The questions put to the host.
+    pub host: Cell<u64>,
+    /// The size in 1/64 px and the first line of a text that its last measurement shrank.
+    /// The size is 0 if it shrank none.
+    #[cfg(exact_text_fit)]
+    pub shrunk: Cell<[i32; 2]>,
+}
 
 pub(crate) struct CoreLeaf {
     kind: LayoutKind,
@@ -37,7 +49,7 @@ pub(crate) struct CoreLeaf {
     extras: Option<Box<reservation::LeafExtras>>,
     font: FontSize,
     measurer: Rc<RefCell<TextSource>>,
-    asked: Rc<Cell<u64>>,
+    asked: Rc<Asked>,
     at_width: Cell<Option<(i32, Measurement)>>,
     multiple_widths: Cell<bool>,
     // A natural size can be known before the first minimum-width question.
@@ -67,7 +79,7 @@ impl CoreLeaf {
         natural: Option<(f32, f32)>,
         button_chrome: Option<ButtonChrome>,
         measurer: Rc<RefCell<TextSource>>,
-        asked: Rc<Cell<u64>>,
+        asked: Rc<Asked>,
     ) -> Self {
         let extras =
             (reservation.is_some() || natural.is_some() || button_chrome.is_some()).then(|| {
@@ -109,7 +121,7 @@ impl CoreLeaf {
         measurer: &TextSource,
         font: MeasureFont<'_>,
     ) -> Result<Measurement, LeafFailure> {
-        self.asked.set(self.asked.get() + 1);
+        self.asked.host.set(self.asked.host.get() + 1);
         let (mut nat, pts) = font
             .runs
             .is_none()
@@ -218,9 +230,14 @@ impl CoreLeaf {
                                 let size = [&mut text_w, &mut text_h];
                                 self.fit_sizing_titles(&measurer, font, size);
                             }
+                            let mut chrome_size = chrome.dimensions(def_h);
+                            if BUTTON_SUBTITLES {
+                                let size = [&mut text_w, &mut text_h];
+                                self.add_subtitle(&measurer, size, &mut chrome_size);
+                            }
                             // Native titles round outward. A fractional button can round
                             // inward on the pixel grid and wrap even a single short word.
-                            let [chrome_x, chrome_y, floor] = chrome.dimensions(def_h);
+                            let [chrome_x, chrome_y, floor] = chrome_size;
                             if chrome.standard && pts.is_some() {
                                 text_w = text_w.saturating_add(63) / 64 * 64;
                             }
@@ -264,6 +281,15 @@ impl CoreLeaf {
                 let [w, h] = match k {
                     LayoutKind::Switch => [52 * 64, 32 * 64],
                     LayoutKind::Checkbox => [18 * 64; 2],
+                    _ => [w, h],
+                };
+                // The handle is 44 dp high (m3.material.io/components/sliders/specs), in a touch target of 48.
+                #[cfg(exact_android_slider)]
+                let h = if k == LayoutKind::Range { 48 * 64 } else { h };
+                // A regular `NSStepper` is a narrow pair of arrows.
+                #[cfg(exact_host_appkit)]
+                let [w, h] = match k {
+                    LayoutKind::Stepper => [20 * 64, 24 * 64],
                     _ => [w, h],
                 };
                 #[cfg(exact_switch_control)]
@@ -333,7 +359,7 @@ impl CoreLeaf {
                 let nat = if let Some(m) = kept {
                     m
                 } else {
-                    self.asked.set(self.asked.get() + 1);
+                    self.asked.host.set(self.asked.host.get() + 1);
                     let measurer = self.measurer.borrow();
                     let (m, ..) = measurer
                         .field_receipt(multiline, font, w)
@@ -368,7 +394,7 @@ impl CoreLeaf {
             let m = if let Some(cached) = self.cached_at_width(w, typography, runs.is_none()) {
                 cached
             } else {
-                self.asked.set(self.asked.get() + 1);
+                self.asked.host.set(self.asked.host.get() + 1);
                 let measurer = self.measurer.borrow();
                 let m = text_at_width(&self.text, &measurer, font, w.raw(), || {
                     self.reservation_bounds(&measurer, font)
@@ -389,7 +415,7 @@ impl CoreLeaf {
         } else {
             let measurer = self.measurer.borrow();
             let mut nat = self.unwrapped(&measurer, font)?;
-            self.asked.set(self.asked.get() + 1);
+            self.asked.host.set(self.asked.host.get() + 1);
             let mut min = runs
                 .is_none()
                 .then(|| self.text.measure(&measurer, font, 0))
@@ -498,6 +524,12 @@ impl MeasureLeaf for CoreLeaf {
         self.width_invariant_floor(None)
     }
 
+    fn reused_at(&self, w: LayoutUnit) {
+        if self.at_width.get().is_some_and(|(at, _)| at != w.raw()) {
+            self.multiple_widths.set(true);
+        }
+    }
+
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         self.measure_with(known, None, None)
     }
@@ -509,7 +541,7 @@ impl super::NodeMeta {
             || (cfg!(exact_select_control) && self.kind == LayoutKind::Select)
     }
 
-    fn leaf_key(&self) -> Result<Option<NodeKey>, CoreFault> {
+    pub(super) fn leaf_key(&self) -> Result<Option<NodeKey>, CoreFault> {
         if self.is_caption {
             return Ok(None);
         }
@@ -562,6 +594,15 @@ impl super::CoreLayoutDriver {
             text.clone()
         };
         let font = font_size(kind, style).with_markdown(markdown);
+        // Android reports no size for a symbol, whose natural size is one em square.
+        let natural = natural.or_else(|| {
+            let em = font.units as f32 / 64.0;
+            (exact_core::style_ir::ANDROID_IMAGE_SIZES
+                && kind == LayoutKind::Image
+                && style.needs_image_size()
+                && text.starts_with("symbol:"))
+            .then_some((em, em))
+        });
         let (measured_kind, text, reservation) =
             if kind == LayoutKind::TextArea && style.content_sized_field() {
                 let value = if text.is_empty() {
@@ -673,7 +714,7 @@ impl super::CoreLayoutDriver {
                 let valid = |r: &OwnedTextRun| {
                     r.size.is_finite()
                         && r.size > 0.
-                        && r.leading.is_none_or(|l| l.is_finite() && l >= 0.)
+                        && r.leading.is_none_or(f32::is_finite)
                         && r.letter_spacing.is_finite()
                 };
                 boxed
@@ -743,6 +784,7 @@ impl super::CoreLayoutDriver {
         }
         if let Some(key) = key {
             self.refresh_leaf(id, key);
+            self.restyle_slot(id)?;
         } else if kind == Image {
             self.mark_button_dirty(id);
         }
@@ -874,6 +916,8 @@ fn with(
     Ok(driver)
 }
 
+#[cfg(test)]
+mod one_line_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

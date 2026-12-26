@@ -19,6 +19,7 @@ pub(super) const DECLARATIONS: &[(&str, &str)] = declarations![
     "auth-session",
     "background",
     "clipboard",
+    "contacts",
     "device",
     "in-app-browser",
     "keyboard",
@@ -28,6 +29,7 @@ pub(super) const DECLARATIONS: &[(&str, &str)] = declarations![
     "media",
     "notifications",
     "oauth",
+    "passkeys",
     "photos",
     "sign-in",
     "translation",
@@ -40,7 +42,7 @@ fn declaration(id: &str) -> Option<&'static str> {
         .find_map(|(name, text)| (*name == id).then_some(*text))
 }
 
-/// An option that only Linux uses, where TypeScript cannot make the call.
+/// An option that TypeScript cannot use. The checks of each host read it from the Contract call.
 pub(super) fn contract_only(id: &str, field: &str) -> bool {
     id == "@exact/notifications" && field == "tapUrl"
 }
@@ -134,5 +136,6 @@ mod tests {
             ["writeHtml", "writePng", "writeText"]
         );
         assert!(names("@exact/in-app-browser").is_empty());
+        assert!(names("@exact/contacts").is_empty());
     }
 }

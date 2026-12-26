@@ -10,7 +10,7 @@ impl CoreLeaf {
         text: DriverText,
         font: FontSize,
         measurer: Rc<RefCell<TextSource>>,
-        asked: Rc<Cell<u64>>,
+        asked: Rc<Asked>,
     ) -> Self {
         Self::with_natural(kind, text, None, font, None, None, measurer, asked)
     }
@@ -686,6 +686,66 @@ fn leaf_edits_leave_other_slots_alone_and_roll_back_across_flushes() {
     assert_eq!(driver.state_text(), before);
 }
 
+/// The numbers are UIKit's own, on iOS 27, for every kind of button configuration.
+#[test]
+fn button_titles_keep_uikits_distance_at_every_text_size() {
+    use crate::flush::title_insets;
+    let bodies = [14., 15., 16., 17., 19., 21., 23., 28., 33., 40., 47., 53.];
+    let sides = [12, 12, 12, 12, 12, 12, 12, 14, 16, 18, 20, 22];
+    assert_eq!(bodies.map(title_insets), sides.map(|side| 2 * side * 64));
+
+    let mut driver = crate::inspectable_driver();
+    driver.set_native_button_sizing(true);
+    let [root, button, caption] = [0, 1, 2].map(SlotId::initial);
+    let style = ComputedStyle::default();
+    let source = TextSource::default();
+    let space = Some(Constraints::new(6400 * 64, 6400 * 64));
+    let width = |driver: &crate::CoreLayoutDriver| {
+        driver
+            .nodes
+            .find(&crate::slot_key(button))
+            .unwrap()
+            .size
+            .width
+            .raw()
+    };
+    let commit = |driver: &mut crate::CoreLayoutDriver| {
+        driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+        while !driver.commit() {}
+        driver.settle();
+    };
+    driver.begin();
+    for (id, parent, kind, space) in [
+        (root, None, LayoutKind::Container, space),
+        (button, Some(root), LayoutKind::Button, space),
+        (caption, Some(button), LayoutKind::Text, None),
+    ] {
+        driver
+            .mount(id, parent, kind, &style, "A long title", space)
+            .unwrap();
+    }
+    commit(&mut driver);
+    let before = width(&driver);
+
+    // The title keeps its size, and the button still grows with the text size.
+    driver.begin();
+    assert!(driver.set_title_insets(title_insets(53.)));
+    assert!(!driver.set_title_insets(title_insets(53.)));
+    driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+    assert_eq!(width(&driver), before + 20 * 64);
+    while driver.rollback().is_none() {}
+    assert_eq!(width(&driver), before);
+    driver.begin();
+    driver.set_text(caption, "A long titl!").unwrap();
+    commit(&mut driver);
+    assert_eq!(width(&driver), before);
+
+    driver.begin();
+    driver.set_title_insets(title_insets(28.));
+    commit(&mut driver);
+    assert_eq!(width(&driver), before + 4 * 64);
+}
+
 #[test]
 fn text_replacements_save_only_the_old_label_until_another_property_changes() {
     let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
@@ -750,7 +810,7 @@ fn a_text_replacement_matching_the_only_offer_avoids_a_solve() {
                 }
             }
             let height = match r.text {
-                "second" if r.width < 70. => 32.,
+                "second" if r.width < 60. => 32.,
                 "taller" => 24.,
                 _ => 16.,
             };
@@ -801,7 +861,7 @@ fn a_text_replacement_matching_the_only_offer_avoids_a_solve() {
         assert_eq!(session.layout_output(text).unwrap(), before);
 
         // The previous replacement must still be installed after rollback.
-        for (width, height) in [(60, 32), (200, 16)] {
+        for (width, height) in [(50, 32), (200, 16)] {
             session
                 .turn(|turn| turn.constrain_root(root, Constraints::new(width * 64, 100 * 64)))
                 .unwrap();
@@ -826,7 +886,7 @@ fn a_text_replacement_matching_the_only_offer_avoids_a_solve() {
         session
             .turn(|turn| {
                 turn.set_text(text, "second")?;
-                turn.constrain_root(root, Constraints::new(60 * 64, 100 * 64))
+                turn.constrain_root(root, Constraints::new(50 * 64, 100 * 64))
             })
             .unwrap();
         assert_eq!(session.layout_output(text).unwrap().rect.height, 32 * 64);
@@ -1161,6 +1221,96 @@ fn pending_button_symbols_keep_their_estimated_size() {
         [size(true, 20.), size(false, 20.), size(false, 36.)],
         [[120, 34], [44, 34], [60, 48]].map(|pair| pair.map(|px| px * 64))
     );
+}
+
+/// The image's rectangle in a column or row of 400 × 60 that stretches its items.
+fn stretched_image(
+    column: bool,
+    source: &str,
+    given: &[(StylePropId, StyleValue)],
+) -> (exact_core::CoreSession, SlotId) {
+    use exact_core::{scene_delta::StringProperty::ImageSource, style_ir::FlexDirection};
+    let mut s = SessionInputs::from(1).session();
+    s.set_layout_driver(Some(crate::driver_all_without_inline()));
+    let img = s
+        .turn(|t| {
+            let space = Constraints::new(400 * 64, 60 * 64);
+            let root = t.layout_node("", None, LayoutKind::Container, space, Default::default())?;
+            let none = Constraints::default();
+            let parent = t.layout_node(
+                "",
+                Some(root),
+                LayoutKind::Container,
+                none,
+                Default::default(),
+            )?;
+            let img = t.layout_node(
+                "",
+                Some(parent),
+                LayoutKind::Image,
+                none,
+                Default::default(),
+            )?;
+            let direction = if column {
+                FlexDirection::Column
+            } else {
+                FlexDirection::Row
+            };
+            for (id, prop, value) in [
+                (
+                    parent,
+                    StylePropId::DISPLAY,
+                    StyleValue::Display(exact_core::style_ir::Display::Flex),
+                ),
+                (
+                    parent,
+                    StylePropId::FLEX_DIRECTION,
+                    StyleValue::FlexDirection(direction),
+                ),
+                (parent, StylePropId::WIDTH, StyleValue::Length(400 * 64)),
+                (parent, StylePropId::HEIGHT, StyleValue::Length(60 * 64)),
+            ] {
+                t.set_style_value(id, prop, Some(StyleOperand::Value(value)))?;
+            }
+            for (prop, value) in given {
+                t.set_style_value(img, *prop, Some(StyleOperand::Value(*value)))?;
+            }
+            t.set_string_property(img, ImageSource, source)?;
+            Ok(img)
+        })
+        .unwrap();
+    s.turn(|t| t.set_intrinsic_size(img, Some((12., 16.))))
+        .unwrap();
+    (s, img)
+}
+
+#[test]
+fn a_symbol_keeps_its_size_where_its_container_stretches() {
+    use exact_core::scene_delta::StringProperty::ImageSource;
+    let size = |s: &exact_core::CoreSession, id| {
+        let r = s.layout_output(id).unwrap().rect;
+        (r.width / 64, r.height / 64)
+    };
+    for column in [true, false] {
+        let (mut s, img) = stretched_image(column, "symbol:back", &[]);
+        assert_eq!(size(&s, img), (12, 16), "column {column}");
+        let picture = if column { (400, 533) } else { (45, 60) };
+        s.turn(|t| t.set_string_property(img, ImageSource, "/a.png"))
+            .unwrap();
+        assert_eq!(size(&s, img), picture, "column {column}");
+        s.turn(|t| t.set_string_property(img, ImageSource, "symbol:back"))
+            .unwrap();
+        assert_eq!(size(&s, img), (12, 16), "column {column}");
+    }
+    let grow = StyleValue::Factor(1f32.to_bits());
+    let (s, img) = stretched_image(false, "symbol:back", &[(StylePropId::FLEX_GROW, grow)]);
+    assert_eq!(size(&s, img), (400, 60));
+    let width = StyleValue::Length(24 * 64);
+    let (s, img) = stretched_image(false, "symbol:back", &[(StylePropId::WIDTH, width)]);
+    assert_eq!(size(&s, img), (24, 32));
+    let edge = StyleValue::Length(8 * 64);
+    let (s, img) = stretched_image(false, "symbol:back", &[(StylePropId::PADDING, edge)]);
+    assert_eq!(size(&s, img), (28, 32));
 }
 
 #[cfg(exact_host_appkit)]

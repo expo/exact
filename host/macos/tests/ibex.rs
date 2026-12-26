@@ -77,6 +77,13 @@ fn seeded_mac_uses_one_carrier_only_for_app_sources() {
                 let (linked, code) = emit_links(&http);
                 assert!(linked.contains("exact_http_sender_install"));
                 assert!(!code.contains("func installIbexHTTP"));
+                assert!(code.contains("func installIbexUpload"));
+                assert!(!linked.contains("exact_http_upload_install"));
+                http.archive_plan.app_upload = true;
+                let (linked, code) = emit_links(&http);
+                assert!(linked.contains("exact_http_upload_install"));
+                assert!(!code.contains("func installIbexUpload"));
+                assert!(code.contains("func uploadFiles"));
                 assert!(!selected.no_std);
             }
         }
@@ -361,7 +368,7 @@ fn local_packages_deliver_a_typed_event_and_answer_a_call() {
     assert_eq!(before["native_cache"]["scope"], "shared");
     assert_eq!(
         before["native_cache"]["core_slot"].as_str().unwrap().len(),
-        64
+        16
     );
     assert_eq!(after["native_cache"], before["native_cache"]);
     assert_eq!(after["plan"], edited.plan_digest);

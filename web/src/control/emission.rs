@@ -159,16 +159,21 @@ row_hooks! {
     retired_events: bool = false,
     root_capture: bool = false,
     modal_keys: bool = false,
+    bound_dialog: bool = false,
     press_keys: bool = false,
     focus_path: bool = false,
     client_shell: bool = false,
     menu_pointer: bool = false,
     character: bool = false,
+    paste_html: bool = false,
+    drag_record: bool = false,
     /// Delivers the document's early media events, where no log of early presses does.
     early_media: String = String::new(),
     layout_pan: bool = false,
     fieldset: bool = false,
     source_selection: bool = false,
+    /// A field sends the presses on its atoms.
+    field_press: bool = false,
     retain_events: bool = false,
     control_dispatch: Option<bool> = None,
     window_rows: bool = false,
@@ -181,6 +186,8 @@ row_hooks! {
     after_scroll: bool = false,
     window_margin: (bool, Option<crate::events::reach::EdgeMargin>) = (false, None),
     contained_reach: bool = true,
+    /// An element can leave a copy among the children of its parent.
+    exits: bool = false,
     row_input: bool = true,
     file_input: bool = false,
     unbound_multi_input: bool = false,
@@ -192,6 +199,11 @@ row_hooks! {
     route_blur: bool = false,
     /// A removed row retires the managed controls inside it.
     control_drop: bool = false,
+    /// An element that leaves stays in the document until the patch is written (`leaving.rs`).
+    holds_leaving: bool = false,
+    /// The page has a select. It chooses among all its options as its value is written, so an
+    /// option leaves at once.
+    select: bool = false,
     /// Page contains admitted native views that forward events by name into handlers.
     native_views: bool = false,
     after_patch: &'static str = "",
@@ -215,7 +227,19 @@ impl RowHooks {
         pick(self.control_drop, "controlDrop(child);")
     }
 
+    /// What the walk does with an element that has no row.
     pub(crate) fn remove(&self) -> String {
+        let now = self.remove_now();
+        match (self.holds_leaving, self.select) {
+            (false, _) => now,
+            (true, false) => "gone.set(node,parent);".into(),
+            (true, true) => {
+                format!("if(node.localName==='option'){now}else gone.set(node,parent);")
+            }
+        }
+    }
+
+    pub(crate) fn remove_now(&self) -> String {
         if self.retire.is_empty() {
             "node.remove();".into()
         } else {

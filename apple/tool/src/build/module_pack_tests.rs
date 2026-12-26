@@ -39,6 +39,30 @@ fn the_installed_kit_binds_sdk_target_revision_and_each_input() {
     assert!(verify(&host).is_err());
 }
 
+/// The error names the app's own file, and needs no packed module SDK.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mistake_in_a_provider_is_found_from_the_sources_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let copy = strings(&[
+        "-R",
+        &root().join("apps/stocktake").display().to_string(),
+        &dir.path().display().to_string(),
+    ]);
+    crate::run("cp", &copy).unwrap();
+    let app = dir.path().join("stocktake");
+    check_sources(&app).unwrap();
+    let provider = app.join("modules/labels/apple/Labels.swift");
+    let source = fs::read_to_string(&provider).unwrap();
+    fs::write(&provider, format!("{source}\nlet wrong: Int = \"one\"\n")).unwrap();
+    let line = source.lines().count() + 2;
+    let refused = check_sources(&app).unwrap_err().to_string();
+    assert!(
+        refused.contains(&format!("modules/labels/apple/Labels.swift:{line}:")),
+        "{refused}"
+    );
+}
+
 #[test]
 fn seeded_simulator_reuse_tracks_the_provider_and_leaves_handlers_in_the_plan() {
     let dir = tempfile::tempdir().unwrap();
@@ -205,12 +229,10 @@ component App:
         has_exact_modules: false,
     };
     let error = packages.attach_installed(&ctx, work.path()).unwrap_err();
-    let error = source_paths(error, &out, app);
+    let place = "modules/meter/ios/SDK/MeterKit/Sources/MeterKit/Reading.swift:1:8";
+    assert!(error.starts_with(place), "{error}");
     assert!(error.contains("staged reading"), "{error}");
-    assert!(
-        error.contains(&format!("{}:1:", source.display())),
-        "{error}"
-    );
+    assert_eq!(error.lines().count(), 1, "{error}");
 
     let changed = again().unwrap();
     let name = "modules/meter/ios/SDK/MeterKit/Sources/MeterKit/Reading.swift";
@@ -325,7 +347,7 @@ fn prebuilt_hosts_link_the_live_hosts_readers_without_simulator_checks() {
                     && hooks.symbol_paint,
             ),
             ("video", hooks.video == live),
-            ("native tabs", hooks.native_tab_bar == live),
+            ("native tabs", hooks.native_tab_bar),
             ("motion", hooks.motion && hooks.scroll_timelines),
             (
                 "controls",

@@ -2,6 +2,7 @@ import UIKit
 
 private func finishSelectPicks(_: some UIView) {}
 private func offerDefaultFocus(_: some UIView) {}
+private func refreshAccessActions(_: some UIView, _: Revision) {}
 private func flushOwnerLayout(_: some UIView, _: Revision) -> Bool { false }
 private func refreshUnpublishedPadding(_: some UIView) {}
 
@@ -155,6 +156,7 @@ extension SessionView {
       #endif
       return
     }
+    let autofocus: [UInt32]
     #if CANVAS
       let canvasFrame = CanvasFrame(raw)
       var revision = Revision(canvasFrame)
@@ -163,7 +165,6 @@ extension SessionView {
       defer { CATransaction.commit() }
     #else
       var revision = Revision(raw)
-      let autofocus: [UInt32]
       // This opens the run loop's own transaction. Without it, the first nested transaction to
       // commit would show its part of the frame before the rest (LLP 1250.000 D2).
       CATransaction.setDisableActions(CATransaction.disableActions())
@@ -181,8 +182,9 @@ extension SessionView {
             throw NSError(domain: stringBytes { exact_snapshot_error(snapshot.raw, $0) }, code: 1)
           }
           publishShownInputs(snapshot, session)
+          autofocus = []
         } else {
-          try withHatchApply(self) { try apply(revision) }
+          autofocus = try withHatchApply(self) { try apply(revision) }
         }
         guard hatchSessionAlive(self, session) else { return }
         canvasFrame.present(self, revision: revision.header.revision)
@@ -255,8 +257,10 @@ extension SessionView {
     observeLaunchCommit(self, revision.header.revision)
     markDeliveryFirstPixel(self)
     syncTestIdentifiers(session)
+    refreshAccessActions(self, revision)
     guard hatchSessionAlive(self, session) else { return }
     renewNearbyImagesHook(self)
+    takeLaterRowsHook(self, revision)
     captureViewportFrame(revision.header.revision)
     // The acknowledgement is after this turn's layout and before another input turn.
     // Back waits for the outgoing bar items to disappear, even after didShow.
@@ -324,11 +328,9 @@ extension SessionView {
       // Placement precedes the turn's reveals, which supersede it (LLP 1172.002.001).
       if accepted && !fields.placed { applyListPlacementsHook(self) }
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
-      #if !CANVAS
-        if accepted, !(fields.finish(self, session) ?? self.applyFieldCommands(session, ack)) {
-          self.applyAutofocus(autofocus, owner: session)
-        }
-      #endif
+      if accepted, !(fields.finish(self, session) ?? self.applyFieldCommands(session, ack)) {
+        self.applyAutofocus(autofocus, owner: session)
+      }
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
       intersections.apply(self, accepted)
       self.acknowledgement = nil
@@ -563,6 +565,7 @@ private func pumpIbexCarrier(_: some UIView) -> Bool { false }
 private func drainDeliveryChecks(_: some UIView) {}
 private func drainHapticCommands(_: some UIView) {}
 @MainActor private func resumeImageLoadHost(_: some UIView) {}
+@MainActor private func takeLaterRowsHook(_: some UIView, _: Revision) {}
 @MainActor private func beginRefreshPostedTurnHook(_: some UIView) -> UInt64 { 0 }
 @MainActor private func reconcileRefreshHost(_: some UIView, _: UInt64) {}
 private struct NoIntersections {

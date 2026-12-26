@@ -196,6 +196,12 @@ therefore needs no primary icon in `app.json`. With alternates, both
 `exact check ios` and `exact build ios` without `--store-input` still
 require a primary icon there.
 
+The archive supports the devices in `host.ios.deviceFamily`, or iPhone and
+iPad if `app.json` does not set it. The App Store
+[refuses an update](https://developer.apple.com/library/archive/qa/qa1623/_index.html)
+that supports fewer devices than the version it replaces. If the store
+lists your app for iPhone and iPad, keep both in the setting.
+
 Inspect `App.xcarchive` and the matching dSYM before approving the input.
 Use `--rehearsal` for example IDs. Such an archive can be inspected only.
 
@@ -212,6 +218,11 @@ privacy manifest and its matching dSYM. Include `launch.exls` when the
 compiler emits it. Check the compiled plan against the known source revision.
 The importer records your approval of the archive. It cannot infer the
 source of an arbitrary binary.
+
+Build the application as the stock `ios` worker does, with
+`exact-apple-tool build device --app "$app/app.contract" core`. Without
+`core` the application links every part of the engine: Notes is then
+6.7 MB instead of 4.5 MB.
 
 ```sh
 python3 -B toolchain/mobile_worker.py ios-archive "$app" \
@@ -308,6 +319,8 @@ For either input, if `host.ios.associatedDomains` is a nonempty list,
 the profile must allow each entry or allow all entries with `*`. The
 publisher checks that the signed archive and the exported app carry
 exactly the requested list. `true`, `false` and `[]` request no domains.
+An app that uses `@exact/passkeys` also requests
+`webcredentials:` and its `passkeys.rpId`.
 
 Set `out` to the absolute path of the directory containing the approved
 `device-input`. Set `EXACT_APPLE_TEAM`,

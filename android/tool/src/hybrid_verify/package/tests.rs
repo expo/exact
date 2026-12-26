@@ -376,7 +376,7 @@ fn source_build_packages_paragraph_from_checkout() {
 }
 
 fn build_source_fixture(body: &str, export: &str) {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = checkout_build_dir();
     write_app(dir.path(), body);
     let manifest =
         r#"{"app":{"id":"com.exact.hello","name":"Hello"},"icons":[{"src":"assets/sample.png"}]}"#;
@@ -418,6 +418,14 @@ fn build_source_fixture(body: &str, export: &str) {
         assert_eq!(bytes.windows(key.len()).any(|w| w == key), body == CARD);
     }
     export_apk(&apk, export);
+}
+
+/// A build from the checkout runs Cargo under the app's folder, and an hourly row lets Cargo
+/// write only under the row's own target directory.
+fn checkout_build_dir() -> tempfile::TempDir {
+    option_env!("CARGO_TARGET_TMPDIR")
+        .map_or_else(tempfile::tempdir, tempfile::tempdir_in)
+        .unwrap()
 }
 
 fn package_source(app: &Path) -> PathBuf {
@@ -712,6 +720,7 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     fs::remove_file(placement).unwrap();
     let plain = omitted();
     assert!(plain.contains("StatusBarStubKt"));
+    assert!(plain.contains("BorderPatternStubKt"));
     assert!(plain.contains("BoxShadowStubKt"));
     assert!(plain.contains("HitSlopStubKt"));
     assert!(plain.contains("PressFeedbackStubKt"));
@@ -921,6 +930,7 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
         ),
         (r#"text "Price" line-height=24"#, false),
         (r#"text "Price" text-decoration="none""#, false),
+        (r#"text "Price" user-select="text""#, false),
         (PARAGRAPH, false),
     ] {
         let features = Features::for_plan(&hello_plan(dir.path(), body));
@@ -933,6 +943,16 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
         );
         assert_eq!(has("TextDecoration.kt"), selected, "{body}");
         assert_eq!(has("TextDecorationStub.kt"), !selected, "{body}");
+        let selects = body.contains("user-select");
+        assert_eq!(
+            features
+                .link_flags
+                .contains(&"--cfg=exact_android_selection"),
+            selects,
+            "{body}"
+        );
+        assert_eq!(has("TextSelection.kt"), selects, "{body}");
+        assert_eq!(has("TextSelectionStub.kt"), !selects, "{body}");
     }
 }
 
@@ -1169,13 +1189,52 @@ pub(super) fn sign_aligned(sdk: &Sdk, dir: &Path, key: &Path) -> Result<PathBuf>
     crate::build::sign_aligned(sdk, dir, key)
 }
 
+/// Build a development host pack for the app from this checkout.
+fn source_pack(app: &Path, pack: &Path) {
+    let (mut sdk, _) = crate::hybrid_sdk(true).unwrap();
+    if cfg!(unix) {
+        sdk.zip = sdk.aapt2.with_file_name("aapt");
+    }
+    fs::create_dir(pack).unwrap();
+    let pack = &tool_path(pack).unwrap();
+    let plan = android::compile(app, None, true).unwrap();
+    let assets = android::stage(app, pack, &plan).unwrap();
+    let opts = HybridVerifyOptions {
+        app_dir: Some(app.into()),
+        host_dev: true,
+        ..HybridVerifyOptions::for_host_pack(Some(&plan))
+    };
+    let expected = resolve_expectations(&opts).unwrap();
+    link(&sdk, pack, &expected, &opts).unwrap();
+    run(
+        sdk.command(&sdk.zip)
+            .current_dir(pack)
+            .args(["package", "-u", "-0", "plan", "-0", "exls"])
+            .args(["-F", "unsigned.apk"])
+            .arg(&assets),
+        "store the pack's assets",
+    )
+    .unwrap();
+    let min_sdk = expected.min_sdk;
+    let jars = prepare_host(&sdk, None, pack, Some(&assets), Some(&plan), min_sdk).unwrap();
+    fs::create_dir(pack.join("dex")).unwrap();
+    run(
+        sdk.dex(pack, min_sdk, "dex").args(jars.unwrap()),
+        "compile the pack's DEX",
+    )
+    .unwrap();
+    fs::create_dir(pack.join("unstripped")).unwrap();
+    fs::rename(pack.join("host.so"), pack.join(crate::STAGED_HOST)).unwrap();
+}
+
 #[test]
-#[ignore = "requires the SDK, JDK and EXACT_ANDROID_HELLO_STAGE"]
+#[ignore = "requires Android SDK, JDK, Kotlin, pinned Android Rust target and offline Cargo dependencies"]
 fn a_stale_host_pack_version_cannot_replace_the_last_signed_apk() {
-    let pack = PathBuf::from(std::env::var_os("EXACT_ANDROID_HELLO_STAGE").unwrap());
-    let dir = tempfile::tempdir().unwrap();
+    let dir = checkout_build_dir();
     let app = dir.path();
     write_app(app, r#"text "Hello world""#);
+    let pack = app.join("pack");
+    source_pack(app, &pack);
     let output = app.join("signed.apk");
     let build = || package_hybrid_to(Some(&pack), app, &output, None, None);
     build().unwrap();
@@ -1191,9 +1250,9 @@ fn a_stale_host_pack_version_cannot_replace_the_last_signed_apk() {
 }
 
 #[test]
-#[ignore = "requires the SDK, JDK and Hello packs at API 29 and 30"]
+#[ignore = "requires Android SDK, JDK, Kotlin, pinned Android Rust target and offline Cargo dependencies"]
 fn relinking_hello_requires_restage_when_the_minimum_changes() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = checkout_build_dir();
     let app = tmp.path().join("Hello app");
     fs::create_dir(&app).unwrap();
     write_app(&app, r#"text "Hello world""#);
@@ -1202,18 +1261,20 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
     let output = app.join("signed.apk");
     let mut stale_calls = Vec::new();
     SIGNING.take();
-    for (api, name) in [
-        (29, "EXACT_ANDROID_HELLO_STAGE"),
-        (30, "EXACT_ANDROID_HELLO_STAGE_30"),
-    ] {
-        let pack = PathBuf::from(std::env::var_os(name).expect(name));
-        crate::check_stage(&pack).unwrap();
-        let build = |selected: u32| {
+    for api in [29, 30] {
+        let select = |api: u32| {
             let mut manifest = default.clone();
-            if selected != 29 {
-                manifest["host"]["android"]["minSdkVersion"] = selected.into();
+            if api != 29 {
+                manifest["host"]["android"]["minSdkVersion"] = api.into();
             }
             fs::write(&config, manifest.to_string()).unwrap();
+        };
+        select(api);
+        let pack = tmp.path().join(format!("pack {api}"));
+        source_pack(&app, &pack);
+        crate::check_stage(&pack).unwrap();
+        let build = |selected: u32| {
+            select(selected);
             let plan = android::compile(&app, Some(&pack), true).unwrap();
             let dir = tempfile::tempdir_in(&app).unwrap();
             let assets = android::stage(&app, dir.path(), &plan).unwrap();
@@ -1235,23 +1296,36 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
 }
 
 #[test]
-fn only_hit_slop_and_press_feedback_ship_their_readers() {
+fn each_box_feature_ships_only_its_own_reader() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (style, slop, press) in [
-        ("", false, false),
-        (r#" -exact-hit-slop="0 0 0 4px""#, true, false),
-        (" -exact-press-opacity=0.5", false, true),
+    let solid = r#" border="1px solid red""#;
+    let dashed = r#" border="1px solid red" border-top-style="dashed""#;
+    let shadow = r#" box-shadow="0 1px 2px red""#;
+    let slop = r#" -exact-hit-slop="0 0 0 4px""#;
+    let features = [
+        ("geometry/HitSlop.kt", "HitSlopStub.kt"),
+        ("paint/BorderPattern.kt", "BorderPatternStub.kt"),
+        ("paint/BoxShadow.kt", "BoxShadowStub.kt"),
+        ("press/PressFeedback.kt", "PressFeedbackStub.kt"),
+    ];
+    for (style, selected) in [
+        ("", None),
+        (solid, None),
+        (slop, Some(0)),
+        (dashed, Some(1)),
+        (shadow, Some(2)),
+        (" -exact-press-opacity=0.5", Some(3)),
     ] {
         let body = format!("button \"Add\"{style}");
         let sources = Features::for_plan(&hello_plan(dir.path(), &body))
             .kotlin_sources(&root, dir.path())
             .unwrap();
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        assert_eq!(has("geometry/HitSlop.kt"), slop);
-        assert_eq!(has("HitSlopStub.kt"), !slop);
-        assert_eq!(has("press/PressFeedback.kt"), press);
-        assert_eq!(has("PressFeedbackStub.kt"), !press);
+        for (i, (source, stub)) in features.into_iter().enumerate() {
+            assert_eq!(has(source), selected == Some(i), "{source}{style}");
+            assert_eq!(has(stub), selected != Some(i), "{stub}{style}");
+        }
     }
 }
 
@@ -1275,10 +1349,18 @@ fn only_a_select_ships_its_menu() {
 fn only_a_field_selects_keyboard_motion() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let drag = r#"scroll keyboardDismissMode="on-drag" height=200:
+      text "Hello""#;
+    let chat = r#"column:
+      scroll keyboardDismissMode="on-drag" height=200:
+        text "Hello"
+      input value="" aria-label="Name""#;
     for (body, moves, scheme) in [
         (r#"text "Hello""#, false, false),
         (r#"text "Hello" color-scheme="dark""#, false, false),
         (r#"input value="" aria-label="Name""#, true, false),
+        (drag, false, false),
+        (chat, true, false),
         (
             r#"textarea aria-label="Note" color-scheme="dark""#,
             true,
@@ -1291,6 +1373,8 @@ fn only_a_field_selects_keyboard_motion() {
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("KeyboardMotionStub.kt"), !moves);
         assert_eq!(has("keyboard/KeyboardMotion.kt"), moves);
+        assert_eq!(has("KeyboardDismissalStub.kt"), body != chat);
+        assert_eq!(has("keyboard/KeyboardDismissal.kt"), body == chat);
         assert_eq!(has("FieldSchemeStub.kt"), !scheme);
         assert_eq!(has("fields/FieldScheme.kt"), scheme);
     }

@@ -34,6 +34,10 @@ pub struct Window {
     pub keep_running: bool,
 }
 
+fn unset(delays: &exact_linux_api::hints::Delays) -> bool {
+    *delays == [None; 2]
+}
+
 fn framed(kind: &WindowKind) -> bool {
     *kind == WindowKind::Framed
 }
@@ -101,6 +105,9 @@ pub struct App {
     /// Sample rows that the installed copy can edit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local: Option<exact_linux_api::Binding>,
+    /// How long the pointer and the focus rest on a button before its hint opens.
+    #[serde(default, skip_serializing_if = "unset")]
+    pub hints: exact_linux_api::hints::Delays,
     /// The app has functions in app.ts.
     #[serde(default)]
     pub script: bool,
@@ -165,6 +172,12 @@ pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
             "app.id {id:?} needs letters, digits, dots, hyphens or underscores"
         ));
     }
+    if json["surfaces"]
+        .as_object()
+        .is_some_and(|rows| !rows.is_empty())
+    {
+        return Err("Windows does not draw app surfaces yet. Build this app for iOS or macOS, or leave the canvas out.".into());
+    }
     let name = json["app"]["name"].as_str().unwrap_or("Exact").trim();
     if name.is_empty() || name.len() > 100 || name.chars().any(char::is_control) {
         return Err("app.name needs 1 to 100 printable characters".into());
@@ -188,6 +201,7 @@ pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
         version: json["app"]["version"].as_str().unwrap_or("0.0.0").into(),
         start: json["start_url"].as_str().unwrap_or("/").into(),
         window,
+        hints: exact_linux_api::hints::declared(&json)?,
         dev,
         script: root.join("app.ts").is_file(),
         module: Vec::new(),
@@ -249,6 +263,9 @@ fn first(refusals: Vec<Refusal>) -> String {
 
 pub fn encode(app: &App, plan: &Plan, art: &Art) -> Result<Vec<u8>, String> {
     let runner = admit(plan, app).map_err(first)?;
+    if app.id == UNNAMED && exact_core_link::reader::web_pages(plan) {
+        return Err("Set app.id in app.json, so that the cookies of the web pages in this app's iframe are its own.".into());
+    }
     let encoded = plan.encode();
     let header = Header {
         protocol: protocol(runner),
@@ -298,7 +315,7 @@ pub fn decode(bytes: &[u8], runner: crate::Runner) -> Result<(App, Plan, Art), S
         .ok_or("app.exact is incomplete. Build the app again.")?;
     header.app.module = module.into();
     let art = Art::read(header.art, rest).ok_or("app.exact is incomplete. Build the app again.")?;
-    let plan = Plan::decode_runtime(plan).map_err(|e| format!("app.exact: {e:?}"))?;
+    let plan = Plan::decode(plan).map_err(|e| format!("app.exact: {e:?}"))?;
     if admit(&plan, &header.app).map_err(first)? != runner {
         return Err("app.exact names the wrong program for its plan".into());
     }

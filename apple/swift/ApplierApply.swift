@@ -347,6 +347,7 @@ extension SessionView {
           gates.formUnion(snapshot.subtree(changedEntries))
         }
       }
+      applyRouteSources(self, revision)
       syncControllerMargins(self, revision, navChanged)
       #if BACK_GUARDS
         if backGuardsActive { applyBackGuards(revision.entries) }
@@ -481,6 +482,12 @@ extension SessionView {
       while let id = pending.popLast() {
         guard frameSet.insert(id).inserted else { continue }
         frames.append(id)
+        #if NAVIGATION
+          // Another page or another width can have another bar. What stands beside it follows.
+          if let page = entryByNode[id] {
+            pending += snapshot.children(page.outlet).filter { entryByNode[$0] == nil }
+          }
+        #endif
         // A retained view moves its children with it.
         if views[id] == nil || replacedSet.contains(id) {
           pending.append(contentsOf: snapshot.children(id).reversed())
@@ -724,6 +731,7 @@ extension SessionView {
       #endif
       applyTextAreaGate(self, view, enabled: enabled, node: n)
       applyTextSelection(self, id, view, enabled)
+      applyKeySurface(self, view, n, enabled: enabled)
       let readoutHidden = chromeReadoutInert(self, id, snapshot)
       let inertValue = readoutHidden ?? effectiveInert(id)
       #if ACCESSIBILITY_HIDDEN
@@ -827,6 +835,7 @@ extension SessionView {
       #endif
     #endif
     announceModal()
+    resignHiddenEditor(self, snapshot, touched)
     #if ALERTS
       dialogues.refresh(
         replaced: Set(generations), reframed: frameSet, animated: prevAnim && !whole)
@@ -967,7 +976,7 @@ extension SessionView {
     }
   }
   private func presentationTier(_ n: ExactSceneNode, _ snapshot: Snapshot) -> SceneTier {
-    if contextView(self, n) { return SceneTier.view }
+    if contextView(self, n) || keySurfaceView(self, n) { return SceneTier.view }
     #if APPEARANCE && HOVER
       return n.flags & SceneFlag.nativeHover != 0 ? SceneTier.view : snapshot.tier(n)
     #elseif APPEARANCE
@@ -1024,6 +1033,7 @@ extension SessionView {
         type = progressType(n) ?? type
         if recreatesOnState(id) { remove(id) }
       #endif
+      type = keySurfaceType(self, n, type)
       #if TYPOGRAPHY
         if n.kind == SceneKind.text.rawValue && type == PlatformLabel.self
           && !needsTypographyDraw(id) && !paragraphOwner(self, id)
@@ -1036,8 +1046,11 @@ extension SessionView {
       if n.kind == SceneKind.text.rawValue { type = selectableParagraphType(self, id, type) }
       type = foregroundTextType(self, id, type)
       if let held = views[id], Swift.type(of: held) != type || hatchBindingLost(self, id, held) {
-        // Blur can switch label classes. Empty text can do so even at a fixed blur radius.
-        if replacesBlurLabel(self, held, type) { onBlurSwap() }
+        // Blur can switch label classes. Empty text can do so even at a fixed blur radius. So can
+        // the first pill of a text that hears a press.
+        if replacesBlurLabel(self, held, type) || replacesAtomLabel(self, held, type) {
+          onBlurSwap()
+        }
         remove(id)
       }
       #if APPEARANCE
@@ -1132,8 +1145,19 @@ extension SessionView {
         (parent, frame.origin.x) = (c.view, frame.origin.x + rect.minX)
         frame.origin.y += rect.minY
       }
+      // A navigation bar takes its height from the viewport. The app lays out what stands beside
+      // the pages in what is left, so it starts there too.
+      func besidePage(_ node: UInt32) {
+        guard let outlet = viewportOutlet, snapshot.parent(node) == Int64(outlet),
+          entryByNode[node] == nil
+        else { return }
+        let content = contentRect
+        frame.origin.x += content.minX
+        frame.origin.y += content.minY
+      }
       if parent == nil { parent = arrangedParent(self, id) ?? resultParent(self, id) }
       if parent == nil { entryPlacement(id) }
+      if parent == nil { besidePage(id) }
     #endif
     var anchor: Int64 = -1
     while parent == nil && at >= 0 {
@@ -1148,6 +1172,7 @@ extension SessionView {
         #if NAVIGATION
           parent = resultParent(self, UInt32(at))
           if parent == nil { entryPlacement(UInt32(at)) }
+          if parent == nil { besidePage(UInt32(at)) }
         #endif
       }
       at = snapshot.parent(at)
@@ -1180,7 +1205,15 @@ extension SessionView {
   ) -> UIView? {
     let wasJoining = joinsLayout
     defer { joinsLayout = wasJoining }
-    guard let (target, frame) = placement(id) else { return nil }
+    guard var (target, frame) = placement(id) else { return nil }
+    #if NAVIGATION
+      // The app lays out its root without the bar. Its background still reaches the end.
+      if id == viewportOutlet, entryByNode[id] == nil {
+        let content = contentRect
+        frame.size.width += bounds.width - content.width
+        frame.size.height += bounds.height - content.height
+      }
+    #endif
     let key = ObjectIdentifier(target)
     var moved = false
     let view = views[id]
@@ -1376,6 +1409,7 @@ private func applyTransformOnlyHook(_: some UIView, _: SceneRevision, _: UInt64,
   false
 }
 private func applyTransformDeltaHook(_: some UIView, _: SceneRevision) {}
+private func applyRouteSources(_: some UIView, _: SceneRevision) {}
 private func syncTransformHook(_: some UIView, _: UInt32) {}
 private func retireTransformHook(_: some UIView, _: UInt32) {}
 private func scrollEdgeFaceHook(_: some UIView, _: UInt32) {}
@@ -1400,6 +1434,11 @@ private func retainDepartingDialogLayers(_: some UIView, replaced _: [UInt32], a
 private func separatorViewType(_: some UIView, _: UInt32, _ type: UIView.Type) -> UIView.Type {
   type
 }
+@inline(__always) private func keySurfaceView(_: some UIView, _: ExactSceneNode) -> Bool { false }
+private func keySurfaceType(_: some UIView, _: ExactSceneNode, _ type: UIView.Type) -> UIView.Type {
+  type
+}
+private func applyKeySurface(_: some UIView, _: UIView, _: ExactSceneNode, enabled _: Bool) {}
 private func selectableParagraphType(_: some UIView, _: UInt32, _ type: UIView.Type) -> UIView.Type
 { type }
 private func foregroundTextType(_: some UIView, _: UInt32, _ type: UIView.Type) -> UIView.Type {
@@ -1413,6 +1452,8 @@ private func isSearchSegments(_: some UIView) -> Bool { false }
 private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
 private func tracksFieldSwaps(_: some UIView) -> Bool { false }
 private func replacesBlurLabel(_: some UIView, _: UIView, _: UIView.Type) -> Bool { false }
+@inline(__always)
+private func replacesAtomLabel(_: some UIView, _: UIView, _: UIView.Type) -> Bool { false }
 private func finishFieldSwap(
   _: some UIView, _: UIView?, _: UInt32, _: inout Set<UInt32>, _: inout [UInt32], _: inout [UInt32]
 ) {}
@@ -1444,5 +1485,7 @@ private func applyFoldLayout<T: UIView>(
 ) { layout() }
 
 private func publishesLayout(_: some UIView) -> Bool { false }
+private func resignHiddenEditor(_: some UIView, _: Snapshot, _: Set<UInt32>) {}
 private func joinLayout(_: some UIView, _ change: () -> Void) { change() }
 private func fixedTextRoot(_: some UIView) -> Bool { false }
+private func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}

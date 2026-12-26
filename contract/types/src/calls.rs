@@ -7,16 +7,24 @@ use super::{
     shadows, strings, ComponentTypes, Ref, Scope, Shapes, Stdlib, Ty, TypeError, Types,
 };
 use contract_syntax::inline::calls::{shown, MARK};
-use contract_syntax::{one_spelling_edit, Action, Component, Expanded, Expr, Span, Stmt, UnOp};
+use contract_syntax::{
+    one_spelling_edit, Action, Component, Expanded, Expr, Node, Span, Stmt, UnOp,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// An internal call cannot be captured by an authored function or action.
 pub const BUILTIN_FLAT: &str = "builtin flat";
+/// `map`, as [`BUILTIN_FLAT`] is `flat`.
+pub const BUILTIN_MAP: &str = "builtin map";
+
+/// A value for an optional field: an option stays as it is, and any other value is wrapped.
+pub const BUILTIN_SOME: &str = "builtin some";
 
 /// Resolve a call after authored names have been checked.
 pub fn resolve_stdlib(name: &str) -> Option<Stdlib> {
     match name {
         BUILTIN_FLAT => Some(Stdlib::Flat),
+        BUILTIN_MAP => Some(Stdlib::Map),
         _ => Stdlib::from_name(name),
     }
 }
@@ -84,6 +92,12 @@ pub(super) fn infer_call(
             crate::infer(arg, scope, shapes)?;
         }
         return Ok(Ty::String);
+    }
+    if let (BUILTIN_SOME, [value]) = (name, args) {
+        return Ok(match infer(value, scope, shapes)? {
+            option @ Ty::Option(_) => option,
+            held => Ty::Option(Box::new(held)),
+        });
     }
     if let (contract_syntax::ARRAY_FROM_LENGTH, [text]) = (name, args) {
         return lists::scalar_count(text, span, scope, shapes);
@@ -172,7 +186,7 @@ pub(super) fn infer_call(
                     args.len(),
                     f.params().iter().enumerate().map(|(i, spec)| {
                         let optional = if i >= f.min_arity() { "?" } else { "" };
-                        format!("{}{optional}", checks::roster_spelling(f, spec))
+                        format!("{}{optional}", checks::roster_spelling(f, i, spec))
                     }),
                 ),
                 span,
@@ -192,7 +206,7 @@ pub(super) fn infer_call(
                     && matches!(args.get(1), Some(Expr::Str(s, _)) if s == "decimal" || s == "percent");
                 let no_third_arg_style = f == Stdlib::FormatNumber
                     && i == 2
-                    && matches!(args.get(1), Some(Expr::Str(s, _)) if s == "compact");
+                    && matches!(args.get(1), Some(Expr::Str(s, _)) if s == "compact" || s == "file");
                 if fraction_style {
                     if let Expr::Str(..) = arg {
                         literals::currency_code(args, span)?;
@@ -227,20 +241,25 @@ pub(super) fn infer_call(
                 continue;
             }
             let t = infer(arg, scope, shapes)?;
-            if !checks::roster_accepts(f, spec, &t) {
-                if f == Stdlib::FormatDate && i == 1 && t.is_string() {
-                    return err(
-                        "type-format-style",
-                        format!(
-                            "argument 2 of `formatDate` is the offset in minutes. The app supplies the language. Use `formatDate(key, 0, \"month\")` for a day key. Choose {} for argument 3.",
-                            f.params()[2]
-                        ),
-                        arg.span(),
-                    );
-                }
+            let offset = checks::offset_param(f) == Some(i);
+            if offset && checks::names_a_language(arg) {
+                return err(
+                    "type-format-style",
+                    format!(
+                        "{} is the offset in minutes (0 for a day key) or a time zone such as `\"America/New_York\"`. The app supplies the language. Choose {} for argument {}.",
+                        contract_syntax::idioms::argument(name, i),
+                        f.params()[i + 1],
+                        i + 2
+                    ),
+                    arg.span(),
+                );
+            }
+            if !checks::roster_accepts(f, spec, &t) && !(offset && t.is_string()) {
                 // @ref LLP 1116.016 D5 — the web's `String.prototype.at`.
                 let text = if f == Stdlib::At && i == 0 && t.is_string() {
                     ": for text, `s.slice(i, i + 1)`, `\"\"` past the end"
+                } else if offset {
+                    ": pass minutes east of UTC, or a `string` that names a time zone"
                 } else {
                     ""
                 };
@@ -250,7 +269,7 @@ pub(super) fn infer_call(
                     format!(
                         "{} expects `{}`, given `{t}`{text}",
                         contract_syntax::idioms::argument(name, i),
-                        checks::roster_spelling(f, spec)
+                        checks::roster_spelling(f, i, spec)
                     ),
                     arg.span(),
                 );
@@ -373,7 +392,18 @@ pub(super) fn called_for_value(stmt: &Stmt, scope: &Scope, shapes: &Shapes) -> O
             Vec::new()
         }
         Stmt::Send { args, .. } | Stmt::Command { args, .. } => {
-            args.iter().chain(stmt.send_key()).collect()
+            let mut values = Vec::new();
+            for arg in args.iter().chain(stmt.send_key()) {
+                match arg {
+                    // A reveal runs the named action later. Its arguments are values now.
+                    Expr::NamedArg(n, callee, _) if n == "then" => match &**callee {
+                        Expr::Call(_, held, _) => values.extend(held),
+                        other => values.push(other),
+                    },
+                    _ => values.push(arg),
+                }
+            }
+            values
         }
         Stmt::Call { .. } | Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {
             Vec::new()
@@ -651,9 +681,18 @@ pub(super) struct Handlers<'a> {
     pub(super) actions: HashMap<&'a str, usize>,
     instances: &'a [u32],
     siblings: BTreeMap<u32, Vec<(usize, usize, &'a Expr)>>,
+    /// A `select` was passed whose value, or whose place in the view, had no type yet.
+    pub(super) late_select: std::cell::Cell<bool>,
 }
 
 impl<'a> Handlers<'a> {
+    /// Note a body that cannot be refined until its subject has a type.
+    pub(super) fn skip(&self, body: &[Node]) {
+        if Node::walk(body).any(|n| matches!(n, Node::Element { tag, .. } if tag == "select")) {
+            self.late_select.set(true);
+        }
+    }
+
     pub(super) fn new(c: &'a Component, expanded: Option<&'a Expanded>) -> Self {
         let mut actions = HashMap::with_capacity(c.actions.len());
         let mut siblings = BTreeMap::<_, Vec<_>>::new();
@@ -675,6 +714,7 @@ impl<'a> Handlers<'a> {
             actions,
             instances: inputs.map_or(&[], |e| &e.action_instances),
             siblings,
+            late_select: Default::default(),
         }
     }
 

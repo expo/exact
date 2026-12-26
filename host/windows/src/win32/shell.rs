@@ -48,6 +48,9 @@ pub struct Shell {
     /// Hide the window where another app's would close.
     #[cfg(feature = "resident")]
     pub keep: bool,
+    /// How many milliseconds the pointer and the focus rest on a button before its hint opens.
+    #[cfg(feature = "hints")]
+    pub hints: [Option<u16>; 2],
     /// Runs on the engine thread after the first frame is on the display.
     pub opened: Option<Opened>,
 }
@@ -190,6 +193,8 @@ impl Shell {
         if matches!(self.kind, WindowKind::Overlay) {
             display.host.clear_ground();
         }
+        #[cfg(feature = "hints")]
+        display.delay_hints(self.hints);
         (self.title, self.opened)
     }
 
@@ -327,6 +332,13 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
             // SAFETY: Windows lends this structure for the duration of the message.
             let info = &mut *(l as *mut MINMAXINFO);
             info.ptMinTrackSize = POINT { x: w, y: h };
+        }
+        #[cfg(feature = "modules")]
+        WM_SIZING => return super::shape::sizing(hwnd, w, l, outer(hwnd, minimum?)?),
+        #[cfg(feature = "modules")]
+        WM_NCDESTROY => {
+            super::hold_shape(hwnd, 0.);
+            return None;
         }
         WM_MOUSEMOVE => {
             if port.moved.lock().unwrap().replace((x, y)).is_none() {

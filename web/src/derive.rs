@@ -108,6 +108,7 @@ pub(crate) fn request_input(plan: &Plan, op: Opcode, id: u32) -> Option<String> 
         Opcode::FailedResource => format!("resources[{id}].failed"),
         Opcode::FailureResource => format!("resources[{id}].failure"),
         Opcode::PendingMutation => format!("mutations[{id}].pending"),
+        Opcode::PendingKey => format!("sendKeys(mutations[{id}])"),
         Opcode::FailedMutation | Opcode::FailureMutation => format!("mutations[{id}].failure"),
         _ => return crate::expr::page_read(plan, op, id),
     })
@@ -196,7 +197,7 @@ fn checks<'a>(plan: &'a Plan, id: u32) -> &'a BodyChecks {
         .get_or_init(|| plan.derives.iter().map(|_| BodyChecks::default()).collect())[id as usize]
 }
 
-fn literal_op(op: Opcode) -> bool {
+pub(crate) fn literal_op(op: Opcode) -> bool {
     use Opcode::*;
     matches!(
         op,
@@ -372,22 +373,13 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             && !plan.facts.development
             && !d.unsettled
             && !thunk
-            && instructions(plan.code(d.body)).all(|i| {
-                i.is_ok_and(|op| {
-                    matches!(
-                        op.op,
-                        Opcode::LoadItem
-                            | Opcode::LoadIndex
-                            | Opcode::Field
-                            | Opcode::Str
-                            | Opcode::Number
-                            | Opcode::Bool
-                            | Opcode::None
-                            | Opcode::Some
-                            | Opcode::Return
-                    )
-                })
-            });
+            && instructions(plan.code(d.body))
+                .map(Result::unwrap)
+                .all(|i| {
+                    use Opcode::*;
+                    literal_op(i.op) && !matches!(i.op, List | Record)
+                        || matches!(i.op, LoadItem | LoadIndex | Field)
+                });
         let params = optional(d.owner.is_some(), || {
             crate::shapes::environment(plan, &declared).join(",")
         });
@@ -426,7 +418,14 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                     }
                 }
             }
-            definition.push_str(&format!("return derived({id},k,{deps},()=>{body});"));
+            // Without the counter, neither this derive nor one it reads takes a list step.
+            if crate::expr::Helper::ListSteps.needed(plan) {
+                definition.push_str(&format!("return $derive('{id}|'+k,{},$run=>", d.unsettled));
+                body = format!("$run(()=>{body}))");
+            } else {
+                definition.push_str("return ");
+            }
+            definition.push_str(&format!("derived({id},k,{deps},()=>{body});"));
         }
         definition.push('}');
         entry.insert(definition);
@@ -801,20 +800,12 @@ fn bounded_range_writes(plan: &Plan, action: Code, slot: u64) -> bool {
     let stores =
         |op: &exact_plan::bytecode::Instruction| op.op == Opcode::StoreSlot && op.args[0] == slot;
     !ops.iter().any(stores)
-        || !ops.iter().any(|op| {
-            matches!(
-                op.op,
-                Opcode::Jump
-                    | Opcode::JumpIfFalse
-                    | Opcode::JumpIfNone
-                    | Opcode::Map
-                    | Opcode::Filter
-            )
-        }) && ops
-            .iter()
-            .enumerate()
-            .filter(|(_, op)| stores(op))
-            .all(|(at, _)| at.checked_sub(1).is_some_and(|i| range_literal(&ops[i])))
+        || !ops.iter().any(|op| crate::expr::fns::target(op.op))
+            && ops
+                .iter()
+                .enumerate()
+                .filter(|(_, op)| stores(op))
+                .all(|(at, _)| at.checked_sub(1).is_some_and(|i| range_literal(&ops[i])))
 }
 
 #[cfg(test)]

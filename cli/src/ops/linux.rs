@@ -7,12 +7,15 @@ mod tests;
 mod updates;
 use super::{dev::watch::InputWatch, stage};
 use exact_diag::{ids, Diagnostic};
+use exact_engine_carrier::others_of;
 use exact_js_ts_build::{calls, PublicEnv};
 use exact_linux_api as api;
+use exact_module_schema::local::rust::desktop::PREFIX as MODULE;
 use exact_op::{Outcome, Request};
 use exact_toolchain_api::{plan_host_target, HostEnvironment, ReleasePlatform, Target, TARGET};
 use serde_json::json;
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     process::{Child, Command},
@@ -26,8 +29,14 @@ fn platform() -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn probe(provider: api::Provider) -> Result<PathBuf, String> {
-    probe_runner(provider.runner(), &provider.protocol())
+pub(super) fn probe(provider: api::Provider, status_item: bool) -> Result<PathBuf, String> {
+    let (path, answer) = stage::installed(provider.runner());
+    let protocol = provider.protocol();
+    match answer.as_deref().and_then(|a| a.strip_prefix(&protocol)) {
+        Some("") if status_item => Err(format!("{}: {}", path.display(), api::TRAY_REPAIR)),
+        Some("" | api::TRAY) => Ok(path),
+        _ => Err(absent(&path)),
+    }
 }
 
 fn probe_runner(runner: &str, protocol: &str) -> Result<PathBuf, String> {
@@ -35,10 +44,14 @@ fn probe_runner(runner: &str, protocol: &str) -> Result<PathBuf, String> {
     if answer.as_deref() == Some(protocol) {
         return Ok(path);
     }
-    Err(format!(
+    Err(absent(&path))
+}
+
+fn absent(path: &Path) -> String {
+    format!(
         "install the matching Linux toolchain and GTK 4 for {}",
         path.display()
-    ))
+    )
 }
 
 struct Product {
@@ -46,6 +59,8 @@ struct Product {
     package: Option<PathBuf>,
     provider: api::Provider,
     keeps: bool,
+    /// The files that only the build could tell are its inputs.
+    read: BTreeSet<PathBuf>,
 }
 impl Product {
     fn executable(&self) -> PathBuf {
@@ -144,6 +159,17 @@ pub(super) fn check(
 }
 
 fn ordinary(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    dev: bool,
+    release: Option<api::delivery::Release<'_>>,
+) -> Result<(api::App, Option<exact_plan::Plan>), String> {
+    let (mut app, folded) = described(map, plan, dev, release)?;
+    live::pin(map.compiled_app_root(), &mut app)?;
+    Ok((app, folded))
+}
+
+fn described(
     map: &contract::SourceMap,
     plan: &exact_plan::Plan,
     dev: bool,
@@ -308,13 +334,16 @@ fn stamp(
             &api::delivery::package::protocol(),
         )?)
     } else {
-        (!linked).then(|| probe(provider)).transpose()?
+        (!linked)
+            .then(|| probe(provider, api::status_item(plan)))
+            .transpose()?
     };
     let worker = if drawing {
         None
     } else {
-        live::build(root, app)?
+        live::build(root, app, release.is_some())?
     };
+    let mut read = worker.as_deref().map(others_of).unwrap_or_default();
     let dir = (|| -> std::io::Result<_> {
         fs::create_dir_all(output)?;
         let dir = tempfile::Builder::new().prefix("app-").tempdir_in(output)?;
@@ -324,6 +353,7 @@ fn stamp(
                     .zip(release)
                     .map(|(updates, (version, _))| (updates, version));
                 drawing::link(root, app, plan, release.is_some(), dir.path(), signed)
+                    .map(|others| read = others)
             } else {
                 providers::link(root, app, plan, release.is_some(), dir.path())
             }
@@ -367,7 +397,12 @@ fn stamp(
     let extended_origin = provider == api::Provider::Origin
         && (plan.router.is_some() || api::origin::field_actions(plan));
     let keeps = plan.root_settings_required();
-    if signed || keeps || needs_verification(provider, extended_origin) || api::field_groups(plan) {
+    if signed
+        || keeps
+        || app.images.photos()
+        || needs_verification(provider, extended_origin)
+        || api::field_groups(plan)
+    {
         let result = Command::new(dir.path().join("app"))
             .arg("--verify")
             .output()
@@ -392,6 +427,7 @@ fn stamp(
         .transpose()
         .map_err(|e| format!("Debian package: {e}"))?;
     Ok(Product {
+        read,
         dir,
         package,
         provider,
@@ -416,6 +452,9 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
         ]);
     }
     let world = app.world;
+    if app.provider(plan).app_http() {
+        packages.push("ca-certificates");
+    }
     if app.provider(plan).base() == api::Provider::Account {
         packages.extend(["libsecret-1-0", "desktop-file-utils", "libglib2.0-bin"]);
     }
@@ -443,6 +482,15 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
     packages.join(", ")
 }
 
+/// A photo's place stays empty without a decoder, so the app can go without one.
+fn recommends(images: &api::Images) -> &'static str {
+    if images.photos() {
+        "Recommends: heif-gdk-pixbuf, libheif-plugin-libde265\n"
+    } else {
+        ""
+    }
+}
+
 fn debian(
     dir: &Path,
     app: &api::App,
@@ -468,6 +516,14 @@ fn debian(
     for file in ["app", "app.exact"].iter().chain(resources) {
         fs::copy(dir.join(file), lib.join(file))?;
     }
+    let mut modules = Vec::new();
+    for file in fs::read_dir(dir)? {
+        let name = file?.file_name();
+        if name.to_string_lossy().starts_with(MODULE) {
+            fs::copy(dir.join(&name), lib.join(&name))?;
+            modules.push((lib.join(name), 0o644));
+        }
+    }
     if dir.join("evolution.json").is_file() {
         fs::copy(dir.join("evolution.json"), lib.join("evolution.json"))?;
     }
@@ -481,7 +537,8 @@ fn debian(
     } else {
         Default::default()
     };
-    fs::write(control.join("control"),format!("Package: {id}\nVersion: {version}\nArchitecture: amd64\nMaintainer: Exact Linux\nDepends: {dependencies}\nDescription: {name}{details}\n"))?;
+    let recommended = recommends(&app.images);
+    fs::write(control.join("control"),format!("Package: {id}\nVersion: {version}\nArchitecture: amd64\nMaintainer: Exact Linux\nDepends: {dependencies}\n{recommended}Description: {name}{details}\n"))?;
     let handler = if routed {
         let services = root.join("usr/share/dbus-1/services");
         fs::create_dir_all(&services)?;
@@ -510,7 +567,10 @@ fn debian(
             (lib.join("app"), 0o755),
             (lib.join("app.exact"), 0o644),
             (menu.join(format!("{id}.desktop")), 0o644),
-        ] {
+        ]
+        .into_iter()
+        .chain(modules)
+        {
             fs::set_permissions(item, fs::Permissions::from_mode(mode))?;
         }
     }
@@ -684,6 +744,9 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
         }
         result["host"]["updates"] = package.report();
     }
+    if let Some(lock) = api::live::receipt(&app).and_then(|r| r.app_lock.as_ref()) {
+        result["host"]["app_lock"] = json!(lock);
+    }
     if let Some(identity) = installed {
         result["host"]["delivery"] = json!(identity);
     }
@@ -803,8 +866,7 @@ fn develop(r: &Request) -> Result<(u64, Option<PathBuf>), String> {
             updates.as_mut(),
         )
     };
-    let mut inputs = InputWatch::new(root);
-    inputs.watch_typescript();
+    let inputs = watch(root);
     let current = build()?;
     if r.flag("once") {
         return Ok((1, Some(current.dir.keep().join("app"))));
@@ -812,7 +874,19 @@ fn develop(r: &Request) -> Result<(u64, Option<PathBuf>), String> {
     Ok((stage::develop(root, "Linux", inputs, current, build)?, None))
 }
 
+/// The files whose edits build the app again.
+fn watch(root: &Path) -> InputWatch {
+    let mut inputs = InputWatch::new(root);
+    inputs.watch_typescript();
+    inputs.watch_data(live::inputs);
+    inputs
+}
+
 impl stage::Product for Product {
+    fn read(&self) -> BTreeSet<PathBuf> {
+        self.read.clone()
+    }
+
     fn launch(&self, root: &Path) -> Result<Child, String> {
         let mut command = Command::new(self.executable());
         if self.provider.base() == api::Provider::Documents {

@@ -695,6 +695,26 @@ impl LayoutJob {
         true
     }
 
+    /// The box to lay out again for a change of `node`: the one that asked it or, since a turn
+    /// that moves boxes may have taken `node` from it, the one that will ask it now.
+    pub(super) async fn asker(&self, node: NodeKey, slices: &LayoutCheckpoints) -> Option<NodeKey> {
+        let asked_by = (self.state.caches.observation(&node)).and_then(ObservedNode::parent);
+        if asked_by.is_some() && !self.state.txn.moved {
+            return asked_by;
+        }
+        let position = self.tree.style(node).position;
+        let positioned = matches!(position, Position::Absolute | Position::Fixed);
+        let mut above = self.tree.parent(node)?;
+        while positioned && !self.tree.style(above).contains_positioned(position) {
+            slices.charge().await;
+            let Some(next) = self.tree.parent(above) else {
+                break;
+            };
+            above = next;
+        }
+        Some(above)
+    }
+
     /// One level of the walk: the box above `node`, its record and whether it gave several
     /// layouts, where `node` last ran when the accepted run of that box asked it. `Err`
     /// is the walk's answer where it ends.
@@ -766,7 +786,34 @@ impl LayoutJob {
                 .map(|c| c.fragment)
                 .find(|&c| arena.with(c, |f| f.node) == node)
         });
-        slot.is_some_and(|held| held == layout || live)
+        // A text that kept its size is not in `patched_live`: it is placed where its last
+        // answer to the same question was.
+        let same_question = |held| {
+            self.tree.has_measured_leaf(node)
+                && arena.with_pair(held, layout, |a, b| a.key.0 == b.key.0)
+        };
+        slot.is_some_and(|held| held == layout || live || same_question(held))
+    }
+
+    /// Before an edit hides `node` or moves it to another parent: each containing block that
+    /// may have laid out `node`, or a positioned box inside it, can lose that box. A box that
+    /// is still shown needs no mark when its containing block changes: the new one asks it.
+    pub(super) fn leaves_containing_blocks(&mut self, node: NodeKey) {
+        let mut at = Some(node);
+        while let Some(key) = at {
+            at = self.tree.parent(key);
+            let style = self.tree.style(key);
+            let last = style.contains_fixed && key != node;
+            if (at.is_none() || style.contains_positioned(Position::Absolute))
+                && self.state.caches.observation(&key).is_some()
+            {
+                self.state.save_observed_for_txn(key);
+                self.state.caches.observation_mut(&key).unwrap().set_left();
+            }
+            if last {
+                break;
+            }
+        }
     }
 
     // The tree parent a box moves away from asks it no more. A containing block above

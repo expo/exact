@@ -39,7 +39,7 @@ const SLICES: &[Slice] = &[
         dir: "notifications",
         slice: "local",
         schema: exact_pkg_notifications::schema,
-        kotlin: &[],
+        kotlin: &["android/ExactNotifications.kt"],
     },
     Slice {
         dir: "photos",
@@ -76,12 +76,6 @@ const SLICES: &[Slice] = &[
         slice: "google",
         schema: exact_pkg_sign_in::schema,
         kotlin: &["android/ExactSignIn.kt"],
-    },
-    Slice {
-        dir: "local-auth",
-        slice: "core",
-        schema: exact_pkg_local_auth::schema,
-        kotlin: &["android/ExactLocalAuth.kt"],
     },
     Slice {
         dir: "media",
@@ -183,7 +177,6 @@ const ADAPTER_LIBRARIES: &[(&str, &str)] = &[
     ("com.google.guava", "listenablefuture:1.0"),
     ("org.jspecify", "jspecify"),
     ("androidx.browser", "browser"),
-    ("androidx.biometric", "biometric"),
     ("androidx.fragment", "fragment"),
     ("androidx.lifecycle", "lifecycle-viewmodel-android"),
     ("androidx.lifecycle", "lifecycle-runtime-android"),

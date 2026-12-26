@@ -208,6 +208,17 @@ pub(super) fn ask(
     ask(scope)
 }
 
+/// Start a changed question from the answer that another resource showed before this turn.
+#[cfg(exact_shared_answers)]
+pub(super) fn take_answers(plan: &Plan, state: &State, resource: usize, question: &mut Question) {
+    let Some(data) = &state.data else { return };
+    data.resources()
+        .take_answers(plan, resource, question, &|peer| {
+            let failed = &state.graph.slots[cell(plan, peer, Failed)].value;
+            (*failed != Value::Bool(true)).then(|| state.resource_cell(peer).clone())
+        });
+}
+
 fn tail_flags<const SELECT: u32>(question: &Question) -> Option<[Value; PAGE_CELLS]> {
     if SELECT & PAGINATED != 0 {
         question.page_flags()
@@ -286,6 +297,9 @@ pub(super) struct Staging<'a> {
     pub candidate: Candidate<Value>,
     pub affected: BTreeSet<usize>,
     pub questions: BTreeMap<usize, Question>,
+    /// See [`visits::Edits::opened`].
+    #[cfg(exact_list_selection)]
+    pub opened: Vec<Context<Value>>,
 }
 
 impl Staging<'_> {
@@ -305,6 +319,18 @@ impl Staging<'_> {
         )
     }
 
+    /// Ask again for each visit's resources that read one of these slots.
+    pub(super) fn ask_visits(&mut self, edited: impl Fn(u32) -> bool) -> Result<(), CoreFault> {
+        for input in &self.plan.visit_inputs {
+            if !input.initial_only && edited(input.slot.0) {
+                let data = self.state.data.as_ref().ok_or(CoreFault::InvalidPlan)?;
+                let resource = input.resource.0 as usize;
+                self.affected.insert(data.binding(resource));
+            }
+        }
+        Ok(())
+    }
+
     pub fn mutations<const SELECT: u32>(
         &mut self,
         turn: &mut Turn<'_>,
@@ -314,6 +340,10 @@ impl Staging<'_> {
         locals: &mut LocalWrites<Value>,
     ) -> Result<(), CoreFault> {
         for (index, pending, failure) in &mutations.flags {
+            let pending = Value::Bool(*pending);
+            #[cfg(exact_send_keys)]
+            let pending = (mutations.keys.iter().find(|(i, _)| i == index))
+                .map_or(pending, |(_, keys)| keys.clone());
             if const { SELECT & crate::MUTATION_OWNERS != 0 } {
                 let id = self.state.data.as_ref().unwrap().declaration(*index);
                 if let Some([busy, error]) = self.plan.mutation_status(id) {
@@ -324,12 +354,7 @@ impl Staging<'_> {
                     else {
                         continue;
                     };
-                    owner.stage(
-                        locals,
-                        busy.0,
-                        Value::Bool(*pending),
-                        exact_core_eval::equivalent,
-                    )?;
+                    owner.stage(locals, busy.0, pending, exact_core_eval::equivalent)?;
                     owner.stage(
                         locals,
                         error.0,
@@ -339,10 +364,8 @@ impl Staging<'_> {
                     continue;
                 }
             }
-            for (is_failed, value) in [
-                (false, Value::Bool(*pending)),
-                (true, Failure::option(failure.as_ref())),
-            ] {
+            for (is_failed, value) in [(false, pending), (true, Failure::option(failure.as_ref()))]
+            {
                 let cell = mutation_cell(self.state.mutation_start, *index, is_failed);
                 self.stage(turn, cell, value)?;
             }
@@ -350,7 +373,7 @@ impl Staging<'_> {
         Ok(())
     }
 
-    fn flags(
+    pub fn flags(
         &mut self,
         turn: &mut Turn<'_>,
         resource: usize,
@@ -403,6 +426,8 @@ impl Staging<'_> {
             Question::Sample(v) | Question::Baked { value: v, .. } | Question::Unmount(v) => {
                 Some(v.clone())
             }
+            #[cfg(exact_shared_answers)]
+            Question::Ask { taken: Some(t), .. } => Some(t.value.clone()),
             Question::Ask { args, .. } if !data.is_current(resource) => self
                 .state
                 .kept_seed
@@ -497,6 +522,12 @@ impl Staging<'_> {
 #[derive(Clone)]
 pub(super) enum Sample {
     Value(Value),
+    /// Show the placeholder. The request stays pending.
+    #[cfg(not(exact_core_product))]
+    Clear,
+    /// Wait for another connection and keep the last value.
+    #[cfg(not(exact_core_product))]
+    Lost,
     #[cfg(not(exact_core_product))]
     End {
         failure: Option<Failure>,
@@ -514,7 +545,7 @@ pub struct Delivered {
     pub refused: Option<(Option<ActionsId>, ActionError)>,
 }
 
-impl<const SELECT: u32> Session<true, SELECT> {
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     #[cfg(debug_assertions)]
     #[doc(hidden)]
     pub fn retained_work(&self) -> Option<String> {
@@ -677,7 +708,7 @@ impl<const SELECT: u32> Session<true, SELECT> {
             false,
             values,
             #[cfg(feature = "app-modules")]
-            None,
+            &mut core::iter::empty(),
         )
     }
 
@@ -695,6 +726,32 @@ impl<const SELECT: u32> Session<true, SELECT> {
         value: Value,
         now: Option<f64>,
     ) -> Result<Vec<SlotsId>, ActionError> {
+        let reader = self.sample_reader(cap, &value)?;
+        self.commit_sample(&[reader], value, now)
+    }
+
+    /// Commit one value of a shared subscription for all its readers in one turn, or for none.
+    #[cfg(feature = "app-modules")]
+    pub fn publish_shared_value(
+        &mut self,
+        readers: &[Capability],
+        value: Value,
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        let readers = readers
+            .iter()
+            .map(|&cap| self.sample_reader(cap, &value))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.commit_sample(&readers, value, now)
+    }
+
+    /// The resource that takes `value`, with the position the value gets there.
+    #[cfg(feature = "app-modules")]
+    fn sample_reader(
+        &self,
+        cap: Capability,
+        value: &Value,
+    ) -> Result<(usize, Capability, u64), ActionError> {
         let Some(crate::WorkTarget::Resource(index)) = self.work_target(cap) else {
             return Err(ActionError::MissingRouter);
         };
@@ -704,6 +761,18 @@ impl<const SELECT: u32> Session<true, SELECT> {
         if !value.conforms(&self.plan, self.plan.resources[index].ty) {
             return Err(ActionError::MissingRouter);
         }
+        Ok((index, cap, sequence))
+    }
+
+    #[cfg(feature = "app-modules")]
+    fn commit_sample(
+        &mut self,
+        readers: &[(usize, Capability, u64)],
+        value: Value,
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        // The last reader takes the value itself, so a single one costs no copy.
+        let values = core::iter::repeat_n(value, readers.len()).map(Sample::Value);
         let writes = self.sampled(now, ActionError::MissingRouter, |s| {
             s.settle_with_reply(
                 &Context::default(),
@@ -712,11 +781,13 @@ impl<const SELECT: u32> Session<true, SELECT> {
                 None,
                 false,
                 [],
-                Some((index, Sample::Value(value))),
+                &mut readers.iter().map(|reader| reader.0).zip(values),
             )
         })?;
         if let Some(data) = self.data_mut() {
-            data.confirm_sample(index, cap, sequence);
+            for &(index, cap, sequence) in readers {
+                data.confirm_sample(index, cap, sequence);
+            }
         }
         Ok(writes)
     }
@@ -736,7 +807,7 @@ impl<const SELECT: u32> Session<true, SELECT> {
             landed,
             [],
             #[cfg(feature = "app-modules")]
-            None,
+            &mut core::iter::empty(),
         );
         match result {
             Ok(writes) => Ok(Delivered {

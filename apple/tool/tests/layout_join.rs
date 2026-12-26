@@ -149,6 +149,7 @@ fn layout_join_verifies_real_paint_containers_and_ack_reentry() {
     let owner_report_path = tmp.path().join("OwnerReport.swift");
     fs::write(&owner_report_path, owner_report).unwrap();
     let nav_path = root.join("apple/swift/Navigation.swift");
+    let back_path = root.join("apple/swift/BackStack.swift");
     let modal_path = root.join("apple/swift/ModalPresent.swift");
     let anim_path = tmp.path().join("ApplierHelpers.swift");
     fs::write(
@@ -170,6 +171,7 @@ fn layout_join_verifies_real_paint_containers_and_ack_reentry() {
         &triple,
         &[
             &nav_path,
+            &back_path,
             &modal_path,
             &anim_path,
             &split_path,
@@ -253,6 +255,14 @@ fn layout_join_verifies_real_paint_containers_and_ack_reentry() {
             "        if layer.shadowPath != path {\n          joinLayout(session, layer, [\"shadowPath\"]) { layer.shadowPath = path }\n        }",
             "        layer.shadowPath = path",
             "outer shadow path snapped to final width",
+        ),
+        (
+            "snap_outer_shadow_cutout",
+            2,
+            &shadow_src,
+            "joinLayout(session, mask, [\"path\"]) { mask.path = outside }",
+            "mask.path = outside",
+            "outer shadow cutout snapped to final width",
         ),
         (
             "snap_inset_shadow_path",
@@ -357,6 +367,7 @@ fn layout_join_verifies_real_paint_containers_and_ack_reentry() {
             join_path.as_path(),
             clock.as_path(),
             container_probe.as_path(),
+            back_path.as_path(),
         ];
         files[target_idx] = mutant_src.as_path();
         let out = tmp.path().join(name);

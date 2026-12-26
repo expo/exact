@@ -511,7 +511,7 @@ component App:
 ```
 
 ```text
-4:15 [syntax-expected] `bind=` on `text` requires an `input`, `textarea`, `select` or virtualized `list`
+4:15 [syntax-expected] `bind=` on `text` requires an `input`, `textarea`, `select`, virtualized `list` or `dialog`
 ```
 
 ### `syntax-expected-attr`
@@ -636,7 +636,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember layout`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-expected-string`
@@ -2104,7 +2104,7 @@ component A:
 ```
 
 ```text
-3:10 [type-arity] `formatTime` takes 3 argument(s), given 2; expected `formatTime(number, number, "short" | "2-digit")`
+3:10 [type-arity] `formatTime` takes 3 argument(s), given 2; expected `formatTime(number, number | string, "short" | "2-digit")`
 ```
 
 ### `type-arrow-parameters`
@@ -2800,7 +2800,7 @@ component Region:
 ```
 
 ```text
-5:23 [type-handler-event] `select` uses `change=handler` when an option is chosen (receiving the selected `string`); `select=` is the text-selection event (`MarkdownSelection` / `InputEvent`)
+5:23 [type-handler-event] `select` uses `change=handler` when an option is chosen (receiving the option's `value`); `select=` is the text-selection event (`MarkdownSelection` / `InputEvent`)
 ```
 
 ### `type-handler-payload`
@@ -2855,8 +2855,19 @@ component App:
 
 ### `type-id-mismatch`
 
+```contract
+type Deck = { id: Id<Deck> }
+type Card = { id: Id<Card> }
+component A:
+  state deck = parseId<Deck>("a")
+  view:
+    select bind=deck aria-label="Deck":
+      option "Inbox" value=parseId<Deck>("a")
+      option "Travel" value=parseId<Card>("b")
+```
+
 ```text
-cannot compare `…` with `…`: `Id<…>` and `Id<…>` identify different entities
+8:29 [type-id-mismatch] this `option`'s `value` is `Id<Card, string>`, but its `select` chooses `Id<Deck, string>`; `Id<Card>` and `Id<Deck>` identify different entities
 ```
 
 ### `type-id-op`
@@ -2874,8 +2885,17 @@ cannot compare `…` with `…`: `Id<…>` and `Id<…>` identify different enti
 
 ### `type-id-raw`
 
+```contract
+type Deck = { id: Id<Deck> }
+component A:
+  state deck = parseId<Deck>("a")
+  view:
+    select bind=deck aria-label="Deck":
+      option "Inbox"
+```
+
 ```text
-cannot compare `…` with `…`: wrap the raw `…` with `parseId<…, …>(...)` or format the id with `formatId(...)`
+6:7 [type-id-raw] give this `option` a `value` of type `Id<Deck, string>`, as its `select` has: without one, its value is its text
 ```
 
 ### `type-inferred-shape`
@@ -3371,8 +3391,20 @@ component App:
 
 ### `type-parallel-then`
 
+```contract
+component App:
+  state note = ""
+  mutation saved as shape number parallel then landed
+  action save:
+    send saved = store()
+  action landed:
+    note = "Saved"
+  view:
+    button note press=save
+```
+
 ```text
-`…` is `parallel`, which takes no `then`: its replies land in any order. Show a write through `refreshes`, or declare it `queue` to handle each reply in order
+3:43 [type-parallel-then] `saved` is `parallel`, so it can skip a reply that another overtakes. Declare `action landed(reply)` to run once with each reply, or `action landed(reply, key)` when each send has `key=`
 ```
 
 ### `type-pending-argument`
@@ -4146,10 +4178,12 @@ component App:
 
 ```text
 Declare `…` as `parallel` or remove `key=` from this send.
+Remove `…` or supply `key=` on every send to `…`.
 Supply `key=` on every send to `…`.
 Use `on failed(e)` or supply `key=` on every parallel send to `…`.
 Use a `…` key for `…` here as on its other sends. This key has type `…`.
 Use a string, number or bool as the key for `…`. This expression has type `…`.
+`…` receives the key of each send to `…`, of type `…`. This parameter has type `…`.
 ```
 
 ### `type-send-midi`
@@ -5095,6 +5129,13 @@ Read the full message for this ID in the compiler output for your program.
 expected surface names mapped to argument declarations with a `name` string
 ```
 
+### `analyze-surface-shader`
+
+```text
+`exactSurface("…")` could read more than one shader canvas: give each canvas an `id` of its own
+`shader` needs `src`, a WGSL file under assets/: `shader(src="assets/fog.wgsl")`
+```
+
 ### `analyze-task-delay-clock`
 
 ```contract
@@ -5495,6 +5536,25 @@ component NotFound:
 4:3 [route-redirect] Redirect /notes/:id to note and route note both match /notes/0. Choose disjoint patterns.
 ```
 
+### `route-result`
+
+```text
+Declare the result parameter type, as in `action choose(value: string)`.
+Name an action of this visit with one typed parameter that writes local state, such as `result=choose`.
+No push supplies a result action for `…`. Add `result=choose` on push or use plain Back.
+Push a named destination with a route component, as in `push(nav, path("pick"), result=choose)`.
+The result has type `…`. Return `…` to match the receiving action.
+Use `result` in a route component or open a visit-local `dialog`.
+Use a receiving action on the routed editor that reads only local state and its result parameter.
+Use the same result type for every push of `…`.
+```
+
+### `route-result-target`
+
+```text
+`…` cannot deliver `result=` on push or back. Open a visit-local `dialog` and pass the action directly.
+```
+
 ### `route-root`
 
 ```contract
@@ -5637,7 +5697,7 @@ component Child:
 ```
 
 ```text
-3:5 [route-split-modal] `split` on route `sheet` cannot be combined with `modal`, `fullscreen`, `modal-on-compact`, or `notfound`
+3:5 [route-split-modal] `split` on route `sheet` cannot be combined with `modal`, `fullscreen`, `modal-on-compact`, `inspector`, or `notfound`
 ```
 
 ### `route-split-target`
@@ -5941,6 +6001,7 @@ component A:
 ### `lower-appearance`
 
 ```text
+`appearance="-exact-stepper"` is for an `input type="range"`, whose value is always a number from `min` to `max`
 `appearance="textfield"` is for a text field (an `input`, a `textarea`): it drops a number input's stepper and changes nothing else. Write `"auto"` or `"none"` here
 `…`: a native field draws its own background, border and corners; to draw your own, write `appearance="none"`
 a `button`'s `appearance` is a literal: `"auto"` (the platform's own button) or `"none"` (the bare box). To switch between them, write `if` with two buttons
@@ -5963,6 +6024,9 @@ an arrow function is only the argument of `xs.map(…)` or `xs.filter(…)`
 ### `lower-asset-path`
 
 ```text
+… `…` is a role. On a map, write its SF Symbol, `symbol:sf/…`.
+… `…` is no SF Symbol. Write `symbol:sf/<name>`.
+… `…` is not a file of the app. Add a PNG or JPEG file under assets/ and write "assets/<name>".
 … `…` is outside assets/, the folder every host ships the app's pictures and media from; move the file under assets/ and write "assets/…"
 … `…` spells the …/ folder in another case, which a case-sensitive file system (Linux, a web server) does not find; write it "…/…" in lowercase
 ```
@@ -5976,11 +6040,17 @@ an arrow function is only the argument of `xs.map(…)` or `xs.filter(…)`
 
 ### `lower-atom-field`
 
+```contract
+component App:
+  state open = ""
+  action pressed(e: AtomEvent):
+    open = e.href
+  view:
+    text "By [Sam](who:1)" markup="markdown" atompress=pressed
+```
+
 ```text
-`atomFaces` needs `atoms` on the same field. Name the declared kinds in `atoms`.
-`…` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web.
-`…` draws inline atoms only with `atomFaces`. Add it, with `[]` for no faces, or remove `atoms` to show the source.
-`…` needs a plain `textarea` or a `text` or `textarea` with `markup="markdown"`
+6:46 [lower-atom-field] `atompress` needs `atoms` on the same text. Name the declared kinds in `atoms`.
 ```
 
 ### `lower-atom-style`
@@ -6092,6 +6162,23 @@ component Item:
 
 ```text
 10:5 [lower-button-context] a native button cannot be inside a menu row (put the button directly in the popover or its section) in this version: write a custom `button` (without `appearance="auto"`) there
+```
+
+### `lower-button-stacks`
+
+```contract
+component App:
+  action send:
+    focus("x")
+  view:
+    button appearance="none" width="10rem" press=send:
+      svg width=20 height=20 viewBox="0 0 20 20":
+        circle cx=10 cy=10 r=8
+      text "Send times"
+```
+
+```text
+5:5 warning [lower-button-stacks] this `button` stacks its children, so the icon is on a line of its own and not beside the text; the native hosts put it at the left edge. Write `display="flex" align-items="center" justify-content="center" gap=8` on the `button` to put them side by side, and `flex-direction="column"` as well to centre the icon over the text
 ```
 
 ### `lower-button-style`
@@ -6479,6 +6566,22 @@ component App:
 3:17 warning [lower-colour-one-scheme] `red` on `accent-color` stays the same in dark mode while the platform's text and controls change: name a role (`-exact-system-teal`) or write one `light-dark(light, dark)` pair. Leave the accent unsaid (the platform's; a brand is an `app.forma`), or write it as a role or one `light-dark(light, dark)` pair on `accent-color`. A forced `color-scheme` is no repair: the app then has no dark mode (docs/contract-for-agents.md, "Colours: say a role, not a value")
 ```
 
+### `lower-command-id`
+
+```contract
+component App:
+  action show:
+    scrollIntoView("save")
+  view:
+    column:
+      button "Show" press=show
+      button "Save" testId="save"
+```
+
+```text
+3:20 warning [lower-command-id] `scrollIntoView("save")` names no element: nothing in the view has `id="save"`, so the command does nothing, except that Linux and Windows accept a `testId` too; `testId="save"` names an element for tests and the agent: give that element `id="save"` as well
+```
+
 ### `lower-component-key`
 
 ```contract
@@ -6525,8 +6628,8 @@ component App:
 ### `lower-css-position-area`
 
 ```text
-`position-area="…"`: exact3 places an invoker's popover in a subset of CSS `position-area`: …. Logical areas and other spellings are not implemented by the native top layers
-`position-area` and `position-try-fallbacks` are admitted on a `popover` only: its anchor is the button whose `popovertarget` opens it. `anchor-name` and `position-anchor` are not implemented
+`position-area="…"`: exact3 places an invoker's popover in a subset of CSS `position-area`: …
+`…` belongs on a `popover` only. Add `popover="auto"` or remove `…`.
 ```
 
 ### `lower-css-shorthand`
@@ -6660,6 +6763,21 @@ component App:
 12:13 warning [lower-delete-row] `delete=` is a list row's swipe to delete, and this element is no row of a `list`, so it does nothing here: put it on a row of a grouped list's `section`, or on a row of a `list` whose rows go down the page (docs/recipes/list-rows.md)
 ```
 
+### `lower-details`
+
+```contract
+component App:
+  state expanded = false
+  view:
+    details open=expanded:
+      summary "Note"
+      text "Bread"
+```
+
+```text
+4:13 [lower-details] `open` and `toggle` of a `details` come together, so that state follows the disclosure: write `details open=expanded toggle=changed:` with `summary "…"` as its first child, and set the state with `expanded = e.newState == "open"` in `action changed(e: ToggleEvent)`.
+```
+
 ### `lower-dialog-role`
 
 ```contract
@@ -6731,6 +6849,27 @@ component A:
 ```text
 `…(x)` names one resource
 `…` is not a resource or mutation
+```
+
+### `lower-first-page-only`
+
+```contract
+type Terms = {
+  rows: string[200],
+  next: string?,
+}
+source termsAfter(cursor: string) -> Terms:
+  url "https://desk.example/terms?after={cursor}"
+component App:
+  resource terms = termsAfter("")
+  view:
+    column:
+      for t in terms.rows key=t:
+        text t
+```
+
+```text
+8:3 warning [lower-first-page-only] only the first page is loaded of `terms`, and nothing reads `next` there. When there are more rows, they are not shown and nothing says so. In a list sorted from old to new, the newest rows are the missing ones. Load them with `pages`, or show that there are more when `terms.next != none`. If an answer can hold only a few rows, give its list a maximum below 50, as in `Row[10]`
 ```
 
 ### `lower-flex-basis`
@@ -6904,7 +7043,7 @@ component App:
 ```
 
 ```text
-4:15 warning [lower-geometry-id] `frame("bya")` names no element: nothing in the view has `id="bya"`, so the read answers `unavailable` on every host, as it does before the first layout; did you mean `frame("bay")`? Otherwise give the element to read `id="bya"`
+4:15 warning [lower-geometry-id] `frame("bya")` names no element: nothing in the view has `id="bya"`, so the read answers `unavailable` on every host (`none` from `scrollMetrics`), as it does before the first layout; did you mean `frame("bay")`? Otherwise give the element `id="bya"`
 ```
 
 ### `lower-gesture-handler`
@@ -7545,7 +7684,7 @@ component App:
 ### `lower-menu-placement`
 
 ```text
-`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone or `status` alone
+`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone, `status` or `selection` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field
 ```
 
 ### `lower-menu-remove`
@@ -7594,6 +7733,12 @@ component App:
 ```text
 missing action prop `…` on `…`
 missing prop `…` on `…`
+```
+
+### `lower-more-warnings`
+
+```text
+… not listed (…): repair those above and check again to see the rest
 ```
 
 ### `lower-named-argument`
@@ -8298,6 +8443,19 @@ component App:
 5:7 warning [lower-scroll-grows] this `column` is at least as tall as its content, so the `scroll` at line 6 inside it is too and never scrolls: a flex item's minimum height is its content's unless it scrolls itself (CSS `min-height: auto`). Write `min-height=0` on this `column`
 ```
 
+### `lower-scroll-start`
+
+```contract
+component App:
+  view:
+    scroll scroll-start="end":
+      view width=600 height=80
+```
+
+```text
+3:12 [lower-scroll-start] `scroll-start` on a `scroll` needs one that scrolls sideways only: write `overflow-x="scroll" overflow-y="hidden"`. A vertical transcript is a `list virtualized=true` (`contract vocab chat-thread`)
+```
+
 ### `lower-scroll-unbounded`
 
 ```contract
@@ -8447,6 +8605,33 @@ use `…` through its served collection or remove `next` for a single reply
 
 ```text
 mapped lowering needs source provenance from `check_all(file, true)`
+```
+
+### `lower-stale-answer`
+
+```contract
+source oneNote(id: string) -> string:
+  url "https://notes.example/notes/{id}"
+source rename(id: string, title: string) -> string:
+  url "https://notes.example/notes/{id}"
+  method "PATCH"
+  body json
+component App:
+  state openId = "1"
+  resource title = oneNote(openId)
+  mutation saved as shape string
+  action open(id: string):
+    openId = id
+  action save:
+    send saved = rename(openId, title.trim())
+  view:
+    column:
+      button "Open note 2" press=open("2")
+      button "Save" press=save
+```
+
+```text
+14:33 warning [lower-stale-answer] when `openId` changes, `title` still reads the answer for the earlier `openId` until the new one arrives, and for good if that request fails. `save` then sends the earlier answer: put this under `if current(title):`
 ```
 
 ### `lower-state-dead`
@@ -8944,6 +9129,30 @@ pre-expansion vNext node survived into lowering
 `is` outcome test survived into lowering
 ```
 
+### `lower-unheard-failure`
+
+```contract
+type Sent = { ok: bool }
+source upload(take: string) -> Sent:
+  url "https://choir.example/takes"
+  method "POST"
+  body json
+component App:
+  state uploading = false
+  mutation sent as shape Sent then finish
+  action keep:
+    uploading = true
+    send sent = upload("Take 1")
+  action finish:
+    uploading = false
+  view:
+    button "Keep" press=keep disabled=uploading
+```
+
+```text
+8:3 warning [lower-unheard-failure] nothing reads the failure of `sent`. `then` runs only after a good answer, so after a lost connection the person who pressed hears nothing, and any state set for the request stays set. Add `on failed(e):` that says what happened and sets the state back, or show `failed(sent)`
+```
+
 ### `lower-uninlined-use`
 
 ```text
@@ -9192,6 +9401,7 @@ no `members "…"` line in `…` lists this text, so its members belong to no co
 ### `contract-module-argument`
 
 ```text
+Pass `group` with `groupSummary`: a summary stands for the reminders of its group.
 `…` declares no word `…` for `…`; its words are …
 `…` has no option `…`; its options are …
 `…` is one of …, given `…`
@@ -9222,9 +9432,16 @@ no implementation of `…` declares words for `…` on `…`; the platforms with
 ### `contract-module-declared`
 
 ```text
+Declare the channel `…` in `host.android.notificationChannels` of app.json, or pass the id of a declared channel.
 `…`'s `…` declares `…` twice, differently: an … means one thing in the app, so write it the same way each time: first …, here …
 a notification declares at most four actions
 notification action names must be nonempty, contain neither `,` nor `=`, and be unique within their list
+```
+
+### `contract-module-entry-unsupported`
+
+```text
+`exact build` reads only `app.ts`, so it cannot load `exact:secrets` from this entry. Rename the entry to `app.ts`.
 ```
 
 ### `contract-module-kind`
@@ -9234,6 +9451,7 @@ Use `…` from `…` as a Contract resource. TypeScript can call only `async` an
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
 `…` is a stream. Use a `read` for `pages` or `for`, or subscribe once without either clause.
+`…` is a surface of `…`: a canvas draws it, `canvas surface=…(…)`
 `…` is an event of `…`: the root hears it, `…=action` on the root component's outermost node
 ```
 
@@ -9293,21 +9511,22 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-module-target-unsupported`
 
 ```text
-Android cannot load `exact:http`. Use a Contract HTTP source instead.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
 On …, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action.
 On …, `…` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action.
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
-Remove tapUrl from scheduleLocal on …. Only Linux opens reminder paths.
+Remove tapUrl from scheduleLocal on …. Only Android and Linux open reminder paths.
 Remove … for `…` or choose a supported target. …
 Use openBrowser from … on … in a standalone app without ….
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
+`shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web only
 `…` does not support the `…` slice on `…`. …
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
 … cannot load `exact:secrets`. Remove the import from this target's entry.
+… does not draw app surfaces yet. Build this app for iOS or macOS, or leave the canvas out.
 … is not supported on `…`: …
 ```
 
@@ -9321,6 +9540,12 @@ iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` 
 
 ```text
 `…` takes no `with` context
+```
+
+### `contract-more-errors`
+
+```text
+… not listed (…): repair those above and check again to see the rest
 ```
 
 ### `contract-no-imports`
@@ -9522,6 +9747,17 @@ saved entry `…` is no longer declared; rebuild the bake
 `use …` brings the … `…` declared in …, and another `use` already brought the one declared in …: a declaration is its file's, however alike the two read; declare it once and `use` it from that file, or rename one with `as`
 ```
 
+### `contract-use-interface`
+
+```text
+`by platform` needs `…` to declare every name of the line, and it declares no `…`: declare it there, or `use` it from the file that does
+`…` declares `…`, and `…` declares `…`: both need the same parameters, result, fields or values
+`…` declares no component `…`, which `…` does: declare it with the same props and slot
+`…` declares no … `…`, which `…` does: declare it in both files
+`…` in `…` …: match the props, callbacks and slot that `…` declares
+…: the file does not parse…
+```
+
 ### `contract-use-local`
 
 ```text
@@ -9555,6 +9791,7 @@ the package `…` does not export `…` (its `package.json` `exports`)
 ### `contract-use-path`
 
 ```text
+`by platform` chooses between files beside each other: name a `./` or `../` `.contract` file, not `…`
 `…` has an empty or `.` segment
 `…` is a file, not a package: write `./…`
 `…` is not a package name
@@ -9624,7 +9861,7 @@ Give the view command a literal target id
 Missing view command declaration
 Missing view command target
 No `…` has id `…`
-`…` must identify exactly one `…`
+`…` must identify exactly one `…`. Declare the action in the component that has the view, and place the view there once, outside any `for`
 ```
 
 ### `contract-view-prop`
@@ -9632,7 +9869,8 @@ No `…` has id `…`
 ```text
 Give map either `…` or the corresponding children.
 Invalid default for `…` prop `…`
-Use map-marker, map-polyline or map-polygon directly under map. Put a single child under each optional if.
+Use map-marker, map-polyline or map-polygon under map. An if or a for can hold them, and nothing can be inside them.
+`mapType` picks a MapKit look and needs iOS or macOS. On the web, the style file of `styleUrl` sets the look.
 `…` on `…` is `…`, as its package declares it, not `…`
 `…` requires the prop `…`
 ```
@@ -9882,7 +10120,7 @@ component A:
 ```
 
 ```text
-[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, prefersColorScheme, colorGamut, dynamicRange, displayMode, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, gpuTier, accessibilityTextSize, update
+[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, prefersColorScheme, colorGamut, dynamicRange, displayMode, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, gpuTier, accessibilityTextSize, update
 ```
 
 ### `bake-zero-size`
@@ -10078,6 +10316,7 @@ Write a nonempty usage description for `…`.
 ```text
 Add the required array entries.
 Choose one of … instead of ….
+Remove `…`. `…` opens the system's picker, which gives the app only the contacts that a person chooses and needs no permission.
 Remove the excess object members.
 Set `…` to a ….
 Use a number within the manifest schema's range.
@@ -10245,17 +10484,11 @@ Rebuild the plan for … to read exactPage().platform
 `…` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`.
 ```
 
-### `send-key-target`
-
-```text
-`…` cannot track parallel sends to `…` by `key=`. Use distinct mutations for fixed IDs or an app-owned write store for a dynamic list.
-```
-
 ### `share-file-target`
 
 ```text
-`android` cannot share pictures or files yet. Share text with `text=` or a link with `url=`, or share pictures only where the `canSharePictures` field of `exactPage()` is true.
-`…` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
+`android` cannot share pictures or files yet. Share text with `text=` or a link with `url=`, or share pictures only where the `canSharePictures` field of `exactPage()` is true and files only where `canShareFiles` is.
+`…` cannot share files yet. Share them only where the `canShareFiles` field of `exactPage()` is true. It is false here, even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
 ```
 
 ### `style-undrawn`
@@ -10291,7 +10524,7 @@ The upper bound for instances of … exceeds the compiler's counting range.
 ### `warn-open-window-activation`
 
 ```text
-`openWindow(...)` is called from … (`…`), outside direct user activation; browsers block popups opened asynchronously
+`openWindow(...)` is called from … (`…`)…, outside direct user activation; browsers block popups opened asynchronously
 ```
 
 ### `web-plan-account-answers`
@@ -10349,6 +10582,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `forma-contrast`
 
 ```text
+`AccentColor` is …:1 as a link's text on the page in …: below …:1, WCAG's ratio for text; the web and iOS draw a link in the accent, so … its … side or give the link a `color` (the first at line …)
 `AccentColor` is …:1 under a prominent button's white label in …: below …:1, a control label's ratio; UIKit keeps the label white on any tint, so leave the accent unsaid (the platform's blue) or deepen its … side (the first at line …)
 `…` on `…` is …:1 in… …: below …:1, WCAG's ratio for text…
 ```
@@ -11447,9 +11681,9 @@ a snapshot has no timer or `every`; return dated entries from the refresh functi
 ### `snapshot-viewport`
 
 ```text
-`snapshot_viewport.segments` needs a list of a declared rectangle record; declare `segments: …[]` and `type … = { x: number, y: number, width: number, height: number }`
-`snapshot_viewport.segments`: `….…` is `number` in the viewport fact; declare it `…: number`
-`snapshot_viewport.segments`: `…` has a field `…` the viewport fact does not supply; use only `x`, `y`, `width` and `height`
+`snapshot_viewport.…` needs …; declare `…: ……` and `type … = { …: number }`
+`snapshot_viewport.…`: `….…` is `number` in the viewport fact; declare it `…: number`
+`snapshot_viewport.…`: `…` has a field `…` the viewport fact does not supply; use only `…` and `…`
 `…` is declared with another shape in `…`; every component reads the family's size through one shape
 `…` needs a declared shape of the viewport's fields: declare `type … = { width: number, height: number }`
 `…` needs its shape: `inject` with `…: <shape>` of `width` and `height`
@@ -11467,6 +11701,8 @@ a snapshot has no timer or `every`; return dated entries from the refresh functi
 ### `terminal-refused`
 
 ```text
+`…` cannot fit a corner to the box around it. Write the radius of that box less the distance between the two edges, such as `border-radius=16` in a card with `border-radius=24 padding=8`.
+`…` cannot shorten the middle of a line. Give the part that has to stay, such as a file name, a `text` of its own, or write `text-overflow="ellipsis"`.
 `…` on `…`: a terminal entry cannot draw `…`…
 ```
 
@@ -11558,7 +11794,15 @@ the watch shows one tab's routes; declare one `tab` in the watch entry's routes
 ### `watch-tag`
 
 ```text
-`…` has no watch drawing; replace it with boxes, text, an image, a button, a field or a scroller
+`…` has no watch drawing; …
+```
+
+### `watch-undrawn`
+
+```text
+the watch app does not draw `…`; …
+the watch app draws a button's label alone; give this `button` one `text`, alone or in an `if`
+the watch app draws only the platform's button: …. Remove that, or put the layout on a `column` around the button; a label always has words
 ```
 
 ## Previews, assertions and tools

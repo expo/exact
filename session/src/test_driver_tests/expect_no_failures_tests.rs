@@ -177,7 +177,7 @@ component App:
 }
 
 /// Builds the app module of a test here from its `items.ts`.
-const ITEMS: crate::cli::AppBuilder = crate::cli::AppBuilder {
+pub(super) const ITEMS: crate::cli::AppBuilder = crate::cli::AppBuilder {
     typescript: items,
     rust: |_, _| Ok(None),
 };
@@ -411,6 +411,13 @@ component App:
   answer call "normalize" with "BAZ"
   tap "run"
   expect text "result" == "BAZ"
+  answer call "normalize" with "LATE"
+  defer call "normalize"
+  tap "run"
+  clock settle
+  expect text "result" == "BAZ"
+  release call "normalize"
+  expect text "result" == "LATE"
   expect no failures
 "#;
     write("app.test.contract", steps);

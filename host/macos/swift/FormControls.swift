@@ -1,6 +1,6 @@
 import AppKit
 
-@discardableResult func postMacControlValue(
+@MainActor @discardableResult func postMacControlValue(
   host: SessionView?, nodeId: UInt32, value: String, emitChange: Bool = true
 ) -> Bool {
   guard let host, let session = host.session, let snapshot = host.snapshot,
@@ -15,6 +15,8 @@ import AppKit
     || postAppNativeEventWithRequest(
       session, target, SceneNativeEvent.controlchange.rawValue,
       macTracksSelectPicks ? UInt64(node.kind) : 0, value, snapshot)
+  // A slider that is still dragged has not been let go.
+  if emitChange, input || change { activateNativeModules(host) }
   host.take()
   return input && change
 }
@@ -98,7 +100,7 @@ class MacFormView: NSView, MacFormControl {
     }
     let row: ExactSceneFormControl? = snapshot.row(id, .formcontrol)
     let flags = row?.flags ?? 0
-    if let range = self as? SceneRangeView {
+    if let range = self as? MacRangeControl {
       return range.updateBounds(flags & 4 != 0 ? row : nil)
     }
     let checked = snapshot.formChecked(id, flags: flags)
@@ -121,12 +123,14 @@ class SceneSelectView: MacFormView {
   private var opening: UInt64 = 0
   struct Choice: Equatable {
     let title: String, value: String
+    let name: String?
     let enabled: Bool
 
     func hasValue(_ key: String) -> Bool { value.utf8.elementsEqual(key.utf8) }
 
     static func == (lhs: Choice, rhs: Choice) -> Bool {
-      lhs.enabled == rhs.enabled && lhs.title == rhs.title && lhs.hasValue(rhs.value)
+      lhs.enabled == rhs.enabled && lhs.title.utf8.elementsEqual(rhs.title.utf8)
+        && lhs.hasValue(rhs.value)
     }
   }
 
@@ -145,11 +149,9 @@ class SceneSelectView: MacFormView {
 
   func option(_ id: UInt32, _ snapshot: Snapshot) -> Choice? {
     guard let node = snapshot.node(id) else { return nil }
-    let title = snapshot.text(id)
-    // An explicit value, including the empty string, occupies the option's label row.
-    let explicit: ExactSceneLabel? = snapshot.row(id, .label)
+    let (title, (value, name)) = (snapshot.text(id), snapshot.option(id))
     return Choice(
-      title: title, value: explicit == nil ? title : snapshot.name(id),
+      title: title.isEmpty ? name ?? "" : title, value: value, name: name,
       enabled: node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id))
   }
 
@@ -157,7 +159,10 @@ class SceneSelectView: MacFormView {
     let ids = snapshot.children(nodeId)
     let unchanged =
       ids.count == choices.count
-      && ids.indices.allSatisfy { option(ids[$0], snapshot) == choices[$0] }
+      && ids.indices.allSatisfy {
+        let next = option(ids[$0], snapshot)
+        return next == choices[$0] && macSameUTF8(next?.name ?? "", choices[$0].name ?? "")
+      }
     if !unchanged {
       choices = ids.compactMap { option($0, snapshot) }
       popup.removeAllItems()
@@ -165,6 +170,7 @@ class SceneSelectView: MacFormView {
         // NSPopUpButton.addItem(withTitle:) merges equal titles, shifting later indices.
         let item = NSMenuItem(title: choice.title, action: nil, keyEquivalent: "")
         item.isEnabled = choice.enabled
+        if let name = choice.name { item.setAccessibilityLabel(name) }
         popup.menu?.addItem(item)
       }
     }
@@ -276,7 +282,22 @@ final class SceneSwitchView: MacFormView {
   @objc func toggled() { send(String(toggle.state == .on)) }
 }
 
-final class SceneRangeView: MacFormView {
+@MainActor protocol MacRangeControl: MacFormView {
+  /// Follows the scene's row, or restores the defaults for reuse.
+  func updateBounds(_ row: ExactSceneFormControl?)
+}
+
+extension MacRangeControl {
+  // Let the engine snap the original value to the authored step before narrowing to Float.
+  func setValueFromScript(_ value: String) -> Bool {
+    guard let parsed = Double(value.trimmingCharacters(in: .whitespaces)), parsed.isFinite
+    else { return false }
+    send(String(parsed))
+    return true
+  }
+}
+
+final class SceneRangeView: MacFormView, MacRangeControl {
   let slider: NSSlider = MacSlider(frame: .zero)
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
@@ -294,7 +315,7 @@ final class SceneRangeView: MacFormView {
     updateBounds(nil)
   }
 
-  fileprivate func updateBounds(_ row: ExactSceneFormControl?) {
+  func updateBounds(_ row: ExactSceneFormControl?) {
     let lower = Double(row?.min ?? 0)
     let upper = max(lower, Double(row?.max ?? 100))
     if slider.minValue != lower { slider.minValue = lower }
@@ -305,14 +326,7 @@ final class SceneRangeView: MacFormView {
     if slider.altIncrementValue != inc { slider.altIncrementValue = inc }
     let val = min(upper, max(lower, Double(row?.value ?? 50)))
     if slider.doubleValue != val { slider.doubleValue = val }
-  }
-
-  // Let the engine snap the original value to the authored step before narrowing to Float.
-  func setValueFromScript(_ value: String) -> Bool {
-    guard let parsed = Double(value.trimmingCharacters(in: .whitespaces)), parsed.isFinite
-    else { return false }
-    send(String(parsed))
-    return true
+    fillMacSlider(slider, row)
   }
 
   @objc private func sliderChanged() {
@@ -352,7 +366,7 @@ final class SceneRangeView: MacFormView {
 }
 
 @MainActor func scriptMacRangeControl(_ view: NSView, _ value: String) -> Bool {
-  (view as? SceneRangeView)?.setValueFromScript(value) ?? false
+  (view as? MacRangeControl)?.setValueFromScript(value) ?? false
 }
 
 @MainActor func configureMacFormControlView(

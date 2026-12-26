@@ -839,7 +839,7 @@ component App:
 fn open_line_height_tracks_pixels_factors_and_inherited_values() {
     use exact_core_plan::{
         Declaration::{Clear, Invalid, Set},
-        StyleValue::{Auto, Factor, Length, Rem},
+        StyleValue::{Auto, Em, Factor, Length, Rem},
     };
     use exact_plan::Value;
     let plan = contract::compile(
@@ -888,7 +888,8 @@ fn open_line_height_tracks_pixels_factors_and_inherited_values() {
         (Value::str("40.0000001px"), Set(Length(2560))),
         (Value::Number(0.), Set(Factor(0))),
         (Value::Number(1.5), Set(Factor(1.5_f32.to_bits()))),
-        (Value::str("1.5em"), Set(Factor(1.5_f32.to_bits()))),
+        (Value::str("1.5em"), Set(Em(1.5_f32.to_bits()))),
+        (Value::str(" 150% "), Set(Em(1.5_f32.to_bits()))),
         (Value::str("1.25REM"), Set(Rem(1.25_f32.to_bits()))),
         (
             Value::str("2.1267e37rem"),
@@ -896,6 +897,8 @@ fn open_line_height_tracks_pixels_factors_and_inherited_values() {
         ),
         (Value::str("\t.15e1rem\n"), Set(Rem(1.5_f32.to_bits()))),
         (Value::str(" NORMAL "), Set(Auto)),
+        (Value::str(" -Exact-Gap( 4.5px ) "), Set(Length(!288))),
+        (Value::str("-exact-gap(0px)"), Set(Length(!0))),
         (Value::str(""), Clear),
         (Value::str("  "), Clear),
         (Value::str(" unset "), Clear),
@@ -908,7 +911,21 @@ fn open_line_height_tracks_pixels_factors_and_inherited_values() {
     assert_eq!(open(&overflow), None);
     assert_eq!(full(&overflow), None);
     for word in [
-        "-1px", "40.px", "NaNpx", "1e999px", "40pxpx", "4é", "40%", "1.5",
+        "-1px",
+        "40.px",
+        "NaNpx",
+        "1e999px",
+        "40pxpx",
+        "4é",
+        "-40%",
+        "1.5",
+        "3e37em",
+        "3e39%",
+        "-exact-gap(-4px)",
+        "-exact-gap(4px",
+        "-exact-gap(1em)",
+        "gap(4px)",
+        "(4px)",
     ] {
         let value = Value::str(word);
         assert!(matches!(full(&value), Some(Invalid(_))), "{word}");
@@ -1286,20 +1303,25 @@ component App:
 }
 
 #[test]
-fn android_selects_status_icons_shadows_and_presses_independently() {
+fn android_selects_each_paint_record_independently() {
     let path = std::env::temp_dir().join(format!("exact-paint-{}.plan", std::process::id()));
     for (style, flags) in [
-        ("", "0 0 0"),
+        ("", "0 0 0 0"),
         (
             r#"status-bar-style=(on ? "auto" : "light-content")"#,
-            "1 0 0",
+            "1 0 0 0",
         ),
-        (r#"box-shadow=(on ? "none" : "0 2px 4px red")"#, "0 1 0"),
+        (r#"box-shadow=(on ? "none" : "0 2px 4px red")"#, "0 1 0 0"),
         (
             r#"status-bar-style="dark-content" box-shadow="0 0 4px red""#,
-            "1 1 0",
+            "1 1 0 0",
         ),
-        ("-exact-press-opacity=(on ? 0.5 : 1)", "0 0 1"),
+        ("-exact-press-opacity=(on ? 0.5 : 1)", "0 0 1 0"),
+        (r#"border="1px solid red""#, "0 0 0 0"),
+        (
+            r#"border="1px solid red" border-top-style=(on ? "dashed" : "solid")"#,
+            "0 0 0 1",
+        ),
     ] {
         let source = format!("component App:\n  state on = true\n  view:\n    main {style}\n");
         std::fs::write(&path, contract::compile(&source).unwrap().encode()).unwrap();
@@ -1308,6 +1330,7 @@ fn android_selects_status_icons_shadows_and_presses_independently() {
                 "--has-status-bar-style",
                 "--has-box-shadows",
                 "--has-press-feedback",
+                "--has-border-patterns",
             ])
             .arg(&path)
             .output()

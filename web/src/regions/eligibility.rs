@@ -1,6 +1,6 @@
 //! Which routed apps split, and which cold documents keep their whole activation.
 use super::*;
-use crate::route_loading::{holding, HEIGHT_DRAG, ROUTE_TESTS, WINDOW_MODE};
+use crate::route_loading::{holding, HEIGHT_DRAG, ROUTE_TESTS, TOOLS, WINDOW_MODE};
 
 pub(crate) fn can_defer(plan: &Plan) -> bool {
     // A local route move or stack expression can use earlier entries.
@@ -28,7 +28,7 @@ pub(crate) fn own_selection(
     }
     let arms = selection(plan, runner);
     let mut selected = plan.selection();
-    selected.facts.route_arms = Some(arms.clone());
+    selected.facts.route_arms = Some(arms.clone()).into();
     let views = stack_views(&selected);
     let timers: Vec<_> = plan.timers.indices().collect();
     (views.is_empty() && !needs_router(&selected, &timers, &views)).then_some(arms)
@@ -78,7 +78,9 @@ fn request_render(plan: &Plan) -> bool {
 /// A read whose request uses only local state gives the split no route work.
 /// Request-rendered reads keep inline activation (LLP 1177.022 §4.4).
 /// A replayed press cannot recover synchronous browser activation, window mode
-/// changes or the original height drag.
+/// changes or the original height drag. A client shell shows only the root page's markup
+/// before its script, so it splits all the same and refuses a held press that comes too
+/// late for its command (`data_split::runtime`).
 pub(crate) fn data_eligible(plan: &Plan) -> bool {
     #[cfg(test)]
     if plan.facts.publication_work.exclude_data_regions {
@@ -98,7 +100,10 @@ pub(crate) fn data_blockers(plan: &Plan) -> Vec<&'static str> {
     // 2-3 route local-state apps keep their existing inline HTML/JS layout (`route_tests`,
     // `sensitive_fields`).
     let authored_routes = plan.routes.iter().filter(|r| !r.notfound).count();
-    let local_state_share = plan.resources.is_empty()
+    // A client shell has one document, so its reads share nothing. It splits to leave the other
+    // views out of the first load.
+    let shell = plan.facts.route_options.client_shell;
+    let local_state_share = (shell || plan.resources.is_empty())
         && !has_request_render
         && (authored_routes >= 8 || crate::static_pages::has_static_pages(plan));
     let worthwhile = !plan.mutations.is_empty()
@@ -108,17 +113,20 @@ pub(crate) fn data_blockers(plan: &Plan) -> Vec<&'static str> {
         "A route has render=request"
     } else if plan.resources.is_empty() {
         "The app has only local state and fewer than eight routes"
+    } else if shell {
+        "No resource's request reads the route, and the app has fewer than eight routes"
     } else {
         "No resource's request reads the route"
     };
     holding([
         (!worthwhile, unshared),
         (
-            crate::commands::requires_sync_activation(plan),
+            !shell && crate::commands::requires_sync_activation(plan),
             "A press runs a command the browser allows only during the press",
         ),
-        (crate::window_mode::enabled(plan), WINDOW_MODE),
+        (!shell && crate::window_mode::enabled(plan), WINDOW_MODE),
         (crate::height_drag::releases(plan), HEIGHT_DRAG),
+        (crate::webmcp::enabled(plan), TOOLS),
     ])
 }
 
@@ -146,6 +154,7 @@ pub(super) fn supports_deferred_regions(plan: &Plan) -> bool {
         && plan.resources.is_empty()
         && plan.mutations.is_empty()
         && !crate::commands::browser(plan)
+        && !crate::webmcp::enabled(plan)
         // The scalar handoff cannot carry a language choice or a pending table.
         && !crate::commands::selected(plan).locale
         && !crate::window_mode::enabled(plan)

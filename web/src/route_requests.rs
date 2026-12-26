@@ -254,6 +254,7 @@ pub(crate) fn document(
     let options = request_options(",referrer", plan.has_timeouts(), false);
     let send = if eager {
         let response = response_body(RESPONSE, true, keep_headers)?;
+        let response = crate::live_reads::tagged(plan, response);
         format!("return fetch(request.url,options){response};")
     } else {
         // Observe a rejection until adoption. Unclaimed requests never read the body.
@@ -552,6 +553,15 @@ const STARTUP_ACCEPTS_RELEASE: &str = concat!(
     "book.delete(entry.capability);entry.controller?.abort();return false;}",
 );
 
+/// What a data runtime prints around its first turn. The runtime is a module, so a person can go
+/// Back before it runs. No listener heard that, and the first turn then does what the listener does.
+/// It ends before early edits and presses run, which have turns of their own. A person who has
+/// focused a control since then keeps it.
+pub(crate) const EARLY_TRAVERSAL: (&str, &str) = (
+    "const traveled=traversing=!!current().scope&&!!navigation.activation&&navigation.activation.entry?.key!==historyEntry().key;",
+    "traversing=false;if(traveled&&verdict==='Accepted'&&document.activeElement===document.body)routeRestore();",
+);
+
 /// Only the root URL has matching cold markup in a shared client shell.
 /// Other visits go through the keyed patch directly. Positional adoption
 /// would give a new pane attributes from unrelated elements of the same tag.
@@ -589,7 +599,41 @@ pub(crate) fn guard_opening(foreign: bool, waits: bool, part: bool) -> String {
         "||routeHolding&&routeGuards.get(top[1])?.some(g=>g[3].length)",
     );
     let keep = pick(part, "if(routeHolding&&!part)routePart=[top,hash];");
-    format!("{{const top=routeTop(),part=top[5],hash={hash}.slice(1);if(!part)top[5]=hash;routeGuardEnforce();top[5]=part;{keep}const left=routeTop()!==top;{leave}if(r._refused=left{held})for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();{show}}}")
+    let ask = ask_guards(hash);
+    format!("{{{ask}{keep}const left=routeTop()!==top;{leave}if(r._refused=left{held})for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();{show}}}")
+}
+
+/// Asks the guards about the page at the address, whose fragment is `hash`.
+fn ask_guards(hash: &str) -> String {
+    format!("const top=routeTop(),part=top[5],hash={hash}.slice(1);if(!part)top[5]=hash;routeGuardEnforce();top[5]=part;")
+}
+
+/// The start of a split client shell with guards takes a third argument when it is only asked for
+/// the views to load (`data_split::GUARDED_START`).
+pub(crate) const OPENING: &str = "if(arguments[2])";
+
+/// Answers with the routes that the page will draw, from what the guards say now. A page whose own
+/// guard waits for an answer draws none. The start that is asked is dropped, so its router can keep
+/// what the guards did to it.
+pub(crate) fn opening_views(plan: &crate::plan::Plan, startup: bool) -> String {
+    let ask = ask_guards("location.hash");
+    let visits = if crate::regions::every_tab(plan) {
+        "nav.tabs.flatMap(t=>t[1])"
+    } else if crate::regions::draws_stack(plan) {
+        "nav.stack"
+    } else {
+        "[routeTop()]"
+    };
+    let (waits, allowed) = if crate::resource::sources::guards_wait(plan) {
+        (
+            "const waits=e=>routeHolding&&routeGuards.get(e[1])?.some(g=>g[3].length);if(waits(top))return[];",
+            ".filter(e=>!waits(e))",
+        )
+    } else {
+        ("", "")
+    };
+    let open = pick(startup, "if(routeOpen())return[];");
+    format!("{OPENING}{{{open}{ask}{waits}return {visits}{allowed}.map(e=>e[1]);}}routeAfBc=routeAfOpenBc();turn.listen();")
 }
 
 /// Keeps a guarded page out of sight until its guard is asked. It keeps its layout, for the scroll
@@ -622,6 +666,8 @@ pub(crate) fn startup_activation(
     first: Option<&First>,
     replay_locals: bool,
     controls: &crate::control::Hooks,
+    (before, after): (&str, &str),
+    tools: &str,
 ) -> usize {
     let cold_patch = first.is_some();
     let (entry, show, wake, wait) = if restore_controls && !controls.ordinary {
@@ -685,6 +731,7 @@ pub(crate) fn startup_activation(
         js.push_str("if(globalThis.exactSessionCold)return;");
     }
     js.push_str("cold=startupBoundary();");
+    js.push_str(before);
     if let Some(first) = first {
         if !first.begin(js, "routeAddress()!==shown||") {
             let (kept, cold) = crate::tx_opt::cold_values(first.guards);
@@ -697,7 +744,13 @@ pub(crate) fn startup_activation(
     }
     let replay = pick(replay_locals, "replaying=!!publishedLocals;");
     if controls.ordinary || !early {
-        js.push_str("if(turn(()=>{})==='CommitRefused')throw turn.error;");
+        if after.is_empty() {
+            js.push_str("if(turn(()=>{})==='CommitRefused')throw turn.error;");
+        } else {
+            js.push_str("const refused=turn(()=>{})==='CommitRefused';");
+            js.push_str(after);
+            js.push_str("if(refused)throw turn.error;");
+        }
         js.push_if(cold_patch, "adoption=undefined;");
         js.push_str(replay);
         js.push_if(early, "controlActivate();");
@@ -705,6 +758,7 @@ pub(crate) fn startup_activation(
     } else {
         crate::control::admission::writer();
         js.push_str("const refused=turn(()=>{})==='CommitRefused';");
+        js.push_str(after);
         js.push_if(cold_patch, "if(!refused)adoption=undefined;");
         js.push_if(
             restore_controls,
@@ -720,7 +774,9 @@ pub(crate) fn startup_activation(
     js.push_if(scroll, "startupScroll=undefined;");
     js.push_if(restore_controls, "controlRestored=undefined;");
     js.push_if(launch, RETIRE_LAUNCH);
-    js.push_str("}}if(");
+    js.push('}');
+    js.push_str(tools);
+    js.push_str("}if(");
     js.push_if(development, "globalThis.exactSessionCold||");
     let call = js.len();
     js.push_str("!startupBoundary(activate))activate();");

@@ -55,6 +55,9 @@ pub struct LowerOptions {
     pub capture_framing_census: bool,
     /// Record target selection and asset reads ([`LowerCapture::reads`]).
     pub record_reads: bool,
+    /// Components to expand inside a `canvas`, which takes the platform's look from a button in
+    /// them. Lowering adds to it when it compiles a page again.
+    pub in_canvas: std::collections::BTreeSet<String>,
 }
 
 /// Lowering outputs requested by design tools and live previews.
@@ -167,6 +170,10 @@ pub(crate) struct LowerCx {
     pub package_sources: Vec<u32>,
     /// White's lowest contrast over `AccentColor`, and whether it falls in dark mode.
     pub accent_ink: Option<(f64, bool)>,
+    /// `AccentColor`'s lowest contrast as a link's text, and whether it falls in dark mode.
+    pub accent_text: Option<(f64, bool)>,
+    /// The first link whose text takes the link role's colour.
+    pub accent_link: Option<Span>,
     /// Design snapshot for lazy `var()` token checking on carried props.
     pub var_design: Option<NotedDesign>,
     /// Roles overridden by this design (`AccentColor`, `placeholder`, …) with their spans.
@@ -203,6 +210,11 @@ pub(crate) struct LowerCx {
     pub framing_census: Option<crate::FramingCensus>,
     /// [`LowerCapture::delays`].
     pub delays: Vec<contract_syntax::Task>,
+    /// Components to expand, since a call changes the look of a button in them. Lowering
+    /// stops when it finds one.
+    pub apart: std::collections::BTreeSet<String>,
+    /// [`LowerOptions::in_canvas`]. Lowering stops when it finds another.
+    pub in_canvas: std::collections::BTreeSet<String>,
 }
 
 impl LowerCx {
@@ -221,6 +233,7 @@ impl LowerCx {
             keep_design_scan: options.keep_design_scan,
             design_scan: options.offered_design_scan,
             capture_framing_census: options.capture_framing_census,
+            in_canvas: options.in_canvas,
             ..Self::default()
         }
     }

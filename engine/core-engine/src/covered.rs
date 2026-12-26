@@ -85,8 +85,6 @@ impl Covered {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Whether a covered entry holds a scroller, given its slot and its host node.
     pub(super) fn covers(&self, id: SlotId, node: u32) -> bool {
@@ -183,14 +181,76 @@ where
         scene
             .walk_projection(None, alloc::borrow::Cow::Borrowed(&tables))
             .ok()?;
+        #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+        scene.inherit_modal_panels(view.scene.snapshot());
         let result = read(scene.snapshot());
         cache.set(Some((base.head, scene)));
         Some(result)
     }
 
+    pub(super) fn slot_inert(
+        &self,
+        reader: &exact_core::scene_delta::ReaderProjection,
+        slot: SlotId,
+    ) -> bool {
+        if SELECT & exact_core_plan::CARRIED == 0 {
+            return false;
+        }
+        let inert = PropId::Inert as u16;
+        let mut cur = Some(slot);
+        while let Some(id) = cur {
+            let Some(row) = reader.get(id) else {
+                break;
+            };
+            if row.properties.flag(inert) == Some(true) {
+                return true;
+            }
+            #[cfg(exact_native)]
+            if self.view.sites.dialogs
+                && self
+                    .view
+                    .numbers
+                    .held(id)
+                    .is_some_and(|node| self.view.scene.snapshot().modal_dialog(node))
+            {
+                return false;
+            }
+            if self.view.is_active_modal_slot(reader, id) {
+                return false;
+            }
+            #[cfg(not(exact_core_product))]
+            if self.owns_input(&row) {
+                return false;
+            }
+            cur = row.layout.and_then(|l| l.parent);
+        }
+        false
+    }
+
+    /// Whether this row is the open dialog that owns input.
+    #[cfg(not(exact_core_product))]
+    fn owns_input(&self, row: &TextNode) -> bool {
+        let top = self.session.as_ref().and_then(|s| s.open_modals()?.last());
+        top.is_some_and(|top| matches!(crate::screen::dialog(row, Some(top)), Some((_, true))))
+    }
+
+    /// Whether a cover or authored inertness keeps `node` from input. A scene without native
+    /// dialogs does not say which one is open, so the session does.
+    pub(super) fn scene_inert(&self, scene: &exact_scene::Snapshot, node: u32) -> bool {
+        #[cfg(not(any(exact_native, exact_core_product)))]
+        if scene.inert(node) && !scene.navigation_covered(node) {
+            let reader = self.session.as_ref().map(|s| s.reader());
+            return scene.authored_inert_with(node, |at| {
+                let row = reader.as_ref().and_then(|r| r.get(r.resolve(at)?));
+                row.is_some_and(|row| self.owns_input(&row))
+            });
+        }
+        scene.inert(node)
+    }
+
     fn judged(&self, id: SlotId, node: u32) -> bool {
         if !self.navigates() {
-            return self.view.scene.snapshot().inert(node);
+            return self.scene_inert(&self.view.scene.snapshot(), node);
         }
         if self.view.last.is_some()
             && self
@@ -213,7 +273,7 @@ where
         // Authored inertness follows the live state. A clean scene already has it.
         let session = self.session.as_ref().expect("a mounted scroller");
         let dirty = self.view.status.dirty();
-        if dirty && self.view.slot_inert(&session.reader(), id) {
+        if dirty && self.slot_inert(&session.reader(), id) {
             return true;
         }
         let moved = match dirty {
@@ -275,7 +335,7 @@ where
         let scene = &self.view.scene.snapshot();
         let target = self.published_node(scene, id, node);
         match authored {
-            true => scene.inert(target),
+            true => self.scene_inert(scene, target),
             false => scene.navigation_covered(target),
         }
     }
@@ -463,7 +523,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             PendingItem::Removed(id) => {
                 let node = self.independent(id)?;
                 #[cfg(exact_native)]
-                if let Some(nav) = &self.last.nav {
+                if let Some(nav) = crate::native::with_bar::<SELECT, _>(self.last.nav.as_ref()) {
                     let name = nav.nodes.get(&node)?.props.name.as_deref();
                     if name.is_some_and(|s| nav.watched_names.contains(s))
                         || self
@@ -518,7 +578,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
         if created {
             // The parent splice checks where the new subtree attaches.
             #[cfg(exact_native)]
-            if let Some(nav) = &self.last.nav {
+            if let Some(nav) = crate::native::with_bar::<SELECT, _>(self.last.nav.as_ref()) {
                 if p.string(Sp::NavigationBar).is_some()
                     || p.string(Sp::NavigationScroll).is_some()
                     || p.string(Sp::SemanticTag).is_some_and(|s| s == "header")
@@ -570,7 +630,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             if !same_href || interactive != effect.is_none_or(|(r, _)| r.interactive != 0) {
                 return None;
             }
-            if let Some(nav) = &self.last.nav {
+            if let Some(nav) = crate::native::with_bar::<SELECT, _>(self.last.nav.as_ref()) {
                 let update =
                     crate::native::Navigation::extract(node, row, site, &sites.plan, None).ok()?;
                 if update.route.is_some() || nav.nodes.get(&node)?.props != update.props {

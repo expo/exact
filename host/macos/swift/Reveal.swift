@@ -4,6 +4,7 @@ struct MacReveal {
   private var relative: (id: UInt32, x: Float?)?
   private var owner: UInt32 = 0
   private var edges: [UInt32: NSEdgeInsets] = [:]
+  private var ticket: UInt32?
 
   @MainActor mutating func apply(_ host: SessionView, _ arg: UInt32, _ kind: UInt32) {
     let previous = relative
@@ -22,9 +23,12 @@ struct MacReveal {
     case 50: edges[owner, default: NSEdgeInsets()].right = length
     case 51: edges[owner, default: NSEdgeInsets()].bottom = length
     case 52: edges[owner, default: NSEdgeInsets()].left = length
+    case 100: ticket = arg
     default:
-      revealMacTarget(host, arg, kind, edges)
+      let reveal = { [edges] in revealMacTarget(host, arg, kind, edges, measure: $0) }
+      if !followMacReveal(host, arg, kind, ticket, reveal) { reveal(nil) }
       edges.removeAll(keepingCapacity: true)
+      ticket = nil
     }
   }
 }
@@ -45,13 +49,18 @@ struct MacReveal {
   if next != current { scroll.revealPosition(next) }
 }
 
-// Walk scene parents so a layout-only row can be revealed without giving it a view.
+typealias MacRevealMeasure = (UInt32, CGPoint) -> Void
+
+// Walk scene parents so a layout-only row can be revealed without giving it a view. With `measure`
+// nothing moves. It hears where each scroll view would go, also behind a dialog or sheet that has
+// opened since.
 @MainActor private func revealMacTarget(
-  _ host: SessionView, _ id: UInt32, _ kind: UInt32, _ edges: [UInt32: NSEdgeInsets]
+  _ host: SessionView, _ id: UInt32, _ kind: UInt32, _ edges: [UInt32: NSEdgeInsets],
+  measure: MacRevealMeasure?
 ) {
-  guard let snapshot = host.snapshot, let node = snapshot.node(id), !snapshot.inert(id) else {
-    return
-  }
+  guard let snapshot = host.snapshot, let node = snapshot.node(id),
+    measure != nil || !snapshot.inert(id)
+  else { return }
   let intraRow = kind >= Float.leastNormalMagnitude.bitPattern
   let smooth = !intraRow && kind >= 32 && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
   var rect = node.frame
@@ -66,9 +75,9 @@ struct MacReveal {
     let key = UInt32(parent)
     guard let ancestor = snapshot.node(key) else { return }
     if let scroll = host.views[key] as? SceneScrollView {
-      guard !scroll.isHiddenOrHasHiddenAncestor, scroll.window === macInputWindow(host) else {
-        return
-      }
+      guard !scroll.isHiddenOrHasHiddenAncestor,
+        measure != nil || scroll.window === macInputWindow(host)
+      else { return }
       let clip = scroll.contentView
       let range = clip.scrollRange
       let current = clip.scrollPosition
@@ -99,8 +108,11 @@ struct MacReveal {
       }
       next.x = min(range.width, max(0, next.x))
       next.y = min(range.height, max(0, next.y))
-      scroll.discardDeferredPlacement(leavingEnd: scroll.leavesMeasuredEnd(at: next.y))
-      if next != current {
+      measure?(key, next)
+      if measure == nil {
+        scroll.discardDeferredPlacement(leavingEnd: scroll.leavesMeasuredEnd(at: next.y))
+      }
+      if measure == nil, next != current {
         // A distant virtual window has no intermediate rows to animate through.
         if smooth, abs(current.y - next.y) < port.height, abs(current.x - next.x) < port.width,
           let clip = clip as? RangeClipView
@@ -119,6 +131,21 @@ struct MacReveal {
     rect = rect.offsetBy(dx: CGFloat(ancestor.x), dy: CGFloat(ancestor.y))
     parent = snapshot.parent(key)
   }
+}
+
+/// Move a list's clip with its rows, by the height that others above them gained or lost. An
+/// animation of the clip then goes on to where its target stands now.
+@MainActor func carryMacReveal(_ scroll: SceneScrollView, by shift: CGFloat, _ move: () -> Void) {
+  let clip = scroll.contentView
+  // While an animation runs, the animator answers with its end.
+  let end = clip.animator().bounds.origin
+  let runs = end != clip.bounds.origin
+  move()
+  guard runs, let clip = clip as? RangeClipView else { return }
+  let range = clip.scrollRange
+  clip.alignRevealStart(in: scroll, range: range)
+  let y = min(range.maxY, max(range.minY, end.y + shift))
+  clip.animator().setBoundsOrigin(CGPoint(x: end.x, y: y))
 }
 
 extension RangeClipView {

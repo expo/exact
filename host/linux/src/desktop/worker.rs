@@ -32,6 +32,8 @@ pub(super) struct Control {
     #[cfg(feature = "commands")]
     pub picker: Option<std::sync::Arc<exact_core_engine::forms::Picker>>,
     #[cfg(feature = "commands")]
+    pub files: Option<exact_core_engine::forms::FileInput>,
+    #[cfg(feature = "commands")]
     pub form: Option<Box<exact_core_engine::forms::FormState>>,
     #[cfg(feature = "commands")]
     pub choices: Option<std::sync::Arc<exact_core_engine::forms::Choices>>,
@@ -58,6 +60,8 @@ pub(super) struct Control {
     pub title: String,
     pub runs: Vec<text::Run>,
     pub name: String,
+    /// The text of the elements in `aria-describedby`.
+    pub description: String,
     pub meta: exact_core_engine::TerminalNodeMeta,
     pub menu: Option<Box<layers::Command>>,
     #[cfg(all(feature = "commands", feature = "origin"))]
@@ -67,6 +71,8 @@ pub(super) struct Control {
     pub state: u32,
     pub value: u32,
     pub symbol: Option<&'static str>,
+    /// The line runs right to left, so a theme icon that points along it is mirrored.
+    pub rtl: bool,
     pub graphic: Option<vector::Graphic>,
     pub photo: Option<raster::Photo>,
     pub multiline: bool,
@@ -120,6 +126,11 @@ pub(super) struct Frame {
     pub commands: commands::Bindings,
     #[cfg(feature = "commands")]
     pub epoch: u64,
+    #[cfg(feature = "tray")]
+    pub status: Vec<tray::Item>,
+    /// Show or hide the window. Such a frame carries nothing else.
+    #[cfg(feature = "tray")]
+    pub asked: Option<bool>,
     pub title: Option<String>,
     pub url: String,
     pub live: Vec<(Target, bool, String)>,
@@ -137,6 +148,8 @@ pub(super) struct Frame {
     pub edit: u64,
     pub receipt: Receipt,
     pub parts: HashMap<u32, exact_core_engine::ReorderPart>,
+    /// The nodes in closed disclosures, each with the button that opens it.
+    pub folded: HashMap<u32, u32>,
     pub blur: Option<crate::host::Editor>,
     pub aim: Vec<(u32, crate::host::Aimed)>,
 }
@@ -219,6 +232,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     let symbols = vector::symbols(&images.inputs)?;
     let mut cache = raster::Cache::new(images, input);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
+    #[cfg(feature = "tray")]
+    let mut icons = tray::Reader::default();
     let mut serial = 0;
     let mut visits = Visits::default();
     visits.rows = exact_core_plan::lists::program::Visit::new(opening);
@@ -237,7 +252,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         #[cfg(feature = "commands")]
         let mut pickers = input::Pickers::default();
         #[cfg(feature = "commands")]
-        cache.revoke();
+        cache.revoke(host);
         let mut pending = None;
         let mut shown: ShownGround = None;
         let mut displayed = paint::Palette::default();
@@ -284,11 +299,18 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     changed = true;
                     resume_input = false;
                     live = LiveRegions::default();
-                    cache.revoke();
+                    cache.revoke(host);
                     pickers = input::Pickers::default();
                     host.revoke()?;
                 }
                 host.report(port);
+            }
+            #[cfg(feature = "tray")]
+            if let asked @ Some(_) = host.take_window() {
+                let _ = frames.unbounded_send(Ok(Frame {
+                    asked,
+                    ..Default::default()
+                }));
             }
             #[cfg(feature = "account")]
             {
@@ -301,7 +323,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     displayed = paint::Palette::default();
                     #[cfg(feature = "commands")]
                     {
-                        cache.revoke();
+                        cache.revoke(host);
                         pickers = input::Pickers::default();
                     }
                     queued.clear();
@@ -422,6 +444,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     .media
                     .map(|(r, v)| (r.as_slice(), v.as_slice()))
                     .unwrap_or_default();
+                // One item stands for the app, whatever its number of windows.
+                #[cfg(feature = "tray")]
+                let statuses = match &port {
+                    Some(port) if port.first() => host.statuses(),
+                    _ => &[],
+                };
+                #[cfg(feature = "tray")]
+                cache.icons(statuses.iter().flat_map(|s| tray::pictures(scene, s)));
                 let (photos, sizes) = {
                     #[cfg(feature = "commands")]
                     let _images = if rows.is_empty() {
@@ -461,6 +491,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                 }
                 let outcomes = cache.outcomes(scene, rows, &drawings);
+                #[cfg(feature = "tray")]
+                let status = icons.read(statuses, &surface.view, &photos, &drawings, system.dark);
                 let mut parts = HashMap::new();
                 if MOTION && interactions.reorder {
                     use exact_core_engine::ReorderPart::*;
@@ -517,6 +549,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     expedite: receipt.id == 1 || activation,
                     #[cfg(feature = "commands")]
                     epoch,
+                    #[cfg(feature = "tray")]
+                    status,
+                    #[cfg(feature = "tray")]
+                    asked: None,
                     #[cfg(feature = "account")]
                     screen: screen.clone(),
                     #[cfg(feature = "commands")]
@@ -526,6 +562,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         Default::default()
                     },
                     parts,
+                    folded: disclosure::folded(scene),
                     url: surface.engine.url(),
                     title: if read_only {
                         Some("Settings won’t be saved in this window".into())
@@ -647,6 +684,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 Action::Open(issuing, _) if issuing != epoch => continue,
                 #[cfg(feature = "commands")]
                 Action::Active(_) | Action::Open(..) => {
+                    host.input(action)?;
+                    continue;
+                }
+                #[cfg(feature = "tray")]
+                Action::Status(..) | Action::Kept(..) => {
                     host.input(action)?;
                     continue;
                 }
@@ -797,6 +839,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     continue;
                 }
                 Action::Scroll(t, _) | Action::Hover(t, _) if live(*t) => {}
+                #[cfg(feature = "context-menus")]
+                Action::Context(t, _) if live(*t) => {}
+                Action::Hint(opener) if opener.is_none_or(live) => {}
                 Action::Height(t, _) if MOTION && live(*t) => {}
                 Action::Gesture(t, frame, kind)
                     if MOTION

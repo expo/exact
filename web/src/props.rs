@@ -72,6 +72,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::AccessibilityValueMin => Attribute("aria-valuemin", Printer::String, Target::Any),
         P::AccessibilityValueMax => Attribute("aria-valuemax", Printer::String, Target::Any),
         P::AccessibilityKeyShortcuts => Attribute("aria-keyshortcuts", Printer::Tokens, Target::Any),
+        P::AnchorName => Attribute("data-exact-anchor", Printer::String, Target::Any),
+        P::PositionAnchor => Attribute("data-exact-position", Printer::String, Target::Any),
         P::Popover => Attribute("popover", Printer::String, Target::Any),
         P::AccessibilityChecked => Attribute("aria-checked", Printer::Boolean, Target::Any),
         P::AccessibilitySelected => Attribute("aria-selected", Printer::Boolean, Target::Any),
@@ -82,6 +84,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::AccessibilityModal => Attribute("aria-modal", Printer::Boolean, Target::Any),
         P::AccessibilityRequired => Attribute("aria-required", Printer::Boolean, Target::Any),
         P::AccessibilityAtomic => Attribute("aria-atomic", Printer::Boolean, Target::Any),
+        P::AccessibilityActions => Attribute("aria-actions", Printer::References, Target::Any),
         P::AccessibilityControls => Attribute("aria-controls", Printer::References, Target::Any),
         P::AccessibilityDescribedBy => Attribute("aria-describedby", Printer::References, Target::Any),
         P::AccessibilityLabelledBy => Attribute("aria-labelledby", Printer::References, Target::Any),
@@ -116,7 +119,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Placeholder => Attribute("placeholder", Printer::String, Target::Input),
         P::Value => Attribute("value", Printer::String, Target::Value),
         P::Type => Attribute("type", Printer::String, Target::Type),
-        P::InputMode => Attribute("inputmode", Printer::String, Target::Input),
+        P::InputMode => Attribute("inputmode", Printer::String, Target::Html(&["input", "textarea", "div"])),
         P::Autocapitalize => Attribute("autocapitalize", Printer::String, Target::Input),
         P::Autocorrect => Attribute("autocorrect", Printer::String, Target::Input),
         P::Spellcheck => Attribute("spellcheck", Printer::String, Target::Input),
@@ -197,7 +200,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::PathLength => Attribute("pathLength", Printer::Number, Target::Svg("path circle ellipse rect line polyline polygon")),
         P::Text => Text,
         P::Markup => Elsewhere("constant reader pieces lower into ordinary child elements"),
-        P::Atoms | P::AtomStyles | P::AtomFaces => Elsewhere("the editor projects atoms over source ranges"),
+        P::Atoms | P::AtomStyles | P::AtomFaces => Elsewhere("the editor projects atoms over source ranges, and read text draws them as labels"),
         P::SemanticTag => Element,
         P::NavigationKey => Route,
         P::NavigationSelectedDetent | P::NavigationDetentRequest | P::NavigationGrabber => Inert("the browser has no native sheet detents or grabber"),
@@ -249,6 +252,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         }
         P::Virtualized => List("data-exact-list", Printer::Boolean),
         P::EstimatedItemHeight => List("data-exact-estimate", Printer::Number),
+        P::EstimatedItemWidth => Elsewhere("each row that the browser skips in a row list takes it as its width"),
         P::KeepMounted => Elsewhere("windowed rows retain requested keys"),
         P::IntersectMargin => Attribute("data-exact-intersect-margin", Printer::String, Target::Any),
         P::ReachMargin => List("data-exact-margin", Printer::String),
@@ -286,16 +290,20 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::ScrollInsetAdjustment | P::ScrollIndicatorAdjustment | P::ScrollContentInset |
         P::ScrollVerticalIndicatorInsets | P::ScrollHorizontalIndicatorInsets =>
             Inert("the browser owns native scroll and indicator adjustment"),
+        P::NavigationSource => Inert("a browser opens the page without growing it out of its source"),
         P::KeyboardDismissMode => Inert("the browser controls software keyboard dismissal during scroll"),
         P::Refreshing => Attribute("data-exact-refreshing", Printer::Boolean, Target::Any),
         P::ListRows => Inert("a browser has no list cell; the rows are drawn as authored"),
         P::ScrollRestoration => Inert("the session of a site with routes reads it"),
         P::ScrollDocument => Attribute("data-exact-scroll-document", Printer::Presence, Target::Any),
+        P::ScrollFollowEnd | P::ScrollStart => {
+            Inert("a list's window or a scroll's own script reads it, and admission refuses it elsewhere")
+        }
         P::ShowsScrollIndicator | P::Selectable | P::Focusable | P::ScrollLocked | P::NativeViewModuleName |
-        P::NativeViewProps | P::ScrollTop | P::ScrollFollowEnd | P::SwipeIndicator |
-        P::ScrollLeft | P::EmojiPicker | P::NavigationSource | P::ListItemKey |
-        P::EstimatedItemWidth | P::InitialItemCount |
-        P::NavigationSplit | P::ScrollStart | P::Action |
+        P::NativeViewProps | P::ScrollTop | P::SwipeIndicator |
+        P::ScrollLeft | P::EmojiPicker | P::ListItemKey |
+        P::InitialItemCount |
+        P::NavigationSplit | P::Action |
         P::BitmapWidth | P::BitmapHeight | P::SymbolEffectValue | P::SharedElement |
         P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
@@ -304,16 +312,16 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Decorations | P::DecorationStyles | P::Partition | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
         P::Orientationlock |
         P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
-        P::AccessibilityDefaultFocus |
+        P::AccessibilityDefaultFocus | P::ButtonRole | P::NeutralValue |
         P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
         P::TipImage | P::TipDone => Behaviour("this property needs host behaviour beyond an HTML attribute"),
     }
 }
 
-pub(crate) fn is_presence(id: PropId) -> bool {
+pub(crate) fn is_presence(plan: &Plan, site: usize, id: PropId) -> bool {
     matches!(
-        disposition(id),
-        Disposition::Attribute(_, Printer::Presence | Printer::InversePresence, _)
+        written(plan, site, id),
+        Some((_, Printer::Presence | Printer::InversePresence))
     )
 }
 
@@ -333,6 +341,8 @@ pub(crate) fn inert_binding(binding: &exact_plan::BindingsRow) -> bool {
                 || binding.id == PropId::ToolbarPlacement as u16
                 || binding.id == PropId::KeyboardDismissMode as u16
                 || binding.id == PropId::ScrollRestoration as u16
+                || binding.id == PropId::ScrollStart as u16
+                || binding.id == PropId::ScrollFollowEnd as u16
                 || exact_kernel_style::safe_area::SCROLL_PROPERTIES
                     .iter()
                     .chain(&exact_kernel_style::safe_area::MARGIN_PROPERTIES)
@@ -356,13 +366,11 @@ pub(crate) use paint_parts::{
     SCRIPT_ROOT,
 };
 
-pub(crate) fn omitted(id: PropId, value: &str) -> bool {
-    match disposition(id) {
-        Disposition::Attribute(_, Printer::Presence, _) | Disposition::GroupedRow(_) => {
-            value == "false"
-        }
-        Disposition::Attribute(_, Printer::InversePresence, _) => value == "true",
-        _ => false,
+pub(crate) fn omitted(plan: &Plan, site: usize, id: PropId, value: &str) -> bool {
+    match written(plan, site, id) {
+        Some((_, Printer::Presence)) => value == "false",
+        Some((_, Printer::InversePresence)) => value == "true",
+        _ => matches!(disposition(id), Disposition::GroupedRow(_)) && value == "false",
     }
 }
 /// Compare with the last request, since user scrolling changes the DOM value. The browser places
@@ -428,6 +436,9 @@ fn row(id: PropId, tag: &str, namespace: &str) -> Result<(&'static str, Printer)
             PropId::Sandbox => return Ok(("sandbox", Printer::String)),
             _ => {}
         }
+    }
+    if let Some(row) = crate::disclosure::attribute(id, tag) {
+        return Ok(row);
     }
     match disposition(id) {
         Disposition::List(name, printer)
@@ -696,6 +707,16 @@ pub(crate) fn binding(
 /// Read direct string operands without lowering. Control admission runs before lowering.
 pub(crate) fn direct(plan: &exact_plan::Plan, site: usize, id: PropId) -> Option<&str> {
     crate::plan::literal_string(plan, binding(plan, site, id)?.expr)
+}
+
+/// The attribute that a write to the property changes on this element.
+pub(crate) fn written(plan: &Plan, site: usize, id: PropId) -> Option<(&'static str, Printer)> {
+    let tag = direct(plan, site, PropId::SemanticTag).unwrap_or_default();
+    let own = || match disposition(id) {
+        Disposition::Attribute(name, printer, _) => Some((name, printer)),
+        _ => None,
+    };
+    crate::disclosure::attribute(id, tag).or_else(own)
 }
 
 pub(crate) fn literal(plan: &Plan, site: usize, id: PropId) -> Option<String> {
@@ -1075,7 +1096,7 @@ pub(crate) fn attribute_at(
         return Err(super::nodes::FILE_INPUT.into());
     }
     if id == PropId::Atoms {
-        return Ok(" data-exact-atoms data-exact-editor".into());
+        return Ok(pick(tag == "textarea", " data-exact-atoms data-exact-editor").into());
     }
     if id == PropId::Value && matches!(tag, "select" | "textarea") {
         return Ok(String::new());

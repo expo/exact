@@ -6,9 +6,10 @@ use crate::keys::{Key, MouseEvent, MouseKind};
 use crate::paint::FieldLayout;
 use crate::pointer::{hit_test, primary_scroller, scroller_at, Hit};
 use crate::ROW;
-use exact_core_engine::{CoreEngine, DataPath};
+use exact_core_engine::CoreEngine;
 use exact_engine_api::{Engine, Event, ScrollMotion, ScrollPosition};
 use exact_scene::Kind;
+use exact_stdlib::shortcut::same_chord;
 use unicode_segmentation::UnicodeSegmentation;
 
 impl<
@@ -19,8 +20,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// Handle a decoded keyboard input against the presented frame (LLP 1211 D5).
     pub fn handle_key(&mut self, key: Key) -> Result<After, String> {
@@ -69,11 +68,16 @@ where
             return Ok(After::Continue);
         }
 
-        // Check `aria-keyshortcuts` when not typing printable chars into an editable field.
+        // An editable field keeps the keys that can type a character.
         // Only armed controls (already flushed to screen in `commit_presented`) can fire,
         // preventing typed-ahead keys from prematurely activating newly mounted UI (LLP 1211 D3).
         let editing = self.focus.is_some_and(|f| self.is_editable(f));
-        if !editing || matches!(key, Key::Ctrl(_) | Key::Named("Escape")) {
+        let types = match &key {
+            Key::Ctrl(_) | Key::Named("Escape") => false,
+            Key::Chord(c) => !c.contains("Control+") && !c.contains("Meta+"),
+            _ => true,
+        };
+        if !(editing && types) {
             if let Some(target) = self.match_shortcut(&chord) {
                 if self.is_armed(target) {
                     self.press_node(target)?;
@@ -175,6 +179,9 @@ where
         } else {
             boundaries.nth(range.len() - 1).unwrap_or(value.len())
         };
+        let kept = [&value[..start], &value[end..]];
+        let limit = self.companion.node(node).and_then(|m| m.maxlength());
+        let replacement = exact_core_engine::fit_field(limit, kept, replacement);
         if start == end && replacement.is_empty() {
             return Ok(());
         }
@@ -303,6 +310,12 @@ where
     }
 
     fn match_shortcut(&self, chord: &str) -> Option<u32> {
+        // Without the kitty protocol, Alt+Shift+S arrives as Alt and a capital S.
+        let shifted = chord
+            .strip_prefix("Alt+")
+            .filter(|key| matches!(key.as_bytes(), [b'A'..=b'Z']))
+            .map(|key| format!("Alt+Shift+{key}"));
+        let chord = shifted.as_deref().unwrap_or(chord);
         for nid in self.focusable_order() {
             if let Some(sc) = self
                 .companion
@@ -310,7 +323,10 @@ where
                 .get(&nid)
                 .and_then(|m| m.aria_keyshortcuts.as_deref())
             {
-                if sc.split_ascii_whitespace().any(|tok| tok == chord) {
+                if sc
+                    .split_ascii_whitespace()
+                    .any(|tok| same_chord(tok, chord))
+                {
                     return Some(nid);
                 }
             }

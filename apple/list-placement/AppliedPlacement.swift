@@ -28,6 +28,10 @@
     row.kind == 0 && (row.run == 0 || row.input_epoch >= epoch)
   }
 
+  /// Whether the wrappers on screen tell how far to move. A section can stand while its rows
+  /// move, and Core has counted those.
+  func asksWrappers(_ row: ListPlacementRow) -> Bool { row.kind != 2 && !placesEnd(row) }
+
   func remainder(_ row: ListPlacementRow) -> Double {
     Double(row.total) - (run == row.run ? total : 0)
   }
@@ -96,4 +100,14 @@ struct ShownRows {
     }
     return Double(votes.first { $0.value > count / 2 }?.key ?? first ?? 0)
   }
+}
+
+/// Whether the row of `list` that holds a picture starts above the offset `top`.
+func rowStartsAbove(_ snapshot: Snapshot, _ picture: UInt32, in list: UInt32, top: Float) -> Bool {
+  var id = picture
+  while let node = snapshot.node(id), let parent = UInt32(exactly: snapshot.parent(id)) {
+    if parent == list { return node.y < top }
+    id = parent
+  }
+  return false
 }

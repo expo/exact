@@ -2,7 +2,7 @@ use super::*;
 #[cfg(not(exact_core_no_std))]
 pub mod stream;
 #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-mod subscriptions;
+pub(crate) mod subscriptions;
 use crate::input::WindowCommit;
 use exact_core::door::DoorVerdict;
 use exact_core::CoreVerdict;
@@ -28,47 +28,9 @@ impl Capability {
     }
 }
 
-/// Products without sources link no delivery, release or replay handlers.
-pub trait DataPath {
-    #[cfg(not(exact_core_no_std))]
-    fn deliver_record(
-        &mut self,
-        stream: &mut stream::ResponseStream,
-        sequence: u64,
-        event: stream::Record<'_>,
-    ) -> Verdict;
-    /// Check the owner before handing queued HTTP work to a transport in the same turn.
-    fn http_owner(&self, _: &Capability) -> Option<HttpOwner<'_>> {
-        None
-    }
-    fn deliver_reply(&mut self, cap: &Capability, reply: Reply) -> Verdict;
-    #[cfg(feature = "ssr")]
-    fn deliver_reply_unlanded(&mut self, cap: &Capability, reply: Reply) -> Verdict;
-    fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict>;
-    #[cfg(not(exact_core_no_std))]
-    fn replay_delivered(
-        &mut self,
-        cap: &Capability,
-        reply: Reply,
-        arrival: Option<Arrival>,
-    ) -> Verdict;
-    fn released_http(&mut self) -> Vec<Work<Capability>>;
-    fn released_calls(&mut self) -> Vec<Call<Capability>>;
-    fn cancelled_work(&mut self) -> Vec<Ticket>;
-    /// Commit value `sequence` of a subscription, for a host that is generic over its engine.
-    #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-    fn publish_module_value(&mut self, _: &Capability, _: u64, _: exact_plan::Value) -> Verdict {
-        Verdict::AppRefused
-    }
-    /// Settle request `ticket` as a failed reply, unless `running` moved its deadline.
-    #[cfg(exact_timeouts)]
-    fn time_out(&mut self, ticket: u64, running: bool) -> (Verdict, Vec<Write>);
-}
-
+/// Products without sources link no delivery, release or replay handlers: `DATA` gates each.
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// The milliseconds the source of `cap`'s live request allows, for a host that would
     /// otherwise stop the transfer sooner. The engine ends the request itself.
@@ -79,66 +41,27 @@ where
         let (HttpOwner::Resource(name) | HttpOwner::Mutation(name)) = self.http_owner(cap)?;
         self.plan.timeout_named(name)
     }
-}
 
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
-    for CoreEngine<false, EDITS, ROUTES, SELECT>
-{
     #[cfg(not(exact_core_no_std))]
-    fn deliver_record(
-        &mut self,
-        _: &mut stream::ResponseStream,
-        _: u64,
-        _: stream::Record<'_>,
-    ) -> Verdict {
-        Verdict::UnknownCapability
-    }
-    fn deliver_reply(&mut self, _: &Capability, _: Reply) -> Verdict {
-        Verdict::UnknownCapability
-    }
-    #[cfg(feature = "ssr")]
-    fn deliver_reply_unlanded(&mut self, _: &Capability, _: Reply) -> Verdict {
-        Verdict::UnknownCapability
-    }
-    fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict> {
-        Err(if cap.info.session != self.view.scene.session() {
-            Verdict::WrongSession
-        } else {
-            Verdict::UnknownCapability
-        })
-    }
-    #[cfg(not(exact_core_no_std))]
-    fn replay_delivered(&mut self, _: &Capability, _: Reply, _: Option<Arrival>) -> Verdict {
-        Verdict::UnknownCapability
-    }
-    fn released_http(&mut self) -> Vec<Work<Capability>> {
-        Vec::new()
-    }
-    fn released_calls(&mut self) -> Vec<Call<Capability>> {
-        Vec::new()
-    }
-    fn cancelled_work(&mut self) -> Vec<Ticket> {
-        Vec::new()
-    }
-    #[cfg(exact_timeouts)]
-    fn time_out(&mut self, _: u64, _: bool) -> (Verdict, Vec<Write>) {
-        (Verdict::UnknownCapability, Vec::new())
-    }
-}
-
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
-    for CoreEngine<true, EDITS, ROUTES, SELECT>
-{
-    #[cfg(not(exact_core_no_std))]
-    fn deliver_record(
+    pub fn deliver_record(
         &mut self,
         stream: &mut stream::ResponseStream,
         sequence: u64,
         event: stream::Record<'_>,
     ) -> Verdict {
+        if !DATA {
+            return Verdict::UnknownCapability;
+        }
         stream.deliver(self, sequence, event)
     }
-    fn deliver_reply(&mut self, cap: &Capability, reply: Reply) -> Verdict {
+    pub fn deliver_reply(&mut self, cap: &Capability, reply: Reply) -> Verdict {
+        if !DATA {
+            return Verdict::UnknownCapability;
+        }
+        #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+        if let Some(verdict) = self.end_stream(cap, &reply) {
+            return verdict;
+        }
         #[cfg(not(exact_core_no_std))]
         let arrival = (cap.info.session == self.view.scene.session()
             && (self.session.as_ref())
@@ -156,34 +79,26 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
     }
 
     #[cfg(feature = "ssr")]
-    fn deliver_reply_unlanded(&mut self, cap: &Capability, reply: Reply) -> Verdict {
+    pub fn deliver_reply_unlanded(&mut self, cap: &Capability, reply: Reply) -> Verdict {
+        if !DATA {
+            return Verdict::UnknownCapability;
+        }
         let (verdict, writes) = self.land_reply(cap, Some(reply), None, false);
         self.record(Cause::Deliver(cap.record.ticket()), verdict, writes)
     }
-    fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict> {
-        if cap.info.session != self.view.scene.session() {
-            return Err(Verdict::WrongSession);
-        }
-        let (Some(session), Some(epoch)) = (&self.session, &self.reply_epoch) else {
-            return Err(Verdict::StaleGeneration);
-        };
-        let verdict = epoch.admit(self.view.scene.session(), &cap.info, &cap.stamp, |ticket| {
-            let verdict = match session.work_state(cap.record) {
-                TicketState::Live => Verdict::Queued,
-                TicketState::Consumed => Verdict::Consumed,
-                TicketState::Cancelled => Verdict::Cancelled,
-                TicketState::Unknown => return None,
-            };
-            Some((ticket, verdict))
-        });
-        if verdict == Verdict::Queued {
-            Ok(())
-        } else {
-            Err(verdict)
-        }
+    pub fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict> {
+        #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+        let stream = if DATA { self.stream_state(cap) } else { None };
+        #[cfg(not(all(feature = "app-modules", not(exact_core_no_std))))]
+        let stream = None;
+        self.admit(cap, stream)
     }
 
-    fn http_owner(&self, cap: &Capability) -> Option<HttpOwner<'_>> {
+    /// Check the owner before handing queued HTTP work to a transport in the same turn.
+    pub fn http_owner(&self, cap: &Capability) -> Option<HttpOwner<'_>> {
+        if !DATA {
+            return None;
+        }
         self.check_reply_admitted(cap).ok()?;
         let session = self.session.as_ref()?;
         if !session.is_http(cap.record) {
@@ -199,16 +114,22 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
         })
     }
     #[cfg(not(exact_core_no_std))]
-    fn replay_delivered(
+    pub fn replay_delivered(
         &mut self,
         cap: &Capability,
         reply: Reply,
         arrival: Option<Arrival>,
     ) -> Verdict {
+        if !DATA {
+            return Verdict::UnknownCapability;
+        }
         self.record_reply(cap, Some(reply), arrival, true)
     }
 
-    fn released_http(&mut self) -> Vec<Work<Capability>> {
+    pub fn released_http(&mut self) -> Vec<Work<Capability>> {
+        if !DATA {
+            return Vec::new();
+        }
         let work = self
             .session
             .as_mut()
@@ -233,23 +154,27 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
         out
     }
 
-    fn released_calls(&mut self) -> Vec<Call<Capability>> {
-        Calls::take_calls(self)
+    pub fn released_calls(&mut self) -> Vec<Call<Capability>> {
+        if !DATA {
+            return Vec::new();
+        }
+        #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+        if subscriptions::SHARED {
+            let calls = self.take_module_calls(false).into_iter();
+            return calls.map(|(call, ..)| call).collect();
+        }
+        self.map_calls(|_, call, _| call)
     }
-    #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-    fn publish_module_value(
-        &mut self,
-        cap: &Capability,
-        sequence: u64,
-        value: exact_plan::Value,
-    ) -> Verdict {
-        CoreEngine::<true, EDITS, ROUTES, SELECT>::publish_module_value(self, cap, sequence, value)
-    }
-    fn cancelled_work(&mut self) -> Vec<Ticket> {
+    pub fn cancelled_work(&mut self) -> Vec<Ticket> {
+        if !DATA {
+            return Vec::new();
+        }
         let cancelled = self
             .session
             .as_mut()
             .map_or_else(Vec::new, |s| s.take_cancelled());
+        #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+        let cancelled = self.cancelled_streams(cancelled);
         if let Some(store) = self.kept.as_deref_mut() {
             for ticket in &cancelled {
                 store.conditional.remove(ticket);
@@ -257,8 +182,12 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
         }
         cancelled
     }
+    /// Settle request `ticket` as a failed reply, unless `running` moved its deadline.
     #[cfg(exact_timeouts)]
-    fn time_out(&mut self, ticket: u64, running: bool) -> (Verdict, Vec<Write>) {
+    pub fn time_out(&mut self, ticket: u64, running: bool) -> (Verdict, Vec<Write>) {
+        if !DATA {
+            return (Verdict::UnknownCapability, Vec::new());
+        }
         let session = self.session.as_mut().expect("open session");
         let now = session.now();
         let Some(cap) = session.time_out(ticket, running) else {
@@ -280,34 +209,16 @@ pub struct SurfaceMessage {
     pub text: String,
 }
 
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    CoreEngine<false, EDITS, ROUTES, SELECT>
-{
-    /// Data-free products carry no `exactSurface(name)` records.
-    pub fn set_surface_record(&mut self, _name: &str, _json: Option<&str>) -> Verdict {
-        Verdict::Dropped
-    }
-}
-
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Pair the wall sample with the session's elapsed reading without advancing
-    /// the session clock or spending its armed deadline. iOS calls this when the app returns
-    /// and sends no page then, so the call also counts as the focus coming back.
+    /// the session clock or spending its armed deadline.
     #[cfg(any(exact_wall_clock, feature = "development"))]
     pub fn refresh_wall_clock(&mut self) -> Result<(), &'static str> {
-        #[cfg(exact_live_reads)]
-        let page = self.window_page();
-        let Some(session) = &mut self.session else {
+        let Some(session) = &self.session else {
             return Ok(());
         };
-        #[cfg(exact_live_reads)]
-        for focused in [false, page.has_focus] {
-            session.show_feeds(page.hidden, focused);
-        }
         let now = session.now();
         #[cfg(not(exact_core_no_std))]
         let now = self.read_live_now().unwrap_or(now);
@@ -859,11 +770,7 @@ where
         self.apply_changes(windows);
         verdict
     }
-}
 
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    CoreEngine<true, EDITS, ROUTES, SELECT>
-{
     pub(super) fn capability(&mut self, record: WorkCapability) -> Capability {
         let (info, stamp) = self
             .reply_epoch
@@ -874,6 +781,33 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             record,
             info,
             stamp,
+        }
+    }
+
+    /// `stream` is the state of a shared provider call, which no resource's ticket tells.
+    fn admit(&self, cap: &Capability, stream: Option<TicketState>) -> Result<(), Verdict> {
+        if cap.info.session != self.view.scene.session() {
+            return Err(Verdict::WrongSession);
+        }
+        if !DATA {
+            return Err(Verdict::UnknownCapability);
+        }
+        let (Some(session), Some(epoch)) = (&self.session, &self.reply_epoch) else {
+            return Err(Verdict::StaleGeneration);
+        };
+        let verdict = epoch.admit(self.view.scene.session(), &cap.info, &cap.stamp, |ticket| {
+            let verdict = match stream.unwrap_or_else(|| session.work_state(cap.record)) {
+                TicketState::Live => Verdict::Queued,
+                TicketState::Consumed => Verdict::Consumed,
+                TicketState::Cancelled => Verdict::Cancelled,
+                TicketState::Unknown => return None,
+            };
+            Some((ticket, verdict))
+        });
+        if verdict == Verdict::Queued {
+            Ok(())
+        } else {
+            Err(verdict)
         }
     }
 
@@ -1008,7 +942,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> (Verdict, Vec<Write>) {
         let mut writes = Vec::new();
         let empty = |verdict| (verdict, Vec::new());
-        if let Err(verdict) = self.check_reply_admitted(cap) {
+        if let Err(verdict) = self.admit(cap, None) {
             return empty(verdict);
         }
         #[cfg(any(exact_native, exact_engine_development))]
@@ -1028,6 +962,8 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .ticket_visits
                 .set(self.calls.ticket_visits.get() + 1 + extra);
             self.calls.settled.set(self.calls.settled.get() + 1);
+            #[cfg(exact_names_issuers)]
+            self.calls.issuers.remove(&cap.ticket());
         }
         use exact_core_plan::WorkFailure;
         #[cfg(not(exact_core_no_std))]
@@ -1075,7 +1011,8 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let row = self.plan.fetch_named(source).expect("declared HTTP source");
                     let origin = self.plan.str(row.origin);
                     let reason = self
-                        .links
+                        .admitted
+                        .links()
                         .fetches
                         .and_then(|link| link.failure)
                         .map_or_else(String::new, |failure| {
@@ -1124,16 +1061,24 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         let seen = other.map_or_else(
                             |e| e.to_string(),
                             |v| {
-                                let mut text = String::new();
-                                exact_core_plan::untyped(&v, &mut text);
-                                text
+                                use exact_plan::{TypeKind, Value};
+                                let told = match &v {
+                                    Value::Option(Some(told)) => told.as_str(),
+                                    v => v.as_str(),
+                                };
+                                let row = self.plan.type_(ty);
+                                let present = row.elem.filter(|_| row.kind == TypeKind::Option);
+                                let kind = self.plan.type_(present.unwrap_or(ty)).kind;
+                                // A string where none was declared is a carrier's explanation.
+                                told.filter(|_| kind != TypeKind::String).map_or_else(
+                                    || exact_plan::mismatch(&self.plan, &v, ty),
+                                    Into::into,
+                                )
                             },
                         );
-                        let why = format!(
-                            "{source} answered a value that is not its declared type: {seen}"
-                        );
+                        let why = format!("{source}: the answer does not fit its type: {seen}");
                         invalid_cause = Some(why.clone());
-                        Err(WorkFailure::new("error", &why, ""))
+                        Err(WorkFailure::new("shape", &why, ""))
                     }
                 }
             }
@@ -1194,7 +1139,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Some(reading) = reading {
             reading.settled(session, committed.is_some());
         } else if http && committed.is_some() {
-            session.heard(target, exact_core_plan::Heard::Answer(None, false));
+            session.heard(target, exact_core_plan::Heard::Answer(false, None));
         }
         if let (Some(answer), Some((i, args))) = (committed, asked_for_kept) {
             if forbids_keep {
@@ -1288,6 +1233,9 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// - Validates JSON syntax, duplicate-key refusal, and schema conformance before storing,
     ///   preserving the previously committed record on refusal.
     pub fn set_surface_record(&mut self, name: &str, json: Option<&str>) -> Verdict {
+        if !DATA {
+            return Verdict::Dropped;
+        }
         if let Some(text) = json {
             if text.len() > exact_core_plan::host_facts::MAX_SURFACE_BYTES {
                 return Verdict::AppRefused;

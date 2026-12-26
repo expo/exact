@@ -3201,6 +3201,16 @@ component Sheet:
   view:
     text "Sheet"
 ---
+== syntax-route-presentation
+routes nav:
+  info "/info" inspector Info
+component App:
+  view:
+    outlet
+component Info:
+  view:
+    text "Info"
+---
 == syntax-slashdash-placement
 component A:
   derive x = 1 + /- 2
@@ -3591,6 +3601,17 @@ component App:
     setPageZoom()
   view:
     text "x"
+---
+== type-parallel-then
+component App:
+  state note = ""
+  mutation saved as shape number parallel then landed
+  action save:
+    send saved = store()
+  action landed:
+    note = "Saved"
+  view:
+    button note press=save
 ---
 == type-pending-argument
 component App:
@@ -4288,6 +4309,14 @@ component App:
     button part="surface" class=Dim appearance="none":
       text "a"
 ---
+== lower-atom-field
+component App:
+  state open = ""
+  action pressed(e: AtomEvent):
+    open = e.href
+  view:
+    text "By [Sam](who:1)" markup="markdown" atompress=pressed
+---
 == lower-animation-longhand
 keyframes breathe:
   from opacity=0
@@ -4984,9 +5013,54 @@ component Wrap(on: bool):
         children
         children
 ---
+== type-id-mismatch
+type Deck = { id: Id<Deck> }
+type Card = { id: Id<Card> }
+component A:
+  state deck = parseId<Deck>("a")
+  view:
+    select bind=deck aria-label="Deck":
+      option "Inbox" value=parseId<Deck>("a")
+      option "Travel" value=parseId<Card>("b")
+---
+== type-id-raw
+type Deck = { id: Id<Deck> }
+component A:
+  state deck = parseId<Deck>("a")
+  view:
+    select bind=deck aria-label="Deck":
+      option "Inbox"
+---
 == lower-hit-slop
 component App:
   state on = false
   view:
     box -exact-hit-slop=12:
       input type="checkbox" switch bind=on -exact-hit-slop=12 aria-label="Wi-Fi"
+---
+== lower-scroll-start
+component App:
+  view:
+    scroll scroll-start="end":
+      view width=600 height=80
+---
+== lower-scroll-start
+component App:
+  view:
+    scroll overflow-x="scroll" overflow-y="hidden" scrollLeft=40 scroll-start="end":
+      view width=600 height=80
+---
+== lower-attr-value
+component App:
+  state side = "end"
+  view:
+    scroll overflow-x="scroll" overflow-y="hidden" scroll-start=side:
+      view width=600 height=80
+---
+== lower-details
+component App:
+  state expanded = false
+  view:
+    details open=expanded:
+      summary "Note"
+      text "Bread"

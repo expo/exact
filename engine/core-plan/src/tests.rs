@@ -133,6 +133,22 @@ fn mounted_handlers_keep_distinct_programs_across_slot_pages() {
     }
 }
 
+fn inspect(
+    p: &Plan,
+    lookup: impl Fn(&str) -> Option<Lower>,
+    scan: &mut code::Scan,
+    links: Links,
+) -> Result<Admission, String> {
+    inspect_selected::<true, { u32::MAX }, false>(
+        p.into(),
+        lookup,
+        links.admission_host(),
+        scan,
+        links,
+        |_, _| {},
+    )
+}
+
 fn hello() -> Plan {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract");
     Plan::decode(&contract::compile_path(&path).unwrap().encode()).unwrap()
@@ -252,14 +268,15 @@ fn seeded_opcode_claim_is_refused_by_translation() {
         &plan,
         Constraints::new(640, 640),
         support::lookup,
-        &mut code::Scan::default(),
         claimed,
         false,
         &translate::mount_order(&plan, claimed.regions),
     )
-    .unwrap_err();
-    assert_eq!(reason, "translation lacks opcode.CurrentResource");
-    println!("{reason}");
+    .err();
+    assert_eq!(
+        reason.as_deref(),
+        Some("translation lacks opcode.CurrentResource")
+    );
 }
 
 const APPKIT_WHEEL_KEYS: &str =
@@ -480,8 +497,9 @@ component App:
     let poll_plan = Plan::decode(&poll_builder.finish().unwrap().encode()).unwrap();
     let clock = &poll_plan.resources[0];
     assert_eq!((clock.args.len, clock.context), (1, 1));
+    const LITERAL_TIMERS: Decoder = Decoder::new(TIMERS, false);
     let literals = Links {
-        decoder: Decoder::new(TIMERS, false),
+        decoder: LITERAL_TIMERS,
         ..DYNAMIC
     };
     assert_eq!(
@@ -580,6 +598,7 @@ component App:
     positive.insert("table.functions".into());
     positive.insert("table.time_zones".into());
     positive.insert("table.scalar_counts".into());
+    positive.insert("table.send_keys".into());
     positive.extend(
         Stdlib::ALL
             .into_iter()
@@ -620,15 +639,7 @@ component App:
             }
         }
         assert!(expected.remove("style.writing_mode"));
-        if matches!(host, AdmissionHost::AppKit | AdmissionHost::Portable) {
-            expected.extend(support::LOCALIZED.iter().copied().map(String::from));
-        }
-        if host == AdmissionHost::UIKit {
-            let formats = support::LOCALIZED
-                .iter()
-                .filter(|key| **key == "header.format");
-            expected.extend(formats.copied().map(String::from));
-        }
+        expected.extend(support::LOCALIZED.iter().copied().map(String::from));
         if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas)
             && cfg!(any(
                 not(exact_core_product),
@@ -683,14 +694,12 @@ component App:
             lookup("style.control_size"),
             Some(Lower::Style(StylePropId::CONTROL_SIZE))
         ));
-        if host == AdmissionHost::AppKit {
-            assert!(matches!(lookup("style.cursor"), Some(Lower::Paint(_))));
-        } else {
-            assert_eq!(lookup("style.cursor"), Some(Lower::Metadata));
-        }
-        if host == AdmissionHost::Gtk {
-            assert!(expected.remove("style.fit"));
-            assert!(lookup("style.fit").is_none());
+        for key in ["style.cursor", "style.font_smoothing"] {
+            if host == AdmissionHost::AppKit {
+                assert!(matches!(lookup(key), Some(Lower::Paint(_))), "{key}");
+            } else {
+                assert_eq!(lookup(key), Some(Lower::Metadata), "{key}");
+            }
         }
         if host != AdmissionHost::UIKit {
             assert_eq!(lookup("style.press_haptic"), Some(Lower::Metadata));
@@ -732,18 +741,19 @@ component App:
         }
         if apple {
             assert!(expected.insert("prop.atomFaces".into()));
+        }
+        if apple || host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("table.sounds".into()));
         }
         if host != AdmissionHost::AppKit {
             assert!(expected.remove("stdlib.rangeFrame"));
             assert!(lookup("stdlib.rangeFrame").is_none());
-            let appkit_only = ["handlers.event.toggle", "handlers.event.resize"];
-            let missing = if host == AdmissionHost::UIKit {
-                &appkit_only[..]
-            } else {
-                &apple_keys[..]
+            let reads = |key: &str| match host {
+                AdmissionHost::UIKit => key != "handlers.event.toggle",
+                AdmissionHost::AndroidCanvas => key == "handlers.event.resize",
+                _ => false,
             };
-            for &key in missing {
+            for key in apple_keys.into_iter().filter(|key| !reads(key)) {
                 assert!(expected.remove(key), "{key}");
                 assert!(lookup(key).is_none(), "{key}");
             }
@@ -820,13 +830,17 @@ fn image_errors_require_a_provider_and_an_image_target() {
         let refused = links.admit_on(host, &image, |_, _| {}).unwrap();
         assert_eq!(refused.missing.get("handlers.event.error"), Some(&1));
     }
-    let android = DYNAMIC
-        .admit_on(AdmissionHost::AndroidCanvas, &image, |_, _| {})
-        .unwrap();
-    assert_eq!(
-        android.missing.contains_key("handlers.event.error"),
-        !IMAGE_NODES
-    );
+    // A player brings the event to an app without images.
+    let player = contract::compile(&source.replace("image \"", "video \"")).unwrap();
+    for (plan, refused) in [(&image, !IMAGE_NODES), (&player, false)] {
+        let android = DYNAMIC
+            .admit_on(AdmissionHost::AndroidCanvas, plan, |_, _| {})
+            .unwrap();
+        assert_eq!(
+            android.missing.contains_key("handlers.event.error"),
+            refused
+        );
+    }
 }
 
 #[test]
@@ -837,7 +851,7 @@ fn census_and_lowering_counts_charge_each_reference_to_a_shared_body() {
         p.bindings.to_mut().resize(n, one);
         p.nodes.to_mut()[0].bindings.len = n as u32;
         // The census recognizes a scalar directly. Only the literal check walks
-        // its two instructions per binding. Translation walks them once more.
+        // its two instructions per binding.
         let mut scan = code::Scan::default();
         let probes = std::cell::Cell::new(0);
         let lookup = |key: &str| {
@@ -864,16 +878,6 @@ fn census_and_lowering_counts_charge_each_reference_to_a_shared_body() {
             !within_admission(&scan),
             "walking every scalar again exceeds the binding budget"
         );
-        let mut scan = code::Scan::default();
-        translate::with_support(
-            &p,
-            Constraints::new(640, 640),
-            support::lookup,
-            &mut scan,
-            DYNAMIC,
-        )
-        .unwrap();
-        assert_eq!(scan.instructions, 4 * n);
     }
 }
 
@@ -1268,4 +1272,41 @@ fn component_frame_arity_uses_the_first_definition_frame() {
             ..
         })
     ));
+}
+
+#[test]
+fn a_percent_knee_is_found_without_a_handler_and_in_text_that_the_app_puts_together() {
+    for (gesture, found) in [
+        (r#""swipe(both, knee=25%, commit=200)""#, true),
+        (
+            r#""tap(taps=2); swipe(left, resistance=0.4, knee = 25%)""#,
+            true,
+        ),
+        (r#"(n > 1 ? "swipe(both, knee=25%)" : "swipe(both)")"#, true),
+        ("`swipe(both, knee=${n}%)`", true),
+        (r#""swipe(both, knee=64)""#, false),
+        (r#""pan""#, false),
+    ] {
+        let source = format!(
+            "component App:\n  state n = 0\n  action more:\n    n = n + 1\n  view:\n    column width=\"50%\" gesture={gesture}:\n      button \"25% off, knee\" press=more\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let found_there = crate::presentation::percent_knees(&plan);
+        assert_eq!(found_there, found, "{gesture}");
+    }
+}
+
+#[test]
+fn a_swipe_is_found_among_the_clauses_of_a_gesture() {
+    use crate::presentation::swipes;
+    for (spec, found) in [
+        ("swipe(both, knee=64)", true),
+        ("tap(taps=2); swipe(left); exclusive(0, 1)", true),
+        ("tap(taps=2);swipe(left)", true),
+        ("pan", false),
+        ("detents(translate, 0, 300)", false),
+        ("", false),
+    ] {
+        assert_eq!(swipes(spec), found, "{spec}");
+    }
 }

@@ -439,7 +439,7 @@ fn live_call(f: Stdlib) -> bool {
     use Stdlib::*;
     matches!(
         f,
-        ToLowerCase | ToUpperCase | ReplaceAll | EncodeURIComponent | ToFixed
+        ToLowerCase | ToUpperCase | ReplaceAll | EncodeURIComponent | ToFixed | FormatDecimal
     )
 }
 
@@ -795,7 +795,6 @@ fn lower_at(
                     fixed_lookup(plan, f, &args)
                         .ok_or("changing offset needs the script with turns")?
                 } else {
-                    expr::check_format(f, |i| args[i].text())?;
                     call(plan, f, args, checked)
                 }
             }

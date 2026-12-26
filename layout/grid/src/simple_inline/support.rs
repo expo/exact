@@ -4,13 +4,9 @@ use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
+use crate::placement::placement;
 use crate::GridFrame;
 use exact_layout::*;
-
-pub(super) enum ColPlace {
-    Auto(usize),
-    Definite(usize, usize),
-}
 
 #[derive(Clone, Copy, Default)]
 pub(super) enum ItemNat {
@@ -82,11 +78,13 @@ pub(crate) struct ChildFragments {
     pub(crate) root: Option<FragmentId>,
 }
 
-pub(crate) fn retire_fragments(arena: &FragmentArena, ids: Vec<FragmentId>) {
-    if !ids.is_empty() {
-        let held = arena.clone();
-        arena.retire_values(ids.into_iter().map(move |id| held.release(id)));
-    }
+/// Leaves the references to `ids` to the arena, which releases one a step.
+pub(crate) fn retire_fragments(
+    arena: &FragmentArena,
+    ids: impl Iterator<Item = FragmentId> + 'static,
+) {
+    let held = arena.clone();
+    arena.retire_values(ids.map(move |id| held.release(id)));
 }
 
 impl Drop for ChildFragments {
@@ -94,7 +92,7 @@ impl Drop for ChildFragments {
         if let Some(arena) = &self.arena {
             // A frame that ends before its release phase: the arena takes its
             // references, one a step.
-            retire_fragments(arena, core::mem::take(&mut self.retained));
+            retire_fragments(arena, core::mem::take(&mut self.retained).into_iter());
             if let Some(id) = self.root.take() {
                 arena.release(id);
             }
@@ -131,35 +129,69 @@ pub(crate) fn prepare_grid_frame_for_pool(f: &mut GridFrame) -> bool {
     true
 }
 
-#[inline]
-pub(super) fn step_sparse_place(
-    place: ColPlace,
-    ncols: usize,
-    cur_row: &mut usize,
-    cur_col: &mut usize,
-) -> (usize, usize, usize) {
-    let (c0, c1) = match place {
-        ColPlace::Auto(span) => {
-            if *cur_col + span > ncols {
-                *cur_row += 1;
-                *cur_col = 0;
-            }
-            (*cur_col, *cur_col + span)
+/// Gives the items of a grid in row flow their cells, while that takes no search for free ones
+/// (CSS Grid 2 §8.5): either no item names its row, or each names its row and its columns.
+pub(super) struct Placer {
+    explicit: [i64; 2],
+    columns: i64,
+    items: usize,
+    dense: bool,
+    names_rows: Option<bool>,
+    row: i64,
+    column: i64,
+}
+
+impl Placer {
+    pub fn new(grid: &BoxStyle, columns: usize, items: usize) -> Self {
+        Self {
+            explicit: [&grid.grid.columns, &grid.grid.rows].map(|tracks| tracks.len() as i64),
+            columns: columns as i64,
+            items,
+            dense: grid.grid_container.auto_flow.packing == GridPacking::Dense,
+            names_rows: None,
+            row: 0,
+            column: 0,
         }
-        ColPlace::Definite(s0, s1) => {
-            if s0 < *cur_col {
-                *cur_row += 1;
-            }
-            (s0, s1)
-        }
-    };
-    let r = *cur_row;
-    *cur_col = c1;
-    if *cur_col == ncols {
-        *cur_row += 1;
-        *cur_col = 0;
     }
-    (r, c0, c1)
+
+    pub fn names_rows(&self) -> bool {
+        self.names_rows == Some(true)
+    }
+
+    /// The next item's row, its first column and the one after its last.
+    #[inline]
+    pub fn next(&mut self, item: &GridItemStyle) -> Option<(usize, usize, usize)> {
+        let [(column, span), (row, rows)] =
+            [0, 1].map(|axis| placement(item.placement[axis], self.explicit[axis]));
+        let named = row.is_some();
+        if rows != 1 || *self.names_rows.get_or_insert(named) != named {
+            return None;
+        }
+        let (row, start) = match (row, column) {
+            (Some(row), Some(start)) => (row, start),
+            (Some(row), None) if self.items == 1 => (row, 0),
+            (Some(_), None) => return None,
+            (None, _) => {
+                let fits = self.column + span <= self.columns;
+                let start = column.unwrap_or(if fits { self.column } else { 0 });
+                // Dense packing could fill the cells that this one skips.
+                if self.dense && start != self.column {
+                    return None;
+                }
+                (self.row + i64::from(start < self.column), start)
+            }
+        };
+        let end = start + span;
+        // A row far past the others would take a track for each one between.
+        if start < 0 || end > self.columns || row < 0 || row > self.explicit[1] + self.items as i64
+        {
+            return None;
+        }
+        let full = end == self.columns;
+        self.row = row + i64::from(full);
+        self.column = if full { 0 } else { end };
+        Some((row as usize, start as usize, end as usize))
+    }
 }
 
 /// The columns of a grid in row flow. Without a template its items share one implicit
@@ -331,6 +363,22 @@ pub(super) fn room_for_only_column(
     (automatic == 1).then(|| crate::unit(room.max(0)))
 }
 
+/// Whether a flexible column in `spanned` is wider than its exact share, by the part of a unit
+/// carried from those before it. A minimum of that width holds the column (CSS Grid 2 §12.7.1).
+#[cold]
+fn exceeds_share(cols: &[crate::tracks::Track], spanned: &[crate::tracks::Track]) -> bool {
+    use crate::tracks::Track;
+    let width = |col: &Track| i128::from(col.base.raw());
+    let shares = |col: &&Track| col.weight() > 0 && !col.fr_frozen;
+    let (mut widths, mut weights) = (0, 0);
+    for col in cols.iter().filter(shares) {
+        widths += width(col);
+        weights += col.weight();
+    }
+    let mut spanned = spanned.iter().filter(shares);
+    spanned.any(|col| width(col) * weights > widths * col.weight())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_auto_min_col(
     ctx: &StepContext<'_>,
@@ -360,8 +408,13 @@ pub(crate) fn check_auto_min_col(
     }
     if k_auto > 0 {
         let span_gaps = i64::from(col_gap.raw()) * (c1 - c0 - 1) as i64;
-        let allowed = min_auto_w * k_auto + non_auto_sum + span_gaps - slack;
-        if minimum_contribution(ctx, ch, env, allowed, cold, budget)? > allowed {
+        let mut allowed = min_auto_w * k_auto + non_auto_sum + span_gaps - slack;
+        let mut minimum = minimum_contribution(ctx, ch, env, allowed, cold, budget)?;
+        if minimum > allowed - k_auto && exceeds_share(cols, &cols[c0..c1]) {
+            allowed -= k_auto;
+            minimum = minimum_contribution(ctx, ch, env, allowed, cold, budget)?;
+        }
+        if minimum > allowed {
             return None;
         }
     }
@@ -573,7 +626,7 @@ pub(super) fn simple_item_geometry(
     measured_x: Option<Option<(LayoutUnit, Definite)>>,
     calc: &CalcTable,
 ) -> Option<ItemGeometry> {
-    if cs.uses_ratio() || cs.leaf_sizing.is_replaced() {
+    if cs.uses_ratio() {
         return ItemGeometry::new(parent, (cs, is_leaf), area, measure, calc).ok();
     }
     let align = alignments.map(|(align, _)| align);
@@ -626,7 +679,7 @@ pub(super) fn simple_item_geometry(
 /// its final size.
 #[inline]
 pub(super) fn can_reuse_prebuilt(
-    tree: &dyn LayoutTree,
+    (tree, arena): (&dyn LayoutTree, &FragmentArena),
     node: NodeKey,
     info: &NodeInfo<'_>,
     probe_fixed_x: Option<(LayoutUnit, Definite)>,
@@ -637,7 +690,7 @@ pub(super) fn can_reuse_prebuilt(
         && probe_fixed_x == final_sp.fixed[0]
         && (final_sp.fixed[1].is_none()
             || (final_sp.fixed[1].is_some_and(|(th, d)| d.0 && th == nat_h)
-                && natural_grid_item(tree, node, info.style)))
+                && natural_grid_item(tree, arena, node, info.style)))
 }
 
 pub(crate) fn try_answer_empty_grid(
@@ -697,45 +750,6 @@ pub(crate) fn try_answer_empty_grid(
         ..Default::default()
     });
     Some(Ok(FrameAnswer::Layout(id)))
-}
-
-#[inline]
-pub(super) fn parse_simple_placement(
-    col: [GridLine; 2],
-    row: [GridLine; 2],
-    ncols: usize,
-) -> Option<ColPlace> {
-    let row_ok = matches!(
-        row,
-        [GridLine::Auto, GridLine::Auto]
-            | [GridLine::Auto, GridLine::Span(1)]
-            | [GridLine::Span(1), GridLine::Auto]
-    );
-    if !row_ok {
-        return None;
-    }
-    match col {
-        [GridLine::Auto, GridLine::Auto] => Some(ColPlace::Auto(1)),
-        [GridLine::Auto, GridLine::Span(k)] | [GridLine::Span(k), GridLine::Auto]
-            if k >= 1 && (k as usize) <= ncols =>
-        {
-            Some(ColPlace::Auto(k as usize))
-        }
-        [GridLine::Line(a), GridLine::Auto] if a >= 1 && (a as usize) <= ncols => {
-            let s = (a as usize) - 1;
-            Some(ColPlace::Definite(s, s + 1))
-        }
-        [GridLine::Line(a), GridLine::Span(k)]
-            if a >= 1 && k >= 1 && (a as usize - 1) + (k as usize) <= ncols =>
-        {
-            let s = (a as usize) - 1;
-            Some(ColPlace::Definite(s, s + k as usize))
-        }
-        [GridLine::Line(a), GridLine::Line(b)] if a >= 1 && b > a && (b as usize - 1) <= ncols => {
-            Some(ColPlace::Definite((a as usize) - 1, (b as usize) - 1))
-        }
-        _ => None,
-    }
 }
 
 #[inline]

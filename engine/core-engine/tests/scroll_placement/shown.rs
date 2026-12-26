@@ -502,6 +502,17 @@ pub fn exercise(command: &mut Command) {
             "swell =18 queue drain begin lift queue",
             867.,
         ),
+        // A row grows between the reader and the last position that Core
+        // got, which is higher up, then further down.
+        (760., 200, 40, false, "100 swell =18 lift queue", 878.),
+        (
+            1040.,
+            200,
+            40,
+            false,
+            "-60 flush drain -120 swell =18 lift queue",
+            878.,
+        ),
         (
             400.,
             200,
@@ -759,6 +770,17 @@ fn shown_rows_on_appkit() {
     let mut parts = appkit::sources();
     parts.push(include_str!("../../../../host/macos/swift/Scroll.swift"));
     parts.push(include_str!("../../../../host/macos/tests/ShownRows.swift"));
+    // No reveal here names an action with `then=`.
+    parts.push(
+        "func followMacReveal(_: SessionView, _: UInt32, _: UInt32, _: UInt32?, \
+         _: (((UInt32, CGPoint) -> Void)?) -> Void) -> Bool { false }",
+    );
+    // The link step's stubs for an app that does not ask how a reveal ended.
+    parts.push(
+        r#"func measuresReveal(_: SessionView) -> Bool { false }
+func measureReveal(_: SessionView, _: UInt32, _: CGPoint) -> Bool { false }
+func followMacReveal(_: SessionView, _: UInt32, _: UInt32, _: (id: UInt32, row: Bool)?, _: () -> Void) -> Bool { false }"#,
+    );
     std::fs::write(&script, parts.join("\n")).unwrap();
     let program = dir.path().join("replay");
     let mut compile = Command::new("xcrun");

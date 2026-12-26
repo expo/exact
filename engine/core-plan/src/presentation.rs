@@ -685,6 +685,15 @@ pub fn swipe_group(plan: &Plan, b: &BindingsRow) -> Option<u32> {
     Some(256 | edge)
 }
 
+/// Whether `b` can say no more than that root tabs may be a sidebar. A host without one draws the
+/// row where it is written.
+pub fn optional_sidebar(plan: &Plan, b: &BindingsRow) -> bool {
+    b.is_prop(PropId::ToolbarPlacement)
+        && crate::literal_values(plan, b).is_some_and(|all| {
+            (all.iter()).all(|v| matches!(v.as_str(), Some("" | "sidebar-adaptable")))
+        })
+}
+
 pub fn has_swipe_groups(plan: &Plan) -> bool {
     plan.bindings
         .iter()
@@ -749,7 +758,7 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
     use exact_schema::StyleId::{BackgroundColor, BorderWidthTop};
     let uikit = matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable);
     let mut rows = BTreeMap::<u32, Presentation>::new();
-    let selection = crate::uses_selection_group(plan);
+    let selection = crate::uses_selection_group(plan, uikit);
     for (i, node) in plan.nodes.iter().enumerate() {
         let mut row = Presentation::default();
         if uikit && list_symbol(plan, &node) {
@@ -798,7 +807,8 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             }
         }
         if selection {
-            row.selection = crate::style_selection::selection_boundary(plan, &node);
+            let id = NodesId(i as u32);
+            row.selection = crate::style_selection::selection_boundary(plan, id, uikit);
         }
         if row.styled()
             || row.smooth_scroll
@@ -922,6 +932,25 @@ pub fn uses_native_panes(dataset: &str) -> bool {
 
 pub fn gesture_spec(dataset: &str) -> Option<String> {
     exact_core_eval::native_props::string_property(dataset, GESTURE)
+}
+
+/// Whether a gesture of this plan can take its knee from the width of its element, as
+/// `knee=25%` does. It can also stand in text that the app puts together, as in `knee=${n}%`.
+pub fn percent_knees(plan: &Plan) -> bool {
+    plan.strings.iter().any(|text| {
+        text.split("knee").skip(1).any(|rest| {
+            rest.trim_start().strip_prefix('=').is_some_and(|value| {
+                let end = value.find([',', ')']);
+                end.is_none_or(|end| value[..end].contains('%'))
+            })
+        })
+    })
+}
+
+/// Whether a clause of a checked gesture is a swipe.
+pub fn swipes(spec: &str) -> bool {
+    spec.split(';')
+        .any(|clause| clause.trim_start().starts_with("swipe"))
 }
 
 pub fn markdown_links(dataset: &str) -> bool {

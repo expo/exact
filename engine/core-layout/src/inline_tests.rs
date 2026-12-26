@@ -394,6 +394,7 @@ fn tier2_multi_run_inline_spans_and_env_revision_invalidation() {
                     overflow_wrap: 0,
                     color_rgba: 0x007A_FFFF,
                     decorations: 1, // underline
+                    ..Default::default()
                 },
                 OwnedTextRun {
                     whitespace: 0,
@@ -410,6 +411,7 @@ fn tier2_multi_run_inline_spans_and_env_revision_invalidation() {
                     overflow_wrap: 0,
                     color_rgba: 0xFF3B_30FF,
                     decorations: 2, // line-through
+                    ..Default::default()
                 },
             ])),
         )
@@ -516,6 +518,49 @@ fn flex_item_intrinsic_size_keywords_shrink_wrap_to_content() {
         w_min > 0 && w_min < w_max && w_fit == w_max && w_max < 300 * 64,
         "expected 0 < min-content ({w_min}) < max-content ({w_max}) == fit-content ({w_fit}) < 300pt"
     );
+}
+
+/// Room between lines comes from the host's paragraph, which measures such a text.
+#[test]
+fn the_host_measures_a_text_with_room_between_its_lines() {
+    use exact_core::style_ir::{
+        named::line_and_room, StyleOperand, StylePropId, StyleSite, StyleValue,
+    };
+    let shaper = Rc::new(RefCell::new(DeterministicShaper::default()));
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let heights = seen.clone();
+    let mut session = exact_core::layout_seam::SessionInputs {
+        measure: Some(Rc::new(move |r| {
+            heights.borrow_mut().push(r.leading);
+            [80., 20., 15.]
+        })),
+        ..1.into()
+    }
+    .session();
+    let driver = with_typography(attach_shaper(driver_all_tier2(), shaper).unwrap()).unwrap();
+    session.set_layout_driver(Some(driver));
+    let line = |units| Some(StyleOperand::Value(StyleValue::Length(units)));
+    let (root, text) = session
+        .turn(|turn| {
+            let space = Constraints::new(120 * 64, 600 * 64);
+            let site = StyleSite::default;
+            let root = turn.layout_node("", None, LayoutKind::Container, space, site())?;
+            turn.set_style_value(root, StylePropId::LINE_HEIGHT, line(24 * 64))?;
+            let none = Constraints::default();
+            let text = turn.layout_node("One", Some(root), LayoutKind::Text, none, site())?;
+            Ok((root, text))
+        })
+        .unwrap();
+    assert!(session.glyph_lines(text).is_some() && seen.borrow().is_empty());
+    for units in [!(4 * 64), 24 * 64, !(4 * 64)] {
+        session
+            .turn(|turn| turn.set_style_value(root, StylePropId::LINE_HEIGHT, line(units)))
+            .unwrap();
+        assert_eq!(session.glyph_lines(text).is_none(), units < 0);
+    }
+    let seen = seen.borrow();
+    let gap = |height: &Option<f32>| height.map(line_and_room) == Some((None, 4.));
+    assert!(!seen.is_empty() && seen.iter().all(gap));
 }
 
 #[test]
@@ -905,6 +950,7 @@ fn tier2_line_clamp_clamps_glyph_lines_with_ellipsis_and_rolls_back() {
     assert_eq!(marker.gid, '…' as u16);
 }
 
+#[test]
 fn tier2_multi_run_survives_display_none_clears_on_set_text_and_set_kind_and_syncs_style() {
     use exact_core::style_ir::{StyleIr, StyleOperand, StylePropId, StyleRule, StyleValue};
     let shaper_rc = Rc::new(RefCell::new(DeterministicShaper::default()));

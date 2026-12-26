@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import Foundation
 
 // NSData keeps a stable address for the lifetime of the bundle. A Data
@@ -25,6 +26,26 @@ let macAppName =
   identifyMacMenu(item, name)
   item.submenu = NSMenu(title: title)
   return item
+}
+
+// The first draw of each weight reads its glyph metadata. Give one thread a head
+// start before the menu bar and the window draw text on several threads.
+private func prepareMacMenuFonts() {
+  guard let regular = CTFontCreateUIFontForLanguage(.system, 13, nil),
+    let bold = CTFontCreateUIFontForLanguage(.emphasizedSystem, 13, nil),
+    let context = CGContext(
+      data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+    )
+  else { return }
+  for font in [regular, macSystemTextWeight(regular, 500), bold] {
+    var character = UInt16(UInt8(ascii: "i"))
+    var glyph = CGGlyph()
+    var origin = CGPoint(x: 4, y: 4)
+    if CTFontGetGlyphsForCharacters(font, &character, &glyph, 1) {
+      CTFontDrawGlyphs(font, &glyph, &origin, 1, context)
+    }
+  }
 }
 
 let macLaunchAppearance: NSAppearance? = {
@@ -144,11 +165,13 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 
   @MainActor static func main() {
     MacLaunchParts.registerDefaults()
+    let regular = !ExactWindow.headless && !macAccessory
+    if regular { DispatchQueue.global(qos: .userInitiated).async { prepareMacMenuFonts() } }
     let app = NSApplication.shared
     let delegate = ExactMacAppDelegate()
     app.delegate = delegate
     installMacDocuments()
-    app.setActivationPolicy(ExactWindow.headless || macAccessory ? .accessory : .regular)
+    app.setActivationPolicy(regular ? .regular : .accessory)
     withExtendedLifetime(delegate) {
       if ExactWindow.headless {
         // Offscreen sessions use timers and the main queue. AppKit's event
@@ -161,11 +184,12 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  /// AppKit delivers an opening document or link before it finishes launching. Only an app that
-  /// declares neither can start sooner.
+  /// AppKit delivers an opening document or link and the drafts of a document type before it
+  /// finishes launching. Only an app that declares none of these can start sooner.
   func applicationWillFinishLaunching(_ notification: Notification) {
     let info = Bundle.main.infoDictionary ?? [:]
-    if info["CFBundleURLTypes"] == nil && info["CFBundleDocumentTypes"] == nil { startIfNeeded() }
+    let waits = ["CFBundleURLTypes", "CFBundleDocumentTypes", "UTExportedTypeDeclarations"]
+    if waits.allSatisfy({ info[$0] == nil }) { startIfNeeded() }
   }
   func applicationDidFinishLaunching(_ notification: Notification) { startIfNeeded() }
 
@@ -208,7 +232,8 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     let view = earlyView ?? makeView()
     view.autoresizingMask = [.width, .height]
     if let explicitAppearance = win.appearance { view.appearance = explicitAppearance }
-    (win.contentView, win.sessionView, win.initialFirstResponder) = (view, view, view)
+    placeMacPage(win, view)
+    (win.sessionView, win.initialFirstResponder) = (view, view)
     (self.window, self.sessionView) = (win, view)
     registerAppWindow(self, win, sessionId: 1)
     installMacWorkspace(win, view)
@@ -330,9 +355,16 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
         ("Close", #selector(NSWindow.performClose(_:)), "w"),
         ("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
       ])
+    addMacSidebarCommand(to: mainMenu as NSMenu)
     (NSApp.mainMenu, NSApp.windowsMenu) = (mainMenu, windowMenu)
   }
 }
+
+// An app whose tabs can be a sidebar links the concrete overloads.
+@MainActor func placeMacPage<T: SessionView>(_ window: ExactWindow, _ page: T) {
+  window.contentView = page
+}
+@inline(__always) private func addMacSidebarCommand<T>(to _: T) {}
 
 @MainActor func showMacWindow(_ window: ExactWindow) {
   clearMacReopen(window)

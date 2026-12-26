@@ -148,7 +148,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             false,
             [],
             #[cfg(feature = "app-modules")]
-            None,
+            &mut core::iter::empty(),
         )
     }
 
@@ -160,7 +160,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
         landed: bool,
         overlays: impl IntoIterator<Item = (usize, Value)>,
-        #[cfg(feature = "app-modules")] sample: Option<(usize, data::Sample)>,
+        #[cfg(feature = "app-modules")] samples: &mut dyn Iterator<Item = (usize, data::Sample)>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         if SELECT & crate::STATEFUL == 0 {
             return Err(ActionError::MissingRouter);
@@ -181,7 +181,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             landed,
             overlays.into_iter().collect(),
             #[cfg(feature = "app-modules")]
-            sample,
+            samples,
         )
     }
 
@@ -194,17 +194,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
         landed: bool,
         overlays: Vec<(usize, Value)>,
-        #[cfg(feature = "app-modules")] sample: Option<(usize, data::Sample)>,
+        #[cfg(feature = "app-modules")] samples: &mut dyn Iterator<Item = (usize, data::Sample)>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let (state, font) = self.state.parts_mut().ok_or(ActionError::MissingRouter)?;
-        #[cfg(exact_localized)]
+        #[cfg(exact_locale_choice)]
         let mut previous_locale = None;
-        #[cfg(exact_localized)]
-        let mut locale_override = None;
+        #[cfg(exact_locale_choice)]
+        let mut locale_choice = None;
         let mut next_size = None;
         let paint_rows = self.styles.as_ref().and_then(|s| s.paint());
         let refused_style = crate::field::RefusedStyle::default();
         let mut refusal = None;
+        #[cfg(exact_route_results)]
+        let mut opening = None;
         let mut turn_did_reset = false;
         let mut pane_styles_before = None;
         let mut settled_view = state.settled_guard_resources.clone();
@@ -263,6 +265,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             _ => None,
         };
+        // An account answer can name another login than the replies before it. Without any, it
+        // names the login of every request so far.
+        #[cfg(exact_shared_answers)]
+        let other_login = match (target, &reply, &state.data) {
+            (Some(crate::WorkTarget::Resource(i)), Some((_, Ok(_))), Some(data)) => {
+                self.plan.str(self.plan.resources[i].source) == "exactAccount" && data.heard()
+            }
+            _ => false,
+        };
         #[cfg(not(exact_core_product))]
         let mut staged_sends = Vec::new();
         let mut observing = Vec::new();
@@ -274,14 +285,24 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let ActionIntents {
                 #[cfg(exact_list_selection)]
                 boot_questions,
+                #[cfg(exact_list_selection)]
+                mut locals,
+                #[cfg(exact_list_selection)]
+                opened,
                 mut writes,
                 mut journal,
                 mut demands,
                 sends,
+                #[cfg(exact_send_keys)]
+                    send_key: _,
                 mut commands,
+                #[cfg(any(not(exact_core_product), exact_reveal_results))]
+                around,
                 head,
-                #[cfg(exact_localized)]
-                    locale_override: choice,
+                #[cfg(exact_locale_choice)]
+                    locale_choice: choice,
+                #[cfg(exact_route_results)]
+                result,
                 did_reset: action_did_reset,
             } = writes(&self.plan, state).map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
             #[cfg(not(exact_core_no_std))]
@@ -342,6 +363,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 check_value(&self.plan, row.ty, value, false)
                     .map_err(|e| refuse(ActionError::write(e, name), CoreFault::TypeMismatch))?;
             }
+            #[cfg(not(exact_list_selection))]
             let mut locals = LocalWrites::new();
             // Only the last assignment to the router reaches admission.
             let mut did_reset = false;
@@ -353,6 +375,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         .ok_or_else(|| {
                             refuse(ActionError::RouterRefused, CoreFault::InvalidPlan)
                         })?;
+                    #[cfg(exact_route_results)]
+                    if let Some(intent) = result {
+                        opening = intent
+                            .stage::<DATA, SELECT>(
+                                &self.plan,
+                                state,
+                                context,
+                                value,
+                                &mut locals,
+                                &mut journal,
+                            )
+                            .map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
+                    }
                     did_reset = action_did_reset
                         && (link.operations.reset)(
                             routes,
@@ -370,9 +405,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 (link.operations.windows)(routes, &mut commands)
                     .map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
             }
-            #[cfg(exact_localized)]
+            #[cfg(exact_locale_choice)]
             if choice.is_some() {
-                locale_override = choice;
+                locale_choice = choice;
                 if DATA {
                     previous_locale = locale::project(&self.plan, state, &writes, &mut demands);
                 }
@@ -386,13 +421,26 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 affected: state.graph.clock_readers(clock_changed),
                 #[cfg(exact_list_selection)]
                 questions: boot_questions,
+                #[cfg(exact_list_selection)]
+                opened,
                 #[cfg(not(exact_list_selection))]
                 questions: BTreeMap::new(),
             };
             #[cfg(feature = "app-modules")]
-            if let Some((resource, sample)) = sample {
+            for (resource, sample) in samples {
                 match sample {
                     data::Sample::Value(value) => staging.reply(turn, resource, Ok(value))?,
+                    #[cfg(not(exact_core_product))]
+                    data::Sample::Clear => {
+                        if let Some(book) = &state.data {
+                            staging.value(turn, resource, book.stand_in(resource).clone())?;
+                        }
+                    }
+                    #[cfg(not(exact_core_product))]
+                    data::Sample::Lost => {
+                        let current = state.data.as_ref().is_some_and(|d| d.is_current(resource));
+                        staging.flags(turn, resource, true, false, current)?
+                    }
                     #[cfg(not(exact_core_product))]
                     data::Sample::End { failure, current } => {
                         staging.end(turn, resource, failure, current)?
@@ -440,7 +488,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                     CoreFault::InvalidPlan,
                                 )
                             })?;
+                        // An answered resource waits only for a page asked for during its refresh.
+                        let more = question
+                            .page_flags()
+                            .is_some_and(|f| f[2] == Value::Bool(true));
                         staging.question::<SELECT>(turn, resource, question)?;
+                        if more {
+                            staging.affected.insert(data.binding(resource));
+                        }
                     } else {
                         // Only the live reply can own the list retained by the decoder.
                         if is_live && SELECT & delivered::DELIVERED != 0 {
@@ -477,10 +532,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
                 staging.value(turn, index, value)?;
             }
-            // Stable sorting keeps the final write first within each slot.
-            writes.reverse();
-            writes.sort_by_key(|&(id, _)| id);
-            writes.dedup_by_key(|(id, _)| *id);
+            last_writes(&mut writes);
             for (id, value) in writes {
                 if self.plan.slot(id).owner.is_none() {
                     staging.stage(turn, id.0 as usize, value)?;
@@ -490,18 +542,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             let edited_visit = DATA && state.visit_inputs.is_some() && !locals.is_empty();
             if edited_visit {
-                let data = state.data.as_ref().ok_or(CoreFault::InvalidPlan)?;
-                for input in &self.plan.visit_inputs {
-                    if !input.initial_only
-                        && locals
-                            .values()
-                            .any(|writes| writes.contains_key(&input.slot.0))
-                    {
-                        staging
-                            .affected
-                            .insert(data.binding(input.resource.0 as usize));
-                    }
-                }
+                staging.ask_visits(|id| locals.values().any(|writes| writes.contains_key(&id)))?;
             }
             // A demand can wake other requests through a root resource's flags.
             let local_only = edited_visit
@@ -564,6 +605,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                 .reads
                                 .iter()
                                 .any(|id| staging.candidate.changes.contains_key(id));
+                        #[cfg(exact_list_selection)]
+                        let local_only = local_only && staging.opened.is_empty();
                         let question = data::ask(
                             &self.plan,
                             state,
@@ -574,6 +617,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             Some(visits::Edits {
                                 state,
                                 writes: &locals,
+                                #[cfg(exact_list_selection)]
+                                opened: &staging.opened,
                                 only: local_only.then_some(context),
                             }),
                         )
@@ -590,6 +635,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         }
                         finish(&mut staging.candidate, index, reads, &mut pool);
                         if let Some(question) = question {
+                            #[cfg(exact_shared_answers)]
+                            let question = {
+                                let mut question = question;
+                                if !(did_reset || other_login) {
+                                    data::take_answers(&self.plan, state, resource, &mut question);
+                                }
+                                question
+                            };
                             staging.question::<SELECT>(turn, resource, question)?;
                         }
                         continue;
@@ -685,7 +738,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         let reordered = staging
                             .reconcile_selection::<DATA, SELECT>(
                                 turn,
-                                &locals,
+                                &mut locals,
                                 self.styles.as_deref(),
                                 &refused_style,
                             )
@@ -1052,6 +1105,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .then(|| {
                 Box::new(PreparedEffects {
                     commands,
+                    #[cfg(any(not(exact_core_product), exact_reveal_results))]
+                    around,
                     timer_updates,
                     instance_timers,
                     live_times,
@@ -1104,7 +1159,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         None => match verdict {
                             CoreVerdict::Refused(exact_core::RefusalCause::Fault(
                                 CoreFault::LayoutRefused(key),
-                            )) => format!("{}: {}", key.key(), key.fix()),
+                            )) => host_reads::layout_refusal(&self.core, &self.mounted.names, *key),
                             _ => format!("{verdict:?}"),
                         },
                     };
@@ -1122,7 +1177,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if let (Some(rows), Some(data)) = (mutation_rows, state.data.as_mut()) {
                 data.truncate_mutations(rows);
             }
-            #[cfg(exact_localized)]
+            #[cfg(exact_locale_choice)]
             if let (Some(tag), Some(data)) = (previous_locale, state.data.as_mut()) {
                 data.replace_resolved_locale(tag);
             }
@@ -1140,6 +1195,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 font.size = size;
             }
         }
+        #[cfg(exact_shared_answers)]
+        if let (true, Some(data)) = (turn_did_reset || other_login, state.data.as_mut()) {
+            data.keep_answers_apart();
+        }
         #[cfg(not(exact_core_no_std))]
         {
             state.pending_direct_slots.clear();
@@ -1147,14 +1206,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 data.note_account_answer(resource, &value);
             }
         }
-        #[cfg(exact_localized)]
-        if let (Some(choice), Some(device)) = (locale_override, state.locale.as_mut()) {
-            device.overridden = choice;
-        }
+        #[cfg(exact_locale_choice)]
+        let kept_language = locale_choice.map(|choice| {
+            if let Some(device) = &mut state.locale {
+                device.chosen = choice.table;
+            }
+            choice.tag
+        });
         state.last_turn_reset = turn_did_reset;
         state.settled_guard_resources = settled_view;
         let commit = || {
+            #[cfg(exact_route_results)]
+            let remounted = prepared.region_reads.is_some();
             install::<DATA, SELECT>(state, &mut self.mounted, &mut self.journal, prepared);
+            #[cfg(exact_route_results)]
+            if remounted || self.plan.router.is_some_and(|id| written.contains(&id)) {
+                state.commit_results(&self.plan, opening);
+            }
             if const { DATA && SELECT & crate::MUTATION_OWNERS != 0 } {
                 if let Some(data) = &mut state.data {
                     for (index, address) in observing {
@@ -1180,6 +1248,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         #[cfg(not(exact_core_no_std))]
         if let Some(store) = &state.settings {
+            #[cfg(exact_locale_choice)]
+            if let Some((slot, tag)) = self.plan.locale.zip(kept_language) {
+                if store.load(&self.plan, slot).as_ref() != Some(&tag) {
+                    store.save(&self.plan, slot, &tag);
+                }
+            }
             for &id in &written {
                 let row = self.plan.slot(id);
                 if row.persist && row.owner.is_none() {
@@ -1220,4 +1294,12 @@ pub(super) fn region_refusal(plan: &Plan, e: Trap) -> ActionError {
         }
         e => ActionError::Trap(e),
     }
+}
+
+/// Keep the final write of each slot, in slot order.
+pub(super) fn last_writes(writes: &mut Vec<(SlotsId, Value)>) {
+    // Stable sorting keeps the final write first within each slot.
+    writes.reverse();
+    writes.sort_by_key(|&(id, _)| id);
+    writes.dedup_by_key(|(id, _)| *id);
 }

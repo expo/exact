@@ -13,11 +13,13 @@ pub(crate) mod local_ids;
 mod motion;
 mod styles;
 mod summary;
+mod view_targets;
 pub(crate) use calls::fill_shape_field_defaults;
 pub use calls::{qualify_data, record_call};
 pub use summary::{
     component_sources, component_sources_with_commands, sources, summary, FileRefSummary,
 };
+pub use view_targets::{is_view_address, VIEW_ADDRESS};
 
 /// Status intrinsics resolve their target before looking up a function.
 pub const STATUS_CALLS: &[&str] = &[
@@ -1176,8 +1178,14 @@ impl<'a> Rewriter<'a> {
                 "animation-timeline" | "animationTimeline" => self.timeline(&mut a.value)?,
                 // `surface=name(args)`: the name is the drawing module's, not
                 // a function (types/checks.rs); only its arguments are Contract.
+                // A package's surface is a name `use` brings.
                 "surface" if tag == Some("canvas") => {
-                    if let Expr::Call(_, args, _) = &mut a.value {
+                    if let Expr::Call(name, args, _) = &mut a.value {
+                        if let Some(to) = self.scope.get(Kind::Call, name) {
+                            if self.scope.modules.contains(to) {
+                                *name = to.to_owned();
+                            }
+                        }
                         self.exprs(args)?;
                     }
                     continue;

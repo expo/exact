@@ -338,9 +338,11 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_vector_gradients",
         "exact_file_input",
         "exact_file_cancel",
+        "exact_slider_neutral",
         "exact_arrangement",
         "exact_date_input",
         "exact_wall_clock",
+        "exact_page",
         "exact_live_options",
     ] {
         assert_eq!(flags.matches(&format!("'{cfg}'")).count(), 1, "{flags}");
@@ -817,7 +819,12 @@ fn register(
     (header, registry)
 }
 
-fn registered_product(plan: &exact_plan::Plan, own: Own, hints: bool, admission: bool) -> Selected {
+pub(in crate::build) fn registered_product(
+    plan: &exact_plan::Plan,
+    own: Own,
+    hints: bool,
+    admission: bool,
+) -> Selected {
     let mut product = Selected::of(&BuildAction::LinkOwn(own));
     register(&mut product, plan, false, hints, admission, ("", ""));
     product
@@ -961,22 +968,25 @@ fn bar_menu_reader_only_enters_selected_products() {
 #[test]
 fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
     let dir = tempfile::tempdir().unwrap();
-    for (element, day, time) in [
-        ("input type=\"date\" aria-label=\"Due\"", true, false),
-        ("input type=\"time\" aria-label=\"Start\"", false, true),
+    for (element, day, time, date_time) in [
+        ("input type=\"date\" aria-label=\"Due\"", true, false, false),
+        ("input type=\"time\" aria-label=\"Start\"", false, true, false),
+        ("input type=\"datetime-local\" aria-label=\"At\"", false, false, true),
         (
             "column:\n      input type=\"date\" aria-label=\"Day\"\n      input type=\"time\" aria-label=\"Start\"",
             true,
             true,
+            false,
         ),
-        ("input aria-label=\"Title\"", false, false),
+        ("input aria-label=\"Title\"", false, false, false),
         (
             "select aria-label=\"Sort\":\n      option \"First\"",
             false,
             false,
+            false,
         ),
     ] {
-        let expected = day || time;
+        let expected = day || time || date_time;
         let app = contract::compile(&format!("component App:\n  view:\n    {element}\n")).unwrap();
         let mut sources = Vec::new();
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
@@ -992,7 +1002,8 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
         .unwrap();
         for (file, linked) in [
             ("DatePicker.swift", day),
-            ("TimePicker.swift", time),
+            ("TimePicker.swift", time || date_time),
+            ("DateTimePicker.swift", date_time),
             ("PickerValue.swift", expected),
         ] {
             assert_eq!(
@@ -1040,24 +1051,12 @@ component App:
 "#,
     )
     .unwrap();
-    let live = contract::compile(
-        r#"source title() -> string:
-  url "https://rooms.example/title"
-  live
-component App:
-  resource room = title()
-  view:
-    text room
-"#,
-    )
-    .unwrap();
     let catalog =
         contract::compile_path(&root().join("semantics/corpus/localized/texts.contract")).unwrap();
     for (app, selected) in [
         (&hello, false),
         (&viewport, false),
         (&wall, true),
-        (&live, true),
         (&place, true),
         (&catalog, true),
     ] {
@@ -1146,12 +1145,22 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
 }
 
 #[test]
-fn standalone_uikit_links_root_settings_only_for_persisted_slots() {
-    for (marker, expected) in [(" persist", true), ("", false)] {
-        let plan = contract::compile(&format!(
-            "component App\n  state size = 12{marker}\n  view\n    text `Size ${{size}}`\n"
-        ))
-        .unwrap();
+fn standalone_uikit_links_root_settings_only_for_kept_values() {
+    let tables = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../semantics/corpus/localized/texts.contract");
+    let size = |marker| {
+        format!("component App\n  state size = 12{marker}\n  view\n    text `Size ${{size}}`\n")
+    };
+    let language = |step| {
+        format!("component App\n  state n = 0\n  action go\n    {step}\n  view\n    button t(\"plain\") press=go\n")
+    };
+    for (source, expected) in [
+        (size(" persist"), true),
+        (size(""), false),
+        (language("setLocale(\"fr\")"), true),
+        (language("n = 1"), false),
+    ] {
+        let plan = contract::compile_path_source(&tables, &source).unwrap();
         let own = registered_product(&plan, Own::Core, false, false);
         let archive = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
@@ -1170,8 +1179,11 @@ fn text_controls_select_only_the_presenter_that_draws_the_words() {
     let linked = format!("text:\n        {link}");
     let paragraph = |run| format!("text:\n      {run}");
     let siblings = |first, second| format!("column:\n      {first}\n      {second}");
+    let filled = "text \"code\" background-color=\"#eeeeee\"";
     for (body, inline, standalone) in [
         (button.to_owned(), false, true),
+        (filled.to_owned(), false, false),
+        (paragraph(filled), false, false),
         (link.to_owned(), false, true),
         (r#"text "Hello""#.to_owned(), false, false),
         (paragraph(r#"text "plain""#), false, false),
@@ -1187,9 +1199,11 @@ fn text_controls_select_only_the_presenter_that_draws_the_words() {
         for reloadable in [false, true] {
             let mut sources = Vec::new();
             swift_link::text_sources(&mut sources, true, true, &plan, reloadable);
+            let pills = body == paragraph(filled);
             for (name, expected) in [
                 ("InlineControls.swift", inline),
-                ("TextSelectionLayout.swift", inline),
+                ("InlinePill.swift", pills),
+                ("TextSelectionLayout.swift", inline || pills),
                 ("TextControl.swift", standalone),
             ] {
                 assert_eq!(

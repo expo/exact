@@ -100,6 +100,13 @@ impl Condition {
 }
 
 pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
+    let negated = condition
+        .strip_prefix("(!")
+        .and_then(|test| test.strip_suffix(')'));
+    // A known right side that decides nothing leaves the left side.
+    if yes == "true" && condition == no || yes == "false" && negated == Some(no) {
+        return no.into();
+    }
     // A short-circuit branch keeps its left operand on the stack. Printing
     // that operand twice doubles the script at each link in a chain.
     // Keep the established spelling for a single test. Fold a conjunction
@@ -107,8 +114,7 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
     if condition == no && (no.contains('?') || no.contains("||") || no.contains("&&")) {
         return format!("({no}&&{yes})");
     }
-    let test = condition.strip_suffix(')').unwrap_or_default();
-    if test.strip_prefix("(!") == Some(no) {
+    if negated == Some(no) {
         return format!("({no}||{yes})");
     }
     // $num returns a number or null. Its fallback must stay lazy even for zero.
@@ -423,6 +429,10 @@ pub(super) fn inline_derive(
     }
     *traps |= finite_writes::finish_derive(plan, id, &mut value.js, false);
     value.option = option;
+    // A settled derive is an evaluation of its own.
+    if Helper::ListSteps.needed(plan) && !d.unsettled {
+        value.js = format!("$derive('',false,()=>{})", value.js);
+    }
     Ok(value)
 }
 
@@ -559,17 +569,6 @@ fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Chec
     Ok(value)
 }
 
-/// The compiler supplies an empty string for the default locale.
-pub(crate) fn check_format<'a>(f: Stdlib, text: impl Fn(usize) -> Option<&'a str>) -> Checked<()> {
-    if f == Stdlib::FormatDate && text(2).and_then(crate::texts::date_field).is_some() {
-        return Ok(());
-    }
-    if f.localized() && text(f.arity() - 1) != Some("") {
-        return Err(format!("Live {} needs the default en-US locale", f.name()));
-    }
-    Ok(())
-}
-
 /// A standard call, folded where its arguments are constant, else printed by its disposition.
 /// With a `budget`, a call on a list counts its steps; the flag is that of [`list_budget`].
 pub(super) fn call(
@@ -597,7 +596,14 @@ pub(super) fn call(
     if let Some(folded) = folded.and_then(known) {
         return Ok(folded);
     }
-    if ordered && f == Stdlib::Join {
+    // The spelling of `range` selects how rows are drawn, so its own steps stay uncounted.
+    let counted = plan.facts.development && stdlib_list_stepped(f) && f != Stdlib::Range;
+    let mut steps = None;
+    if counted {
+        Helper::ListSteps.require(plan);
+        steps = Some(counted_list_call(plan, f, &args, false)?.js);
+    }
+    if ordered && f == Stdlib::Join && !counted {
         Helper::CheckedJoin.require(plan);
         *traps = true;
         return Ok(entry(
@@ -624,10 +630,12 @@ pub(super) fn call(
         }
     }
     let text = |i: usize| args.get(i)?.value.as_ref()?.as_str();
-    check_format(f, text)?;
-    use Stdlib::{At, Concat, First, Flat, Range, Slice, SortBy, Split};
+    use Stdlib::{At, Concat, ElementsFromPoint, First, Flat, Range, Slice, SortBy, Split};
     let (disposition, helper) = call_form(f, |i| args[i].value.clone());
-    let list = matches!(f, Concat | Flat | Slice | Split | Range | SortBy);
+    let list = matches!(
+        f,
+        Concat | Flat | Slice | Split | Range | SortBy | ElementsFromPoint
+    );
     let (style_type, empty) = match f {
         First | At => (args[0].selected_type(), false),
         Flat | SortBy => (args[0].style_type, args[0].empty),
@@ -686,6 +694,13 @@ pub(super) fn call(
             }
             Ok(entry(ids, false))
         }
+        Disposition::Elsewhere(_) if f == Stdlib::ElementFromPoint => Ok(Entry {
+            option: true,
+            ..entry(print("elementFromPoint({0},{1})", &args), false)
+        }),
+        Disposition::Elsewhere(_) if f == ElementsFromPoint => {
+            Ok(entry(print("elementsFromPoint({0},{1})", &args), false))
+        }
         Disposition::Elsewhere(_) if f == Stdlib::Params => {
             let names = crate::routes::codec::CodecSpec::from_plan(plan).param_names();
             let index = text(1).and_then(|name| names.iter().position(|n| n == name));
@@ -712,6 +727,7 @@ pub(super) fn call(
         }
         _ => Err(format!("resource standard function:{f:?}")),
     }?;
+    value.js = steps.unwrap_or(value.js);
     value.style_type = style_type;
     value.empty = empty;
     // The escape helper checks expansion before allocating its output on every path.

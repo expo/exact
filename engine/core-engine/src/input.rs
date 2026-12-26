@@ -5,12 +5,15 @@ use exact_scene::Snapshot;
 use exact_scene::{NativeDecision, Observed};
 mod delivery;
 pub(crate) mod fields;
-#[cfg(all(exact_native, exact_android_frames))]
-mod frames;
+#[cfg(any(all(exact_native, exact_android_frames), feature = "document-reader"))]
+pub(crate) mod frames;
 mod host_commands;
 #[cfg(exact_native)]
 mod kinds;
-#[cfg(all(exact_native, any(not(exact_core_product), exact_audio_reports)))]
+#[cfg(all(
+    exact_native,
+    any(not(exact_core_product), exact_audio_reports, exact_video_picture)
+))]
 mod media;
 #[cfg(exact_geometry_observers)]
 pub(crate) mod observations;
@@ -83,8 +86,6 @@ pub(super) fn mask(event: &mut Event) -> SecureEdit {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// The canvas must project even changes that may leave the revision unchanged.
     #[cfg(exact_android_image_events)]
@@ -278,7 +279,9 @@ where
                 }),
                 Some((Kind::Progress | Kind::Select, _)) => Some(TextQuery::Field { mask: None }),
                 #[cfg(any(not(exact_core_product), exact_date_input))]
-                Some((Kind::Date | Kind::Time, _)) => Some(TextQuery::Field { mask: None }),
+                Some((Kind::Date | Kind::Time | Kind::DateTimeLocal, _)) => {
+                    Some(TextQuery::Field { mask: None })
+                }
                 _ => None,
             })
             .map_err(|_| Verdict::AppRefused)
@@ -314,6 +317,8 @@ where
             E::Play | E::Pause | E::Ended | E::MediaError | E::TimeUpdate | E::DurationChange => {
                 native_kind(kind)
             }
+            #[cfg(any(not(exact_core_product), exact_video_picture))]
+            E::PictureEnter | E::PictureLeave | E::PictureError => native_kind(kind),
             _ => None,
         };
         let id = self.displayed(target, |scene, t| {
@@ -333,6 +338,10 @@ where
             if self.recorded_blur(target, kind).is_some() {
                 return true;
             }
+            #[cfg(exact_tab_images)]
+            if super::tab_bar::owns_image(scene, t.node, kind) {
+                return true;
+            }
             let field_event = matches!(
                 kind,
                 E::Focus | E::Blur | E::Key | E::RequestClose | E::MarkedInput | E::CompositionEnd
@@ -342,10 +351,15 @@ where
                 || kind == E::Navigate && scene.row::<exact_scene::Href>(t.node).is_some()
                 || field_event && node.kind == Kind::Field as u32;
             let refused = &self.receiver.refused;
+            // A view reports on its own, so another page over it does not stop the report.
             node.flags & exact_scene::flag::DISABLED == 0
                 && (node.kind != Kind::NativeView as u32
                     || refused.binary_search(&target.revision).is_err())
-                && (!scene.inert(t.node) || chrome && scene.accepts_target(t))
+                && (!scene.inert(t.node)
+                    || chrome && scene.accepts_target(t)
+                    || matches!(kind, E::Load | E::Message)
+                        && matches!(Kind::of(node.kind), Some(Kind::NativeView | Kind::WebView))
+                        && !scene.authored_inert(t.node))
         })?;
         if let Some(handler) = finish {
             self.session.as_ref()?.handler(id, handler)?;
@@ -354,6 +368,9 @@ where
     }
 
     pub(super) fn accepts_shown(&self, target: Target, input: &Event) -> bool {
+        let accepts = |scene: &Snapshot, t: &Target| {
+            scene.accepts_target_with(t, |node| self.scene_inert(scene, node))
+        };
         #[cfg(all(feature = "form-controls", exact_dynamic_host, not(exact_native)))]
         if let Event::Field { action, .. } = input {
             // Receiving a crossing or a control action need not grant a press.
@@ -362,7 +379,7 @@ where
                 FieldAction::Hover(_) => None,
                 FieldAction::Control(ControlEdit::Adjust { .. }) => Some(Kind::Range),
                 FieldAction::Dialog(d) if d.command.is_none() => Some(Kind::Box),
-                _ => return self.displayed(target, Snapshot::accepts_target).is_some(),
+                _ => return self.displayed(target, accepts).is_some(),
             };
             return self
                 .displayed(target, |scene, t| {
@@ -372,13 +389,13 @@ where
                             node.generation == t.generation
                                 && (kind.is_none() || Kind::of(node.kind) == kind)
                                 && node.flags & exact_scene::flag::DISABLED == 0
-                                && !scene.inert(t.node)
+                                && !self.scene_inert(scene, t.node)
                         })
                 })
                 .is_some();
         }
         let _ = input;
-        self.displayed(target, Snapshot::accepts_target).is_some()
+        self.displayed(target, accepts).is_some()
     }
 
     pub(super) fn displayed(
@@ -543,7 +560,7 @@ where
                 let Some(id) = self.view.numbers.resolve(&reader, *node) else {
                     return Verdict::CommitRefused;
                 };
-                if self.view.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
+                if self.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
                     return Verdict::Dropped;
                 }
                 let paste = matches!(event, Event::Paste { .. });
@@ -570,8 +587,15 @@ where
                         return Verdict::AppRefused;
                     }
                     #[cfg(any(not(exact_core_product), exact_date_input))]
-                    if let Some((k @ (Kind::Date | Kind::Time), _)) = site {
-                        return self.dispatch_date_or_time_text(id, k, text, writes);
+                    if let Some((k @ (Kind::Date | Kind::Time | Kind::DateTimeLocal), _)) = site {
+                        return self.dispatch_date_or_time_text(
+                            id,
+                            k,
+                            text,
+                            writes,
+                            #[cfg(exact_engine_development)]
+                            detail,
+                        );
                     }
                     #[cfg(not(exact_core_product))]
                     if let Some((control, _)) = site.filter(|(kind, _)| *kind != Kind::Field) {
@@ -643,7 +667,11 @@ where
                             return verdict;
                         }
                         // Hosts report a refused turn as an error and ignore a dropped press.
-                        if empty_link {
+                        let doubles = cfg!(exact_host_appkit)
+                            && self.session.as_ref().is_some_and(|session| {
+                                session.handler(id, EventKind::Dblclick).is_some()
+                            });
+                        if empty_link || doubles {
                             return Verdict::Dropped;
                         }
                     }
@@ -729,6 +757,10 @@ where
         if !self.native_receiver(kind) {
             return Verdict::AppRefused;
         }
+        #[cfg(any(not(exact_core_product), exact_reveal_results))]
+        if kind == NativeEvent::RevealEnd {
+            return self.finish_reveal(request, value, writes);
+        }
         let Some(event_kind) = native_kind(kind) else {
             return self.dispatch_native_size(target, request, value);
         };
@@ -771,11 +803,14 @@ where
                     session.restore_commands(prior);
                     return result;
                 }
-                let reader = session.reader();
-                let link_target = reader
+                let link_target = session
+                    .reader()
                     .get(id)
                     .and_then(|row| carried::target_prop(&row.properties));
-                let verdict = self.navigate_link(id, value, link_target.as_deref(), writes);
+                let verdict = match self.press_before_link(id, writes) {
+                    Some(verdict) => verdict,
+                    None => self.navigate_link(id, value, link_target.as_deref(), writes),
+                };
                 if verdict == Verdict::Accepted {
                     self.view.native_decision =
                         NativeDecision::new(request, target.node, target.generation, 0);
@@ -907,6 +942,10 @@ where
             | NativeEvent::DurationChange => {
                 self.dispatch_media(target, event_kind, request, value, writes)
             }
+            #[cfg(any(not(exact_core_product), exact_video_picture))]
+            NativeEvent::PictureEnter | NativeEvent::PictureLeave | NativeEvent::PictureError => {
+                self.dispatch_media(target, event_kind, request, value, writes)
+            }
             #[cfg(all(exact_host_appkit, exact_selection_events))]
             NativeEvent::RangeReplacement if request == 0 => {
                 self.dispatch_text_edit(target, value, writes)
@@ -918,6 +957,19 @@ where
             #[cfg(exact_geometry_observers)]
             NativeEvent::Resize | NativeEvent::Intersect => {
                 self.observe(target, event_kind, request, value, writes)
+            }
+            #[cfg(exact_atom_press)]
+            NativeEvent::AtomPress => {
+                let Some(id) = listener(event_kind) else {
+                    return Verdict::Dropped;
+                };
+                let reader = session.reader();
+                let row = reader.get(id);
+                let Some(event) = row.and_then(|r| carried::atoms::press(&r.properties, value))
+                else {
+                    return Verdict::Dropped;
+                };
+                self.deliver_action(id, event_kind, Some(event), writes)
             }
             NativeEvent::Refresh | NativeEvent::ScrollDragStart => {
                 self.dispatch_scroll_action(target, event_kind, request, value, writes)
@@ -1004,11 +1056,11 @@ where
             }
             #[cfg(exact_host_appkit)]
             NativeEvent::HistorySwipe => self.history_swipe(target, request, value, writes),
-            #[cfg(exact_mac_paste)]
+            #[cfg(exact_paste)]
             NativeEvent::Paste => {
-                #[cfg(not(exact_mac_paste_html))]
+                #[cfg(not(exact_paste_html))]
                 let record = controls::clipboard_event(value).filter(|_| request == 0);
-                #[cfg(exact_mac_paste_html)]
+                #[cfg(exact_paste_html)]
                 let record = controls::clipboard_html_event(
                     value,
                     request,

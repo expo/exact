@@ -14,6 +14,8 @@ open class PlacementOwner : KeyboardOwner() {
 internal fun SceneState.shownScrollY(node: SceneNode) =
     keyboardMotion.shownScrollY(node, placements.shownScrollY(this, node))
 
+internal fun SceneState.reportLists(above: List<Int>) = placements.report(this, above)
+
 internal object PlacementNative {
     @JvmStatic external fun scale(h: Long, density: Float)
     @JvmStatic external fun answer(
@@ -45,7 +47,7 @@ internal data class ListReport(
 
 internal class ListPlacement {
     private data class Request(
-        val sequence: Int, val epoch: Int, val end: Boolean, val run: Int, val total: Float,
+        val sequence: Int, val epoch: Int, val kind: Int, val run: Int, val total: Float,
         val shownShift: Double? = null,
     )
 
@@ -67,6 +69,8 @@ internal class ListPlacement {
         var request: Request? = null
         var maximum: Float? = null
         var liveReport: ListReport? = null
+        // The last position sent during a gesture.
+        var reported = 0f
         var restReport: ListReport? = null
         val holding get() = gesture != null || restReport != null
 
@@ -76,7 +80,7 @@ internal class ListPlacement {
         // A gesture begun since keeps the rows on screen if the request
         // says how far they moved.
         fun ends(request: Request) =
-            request.end && (request.run == 0 || Integer.compareUnsigned(request.epoch, epoch) >= 0)
+            request.kind == 0 && (request.run == 0 || Integer.compareUnsigned(request.epoch, epoch) >= 0)
 
         private fun remainder(request: Request) =
             request.total.toDouble() - if (run == request.run) applied else 0f
@@ -86,9 +90,10 @@ internal class ListPlacement {
         fun held() = request?.takeUnless(::ends)?.let(::unapplied) ?: 0.0
 
         // At delivery the reader can be looking at different rows from
-        // those at publication. Only a new correction needs a vote.
+        // those at publication. Only a new correction needs a vote. Rows that moved inside
+        // a section have none, and Core has counted them.
         fun resolve(scene: SceneState, list: SceneNode, next: Request): Request {
-            if (!holding || ends(next) || Integer.compareUnsigned(next.sequence, latest) <= 0) return next
+            if (!holding || next.kind == 2 || ends(next) || Integer.compareUnsigned(next.sequence, latest) <= 0) return next
             val held = held()
             val start = (list.scrollY + held).coerceAtLeast(0.0)
             // Core keeps a reader at the start there. Without a shift from Core
@@ -177,8 +182,8 @@ internal class ListPlacement {
                     val kind = buf.int
                     val run = buf.int
                     val total = buf.float
-                    check(total.isFinite() && (kind == 0 && (run != 0 || total == 0f) || kind == 1 && run != 0))
-                    val nextRequest = Request(sequence, epoch, kind == 0, run, total)
+                    check(total.isFinite() && (kind == 0 && (run != 0 || total == 0f) || kind in 1..2 && run != 0))
+                    val nextRequest = Request(sequence, epoch, kind, run, total)
                     val state = mounts[id]
                     if (state?.generation == generation && id !in renewed && sessionGeneration == scene.generation) {
                         state.resolve(scene, node, nextRequest)
@@ -297,7 +302,16 @@ internal class ListPlacement {
         state.gesture = gesture
         state.scrolled = false
         state.epoch++
-        send(report(scene, node).copy(sequence = 0, epoch = state.epoch))
+        val start = report(scene, node)
+        state.reported = start.offset
+        send(start.copy(sequence = 0, epoch = state.epoch))
+    }
+
+    private fun sendLive(state: Mount, position: ListReport) {
+        val report = position.copy(live = true)
+        state.liveReport = report
+        state.reported = report.offset
+        send(report)
     }
 
     fun move(scene: SceneState, node: SceneNode, force: Boolean): Boolean {
@@ -312,11 +326,25 @@ internal class ListPlacement {
         } else if (state.liveReport == null &&
             shouldWakeForScroll(shownScrollY(scene, node), node.quietLo, node.quietHi, force)
         ) {
-            val report = report(scene, node).copy(live = true)
-            state.liveReport = report
-            send(report)
+            sendLive(state, report(scene, node))
         }
         return true
+    }
+
+    /** Core keeps a list's rows in place if a picture loads above the position it knows.
+     * Report one that a drag held back if the picture is above the screen. */
+    fun report(scene: SceneState, above: List<Int>) {
+        for ((id, state) in mounts) {
+            val list = scene.nodes[id]?.takeIf { it.generation == state.generation && state.gesture != null } ?: continue
+            val top = shownScrollY(scene, list)
+            val passed = above.any { picture ->
+                var row = scene.nodes[picture]
+                while (row != null && row.parentId != id) row = scene.nodes[row.parentId]
+                row != null && row.y < top
+            }
+            val position = report(scene, list)
+            if (passed && position.offset != state.reported) sendLive(state, position)
+        }
     }
 
     fun delivered(scene: SceneState, report: ListReport) {

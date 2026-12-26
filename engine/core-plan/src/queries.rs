@@ -28,10 +28,38 @@ pub fn frame_command(name: &str, arity: usize) -> bool {
     )
 }
 
+/// Whether the name and argument count are those of a command to a document that the app holds.
+/// Lowering gives a post to an `iframe` a third argument.
+pub fn document_command(name: &str, arity: usize) -> bool {
+    matches!((name, arity), ("postMessage", 3) | ("reload", 2))
+}
+
+pub fn document_commands_required(plan: &Plan) -> bool {
+    any_command(plan, |name, n| document_command(name, n as usize))
+}
+
 pub fn uses_range_frame(plan: &Plan) -> bool {
     any_instruction(plan, |ins| {
         ins.op == Opcode::Call && ins.args[0] == Stdlib::RangeFrame as u64
     })
+}
+
+/// Whether every host can send `paste` to the field. AppKit gives password, search and address-list
+/// inputs editors of their own, and a password stays out of an app's `ClipboardEvent`.
+pub fn hears_paste(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    node.node_type == crate::vocab::NodeType::TextInput as u8
+        && crate::node_bindings(plan, node).all(|b| {
+            let single = exact_plan::Value::Bool(false);
+            let mut plain =
+                !b.is_prop(PropId::Multiple) || crate::literal_value(plan, &b) == Some(single);
+            let closed = !b.is_prop(PropId::Type)
+                || crate::closed_string_words(plan, &b, |word| {
+                    plain &= !["password", "search"]
+                        .iter()
+                        .any(|own| word.eq_ignore_ascii_case(own));
+                });
+            closed && plain
+        })
 }
 
 /// Whether a handler reads the HTML of a paste. The compiler leaves the field out otherwise.
@@ -151,6 +179,19 @@ pub fn modal_back_required(plan: &Plan) -> bool {
             })
             && bindings().any(|b| b.is_prop(PropId::Id) && possible(&b, &matches_back))
     })
+}
+
+/// Whether resources that ask this app's stream the same question share one provider call.
+pub fn shares_stream(plan: &Plan, module: &exact_plan::ModulesRow) -> bool {
+    module.live
+        && plan.str(module.package).starts_with("local/")
+        && (plan.str(module.substitute)).contains(r#""stream":{"kind":"latest-value""#)
+}
+
+pub fn shares_streams(plan: &Plan) -> bool {
+    plan.modules
+        .iter()
+        .any(|module| shares_stream(plan, module))
 }
 
 /// Whether an app declares or commands short sounds (LLP 1096).

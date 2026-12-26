@@ -450,10 +450,13 @@ fn published(axis: &Axis, size: usize) {
 }
 
 /// The polls of the core driver's flushes over a world, the turn that mounts its
-/// boxes among them.
+/// boxes among them, and the drop of each flush, finished or abandoned half way. The
+/// poll that ends a pass of a flush and the drop of an abandoned one free the receipts
+/// of the pass. Seeded by `seeds/receipts-freed-whole.patch`.
 fn flushes(axis: &Axis, size: usize) -> Vec<Judged> {
     let calls = thrice(|t| driver::driven((axis.build)(size), t));
-    let polls = calls.iter().filter(|call| call.0 == Call::CoreFlushPoll);
+    let read = [Call::CoreFlushPoll, Call::CoreFlushDrop];
+    let polls = calls.iter().filter(|call| read.contains(&call.0));
     polls.copied().collect()
 }
 
@@ -533,6 +536,76 @@ fn a_flex_container_writes_its_children_as_it_places_them_at_65_536_children() {
             under(&format!("{kind:?}"), size, rows, &calls);
         }
         under("the driver's flushes", size, rows, &flushes(rows, size));
+    }
+}
+
+/// `layout/api/src/incremental/pending.rs`, the boxes asked again some of the questions
+/// they answered before and not all: a flex line asks each child one question before it
+/// asks any the next, so there is one for every child. A map moved them all in the poll it
+/// doubled in, 1,133,428 instructions at 32,768 children and 2,252,799 at 65,536.
+/// Seeded by `seeds/pending-rehashed.patch`.
+#[test]
+#[ignore = "release arm64 macOS instruction readings; run alone"]
+fn a_line_asks_its_children_again_a_bounded_part_a_poll_at_65_536_children() {
+    let (axis, cap) = edge("flex-children");
+    for size in [cap / 4, cap] {
+        for kind in [scripts::Kind::SetStyle, scripts::Kind::Remove] {
+            let calls = thrice(|t| scripts::kept((axis.build)(size), kind, t));
+            most_of(&calls, Call::RevalidatePoll);
+            under(&format!("{kind:?}"), size, axis, &calls);
+        }
+    }
+}
+
+/// `layout/grid/src/lib.rs`, a grid dropped before it ends: its lists of measured rows and
+/// of the items it laid out go to the arena as they are. The drop copied the reference of
+/// each into a list, 1,134,310 instructions at 65,536 children. Read as `cancelled_line_paint`
+/// is, at the poll whose cancellation costs most. Seeded by
+/// `seeds/grid-references-copied.patch`.
+#[test]
+#[ignore = "release arm64 macOS instruction readings; run alone"]
+fn a_dropped_grid_leaves_its_lists_to_the_arena_at_65_536_children() {
+    let (axis, cap) = edge("grid-children");
+    for size in [cap / 4, cap] {
+        let build = || (axis.build)(size);
+        let peak = std::cell::Cell::new(None);
+        let calls = thrice(|t| scripts::peaked(build(), &build, &peak, t));
+        most_of(&calls, Call::ReleasePeak);
+        under("cancelled at its peak", size, axis, &calls);
+        let calls = thrice(|t| scripts::plain(build(), t));
+        under("plain", size, axis, &calls);
+    }
+}
+
+/// The lists of a paragraph with a box or a style for every few characters, none of which
+/// moves whole as it grows: `layout/block/src/inline.rs`, its styles;
+/// `text/engine/src/whitespace.rs` and `itemize.rs`, the edges of its boxes. One doubling
+/// took 1,115,741 instructions at 65,536 spans. Seeded by `seeds/styles-moved-whole.patch`
+/// and `seeds/edges-moved-whole.patch`.
+#[test]
+#[ignore = "release arm64 macOS instruction readings; run alone"]
+fn a_paragraph_collects_its_spans_a_bounded_part_a_poll_at_65_536_spans() {
+    let (axis, cap) = edge("fonts");
+    for size in [cap / 4, cap] {
+        published(axis, size);
+        let calls = thrice(|t| scripts::kept((axis.build)(size), scripts::Kind::SetStyle, t));
+        most_of(&calls, Call::RevalidatePoll);
+        under("kept", size, axis, &calls);
+    }
+}
+
+/// `text/engine/src/lines/prepare.rs`, whether the parts of a paragraph with a
+/// directional override have one base direction, which each part answers as it is joined.
+/// The step that ended the join compared the base of every character, 3.97 million
+/// instructions at 1,048,576. Seeded by `seeds/bases-compared-whole.patch`.
+#[test]
+#[ignore = "release arm64 macOS instruction readings; run alone"]
+fn an_overridden_paragraph_is_joined_a_bounded_part_a_poll_at_1_048_576_characters() {
+    let (axis, cap) = edge("chars:bidi-override");
+    for size in [cap / 4, cap] {
+        published(axis, size);
+        let calls = thrice(|t| scripts::kept((axis.build)(size), scripts::Kind::First, t));
+        under("kept", size, axis, &calls);
     }
 }
 
@@ -756,7 +829,9 @@ fn inline_tables_stay_bounded_at_the_product_edge() {
     }
 }
 
-/// The worst failed-reply poll, with its own local shaping rather than host work.
+/// The worst failed-reply poll, with its own local shaping rather than host work. The
+/// safety flags of the run it shapes are read in parts. Seeded by
+/// `seeds/safety-flags-read-whole.patch`.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn failed_replies_stay_bounded_at_the_product_edge() {
@@ -782,6 +857,23 @@ fn failed_replies_stay_bounded_at_the_product_edge() {
     }
 }
 
+/// `text/engine/src/lines/prepare.rs`, the levels of a right-to-left paragraph: each
+/// character's is compared with the base level as its width is read. Seeded by
+/// `seeds/levels-scanned-whole.patch`.
+#[test]
+#[ignore = "release arm64 macOS instruction readings; run alone"]
+fn a_right_to_left_paragraph_is_prepared_a_bounded_part_a_poll_at_1_048_576_characters() {
+    let (_, cap) = edge("chars:long-word");
+    for size in [cap / 8, cap] {
+        let expected = |lines: &[LineRecord]| lines.len() == 1 && lines[0].glyphs.len() == size;
+        let build = || worlds::right_to_left(size);
+        laid_out("right to left", size, "characters", &build, &expected);
+    }
+}
+
+/// `text/engine/src/lines/prepare.rs`, whether a paragraph's runs follow each other at
+/// its base level, which each run answers as it is shaped. Seeded by
+/// `seeds/runs-compared-whole.patch`.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn fallback_runs_stay_bounded_at_the_product_edge() {

@@ -95,6 +95,55 @@ fn letter_spacing_links_only_the_editor_that_draws_it() {
 }
 
 #[test]
+fn only_a_plan_that_cuts_a_line_in_its_middle_links_the_cut() {
+    for (cut, linked) in [("ellipsis", false), ("-exact-middle", true)] {
+        let view = format!(
+            r#"text "lesson-01.pdf" white-space="nowrap" overflow="hidden" text-overflow="{cut}""#
+        );
+        let swift = host_without("").emit(&plan(&view)).unwrap().swift;
+        assert_eq!(swift.contains("func cutsMiddle("), linked, "{cut}");
+    }
+}
+
+#[test]
+fn only_a_plan_with_room_between_lines_links_it() {
+    for (height, linked) in [("1.5", false), ("\"-exact-gap(4px)\"", true)] {
+        let plan = plan(&format!("text \"One\" line-height={height}"));
+        let mut sources = Vec::new();
+        super::super::swift_link::text_sources(&mut sources, true, true, &plan, false);
+        for files in [
+            sources,
+            host_without("").emit(&plan).unwrap().required_sources,
+        ] {
+            let room = files.iter().any(|path| path.ends_with("LineRoom.swift"));
+            assert_eq!(room, linked, "{height}: {files:?}");
+        }
+    }
+}
+
+/// An update can bring a value to an app that takes updates.
+#[test]
+fn an_app_that_takes_updates_links_the_values_of_a_text() {
+    for reloadable in [false, true] {
+        let mut hosts = super::super::swift_link::select_opt_in_hosts(
+            &plan("text \"01.pdf\""),
+            &super::super::root().join("apps/hello"),
+            false,
+            false,
+            reloadable,
+            &mut Vec::new(),
+            &super::super::core_product::Selected::of(&super::super::BuildAction::Link),
+        )
+        .unwrap();
+        assert_eq!(hosts.middle_ellipsis, reloadable);
+        (hosts.worker_engine, hosts.typography) = (true, true);
+        let mut swift = String::new();
+        hosts.emit(&mut swift);
+        assert_eq!(swift.contains("func workerLineRoom("), reloadable);
+    }
+}
+
+#[test]
 fn seeded_each_missing_need_is_refused_by_name() {
     let views = [
         (
@@ -334,6 +383,72 @@ fn seeded_host_commands_work_with_a_plan_that_has_no_commands_yet() {
 }
 
 #[test]
+fn a_focus_command_for_a_box_needs_the_command_drain() {
+    let plan = contract::compile(
+        r#"component App:
+  state last = ""
+  action hear(key: string):
+    last = key
+  action go:
+    focus("box")
+  view:
+    column:
+      button "Go" press=go
+      view id="box" tabindex=0 keydown=hear
+"#,
+    )
+    .unwrap();
+    let missing = refusals(host_without("command_drain"), &plan);
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert_eq!(missing[0].0, "command_drain");
+    let bindings = host_without("").emit(&plan).unwrap();
+    for file in [
+        "apple/keyboard/KeySurface.swift",
+        "apple/swift/TakeFocus.swift",
+    ] {
+        let path = crate::root().join(file);
+        let linked = bindings.required_sources.iter().filter(|f| **f == path);
+        assert_eq!(linked.count(), 1, "{file}");
+    }
+}
+
+#[test]
+fn a_reveal_that_names_an_action_brings_the_way_its_answer_takes() {
+    let source = |then: &str| {
+        let plan = format!(
+            r#"component App:
+  state last = ""
+  action finished(outcome: string):
+    last = outcome
+  action show:
+    scrollIntoView("end"{then})
+  view:
+    scroll height=100:
+      column id="end" height=300
+"#
+        );
+        contract::compile(&plan).unwrap()
+    };
+    let host = || Host::default().scroll().command_drain();
+    for (then, answered) in [("", false), (", then=finished", true)] {
+        let plan = source(then);
+        let refused = refusals(host(), &plan);
+        assert_eq!(
+            refused.iter().any(|(method, _)| method == "native_hints"),
+            answered
+        );
+        let bindings = host().native_hints().emit(&plan).unwrap();
+        for file in [
+            "apple/swift/NativeInput.swift",
+            "apple/swift/RevealFollowing.swift",
+        ] {
+            let file = crate::root().join(file);
+            assert_eq!(bindings.required_sources.contains(&file), answered);
+        }
+    }
+}
+
+#[test]
 fn seeded_editor_commands_bring_their_sources() {
     let plan = plan(
         r#"column:
@@ -350,6 +465,19 @@ fn seeded_editor_commands_bring_their_sources() {
     ] {
         let path = crate::root().join(file);
         assert!(bindings.required_sources.contains(&path), "{file}");
+    }
+}
+
+#[test]
+fn seeded_only_a_plan_with_aria_expanded_links_the_state_of_a_disclosure() {
+    let field = "column:\n      input aria-label=\"Name\"";
+    let both = format!("{field}\n      button \"More\" aria-expanded=open press=go");
+    for (body, linked) in [(field, false), (&both, true)] {
+        let bindings = host_without("").emit(&plan(body)).unwrap();
+        for file in ["Disclosure", "HiddenEditor"] {
+            let path = crate::root().join(format!("apple/swift/{file}.swift"));
+            assert_eq!(bindings.required_sources.contains(&path), linked, "{file}");
+        }
     }
 }
 
@@ -516,7 +644,7 @@ fn a_field_that_can_cut_or_refuse_an_edit_inserts_its_own_paste() {
                 .contains("typealias PlatformTextField = LimitedTextField")
                 && linked
                     .swift
-                    .contains("final class LimitedTextField: UITextField {"),
+                    .contains("class LimitedTextField: UITextField {"),
             limited,
             "{attributes}"
         );

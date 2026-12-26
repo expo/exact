@@ -468,7 +468,42 @@ fn grouped_reorder_has_one_keyed_card_and_one_matching_grip() {
     let section = &source[start..end];
     for mapped in [true, false] {
         compile(source, mapped).unwrap();
+        let records = |key: &str| {
+            let source = source
+                .replace(
+                    "component App:",
+                    "type Agent = { id: string, rank: number }\n\nfn agents(rows: string[]) -> Agent[] = rows.map(r => Agent(id=r, rank=1))\n\ncomponent App:",
+                )
+                .replace("name, i in rows key=name", &format!("a, i in agents(rows) key={key}"))
+                .replace("${name}", "${a.id}");
+            source.replace("text name", "text a.id")
+        };
+        compile(&records("a.id"), mapped).unwrap();
+        let row = "          for name, i in rows key=name:\n";
+        let title = "              text name\n";
+        let still = "          row:\n            text \"Still\"\n";
+        let beside = |before: &str, after: &str| {
+            source
+                .replace(row, &format!("{before}{row}"))
+                .replace(title, &format!("{title}{after}"))
+        };
+        let add = "          if rows.length < 9:\n            button \"Add\"\n";
+        let others = format!("          for name in rows key=name:\n            row:\n{title}");
+        for (before, after) in [(still, ""), ("", still), ("", add), (add, &others)] {
+            let source = beside(before, after);
+            compile(&source, mapped).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+        }
+        let keyed = &section[section.find(row).unwrap()..];
         for bad in [
+            // A row between rows that move has no place that a drop could name.
+            beside("", &format!("{still}{keyed}")),
+            beside("", "          row:\n            box reorderFor=\"items\"\n"),
+            // A component inside a list is read in place, so its grip counts.
+            beside(
+                "",
+                "          row:\n            Grip()\n            text \"Still\"\n",
+            ) + "\ncomponent Grip:\n  view:\n    column reorderFor=\"items\" width=44 height=44\n",
+            records("a.rank"),
             format!("{source}{section}"),
             source.replace("key=name", "key=i"),
             source.replace("reorderFor=\"items\"", "reorderFor=\"elsewhere\""),

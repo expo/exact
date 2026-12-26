@@ -42,6 +42,10 @@ mod expect_no_failures_tests;
 mod focus_tests;
 #[path = "test_driver_tests/host_styles_tests.rs"]
 mod host_styles_tests;
+#[path = "test_driver_tests/hostless_tests.rs"]
+mod hostless_tests;
+#[path = "test_driver_tests/inert_dialog_tests.rs"]
+mod inert_dialog_tests;
 #[path = "test_driver_tests/live_read_tests.rs"]
 mod live_read_tests;
 #[path = "test_driver_tests/menu_tests.rs"]
@@ -52,25 +56,35 @@ mod mutation_guide_tests;
 mod off_screen_tests;
 #[path = "test_driver_tests/script_http_tests.rs"]
 mod script_http_tests;
+#[path = "test_driver_tests/script_secrets_tests.rs"]
+mod script_secrets_tests;
 #[path = "test_driver_tests/source_error_code_tests.rs"]
 mod source_error_code_tests;
 #[path = "test_driver_tests/state_literal_tests.rs"]
 mod state_literal_tests;
+#[path = "test_driver_tests/step_limit_tests.rs"]
+mod step_limit_tests;
 #[path = "test_driver_tests/stream_tests.rs"]
 mod stream_tests;
 #[path = "test_driver_tests/tap_name_tests.rs"]
 mod tap_name_tests;
+#[path = "test_driver_tests/unusable_reply_tests.rs"]
+mod unusable_reply_tests;
 
 #[path = "test_driver_tests/back_guard_tests.rs"]
 mod back_guard_tests;
 #[path = "test_driver_tests/reload_tests.rs"]
 mod reload_tests;
+#[path = "test_driver_tests/remember_layout_tests.rs"]
+mod remember_layout_tests;
 
 #[path = "test_driver_tests/scrollend_tests.rs"]
 mod scrollend_tests;
 
 #[path = "test_driver_tests/authored_scroll_tests.rs"]
 mod authored_scroll_tests;
+#[path = "test_driver_tests/long_reply_tests.rs"]
+mod long_reply_tests;
 #[path = "test_driver_tests/refusal_tests.rs"]
 mod refusal_tests;
 #[path = "test_driver_tests/select_text_tests.rs"]
@@ -162,7 +176,7 @@ fn verification_replay_opens_the_origin_notes_collection() {
         call(&client, Op::DragOffer("add".into())).unwrap(),
         Answer::DragOffer(Err(_))
     ));
-    let sources = crate::authored::Sources::read(&app).unwrap();
+    let sources = crate::authored::Sources::read(&app, None).unwrap();
     let source_revision = sources.publication_contract_revision().unwrap();
     let refusal = client
         .call(Op::MountedAtRevision {
@@ -577,6 +591,11 @@ fn the_failure_test_session_omits_callers_in_verification_mode() {
     };
     check(CompileMode::Development, 2);
     check(mode, 0);
+    // `exact test` asks for no declaration, so its sessions read no sources.
+    let authored = CompileMode::Authored;
+    let site = |client: &mut Client, _| call(client, Op::PublishedSite("a".into()));
+    let (site, _) = run(&dir.0, crate::built_carrier(), &tests[0], authored, site).unwrap();
+    assert!(matches!(site, Answer::PublishedSite(Err(_))), "{site:?}");
 }
 
 /// A component file run standalone (LLP 1191 S4b): `Card` owns a resource
@@ -631,6 +650,7 @@ fn request(cwd: &Path, file: &str) -> exact_op::Request {
         verb: "test",
         host: None,
         target: Some(file.into()),
+        more: vec![],
         flags: Default::default(),
         args: Default::default(),
         argv: vec![],
@@ -855,7 +875,9 @@ fn hostless_test_runs_type_and_request_assertions_on_notes() {
         "apps/notes tests must pass under exact test: {:?}",
         outcome.findings
     );
-    assert_eq!(outcome.text, "5 tests, 0 failed");
+    let source = std::fs::read_to_string(notes.join("app.test.contract")).unwrap();
+    let tests = source.lines().filter(|l| l.starts_with("test ")).count();
+    assert_eq!(outcome.text, format!("{tests} tests, 0 failed"));
 }
 
 #[test]

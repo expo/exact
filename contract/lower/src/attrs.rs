@@ -658,6 +658,9 @@ impl Lowerer<'_> {
                     };
                     let (code, ty) = self.typed_value(value, scope, locals, motion)?;
                     self.check_style(a, rows, &ty, font, scope)?;
+                    if *rows == [StyleId::Scale] {
+                        self.check_factors(a, &ty, siblings, scope)?;
+                    }
                     code
                 };
                 for &row in rows {
@@ -683,6 +686,11 @@ impl Lowerer<'_> {
                 if prop == PropId::AccessibilityDefaultFocus {
                     if let Some(sites) = &mut self.sites {
                         sites.default_focus.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::NeutralValue {
+                    if let Some(sites) = &mut self.sites {
+                        sites.neutral_value.get_or_insert(a.span);
                     }
                 }
                 if prop == PropId::LiftInset {
@@ -766,6 +774,15 @@ impl Lowerer<'_> {
                     asm.str(self.b.str("\n"));
                     asm.call(exact_plan::Stdlib::Join);
                     ty = Ty::String;
+                }
+                // A checked choice is a string to the host (LLP 1196 D2a).
+                if prop == PropId::Value && matches!(tag, "select" | "option") {
+                    if let Ty::Id(_, carrier) = ty {
+                        if carrier == contract_syntax::IdCarrier::Number {
+                            asm.call(exact_plan::Stdlib::ToString);
+                        }
+                        ty = Ty::String;
+                    }
                 }
                 values::check_prop_value(&self.cx, &a.name, value, a.span, prop, &ty)?;
                 if let Some(key) = computed_keys {

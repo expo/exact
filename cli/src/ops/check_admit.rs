@@ -54,7 +54,7 @@ pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagn
         );
     }
     // `check_standalone` already requires the compiler for a data actor.
-    if ctx.host != "ios"
+    if !matches!(ctx.host, "ios" | "android")
         || verb != "check"
         || ctx
             .map
@@ -65,7 +65,8 @@ pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagn
     }
     if let Err(e) = exact_js_ts_build::Tools::resolve() {
         let message = format!(
-            "Skipped compiling app.ts. The standalone iOS build requires the TypeScript tools. {e}"
+            "Skipped compiling app.ts. A build for {} requires the TypeScript tools. {e}",
+            ctx.host
         );
         return Some(Diagnostic::new(ids::CHECK_WARNING, message).actual(e.code()));
     }
@@ -104,7 +105,7 @@ pub(super) fn linux_findings(
     let mut video = linux::VIDEO_REFUSAL.to_owned();
     if message != video {
         let links = [
-            linux::desktop_links(),
+            linux::window_links(plan),
             linux::providers::links(plan),
             linux::account::links(plan),
             linux::delivery::live_links(),
@@ -137,9 +138,11 @@ pub(super) fn linux_findings(
             &missing,
             &sites,
             |key, _, _| {
-                binding_repair(key)
-                    .is_none()
-                    .then(|| format!("Remove `{key}` from the Linux entry."))
+                let remove = || format!("Remove `{key}` from the Linux entry.");
+                if key == "command.hideWindow" {
+                    return Some(format!("{} {}", remove(), linux::HIDE_REPAIR));
+                }
+                binding_repair(key).is_none().then(remove)
             },
             findings,
         );
@@ -177,6 +180,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "command.requestFullscreen" | "handlers.event.fullscreenchange" => "Remove this use from the native entry. Only the web can show an individual element full screen.",
         "command.exitFullscreen" => "Remove this call from this entry. Only the web and macOS support it.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
+        "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => "Only the web answers what is under a point. Put the handler on each element that can be under it, or compare the point with `frame(id)`.",
         "command.format" => FORMAT_REPAIR,
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.fit" => "Omit `text-fit`. `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"` cuts off a long line at its font size.",
@@ -186,14 +190,16 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",
         "value.style.control_size" => exact_apple_tool::admit::CONTROL_SIZE_HINT,
         "style.control_size" => "Omit `-exact-control-size` to use the default size for this control.",
+        "style-binding.control-inheritance" => "Give this control a fixed `direction` and `appearance`. A native text field follows the direction of the words in it.",
         "handlers.event.paste" => "Use `input` or `change` to read the updated field value, including pasted text.",
         "prop.decorations" => "Omit `decorations` to keep the plain editable text on this host.",
         "value.SwipeActions" => "Use explicit action buttons on this host. SwipeActions requires iOS or macOS.",
-        "node.Audio" => "Omit audio from this entry. Use audio on the web, on Android or in a standalone iOS app. On Android, omit its event handlers and `currentTime`.",
+        "node.Audio" => "Omit audio from this entry. Use audio on the web, on Android or in a standalone iOS app. On Android, omit `currentTime`.",
+        "handlers.player-target" => "Put this handler on a `video` or an `audio`.",
         "prop.audiovisualBackgroundPlaybackPolicy" => "Remove audiovisualBackgroundPlaybackPolicy from this entry. Background video playback requires the web or a standalone iOS or Android app.",
         "prop.wakelock" => "Omit `wakelock`. This target cannot keep the screen awake on request.",
         "prop.orientationlock" => "Omit `orientationlock`. This target cannot change the orientation policy for a mounted view.",
-        _ => return exact_core_plan::locale_repair(key).or_else(|| exact_core_plan::lists::repair_for(key)),
+        _ => return exact_core_plan::lists::repair_for(key),
     })
 }
 
@@ -443,9 +449,7 @@ pub(super) fn push_admission_missing(
             None => ranges_for_key(ctx, &sources, key),
         };
         let uses = occurrences(count);
-        let (msg, hint) = if let Some(repair) =
-            exact_core_plan::native_tables::video_repair(key, host)
-        {
+        let (msg, hint) = if let Some(repair) = exact_core_plan::native_tables::video_repair(key) {
             let message =
                 format!("The `{host}` player cannot apply this setting ({uses}). {repair}");
             (message, Some(repair))
@@ -454,10 +458,6 @@ pub(super) fn push_admission_missing(
         })) {
             let hint = "Keep `user-select=\"text\"` and put the action on a separate button on iOS. macOS and the web support both on the same paragraph.";
             (format!("On iOS, a context menu (`contextmenu` or `contextPopover`) and `user-select=\"text\"` need the same long press to open the context menu and the edit menu. {hint}"), Some(hint.into()))
-        } else if host == "ios" && key == "handlers.event.paste" {
-            let repair = format!("{} For attachments from Files, use a separate image picker (`input type=\"file\" accept=\"image/*\" change=picked`).", binding_repair(key).unwrap_or_default());
-            let message = format!("iOS does not support `paste=` handlers ({uses}). {repair}");
-            (message, Some(repair))
         } else {
             let hint = guidance_for(key, count, sites).or_else(|| binding_repair(key).map(String::from));
             let mut msg = format!("{host} host does not admit `{key}` ({uses})");
@@ -697,6 +697,11 @@ fn span_to_range(
 
 #[test]
 fn select_repairs_distinguish_host_support_from_invalid_children() {
+    for name in ["elementFromPoint", "elementsFromPoint"] {
+        assert!(binding_repair(&format!("stdlib.{name}"))
+            .unwrap()
+            .contains("Only the web"));
+    }
     assert!(binding_repair("select.options")
         .unwrap()
         .contains("button for each choice"));

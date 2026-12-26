@@ -2,6 +2,7 @@
 use super::*;
 use crate::sites::{node_bindings, BindingKey};
 
+mod census;
 mod events;
 mod literals;
 mod resources;
@@ -20,7 +21,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     use alloc::collections::{BTreeMap, BTreeSet};
     use exact_core::style_ir::StylePropId as P;
     use exact_core::vm::KeyTable;
-    use exact_plan::{BindingsId, Code, EventKind as E, NodesId, StrId};
+    use exact_plan::{BindingsId, Code, EventKind as E, NodesId};
     use vocab::{NodeType, PropId, StyleId};
     use AdmissionHost::{AndroidCanvas, AppKit, UIKit};
     use AdmissionSite::NodeBinding;
@@ -35,8 +36,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let uikit = native_tables::uikit_scene(host, links.style_column);
     let apple = uikit || host == AppKit;
     let words = SELECT & PROPERTY_WORDS != 0;
-    let commands = SELECT & HOST_COMMANDS != 0;
-    let one_way_url = commands && url_opener(host, apple, preview);
     #[cfg(not(exact_core_no_std))]
     let native = !links.native.is_some_and(|t| t.style_snapshot);
     let support = |a: &mut Admission, duplicate_layout: bool| {
@@ -65,73 +64,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     {
         a.count_str("layout.text-root", 1, false);
     }
-    let sources = DATA.then(|| Sources::new(p));
-    // Support depends on the key and links, so check it once after the census.
-    let mut record = |key: &str, n| a.count_str(key, n, true);
-    if (!DATA || links.data.is_none()) && needs_data(p) {
-        record("resources.unlinked", 1);
-    }
-    let mutation_slots: BTreeSet<_> = if DATA {
-        resources::inspect::<SELECT>(p, &links, host, &mut site, &mut record);
-        p.mutations.iter().map(|m| m.slot).collect()
-    } else {
-        Default::default()
-    };
-    for (key, n) in p.section_counts() {
-        if theme::skips_table(links, key) {
-            continue;
-        }
-        record(key, n);
-    }
-    // A theme entry can change every node. Check even the rows no literal names.
-    if let (false, Some(theme)) = (p.theme.is_empty(), links.theme) {
-        if !theme.contextual {
-            let scale = host.uikit_viewport(links.style_column);
-            let contextual = |r: &exact_plan::ThemeRow| {
-                let name = p.str(r.name);
-                r.slices.len != 0
-                    || (theme.colour)(p, name).is_none()
-                        && (!p.str(r.role).is_empty()
-                            || theme::family(p, name).is_none()
-                                && theme::fixed_style(p, r, scale).is_none())
-            };
-            if !p.axes.is_empty() || p.theme.iter().any(contextual) {
-                record("theme.contextual", 1);
-            }
-        }
-    } else if !p.theme.is_empty() {
-        record("theme.unlinked", 1);
-    }
-    let skip_seq = |k: &str| theme::contextual(links) && k.starts_with("sequences.");
-    catalog::header(p, &mut |k| record(k, usize::from(!skip_seq(k))));
-    catalog::features(p, &mut |pr, v| {
-        if !skip_seq(pr) {
-            record(&catalog::qualified(pr, v), 1);
-        }
-    });
-    let writer = links.property_mask & CLIPBOARD_WRITER != 0;
-    let mut required = None;
-    let mut export = None;
-    let mut admits_clipboard = |site| {
-        (preview || host.supports_clipboard())
-            && links
-                .clipboard
-                .is_some_and(|check| check(p, site, writer, &mut required))
-    };
-    for row in &p.modules {
-        if !row.live && p.str(row.package).starts_with("local/") {
-            continue;
-        }
-        catalog::module_features(p, row, &mut |prefix, value| {
-            if prefix == "modules.send" && admits_clipboard(ClipboardSite::Module(row)) {
-                return;
-            }
-            let key = catalog::qualified(prefix, value);
-            let source = p.sources[row.source.0 as usize].name;
-            site(AdmissionSite::ModuleSource(source), &key);
-            record(&key, 1);
-        });
-    }
     // A large pool can contain few live bodies. Cap temporary decompression at
     // the maximum size of the dispatch cache (16 pages). Flat pools are borrowed.
     let pool = (const { SELECT & (STYLE_MASK | STATEFUL) != 0 }
@@ -144,90 +76,17 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         }
         None => p.code_at(c),
     };
-    // Products check even scalar bodies against the evaluator they link.
-    // Charge every reference when a body is shared.
-    let keep_codes = links.product.is_some() && links.body.admits.is_some();
-    let mut opcodes = [0; Opcode::WIRE_COUNT];
-    let mut calls = [0; Stdlib::ALL.len()];
-    let mut code_counts = KeyTable::<usize>::new();
-    p.each_step_body(&mut |body| {
-        if !keep_codes && pool.is_some() {
-            let bytes = code_at(body);
-            if code::Scan::scalar(&bytes).is_some() {
-                opcodes[bytes[0] as usize] += 1;
-                opcodes[Opcode::Return as usize] += 1;
-                return;
-            }
-        }
-        code_counts.bump_pair(body.offset, body.len);
-    });
-    for (offset, len, count) in code_counts.iter_pairs() {
-        scan.walk(&code_at(Code { offset, len }), |i| {
-            opcodes[i.op as usize] += count;
-            if i.op == Opcode::Call {
-                calls[i.args[0] as usize] += count;
-            }
-            if i.op == Opcode::Command {
-                let name = p.str(StrId(i.args[0] as u32));
-                let copy = i.args[1] == 1 && admits_clipboard(ClipboardSite::Command(name));
-                match (name, i.args[1]) {
-                    // An unreachable write needs no host command.
-                    _ if copy && (!writer || controls()) => {}
-                    _ if copy => record("command.copyText", count),
-                    _ if controls() && name != support::ROOT_FONT_COMMAND => {}
-                    (name, arity) if host.is_text_export(p, name, arity) => {
-                        if host.counts_text_export(p, &mut export) {
-                            record("command.saveFile.text", count)
-                        }
-                    }
-                    ("scrollBy", 2) => record("command.scrollBy.page", count),
-                    ("openURL", 2) if one_way_url => record("command.openURL.reply", count),
-                    ("setSelectionRange", 4) if commands && uikit => {
-                        record("command.setSelectionRange.direction", count)
-                    }
-                    _ => record(&format!("command.{name}"), count),
-                }
-            }
-            if DATA
-                && i.op == Opcode::StoreSlot
-                && mutation_slots.contains(&SlotsId(i.args[0] as u32))
-            {
-                record("mutations.assigned", count);
-            }
-            if i.op == Opcode::Send {
-                let sources = sources.as_ref();
-                resources::send::<DATA, SELECT>(
-                    p,
-                    links,
-                    sources,
-                    &i,
-                    count,
-                    &mut site,
-                    &mut record,
-                );
-            }
-        });
-    }
-    for (op, n) in Opcode::ALL
-        .into_iter()
-        .map(|op| (op, opcodes[op as usize]))
-        .filter(|&(_, n)| n != 0)
-    {
-        record(&format!("opcode.{op:?}"), n);
-    }
-    for (f, n) in Stdlib::ALL.into_iter().zip(calls).filter(|&(_, n)| n != 0) {
-        record(&format!("stdlib.{}", f.name()), n);
-    }
-    if (p.surface == "terminal" && links.style_column != Some(StyleColumn::Terminal))
-        || !matches!(p.surface.as_str(), "" | "gui" | "terminal")
-    {
-        record("surface.non-gui", 1);
-    }
-    // Custom font stacks and members (`plan.stacks`, `plan.stack_members`, `plan.families`,
-    // `plan.faces`) are carried directly to hosts by stack ordinal (`LLP 1019`).
-    if let (true, Some(sources)) = (DATA, sources.as_ref()) {
-        resources::completions(p, sources, controls(), &mut site, &mut record);
-    }
+    // Support depends on the key and links, so check it once after the census.
+    let mut record = |key: &str, n| a.count_str(key, n, true);
+    let code_counts = census::count::<DATA, SELECT>(
+        p,
+        links,
+        host,
+        scan,
+        (pool.is_some(), &code_at),
+        &mut site,
+        &mut record,
+    );
     events::inspect::<SELECT>(p, links, &mut record);
     crate::admission_support::check_derives(p, scan, &code_at, &mut record);
     let (order, _) = code::derive_order::<DATA, SELECT>(p, false).unwrap_or_else(|reason| {
@@ -239,9 +98,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         return Ok(a);
     }
     let nodes = p.nodes.len();
-    let limit = exact_core::vm::VmBudget::default().mount_limit();
     record("nodes.empty-revision", usize::from(nodes == 0));
-    record("nodes.boot-budget", nodes.saturating_sub(limit));
+    record(
+        "nodes.boot-budget",
+        nodes.saturating_sub(exact_core::launch::MOUNT_LIMIT),
+    );
     if SELECT & COMPONENTS == 0 || links.property_mask & COMPONENTS == 0 {
         record("components.unlinked", p.component_defs.len());
     }
@@ -607,7 +468,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         && !(matches!(rule, Lower::Metadata)
                             && b.kind == BindingKind::Style
                             && (b.id == exact_schema::StyleId::RotateAxis as u16
-                                || b.id == StyleId::Cursor as u16
+                                || b.is_style(StyleId::Cursor)
+                                || b.is_style(StyleId::FontSmoothing)
                                 || theme::contextual(links)
                                 || (SELECT & COMPONENTS != 0 && !p.component_defs.is_empty())))
                         && !(matches!(rule, Lower::ControlType) && theme::contextual(links))
@@ -758,11 +620,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     };
     let mut opt_outs = StyleOptOuts::new(mounts, if uikit { UIKit } else { host });
     opt_outs.preview = preview;
+    let leaf = |id: NodesId| is_leaf(id.0 as usize);
+    let hidden_content = opt_outs.mounts.hidden_content(&leaf);
     let filters = filters.filter(|_| (styled || controls()) && host == UIKit);
     let has_semantic_tag = words && has_prop(PropId::SemanticTag);
     let has_refreshing = has_prop(PropId::Refreshing);
     let has_submit = lookup("handlers.event.submit").is_some();
     let has_error = lookup("handlers.event.error").is_some();
+    let reports = AUDIO_REPORTS && (apple || host == AndroidCanvas);
+    let no_images = reports && !apple && !IMAGE_NODES && SELECT & links.property_mask & IMAGES == 0;
     #[cfg(feature = "desktop-audio")]
     let media = links
         .native
@@ -797,9 +663,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             lists::inspect::<SELECT>(p, node_id, links, target, &fixed_children, &mut record);
         }
         let opt_out = opt_outs.for_node(n);
-        if SELECT & BOUND_STYLE != 0
-            && control_ancestors.get(i) == Some(&true)
-            && n.bindings.iter().any(|id| {
+        if SELECT & BOUND_STYLE != 0 && control_ancestors.get(i) == Some(&true) {
+            let inherited = n.bindings.iter().find(|&id| {
                 let b = binding(id);
                 b.computed
                     && match rules.by_index(b.rule_idx).1.and_then(Lower::style) {
@@ -810,9 +675,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         ),
                         _ => false,
                     }
-            })
-        {
-            a.count_str("style-binding.control-inheritance", 1, true);
+            });
+            if let Some(id) = inherited {
+                let key = "style-binding.control-inheritance";
+                site(AdmissionSite::NodeBinding(node_id, id), key);
+                a.count_str(key, 1, true);
+            }
         }
         #[cfg(exact_native)]
         if has_semantic_tag
@@ -850,14 +718,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             name == Some("Video") && media.is_some_and(|t| native_tables::desktop_media(p, &n, t));
         #[cfg(not(feature = "desktop-audio"))]
         let listening = false;
-        let player = AUDIO_REPORTS && uikit && name == Some("Video");
+        let player = reports && name == Some("Video");
         if name == Some("Video") && !listening {
             let sound = native_tables::is_audio(p, &n);
             #[cfg(feature = "desktop-audio")]
             if media.is_some() && !sound {
                 a.count_str("node.UnsupportedVideo", 1, true);
             }
-            let plays = host == UIKit || host == AndroidCanvas && native_tables::plain_audio(p, &n);
+            let plays =
+                host == UIKit || host == AndroidCanvas && native_tables::unmoved_audio(p, &n);
             if sound && !(plays && native_tables::foreground_audio(p, &n)) {
                 a.count_str("node.Audio", 1, true);
             }
@@ -946,8 +815,16 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.error-target")
                 }
-                event if AUDIO_REPORTS && uikit && native_tables::player_event(event) => {
+                event if reports && native_tables::player_event(event) => {
                     (!player).then_some("handlers.player-target")
+                }
+                event if VIDEO_PICTURE && apple && native_tables::picture_event(event) => {
+                    (name != Some("Video")).then_some("handlers.picture-target")
+                }
+                // A player can bring this event to an app that has no images.
+                E::Error if no_images && name == Some("Image") => {
+                    *a.missing.entry("handlers.event.error".into()).or_default() += 1;
+                    None
                 }
                 E::Error if has_error && name != Some("Image") && !listening && !player => {
                     Some("handlers.error-target")
@@ -1128,7 +1005,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             let refused = match b.style_id() {
                 Some(StyleId::FieldSizing | StyleId::Resize) => !sites::editor_sizing(p, &n, &b),
                 #[cfg(exact_text_fit)]
-                Some(StyleId::Fit) => !sites::shrinks_one_line(p, node_id, &b),
+                Some(StyleId::Fit) => !sites::shrinks_one_line(p, node_id, &b, leaf),
                 _ => false,
             };
             if refused && rule.is_some() {
@@ -1228,17 +1105,24 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 && opt_out(&b) == Some(false)
                 && !(uikit
                     && links.native.is_some_and(|n| n.selection_groups)
-                    && selectable_group(p, node_id, &b))
-                && !(apple
+                    && selectable_group(p, node_id, &b, leaf)
+                    && (p.node(node_id).node_type != NodeType::Text as u8
+                        || runs::native_paragraph(
+                            &opt_outs.mounts,
+                            node_id,
+                            uikit,
+                            &mut glyph_sites,
+                        )))
+                && !((apple || host == AdmissionHost::AndroidCanvas)
                     && links.native.is_some_and(|n| n.selectable_paragraphs)
                     && selection_binding(p, &b)
                     && selectable_text::<SELECT>(p, node_id, host)
                     && (is_leaf(i)
-                        || !uikit
+                        || host == AppKit
                             && !split
-                                .get_or_insert_with(|| sites::split_paragraphs(&opt_outs.mounts))
+                                .get_or_insert_with(|| runs::split_paragraphs(&opt_outs.mounts))
                                 .contains(&node_id))
-                    && sites::native_paragraph(&opt_outs.mounts, node_id, uikit, &mut glyph_sites))
+                    && runs::native_paragraph(&opt_outs.mounts, node_id, uikit, &mut glyph_sites))
             {
                 mark(location, &format!("value.{bname}"), true);
             }
@@ -1286,9 +1170,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             if SELECT & links.property_mask & HIDDEN_TEXT != 0
                 && visibility::declaration(&b)
-                && !opt_outs
-                    .mounts
-                    .hidden_content(node_id, &|id| is_leaf(id.0 as usize))
+                && !hidden_content(node_id)
             {
                 mark(
                     location,

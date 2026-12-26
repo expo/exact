@@ -681,7 +681,7 @@ fn a_colour_keyframe_takes_the_designs_tokens() {
 }
 
 #[test]
-fn two_scale_factors_need_a_presenter_for_both_axes() {
+fn two_scale_factors_play_where_each_axis_has_a_track() {
     let source = r#"keyframes fill:
   from scale="1 100%"
   to scale="0 1"
@@ -694,13 +694,29 @@ component App:
     session.set_contract_overlay(&path, source);
     for target in ["web", "ios", "macos", "android", "linux", "windows"] {
         let result = session.check_target(&path, Some(target), &mut Default::default());
-        if target == "web" {
+        if matches!(target, "web" | "ios" | "macos") {
             result.unwrap();
         } else {
             let errors = result.err().expect(target);
             assert_eq!(errors[0].id, "lower-keyframes");
             assert!(errors[0].message.contains("one factor for both axes"));
             assert_eq!(errors[0].span.line, 3);
+        }
+    }
+}
+
+#[test]
+fn a_box_takes_two_scale_factors_where_its_host_scales() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../corpus/keyframes.contract");
+    for scale in ["\"1 0.5\"", "`${tall ? 1 : 0.5} 1`"] {
+        let source = format!(
+            "component App:\n  state tall = true\n  action flip:\n    tall = !tall\n  view:\n    button aria-label=\"Flip\" press=flip:\n      box scale={scale}\n"
+        );
+        let mut session = contract::CompileSession::new();
+        session.set_contract_overlay(&path, source);
+        for target in ["web", "ios", "macos", "android"] {
+            let result = session.check_target(&path, Some(target), &mut Default::default());
+            result.unwrap_or_else(|errors| panic!("{target} {scale}: {errors:?}"));
         }
     }
 }

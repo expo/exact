@@ -28,7 +28,10 @@ impl CompileError {
             .ok()?
             .to_string_lossy()
             .replace('\\', "/");
-        if let Ok(text) = crate::resolve::read_under(root, path) {
+        // The folder of the module can be a link, which its reader has checked.
+        let (module, name) = (path.parent()?.canonicalize(), path.file_name()?);
+        let text = module.and_then(|dir| crate::resolve::read_under(&dir, &dir.join(name)));
+        if let Ok(text) = text {
             if let Some((start, end)) = crate::edits::span_byte_range(&text, self.span) {
                 finding.range = Some(Range::in_text(file, &text, start, end));
             }
@@ -296,7 +299,8 @@ impl PackageRequirements {
 
 pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
     package.starts_with("local/")
-        || (package, group, name) == (local::webview::PACKAGE_ID, "views", local::webview::VIEW)
+        || group == "views" && local::standard_view(package).is_some_and(|v| v.name == name)
+        || (package, group, name) == (local::shader::PACKAGE_ID, "views", local::shader::SURFACE)
         || group == "streams"
             && matches!(
                 (package, name),
@@ -759,8 +763,14 @@ impl ModuleRequirements {
                         match grant {
                             GrantSpec::Capability { name: access }
                                 if name.starts_with("local/")
-                                    && matches!(targets, ["web"] | ["ios"])
-                                    && matches!(access.as_str(), "fs.read" | "fs.write") =>
+                                    && !targets.is_empty()
+                                    && targets.iter().all(|target| {
+                                        matches!(
+                                            (*target, access.as_str()),
+                                            ("web" | "ios", "fs.read" | "fs.write")
+                                                | ("macos", "fs.read")
+                                        )
+                                    }) =>
                             {
                                 check_temporary_files(issues, manifest, access);
                             }
@@ -775,6 +785,9 @@ impl ModuleRequirements {
                     }
                 }
             }
+        }
+        if name == local::contacts::PACKAGE_ID {
+            check_contacts_access(issues, manifest);
         }
         let config_path = format!("/config/{}", segment(name));
         if name == local::NOTIFICATIONS {
@@ -876,6 +889,40 @@ fn check_temporary_files(issues: &mut Issues<'_>, manifest: &Value, name: &str) 
             "/grants/-",
             name,
             format!("Add `{name} app:/tmp` to grants."),
+        );
+    }
+}
+
+/// The system's picker needs no access to the address book. An app-owned module can need it.
+fn check_contacts_access(issues: &mut Issues<'_>, manifest: &Value) {
+    let packages = roster(&manifest["packages"]);
+    if packages.keys().any(|name| name.starts_with("local/")) {
+        return;
+    }
+    let keys = [
+        ("/apple/permissions", "NSContactsUsageDescription"),
+        ("/permissions", "android.permission.READ_CONTACTS"),
+    ];
+    let entries = keys.into_iter().filter_map(|(parent, name)| {
+        manifest.pointer(parent)?.get(name)?;
+        Some((format!("{parent}/{name}"), name))
+    });
+    let grants = manifest["grants"].as_array().into_iter().flatten();
+    let grants = grants.enumerate().filter_map(|(index, grant)| {
+        let name = grant.as_str()?;
+        let line = name.split_whitespace().next()?;
+        (matches!(line, "contacts" | "device.contacts") || line.starts_with("contacts."))
+            .then(|| (format!("/grants/{index}"), name))
+    });
+    for (pointer, name) in entries.chain(grants) {
+        issues.named(
+            "manifest-value",
+            pointer,
+            name,
+            format!(
+                "Remove `{name}`. `{}` opens the system's picker, which gives the app only the contacts that a person chooses and needs no permission.",
+                local::contacts::SELECT
+            ),
         );
     }
 }

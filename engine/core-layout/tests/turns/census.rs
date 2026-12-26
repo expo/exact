@@ -72,6 +72,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
         &[
             "arena",
             "tree",
+            "refused",
             "with_lines",
             "published_child",
             "accepted_root",
@@ -87,7 +88,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
     (
         "LayoutJob",
         Outside,
-        &["compare_observations", "set_shaper"],
+        &["compare_observations", "set_shaper", "share_calculations"],
     ),
     // The job's own calls under its trait.
     ("Job", Outside, &["step", "deliver_shaping", "cancel"]),
@@ -164,6 +165,8 @@ const PLACES: &[(&str, Place, &[&str])] = &[
         Read,
         &[
             "has_builtin_leaf",
+            "width_refused",
+            "edits",
             "is_declined",
             "has_patched",
             "stands",
@@ -188,8 +191,10 @@ const PLACES: &[(&str, Place, &[&str])] = &[
         Within,
         &[
             "has_builtin",
+            "refuse_width",
             "try_answer",
             "mark_declined",
+            "note_misfit",
             "mark_transient_decline",
             "take_transient_decline",
             "truncate_obs",
@@ -250,6 +255,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "glyph_lines_styled",
             "button_symbol_missing",
             "inset_changes",
+            "refused",
         ],
     ),
     (

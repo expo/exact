@@ -23,15 +23,9 @@ component App:
     // in the shared list, which would admit the home query on the item route.
     spec.shared_queries.clear();
     // Exercise two destination parameters bound to the same source capture.
-    spec.redirects.push(StaticRedirect {
-        from_pattern: "/legacy/:oldId".into(),
-        to_route: "item".into(),
-        param_map: vec![
-            ("id".into(), "oldId".into()),
-            ("offset".into(), "oldId".into()),
-        ],
-        status: 308,
-    });
+    let captures = [["id", "oldId"], ["offset", "oldId"]];
+    let redirect = json!([["legacy", ":oldId"], "item", captures, 308]);
+    spec.redirects.push(redirect);
     spec
 }
 
@@ -89,7 +83,8 @@ fn resolve_rich_url(
 #[test]
 fn browser_urls_keep_pluses_distinct_from_encoded_spaces() {
     let mut spec = rich_codec_spec();
-    spec.routes[0].types.remove("tab").unwrap();
+    let types = spec.routes[0].row["types"].as_object_mut().unwrap();
+    types.remove("tab").unwrap();
     let raw = "/?tab=a+b%2Bc%20d";
     let result = eval_js_codec(&emit_codec(&spec), &[(raw, true), (raw, false)]);
     assert_eq!(result[0]["url"], "/?tab=a%2Bb%2Bc%20d");
@@ -138,6 +133,9 @@ fn compiled_codec_matches_location_for_fragments_typed_params_scoped_queries_and
         ("/?tab=bad", false),
         ("/items/1/2?tab=Open", false),
         ("/items/1/2?tab=Open", true),
+        ("/items/1/2?_gl=1*a&mode=Read&_=%ZZ&_ga&_contextual=1", true),
+        ("/items/1/2?_context=%2F", true),
+        ("/items/1/2?_outlet.side=%2F", true),
         ("/legacy/99?mode=Read#jump", false),
         ("/legacy/notanumber", false),
         ("/admin/users?role=Staff#row-1", false),
@@ -300,7 +298,8 @@ component NotFound:
     assert!(spec.has_route_scoped_queries());
     assert_eq!(spec.redirects.len(), 1);
     assert_eq!(plan.route_guards.len(), 1);
-    assert_eq!(spec.identity_queries, vec!["rev".to_string()]);
+    let note = spec.routes.iter().find(|r| r.name == "note").unwrap();
+    assert_eq!(note.row["idQ"], json!([["rev", ""]]));
 
     let codec_js = emit_for_plan(&plan);
     let reached = crate::resource::slots(&plan);
@@ -497,7 +496,7 @@ fn tabs_without_query_keys_encode_just_the_checked_context() {
         ("/items/7", false),
         ("/items/7?_context=%2F", false),
         ("/items/7?_context=%2Fother#part", false),
-        ("/items/7?extra=1&_context=%2Fother", true),
+        ("/items/7?_gl=1&_ga&_context=%2Fother", true),
         ("/items/7?extra=1", false),
         ("/items/7?id=8", false),
         ("/items/7?_context=%2F&_context=%2Fother", false),
@@ -536,6 +535,53 @@ fn tabs_without_query_keys_encode_just_the_checked_context() {
         assert_eq!(entry[0]["url"], "/saved?_context=%2Fother");
         assert!(!js.contains("const qPairs="));
     }
+}
+
+#[test]
+fn escaped_redirects_agree_between_location_and_the_browser() {
+    let source = r#"routes nav
+  home "/"
+  studio "/a%20b/studio"
+  item "/é/:id"
+  redirect "/old%20page" -> studio
+  redirect "/%61rchive/:id" -> item
+  redirect "/%3Aid/x" -> home
+component App
+  view
+    text top(nav).url
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let cases = [
+        ("/old%20page", "/a%20b/studio"),
+        ("/%6fld%20page", "/a%20b/studio"),
+        ("/archive/x%20y", "/%C3%A9/x%20y"),
+        ("/%c3%a9/1", "/%C3%A9/1"),
+    ];
+    let raw: Vec<_> = cases.iter().map(|(raw, _)| (*raw, false)).collect();
+    let results = eval_js_codec(&emit_for_plan(&plan), &raw);
+    for ((raw, expected), browser) in cases.iter().zip(results) {
+        assert_eq!(crate::routes::address(&plan, raw).unwrap(), *expected);
+        assert_eq!(browser["url"], *expected, "{raw}: {browser}");
+    }
+    // An escaped colon is text. It does not make this source match every first segment.
+    assert!(crate::routes::address(&plan, "/other/x").is_err());
+    let other = eval_js_codec(&emit_for_plan(&plan), &[("/other/x", false)]);
+    assert_eq!(other[0]["reason"], "UnknownRoute");
+    // A table of plain literals carries no code for escapes.
+    let plain = contract::compile(
+        &source
+            .replace("%20", "")
+            .replace("%61", "a")
+            .replace("%3A", "")
+            .replace('é', "e"),
+    )
+    .unwrap();
+    let js = emit_for_plan(&Plan::new(&plain));
+    assert!(
+        js.contains("target.parts.map(tp=>") && !js.contains("literals"),
+        "{js}"
+    );
 }
 
 #[test]
@@ -838,7 +884,7 @@ console.log(JSON.stringify({{
 fn numbered_queries_preserve_values_and_keep_other_names_closed() {
     let mut spec = rich_codec_spec();
     spec.shared_queries.push("tag".into());
-    spec.numbered_queries.push("tag".into());
+    spec.options.numbered_queries.push("tag".into());
     let js = emit_codec(&spec);
     let cases = [
         ("/?tag-327=%26&tag-1=one", true),
@@ -904,7 +950,7 @@ component App:
     let plain_params = super::super::location_params(&plain_plan);
     let plain_rows = super::super::location_rows(&plain_plan, &plain_params);
     assert!(exact_location::Routes::new(&plain_rows).is_err());
-    assert!(!CodecSpec::from_plan(&plain_plan).reserve_literals);
+    assert!(!CodecSpec::from_plan(&plain_plan).options.reserve_literals);
     assert!(!emit_for_plan(&plain_plan).contains("reservedPaths"));
 
     // With web_routes.reserved_literals enabled, literal wins its exact URL, shadowed capture
@@ -912,7 +958,7 @@ component App:
     // shadowed ancestor for /items/new/edit while keeping it for /items/newer/edit).
     let mut plan = Plan::new(&compiled);
     read_options(&mut plan, &json!({"web_routes":{"reserved_literals":true}})).unwrap();
-    assert!(CodecSpec::from_plan(&plan).reserve_literals);
+    assert!(CodecSpec::from_plan(&plan).options.reserve_literals);
     let params = super::super::location_params(&plan);
     let rows = super::super::location_rows(&plan, &params);
     let table = exact_location::Routes::with_reserved_literals(&rows, []).unwrap();

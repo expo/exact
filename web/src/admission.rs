@@ -12,21 +12,39 @@ use crate::{
     provenance,
 };
 
-/// Check a saved or unsaved Contract entry with the release web publisher.
+/// Check a saved or unsaved Contract entry with the web publisher.
 pub fn check_source(entry: &Path, source: &str) -> Vec<Diagnostic> {
     let mut session = contract::CompileSession::new();
     session.set_contract_overlay(entry, source);
     check_session(entry, &mut session)
 }
 
-/// Run web admission against the editor's entry and imported buffers.
+/// Run web admission against the editor's entry and imported buffers. The development page keeps
+/// parts that a release leaves out, so it can refuse an app that a release accepts.
 pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Vec<Diagnostic> {
+    let refused = |finding: &Diagnostic| finding.severity == exact_diag::Severity::Error;
+    let mut findings = check_build(entry, session, false);
+    if !findings.iter().any(refused) {
+        findings.extend(
+            check_build(entry, session, true)
+                .into_iter()
+                .filter(refused),
+        );
+    }
+    findings
+}
+
+fn check_build(
+    entry: &Path,
+    session: &mut contract::CompileSession,
+    development: bool,
+) -> Vec<Diagnostic> {
     let app = entry.parent().unwrap_or(Path::new("."));
     // The publisher uses a canonical root. The overlay itself may not exist on disk.
     let root = app.canonicalize().unwrap_or_else(|_| app.to_owned());
     let path = entry.file_name().map(|name| root.join(name));
     let entry = path.as_deref().unwrap_or(entry);
-    let compiled = match session.compile_path_mapped_with_omissions(entry, false) {
+    let compiled = match session.compile_path_mapped_with_omissions(entry, development) {
         Ok(compiled) => compiled,
         Err(errors) => {
             return errors
@@ -38,7 +56,7 @@ pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Ve
     let options = crate::Build {
         app: root.clone(),
         out: Default::default(),
-        development: false,
+        development,
         fragment: None,
     };
     let mut census = crate::census::Census::default();
@@ -53,6 +71,8 @@ pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Ve
                     || w.id == crate::diagnostic::SHARE_TARGET.name
                     || w.id == crate::diagnostic::MOTION_IGNORED.name
                     || w.id == crate::diagnostic::REPEATED_SHEET.name
+                    || w.id == crate::diagnostic::CANVAS_KEYBOARD.name
+                    || w.id == crate::diagnostic::KEPT_OFF.name
             })
             .collect(),
     };
@@ -117,7 +137,7 @@ pub(crate) fn snapshot_data(
     use crate::projection::props;
 
     let mut selected = Plan::new(plan);
-    selected.facts.route_arms = Some(crate::regions::selection(plan, runner));
+    selected.facts.route_arms = Some(crate::regions::selection(plan, runner)).into();
     for (site, node) in plan.nodes.iter().enumerate() {
         if !crate::regions::included(&selected, node.parent, node.arm) {
             continue;
@@ -320,6 +340,15 @@ fn authored_nodes(
                 crate::diagnostic::INPUT,
                 "A virtualized row moves with its window. Put the fixed box outside the `list`.",
                 "Move the box beside the virtualized list",
+            );
+            diagnostic.range = provenance::range(map, site, app).ok();
+            census.record_refusal(format!("node:{site}"), diagnostic);
+        }
+        if let Some(why) = crate::list_window::end_refusal(plan, exact_plan::NodesId(site as u32)) {
+            let mut diagnostic = refusal(
+                crate::diagnostic::INPUT,
+                why,
+                "Use a `list virtualized=true` with a height, or with `flex=1 min-height=0`, and one keyed row",
             );
             diagnostic.range = provenance::range(map, site, app).ok();
             census.record_refusal(format!("node:{site}"), diagnostic);
@@ -594,6 +623,20 @@ pub(crate) fn account_refusal(name: &str, range: Option<exact_diag::Range>) -> D
     diagnostic
 }
 
+/// Whether a loop repeats a site that answers events or changes with the state. On a route with its
+/// own local actions, only what those write changes.
+pub(crate) fn repeats_active(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    let active = || {
+        !node.handlers.is_empty()
+            || crate::plan::bindings(plan, node).any(|b| {
+                !crate::projection::props::fixed_markup(plan, node, &b)
+                    && crate::active::reads_changing_state(plan, b.expr)
+                    && (!plan.facts.local_actions || crate::active::depends_on_route(plan, b.expr))
+            })
+    };
+    plan.repeated(node.arm) && active() && !crate::bindings::dead_length_site(plan, node)
+}
+
 pub(crate) fn admit_static(
     plan: &Plan,
     map: &contract::SourceMap,
@@ -608,12 +651,7 @@ pub(crate) fn admit_static(
         if let Some(probe) = &routed {
             crate::bindings::styles::static_route_lengths(probe, &node, census);
         }
-        let active = !node.handlers.is_empty()
-            || crate::plan::bindings(plan, &node).any(|b| {
-                !crate::projection::props::fixed_markup(plan, &node, &b)
-                    && crate::active::reads_state(plan, b.expr)
-            });
-        if active && plan.repeated(node.arm) && !crate::bindings::dead_length_site(plan, &node) {
+        if repeats_active(plan, &node) {
             let d = refusal(
                 crate::diagnostic::REPEATED,
                 format!("Node {site} is an active site inside a repeated region"),

@@ -16,6 +16,11 @@ import AppKit
     acceptsPointer ? super.hitTest(point) : nil
   }
 
+  override func mouseDown(with event: NSEvent) {
+    super.mouseDown(with: event)
+    passMacDoubleClick(self, event)
+  }
+
   static func display(_ reader: MacParagraph, _ source: NSAttributedString) {
     guard let storage = reader.textStorage else { return }
     let text = placeAtoms(reader.links?.applying(.link, to: source) ?? source, reader)
@@ -71,15 +76,18 @@ import AppKit
         text.links = links
         display(text, view.readerText(label))
       }
+      label.smoothing.apply(to: text)
       let clamp = label.clamp
       let mode: NSLineBreakMode =
         label.ellipsis && clamp > 0
-        ? .byTruncatingTail : (label.clips ? .byClipping : .byWordWrapping)
+        ? (label.cutsMiddle ? .byTruncatingMiddle : .byTruncatingTail)
+        : (label.clips ? .byClipping : .byWordWrapping)
       if container.maximumNumberOfLines != clamp { container.maximumNumberOfLines = clamp }
       if container.lineBreakMode != mode { container.lineBreakMode = mode }
     }
     if text.isSelectable != enabled { text.isSelectable = enabled }
     text.setAccessibilityHidden(view.axHidden)
+    nameMacText(text, snapshot, id)
     text.setAccessibilityIdentifier(view.axIdentifier)
     text.bindOwner(host, id)
     text.selectionWatch.bind(host, id, view, text)

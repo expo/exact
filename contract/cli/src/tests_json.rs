@@ -1,6 +1,8 @@
 //! The tests as JSON for the driver (LLP 1012).
 
-use contract_syntax::{DuringOp, Expr, FetchCheck, LayoutOperand, Step, TapForm, TestDecl};
+use contract_syntax::{
+    DuringOp, Expr, FetchCheck, LayoutBox, LayoutOperand, Step, TapForm, TestDecl,
+};
 
 /// A JSON string.
 fn q(s: &str, out: &mut String) {
@@ -398,6 +400,10 @@ fn step_json(step: &Step, s: &mut String) {
             }
             s.push_str(&format!(",\"times\":{times}"));
         }
+        Step::FailSecret { name, .. } => {
+            s.push_str("{\"op\":\"fail-secret\",\"name\":");
+            q(name, s);
+        }
         Step::DeferSend { slot, .. } | Step::ReleaseSend { slot, .. } => {
             let op = if matches!(step, Step::DeferSend { .. }) {
                 "defer-send"
@@ -449,6 +455,17 @@ fn step_json(step: &Step, s: &mut String) {
         } => {
             s.push_str("{\"op\":\"release-fetch\",\"prefix\":");
             fetch_filter(prefix, method, s);
+            if let Some(times) = times {
+                s.push_str(&format!(",\"times\":{times}"));
+            }
+        }
+        Step::DeferCall { source, .. } => {
+            s.push_str("{\"op\":\"defer-call\",\"source\":");
+            q(source, s);
+        }
+        Step::ReleaseCall { source, times, .. } => {
+            s.push_str("{\"op\":\"release-call\",\"source\":");
+            q(source, s);
             if let Some(times) = times {
                 s.push_str(&format!(",\"times\":{times}"));
             }
@@ -600,6 +617,12 @@ fn step_json(step: &Step, s: &mut String) {
             s.push_str("{\"op\":\"expect-focused\",\"target\":");
             q(target, s);
         }
+        Step::RememberLayout { target, name, .. } => {
+            s.push_str("{\"op\":\"remember-layout\",\"target\":");
+            q(target, s);
+            s.push_str(",\"name\":");
+            q(name, s);
+        }
         Step::ExpectLayout {
             target,
             dimension,
@@ -608,8 +631,8 @@ fn step_json(step: &Step, s: &mut String) {
             tolerance,
             ..
         } => {
-            s.push_str("{\"op\":\"expect-layout\",\"target\":");
-            q(target, s);
+            s.push_str("{\"op\":\"expect-layout\",");
+            layout_box(target, s);
             s.push_str(&format!(
                 ",\"dimension\":\"{dimension}\",\"comparison\":\"{}\",\"value\":",
                 comparison_name(*comparison)
@@ -621,8 +644,8 @@ fn step_json(step: &Step, s: &mut String) {
                     dimension,
                     offset,
                 } => {
-                    s.push_str("{\"target\":");
-                    q(target, s);
+                    s.push('{');
+                    layout_box(target, s);
                     s.push_str(",\"dimension\":");
                     q(dimension, s);
                     if let Some(offset) = offset {
@@ -976,6 +999,15 @@ fn property_value(v: &contract_syntax::PropertyValue, s: &mut String) {
         V::Some => s.push_str("{\"kind\":\"some\"}"),
         V::EmptyList => s.push_str("{\"kind\":\"empty-list\"}"),
     }
+}
+
+fn layout_box(target: &LayoutBox, s: &mut String) {
+    let (key, value) = match target {
+        LayoutBox::Live(target) => ("target", target),
+        LayoutBox::Remembered(name) => ("remembered", name),
+    };
+    s.push_str(&format!("\"{key}\":"));
+    q(value, s);
 }
 
 fn comparison_name(comparison: contract_syntax::StateComparison) -> &'static str {

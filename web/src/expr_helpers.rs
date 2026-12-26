@@ -102,6 +102,12 @@ helpers! {
         "const[n,a,b]=red(x,h),v=n&1?-kS(a,b,1):kC(a,b);return n&2?-v:v}"
     ),
     Fixed => "const $fixed=(n,d)=>isFinite(n)?n.toFixed(d):'';",
+    // A count past 2**53 prints every digit of its exact value.
+    Units => concat!(
+        "const $units=(n,d)=>{if(!Number.isInteger(n))return'';",
+        "const s=BigInt(n<0?-n:n).toString().padStart(d+1,'0'),i=s.length-d;",
+        "return(n<0?'-':'')+s.slice(0,i)+(d?'.'+s.slice(i):'')};",
+    ),
     Decimal => concat!(
         "const $group=Intl.NumberFormat('en-US').format;",
         "const $decimal=n=>Number.isFinite(n)?$group(n):'';",
@@ -117,6 +123,9 @@ helpers! {
     ),
     Range => range_source(false, false),
     RangeLimit => range_source(false, true),
+    // A development page stops where the native hosts stop. It counts each outermost
+    // list call with what its callback does, so it never stops at work that they accept.
+    ListSteps => include_str!("list-steps.js"),
     // Adding a day to a positive remainder can round a fractional offset up to the next minute.
     Time => "const $time=(t,o,s)=>{const w=Math.trunc(t)+o*6e4;if(!(Math.abs(o)<=1080&&w>=-621355968e5&&w<=253402300799999))return'';const m=(w%864e5+(w<0?864e5:0))%864e5/6e4|0,h=m/60|0,d=h%12||12;return(s=='2-digit'&&d<10?'0':'')+d+':'+String(m%60).padStart(2,'0')+(h<12?' AM':' PM')};",
     Sort => "const $sort=(a,k,d)=>{const c=(x,y)=>(x=x!==x?0:x,y=y!==y?0:y,x<y?-1:x>y?1:0);return a.map((_,i)=>i).sort((i,j)=>d?c(k[j],k[i]):c(k[i],k[j])).map(i=>a[i])};",
@@ -174,10 +183,49 @@ helpers! {
     ),
     Month => "if(style==='month')return month;if(style==='month-short')return month.slice(0,3);",
     FullDate => "if(style==='full')return ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][d.getUTCDay()]+', '+month+' '+d.getUTCDate()+', '+year;",
+    // `formats::table` prints this one.
+    Names => "",
     DateName => concat!(
         "function $dateName(v,o,s,l){const key=$date(v,o,'iso');if(!key)return '';",
         "const d=new Date(key);return $names[l][s][s[0]==='m'?d.getUTCMonth():d.getUTCDay()]}",
     ),
+    Fill => include_str!("local-fill.js"),
+    LocalDate => concat!(
+        "function $localDate(v,o,s,l){const key=$date(v,o,'iso'),all=$names[l],[form,...names]=all[s];",
+        "return key&&$fill(all,form,names,Date.parse(key))}",
+    ),
+    LocalRange => concat!(
+        "function $localRange(a,b,s,l){const from=$date(a,0,'iso'),to=$date(b,0,'iso');if(!from||!to)return '';",
+        "const same=n=>from.slice(0,n)===to.slice(0,n),all=$names[l],[form,...names]=all[s];",
+        "const pair=!same(10)&&all.ranges[s][same(7)?0:same(4)?1:2]||['',form];",
+        "return pair.map((form,i)=>$fill(all,form,names,Date.parse(i?to:from))).join('')}",
+    ),
+    LocalTime => concat!(
+        "const $wall=(t,o)=>{const w=Math.trunc(t)+o*6e4;",
+        "return Math.abs(o)<=1080&&w>=-621355968e5&&w<=253402300799999?Math.floor(w):NaN};",
+        "function $localTime(t,o,s,l){const w=$wall(t,o),all=$names[l],[form,...periods]=all.times[s];",
+        "return w===w?$fill(all,form,[],w,periods):''}",
+    ),
+    LocalDay => include_str!("local-day.js"),
+    LocalNumber => include_str!("local-number.js"),
+    Bytes => include_str!("file-size.js"),
+    FileSize => concat!(
+        "const $fileSize=n=>$bytes(n,(x,i)=>Intl.NumberFormat('en-US').format(x)+' '+",
+        "(i?' KMGTP'[i]+'B':Math.abs(x)===1?'byte':'bytes'));",
+    ),
+    // A fraction takes the first form of its unit, a whole number that of its plural category.
+    LocalForm => concat!(
+        "const $localForm=(x,letters,[other,words],l)=>{const n=Math.abs(x);",
+        "return (words?.[n%1?'':letters[n<200?n:100+n%100]]??other).replace('{#}',()=>$localNumber(x,'decimal','',l))};",
+    ),
+    LocalFileSize => "const $localFileSize=(n,l)=>$bytes(n,(x,i)=>$localForm(x,$names[l].file[0],$names[l].file[i+1],l));",
+    Elapsed => include_str!("duration.js"),
+    Duration => concat!(
+        "const $duration=(ms,style,units)=>$elapsed(ms,units,(parts,minus)=>(minus?'-':'')+parts.map(([n,i])=>",
+        "Intl.NumberFormat('en-US').format(n)+' '+(style==='long'?['hour','minute','second'][i]+(n===1?'':'s'):",
+        "['hr','min','sec'][i])).join(style==='long'?', ':' '));",
+    ),
+    LocalDuration => include_str!("local-duration.js"),
     Day => include_str!("format-day.js"),
     SelectIds => include_str!("select-ids.js"),
 }
@@ -214,13 +262,30 @@ pub(crate) fn call_form(
 ) -> (Disposition, Option<Helper>) {
     use Helper::*;
     let is_text = |i: usize, text: &str| known(i).is_some_and(|v| v.as_str() == Some(text));
+    // A day key is the same in every language.
+    if f.localized()
+        && !is_text(f.arity() - 1, "")
+        && !(f == Stdlib::FormatDate && is_text(2, "iso"))
+    {
+        let style = known(2);
+        let style = style.as_ref().and_then(Value::as_str).unwrap_or_default();
+        let (form, helper) = match f {
+            Stdlib::FormatDate if crate::formats::standalone(style) => {
+                ("$dateName({0},{1},{2},{3})", DateName)
+            }
+            Stdlib::FormatDate => ("$localDate({0},{1},{2},{3})", LocalDate),
+            Stdlib::FormatDateRange => ("$localRange({0},{1},{2},{3})", LocalRange),
+            Stdlib::FormatTime => ("$localTime({0},{1},{2},{3})", LocalTime),
+            Stdlib::FormatDay => ("$localDay({0},{1},{2},{3},{4})", LocalDay),
+            Stdlib::FormatDuration => ("$localDuration({0},{1},{2},{3})", LocalDuration),
+            Stdlib::FormatNumber if is_text(1, "file") => {
+                ("$localFileSize({0},{3})", LocalFileSize)
+            }
+            _ => ("$localNumber({0},{1},{2},{3})", LocalNumber),
+        };
+        return (Disposition::Lowered(form), Some(helper));
+    }
     if f == Stdlib::FormatDate {
-        if !is_text(3, "") {
-            return (
-                Disposition::Lowered("$dateName({0},{1},{2},{3})"),
-                Some(DateName),
-            );
-        }
         if is_text(2, "month") || is_text(2, "month-short") {
             return (function(f), Some(Month));
         }
@@ -230,6 +295,9 @@ pub(crate) fn call_form(
         if known(2).is_some_and(|v| v.as_str().is_some_and(|s| s.starts_with("weekday"))) {
             return (Disposition::Lowered("$weekday({0},{1},{2})"), Some(Weekday));
         }
+    }
+    if f == Stdlib::FormatNumber && is_text(1, "file") {
+        return (Disposition::Lowered("$fileSize({0})"), Some(FileSize));
     }
     if f == Stdlib::FormatNumber && !(is_text(1, "decimal") && is_text(2, "")) {
         return (Disposition::Lowered("$styled({0},{1},{2})"), Some(Styled));
@@ -278,6 +346,7 @@ pub(crate) fn call_form(
         Stdlib::FirstGraphemes => Some(FirstGraphemes),
         Stdlib::ParseNumber => Some(Number),
         Stdlib::ToFixed => Some(Fixed),
+        Stdlib::FormatDecimal => Some(Units),
         Stdlib::FormatNumber => Some(Decimal),
         Stdlib::Range => Some(Range),
         Stdlib::CalendarAdd => Some(CalendarAdd),
@@ -290,6 +359,7 @@ pub(crate) fn call_form(
         Stdlib::FormatShortcut => Some(Shortcut),
         Stdlib::FormatDateRange => Some(DateRange),
         Stdlib::FormatDay => Some(Day),
+        Stdlib::FormatDuration => Some(Duration),
         Stdlib::SortBy => Some(Sort),
         Stdlib::EscapeHtml => Some(EscapeHtml),
         _ => None,
@@ -299,14 +369,14 @@ pub(crate) fn call_form(
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Helpers {
-    bits: u64,
+    bits: u128,
     mapped: bool,
 }
 
 impl Helpers {
     pub(crate) fn with(mut self, helper: Helper) -> Self {
         use Helper::*;
-        self.bits |= 1 << helper as u8;
+        self.bits |= 1 << helper as u32;
         match helper {
             Sin | Cos => self.with(Trig),
             Trig => self.with(MsunNotice),
@@ -317,7 +387,17 @@ impl Helpers {
             Day => self.with(Date).with(Time),
             ZoneNames | TimestampAt => self.with(UtcOffsetAt),
             NamedTimestampAt => self.with(TimestampAt).with(ZoneNames),
-            Weekday | Month | FullDate | DateName | DateRange => self.with(Date),
+            Weekday | Month | FullDate | DateRange => self.with(Date),
+            DateName => self.with(Date).with(Names),
+            Fill | LocalNumber => self.with(Names),
+            LocalDate | LocalRange => self.with(Date).with(Fill),
+            LocalTime => self.with(Fill),
+            LocalDay => self.with(LocalTime),
+            FileSize => self.with(Bytes),
+            Duration => self.with(Elapsed),
+            LocalDuration => self.with(Elapsed).with(LocalForm),
+            LocalForm => self.with(LocalNumber),
+            LocalFileSize => self.with(Bytes).with(LocalForm),
             _ => self,
         }
     }
@@ -328,7 +408,7 @@ impl Helpers {
     }
 
     pub(crate) fn has(self, helper: Helper) -> bool {
-        self.bits & (1 << helper as u8) != 0
+        self.bits & (1 << helper as u32) != 0
     }
 
     pub(crate) fn union(self, other: Self) -> Self {
@@ -360,10 +440,7 @@ impl Helpers {
                     ));
                     definitions.push_str(helper.source());
                 }
-                DateName => {
-                    definitions.push_str(&crate::texts::date_names(plan));
-                    definitions.push_str(helper.source());
-                }
+                Names => definitions.push_str(&crate::formats::table(plan)),
                 Month | FullDate => {
                     use crate::events::Template;
                     definitions.before("if(style==='month-year')", helper.source())?;

@@ -276,7 +276,7 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   func ignoresTouch(_ node: ExactSceneNode) -> Bool {
     !(inside && !clipped && hasMenuInteraction(view))
       && node.flags & (SceneFlag.pressable | SceneFlag.editable | SceneFlag.stickyTopHeader) == 0
-      && !hasGestureBridge(view) && !contextBox(view, node, event)
+      && !hasGestureBridge(view) && !contextBox(view, node, event) && !takesKeyFocus(view)
   }
   #if HOVER
     if let hover = view.gestureRecognizers?.first(where: { $0 is SceneHover }) as? SceneHover,
@@ -327,8 +327,8 @@ extension SessionView {
   func paintBounds(_ id: UInt32, _ view: UIView) -> CGRect {
     // Style can precede placement. Take the size from the same publication as the clip and paint.
     var bounds = view.bounds
-    if view is SceneBox || view is SceneControl || isVectorViewHook(self, view)
-      || isNativeViewHook(self, view),
+    if view is SceneBox || view is SceneControl || isGlyphTextHook(self, view)
+      || isVectorViewHook(self, view) || isNativeViewHook(self, view),
       let node = snapshot?.node(id)
     {
       bounds.size = node.frame.size
@@ -447,7 +447,9 @@ extension SessionView {
     let r: ExactSceneClipRect? = snapshot?.row(id, .cliprect)
     let scroll = view as? SceneScroll
     let layer = view.layer
-    let boundsClipping = view is SceneBox || isVectorViewHook(self, view)
+    // Glyphs draw in the paragraph's own backing store, which ends at the same bounds.
+    let boundsClipping =
+      view is SceneBox || isGlyphTextHook(self, view) || isVectorViewHook(self, view)
     let clipToBounds = r != nil && !hasGlassRoom(scroll)
     if let scroll, scroll.clipsToBounds != clipToBounds { scroll.clipsToBounds = clipToBounds }
     func clearMask(_ radius: CGFloat = 0, _ corners: CACornerMask? = nil) {
@@ -559,18 +561,19 @@ extension SessionView {
     CGFloat((snapshot.row(id, .paintorder) as ExactScenePaintOrder?)?.rank ?? 0)
   }
 
-  // The nearest positioned wrapper supplies the rank up to the next mounted parent.
+  // The nearest nonzero rank applies, up to the next mounted parent. A box that only
+  // holds its children's `order` has rank 0 and takes the rank of a positioned wrapper.
   func mountedRank(_ id: UInt32, _ snapshot: Snapshot) -> CGFloat {
     guard !paintOrderNodes.isEmpty else { return 0 }
     var node = id
-    var rank: CGFloat?
+    var rank: CGFloat = 0
     while true {
       // UIKit inserts its preview beside the results. Only ranks inside that controller apply.
-      if resultParent(self, node) != nil { return rank ?? 0 }
-      if rank == nil, paintOrderNodes.contains(node) { rank = paintRank(node, snapshot) }
-      guard let parent = UInt32(exactly: snapshot.parent(node)) else { return rank ?? 0 }
+      if resultParent(self, node) != nil { return rank }
+      if rank == 0, paintOrderNodes.contains(node) { rank = paintRank(node, snapshot) }
+      guard let parent = UInt32(exactly: snapshot.parent(node)) else { return rank }
       if let owner = views[parent] {
-        return (rank ?? 0) - ((owner as? SceneScroll)?.topPaintRank ?? 0)
+        return rank - ((owner as? SceneScroll)?.topPaintRank ?? 0)
       }
       node = parent
     }
@@ -654,6 +657,7 @@ extension SessionView {
     adjustInspectorPaint(self, id, &p)
     adjustSidebarPaint(self, id, &p)
     dimAccent(self, id, &p)
+    resolveSystemBackground(self, &p)
     let (fill, separator) = groupedColours(self, id, p)
     #if COLOUR_SCOPES
       let solidDirect = p.background_light == p.background_dark || views[id] is SceneBox
@@ -1012,6 +1016,7 @@ private func clipVideoCornersHook(_: some UIView, _: UInt32, _: CALayer?) {}
 private func clipNativeViewCornersHook(_: some UIView, _: UInt32, _: CALayer?) {}
 private func isVideoViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func isNativeViewHook(_: some UIView, _: UIView) -> Bool { false }
+private func isGlyphTextHook(_: some UIView, _: UIView) -> Bool { false }
 private func isVectorViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func hasReorderGrips(_: some UIView) -> Bool { false }
 private func hasGlassRoom(_: (some UIView)?) -> Bool { false }
@@ -1059,6 +1064,7 @@ private func adjustSidebarPaint(_: some UIView, _: UInt32, _: inout ExactScenePa
 
 private func clearAccent(_: some UIView, _: UInt32) {}
 private func dimAccent(_: some UIView, _: UInt32, _: inout ExactScenePaint) {}
+private func resolveSystemBackground(_: some UIView, _: inout ExactScenePaint) {}
 private func resultParent(_: some UIView, _: UInt32) -> UIView? { nil }
 private func paintGroupedLines(_: some UIView, _: UInt32) {}
 private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (UIColor?, UIColor?) {
@@ -1072,6 +1078,7 @@ private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (U
 @inline(__always) private func contextBox(_: some UIView, _: ExactSceneNode, _: UIEvent?) -> Bool {
   false
 }
+@inline(__always) private func takesKeyFocus(_: some UIView) -> Bool { false }
 @inline(__always) private func contextLabel(_: some UIView, _: CGPoint, _: UIEvent?) -> UIView? {
   nil
 }

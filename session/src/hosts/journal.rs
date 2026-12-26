@@ -3,7 +3,7 @@ use crate::api::{Code, Refused};
 use exact_session_host::selection::{Identity, Place};
 use exact_session_host::{
     Answer, Answered, CapabilityInfo, Completion, JournalDisposition, JournalReceipt, Record,
-    Verdict,
+    Ticket, Verdict,
 };
 
 /// An external event, as a host's journal keeps it.
@@ -131,6 +131,19 @@ impl TestJournal {
         self.count += 1;
         self.digest = sent.digest(self.digest);
         answer
+    }
+    pub fn answered(&mut self, ticket: Ticket, reply: Completion) {
+        self.count += 1;
+        self.digest = Sent::Reply(ticket as usize, reply, Verdict::Accepted).digest(self.digest);
+    }
+    pub fn clocked(&mut self, by_ms: f64) {
+        self.count += 1;
+        let by_ms = Some(by_ms);
+        self.digest = Sent::Record(Record::Clock { by_ms }).digest(self.digest);
+    }
+    pub fn gestured(&mut self, gesture: &str) {
+        self.count += 1;
+        self.digest = crate::digest_fmt(self.digest, format_args!("gesture {gesture}"));
     }
     pub fn checkpoint(&self) -> String {
         crate::api::checkpoint(self.count, self.digest)

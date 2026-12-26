@@ -263,9 +263,9 @@
       "x-ios-impact": "native-binary"
     },
     "permissions": {
-      "description": "Shared permission names and their usage descriptions.",
+      "description": "Android permission names and their usage descriptions. iOS and macOS read apple.permissions.",
       "$ref": "#/$defs/packageUsageDescriptions",
-      "x-ios-impact": "native-binary"
+      "x-ios-impact": "metadata-only"
     },
     "config": {
       "description": "Named configuration strings by first-party package id.",
@@ -504,7 +504,8 @@
           "on_event": {"type":"string","minLength":1},
           "on_open": {"type":"string","minLength":1},
           "on_end": {"type":"string","minLength":1},
-          "idle_ms": {"type":"integer","minimum":100,"maximum":3600000}
+          "idle_ms": {"type":"integer","minimum":100,"maximum":3600000},
+          "reconnect": {"type":"boolean"}
         }
       },
       "x-ios-impact": "metadata-only"
@@ -674,6 +675,18 @@
       },
       "x-ios-impact": "metadata-only"
     },
+    "surfaces": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "\\S"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)+$"
+      },
+      "description": "Canvases that the app's own Rust draws on iOS and macOS (LLP 1009): maps each Contract canvas surface name to its crate and type, such as meter_view::Meter.",
+      "x-ios-impact": "native-binary"
+    },
     "worlds": {
       "type": "object",
       "propertyNames": {
@@ -781,9 +794,9 @@
       "x-ios-impact": "metadata-only"
     },
     "start_url": {
-      "description": "The initial path of an installed web app or a fresh routed iOS window. A nonroot path on iOS requires a linked host.",
+      "description": "The initial path of an installed web app or a fresh routed iOS window.",
       "type": "string",
-      "x-ios-impact": "native-binary"
+      "x-ios-impact": "stamp-plist"
     },
     "display": {
       "description": "How an installed web app is framed: `standalone` (its own window, no browser chrome) is the usual choice.",
@@ -930,6 +943,12 @@
       "description": "Capabilities a native production build links ahead of use (LLP 1047 D8; LLP 1047.001). Otherwise the composition contains what the plan and grants use: auth.session selects auth_session, sqlite.open selects sqlite, and secret.keep with a presence policy selects presence. Adding a grant changes compatibility and requires a new binary even if its capability was linked ahead. Development links every capability except media_picker, auth_session, numerals and tips, which follow use. Use a runner capability name or a local/<slug> from packages. An app-owned entry includes its whole public surface and requires its declared grants (LLP 1172.008.003 D2).",
       "x-ios-impact": "native-binary"
     },
+    "assets": {
+      "description": "Files and folders under assets/ that a module of the app reads and Contract does not name. Each build packages them.",
+      "type": "array",
+      "items": { "type": "string", "pattern": "^assets(/[^./\\\\][^/\\\\]*)*$" },
+      "x-ios-impact": "stamp-payload"
+    },
     "icons": {
       "description": "The app's icons, as the web manifest spells them: PNG, SVG or ICO files under assets/. Each host picks the file a slot takes by purpose, then shape and size (LLP 1163 D5): iOS and macOS a square maskable, else any, of at least 1024 px, unless host.ios.icon or host.macos.icon selects an Icon Composer project; iOS's tinted icon a square monochrome PNG; the web's favicons the smallest square raster of at least 32 px and an SVG, and its Apple touch icon the smallest opaque square PNG of at least 180 px, else the largest. An iOS distribution build requires the iOS icon.",
       "type": "array",
@@ -1064,7 +1083,7 @@
               "description": "Root `persist` states of both entries. The phone writes them and the watch reads them."
             }
           },
-          "description": "What the phone sends to the watch. Only the watchOS simulator trial carries it."
+          "description": "What the iPhone app sends to the watch app."
         }
       },
       "description": "The app's watch entry: its own live plan (state, resources, timers, handlers), the app's screen on Apple Watch. Not a widget: no families, preview props or refresh.",
@@ -1378,7 +1397,7 @@
     },
     "shortcuts": {
       "type": "array",
-      "description": "The Web App Manifest's shortcuts: the app icon's menu, fixed per binary (LLP 1133.023 D3). Each opens its url at the navigation root, which the app must have. iOS shows them as Home Screen quick actions, Android as static app shortcuts, Windows as jump list tasks, Linux as the desktop entry's actions, the Mac in the Dock menu, and a browser where it supports them. The app's own list, set by setAppShortcuts, follows these.",
+      "description": "The Web App Manifest's shortcuts: the app icon's menu, fixed per binary (LLP 1133.023 D3). Each opens its url at the navigation root, which the app must have. A browser shows them where it supports them. No native build uses them yet.",
       "items": {
         "type": "object",
         "required": [
@@ -1457,7 +1476,7 @@
           }
         }
       },
-      "x-ios-impact": "native-binary"
+      "x-ios-impact": "metadata-only"
     },
     "intents": {
       "type": "object",
@@ -1566,7 +1585,7 @@
     },
     "file_handlers": {
       "type": "array",
-      "description": "The W3C Web App Manifest's file handling declaration: what this app opens. The Apple bake derives `CFBundleDocumentTypes` from it (LLP 1033 D1), and a browser reads the same key.",
+      "description": "The W3C Web App Manifest's file handling declaration: what this app opens. A browser reads it. No native build uses it yet.",
       "items": {
         "type": "object",
         "required": [
@@ -1592,7 +1611,7 @@
         },
         "additionalProperties": false
       },
-      "x-ios-impact": "native-binary"
+      "x-ios-impact": "metadata-only"
     },
     "share_target": {
       "type": "object",
@@ -1830,6 +1849,10 @@
               "description": "Add exact origins to the web publication's Content-Security-Policy. Each directive takes a list.",
               "$ref": "#/$defs/webCsp"
             },
+            "offline": {
+              "description": "Store the whole site on the first visit, so that every page opens without a connection.",
+              "type": "boolean"
+            },
             "cspReportOnly": {
               "not": {},
               "x-hint": "Use host.web.csp, where the web build takes a list of origins per directive."
@@ -2026,8 +2049,8 @@
             },
             "infoPlist": {
               "type": "object",
-              "description": "Raw Info.plist dictionaries are refused (use typed manifest fields).",
-              "x-ios-impact": "native-binary"
+              "description": "Literal Info.plist keys, such as the ones a native SDK asks for. A key that a setting or a grant decides is refused with its name.",
+              "x-ios-impact": "stamp-plist"
             },
             "entitlements": {
               "type": "object",
@@ -2042,6 +2065,19 @@
           "description": "The macos host's settings.",
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "infoPlist": {
+              "type": "object",
+              "description": "Literal Info.plist keys, such as the ones a native SDK asks for. A key that a setting or a grant decides is refused with its name."
+            },
+            "appTransportSecurity": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "allowsArbitraryLoads": { "type": "boolean" },
+                "allowsLocalNetworking": { "type": "boolean" }
+              },
+              "description": "Typed NSAppTransportSecurity settings."
+            },
             "resources": {
               "description": "Copy app-relative files or directories under Resources/. A signed direct release can also place one self-contained arm64 macOS executable at Helpers/<name>.",
               "type": "array",
@@ -2098,6 +2134,26 @@
               "minimum": 29,
               "maximum": 36,
               "description": "Write the minimum Android API as an integer without a decimal point. The default is 29. Choose a level supported by the installed NDK. Embedded worlds require exactly 33."
+            },
+            "notificationChannels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "name"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "type": "string", "pattern": "\\S", "description": "The id that channelId passes." },
+                  "name": { "type": "string", "pattern": "\\S", "description": "The name that Settings shows." },
+                  "importance": { "enum": ["min", "low", "default", "high"], "description": "How much a reminder interrupts. Defaults to default." },
+                  "sound": {
+                    "type": "string",
+                    "pattern": "^assets/.+\\.(wav|ogg|mp3)$",
+                    "x-hint": "Name a .wav, .ogg or .mp3 file under assets/.",
+                    "description": "The sound of a reminder on this channel."
+                  }
+                }
+              },
+              "description": "The channels on which scheduleLocal can post."
             },
             "id": {
               "deprecated": true,
@@ -2560,7 +2616,7 @@
         "playback-mix"
       ],
       "description": "The audio session the app's sounds, media and canvas audio share (LLP 1096 D8). On iOS and tvOS: ambient (default) mixes with other apps' audio and obeys the ring/silent switch; playback ignores the switch and interrupts other audio; playback-mix ignores the switch and mixes without ducking, for sound played over another app's audio, and is never Now Playing. On the web page initialization sets the Audio Session API's type where the browser has it: playback-mix as ambient, the other values as written, without requiring sound output. An omitted setting keeps the browser's auto. The Mac has no session.",
-      "x-ios-impact": "native-binary"
+      "x-ios-impact": "metadata-only"
     },
     "dev": {
       "type": "object",

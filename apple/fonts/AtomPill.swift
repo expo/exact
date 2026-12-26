@@ -100,7 +100,7 @@ private func startsFromRight(_ text: NSString, _ at: Int) -> Bool? {
 
 /// One pill of a text: the place of its label in UTF-16 units, its room and its paint.
 struct AtomRow {
-  let range: NSRange, room: AtomRoom, paint: AtomPaint
+  let range: NSRange, room: AtomRoom, paint: AtomPaint, press: PillPress
 }
 
 /// The pills of a text of this length. The answer is nil when a row cannot be read.
@@ -111,12 +111,13 @@ struct AtomRow {
   guard let start = wire.firstIndex(of: "\n") else { return [] }
   let json = try? JSONSerialization.jsonObject(with: Data(wire[start...].utf8))
   let rows = (json as? [[Any]])?.map { row -> AtomRow? in
-    guard row.count == 14, let start = row[0] as? Int, let count = row[1] as? Int,
+    guard row.count >= 14, let start = row[0] as? Int, let count = row[1] as? Int,
       let room = (row[2] as? String).flatMap({ AtomRoom($0) }), start >= 0, count > 0,
       count <= length - start
     else { return nil }
     let range = NSRange(location: start, length: count)
-    return AtomRow(range: range, room: room, paint: AtomPaint(row[3...]))
+    return AtomRow(
+      range: range, room: room, paint: AtomPaint(row[3...]), press: pillPress(row, id))
   }
   return rows.flatMap { $0.contains { $0 == nil } ? nil : $0.compactMap { $0 } }
 }
@@ -386,17 +387,12 @@ func atomAdvances(_ paragraph: NSAttributedString, within line: CGFloat) -> NSAt
   return result
 }
 
-/// The text of a range with each pill's Markdown source, or other words for it, in its place.
-func atomSource(
-  _ text: NSAttributedString, _ range: NSRange,
-  _ words: (AtomPill) -> String = { String(decoding: $0.paint.source, as: UTF8.self) }
-) -> String {
-  let result = NSMutableString(string: (text.string as NSString).substring(with: range))
-  // Two equal pills side by side share one run of attributes, so each character is read alone.
-  for at in (0..<range.length).reversed() {
-    let pill = text.attribute(.attachment, at: range.location + at, effectiveRange: nil)
-    guard let pill = pill as? AtomPill else { continue }
-    result.replaceCharacters(in: NSRange(location: at, length: 1), with: words(pill))
+/// The words for a character that is a pill.
+func pillWords(_ pill: Any?, _ words: PillWords) -> String? {
+  guard let pill = pill as? AtomPill else { return nil }
+  return switch words {
+  case .source: String(decoding: pill.paint.source, as: UTF8.self)
+  case .spoken where !pill.paint.name.isEmpty: pill.paint.name
+  default: pill.label
   }
-  return result as String
 }

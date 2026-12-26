@@ -50,6 +50,18 @@ pub fn request(mut args: impl Iterator<Item = OsString>) -> Result<Asked, String
     Ok((request, package))
 }
 
+/// Everything this program keeps for an app is under one folder.
+#[cfg(any(windows, feature = "script"))]
+pub(crate) fn folder(app: &App) -> Result<PathBuf, String> {
+    let data = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
+    let data = PathBuf::from(data);
+    if !data.is_absolute() {
+        return Err("LOCALAPPDATA is not a full path".into());
+    }
+    let space = if app.dev { "dev" } else { "apps" };
+    Ok(data.join("Exact").join(space).join(&app.id))
+}
+
 /// What the standard program gives a page: its pictures, its requests and what
 /// it keeps on this computer.
 #[derive(Default)]
@@ -67,9 +79,11 @@ pub struct Standard {
     #[cfg(feature = "standard")]
     pub place: Option<exact_windows::place::Read>,
     #[cfg(feature = "script")]
-    script: Option<exact_windows::Script>,
+    pub script: Option<exact_windows::Script<std::sync::Arc<exact_windows::AppFiles>>>,
     #[cfg(feature = "modules")]
     pub modules: Option<exact_windows::modules::Services>,
+    #[cfg(feature = "web")]
+    pub web: Option<std::sync::Arc<exact_windows::frames::Web>>,
 }
 
 #[cfg(feature = "standard")]
@@ -105,15 +119,20 @@ impl Standard {
 }
 
 impl Calls for Standard {
-    #[cfg(feature = "modules")]
+    #[cfg(any(feature = "modules", feature = "script"))]
     fn cancellable() -> bool {
         true
     }
 
-    #[cfg(feature = "modules")]
+    #[cfg(any(feature = "modules", feature = "script"))]
     fn cancel(&mut self, key: u64) {
+        #[cfg(feature = "modules")]
         if let Some(modules) = &mut self.modules {
             modules.cancel(key);
+        }
+        #[cfg(feature = "script")]
+        if let Some(script) = &mut self.script {
+            script.cancel(key);
         }
     }
 
@@ -173,6 +192,11 @@ impl Sources for Standard {
     #[cfg(feature = "standard")]
     fn artwork(&self) -> Option<&std::sync::Arc<exact_windows::Artwork>> {
         self.artwork.as_ref()
+    }
+
+    #[cfg(feature = "web")]
+    fn web(&self) -> Option<&std::sync::Arc<exact_windows::frames::Web>> {
+        self.web.as_ref()
     }
 
     /// The package's admission checked each request.
@@ -240,22 +264,42 @@ pub fn check_linked(
         #[cfg(feature = "standard")]
         place: None,
         #[cfg(feature = "script")]
-        script: match runner {
-            Runner::Script => {
-                let script = exact_windows::Script::verified(&plan, app.module.clone(), &[])?;
+        script: match exact_core_plan::has_app_sources(&plan) {
+            true => {
+                let script = exact_windows::Script::sending(&plan, app.module.clone())?;
+                exact_windows::Requests::keep(&script.files, folder(&app));
                 Some(script)
             }
-            _ => None,
+            false => None,
         },
         #[cfg(feature = "modules")]
         modules: None,
+        #[cfg(feature = "web")]
+        web: Some(web(&app, _art.documents)?),
     };
     link(&app, &plan, &mut page)?;
     match runner {
         Runner::Plain => Program::admit(plan.clone(), &app.start)?,
-        Runner::Standard | Runner::Script => Program::admit_with(plan.clone(), &app.start, &page)?,
+        _ => Program::admit_with(plan.clone(), &app.start, &page)?,
     };
     Ok((app, plan, page))
+}
+
+/// The app's documents, and where WebView2 keeps its files.
+#[cfg(feature = "web")]
+fn web(
+    app: &App,
+    documents: std::collections::BTreeMap<u32, Vec<u8>>,
+) -> Result<std::sync::Arc<exact_windows::frames::Web>, String> {
+    let html = |(at, bytes)| Some((at, String::from_utf8(bytes).ok()?.into()));
+    Ok(std::sync::Arc::new(exact_windows::frames::Web {
+        documents: documents.into_iter().filter_map(html).collect(),
+        #[cfg(windows)]
+        folder: folder(app)?.join("webview"),
+        #[cfg(not(windows))]
+        folder: Default::default(),
+        inspect: app.dev,
+    }))
 }
 
 /// The program's entry. On another system it can only explain itself.

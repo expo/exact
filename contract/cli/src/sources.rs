@@ -17,6 +17,7 @@ pub(crate) use preflight::{
     load_admitted, load_snapshot_entries, load_snapshot_entry, preflight_entries, preflight_saved,
 };
 pub(crate) mod packages;
+mod platform;
 mod refused;
 mod settings;
 pub use settings::environment_settings;
@@ -33,7 +34,7 @@ pub(crate) use uses::{apply as apply_use_lines, use_fixes as collect_use_fixes, 
 pub(crate) use refused::Refused;
 
 use crate::cx::CompileCx;
-use crate::resolve::{resolve_reading_in, Origin, ResolveInputs};
+use crate::resolve::Origin;
 use crate::CompileError;
 use contract_syntax::scope::{rescope, Elsewhere, Kind, Scope, STATUS_CALLS};
 use contract_syntax::{File, NameSpans, Span, UseDecl};
@@ -185,9 +186,12 @@ impl Sources {
         &self.paths[span.source_id as usize]
     }
     pub(crate) fn resolve(&self, mut error: CompileError) -> CompileError {
-        error.file = Some(self.path(error.span).into());
+        // An error or a related location that already names its file is in no source of this
+        // graph, such as a TypeScript module.
+        error
+            .file
+            .get_or_insert_with(|| self.path(error.span).into());
         for related in error.related.iter_mut() {
-            // A related location that already names its file is no source of this graph.
             related
                 .file
                 .get_or_insert_with(|| self.path(related.span).to_path_buf());
@@ -220,7 +224,6 @@ pub(crate) fn check_source_types(
     contract_syntax::inline::or_shared(file, |file| {
         contract_types::check_all(file, false, contract_lower::tags::style, strings.clone())
             .map(|checked| (checked.types, Some(checked.expanded)))
-            .map_err(|errors| errors.into_iter().take(crate::MAX_DIAGNOSTICS).collect())
     })
 }
 
@@ -381,10 +384,20 @@ impl Loader<'_, '_> {
                 file.library_packages = library.packages;
                 file.design = design;
                 file.package_designs = package_designs;
-                let target = self.cx.page_target.as_deref();
-                let selected = target.and_then(|target| {
-                    contract_syntax::select_platform(&file, target, &exact_plan::page::PLATFORMS)
-                });
+                // A test session answers `exactPage().platform` with the platform it runs on.
+                let tested = (self.cx.authored_test).then_some(exact_plan::page::HOST_PLATFORM);
+                let selected = self
+                    .cx
+                    .page_target
+                    .as_deref()
+                    .or(tested)
+                    .and_then(|target| {
+                        contract_syntax::select_platform(
+                            &file,
+                            target,
+                            &exact_plan::page::PLATFORMS,
+                        )
+                    });
                 let finish =
                     |file: &mut File, normalized: Result<(), contract_syntax::SyntaxError>| {
                         normalized.map_err(|e| vec![e.into()])?;
@@ -933,25 +946,11 @@ impl Loader<'_, '_> {
         from: &Origin,
         index: usize,
     ) -> Result<(), Vec<CompileError>> {
-        let (root, consulted, mut unreadable) = (self.app_root, &mut self.sources.consulted, None);
-        let bounded = self.declaration_files.boundary.is_some();
-        let resolved = resolve_reading_in(
-            ResolveInputs {
-                policy: self.cx.policy.as_mut(),
-                contract_overlays: Some(&self.cx.contract_overlays),
-            },
-            &u.path,
-            dir,
-            from,
-            root,
-            consulted,
-            bounded,
-            &mut unreadable,
-        )
-        .map_err(|(id, message)| {
-            let error = use_error(id, format!("{}: {message}", described(u)), u);
-            self.reference_error(error, from, unreadable)
-        })?;
+        let platform::Selected {
+            resolved,
+            specifier,
+            interface,
+        } = self.select(u, dir, from)?;
         if let Origin::Package { name, .. } = &resolved.origin {
             if named_home(
                 &resolved.key,
@@ -989,8 +988,9 @@ impl Loader<'_, '_> {
                 return Ok(());
             }
         }
-        let step = crate::module_targets::PackageStep::source(&u.path);
+        let step = crate::module_targets::PackageStep::source(&specifier);
         let used = self.load_resolved(resolved, step, &described(u), u.span)?;
+        self.check_selected(u, index, used, interface)?;
         if !self.declaration_shapes(index, used, u) {
             for m in &mut self.units[used].file.modules {
                 m.view_only = false;
@@ -1242,8 +1242,10 @@ impl Loader<'_, '_> {
                 use exact_module_schema::local::maps;
                 map.extension = map.extension.replacen(maps::CAMERA, maps::OVERLAYS, 1);
             }
+            let defaults = file.vnext().map(|v| v.field_defaults.clone());
+            let defaults = defaults.unwrap_or_default();
             for component in &mut file.components {
-                crate::package_views::map_children(map, &mut component.view)
+                crate::package_views::map_children(map, &defaults, &mut component.view)
                     .map_err(|e| vec![e])?;
             }
         }

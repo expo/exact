@@ -37,7 +37,8 @@ pub(in super::super) fn field(
         search: u32::from(ty == "search"),
         secure: u32::from(ty == "password"),
         editor_events: u32::from((is_textarea || Site::SELECTION) && site.selection_change)
-            | (u32::from(site.composition_end) << 1),
+            | (u32::from(site.composition_end) << 1)
+            | (u32::from(site.paste) << 2),
         content_sizing: u32::from(is_textarea && site.content_sizing),
         coloured: site.placeholder_colour.is_some().into(),
         light,
@@ -144,8 +145,8 @@ pub(in super::super) fn present<const SELECT: u32>(
     if let Some(enabled) = presentation.selection {
         side(sides, exact_scene::TextSelection::new(node, enabled.into()));
     }
-    // AppKit has no gesture presenter. Its box keeps the authored transform.
-    if !cfg!(exact_host_appkit)
+    // AppKit presents only swipes.
+    if (!cfg!(exact_host_appkit) || cfg!(exact_mac_swipes))
         && (SELECT & exact_core_plan::CARRIED != 0 || presentation.depth != 0)
     {
         record_gesture(sides, node, row, style, paint, presentation);
@@ -180,7 +181,11 @@ pub(in super::super) fn present<const SELECT: u32>(
     if let Some((shadow, wire)) = crate::carried::box_shadow_row(node, row, paint) {
         insert(sides, shadow, wire);
     }
-    if presentation.depth != 0 || !sides.gestures.contains_key(&u64::from(node)) {
+    // An AppKit swipe moves the box from the place that its transform gives it.
+    if cfg!(exact_mac_swipes)
+        || presentation.depth != 0
+        || !sides.gestures.contains_key(&u64::from(node))
+    {
         if let Some(tr) = crate::carried::transform_row(node, paint, presentation) {
             side(sides, tr);
         }

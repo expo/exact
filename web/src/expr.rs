@@ -2,7 +2,7 @@
 //! Exhaustive matches require a disposition for each new Opcode and Stdlib row.
 //! expr_tests.rs checks these against the runner and web/tests/expr-chrome.json.
 
-use crate::control_emission::choose;
+use crate::control_emission::{choose, pick};
 use crate::diagnostic::reject_if;
 use crate::plan::Plan;
 use crate::projection::props::idref::IdText;
@@ -44,8 +44,8 @@ pub(crate) use calls::{
 };
 use printer::{call, literal, merge_entries, optional_result};
 pub(crate) use printer::{
-    can_refuse, check_format, conditional, event_arguments, fold_function, fold_values, page_read,
-    primitive, primitive_arity, print, request_expr,
+    can_refuse, conditional, event_arguments, fold_function, fold_values, page_read, primitive,
+    primitive_arity, print, request_expr,
 };
 pub(crate) use scripts::{finite_helper, script, SCRIPT_START};
 
@@ -98,6 +98,8 @@ pub(crate) struct Scope {
     pub(crate) ordered: bool,
     pub(crate) page: bool,
     pub(crate) timer_clock: bool,
+    /// The body runs for a caller that is not the person, so it leaves their view alone.
+    pub(crate) tool: bool,
     pub(crate) root_background: bool,
     pub(crate) swatch: Option<Swatch>,
     pub(crate) svg_length: Option<exact_kernel_style::StyleId>,
@@ -299,6 +301,7 @@ fn lower_ops(
     mut navigation: Option<&mut Navigation<'_>>,
 ) -> Checked<Entry> {
     let mut stack = Vec::<Entry>::new();
+    let mut send_key = None;
     let mut choices: Vec<(Entry, _, _, _, _)> = vec![];
     let mut statements = String::new();
     let mut callback_reads = std::collections::BTreeSet::new();
@@ -337,17 +340,7 @@ fn lower_ops(
     let budget = counted.then_some(scope.page);
     let mut each = scope.page;
     let defer_writes = action && analysis::defer_writes(plan, code, ops, ordered, transactional);
-    let straight_stores = defer_writes
-        && !ops.iter().any(|i| {
-            matches!(
-                i.op,
-                Opcode::Jump
-                    | Opcode::JumpIfFalse
-                    | Opcode::JumpIfNone
-                    | Opcode::Map
-                    | Opcode::Filter
-            )
-        });
+    let straight_stores = defer_writes && !ops.iter().any(|i| fns::target(i.op));
     let mut deferred_stores: Vec<String> = Vec::new();
     let materialize = |name: String, value: &mut Entry, out: &mut String| {
         out.push_str(&format!("var {name}={};", value.js));
@@ -638,7 +631,10 @@ fn lower_ops(
                     }
                     let list = source.js;
                     // A materialized range must keep its original evaluation point.
-                    let call = if counted {
+                    if plan.facts.development {
+                        Helper::ListSteps.require(plan);
+                    }
+                    let call = if counted || plan.facts.development {
                         each = true;
                         format!("$each({list},{},", i.op == Opcode::Filter)
                     } else if i.op == Opcode::Filter {
@@ -813,6 +809,17 @@ fn lower_ops(
                     Some(list)
                 }
                 Opcode::PendingMutation => Some(entry(format!("mutations[{id}].pending"), true)),
+                Opcode::PendingKey => {
+                    let key = stack.pop().ok_or("pending key")?.js;
+                    Some(entry(
+                        format!("sendKeys(mutations[{id}]).includes({key})"),
+                        true,
+                    ))
+                }
+                Opcode::SendKey => {
+                    send_key = Some(stack.pop().ok_or("send key")?.js);
+                    None
+                }
                 Opcode::FailedMutation => {
                     Some(entry(format!("(mutations[{id}].failure!==null)"), true))
                 }
@@ -830,6 +837,8 @@ fn lower_ops(
                         .checked_sub(i.args[2] as usize)
                         .ok_or("send arguments")?;
                     let args: Vec<_> = stack.split_off(n).into_iter().map(|a| a.js).collect();
+                    let key: Option<String> = send_key.take();
+                    let keyed = key.as_ref().map_or(String::new(), |key| format!(",{key}"));
                     let name = plan.str(exact_plan::StrId(i.args[1] as u32));
                     if plan.facts.modules.uses_module_request(plan, name) {
                         let call = plan
@@ -837,14 +846,20 @@ fn lower_ops(
                             .modules
                             .call(plan, name, &args)?
                             .ok_or("missing module")?;
-                        statements.push_str(&format!("moduleSend({id},{call});"));
+                        let key = match key {
+                            Some(key) => key + ",",
+                            None => pick(plan.has_send_keys(), "undefined,").into(),
+                        };
+                        statements.push_str(&format!("moduleSend({key}{id},{call});"));
                     } else if plan.facts.app_module.has_source(name) {
                         let args = crate::app_data::esm::source_arguments(plan, name, &args)?;
-                        statements.push_str(&format!("send({id},{},[{args}]);", quote(name)));
+                        statements
+                            .push_str(&format!("send({id},{},[{args}]{keyed});", quote(name)));
                     } else {
                         let source = crate::resource::sources::fetch_index(plan, name)
                             .ok_or("mutation needs a declared source")?;
-                        statements.push_str(&format!("send({id},{source},[{}]);", args.join(",")));
+                        let args = args.join(",");
+                        statements.push_str(&format!("send({id},{source},[{args}]{keyed});"));
                     }
                     None
                 }
@@ -1268,7 +1283,9 @@ fn lower_ops(
                             value.js
                         })
                         .collect::<Vec<_>>();
-                    if !exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
+                    if scope.tool && contract_lower::TOOL_SKIPS.contains(&command) {
+                        statements.push_str(&format!("$skipped.push({});", quote(command)));
+                    } else if !exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
                         statements.push_str(&crate::commands::lower(
                             plan,
                             command,
@@ -1336,6 +1353,7 @@ fn lower_ops(
                             | Opcode::MoreResource
                             | Opcode::RetryResource
                             | Opcode::Send
+                            | Opcode::SendKey
                             | Opcode::CallActionProp
                             | Opcode::Command => {
                                 statements.push(';');

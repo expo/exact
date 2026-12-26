@@ -52,6 +52,15 @@ pub(super) trait Backend {
     }
     #[cfg(feature = "commands")]
     fn report(&mut self, _: &mut windows::Port) {}
+    #[cfg(feature = "tray")]
+    fn statuses(&self) -> &[crate::host::status::Status] {
+        &[]
+    }
+    /// The app asked to show or hide its window.
+    #[cfg(feature = "tray")]
+    fn take_window(&mut self) -> Option<bool> {
+        None
+    }
     #[cfg(feature = "commands")]
     fn revoke(&mut self) -> Result<(), String> {
         Err("Guarded windows require a desktop session".into())
@@ -94,6 +103,10 @@ pub(super) trait Backend {
     fn settle(&mut self) -> Result<(), String>;
     #[cfg(feature = "commands")]
     fn pick_files(&mut self, target: Target, wire: &str) -> Result<bool, String>;
+    #[cfg(feature = "commands")]
+    fn revoke_files(&self) {}
+    #[cfg(feature = "script-http")]
+    fn picked(&self, _: &str, _: &std::sync::Arc<std::fs::File>, _: std::ops::Range<u64>) {}
     #[cfg(feature = "origin")]
     fn take_change(&mut self, _: Target, _: u64) -> Option<String> {
         None
@@ -159,6 +172,14 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
         Ok(())
     }
 
+    #[cfg(feature = "tray")]
+    fn statuses(&self) -> &[crate::host::status::Status] {
+        self.statuses()
+    }
+    #[cfg(feature = "tray")]
+    fn take_window(&mut self) -> Option<bool> {
+        self.take_window()
+    }
     #[cfg(feature = "commands")]
     fn revoke(&mut self) -> Result<(), String> {
         self.revoke_presentation()
@@ -222,6 +243,19 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
         }
         Ok(delivered)
     }
+    #[cfg(feature = "script-http")]
+    fn picked(
+        &self,
+        name: &str,
+        copy: &std::sync::Arc<std::fs::File>,
+        bytes: std::ops::Range<u64>,
+    ) {
+        self.calls.picked(name, copy, bytes);
+    }
+    #[cfg(feature = "script-http")]
+    fn revoke_files(&self) {
+        self.calls.revoke_files();
+    }
     fn input(&mut self, action: Action) -> Result<(), String> {
         match action {
             #[cfg(feature = "activities")]
@@ -245,6 +279,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 }
                 self.settle()
             }
+            #[cfg(feature = "tray")]
+            Action::Status(node, generation) => self.press_placed(node, generation),
+            #[cfg(feature = "tray")]
+            Action::Kept(kept, restores) => self.follow_kept(!kept, kept, restores),
             #[cfg(feature = "notifications")]
             Action::Reminder(url) => {
                 reminders::open(&mut self.engine, &url);
@@ -271,6 +309,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             }
             Action::Size(w, h) => self.resize(worker::dimensions(w, h)?),
             Action::Scroll(t, position) => self.report_scroll(t.node, position),
+            Action::Hint(opener) => {
+                self.show_hint(opener.map(|t| t.node));
+                Ok(())
+            }
             Action::Jump(j) => {
                 let Some(key) = j.key else { return Ok(()) };
                 let target = self.press_after_scroll(
@@ -302,6 +344,8 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.dismiss_menu(depth);
                 Ok(())
             }
+            #[cfg(feature = "context-menus")]
+            Action::Context(t, anchor) => self.ask_context(t.node, anchor),
             Action::Click(t, release) | Action::Menu(t, _, Some(release)) => {
                 self.press_with(t.node, release.press(t.node))
             }

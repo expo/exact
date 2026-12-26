@@ -255,6 +255,7 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
     let continues = cfg!(any(test, exact_video_policy))
         && column_text(set, PropId::AudiovisualBackgroundPlaybackPolicy)
             .is_some_and(|word| word == &"continuesIfPossible");
+    let stays = cfg!(any(test, exact_video_picture)) && enabled(PropId::Disablepictureinpicture);
     u32::from(paused)
         | (u32::from(enabled(PropId::Loop)) << 1)
         | (u32::from(enabled(PropId::Muted)) << 2)
@@ -262,6 +263,7 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
         | (u32::from(!src.is_empty() && !has_scheme) << 4)
         | (u32::from(enabled(PropId::Controls)) << 5)
         | (u32::from(continues) << 6)
+        | (u32::from(stays) << 8)
 }
 
 #[cfg(test)]
@@ -535,14 +537,31 @@ pub(super) fn shown_range_value(min: f64, max: f64, step: Option<f64>, text: &st
 }
 
 #[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
+fn range_number(set: &dyn Set, id: PropId) -> Option<f64> {
+    match set.get(id as u16)? {
+        Value::Str(s) => s.with_str(|t| t.trim().parse::<f64>().ok().filter(|n| n.is_finite())),
+        _ => number(set, id),
+    }
+}
+
+/// Where a slider's fill starts, as a fraction of its track in 22 bits.
+#[cfg(all(exact_native, any(not(exact_core_product), exact_slider_neutral)))]
+fn neutral_flags(properties: &Properties, min: f64, max: f64) -> u32 {
+    let neutral = (max > min)
+        .then(|| range_number(properties.carried()?.as_ref(), PropId::NeutralValue))
+        .flatten();
+    neutral.map_or(0, |at| {
+        let part = ((at - min) / (max - min)).clamp(0.0, 1.0);
+        (1 << 9) | ((part * f64::from((1 << 22) - 1) + 0.5) as u32) << 10
+    })
+}
+
+#[cfg(any(not(exact_core_product), exact_native, feature = "form-controls"))]
 pub(super) fn range_bounds_from_props(properties: &Properties) -> (f64, f64, Option<f64>) {
     let Some(set) = properties.carried() else {
         return (0.0, 100.0, Some(1.0));
     };
-    let num = |id: PropId| match set.get(id as u16)? {
-        Value::Str(s) => s.with_str(|t| t.trim().parse::<f64>().ok().filter(|n| n.is_finite())),
-        _ => number(set.as_ref(), id),
-    };
+    let num = |id: PropId| range_number(set.as_ref(), id);
     let min = num(PropId::Min).unwrap_or(0.0);
     let max = num(PropId::Max).unwrap_or(100.0).max(min);
     let is_any = column_text(set.as_ref(), PropId::Step)
@@ -606,30 +625,12 @@ pub(super) fn form_control_row(
             Some(FormControl::new(node, m << 5, 0., 0., 0., 0.))
         }
         #[cfg(any(not(exact_core_product), exact_date_input))]
-        Kind::Date | Kind::Time => {
+        Kind::Date | Kind::Time | Kind::DateTimeLocal => {
+            use crate::input::controls::{bounds_row, limit};
             let set = properties.carried()?;
-            let bound = |id| {
-                let text = column_text(set.as_ref(), id)?;
-                if kind == Kind::Time {
-                    text.with_str(exact_core_plan::clock_minutes).map(f32::from)
-                } else {
-                    text.with_str(exact_stdlib::time::iso_day).map(|d| d as f32)
-                }
-            };
-            let (min, max) = (bound(PropId::Min), bound(PropId::Max));
-            let flags = (u32::from(min.is_some()) << 3) | (u32::from(max.is_some()) << 4);
-            (flags != 0).then(|| {
-                FormControl::new(
-                    node,
-                    flags,
-                    0.0,
-                    min.unwrap_or(0.0),
-                    max.unwrap_or(0.0),
-                    0.0,
-                )
-            })
+            bounds_row(node, kind, |id| limit(kind, set.as_ref(), id))
         }
-        Kind::Range => {
+        Kind::Range | Kind::Stepper => {
             let crate::forms::FormState::Range {
                 value,
                 min,
@@ -640,9 +641,12 @@ pub(super) fn form_control_row(
                 return None;
             };
             range_position(value, min, max, authored_state);
+            let flags = 1 << 2;
+            #[cfg(any(not(exact_core_product), exact_slider_neutral))]
+            let flags = flags | neutral_flags(properties, min, max);
             Some(FormControl::new(
                 node,
-                1 << 2,
+                flags,
                 value as f32,
                 min as f32,
                 max as f32,
@@ -716,10 +720,10 @@ pub(super) fn transform_row(
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
     policy: exact_core_plan::presentation::Presentation,
 ) -> Option<exact_scene::Transform> {
-    let scale = paint
+    let [scale, scale_y] = paint
         .and_then(|p| p.scale)
-        .filter(|n| n.is_finite())
-        .unwrap_or(1.0);
+        .filter(|factors| factors.iter().all(|n| n.is_finite()))
+        .unwrap_or([1.0; 2]);
     let [mut tx, mut ty] = paint.and_then(|p| p.translate).unwrap_or_default();
     let mut policy = policy;
     if let Some(paint) = paint {
@@ -748,7 +752,7 @@ pub(super) fn transform_row(
     if let Some([x, y]) = paint.and_then(|p| p.scale_origin) {
         // Scaling around P with a centre-anchored layer adds (P - centre) * (1 - scale).
         tx += x * (1. - scale);
-        ty += y * (1. - scale);
+        ty += y * (1. - scale_y);
         // Recomputing the pivot on resize is not a translate transition.
         policy.transitions &= !4;
         if policy.transitions & 1 != 0 {
@@ -763,7 +767,10 @@ pub(super) fn transform_row(
         .and_then(|p| p.rotation)
         .map(exact_core_plan::paint::Rotation::transform)
         .unwrap_or(exact_core_plan::paint::IDENTITY_ROTATION);
-    if [tx, ty, tx_pct, ty_pct, tz, angle] == [0.0; 6] && scale == 1.0 && !policy.styled() {
+    if [tx, ty, tx_pct, ty_pct, tz, angle] == [0.0; 6]
+        && [scale, scale_y] == [1.0; 2]
+        && !policy.styled()
+    {
         return None;
     }
     Some(exact_scene::Transform::new(
@@ -774,6 +781,7 @@ pub(super) fn transform_row(
         ty_pct,
         tz,
         scale,
+        scale_y,
         angle,
         axis_x,
         axis_y,
@@ -915,7 +923,7 @@ pub(super) fn keyframe_anim_row(
                         easing: s.easing.as_ref().map(map_easing),
                         opacity: s.opacity.map(f32::from_bits),
                         translate: s.translate.map(|t| t.map(f32::from_bits)),
-                        scale: s.scale.map(f32::from_bits),
+                        scale: s.scale.map(|factors| factors.map(f32::from_bits)),
                         rotate: s.rotate.map(f32::from_bits),
                         background: s.background,
                     })
@@ -939,6 +947,7 @@ pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
         "handlers.event.pointerdown",
         "handlers.event.pointermove",
         "handlers.event.pointerup",
+        "handlers.event.dblclick",
         "handlers.event.wheel",
         "handlers.event.historyswipe",
     ]
@@ -948,12 +957,11 @@ pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
 
 #[cfg(all(exact_native, exact_host_appkit))]
 pub(super) fn keyboard_hints(
-    carried: Option<&dyn Set>,
-    paste: bool,
+    carried: &dyn Set,
     node: u32,
     sides: &mut exact_scene::Sides,
 ) -> Result<(), exact_core::CoreFault> {
-    let get = |id: PropId| carried?.get(id as u16);
+    let get = |id: PropId| carried.get(id as u16);
     let (rank, explicit) = match get(PropId::TabIndex) {
         Some(Value::Int(rank)) => (*rank, 1),
         _ => (0, 0),
@@ -967,17 +975,12 @@ pub(super) fn keyboard_hints(
         }),
         _ => 0,
     };
-    let search = crate::native::search_control(carried);
-    let flags = explicit
-        | (u32::from(search) << 5)
-        | (u32::from(retain) << 1)
-        | (activation << 2)
-        | (u32::from(paste) << 4);
+    let search = crate::native::search_control(Some(carried));
+    let flags = explicit | (u32::from(search) << 5) | (u32::from(retain) << 1) | (activation << 2);
     let hints = exact_scene::KeyboardHints::new(node, flags, rank);
     #[cfg(exact_mac_type_select)]
-    if let Some(reading) = carried
-        .and_then(|set| column_text(set, PropId::TypeSelect))
-        .filter(|s| !s.with_str(str::is_empty))
+    if let Some(reading) =
+        column_text(carried, PropId::TypeSelect).filter(|s| !s.with_str(str::is_empty))
     {
         crate::publication::insert(sides, hints, reading.try_string()?);
         return Ok(());
@@ -994,6 +997,7 @@ pub(super) fn pointer_target(
     site: exact_core_plan::Site,
     node: u32,
     cursor: exact_schema::Cursor,
+    pressable: bool,
     sides: &mut exact_scene::Sides,
 ) {
     use exact_plan::{EventKind, NodesId};
@@ -1006,7 +1010,9 @@ pub(super) fn pointer_target(
         match plan.handler(id).event {
             EventKind::Pointerdown => flags[0] = 1,
             EventKind::Pointermove => flags[1] = 1,
-            EventKind::Pointerup => flags[2] = 1,
+            EventKind::Pointerup => flags[2] |= 1,
+            // A pressed element hears its double-click after the press.
+            EventKind::Dblclick if !pressable => flags[2] |= 2,
             EventKind::Wheel => {
                 let veto = exact_core_plan::wheel_consumption(plan, plan.handler(id).action)
                     .expect("conditional wheel veto refused at admission");
@@ -1291,7 +1297,7 @@ pub(super) fn display_fields(
             || (cfg!(all(
                 exact_native,
                 any(not(exact_core_product), exact_date_input)
-            )) && matches!(kind, Kind::Date | Kind::Time)),
+            )) && matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal)),
     )?;
     // An empty bound value can match an option. Only an unbound select defaults
     // to its first enabled option.
@@ -1317,7 +1323,7 @@ pub(super) fn display_fields(
             }
         }
     }
-    // The label row of an option carries its value, which an accessible name cannot replace.
+    // The label row of an option carries its value. An accessible name follows it after a NUL.
     // A product without selects has no option to find under a name.
     if kind == Kind::Text
         && (fields.label.is_none() || cfg!(any(not(exact_core_product), exact_select_control)))
@@ -1326,7 +1332,12 @@ pub(super) fn display_fields(
             .string(StringProperty::SemanticTag)
             .is_some_and(|tag| tag == "option")
     {
+        let name = fields.label.take().filter(|name| !name.trim().is_empty());
         fields.label = row.properties.owned(StringProperty::Value)?;
+        if let Some(name) = name {
+            let value = fields.label.take().or_else(|| fields.text.clone());
+            fields.label = Some(value.unwrap_or_default() + "\0" + &name);
+        }
     }
     Ok(fields)
 }

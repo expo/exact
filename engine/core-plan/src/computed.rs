@@ -453,16 +453,18 @@ pub fn themed_line_height(p: &Plan, _: &BindingsRow, value: &Value) -> Option<De
     open_line_height(resolved.as_ref().unwrap_or(value))
 }
 
-/// Read live px and rem lengths, numeric and em factors, normal and inherited clears.
+/// Read live lengths and percentages, numeric factors, normal and inherited clears.
 /// The caller tries exact linked declarations before using this reader.
 pub fn open_line_height(value: &Value) -> Option<Declaration> {
     use Declaration::{Clear, Set};
-    fn factor(n: f64) -> Option<Declaration> {
+    let times = |n: f64, kind: fn(u32) -> StyleValue| {
         let value = n as f32;
-        (n >= 0. && value.is_finite()).then_some(Set(StyleValue::Factor(value.to_bits())))
-    }
+        (n >= 0. && value.is_finite()).then_some(Set(kind(value.to_bits())))
+    };
+    // The compiler reads `em` at the initial font size of 16 px, and that length must be finite.
+    let em = |n: f64| times(n, StyleValue::Em).filter(|_| (n as f32 * 16.).is_finite());
     if let Value::Number(n) = value {
-        return factor(*n);
+        return times(*n, StyleValue::Factor);
     }
     let word = value.as_str()?;
     // The kernel trims Unicode whitespace for keywords and pixels, CSS whitespace for rem.
@@ -474,11 +476,19 @@ pub fn open_line_height(value: &Value) -> Option<Declaration> {
         return Some(Set(StyleValue::Auto));
     }
     let css = legacy::trim(word);
+    if let Some((name, room)) = css.split_once('(') {
+        let px = parse_pixel_length_open(legacy::trim(room.strip_suffix(')')?))?;
+        let gap = name.eq_ignore_ascii_case("-exact-gap");
+        return literal::line_gap(px).filter(|_| gap).map(Set);
+    }
     if let Some(number) = strip_unit(css, "rem") {
         return literal::rem_line_height(number).map(Set);
     }
     if let Some(number) = strip_unit(css, "em") {
-        return factor(parse_css_number_open(number)?);
+        return em(parse_css_number_open(number)?);
+    }
+    if let Some(number) = css.strip_suffix('%') {
+        return em(parse_css_number_open(number)? / 100.);
     }
     let px = parse_css_number_open(strip_unit(s, "px")?)? as f32;
     literal::pixel_line_height(px).map(Set)
@@ -758,7 +768,13 @@ fn parse_scalar(
                 F::Opacity => return paint(PaintOp::opacity(opacity()?)),
                 F::PressOpacity => return paint(PaintOp::press_opacity(opacity()?)),
                 F::PressOpacityTo => return paint(PaintOp::press_opacity_to(opacity()?)),
-                F::Scale => return paint(PaintOp::scale(number(text())?.to_bits())),
+                F::Scale => {
+                    let pair = match value {
+                        Value::Number(_) => [number(None)?; 2],
+                        _ => exact_schema::scale::parse(text()?)?,
+                    };
+                    return paint(PaintOp::scale(pair.map(f32::to_bits)));
+                }
                 F::PressScale => return paint(PaintOp::press_scale(number(text())?.to_bits())),
                 F::Translate | F::TranslatePercent | F::TranslateZ => {
                     let raw = css()?;
@@ -988,8 +1004,12 @@ impl<F: Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>> BoundStyle for D
                 })
                 .ok_or(CoreFault::MalformedStyle)?
         };
+        // A host links the room between lines for a plan that names it. A word that the plan
+        // cannot foresee, such as one from a server, gives none.
+        let unforeseen = matches!(d, Declaration::Set(StyleValue::Length(..=-1)))
+            && !crate::gaps_lines(write.plan, &self.binding);
         if self.open_height.is_some()
-            && matches!(d, Declaration::Invalid(_) | Declaration::MalformedHeight)
+            && (unforeseen || matches!(d, Declaration::Invalid(_) | Declaration::MalformedHeight))
         {
             return Err(CoreFault::MalformedStyle);
         }
@@ -1318,7 +1338,18 @@ pub(crate) fn control_ancestors(p: &Plan) -> Vec<bool> {
                 if core::mem::replace(&mut ancestors[id.0 as usize], true) {
                     break;
                 }
-                at = parent(&p.node(id));
+                // A fixed direction stops inheritance before a computed ancestor.
+                let node = p.node(id);
+                let mut directions = node_bindings(p, &node)
+                    .filter(|b| b.is_style(crate::vocab::StyleId::Direction));
+                if matches!(
+                    directions.next().and_then(|b| b.direct_text(p)),
+                    Some("ltr" | "rtl")
+                ) && directions.next().is_none()
+                {
+                    break;
+                }
+                at = parent(&node);
             }
         }
     }

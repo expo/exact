@@ -28,9 +28,10 @@ function serveCase(name,mutate){
  const site=resolve(temp,name);
  let html,boot;
  if(name==='blur-shell-release'){
-  const path=source.match(/<script src="(\/assets\/session\.[a-f0-9]+\.js)">/)[1];
+  const [tag,path]=source.match(/<script src="(\/assets\/session\.[a-f0-9]+\.js)" integrity="[^"]+">/);
   boot={path,body:mutate(readFileSync(resolve(site,path.slice(1)),'utf8'))};
-  html=source;
+  // A mutated body does not have the integrity of the published file.
+  html=source.replace(tag,`<script src="${path}">`);
  }else if(name.startsWith('blur-store')&&!source.includes('const loadNav=')){
   const map=JSON.parse(source.match(/<script type="importmap">([^<]+)<\/script>/)[1]);
   const paths=Object.keys(map.integrity);
@@ -106,8 +107,10 @@ test('the active split tab takes clicks and owns its divider in both directions'
 });
 
 test('omitting the enclosing container navigation input fails the same tab check',async()=>{
- const from="kept('n6',k,[s0,nav,items]";
- expect(await page('enclosed',enclosed,s=>captureColdPanels(once(s,from,"kept('n6',k,[s0,items]")))).not.toEqual(wantedEnclosed);
+ // The split and its panes each keep their rows until the navigation or the split's own count changes.
+ const inputs=/(\bkept\('n\d+',k,\[s0,)nav,routeSplitRevision,(?=items\])/g;
+ const omit=s=>{expect(s).toMatch(inputs);return s.replace(inputs,'$1');};
+ expect(await page('enclosed',enclosed,s=>captureColdPanels(omit(s)))).not.toEqual(wantedEnclosed);
 });
 
 test('a modal blocks both visits to the same split URL',async()=>{

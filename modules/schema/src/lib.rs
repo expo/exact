@@ -237,6 +237,21 @@ pub enum TypeRef {
     },
 }
 
+impl TypeRef {
+    /// The type for a reader that does not know IDs, with the string that carries each one.
+    pub fn wire(&self) -> TypeRef {
+        let mut wire = self.clone();
+        let mut leaf = &mut wire;
+        while let TypeRef::Option { inner } | TypeRef::List { item: inner, .. } = leaf {
+            leaf = inner;
+        }
+        if matches!(leaf, TypeRef::Id { .. }) {
+            *leaf = TypeRef::String { max_bytes: None };
+        }
+        wire
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FieldDecl {
     pub name: String,
@@ -486,12 +501,6 @@ pub enum BundleContribution {
     AndroidMetadata {
         name: String,
         value: String,
-    },
-    AndroidActivity {
-        name: String,
-        config_changes: Option<String>,
-        launch_mode: Option<String>,
-        theme: Option<String>,
     },
     /// An attribute of the application element, such as its layout direction.
     AndroidApplication {
@@ -1164,7 +1173,7 @@ impl ModuleSchema {
     ) {
         let mut vseen = BTreeSet::new();
         for v in &self.views {
-            let tag = self.kind == ModuleKind::AppLocal && v.name.contains('-') && is_slug(&v.name);
+            let tag = v.name.contains('-') && is_slug(&v.name);
             if !(is_ident(&v.name) || tag) || !vseen.insert(v.name.as_str()) {
                 errors.push(SchemaError {
                     code: "module.schema.view",

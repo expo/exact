@@ -1,5 +1,6 @@
 let macosHasScroll = true
 let macosHasTypography = false
+let macosHasMiddleEllipsis = false
 let macosHasInlinePills = false
 let macCoreOffMain = true
 func macWhitespaceIsNowrap(_ w: UInt32) -> Bool { w == 1 }
@@ -15,6 +16,7 @@ struct MacBackground {
   mutating func reset() {}
   func painted(_ layer: CALayer) {}
 }
+struct MacSmoothing: Hashable { func apply(to _: CGContext?) {} }
 struct MacInlineRuns: Hashable {
   var joined: String? { nil }
   var hasPills: Bool { false }

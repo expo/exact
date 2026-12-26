@@ -13,8 +13,10 @@ mod document;
 mod launch;
 pub mod links;
 mod links_desktop;
+mod links_menus;
 mod links_optional;
 mod links_router;
+mod links_window;
 mod menu_titles;
 mod native_views;
 pub mod package;
@@ -29,8 +31,10 @@ pub use workspace::WorkspaceConfig;
 
 pub use admit::{admit_plan, format_refusal_guidance, MacosAdmissionRefusal};
 
+use exact_apple_stamp::plist::{info_keys, Target};
 use exact_apple_tool::reject_if;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Minimum macOS deployment target when `app.json` omits `host.macos.minimumOS`.
@@ -109,6 +113,14 @@ impl WindowConfig {
     }
 }
 
+/// The exceptions in `host.macos.appTransportSecurity`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct TransportSecurity {
+    pub allows_local_networking: bool,
+    pub allows_arbitrary_loads: bool,
+}
+
 /// Resolved macOS app metadata read from `app.json` (or synthesized cleanly when `app.json`
 /// or its `host.macos` section is absent).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -143,6 +155,11 @@ pub struct MacosAppConfig {
     /// In a mixed app only these calls run in the native store.
     #[serde(default)]
     pub store_sources: Vec<String>,
+    #[serde(default)]
+    pub transport_security: TransportSecurity,
+    /// Literal keys from `host.macos.infoPlist`.
+    #[serde(default)]
+    pub info_keys: BTreeMap<String, serde_json::Value>,
     /// Ordered app-owned modules to start before opening a session.
     #[serde(default)]
     pub launch: Vec<String>,
@@ -278,6 +295,11 @@ impl MacosAppConfig {
                 })?;
             }
         }
+        if let Some(exceptions) = macos.get("appTransportSecurity") {
+            config.transport_security = TransportSecurity::deserialize(exceptions)
+                .map_err(|e| format!("invalid host.macos.appTransportSecurity: {e}"))?;
+        }
+        config.info_keys = info_keys(&value, Target::Macos)?;
         if let Some(store) = macos.get("storeSources") {
             config.store_sources = names(store, "host.macos.storeSources")?;
             reject_if!(config.store_sources.is_empty() =>
@@ -322,6 +344,8 @@ impl MacosAppConfig {
             mcp_relay: false,
             rust_package: None,
             store_sources: Vec::new(),
+            transport_security: TransportSecurity::default(),
+            info_keys: BTreeMap::new(),
             launch: Vec::new(),
             tooltip_delays: [None; 2],
             workspace: None,

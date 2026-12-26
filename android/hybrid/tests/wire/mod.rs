@@ -54,7 +54,10 @@ pub struct Node {
     pub content_height: f32,
     pub background: u32,
     pub light_icons: Option<bool>,
-    pub shadow: Option<([f32; 4], u32)>,
+    /// Whether each layer is inset, its lengths and its ink. The first layer is on top.
+    pub shadows: Vec<(bool, [f32; 4], u32)>,
+    /// One pattern tag a byte: the top side in the lowest, then clockwise.
+    pub border_patterns: u32,
     pub hit_slop: Option<[f32; 4]>,
     pub press: Option<(u8, [f32; 2], u32)>,
     pub backdrop: f32,
@@ -68,6 +71,8 @@ pub struct Node {
     pub text_align: u8,
     pub font_size: f32,
     pub letter_spacing: f32,
+    /// Whether a line that is too long keeps both of its ends.
+    pub cuts_middle: bool,
     pub max_lines: u32,
     pub pointer_none: bool,
     pub opacity: Option<f32>,
@@ -81,6 +86,8 @@ pub struct Node {
     pub picker: Option<(u8, i32, i32)>,
     /// A select's chosen index, then the title, value and state of each option.
     pub choices: Option<(i32, Vec<(String, String, bool)>)>,
+    /// A slider's value, minimum, maximum and step.
+    pub range: Option<[f32; 4]>,
     pub field_insets: [f32; 4],
     pub field_margins: [f32; 2],
     pub field_dark: bool,
@@ -329,7 +336,8 @@ impl Mirror {
                 node.font_size = r.f32();
                 r.take(2 + 4);
                 let alignment = r.u8();
-                node.text_align = alignment & 0x7f;
+                node.text_align = alignment & 0x3f;
+                node.cuts_middle = alignment & 0x40 != 0;
                 node.text_flags = r.u8();
                 node.has_text_color = (node.text_flags & 16) != 0;
                 node.pointer_none = (node.text_flags & 32) != 0;
@@ -379,11 +387,17 @@ impl Mirror {
                     }
                     _ => None,
                 };
-                node.shadow = (has_hints == 0x80).then(|| {
-                    let shadow = (std::array::from_fn(|_| r.f32()), r.u32());
+                node.shadows.clear();
+                while matches!(has_hints, 0x80 | 0x81) {
+                    let lengths = std::array::from_fn(|_| r.f32());
+                    node.shadows.push((has_hints == 0x81, lengths, r.u32()));
                     has_hints = r.u8();
-                    shadow
-                });
+                }
+                node.border_patterns = 0;
+                if has_hints == 0x21 {
+                    node.border_patterns = r.u32();
+                    has_hints = r.u8();
+                }
                 node.hit_slop = (has_hints == 0x20).then(|| {
                     let edges = std::array::from_fn(|_| r.f32());
                     has_hints = r.u8();
@@ -402,6 +416,7 @@ impl Mirror {
                 }
                 node.picker = None;
                 node.choices = None;
+                node.range = None;
                 node.field_dark = false;
                 node.caret_color = None;
                 node.field_hints = match has_hints {
@@ -423,6 +438,10 @@ impl Mirror {
                             .map(|_| (r.string(), r.string(), r.u8() != 0))
                             .collect();
                         node.choices = Some((chosen, options));
+                        None
+                    }
+                    10 => {
+                        node.range = Some(std::array::from_fn(|_| r.f32()));
                         None
                     }
                     7 => {
@@ -447,7 +466,7 @@ impl Mirror {
             r.take(4);
             let count = r.u32() as usize;
             for _ in 0..count {
-                r.take(28);
+                r.take(32);
                 let timing = r.u32();
                 for _ in 0..(1 + (timing & 14).count_ones()) {
                     let curve = r.u32();
@@ -500,6 +519,16 @@ impl Mirror {
                     presentation,
                     selected: flags & 1 != 0,
                 });
+            }
+        }
+        #[cfg(exact_native)]
+        if bytes[r.at..]
+            .starts_with(&exact_android::entries_delta::ROUTE_SOURCES_TAIL_MAGIC.to_le_bytes())
+        {
+            r.u32();
+            for _ in 0..r.u32() {
+                let (page, _source) = (r.u32(), r.u32());
+                assert!(self.entries.iter().any(|entry| entry.node == page));
             }
         }
         let mut seen_valued: HashSet<u32> = HashSet::new();

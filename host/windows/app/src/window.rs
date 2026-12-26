@@ -1,5 +1,5 @@
 //! The Windows side of a packaged app.
-use crate::{check_linked, request, Asked, Request, Standard, PACKAGE};
+use crate::{check_linked, folder, request, Asked, Request, Standard, PACKAGE};
 use exact_plan::Plan;
 use exact_windows::{alert, Shell, Sources, Window, WindowKind};
 use exact_windows_api::{App, Runner};
@@ -7,17 +7,6 @@ use std::{
     io::{Read, Write},
     path::PathBuf,
 };
-
-/// Everything this program keeps for an app is under one folder.
-pub(crate) fn folder(app: &App) -> Result<std::path::PathBuf, String> {
-    let data = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
-    let data = std::path::PathBuf::from(data);
-    if !data.is_absolute() {
-        return Err("LOCALAPPDATA is not a full path".into());
-    }
-    let space = if app.dev { "dev" } else { "apps" };
-    Ok(data.join("Exact").join(space).join(&app.id))
-}
 
 /// Take the app's folder. When a window of the app is already open, bring it
 /// forward instead. A window that is closing frees the folder soon.
@@ -75,6 +64,8 @@ fn open<C: Sources>(plan: Plan, app: App, calls: C, dev: bool) -> Result<(), Str
         },
         #[cfg(feature = "standard")]
         keep: app.window.keep_running,
+        #[cfg(feature = "standard")]
+        hints: app.hints,
         opened: dev.then(|| Box::new(report) as _),
     };
     exact_windows::run_app(plan, &app.start, calls, shell)
@@ -97,7 +88,7 @@ fn run(
         (Request::Verify, _) => Ok(()),
         (_, Runner::Plain) => open(plan, app, (), dev),
         #[cfg(feature = "standard")]
-        (_, Runner::Standard | Runner::Script) => {
+        _ => {
             let mut page = _page;
             page.place = Some(if plan.locale.is_some() {
                 exact_windows::system_place::<true>
@@ -110,7 +101,7 @@ fn run(
             open(plan, app, page, dev)
         }
         #[cfg(not(feature = "standard"))]
-        (_, Runner::Standard | Runner::Script) => Err("this is the plain program".into()),
+        _ => Err("this is the plain program".into()),
     }
 }
 

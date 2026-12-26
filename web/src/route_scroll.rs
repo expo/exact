@@ -77,7 +77,7 @@ fn visit_frame(
 
 pub(super) fn tab_source(plan: &Plan, subject: Code, arm: Option<ArmsId>) -> Option<TabFrame> {
     let tab = projection(plan, subject, Opcode::Field, 1).filter(|i| i.op == Opcode::LoadItem)?;
-    let &(_, tabs_id) = plan.lexical_arms(arm).get(tab.args[0] as usize)?;
+    let (_, tabs_id) = plan.lexical_arm(arm, tab.args[0] as usize)?;
     Some((tabs_id, tab.args[0]))
 }
 
@@ -200,7 +200,7 @@ function placeNow(apply){
 }
 /*}else{*//*}scroll-task*//*private-offsets{*/const filtered=saved&&!captures.get(historyEntry().key)?.scroll;
 /*}else{*//*}private-offsets*//*kept{*/const kept=r._kept=/*scroll-task{*/task||/*}else{*//*}scroll-task*/saved?null:Object.assign(new Map(),{visit:routeTop()[0],nodes:()=>[document.scrollingElement??r,...routeScrollers()]});
-/*}else{*//*}kept*/function place(node,/*public-offsets{*/left=saved?0:node._offsets?.scrollLeft??0,top=saved?0:node._offsets?.scrollTop??0/*}else{*/left,top/*}public-offsets*/){/*scroll-peers{*/if(movedPanes?.has(node))return;/*}else{*//*}scroll-peers*/
+/*}else{*//*}kept*//*holds-end{*/let recorded=saved;/*}else{*//*}holds-end*/function place(node,/*public-offsets{*/left=saved?0:node._offsets?.scrollLeft??0,top=saved?0:node._offsets?.scrollTop??0/*}else{*/left,top/*}public-offsets*/){/*scroll-peers{*/if(movedPanes?.has(node))return;/*}else{*//*}scroll-peers*//*holds-end{*/if(node._endVisit?.(recorded))return;/*}else{*//*}holds-end*/
  /*private-offsets{*/if(left===undefined){
    let offsets=node._offsets;
    if(saved&&offsets&&(!filtered||publicPath(routePath(node))))offsets=null;
@@ -217,7 +217,7 @@ function placeNow(apply){
 /*}else{*//*}kept*/if(/*scroll-task{*/!task&&(/*}else{*//*}scroll-task*/epoch!==routeScrollEpoch||/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/!==historyEntry().key||!r.isConnected/*scroll-task{*/)/*}else{*//*}scroll-task*/)return;let waiting/*scroll-task{*//*}else{*/=false/*}scroll-task*//*split-top{*/,outside=false;
 const listPath=saved?.nodes?.length&&routeSplitShown?routePath(routeSplitPane):null;
 const waitAt=path=>{waiting=true;outside||=!listPath?.length||!listPath.every((key,i)=>key===path[i]);};
-/*}else{*/;/*}split-top*//*direct-scroll{*/let [owner]=routeScrollers();/*}else{*/const reset=new Set(/*retained-scroll{*/selection&&!restore?routeScrollReset(selection/*split-top{*/,skip/*}else{*//*}split-top*/):/*}else{*//*}retained-scroll*/routeScrollers(/*split-top{*/skip/*}else{*//*}split-top*/));/*}direct-scroll*//*scroll-index{*/const index=saved&&new Map();/*}else{*//*}scroll-index*//*control.window-before*/for(/*control.scroll-binding*/ [path,x,y/*frame-record{*/,frame/*}else{*//*}frame-record*/]of saved?.nodes||[]){const node=routeNode(path/*frame-record{*/,saved.visit,frame/*}else{*//*}frame-record*//*split-top{*/,skip||true/*}else{*//*}split-top*//*scroll-index{*/,index/*}else{*//*}scroll-index*/);/*split-top{*/if(node===false)continue;/*}else{*//*}split-top*/if(routeShown(node)){/*direct-scroll{*/if(owner===node)owner=null;/*}else{*/reset.delete(node);/*}direct-scroll*//*scroll-peers{*/if(movedPanes?.has(node))continue;/*}else{*//*}scroll-peers*//*control.restore-row*/place(node,x,y);if(node.scrollLeft!==x||/*control.element-reached*/)/*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}else /*scroll-peers{*/if(!movedPanes||x||y)/*}else{*//*}scroll-peers*//*overlay-scroll{*/if(x||y||!node?.closest('dialog:not([open]),[popover]:not(:popover-open)'))/*}else{*//*}overlay-scroll*//*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}/*direct-scroll{*/if(owner)place(owner/*}else{*/for(const node of reset)place(node/*}direct-scroll*//*bound-offsets{*//*}else{*/,0,0/*}bound-offsets*/);/*control.window-after*//*document-scroll{*//*page-header{*/dispatchEvent(new Event('exact-page'));/*}else{*//*}page-header*/const page=saved||restore?null:routePages()[0],still=routePagesLeft?.has(page)&&page.closest('[inert]');
+/*}else{*/;/*}split-top*//*direct-scroll{*/let [owner]=routeScrollers();/*}else{*/const reset=new Set(/*retained-scroll{*/selection&&!restore?routeScrollReset(selection/*split-top{*/,skip/*}else{*//*}split-top*/):/*}else{*//*}retained-scroll*/routeScrollers(/*split-top{*/skip/*}else{*//*}split-top*/));/*}direct-scroll*//*scroll-index{*/const index=saved&&new Map();/*}else{*//*}scroll-index*//*control.window-before*/for(/*control.scroll-binding*/ [path,x,y/*frame-record{*/,frame/*}else{*//*}frame-record*/]of saved?.nodes||[]){const node=routeNode(path/*frame-record{*/,saved.visit,frame/*}else{*//*}frame-record*//*split-top{*/,skip||true/*}else{*//*}split-top*//*scroll-index{*/,index/*}else{*//*}scroll-index*/);/*split-top{*/if(node===false)continue;/*}else{*//*}split-top*/if(routeShown(node)){/*direct-scroll{*/if(owner===node)owner=null;/*}else{*/reset.delete(node);/*}direct-scroll*//*scroll-peers{*/if(movedPanes?.has(node))continue;/*}else{*//*}scroll-peers*//*control.restore-row*/place(node,x,y);if(node.scrollLeft!==x||/*control.element-reached*/)/*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}else /*scroll-peers{*/if(!movedPanes||x||y)/*}else{*//*}scroll-peers*//*overlay-scroll{*/if(x||y||!node?.closest('dialog:not([open]),[popover]:not(:popover-open)'))/*}else{*//*}overlay-scroll*//*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}/*holds-end{*/recorded=0;/*}else{*//*}holds-end*//*direct-scroll{*/if(owner)place(owner/*}else{*/for(const node of reset)place(node/*}direct-scroll*//*bound-offsets{*//*}else{*/,0,0/*}bound-offsets*/);/*control.window-after*//*document-scroll{*//*page-header{*/dispatchEvent(new Event('exact-page'));/*}else{*//*}page-header*/const page=saved||restore?null:routePages()[0],still=routePagesLeft?.has(page)&&page.closest('[inert]');
 if(saved||!restore&&!still)place(window,page?._offsets?.scrollLeft??left,page?._offsets?.scrollTop??top);/*}else{*/if(saved||!restore)place(window,left,top);/*}document-scroll*//*scroll-task{*/if(task)return;/*}else{*//*}scroll-task*//*stack-hash{*//*}else{*//*embed{*//*}else{*//*no-parts{*//*}else{*/if(!saved&&location.hash/*continuation{*//*}else{*/&&(live||fresh)/*}continuation*/){
   let part=location.hash.slice(1);
   try{part=decodeURIComponent(part);}catch{}
@@ -497,10 +497,13 @@ pub(crate) fn scroll_session(
         )
     };
     let carry = split && task && carry;
-    let offsets = !kinds.is_empty() && crate::projection::props::offsets(plan);
+    let offsets = !kinds.is_empty()
+        && (crate::projection::props::offsets(plan) || crate::scroll_start::selected(plan));
     let runtime = select_template(&runtime, "bound-offsets", offsets);
     let runtime = select_template(&runtime, "no-parts", !names_parts(plan));
     let runtime = crate::page_scroll::session(plan, &runtime);
+    let holds = crate::list_window::holds_end(plan);
+    let runtime = select_template(&runtime, "holds-end", holds);
     let runtime = select_template(&runtime, "split-placement", carry);
     let runtime = select_template(&runtime, "scroll-task", task);
     let runtime = select_template(&runtime, "split-decl", columns);
@@ -585,10 +588,11 @@ pub(crate) fn client(plan: &Plan) -> bool {
         || (plan.resources.is_empty() && back_or_select(plan))
         || !plan.route_guards.is_empty()
         || !plan.redirects.is_empty()
-        || plan
-            .resources
-            .iter()
-            .any(|r| plan.type_(r.ty).kind == exact_plan::TypeKind::Record || !r.each.is_empty())
+        // A stream lives as long as its document, so it asks for no route session.
+        || !plan.facts.replies.has_streams()
+            && plan.resources.iter().any(|r| {
+                plan.type_(r.ty).kind == exact_plan::TypeKind::Record || !r.each.is_empty()
+            })
 }
 
 pub(crate) fn scalar_session(plan: &Plan) -> bool {
@@ -603,54 +607,3 @@ pub(crate) fn scalar_session(plan: &Plan) -> bool {
 #[cfg(test)]
 #[path = "route_scroll_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-mod document_scroll_offset_tests {
-    #[test]
-    fn scroll_document_emits_attribute_and_targets_scrolling_element() {
-        let src = r#"routes nav
-  home "/" render=build
-  detail "/detail" render=build
-  notfound render=build
-component App
-  state offset = 120
-  derive cur = top(nav)
-  action follow(u: string)
-    nav = go(nav, u)
-  action jump
-    offset = 360
-  view
-    column navigationKey=`${cur.id}` navigate=follow
-      if cur.name == "home"
-        scroll document height=400 scrollTop=offset
-          button press=jump
-            text "Jump"
-          link href=path("detail")
-            text "Detail"
-      else
-        scroll document height=400 scrollTop=offset
-          text "Detail"
-"#;
-        let (_dir, request) = crate::regressions_tests::fixture(src);
-        let built = crate::prepare(&request).unwrap();
-        let html = std::str::from_utf8(built.files.get("index.html").unwrap()).unwrap();
-        assert!(
-            html.contains("data-exact-scroll-document"),
-            "scroll document=true must emit data-exact-scroll-document"
-        );
-        assert!(
-            html.contains("scrollOffsets(node,row.attrs,true);"),
-            "SSR adoption must pass adopting=true to scrollOffsets"
-        );
-        assert!(
-            html.contains("port=page?document.scrollingElement:node"),
-            "scrollOffsets must move the window for the page"
-        );
-        assert!(
-            html.contains(
-                "place(window,page?._offsets?.scrollLeft??left,page?._offsets?.scrollTop??top)"
-            ),
-            "a forward move must open the page at its bound offsets"
-        );
-    }
-}

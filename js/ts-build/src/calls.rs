@@ -1,5 +1,6 @@
 //! Resolve app source ownership before compiling a desktop TypeScript module.
 use super::*;
+pub use exact_js_admit::secrets::Reservations;
 use native::Publication;
 
 /// Include transitive imports and probes for package resolution in development.
@@ -8,21 +9,6 @@ pub fn watch_inputs(dir: &Path) -> BTreeSet<PathBuf> {
         return BTreeSet::new();
     }
     watch_hoisted_inputs(dir, "app.ts")
-}
-
-/// Contract follows app-owned imports. Package exports need the native build's resolver.
-pub fn check_android(dir: &Path) -> Result<(), String> {
-    if dir.join("app.ts").is_file() {
-        let mut roots = snapshot::PackageRoots::default();
-        let staged = snapshot::stage(dir, "app.ts", None, Some(&mut roots), None)
-            .map_err(|e| e.to_string())?;
-        if staged.work.http {
-            return Err(
-                "Android cannot load `exact:http`. Use a Contract HTTP source instead.".into(),
-            );
-        }
-    }
-    Ok(())
 }
 
 /// Remove each native source once. An omitted or repeated owner would
@@ -52,7 +38,7 @@ fn build_mode(release: bool) -> BuildMode {
     }
 }
 
-/// Linux and hostless sessions use the portable product.
+/// Linux uses the portable product.
 pub fn compile(
     dir: &Path,
     declarations: &str,
@@ -67,6 +53,29 @@ pub fn compile(
         build_mode(release),
         env,
         Publication::Shared,
+        None,
+    )
+    .map(|(bytes, _)| bytes)
+}
+
+/// For a session without a host. Exact's own Ibex carrier runs the calls there, and it
+/// enforces stateless confinement (LLP 1192.001 D2). With `kept`, the session has a store for
+/// `exact:secrets`, and the bytecode carries the `secret.keep` names that `kept` leaves free.
+pub fn compile_hostless(
+    dir: &Path,
+    declarations: &str,
+    sources: &[String],
+    env: &PublicEnv,
+    kept: Option<&Reservations>,
+) -> Result<Vec<u8>, String> {
+    app_bytecode_with_env(
+        dir,
+        declarations,
+        sources,
+        build_mode(false),
+        env,
+        Publication::Stateless,
+        kept,
     )
     .map(|(bytes, _)| bytes)
 }
@@ -86,6 +95,7 @@ pub fn compile_windows(
         build_mode(release),
         env,
         Publication::Shared,
+        None,
     )?;
     let manifest: BundleManifest = serde_json::from_str(&manifest).map_err(|e| e.to_string())?;
     if manifest.exports.iter().any(|name| name == local::PUMP) {
@@ -118,6 +128,7 @@ pub fn compile_app(
         build_mode(release),
         env,
         publication,
+        None,
     )
     .map(|(bytes, _)| bytes)
 }

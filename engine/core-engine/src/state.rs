@@ -77,6 +77,9 @@ pub(super) struct WindowState {
     /// Ordered resolved host commands waiting to be delivered on revision acknowledgement or command-only drain.
     #[cfg(not(exact_core_no_std))]
     pub(super) resolved_host_commands: Vec<HostCommand>,
+    /// The last id that a reveal did not find on the screen.
+    #[cfg(any(test, all(target_vendor = "apple", exact_core_dynamic)))]
+    pub(super) missed_reveal: Option<String>,
     #[cfg(not(exact_core_no_std))]
     pub(super) in_flight_host_commands: Option<(exact_scene::Acknowledgement, Vec<HostCommand>)>,
     pub(super) points: Option<[f32; 2]>,
@@ -348,8 +351,14 @@ pub(super) struct TurnLog {
     pub(super) forgotten: u64,
     /// Diagnostics by recorded turn index, in commit order.
     pub(super) refused: Vec<(u64, refusal::Reason)>,
+    /// The refusals by the step limit that a device host has logged.
+    #[cfg(any(test, exact_ios_development, exact_android_diagnostics))]
+    pub(super) limits: alloc::collections::BTreeSet<String>,
     /// The solver's refusal of the last resize, if one refused it.
     pub(super) resize_refused: Option<LayoutRefusalKey>,
+    /// Why the last measurement was refused, in a development build.
+    #[cfg(exact_names_issuers)]
+    pub(super) measure_error: Option<String>,
 }
 
 impl TurnLog {
@@ -581,27 +590,6 @@ impl<const SELECT: u32> PublicationState<SELECT> {
             .is_some_and(|(e, _)| modal(e))
     }
 
-    pub(super) fn slot_inert(&self, reader: &ReaderProjection, slot: SlotId) -> bool {
-        if SELECT & CARRIED == 0 {
-            return false;
-        }
-        let inert = PropId::Inert as u16;
-        let mut cur = Some(slot);
-        while let Some(id) = cur {
-            let Some(row) = reader.get(id) else {
-                break;
-            };
-            if row.properties.flag(inert) == Some(true) {
-                return true;
-            }
-            if self.is_active_modal_slot(reader, id) {
-                return false;
-            }
-            cur = row.layout.and_then(|l| l.parent);
-        }
-        false
-    }
-
     pub(super) fn slot_disabled(&self, reader: &ReaderProjection, slot: SlotId) -> bool {
         if SELECT & CARRIED == 0 {
             return false;
@@ -624,7 +612,7 @@ impl<const SELECT: u32> PublicationState<SELECT> {
         bool,
         Option<Vec<(SlotId, stacking::Inputs)>>,
     ) {
-        let change = based
+        let mut change = based
             .then(|| match EDITS {
                 true => core.pending_change(),
                 false => core.pending_updates().map(|updated| PendingChange {
@@ -633,6 +621,11 @@ impl<const SELECT: u32> PublicationState<SELECT> {
                 }),
             })
             .flatten();
+        if SELECT & exact_core_plan::MOUNTED_STYLE != 0 {
+            let changed = change.as_mut().map(|change| &mut change.updated);
+            self.sites
+                .add_concentric(core, numbers, self.last.as_ref().zip(changed));
+        }
         let keyed = |row: &exact_core::scene_delta::TextNode| {
             let held = numbers.held(row.id);
             let last = self.last.as_ref();
@@ -671,6 +664,11 @@ impl<const SELECT: u32> PublicationState<SELECT> {
 pub(super) struct CallMetrics {
     #[cfg(feature = "app-modules")]
     pub(super) activated: BTreeMap<Ticket, exact_engine_api::ContentOwnerId>,
+    /// The action whose input released each call.
+    #[cfg(exact_names_issuers)]
+    pub(super) issuers: BTreeMap<Ticket, exact_plan::StrId>,
+    #[cfg(feature = "app-modules")]
+    pub(super) streams: data::subscriptions::Streams,
     pub(super) refusals: BTreeMap<Ticket, String>,
     pub(super) keep_finished: core::cell::Cell<bool>,
     pub(super) settled: core::cell::Cell<usize>,
@@ -681,7 +679,12 @@ pub(super) struct CallMetrics {
 impl CallMetrics {
     pub(super) fn reset(&mut self) {
         #[cfg(feature = "app-modules")]
-        self.activated.clear();
+        {
+            self.activated.clear();
+            self.streams = Default::default();
+        }
+        #[cfg(exact_names_issuers)]
+        self.issuers.clear();
         self.refusals.clear();
         self.settled.set(0);
     }
@@ -712,8 +715,6 @@ pub(super) struct TestState {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> KeptAnswers
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn open_kept(&mut self, url: &str, kept: &[u8]) -> Result<String, Refusal> {
         self.open_kept_scoped(url, kept, None)

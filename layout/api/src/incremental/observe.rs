@@ -5,7 +5,11 @@ use crate::fragment::CompactIntrinsicKey;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 
-pub(super) const MAX_QUESTIONS: usize = 6;
+/// Each run of a parent under one serial can add some, and those runs multiply with depth.
+const MAX_QUESTIONS: usize = 12;
+/// A later turn adds none past this. Each width of a resize adds one or two, and an edit asks
+/// them all again. With fewer, more edits after a resize go on to the parent.
+const MAX_LATER: usize = 6;
 const NO_FRAGMENT: FragmentId = FragmentId(u32::MAX);
 
 /// The run of a box's solver that asks a question.
@@ -93,6 +97,11 @@ impl IntrinsicAnswer {
     #[inline(always)]
     pub(crate) fn input(&self) -> IntrinsicInput {
         self.input.unpack_input()
+    }
+    /// Whether `now` is the same answer. Of a question for the maximum alone, the minimum is none.
+    pub(crate) fn agrees(&self, now: MinMaxSizes) -> bool {
+        now.max_content == self.sizes.max_content
+            && (self.input().max_content_only || now.min_content == self.sizes.min_content)
     }
 }
 
@@ -285,6 +294,10 @@ const MIXED: u8 = 1;
 const GAPS: u8 = 2;
 const NAMELESS: u8 = 4;
 const WIDTHS: u8 = 8;
+/// An earlier turn began the record.
+const EARLIER: u8 = 16;
+/// A positioned box may have left since the last run.
+const LEFT: u8 = 32;
 
 impl ObservedNode {
     /// Whether the layouts among the answers are not all of the run `run_serial`, so that
@@ -298,8 +311,18 @@ impl ObservedNode {
     pub(super) fn set_run(&mut self, serial: u64, known: bool) {
         if serial != self.run_serial {
             self.run_serial = serial;
-            self.flags = self.flags & !NAMELESS | if known { 0 } else { NAMELESS };
+            self.flags = self.flags & !(NAMELESS | LEFT) | if known { 0 } else { NAMELESS };
         }
+    }
+    /// Whether an edit since the box's last run may have taken a positioned box from it. The
+    /// next run then has a serial of its own even if it lays out as many boxes, so that the
+    /// record of the one that left is not taken for a question of the accepted layout.
+    #[inline(always)]
+    pub(crate) fn left(&self) -> bool {
+        self.flags & LEFT != 0
+    }
+    pub(crate) fn set_left(&mut self) {
+        self.flags |= LEFT;
     }
     #[inline(always)]
     pub(crate) fn set_mixed(&mut self, mixed: bool) {
@@ -462,7 +485,7 @@ impl crate::job::JobState {
     /// `caller` still holds: the records of the children then cover them all.
     pub(crate) fn joins(&self, node: NodeKey, caller: &Caller) -> Option<u64> {
         let obs = self.caches.observation(&node)?;
-        let pending = self.txn.pending_obs.get(&node).copied();
+        let pending = self.txn.pending_obs.get(&node);
         let kept = obs.kept_for(caller, pending).questions;
         (!obs.mixed()
             && obs.run_serial != 0
@@ -696,9 +719,7 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                         };
                         if let Some(obs) = self.state.caches.observation_mut(&node) {
                             let qs = obs.questions.as_slice();
-                            let pending = (!self.state.txn.pending_obs.is_empty())
-                                .then(|| self.state.txn.pending_obs.get(&node).copied())
-                                .flatten();
+                            let pending = self.state.txn.pending_obs.get(&node);
                             let kept = obs.kept_for(caller, pending);
                             let asked_again = |asked: &[ObservedEntry], accepted| {
                                 let layout = matches!(kind, CacheInput::Box(CacheKind::Layout, ..));
@@ -760,10 +781,8 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                 }
             }
         }
-        self.state.save_observed_for_txn(node);
-        let pending = (!self.state.txn.pending_obs.is_empty())
-            .then(|| self.state.txn.pending_obs.remove(&node))
-            .flatten();
+        let first = self.state.save_observed_for_txn(node);
+        let pending = self.state.txn.pending_obs.remove(&node);
         let layout = match (kind, answer) {
             (
                 CacheInput::Box(ck @ (CacheKind::Layout | CacheKind::MeasuredByLayout), ..),
@@ -790,7 +809,11 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
             obs.flags &= !WIDTHS;
         }
         let mut mixed = had && obs.mixed();
-        if let Some((id, placed)) = layout {
+        // A measuring frame that asks again after the layout does not place the box.
+        let again = caller.is_some_and(|caller| caller.measuring)
+            && last_layout(&obs.questions.as_slice()[left.min(obs.standing.into())..left])
+                .is_some();
+        if let Some((id, placed)) = layout.map(|(id, placed)| (id, placed && !again)) {
             let made = made.or_else(|| obs.made(id).then_some(obs.run_serial));
             if node_run.is_some() && obs.held.below() {
                 obs.held = Held::Renewed;
@@ -829,6 +852,9 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                 } = kept.expect("of the caller");
                 let same_epoch = obs.parent() == Some(parent)
                     && pending.map_or(obs.parent_epoch, |p| p.0) == parent_epoch;
+                if first || !same_epoch {
+                    obs.flags = obs.flags & !EARLIER | if same_epoch { EARLIER } else { 0 };
+                }
                 if !obs.questions.is_empty() && left < obs.questions.len() {
                     obs.questions.drain_from(left, arena);
                     obs.standing = obs.standing.min(left as u8);
@@ -861,7 +887,9 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                 if let (CacheInput::Box(CacheKind::Layout, _, _), FrameAnswer::Layout(frag)) =
                     (kind, answer)
                 {
-                    obs.set_accepted(arena, frag);
+                    if !again {
+                        obs.set_accepted(arena, frag);
+                    }
                 }
                 if obs.missed != Missed::Nothing {
                     obs.miss(stands);
@@ -878,7 +906,8 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                     _ => false,
                 });
                 let at = already.unwrap_or(asked.len());
-                if at >= MAX_QUESTIONS {
+                let earlier = already.is_none() && obs.flags & EARLIER != 0;
+                if at >= if earlier { MAX_LATER } else { MAX_QUESTIONS } {
                     obs.miss(stands);
                     return;
                 }

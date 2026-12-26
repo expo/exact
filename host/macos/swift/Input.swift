@@ -5,7 +5,8 @@ extension SessionView {
   func sequentialKeyView(_ id: UInt32, kind: UInt32) -> NSView? {
     guard let view = workspaceKeyView(self, id) ?? macTabKeyView(views[id]) ?? views[id]
     else { return nil }
-    return isFormControlSceneKind(kind) ? macFocusTargetView(view) : macVideoKeyView(view) ?? view
+    return isFormControlSceneKind(kind)
+      ? macFocusTargetView(view) : macVideoKeyView(view) ?? macNativeKeyView(view) ?? view
   }
 
   private func eligibleKeyView(_ id: UInt32, in snapshot: Snapshot, owner: NSWindow) -> NSView? {
@@ -36,6 +37,8 @@ extension SessionView {
     let id: UInt32
     if let box = selectionTabOrigin(view), let node = views.first(where: { $0.value === box }) {
       id = node.key
+    } else if let node = macNativeTabOrigin(self, snapshot, view, forward: forward) {
+      id = node
     } else {
       guard macHasTabRanks, let active = activeFocusedMacNodeId(),
         (macTabRank(snapshot, active) ?? 0) < 0,
@@ -44,34 +47,49 @@ extension SessionView {
       else { return false }
       id = active
     }
+    guard let target = contentStop(beside: id, in: snapshot, owner, forward: forward)
+    else { return false }
+    return owner.makeFirstResponder(target)
+  }
+
+  /// The next stop in reading order from a node that is outside the cycle.
+  func contentStop(beside id: UInt32, in snapshot: Snapshot, _ owner: NSWindow, forward: Bool)
+    -> NSView?
+  {
     let order = snapshot.order
-    guard let current = order.firstIndex(of: id) else { return false }
+    guard let current = order.firstIndex(of: id) else { return nil }
     for step in 1..<order.count {
       let other = order[(current + (forward ? step : order.count - step)) % order.count]
       guard let target = eligibleKeyView(other, in: snapshot, owner: owner),
         (macTabRank(snapshot, other) ?? 0) >= 0, target.canBecomeKeyView
       else { continue }
-      return owner.makeFirstResponder(target)
+      return target
     }
-    return false
+    return nil
   }
 
   // Only sequential traversal rebuilds the key loop. Ordinary keys never walk it.
   func rebuildKeyViewLoopIfNeeded() {
-    guard keyViewLoopDirty, let snapshot, let owner = macInputWindow(self) else { return }
+    guard let snapshot, let owner = macInputWindow(self) else { return }
+    func target(_ id: UInt32) -> NSView? { eligibleKeyView(id, in: snapshot, owner: owner) }
+    guard keyViewLoopDirty || nativeKeyViews.changed(target) else { return }
+    nativeKeyViews.reset()
     keyViewLoopDirty = false
     keyLoopRebuildCount += 1
     var focusables: [NSView] = []
     var ranked: [(rank: Int64, view: NSView)] = []
     // The scene's reading order already excludes inert and covered subtrees.
     for id in snapshot.order {
-      guard let view = eligibleKeyView(id, in: snapshot, owner: owner) else { continue }
+      let candidate = target(id)
+      nativeKeyViews.record(id, in: self, target: candidate)
+      appendAtoms(views[id], &focusables)
+      guard let view = candidate else { continue }
       let rank = macTabRank(snapshot, id) ?? 0
       if rank > 0 {
         ranked.append((rank, view))
       } else if rank == 0 {
         focusables.append(view)
-      } else if view.nextKeyView != nil {
+      } else if let next = view.nextKeyView, !macModuleHolds(view, next) {
         view.nextKeyView = nil
       }
     }
@@ -81,6 +99,7 @@ extension SessionView {
       focusables.insert(contentsOf: ranked.map(\.view), at: 0)
     }
     routeDividers.appendStops(to: &focusables, in: owner)
+    appendMacSidebar(self, &focusables, in: owner)
     firstContentStop = focusables.first
     lastContentStop = focusables.last
     let root = owner === window ? self : owner.contentView
@@ -299,6 +318,7 @@ extension SessionView {
   // Hidden commands have no layout. AppKit sizes native toolbar items separately.
   func hasCommandLayout(_ node: ExactSceneNode, in snapshot: Snapshot) -> Bool {
     node.width > 0 || node.height > 0 || isAppToolbarChromeNode(snapshot, node.node)
+      || macSidebarTab(snapshot, node.node)
   }
 
   func performAccessiblePress(
@@ -317,7 +337,7 @@ extension SessionView {
         node.flags & (SceneFlag.pressable | SceneFlag.disabled) == SceneFlag.pressable
       else { return nil }
       if hasCommandLayout(node, in: snapshot) || macTableHeaderAction(self, id) { return node }
-      guard MacInlineRuns.enabled, macosHasHrefs, let link = views[id] as? SceneLinkTextView
+      guard MacInlineRuns.enabled, macosHasLinks, let link = views[id] as? SceneLinkTextView
       else { return nil }
       if let mouse { return contentHit(at: mouse.locationInWindow) === link ? node : nil }
       return link.accessibilityFrame().isEmpty ? nil : node
@@ -332,6 +352,10 @@ extension SessionView {
     }
     guard ready else { return shortcut }
     guard stillEligible() else { return false }
+    func done() -> Bool {
+      postMacDoubleClick(self, id, node.generation, mouse)
+      return true
+    }
     var mouseValue = ""
     if macMouseValues, let mouse {
       let p = pointerRoot.convert(mouse.locationInWindow, from: nil)
@@ -341,8 +365,8 @@ extension SessionView {
       mouseValue =
         "\(p.x),\(p.y),\(macMouseModifiers(mouse)),\(mouse.clickCount),\(local.x - box.minX),\(local.y - box.minY)"
     }
-    if macosHasDialogs && handleAppDialogPress(self, id, snapshot, mouseValue) { return true }
-    if macosHasHrefs && followAppHref(self, id, snapshot) { return true }
+    if macosHasDialogs && handleAppDialogPress(self, id, snapshot, mouseValue) { return done() }
+    if macosHasHrefs && followAppHref(self, id, snapshot) { return done() }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: id, generation: node.generation)
     let activation = editorData.textExport.activation(self)
@@ -356,8 +380,7 @@ extension SessionView {
     }
     activateNativeModules(self)
     take()
-    activateMacListRow(self, target, mouse)
-    return true
+    return done()
   }
 }
 
@@ -539,3 +562,10 @@ final class ExactWindow: NSWindow {
     sessionView?.isWindowKey = false
   }
 }
+
+// Pills that hear a press link the concrete overload.
+@inline(__always) private func appendAtoms<T>(_: T, _: inout [NSView]) {}
+
+// An app whose tabs can be a sidebar links the concrete overloads.
+@inline(__always) private func appendMacSidebar<T>(_: T, _: inout [NSView], in _: NSWindow) {}
+@inline(__always) private func macSidebarTab<T>(_: T, _: UInt32) -> Bool { false }

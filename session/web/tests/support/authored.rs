@@ -2,25 +2,35 @@
 use super::*;
 use serde_json::{json, Value};
 
-/// Records each launch, opens any URL, shows "new" and exits without an answer on a press.
+/// Records each launch and reply, opens any URL with two requests, shows "new" and exits
+/// without an answer on a press.
 const HELPER: &str = r#"
 import {appendFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
 const at={applied:1,presented:1};
 const emit=value=>process.stdout.write(JSON.stringify(value)+'\n');
+const keep=(file,value)=>appendFileSync(join(process.argv[2],'../..',file),JSON.stringify(value)+'\n');
+const request=(ticket,name)=>({live:true,stream:false,work:{target:name,method:'GET',url:'https://api.example.com/'+name,
+  body:[],headers:[],forced:false,capability:{session:0,generation:0,owner:0,ticket,kind:'OneShot'}}});
+let requests=[];
 const server=Bun.serve({port:0,hostname:'127.0.0.1',fetch:()=>new Response()});
 emit({port:server.port,authored:true});
 for await(const line of createInterface({input:process.stdin})){
   const record=JSON.parse(line);
   if(record.launch){
     const {launch}=record,refused=launch.locale==='xx';
-    appendFileSync(join(process.argv[2],'../../launches'),JSON.stringify(launch)+'\n');
+    keep('launches',launch);
     emit(refused?{error:'Error: the browser refused locale "xx"',setting:'Locale'}:{configured:true});
   }
-  else if(record==='close'){server.stop(true);emit({at,result:{Ok:'closed'}});break;}
+  else if(record==='close'){server.stop(true);emit({at,result:{Ok:'closed'}});process.stdin.destroy();break;}
   else if(record.press)process.exit(1);
-  else if(record.open)emit({at,result:{Ok:{opened:{Ok:record.open}}}});
+  else if(record.next_request)emit({request:requests.shift()??null});
+  else if(record.answer_request){keep('replies',record.answer_request);emit({answered:true});}
+  else if(record.open){
+    requests=[request(1,'meals'),request(2,'news')];
+    emit({at,result:{Ok:{opened:{Ok:record.open}}}});
+  }
   else emit({at,result:{Ok:{texts:['new']}}});
 }
 "#;
@@ -36,11 +46,23 @@ const APP: &str = r#"component App:
 
 struct Ran {
     rows: Vec<Value>,
+    findings: Vec<exact_diag::Diagnostic>,
     launches: Vec<Value>,
+    replies: Vec<Value>,
     publications: usize,
 }
 
 fn run(app: &str, manifest: Value, suite: &str) -> Ran {
+    run_files(app, manifest, &[("app.test.contract", suite)])
+}
+
+fn run_files(app: &str, manifest: Value, suites: &[(&str, &str)]) -> Ran {
+    let targets: Vec<_> = suites.iter().map(|(name, _)| *name).collect();
+    run_targets(app, manifest, suites, &targets)
+}
+
+/// Runs `targets` in an app that also has `files`.
+fn run_targets(app: &str, manifest: Value, files: &[(&str, &str)], targets: &[&str]) -> Ran {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("app");
     std::fs::create_dir(&root).unwrap();
@@ -49,10 +71,13 @@ fn run(app: &str, manifest: Value, suite: &str) -> Ran {
         (helper.clone(), HELPER),
         (root.join("app.contract"), app),
         (root.join("app.json"), &manifest.to_string()),
-        (root.join("app.test.contract"), suite),
     ] {
         std::fs::write(path, text).unwrap();
     }
+    for (name, text) in files {
+        std::fs::write(root.join(name), text).unwrap();
+    }
+    let mut targets = targets.iter().map(|name| name.to_string());
     let publications = std::cell::Cell::new(0);
     let publish = |app: &Path, _: &Path| {
         let work = scratch.path().join("work");
@@ -65,20 +90,25 @@ fn run(app: &str, manifest: Value, suite: &str) -> Ran {
     let request = exact_op::Request {
         verb: "test",
         host: Some("web"),
-        target: None,
+        target: targets.next(),
+        more: targets.collect(),
         flags: Default::default(),
         args: Default::default(),
         argv: Vec::new(),
         cwd: root,
     };
     let out = exact_session::cli::web_test(&request, &publish);
-    let read = std::fs::read_to_string(scratch.path().join("launches")).unwrap_or_default();
+    let kept = |file| {
+        let read = std::fs::read_to_string(scratch.path().join(file)).unwrap_or_default();
+        read.lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    };
     Ran {
         rows: out.result["tests"].as_array().expect("test rows").clone(),
-        launches: read
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect(),
+        findings: out.findings,
+        launches: kept("launches"),
+        replies: kept("replies"),
         publications: publications.get(),
     }
 }
@@ -90,6 +120,43 @@ fn manifest() -> Value {
 
 fn unknown(row: &Value) -> &str {
     row["unknown"].as_str().unwrap_or_else(|| panic!("{row}"))
+}
+
+#[test]
+fn the_files_of_one_app_share_a_publication() {
+    let shows = |text| format!("test \"shows {text}\":\n  expect text \"draft\" == \"{text}\"\n");
+    let ran = run_files(
+        APP,
+        manifest(),
+        &[
+            ("a.test.contract", &shows("new")),
+            (
+                "broken.test.contract",
+                "test \"broken\":\n  expect text ==\n",
+            ),
+            ("b.test.contract", &shows("old")),
+        ],
+    );
+    assert_eq!(
+        (ran.publications, ran.launches.len()),
+        (1, 2),
+        "{:?}",
+        ran.rows
+    );
+    let files: Vec<_> = ran.rows.iter().map(|row| &row["file"]).collect();
+    assert_eq!(files, ["a.test.contract", "b.test.contract"]);
+    assert_eq!(ran.rows[0]["failures"], json!([]));
+    assert_eq!(ran.rows[1]["failures"].as_array().unwrap().len(), 1);
+    // The stand-in may have to be stopped, which is a finding of the last case.
+    let own = |f: &&exact_diag::Diagnostic| f.id != "verify.incomplete";
+    let places = (ran.findings.iter().filter(own)).map(|f| f.range.as_ref().unwrap());
+    let places: Vec<_> = places.map(|r| (r.file.as_str(), r.line)).collect();
+    assert_eq!(
+        places,
+        [("broken.test.contract", 2), ("b.test.contract", 2)],
+        "{:?}",
+        ran.findings
+    );
 }
 
 #[test]
@@ -111,7 +178,7 @@ test "last":
 "#,
     );
     assert_eq!(ran.publications, 1);
-    assert_eq!(ran.launches.len(), 5);
+    assert_eq!(ran.launches.len(), 5, "{:?}", ran.rows);
     let [first, lost, third, language, last] = &ran.rows[..] else {
         panic!("{:?}", ran.rows)
     };
@@ -132,6 +199,83 @@ test "last":
         "{refusal}"
     );
     assert_eq!(last["failures"].as_array().unwrap().len(), 1, "{last}");
+}
+
+/// The build of a component file checks each web file against the file it replaces, whose own
+/// imports it does not load (LLP 1091).
+#[test]
+fn a_component_file_runs_on_the_files_the_web_selects() {
+    let body = "  view:\n    column:\n";
+    let card = format!(
+        "use Panel from \"./panel.contract\" by platform\nuse Plain from \"./plain.contract\" by platform\ncomponent Card:\n{body}      text \"new\" testId=\"draft\"\n      Panel()\n      Plain()\ntest \"card\":\n  expect text \"draft\" == \"new\"\n"
+    );
+    let shared =
+        format!("use Gone from \"./gone.contract\"\ncomponent Panel:\n{body}      Gone()\n");
+    let web = format!(
+        "use Inner from \"./inner.contract\" by platform\ncomponent Panel:\n{body}      Inner()\n"
+    );
+    let plain = format!("component Plain:\n{body}      text \"plain\"\n");
+    let inner = format!("component Inner:\n{body}      text \"inner\"\n");
+    let files = [
+        ("card.contract", card.as_str()),
+        ("plain.contract", &plain),
+        ("panel.contract", &shared),
+        ("panel.web.contract", &web),
+        ("inner.contract", &inner),
+        ("inner.web.contract", &inner),
+    ];
+    let ran = run_targets(APP, manifest(), &files, &["card.contract"]);
+    let [row] = &ran.rows[..] else {
+        panic!("{:?}", ran.rows)
+    };
+    assert!(
+        row["unknown"].is_null() && row["failures"] == json!([]),
+        "{row}"
+    );
+}
+
+#[test]
+fn each_request_gets_the_reply_of_its_own_case() {
+    let ran = run(
+        APP,
+        manifest(),
+        r#"test "both":
+  answer fetch "https://api.example.com/meals" with 201 {"id":1}
+  fail fetch "https://api.example.com/news" as timeout times 1
+  expect fetch "https://api.example.com/" times == 2
+test "one":
+  answer fetch "https://api.example.com/meals" with 200 {}
+  expect request GET "https://api.example.com/meals"
+test "none":
+  expect no requests
+test "held":
+  before data
+  answer fetch "https://api.example.com/" with 200 {}
+  fail fetch "https://api.example.com/news" times 1
+  expect fetch "https://api.example.com/news" times == 1
+test "undeclared":
+  expect no requests
+  fail call "pay" as unavailable times 1
+"#,
+    );
+    let replies: Vec<_> = (ran.replies.iter())
+        .map(|r| (&r["ticket"], &r["reply"]))
+        .collect();
+    let [(one, meals), (two, news), (three, _), (four, lost)] = &replies[..] else {
+        panic!("{replies:?}")
+    };
+    assert_eq!([*one, *two, *three, *four], [1, 2, 1, 2]);
+    assert_eq!(meals["Response"]["status"], 201, "{meals}");
+    assert_eq!(news["Failed"]["kind"], "Timeout", "{news}");
+    assert_eq!(lost["Failed"]["kind"], "Network", "{lost}");
+    let failures: Vec<_> = (ran.rows.iter())
+        .map(|row| row["failures"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(failures, [0, 2, 1, 0, 1], "{:?}", ran.rows);
+    let undeclared = ran.rows[4]["failures"][0].as_str().unwrap();
+    assert!(undeclared.contains(r#"17:3: fail call names undeclared app source "pay""#));
+    let missing = ran.rows[1]["failures"][0].as_str().unwrap();
+    assert!(missing.contains("No reply for GET https://api.example.com/news"));
 }
 
 #[test]
@@ -174,7 +318,7 @@ test "long state":
             ],
             "epoch": 1_772_953_199_000_i64, "zone": "America/New_York", "locale": "fr-FR",
             "stored": [[draft_key, false, "\"saved\""], [panel_key, true, "\"closed\""]],
-            "hold": true,
+            "calls": true,
         })
     );
     assert_eq!(ran.launches[1], json!({"media":[],"stored":[]}));

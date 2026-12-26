@@ -8,8 +8,9 @@ struct ExactSceneFormControl {
   let flags: UInt32
   let min: Float
   let max: Float
+  var step: Float = 0
 }
-enum SceneKind: UInt32 { case date, time }
+enum SceneKind: UInt32 { case date, time, datetimelocal }
 enum Table { case formcontrol }
 struct Snapshot {
   var kind = SceneKind.date.rawValue
@@ -63,7 +64,7 @@ MainActor.assumeIsolated {
   scene.limits = ExactSceneFormControl(flags: 24, min: -171664, max: -171664)
   apply(2)
   precondition(
-    picker.isEnabled && PickerValue.display(picker.dateValue, isTime: false) == "1500-01-01")
+    picker.isEnabled && PickerValue.display(picker.dateValue, .day) == "1500-01-01")
   precondition(picker.minDate == picker.dateValue && picker.maxDate == picker.dateValue)
   scene.limits = nil
   apply(2)
@@ -94,7 +95,7 @@ MainActor.assumeIsolated {
   let window = NSWindow(
     contentRect: NSRect(x: 100, y: 300, width: 300, height: 130), styleMask: [.titled],
     backing: .buffered, defer: false)
-  let time = MacTimePicker(frame: NSRect(x: 40, y: 40, width: 150, height: 32))
+  var time = MacTimePicker(frame: NSRect(x: 40, y: 40, width: 150, height: 32))
   window.contentView!.addSubview(time)
   window.makeKeyAndOrderFront(nil)
   defer { window.orderOut(nil) }
@@ -131,16 +132,19 @@ MainActor.assumeIsolated {
     shown, selector: #selector(Observer.opens),
     name: NSPopover.willShowNotification, object: nil)
   defer { NotificationCenter.default.removeObserver(shown) }
-  @MainActor func open(button title: String = String(localized: "Done")) -> (NSDatePicker, NSButton)
-  {
+  var elements = NSDatePicker.ElementFlags.hourMinute
+  @MainActor func open(
+    _ control: NSButton = time, button title: String = String(localized: "Done")
+  ) -> (NSDatePicker, NSButton) {
     shown.panel = nil
-    tap(time)
+    tap(control)
     precondition(shown.panel?.isShown == true)
     func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
     let all = views(shown.panel!.contentViewController!.view)
     let field = all.compactMap { $0 as? NSDatePicker }.first!
     let button = all.compactMap { $0 as? NSButton }.first { $0.title == title }!
-    precondition(field.datePickerElements == .hourMinute && field.timeZone == .gmt)
+    precondition(field.datePickerElements == elements)
+    precondition(field.timeZone == (control === time ? .gmt : .current))
     return (field, button)
   }
   @MainActor func tap(_ button: NSButton) {
@@ -197,7 +201,7 @@ MainActor.assumeIsolated {
   empty()
   let (suggested, done) = open()
   precondition(suggested.minDate == nil && suggested.maxDate == nil)
-  let minute = PickerValue.display(suggested.dateValue, isTime: true)!
+  let minute = PickerValue.display(suggested.dateValue, .time)!
   tap(cancelled)
   empty()
   tap(done)
@@ -293,4 +297,90 @@ MainActor.assumeIsolated {
   scene.limits = ExactSceneFormControl(flags: 24, min: 1200, max: 480)
   types("07→", at: "20:30", sends: "07:30")
   types("↓", at: "20:30", sends: "20:00")
+  // Every quarter of an hour from 08:00 to the last one before 17:50.
+  scene.limits = ExactSceneFormControl(flags: 24, min: 480, max: 1070, step: 15)
+  types("", at: "08:07", sends: "08:00")
+  types("→↑", at: "08:00", sends: "08:15")
+  types("→↓", at: "08:45", sends: "08:30")
+  types("→50", at: "09:00", sends: "09:45")
+  types("→↑", at: "17:45", sends: "17:45")
+  // 2027-01-08T23:30 to 2027-01-09T01:00.
+  time.removeFromSuperview()
+  time = MacDateTimePicker(frame: NSRect(x: 40, y: 40, width: 220, height: 32))
+  window.contentView!.addSubview(time)
+  elements = [.yearMonthDay, .hourMinute]
+  scene.kind = SceneKind.datetimelocal.rawValue
+  scene.limits = ExactSceneFormControl(flags: 24 | 1410 << 10 | 60 << 21, min: 20826, max: 20827)
+  host.events.removeAll()
+  update("")
+  empty()
+  let (first, suggestion) = open()
+  precondition(first.minDate?.timeIntervalSince1970 == 29_990_850 * 60)
+  precondition(first.maxDate?.timeIntervalSince1970 == 29_990_940 * 60)
+  tap(suggestion)
+  precondition(host.events == ["input 3 2027-01-08T23:30", "change 3 2027-01-08T23:30"])
+  update("2027-01-08T23:45")
+  precondition(time.title.contains("2027") && time.image == nil)
+  let (_, dropped) = open(button: String(localized: "Cancel"))
+  host.events.removeAll()
+  tap(dropped)
+  let (night2, keep2) = open()
+  night2.dateValue = Date(timeIntervalSince1970: 29_990_910 * 60)
+  tap(keep2)
+  precondition(host.events == ["input 3 2027-01-09T00:30", "change 3 2027-01-09T00:30"])
+  update("", disabled: true)
+  precondition(!time.isEnabled)
+
+  time.removeFromSuperview()
+  elements = .yearMonthDay
+  scene.kind = SceneKind.date.rawValue
+  scene.limits = nil
+  host.events.removeAll()
+  var face: NSView?
+  // Replaces the view as the host does when its class changes.
+  @MainActor func show(_ value: String) -> NSView {
+    scene.value = value
+    let next = macDateView(face, 5, scene)
+    if next !== face {
+      face?.removeFromSuperview()
+      next.frame = NSRect(x: 40, y: 40, width: 150, height: 32)
+      window.contentView!.addSubview(next)
+      face = next
+    }
+    host.views[5] = next
+    host.snapshot = scene
+    (next as? MacDatePicker)?.configure(host, 5, scene, false, "Read by", "until")
+    (next as? MacDayButton)?.configure(host, 5, scene, false, "Read by", "until")
+    return next
+  }
+  @MainActor func unset() -> MacDayButton {
+    guard let button = show("") as? MacDayButton else { fatalError("an empty date shows a day") }
+    precondition(button.title == "" && button.image != nil)
+    precondition(
+      button.cell?.accessibilityLabel() == "Read by" && button.cell?.accessibilityValue() == nil)
+    return button
+  }
+  let today = PickerValue.display(Date(), .day)!
+  let button = unset()
+  let (offered, dismiss) = open(button, button: String(localized: "Cancel"))
+  let calendar = offered.window!
+  precondition(PickerValue.display(offered.dateValue, .day) == today)
+  tap(dismiss)
+  wait { !calendar.isVisible }
+  precondition(unset() === button && host.events.isEmpty)
+  precondition(window.makeFirstResponder(button))
+  let (_, choose) = open(button)
+  tap(choose)
+  tap(choose)
+  precondition(host.events == ["input 5 " + today, "change 5 " + today])
+  host.events.removeAll()
+  let dated = show(today) as! MacDatePicker
+  precondition(PickerValue.display(dated.dateValue, .day) == today)
+  wait { window.firstResponder === dated }
+  let cleared = unset()
+  wait { window.firstResponder === cleared }
+  scene.limits = ExactSceneFormControl(flags: 24, min: 19723, max: 20088)
+  let (nearest, _) = open(unset())
+  precondition(PickerValue.display(nearest.dateValue, .day) == "2024-12-31")
+  precondition(host.events.isEmpty)
 }

@@ -3,16 +3,18 @@
 //! outside `exact_core_no_std` and `exact_core_product` builds, so no product links any
 //! compiler or runner development symbols.
 use super::*;
+pub use contract::Declaration;
 use contract::{ComponentLocations, DevelopmentTable, SourceMap};
 use exact_core::scene_delta::{StringProperty, TextNode};
 use exact_core::SlotId;
-use exact_core_plan::paint::Reader;
+use exact_core_plan::{paint::Reader, ActionError, ReadSite, Trap};
 use exact_plan::{ComponentUsesId, EventKind, Plan, SlotsId};
 use exact_plan_observe as persist;
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 mod authored_scroll;
 mod focus;
@@ -45,22 +47,22 @@ pub struct Detail {
     pub handler: Option<String>,
     /// A change action that committed after input in the same turn.
     pub change_handler: Option<String>,
-    /// A wired control accepted its current value without running either action.
-    pub repeated_control: bool,
+    /// A wired control ran no action: it already showed the value, or cannot take it.
+    pub skipped_action: bool,
     /// Each write's value before the turn, in the turn's order; none at launch.
     pub old: Vec<Option<String>>,
     /// The cause of a refused turn or a dropped command in an accepted turn.
     pub refusal: Option<String>,
 }
 
-/// A declaration's kind, as the source map lists them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Declaration {
-    Slot,
-    Resource,
-    Action,
+impl Detail {
+    pub(crate) fn skip_action(&mut self) {
+        self.handler = None;
+        self.skipped_action = true;
+    }
 }
 
+/// A declaration's kind, as the source map lists them.
 /// One-based `file:line:col`, using the source's public identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
@@ -98,8 +100,6 @@ pub struct Exclusion {
     pub reads: Vec<String>,
 }
 
-type Declarations = BTreeMap<(Declaration, String), Place>;
-
 struct Locations {
     table: DevelopmentTable,
     uses: Option<ComponentLocations>,
@@ -133,7 +133,32 @@ impl Locations {
     }
 }
 
-type Admissions = [std::cell::OnceCell<Result<Admitted<true, { u32::MAX }>, String>>; 3];
+type Admissions = [std::cell::OnceCell<Result<Admitted<true, { u32::MAX }>, String>>; 5];
+
+type Declarations = BTreeMap<(Declaration, String), Place>;
+
+/// What an engine keeps of an app's source map. Engines of one plan can share it.
+#[derive(Clone)]
+pub struct SourceSites {
+    map: Arc<SourceMap>,
+    locations: Arc<Locations>,
+    declarations: Arc<Declarations>,
+}
+
+impl SourceSites {
+    pub fn read(plan: &Plan, map: &SourceMap) -> Result<Self, String> {
+        let places = map.declaration_places()?;
+        let declarations = places.into_iter().map(|(kind, name, file, at)| {
+            let (file, line, col) = (file.into(), at.line, at.col);
+            ((kind, name.into()), Place { file, line, col })
+        });
+        Ok(Self {
+            map: Arc::new(map.clone()),
+            locations: Locations::read(map, &plan.encode())?.into(),
+            declarations: Arc::new(declarations.collect()),
+        })
+    }
+}
 
 /// An app compiled once: its plan and its development source map, from which
 /// [`CoreEngine::compiled`] builds each engine without recompiling.
@@ -143,7 +168,7 @@ pub struct Compiled {
     portable: Admissions,
     native: Admissions,
     dev: DevState,
-    view_map: Option<Box<SourceMap>>,
+    map: Arc<SourceMap>,
 }
 
 impl Compiled {
@@ -223,21 +248,25 @@ impl Compiled {
         map: &SourceMap,
         directory: D,
     ) -> Result<Self, String> {
-        let bytes = plan.encode();
-        let declarations = parse_declarations(&map.declarations_json()?);
-        let mut dev = DevState::new(Locations::read(map, &bytes)?, DEFAULT_VIEWPORT);
+        let sites = SourceSites::read(&plan, map)?;
+        Ok(Self::with_sites(plan, sites, directory))
+    }
+
+    /// [`Compiled::mapped`] with what [`SourceSites::read`] gave for the same plan.
+    pub fn with_sites<D: Into<PathBuf>>(plan: Plan, sites: SourceSites, directory: D) -> Self {
+        let mut dev = DevState::new(sites.locations, DEFAULT_VIEWPORT);
         dev.directory = directory.into();
-        dev.declarations = declarations.into();
-        let manifest = map.compiled_app_root().join("app.json");
-        let view_map = views::packages(&plan).next().map(|_| Box::new(map.clone()));
-        Ok(Self {
+        dev.declarations = sites.declarations;
+        let manifest = sites.map.compiled_app_root().join("app.json");
+        dev.map = Some(sites.map.clone());
+        Self {
             clipboard_writer: exact_core_link::app_clipboard_writer(&plan, &manifest),
-            view_map,
+            map: sites.map,
             plan: plan.into(),
             portable: Default::default(),
             native: Default::default(),
             dev,
-        })
+        }
     }
 }
 
@@ -249,9 +278,12 @@ pub(super) struct DevState {
     autofocus: Option<Box<focus::Autofocus>>,
     pub(super) tracks_context: bool,
     pub(super) open_menu: Option<(exact_core::SlotId, u32)>,
+    /// Open popovers other than menus, outermost first.
+    open_panels: Vec<Mount>,
     directory: PathBuf,
-    locations: Rc<Locations>,
-    declarations: Rc<Declarations>,
+    locations: Arc<Locations>,
+    map: Option<Arc<SourceMap>>,
+    declarations: Arc<Declarations>,
     files: Vec<PathBuf>,
     details: BTreeMap<u64, Detail>,
     pub(super) viewport: Viewport,
@@ -260,12 +292,14 @@ pub(super) struct DevState {
     list_error: Option<String>,
     offline_images: Option<Box<offline_images::Images>>,
     sizes: Option<Box<viewport::Sizes>>,
+    /// What this test ignores and a layout step cannot measure around.
+    unlaid: Rc<[unlaid::Unlaid]>,
     #[cfg(debug_assertions)]
     visits: core::cell::Cell<usize>,
 }
 
 impl DevState {
-    fn new(locations: Locations, viewport: Viewport) -> Self {
+    fn new(locations: Arc<Locations>, viewport: Viewport) -> Self {
         Self {
             authored: false,
             views: None,
@@ -273,9 +307,11 @@ impl DevState {
             autofocus: None,
             tracks_context: false,
             open_menu: None,
+            open_panels: Vec::new(),
             directory: PathBuf::from("."),
-            locations: locations.into(),
-            declarations: Rc::default(),
+            locations,
+            map: None,
+            declarations: Arc::default(),
             files: Vec::new(),
             details: BTreeMap::new(),
             viewport,
@@ -283,6 +319,7 @@ impl DevState {
             list_error: None,
             offline_images: None,
             sizes: None,
+            unlaid: Rc::default(),
             #[cfg(debug_assertions)]
             visits: Default::default(),
         }
@@ -295,6 +332,7 @@ impl DevState {
         }
         self.tracks_context = false;
         self.open_menu = None;
+        self.open_panels.clear();
         if let Some(images) = self.offline_images.as_mut() {
             **images = Default::default();
         }
@@ -316,8 +354,11 @@ impl DevState {
     }
 
     fn display_file(&self, path: &Path) -> String {
-        path.strip_prefix(&self.directory)
-            .unwrap_or(path)
+        let inside = |path: &Path| Some(path.strip_prefix(&self.directory).ok()?.to_owned());
+        // The map can name a file through a symbolic link, such as `/var` on macOS.
+        inside(path)
+            .or_else(|| inside(&path.canonicalize().ok()?))
+            .unwrap_or_else(|| path.into())
             .display()
             .to_string()
     }
@@ -343,35 +384,6 @@ fn intern_location(path: &Path, [start, end]: [u32; 2], files: &mut Vec<PathBuf>
         start,
         end,
     }
-}
-
-fn parse_declarations(json: &str) -> Declarations {
-    let Ok(map) = serde_json::from_str::<Json>(json) else {
-        return Declarations::new();
-    };
-    let kinds = [
-        ("slots", Declaration::Slot),
-        ("resources", Declaration::Resource),
-        ("actions", Declaration::Action),
-    ];
-    let mut out = Declarations::new();
-    for (key, kind) in kinds {
-        for (name, at) in map[key].as_object().into_iter().flatten() {
-            let Some(file) = at["file"].as_str() else {
-                continue;
-            };
-            let number = |k: &str| at[k].as_u64().unwrap_or_default() as u32;
-            out.insert(
-                (kind, name.clone()),
-                Place {
-                    file: file.into(),
-                    line: number("line"),
-                    col: number("col"),
-                },
-            );
-        }
-    }
-    out
 }
 
 /// Monospace platform adapter matching `exact_kernel_style::mono_text::Monospace::default()`.
@@ -525,10 +537,11 @@ impl CoreEngine {
         let writer = app.clipboard_writer()?;
         let test = matches!(mode, Mode::Authored);
         let hostless = test && exact_core_plan::lists::uses_window(plan);
-        // A preview reports the styles that it cannot show, so its admission is its own.
+        // Each configuration has an admission of its own. The plan alone decides `hostless`.
         let (tables, index) = match mode {
+            Mode::Verification => (&NativeTables::UNPAINTED, 0),
+            Mode::Authored => (&NativeTables::UNPAINTED, 1),
             Mode::Preview => (&NativeTables::PREVIEW, 2),
-            _ => (&NativeTables::UNPAINTED, usize::from(hostless)),
         };
         let links = |column, native| {
             let mut links = exact_core_link::development(plan, column, accounts)
@@ -536,12 +549,26 @@ impl CoreEngine {
                 .with_wakelock(true)
                 .with_orientationlock(!accounts);
             links.native = Some(native);
-            links
-        };
-        let start = |column, native, cache: &Admissions| {
-            let mut links = links(column, native);
             if let Some(regions) = &mut links.regions {
                 regions.hostless_lists = hostless;
+            }
+            match test {
+                true => exact_core_link::lenient(links),
+                false => links,
+            }
+        };
+        let hides = test && exact_core_plan::visibility::declared(plan);
+        // `ignoring` admits what only a host shows or performs. The first two attempts leave it
+        // out, so an app that needs none of it keeps the metrics of the model that admits it.
+        let start = |column, native, cache: &Admissions, ignoring: bool| {
+            let mut links = links(column, native);
+            let mut index = index;
+            if hides || ignoring {
+                if !ignoring {
+                    exact_core_plan::require_supported::<{ u32::MAX }>(&links.admit(plan)?)?;
+                }
+                links = exact_core_link::authored(links);
+                index = 3 + usize::from(ignoring);
             }
             let host = HostInputs {
                 viewport: DEFAULT_VIEWPORT,
@@ -557,13 +584,38 @@ impl CoreEngine {
                     .clone()
             })
         };
-        let portable = start(StyleColumn::Web, tables, &app.portable);
+        const UIKIT: &NativeTables = &NativeTables::UIKIT_TEST;
+        let portable = start(StyleColumn::Web, tables, &app.portable, false);
         // A failed boot after successful admission must remain visible to the verifier.
         let refused = matches!(mode, Mode::Verification) && app.preview_refused();
+        let mut unlaid = Rc::default();
         let mut engine = match portable {
-            Err(_) if test || refused => {
-                start(StyleColumn::Ios, &NativeTables::UIKIT_TEST, &app.native)
-                    .map_err(|why| app.unlaid_styles(links(StyleColumn::Web, tables), why))?
+            Err(mut web) if test || refused => {
+                let uikit = |ignoring| start(StyleColumn::Ios, UIKIT, &app.native, ignoring);
+                let strict = [
+                    links(StyleColumn::Web, tables),
+                    links(StyleColumn::Ios, UIKIT),
+                ];
+                let mut engine = uikit(false);
+                if test && engine.is_err() {
+                    engine = start(StyleColumn::Web, tables, &app.portable, true);
+                    if let Err(why) = engine {
+                        web = why;
+                        engine = uikit(true);
+                    }
+                    if let Ok(engine) = &engine {
+                        let ios = engine.admitted.links().style_column == Some(StyleColumn::Ios);
+                        let host = if ios { "ios" } else { "web" };
+                        unlaid = app.unlaid(strict[usize::from(ios)], host);
+                    }
+                }
+                engine.map_err(|ios| {
+                    let [on_web, on_ios] = strict.map(|links| match test {
+                        true => exact_core_link::authored(links),
+                        false => links,
+                    });
+                    app.refusal([("web", on_web, web), ("ios", on_ios, ios)])
+                })?
             }
             result => result?,
         };
@@ -574,9 +626,10 @@ impl CoreEngine {
         }
         let mut dev = app.dev.clone();
         dev.authored = test;
+        dev.unlaid = unlaid;
         if test {
-            if let Some(map) = &app.view_map {
-                let views = views::load(map, plan)?;
+            if views::packages(plan).next().is_some() {
+                let views = views::load(&app.map, plan)?;
                 if !views.is_empty() {
                     dev.views = Some(Rc::new(views));
                 }
@@ -606,17 +659,15 @@ impl CoreEngine {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(super) fn install_dev_table(&mut self, bytes: &[u8], plan: &[u8]) -> Result<(), String> {
         let table = SourceMap::read_development_table(bytes, plan)?;
         let dev = DevState::new(
-            Locations {
+            Arc::new(Locations {
                 table,
                 uses: None,
                 presentations: None,
-            },
+            }),
             self.current_viewport(),
         );
         self.inspect.dev = Some(Box::new(dev));
@@ -896,21 +947,38 @@ where
     }
 
     pub(super) fn record_dev_detail(&mut self) {
-        let Some(dev) = &mut self.inspect.dev else {
-            return;
-        };
         let turn = self.log.turns.last().expect("recorded turn");
         let refusal = self.log.reason(turn.index).map(|reason| match reason {
             refusal::Reason::Named(key) => (*key).to_string(),
             refusal::Reason::Message(msg) => msg.clone(),
-            refusal::Reason::Action(action) => action.message(&self.plan),
+            refusal::Reason::Action(action) => match self.refused_at(&action.error) {
+                Some(at) => format!("{} ({at})", action.message(&self.plan)),
+                None => action.message(&self.plan),
+            },
         });
         let detail = Detail {
             old: vec![None; turn.writes.len()],
             refusal,
             ..Detail::default()
         };
-        dev.details.insert(turn.index, detail);
+        if let Some(dev) = &mut self.inspect.dev {
+            dev.details.insert(turn.index, detail);
+        }
+    }
+
+    /// Where the derive or region that could not be evaluated is written.
+    fn refused_at(&self, error: &ActionError) -> Option<Place> {
+        let ActionError::Trap(Trap::Reader { site, .. }) = error else {
+            return None;
+        };
+        match *site {
+            ReadSite::Derive(id) => self.declared(
+                Declaration::Derive,
+                self.plan.str(self.plan.derive(id).name),
+            ),
+            ReadSite::Region(id) => self.located(2, id as u64),
+            _ => None,
+        }
     }
 
     pub(super) fn describe_last_turn(
@@ -928,7 +996,7 @@ where
         detail.target = input.target;
         detail.handler = input.handler.filter(|_| turn.verdict != Verdict::Dropped);
         detail.change_handler = input.change_handler;
-        detail.repeated_control = input.repeated_control;
+        detail.skipped_action = input.skipped_action;
         detail.secure_input = secure;
         for (old, write) in detail.old.iter_mut().zip(&turn.writes) {
             if let Some((_, value)) = old_slots.iter().find(|(slot, _)| *slot == write.slot) {
@@ -1016,7 +1084,8 @@ where
             .session
             .as_ref()
             .ok_or("open the app before reading the screen")?;
-        let tables = self.walk()?.expect("open session");
+        let mut tables = self.walk()?.expect("open session");
+        self.hide_names(session, &mut tables);
         let scene = exact_scene::Snapshot::for_reading(tables, self.selected_tab_orders())?;
         Ok((session, scene))
     }
@@ -1062,7 +1131,7 @@ where
         self.inspect.dev.as_ref()?.details.get(&turn)
     }
 
-    /// Where the slot, resource or action `name` was declared.
+    /// Where the slot, derive, resource or action `name` was declared.
     pub fn declared(&self, kind: Declaration, name: &str) -> Option<Place> {
         self.inspect
             .dev
@@ -1137,8 +1206,9 @@ where
         let plan = Plan::decode(bytes).map_err(|e| e.to_string())?;
         // Development tables use the exact compiler publication as their identity.
         let shared = exact_core_plan::PlanRef::new(plan);
-        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), self.links)?;
-        let mut sites = publication::Sites::new(shared.clone(), admitted.used(), self.links)?;
+        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), *self.admitted.links())?;
+        let mut sites =
+            publication::Sites::new(shared.clone(), admitted.used(), *self.admitted.links())?;
         sites.back_guards = self.view.sites.back_guards;
         #[cfg(exact_native)]
         if self.authored_test() {
@@ -1151,7 +1221,11 @@ where
         }
         {
             let session = self.session.as_mut().ok_or("open the app before editing")?;
-            session.replace_design_plan(shared.clone(), self.links, &self.view.sites.roots)?;
+            session.replace_design_plan(
+                shared.clone(),
+                *self.admitted.links(),
+                &self.view.sites.roots,
+            )?;
         }
         sites.roots = core::mem::take(&mut self.view.sites.roots);
         self.plan = shared;
@@ -1167,7 +1241,7 @@ where
         let locations = Locations::read(&map, &bytes)?;
         self.replace_design_plan(&bytes)?;
         if let Some(dev) = self.inspect.dev.as_mut() {
-            dev.locations = Rc::new(locations);
+            dev.locations = Arc::new(locations);
         }
         Ok(())
     }

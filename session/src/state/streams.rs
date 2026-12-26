@@ -7,6 +7,8 @@ use exact_engine_api::{Deadline, TestClock};
 use exact_js_value::Shape;
 use std::sync::Arc;
 
+const MAX_STARTS: u32 = 1000;
+
 #[derive(Clone)]
 enum Provider {
     Http(contract::ResolvedStream),
@@ -66,6 +68,18 @@ pub(super) struct Subscription {
     start: f64,
     open: Option<exact_plan::ActionsId>,
     next: usize,
+    /// The connection dropped, and the next one opens at `start`.
+    lost: bool,
+    /// Connections in a row that carried no event.
+    tries: u32,
+}
+
+/// The wait before the next connection, as in `web/src/event_stream.js`. A connection that
+/// lasted this long starts the count again.
+const LONGEST_WAIT_MS: f64 = 30_000.;
+
+fn wait_ms(tries: u32) -> f64 {
+    (1000. * f64::from(tries).exp2()).min(LONGEST_WAIT_MS)
 }
 
 impl Subscription {
@@ -87,8 +101,32 @@ impl Subscription {
         })
     }
 
+    fn reconnects(&self) -> bool {
+        matches!(&self.fixture.provider, Provider::Http(spec) if spec.reconnect)
+    }
+
+    fn lose(&mut self, now: f64) {
+        if now - self.start >= LONGEST_WAIT_MS {
+            self.tries = 0;
+        }
+        self.start = now + wait_ms(self.tries);
+        self.tries += 1;
+        self.lost = true;
+    }
+
+    /// Open the next connection, which plays the schedule that the test has now.
+    fn reopen(&mut self, fixture: &Fixture, now: f64) {
+        self.start = now;
+        self.fixture = fixture.clone();
+        self.lost = false;
+        self.next = 0;
+        if let Provider::Http(spec) = &self.fixture.provider {
+            self.open = spec.on_open;
+        }
+    }
+
     fn deadline(&self) -> Option<f64> {
-        if self.open.is_some() {
+        if self.lost || self.open.is_some() {
             return Some(self.start);
         }
         Some(self.start + f64::from(self.fixture.events.get(self.next)?.0))
@@ -129,8 +167,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.engine.test_matches(path, comparison)
     }
 
-    pub(super) fn subscribe(&mut self, ticket: Ticket, table: &Table) -> bool {
-        let work = &self.books.held[&ticket].1;
+    /// Whether `ticket` belongs to a stream of the test. Two streams can close and open each
+    /// other without end, so past a limit of starts at one time a stream stays without events.
+    pub(super) fn subscribe(&mut self, ticket: Ticket, table: &mut Table) -> bool {
+        let (cap, work) = &self.books.held[&ticket];
         let Some(fixture) = table.streams.get(&work.target) else {
             return false;
         };
@@ -139,16 +179,35 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Provider::Module(_) if work.method == CALL => None,
             _ => return false,
         };
+        let mut fixture = fixture.clone();
         let start = self.engine.read_engine().now_ms();
+        if self.stream_starts.0 != start {
+            self.stream_starts = (start, 0);
+        }
+        self.stream_starts.1 += 1;
+        if self.stream_starts.1 > MAX_STARTS {
+            fixture.events = Arc::default();
+            table.error(format!(
+                "Streams started more than {MAX_STARTS} times without the clock moving, the last one for {:?}. An event opens its own stream again, or two streams open each other.",
+                work.target
+            ));
+        }
         self.streams.insert(
             ticket,
             Subscription {
-                fixture: fixture.clone(),
+                fixture,
                 start,
                 open,
                 next: 0,
+                lost: false,
+                tries: 0,
             },
         );
+        if work.method == "GET" {
+            let event = TestStream::Subscribe;
+            self.engine.test_stream(cap, &event);
+            self.absorb(Some((ticket, Entry::Stream(ticket, event))));
+        }
         true
     }
 
@@ -211,12 +270,31 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         if self.deferred.is_some() {
             return false;
         }
+        let now = self.engine.read_engine().now_ms();
         let stream = self.streams.get_mut(&ticket).unwrap();
+        if stream.lost {
+            let mut work = self.books.held[&ticket].1.clone();
+            stream.reopen(&table.streams[&work.target], now);
+            let accept = ("Accept".into(), "text/event-stream".into());
+            work.headers.push(accept);
+            table.observe_fetch(&work);
+            return true;
+        }
         let end = match &stream.fixture.provider {
             Provider::Http(spec) => spec.on_end,
             Provider::Module(_) => None,
         };
-        let next = stream.take(end);
+        let next = match stream.take(end) {
+            // A clean end reconnects too, because a server closes a connection to recycle it.
+            Ok(TestStream::End(..)) if stream.reconnects() => {
+                stream.lose(now);
+                Ok(TestStream::Lost)
+            }
+            next => next,
+        };
+        if matches!(next, Ok(TestStream::Event(..))) {
+            stream.tries = 0;
+        }
         let mut invalid = next.is_err();
         let mut event = next.unwrap_or(TestStream::End(Some("Invalid stream value"), end));
         loop {

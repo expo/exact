@@ -311,7 +311,7 @@ fn a_reversed_scroll_update_refuses_the_turn_by_name() {
     axis = `${axis}-reverse`
   view:
     column:
-      scroll display="flex" flex-direction=axis width=80 height=80:
+      scroll display="flex" flex-direction=axis width=80 height=80 testId="port":
         row flex-direction="row-reverse" height=160 flex-shrink=0:
           view width=10 height=10
       button "Toggle" press=toggle
@@ -328,6 +328,11 @@ fn a_reversed_scroll_update_refuses_the_turn_by_name() {
     assert_eq!(engine.run(), Verdict::CommitRefused);
     let turn = engine.next_turn_index() - 1;
     assert_eq!(engine.refusal(turn), Some("layout.reverse-scroll"));
+    assert_eq!(
+        engine.turn_error(Verdict::CommitRefused),
+        "turn CommitRefused. Action `toggle` refused because of layout.reverse-scroll on testId \
+         \"port\": put the reversed row or column inside the scroll container"
+    );
 }
 
 #[test]
@@ -358,4 +363,107 @@ style B:
             );
         }
     }
+}
+
+/// A chart of months over a grid, in one scroller that opens at the newest week.
+#[cfg(all(exact_native, not(exact_host_appkit)))]
+#[test]
+fn a_sideways_scroll_opens_at_its_trailing_edge_once() {
+    for direction in ["ltr", "rtl"] {
+        opens_at_its_trailing_edge(direction);
+    }
+}
+
+#[cfg(all(exact_native, not(exact_host_appkit)))]
+fn opens_at_its_trailing_edge(direction: &str) {
+    let source = r#"component App:
+  state wide = 100
+  state count = 4
+  action load:
+    wide = 600
+  action more:
+    count = count + 1
+  action grow:
+    wide = 660
+  action fit:
+    wide = 100
+  view:
+    column width=200:
+      scroll overflow-x="scroll" overflow-y="hidden" scroll-start="end" height=80 direction="ltr":
+        view width=wide height=80:
+          text `${count}`
+      button "Load" press=load
+      button "More" press=more
+      button "Grow" press=grow
+      button "Fit" press=fit
+"#
+    .replace("ltr", direction);
+    let plan = contract::compile(&source).unwrap();
+    let mut inputs = host(VIEWPORT);
+    inputs.column = exact_core_plan::StyleColumn::Ios;
+    let mut links = exact_core_link::dynamic(inputs.column);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+    let mut engine = exact_core_engine::CoreEngine::selected(&plan, 1, inputs, links).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    super::present(&mut engine, &mut scene);
+    let children = scene
+        .item(scene.tables().roots[0])
+        .unwrap()
+        .children
+        .clone();
+    let request = |scene: &Snapshot| {
+        scene
+            .row::<exact_scene::ScrollPosition>(children[0])
+            .map(|(row, _)| (row.axes, row.left, row.top))
+    };
+    // Nothing overflows yet, so there is no end to open at.
+    assert_eq!(request(&scene), None);
+    // A chart that fits again gives up its end, and opens there once more when it outgrows the box.
+    for button in [1, 2, 3, 4, 1] {
+        assert_eq!(
+            engine.post(Event::Press {
+                node: children[button]
+            }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        super::present(&mut engine, &mut scene);
+        // The hosts write a request only when it differs from the last one.
+        let end = (direction == "ltr" && button != 4).then_some((1, f32::MAX, 0.));
+        assert_eq!(request(&scene), end, "{direction} {button}");
+    }
+}
+
+#[test]
+fn a_resize_that_reverses_a_scroll_container_is_refused_by_its_key() {
+    let plan = contract::compile(
+        r#"type Viewport = { width: number }
+component App:
+  resource window = exactViewport() as shape Viewport
+  view:
+    column:
+      scroll display="flex" flex-direction=`column${window.width < 200 ? "-reverse" : ""}` height=80:
+        view height=160 flex-shrink=0
+"#,
+    )
+    .unwrap();
+    let narrow = super::Viewport {
+        width: 100.,
+        ..VIEWPORT
+    };
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(narrow)).unwrap();
+    let refusal = engine.open("/").unwrap_err();
+    assert_eq!(refusal.detail, "layout.reverse-scroll");
+    assert!(
+        refusal.fix.starts_with("put the reversed row"),
+        "{}",
+        refusal.fix
+    );
+    let mut engine = open_row(&plan, false).unwrap();
+    engine.open("/").unwrap();
+    assert_eq!(engine.resize(narrow), Verdict::CommitRefused);
+    let refusal = engine.resize_refusal().unwrap();
+    assert_eq!(refusal.detail, "layout.reverse-scroll");
+    assert_eq!(engine.resize(VIEWPORT), Verdict::Accepted);
 }

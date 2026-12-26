@@ -22,11 +22,13 @@ const PAGE: &str = r##"component App:
     scroll height=300 gap=8 align-items="start":
       h1 "People"
       text `Count ${n}` testId="count"
-      button press=more testId="more":
+      button press=more testId="more" aria-describedby="how rule absent":
         text "Add"
         text "one"
       button press=more disabled=true testId="off":
         text "Off"
+      text "Not a rule" id="rule" display="none"
+      text `After ${n}` id="how"
       a href="/about" testId="about":
         text "About"
       input value=name input=edit aria-label="Name" testId="name"
@@ -46,9 +48,10 @@ const PAGE: &str = r##"component App:
               text "Old" display="none"
       button command="show-modal" commandfor="ask" testId="open":
         text "Ask"
-      dialog id="ask" aria-label="Sure?":
-        button command="close" commandfor="ask" testId="yes":
-          text "Yes"
+      column inert=true:
+        dialog id="ask" aria-label="Sure?":
+          button command="close" commandfor="ask" testId="yes":
+            text "Yes"
 "##;
 
 fn read(display: &mut Display<Standard>) -> Watch {
@@ -91,6 +94,7 @@ fn seeded_the_tree_names_what_the_frame_shows_and_nothing_else() {
         (Kind::Text, "Count 0"),
         (Kind::Button, "Add one"),
         (Kind::Button, "Off"),
+        (Kind::Text, "After 0"),
         (Kind::Link, "About"),
         (field, "Name"),
         (field, "Code"),
@@ -108,6 +112,10 @@ fn seeded_the_tree_names_what_the_frame_shows_and_nothing_else() {
 
     assert_eq!(named(&tree, "Name").value.as_deref(), Some("Ada"));
     assert_eq!(named(&tree, "Secret").value, None);
+    let more = |tree: &Tree| named(tree, "Add one").description.clone();
+    assert_eq!(more(&tree), "After 0 Not a rule");
+    act(&mut display, &watch, "Add one", Action::Press);
+    assert_eq!(more(&watch.tree()), "After 1 Not a rule");
     assert!(!named(&tree, "Off").enabled && !named(&tree, "Off").focusable);
     for (name, id) in [("Add one", "more"), ("Name", "name")] {
         let at = named(&tree, name).bounds;
@@ -153,6 +161,133 @@ component App:
 }
 
 #[test]
+fn seeded_scroll_uses_the_inner_pane_even_when_partly_clipped() {
+    use exact_windows::tree::Movement::{Line, Percent};
+    let mut display = open(
+        r#"component App:
+  view:
+    scroll aria-label="Outer" width=250 height=100:
+      column width=250 height=300 flex-shrink=0:
+        box height=50
+        scroll aria-label="Inner" width=200 height=100 flex-shrink=0:
+          box width=200 height=400 flex-shrink=0
+"#,
+    );
+    let watch = read(&mut display);
+    let axis = |name| named(&watch.tree(), name).scroll.unwrap()[1];
+    assert_eq!(axis("Inner").view, 25.);
+    let scroll = |display: &mut Display<Standard>, by| {
+        act(display, &watch, "Inner", Action::Scroll([None, Some(by)]));
+    };
+    scroll(&mut display, Percent(50.));
+    assert_eq!(axis("Inner").position, Some(50.));
+    scroll(&mut display, Line(1.));
+    let first = axis("Inner").position.unwrap();
+    assert!(first > 50.);
+    scroll(&mut display, Line(-1.));
+    assert_eq!(axis("Inner").position, Some(50.));
+    scroll(&mut display, Percent(100.));
+    scroll(&mut display, Line(1.));
+    assert_eq!(axis("Inner").position, Some(100.));
+    assert_eq!(axis("Outer").position, Some(0.));
+}
+
+#[test]
+fn seeded_a_percentage_rests_on_the_nearest_stop() {
+    use exact_windows::tree::Movement::Percent;
+    let mut display = open(
+        r#"component App:
+  view:
+    column align-items="start":
+      scroll aria-label="Days" width=100 height=40 overflow="scroll" scroll-snap-type="x mandatory":
+        row:
+          for day in range(3) key=day:
+            box width=100 height=40 flex-shrink=0 scroll-snap-align="start"
+"#,
+    );
+    let watch = read(&mut display);
+    for (asked, shown) in [(40., 50.), (90., 100.), (20., 0.)] {
+        let to = Action::Scroll([Some(Percent(asked)), None]);
+        act(&mut display, &watch, "Days", to);
+        let [across, _] = named(&watch.tree(), "Days").scroll.unwrap();
+        assert_eq!(across.position, Some(shown), "{asked}");
+    }
+}
+
+#[test]
+fn seeded_a_long_list_goes_where_no_row_is_mounted_yet() {
+    use exact_windows::tree::Movement::{Line, Percent};
+    let mut display = open(
+        r#"component App:
+  view:
+    list aria-label="Pages" width=200 height=200 virtualized=true estimated-item-height=1000 scroll-snap-type="y mandatory":
+      for n in range(1000) key=n:
+        column width=200 height=1000 flex-shrink=0:
+          box width=200 height=10 scroll-snap-align="start"
+"#,
+    );
+    let watch = read(&mut display);
+    let mut to = |movement| {
+        let action = Action::Scroll([None, Some(movement)]);
+        act(&mut display, &watch, "Pages", action);
+        named(&watch.tree(), "Pages").scroll.unwrap()[1].position
+    };
+    let first = to(Line(1.)).unwrap();
+    assert!(first > 0. && first < 0.01, "{first}");
+    for place in [50., 100., 0.] {
+        assert_eq!(to(Percent(place)), Some(place));
+    }
+}
+
+#[test]
+fn seeded_a_pane_behind_a_modal_route_is_disabled() {
+    let mut display = open(
+        r#"routes nav:
+  home "/" Home:
+    edit "/edit" modal Edit
+component App:
+  action edit:
+    nav = push(nav, "/edit")
+  view:
+    column:
+      button "Edit" press=edit
+      scroll aria-label="Notes" width=100 height=100:
+        box height=400 flex-shrink=0
+      outlet
+component Home:
+  view:
+    text "Home"
+component Edit:
+  view:
+    button "Close"
+"#,
+    );
+    let watch = read(&mut display);
+    let usable = |name| named(&watch.tree(), name).enabled;
+    assert!(usable("Notes"));
+    act(&mut display, &watch, "Edit", Action::Press);
+    assert_eq!([usable("Notes"), usable("Close")], [false, true]);
+}
+
+#[test]
+fn seeded_a_client_can_write_windows_line_breaks_in_a_textarea() {
+    let mut display = open(
+        r#"component App:
+  state note = ""
+  action write(v: string):
+    note = v
+  view:
+    textarea value=note input=write aria-label="Note"
+"#,
+    );
+    let watch = read(&mut display);
+    let text = "one\r\ntwo".to_owned();
+    act(&mut display, &watch, "Note", Action::Write(text));
+    let tree = watch.tree();
+    assert_eq!(named(&tree, "Note").value.as_deref(), Some("one\ntwo"));
+}
+
+#[test]
 fn seeded_a_client_can_complete_a_journey_without_the_pointer() {
     let mut display = open(PAGE);
     let watch = read(&mut display);
@@ -194,6 +329,8 @@ fn seeded_a_client_can_complete_a_journey_without_the_pointer() {
         outline(&tree),
         [(Kind::Dialog, "Sure?"), (Kind::Button, "Yes")]
     );
+    let yes = named(&tree, "Yes");
+    assert!(yes.enabled && yes.focusable);
     act(&mut display, &watch, "Yes", Action::Press);
     named(&watch.tree(), "People");
 }

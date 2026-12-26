@@ -140,10 +140,27 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Settle explicit root-slot writes and journal lines as one transactional turn.
     pub fn write_slots(
         &mut self,
-        writes: Vec<(SlotsId, Value)>,
+        #[cfg_attr(not(exact_locale_choice), allow(unused_mut))] mut writes: Vec<(SlotsId, Value)>,
         journal: Vec<String>,
     ) -> Result<Vec<SlotsId>, ActionError> {
+        // The language slot holds a table's name. A write of it is a choice.
+        #[cfg(exact_locale_choice)]
+        let locale_choice = {
+            let slot = self.plan.locale;
+            let at = writes.iter().position(|(id, _)| slot == Some(*id));
+            let device = self.state.as_ref().and_then(|s| s.locale.as_ref());
+            match at.zip(device) {
+                Some((at, device)) => {
+                    let (_, tag) = writes.remove(at);
+                    let choice = device.command(&self.plan, &[tag], 0, &mut writes);
+                    Some(choice.map_err(ActionError::Trap)?)
+                }
+                None => None,
+            }
+        };
         self.settle_intents(ActionIntents {
+            #[cfg(exact_locale_choice)]
+            locale_choice,
             writes,
             journal,
             ..Default::default()
@@ -354,7 +371,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     /// Return `(pending, failure_value)` for mutation `name` from the committed state graph.
-    pub fn mutation_snapshot(&self, name: &str) -> Option<(bool, Value)> {
+    /// The first is a flag, or the outstanding keys of a keyed mutation.
+    pub fn mutation_snapshot(&self, name: &str) -> Option<(Value, Value)> {
         if !DATA {
             return None;
         }
@@ -371,7 +389,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .get(data::mutation_cell(state.mutation_start, i, failure))
                 .map(|s| &s.value)
         };
-        let pending = value(false) == Some(&Value::Bool(true));
+        let pending = value(false).cloned().unwrap_or(Value::Bool(false));
         let failure = value(true).cloned().unwrap_or(Value::NONE);
         Some((pending, failure))
     }

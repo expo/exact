@@ -90,6 +90,13 @@ fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
     let plain = compile(SOURCE);
     let app = live::describe(root.path(), &plain, false, "sample").unwrap();
     assert_eq!(app.provider(&plain), Provider::Queries);
+    let context = compile(&SOURCE.replace("press=increment", "contextmenu=increment"));
+    let refusal = live::describe(root.path(), &context, false, "sample").unwrap_err();
+    assert!(refusal.contains("context menus"), "{refusal}");
+    let item =
+        compile(&SOURCE.replace("press=increment", "-exact-menu=\"status\" press=increment"));
+    let refusal = live::describe(root.path(), &item, false, "sample").unwrap_err();
+    assert!(refusal.contains("no status item"), "{refusal}");
     let time = r#"time datetime=1700000300000 format="countdown""#;
     let countdown =
         compile(&SOURCE.replace("      button", &format!("      {time}\n      button")));
@@ -114,9 +121,18 @@ fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
     assert!(encode(&app, &plan).is_err());
     let file = root.path().join(live::FILE);
     std::fs::write(&file, b"original worker").unwrap();
+    live::pin(&mut app, Some("a1".into()));
     live::seal(&mut app, &plan, &file).unwrap();
     let bytes = encode(&app, &plan).unwrap();
-    live::decode(&bytes, &file, Provider::TimedQueries).unwrap();
+    let (read, _) = live::decode(&bytes, &file, Provider::TimedQueries).unwrap();
+    let pinned = live::receipt(&read).unwrap().app_lock.as_deref();
+    assert_eq!(pinned, Some("a1"));
+    for other in [None, Some("b2".into())] {
+        let mut app = app.clone();
+        live::pin(&mut app, other);
+        let bytes = encode(&app, &plan).unwrap();
+        assert!(live::decode(&bytes, &file, Provider::TimedQueries).is_err());
+    }
     assert!(live::decode(&bytes, &file, Provider::Queries).is_err());
     assert!(decode(&bytes).is_err());
     let mut renamed = app.clone();
@@ -405,6 +421,9 @@ component App:
     let product = |p: &exact_plan::Plan| delivery::product(root.path(), p, false, None);
     let app = product(&plan).unwrap();
     assert_eq!(app.provider(&plan), Provider::Facts);
+    let item = "    column:\n      button \"Away\" -exact-menu=\"status\"\n      text `";
+    let refusal = product(&compile(&source.replace("    text `", item))).unwrap_err();
+    assert!(refusal.contains("build facts"), "{refusal}");
     let bytes = encode(&app, &plan).unwrap();
     assert!(decode(&bytes).is_err());
     let (app, _) = delivery::decode(&bytes).unwrap();

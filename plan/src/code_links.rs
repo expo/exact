@@ -17,6 +17,8 @@ pub const FIELD_DEFAULTS: &str = ".with_field_defaults()";
 pub const DATE_STYLES: &str = "// standalone date styles\n";
 /// The whole date with its weekday is a form of its own.
 pub const FULL_DATES: &str = "// full dates\n";
+/// The units of `formatNumber`'s `"file"`.
+pub const FILE_SIZES: &str = "// file sizes\n";
 
 /// Shared arithmetic in a generated registry or an archive built before its registry.
 pub const FUNCTIONS: &str = ".with_functions()";
@@ -29,8 +31,11 @@ pub const LIVE_READS: &str = ".with_live_reads()";
 /// Archive marker for `live` sources, after the marker for functions.
 pub const LIVE_SUFFIX: &str = "+live";
 
-/// Per-send local keys for parallel mutations.
-pub const SEND_KEYS: &str = ".with_send_keys()";
+/// Select the visit-owned receiver and its plan rows together.
+pub const ROUTE_RESULTS: &str = "// route results\n";
+
+/// Follow each parallel send by its local key.
+pub const SEND_KEYS: &str = "// send keys\n";
 
 /// Select coalesced HTTP reads for a fixed product or a session archive.
 pub const REREADS: &str = "// HTTP rereads\n";
@@ -47,6 +52,12 @@ pub const SCALAR_SUFFIX: &str = "+scalars";
 
 /// Archive marker for standalone date styles, after the marker for scalar counting.
 pub const DATE_SUFFIX: &str = "+dates";
+
+/// The engine's build input for a plan where a resource can start from the answer of another
+/// that calls the same function.
+pub const SHARED_ANSWERS: &str = "// shared answers\n";
+/// Archive marker for shared answers, after the marker for route results.
+pub const ANSWER_SUFFIX: &str = "+answers";
 
 /// Final archive marker for repeated reads of a child derive.
 pub const SHARED_SUFFIX: &str = "+shared";
@@ -79,14 +90,26 @@ pub struct Archive {
     pub dates: bool,
     /// Format whole dates with their weekday.
     pub full_dates: bool,
+    /// Format a count of bytes with its unit.
+    pub file_sizes: bool,
     /// Read the first day of the person's week.
     pub first_day: bool,
+    /// Let an action choose the language.
+    pub locale_choice: bool,
+    /// Deliver a typed result to a routed screen.
+    pub route_results: bool,
+    /// Start a resource from an answer that another holds.
+    pub shared_answers: bool,
+    /// Follow each parallel send by its local key.
+    pub send_keys: bool,
     /// Keep a repeatable result for later readers in the same pass.
     pub shared_derives: bool,
+    /// Keep room beside the text of an element inside a paragraph.
+    pub run_room: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 10] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 16] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -96,8 +119,14 @@ impl Archive {
             (&mut self.scalars, SCALAR_SUFFIX),
             (&mut self.dates, DATE_SUFFIX),
             (&mut self.full_dates, "+full-dates"),
+            (&mut self.file_sizes, "+file-sizes"),
             (&mut self.first_day, "+first-day"),
+            (&mut self.locale_choice, "+locale-choice"),
+            (&mut self.route_results, "+route-results"),
+            (&mut self.shared_answers, ANSWER_SUFFIX),
+            (&mut self.send_keys, "+send-keys"),
             (&mut self.shared_derives, SHARED_SUFFIX),
+            (&mut self.run_room, "+run-room"),
         ]
     }
 
@@ -105,7 +134,10 @@ impl Archive {
     pub fn links(&self, marker: &str) -> bool {
         match marker {
             FULL_DATES => self.full_dates,
+            FILE_SIZES => self.file_sizes,
             FIRST_DAY => self.first_day,
+            LOCALE_CHOICE => self.locale_choice,
+            RUN_ROOM => self.run_room,
             _ => true,
         }
     }
@@ -175,3 +207,9 @@ pub const FIRST_DAY: &str = "// first day of the week\n";
 
 /// Fixed products only keep a size apart from the style when a text can shrink to its box.
 pub const TEXT_FIT: &str = "// shrinking text\n";
+
+/// Fixed products only keep room beside a run when an element inside a paragraph has padding.
+pub const RUN_ROOM: &str = "// room beside runs\n";
+
+/// A plan with `setLocale` changes its language and keeps the choice.
+pub const LOCALE_CHOICE: &str = "// language choice\n";

@@ -103,6 +103,16 @@ fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
             ])
         }
         Filter => return quoted(&["none", "blur(2px)", "contrast(1.5) saturate(0.5)"]),
+        Scale => {
+            return pairs(&[
+                ("0", "0"),
+                ("1", "1"),
+                ("2.5", "2.5"),
+                ("700", "700"),
+                ("\"1 0.5\"", "1 0.5"),
+                ("\"50% 2\"", "50% 2"),
+            ])
+        }
         Rotate => return quoted(&["none", "0deg", "45deg", "x 30deg", "1 2 3 20deg"]),
         BackdropFilter => return quoted(&["none", "blur(4px)", "saturate(1.5) blur(2px)"]),
         BackgroundImage | MaskImage => return pairs(&[
@@ -880,6 +890,41 @@ mod responsive {
     }
 
     #[test]
+    fn a_page_whose_mode_can_change_compares_its_first_rows() {
+        let design = "forma pins\naxes\n  density = compact | roomy\ntheme\n  \
+            space = 4px\n    when density=roomy: 8px\n";
+        let rows: String = (0..100).map(|i| format!("      text \"{i}\"\n")).collect();
+        let pin = r#"-exact-mode=(on ? "density=roomy" : "density=compact")"#;
+        for (press, pin, trusts) in [
+            ("on = !on", r#"-exact-mode="density=roomy""#, true),
+            (r#"setMode("density", "roomy")"#, "", false),
+            ("on = !on", pin, false),
+        ] {
+            let source = format!(
+                r#"component App:
+  state on = false
+  state count = 0
+  action flip:
+    {press}
+  action add:
+    count = count + 1
+  view:
+    column {pin}:
+      button "Flip" press=flip
+      button "Add" press=add
+      text `${{count}}`
+      if on:
+        text "On"
+      column gap="space":
+        text "Inside"
+{rows}"#
+            );
+            let html = release(&source, Some(design));
+            assert_eq!(html.contains("coldPatch"), trusts, "{press} {pin}");
+        }
+    }
+
+    #[test]
     fn authored_media_blocks_drop_the_resize_subscription() {
         let source = r#"
 style Card:
@@ -918,6 +963,35 @@ component App:
         assert!(html.contains(crate::tint::AGAIN));
         assert!(html.contains("color-scheme:dark"));
         assert!(!html.contains("<script"));
+    }
+
+    #[test]
+    fn an_inherited_design_colour_is_read_again_in_another_mode_or_scheme() {
+        let design = "forma ink\naxes\n  density = compact | roomy\ntheme\n  \
+            ink = light-dark(#112233, #aabbcc)\n    when density=roomy: light-dark(#334455, #ccddee)\n";
+        let text = |color: &str, boundary: &str| {
+            let source = format!(
+                "component App:\n  view:\n    column {color}:\n      \
+                 column {boundary}:\n        text \"Ink\"\n"
+            );
+            let html = release(&source, Some(design));
+            let (above, _) = html.rsplit_once("Ink<").unwrap();
+            let boundary = above.rsplit("<div").nth(1).unwrap();
+            boundary
+                .split_once("color:")
+                .map(|(_, css)| css.split(';').next().unwrap().to_owned())
+        };
+        let ink = r#"color="ink""#;
+        let dark = r#"padding=4 color-scheme="dark""#;
+        let roomy = r#"-exact-mode="density=roomy""#;
+        let pair = |light, dark| Some(format!("light-dark(#{light}ff, #{dark}ff)"));
+        assert_eq!(text(ink, dark), pair("112233", "aabbcc"));
+        assert_eq!(text(ink, roomy), pair("334455", "ccddee"));
+        // Without a design colour above it, a boundary sets no colour.
+        for color in [r##"color="#445566""##, "padding=1"] {
+            assert_eq!(text(color, dark), None);
+            assert_eq!(text(color, roomy), None);
+        }
     }
 
     #[test]
@@ -1109,6 +1183,71 @@ theme
             let body = html.split_once("<body>").unwrap().1;
             assert_eq!(body.matches("direction:rtl;").count(), inline);
             assert_eq!(html.matches("direction:rtl;").count(), copies);
+        }
+    }
+
+    const SCHEME: &str = "html{color-scheme:light dark}";
+
+    #[test]
+    fn the_page_of_one_mode_button_takes_the_scheme_of_a_later_value() {
+        let source = "component App\n  action flip\n    setMode(\"density\", \"roomy\")\n  view\n    column color=\"ink\"\n      button \"Flip\" press=flip\n";
+        let design = |roomy: &str| {
+            format!("forma t\n\naxes\n  density = compact | roomy\n\ntheme\n  ink = #ff0000\n    when density=roomy: {roomy}\n")
+        };
+        let paired = release(source, Some(&design("light-dark(#ff0000, #0000ff)")));
+        assert!(paired.contains(SCHEME), "{paired}");
+        assert!(!release(source, Some(&design("#0000ff"))).contains(SCHEME));
+    }
+
+    #[test]
+    fn a_platform_colour_with_a_pair_declares_the_scheme() {
+        let page = |color: &str| {
+            release(
+                &format!("component App\n  view\n    column background-color=\"{color}\"\n      link \"Next\" href=\"https://example.org\"\n"),
+                None,
+            )
+        };
+        for paired in [
+            "-exact-platform-color(ios systemBackgroundColor, light-dark(#fff, #123456))",
+            "-exact-platform-color(web light-dark(white, black), #fff)",
+            "-exact-secondary-background",
+        ] {
+            assert!(page(paired).contains(SCHEME), "{paired}");
+        }
+        for single in [
+            "-exact-platform-color(ios systemBackgroundColor, #fff)",
+            "-exact-platform-color(web white, light-dark(#fff, #123456))",
+            "AccentColor",
+            "#fff",
+        ] {
+            assert!(!page(single).contains(SCHEME), "{single}");
+        }
+    }
+
+    #[test]
+    fn a_link_with_a_row_or_a_role_takes_the_ink_around_it() {
+        let page = |link: &str, live: &str| {
+            release(
+                &format!("component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column color=\"#123456\"\n      {live}\n      link \"Go\" href=\"https://example.org\" {link}\n"),
+                None,
+            )
+        };
+        let live = "button (on ? \"On\" : \"Off\") press=flip";
+        for live in ["text \"Fixed\"", live] {
+            let html = page("role=\"button\"", live);
+            let links = html.matches("color:inherit;").count();
+            let plain = page("", live).matches("color:inherit;").count();
+            assert!(links > plain, "{html}");
+            for (link, count) in [
+                ("role=\"link\"", plain),
+                ("\n        row\n          text \"Row\"", links),
+            ] {
+                let html = page(link, live);
+                assert_eq!(html.matches("color:inherit;").count(), count, "{html}");
+            }
+            assert!(
+                !page("role=\"button\" color=\"#fff\"", live).contains("<a style=\"color:inherit")
+            );
         }
     }
 }

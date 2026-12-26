@@ -130,6 +130,7 @@ impl Step {
         match self {
             Self::StoredSecret { name, .. } => Some(("stored secret", name)),
             Self::ExpectStoredSecret { name, .. } => Some(("expect stored secret", name)),
+            Self::FailSecret { name, .. } => Some(("fail secret", name)),
             _ => None,
         }
     }
@@ -137,10 +138,11 @@ impl Step {
     /// Why a hostless fixture cannot run on `host`. Never quote a stored secret.
     pub fn host_refusal(&self, host: &str) -> Option<String> {
         let word = match self {
+            Self::Burst { .. } if host == "web" => return None,
             Self::Burst { .. } => return Some(format!(
                 "{host} tests do not support `burst`. Remove any `on` list and run `exact test` without a host, on macOS or Linux, to hold replies between inputs."
             )),
-            Self::FailCall { .. } => "fail call",
+            Self::FailCall { .. } if host != "web" => "fail call",
             _ => self.secret_step()?.0,
         };
         Some(format!(
@@ -169,15 +171,38 @@ impl Step {
     }
 }
 
+/// The measures of a layout box. The last one needs a text baseline.
+pub const LAYOUT_MEASURES: [&str; 11] = [
+    "width", "height", "x", "y", "left", "right", "top", "bottom", "centerX", "centerY", "baseline",
+];
+
+/// The box that a layout check measures.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LayoutBox {
+    /// The node with this testId, as it is laid out now.
+    Live(String),
+    /// The box that an earlier `remember layout … as NAME` kept.
+    Remembered(String),
+}
+
+impl std::fmt::Display for LayoutBox {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Live(target) => write!(f, "{target:?}"),
+            Self::Remembered(name) => write!(f, "the remembered `{name}`"),
+        }
+    }
+}
+
 /// The right side of a comparison in viewport points.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LayoutOperand {
     /// A viewport coordinate or length.
     Points(f64),
-    /// A measurement on another node, optionally moved by a signed offset in points.
+    /// A measurement of another box, optionally moved by a signed offset in points.
     BoxMeasure {
-        /// The other node's testId.
-        target: String,
+        /// The other box.
+        target: LayoutBox,
         /// The coordinate or size to measure.
         dimension: String,
         /// Signed offset in viewport points (`+ <points>` or `- <points>`).
@@ -394,6 +419,14 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// Fail the next admitted `exact:secrets` operation on a declared name without changing
+    /// its value.
+    FailSecret {
+        /// The declared secret name.
+        name: String,
+        /// Where.
+        span: Span,
+    },
     /// Keep a mutation's replies pending until `release send`.
     DeferSend {
         /// The mutation name in the app.
@@ -453,6 +486,22 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// Keep replies to calls of an app source or package operation pending until `release call`.
+    DeferCall {
+        /// The declared name.
+        source: String,
+        /// Where.
+        span: Span,
+    },
+    /// Land the live replies that `defer call` holds under this name, in readiness order.
+    ReleaseCall {
+        /// The declared name.
+        source: String,
+        /// How many of the oldest replies land while the deferral stays; `None` ends it.
+        times: Option<u32>,
+        /// Where.
+        span: Span,
+    },
     /// `pass fetch "…"`: the prefix stops failing (LLP 1103).
     PassFetch {
         /// The prefix a `fail fetch` armed.
@@ -469,7 +518,7 @@ pub enum Step {
         path: String,
         /// The body, as JSON text.
         body: Option<String>,
-        /// Whose bearer token it carries.
+        /// Whose cookies and bearer token it carries.
         persona: Option<String>,
         /// `expect 409` (LLP 1116.010 D3): the refusal's status; `None`: any 2xx.
         status: Option<u16>,
@@ -664,10 +713,19 @@ pub enum Step {
         /// Where.
         span: Span,
     },
-    /// A comparison between measurements of presented boxes in viewport points (LLP 1012).
-    ExpectLayout {
+    /// `remember layout "testId" as NAME`: keep the node's box for the rest of the test.
+    RememberLayout {
         /// The node, by `testId`.
         target: String,
+        /// The name that later checks give in place of a testId.
+        name: String,
+        /// Where.
+        span: Span,
+    },
+    /// A comparison between measurements of presented boxes in viewport points (LLP 1012).
+    ExpectLayout {
+        /// The box to measure.
+        target: LayoutBox,
         /// The measurement to read from the box.
         dimension: String,
         /// `Equal`, `AtLeast` or `AtMost`.
@@ -930,6 +988,9 @@ impl Step {
                     CallFailure::Error(code) => format!("error {}", quote(code)),
                 }
             )),
+            Self::FailSecret { name, .. } => {
+                Some(format!("fail secret {} as unavailable", quote(name)))
+            }
             _ => None,
         }
     }

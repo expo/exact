@@ -18,6 +18,8 @@ use std::{
 mod bundle;
 #[path = "world_message.rs"]
 mod message;
+#[path = "world_shader.rs"]
+mod shader;
 pub(crate) use message::send;
 
 /// Inline style for the world backing canvas inside its positioned wrapper.
@@ -31,6 +33,8 @@ pub(crate) struct Worlds {
     bundles: BTreeMap<String, bundle::Delivery>,
     options: BTreeMap<usize, String>,
     scales: BTreeMap<String, exact_plan::Code>,
+    /// A shader's computed arguments, by its surface row.
+    live: BTreeMap<u32, Vec<(String, exact_plan::Code)>>,
 }
 
 impl Worlds {
@@ -63,6 +67,7 @@ impl Worlds {
     pub(crate) fn init(
         manifest: &Value,
         plan: &mut Plan,
+        map: &contract::SourceMap,
         census: &mut crate::census::Census,
         app: &Path,
         inputs: &mut BTreeMap<String, Vec<u8>>,
@@ -114,6 +119,7 @@ impl Worlds {
                     .insert(name.clone(), bundle.delivery);
             }
         }
+        shader::init(plan, map, app, inputs, assets, static_only)?;
         census.worlds = plan.facts.worlds.clone();
         Ok(())
     }
@@ -135,6 +141,16 @@ impl Worlds {
         self.scales.get(name).copied()
     }
 
+    pub(crate) fn has_live_values(&self) -> bool {
+        !self.live.is_empty()
+    }
+
+    /// A shader's computed arguments, in the order its options list them.
+    pub(crate) fn live(&self, node: &NodesRow) -> impl Iterator<Item = exact_plan::Code> + '_ {
+        let live = node.surface.and_then(|id| self.live.get(&id.0));
+        live.into_iter().flatten().map(|(_, code)| *code)
+    }
+
     pub(crate) fn contains(&self, name: &str) -> bool {
         self.names.contains(name)
     }
@@ -153,12 +169,20 @@ impl Worlds {
         options: impl FnOnce(&str) -> String,
     ) -> String {
         optional(self.bundles.contains_key(name), || {
-            let mut attrs = tabindex.to_owned();
+            let mut attrs = optional(!shader::is(name), || tabindex.to_owned());
             if let Some(value) = self.options.get(&site) {
                 attrs.push_str(&options(value));
             }
             attrs
         })
+    }
+}
+
+fn canvas_style(name: &str) -> &'static str {
+    if shader::is(name) {
+        shader::STYLE
+    } else {
+        CANVAS_STYLE
     }
 }
 
@@ -202,8 +226,9 @@ pub(crate) fn cold_canvas_html(plan: &Plan, node: &NodesRow, site: usize, live: 
     });
     let cursor = pick(press_cursor(plan, node), " data-world-cursor");
     format!(
-        "<canvas{key}{attrs}{cursor} data-exact-world=\"{}\" style=\"{CANVAS_STYLE}\"></canvas>",
-        crate::projection::escape(name)
+        "<canvas{key}{attrs}{cursor} data-exact-world=\"{}\" style=\"{}\"></canvas>",
+        crate::projection::escape(name),
+        canvas_style(name)
     )
 }
 
@@ -232,10 +257,17 @@ pub(crate) fn children(
             format!(",worldScale:{value}")
         })
         .unwrap_or_default();
+    let live: Vec<_> = worlds
+        .live(node)
+        .map(|code| census.expression(plan, code, scope, &format!("node:{site}")))
+        .collect();
+    let live = optional(!live.is_empty(), || {
+        format!(",worldValues:JSON.stringify([{}])", live.join(","))
+    });
     format!(
-        "[{{tag:'canvas',key:'w{site}'+k,attrs:{{'data-exact-world':{},style:{}{attrs}{cursor}}},children:[],world:{}{scale}}},...{children}]",
+        "[{{tag:'canvas',key:'w{site}'+k,attrs:{{'data-exact-world':{},style:{}{attrs}{cursor}}},children:[],world:{}{scale}{live}}},...{children}]",
         quote(name),
-        quote(CANVAS_STYLE),
+        quote(canvas_style(name)),
         quote(name),
     )
 }
@@ -361,6 +393,12 @@ pub(crate) fn runtime(plan: &Plan, development: bool) -> String {
         });
         let mount = select_template(include_str!("world-mount.js"), "metrics", metrics);
         let mount = select_template(&mount, "scale", plan.facts.worlds.has_live_scale());
+        let mount = select_template(&mount, "values", plan.facts.worlds.has_live_values());
+        let mount = select_template(
+            &mount,
+            "shader",
+            bundles.keys().any(|name| shader::is(name)),
+        );
         let mount = select_template(&mount, "shortcuts", plan.facts.shortcuts.is_some());
         let mount = select_template(
             &mount,
@@ -393,46 +431,5 @@ pub(crate) fn wire(plan: &Plan, runtime: String) -> Result<String, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn seeded_world_runtime_hooks_require_exact_anchors() {
-        let compiled = contract::compile(
-            "type Hud = {\n  coins: number,\n}\ncomponent App:\n  resource hud = exactSurface(\"world\") as shape Hud\n  view:\n    canvas surface=world():\n      text `${hud.coins}`\n",
-        )
-        .unwrap();
-        let manifest = serde_json::json!({ "worlds": { "world": "exact-game-plant-life" } });
-        let mut plan = Plan::new(&compiled);
-        plan.facts.worlds = Worlds::read(manifest.get("worlds"), &compiled).unwrap();
-        assert!(plan.facts.worlds.enabled());
-        assert!(!runtime(&plan, false).contains("data-world-cursor"));
-        assert!(resource(&plan, &plan.resources[0]));
-        let full = crate::mutation::full_transaction();
-        assert!(wire(&plan, full.clone()).is_ok());
-        let anchor = "addEventListener('pagehide',event=>{if(event.persisted)return;hidden=true;";
-        for broken in [String::new(), anchor.repeat(2)] {
-            assert!(
-                wire(&plan, full.replace(anchor, &broken)).is_err(),
-                "{anchor}"
-            );
-        }
-    }
-
-    #[test]
-    fn plant_life_builds_on_static_web_with_world_surface() {
-        let html = crate::tests::app_index("plant-life");
-        assert!(html.contains("data-exact-world=\"world\""), "{html}");
-        assert!(
-            html.contains("worldExact.surfaceRecord=worldApplyRecord"),
-            "{html}"
-        );
-        assert!(html.contains("worldPost("), "{html}");
-        assert!(html.contains("worldMount("), "{html}");
-        assert!(html.contains("worldStart();"), "{html}");
-        assert!(
-            html.contains("<script type=\"module\">") || html.contains("<script>"),
-            "{html}"
-        );
-    }
-}
+#[path = "world_tests.rs"]
+mod tests;

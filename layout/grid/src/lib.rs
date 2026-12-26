@@ -80,16 +80,23 @@ struct RowMeasured {
 
 impl RowMeasured {
     fn retire(rows: &mut Vec<Option<Self>>, arena: &FragmentArena) {
-        if !rows.is_empty() {
-            retire_fragments(
-                arena,
-                core::mem::take(rows)
-                    .into_iter()
-                    .flatten()
-                    .map(|r| r.id)
-                    .collect(),
-            );
+        let few = rows.len() <= 8;
+        let mut rows = core::mem::take(rows).into_iter();
+        if few {
+            rows.flatten().for_each(|row| arena.release(row.id));
+            return;
         }
+        // Most of the places can be empty: a step passes over 64 of them at most.
+        let held = arena.clone();
+        arena.retire_values(core::iter::from_fn(move || {
+            for _ in 0..64 {
+                if let Some(row) = rows.next()? {
+                    held.release(row.id);
+                    break;
+                }
+            }
+            Some(())
+        }));
     }
 }
 
@@ -190,13 +197,9 @@ impl Drop for GridFrame {
             return;
         };
         if self.laid_out_held_from < self.laid_out.len() {
-            retire_fragments(
-                arena,
-                self.laid_out
-                    .drain(self.laid_out_held_from..)
-                    .map(|item| item.id)
-                    .collect(),
-            );
+            let items = core::mem::take(&mut self.laid_out).into_iter();
+            let held = items.skip(self.laid_out_held_from).map(|item| item.id);
+            retire_fragments(arena, held);
         }
         RowMeasured::retire(&mut self.row_measured, arena);
         if let Some(placement) = &mut self.placement {
@@ -442,7 +445,7 @@ impl GridFrame {
                     && !style.is_scroll_container()
                     && style.writing.mode == WritingMode::HorizontalTb;
                 if block_independent {
-                    let natural_ok = natural_grid_item(ctx.tree, node, style);
+                    let natural_ok = natural_grid_item(ctx.tree, ctx.arena, node, style);
                     let fixed_or_non_stretch = deps.available_block == 0
                         && (style.size[1] != LengthValue::Auto
                             || !matches!(
@@ -527,8 +530,10 @@ impl GridFrame {
         let review = self.column_review.is_some() && !self.reviewed_columns && self.lanes.is_none();
         let sizing = self.axes[axis].as_ref().unwrap();
         let (fit, geometry) = (&sizing.fit, self.geometry.as_ref().unwrap());
-        let shrunk =
-            axis == 1 && fit.basis.is_none() && geometry.shrinks_rows(fit.inner, fit.total());
+        let refitted = matches!(&self.kind, QuestionKind::Measure(space) | QuestionKind::Layout(space) if space.ignore_own_bounds[1]);
+        let shrunk = axis == 1
+            && fit.basis.is_none()
+            && geometry.shrinks_rows(fit.inner, fit.total(), refitted);
         // Review columns against the intrinsic rows before resolving
         // percentages that depend on the grid's own block size.
         if axis == 1 && review {

@@ -22,15 +22,22 @@ fn canvas_button_hints_follow_the_plan_or_reload_capability() {
         ))
         .unwrap();
         let config = Configuration::for_plan(&plan, false);
-        for (ibex_carrier, app_http) in [(false, false), (true, false), (true, true)] {
+        for [ibex_carrier, app_http, app_upload] in [
+            [false; 3],
+            [true, false, false],
+            [true, true, false],
+            [true; 3],
+        ] {
             let fixed = Host::Standalone {
                 ibex_carrier,
                 app_http,
+                app_upload,
             };
             let flags = config.rust_flags(fixed, false);
             assert_eq!(flags.contains("exact_advisory"), hints);
-            assert!(!flags.contains("exact_popover_side"));
+            assert!(!flags.contains("exact_popover_"));
             assert_eq!(flags.contains("exact_app_http"), app_http);
+            assert_eq!(flags.contains("exact_app_upload"), app_upload);
         }
         let flags = Configuration::for_plan(&plan, true)
             .rust_flags(Host::Resident(ResidentKind::Canvas), true);
@@ -49,6 +56,7 @@ fn canvas_links_the_systems_distances_for_its_gap_or_an_edit() {
         let fixed = Host::Standalone {
             ibex_carrier: false,
             app_http: false,
+            app_upload: false,
         };
         let config = Configuration::for_plan(&plan, false);
         for (host, development, links) in [
@@ -75,6 +83,7 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
             Host::Standalone {
                 ibex_carrier: true,
                 app_http: false,
+                app_upload: false,
             },
             bundled,
             canvas,
@@ -83,6 +92,7 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
             Host::Standalone {
                 ibex_carrier: false,
                 app_http: false,
+                app_upload: false,
             },
             canvas,
             canvas,
@@ -117,6 +127,7 @@ fn canvas_catalogs_select_the_reader_and_device_languages() {
             Host::Standalone {
                 ibex_carrier: false,
                 app_http: false,
+                app_upload: false,
             },
             Host::Resident(ResidentKind::Canvas),
         ] {
@@ -391,6 +402,7 @@ fn resident_canvas_captures_presses_without_a_reader_in_the_initial_plan() {
     let standalone = Host::Standalone {
         ibex_carrier: false,
         app_http: false,
+        app_upload: false,
     };
     for host in [
         standalone,
@@ -406,6 +418,35 @@ fn resident_canvas_captures_presses_without_a_reader_in_the_initial_plan() {
         assert_eq!(rust.contains("exact_press_detail"), resident);
         assert_eq!(rust.contains("exact_canvas_field_events"), resident);
         assert_eq!(swift, resident);
+    }
+}
+
+#[test]
+fn a_development_host_takes_the_keys_of_the_apps_canvas() {
+    for (attributes, chosen) in [
+        ("", (false, false)),
+        ("tabindex=0 keydown=hear", (true, false)),
+        ("tabindex=0 keydown=hear inputmode=\"text\"", (true, true)),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state last = ""
+  action hear(key: string):
+    last = key
+  view:
+    canvas surface=rectangle(2) width=12 height=12 {attributes}
+"#
+        ))
+        .unwrap();
+        for resident in [false, true] {
+            let config = Configuration::for_plan(&plan, resident);
+            assert_eq!(
+                (config.key_canvas, config.canvas_keyboard),
+                chosen,
+                "{attributes} {resident}"
+            );
+            assert_eq!(config.field_keys, chosen.0, "{attributes}");
+        }
     }
 }
 
@@ -437,7 +478,8 @@ fn canvas_composition_uses_the_shown_native_entry() {
             .rust_flags(
                 Host::Standalone {
                     ibex_carrier: false,
-                    app_http: false
+                    app_http: false,
+                    app_upload: false
                 },
                 false
             )
@@ -447,11 +489,13 @@ fn canvas_composition_uses_the_shown_native_entry() {
 
 #[test]
 fn popover_side_matches_the_resident_and_canvas_archive() {
-    let plan = crate::build::scene_headers::panel(r#"position-area="right""#);
+    let plan = crate::build::scene_headers::panel(r#"position-anchor="--word""#);
     let fixed = Host::Standalone {
         ibex_carrier: false,
         app_http: false,
+        app_upload: false,
     };
     let flags = Configuration::for_plan(&plan, false).rust_flags(fixed, false);
     assert!(flags.contains("exact_popover_side"), "{flags}");
+    assert!(flags.contains("exact_popover_anchor"), "{flags}");
 }

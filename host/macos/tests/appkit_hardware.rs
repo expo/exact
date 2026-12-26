@@ -45,10 +45,12 @@ fn run_with_probe_and_script(
         cmd.args(["--exact-script", s]);
     }
     let status = run_probe_command(exec, &mut cmd);
-    assert!(status.success(), "{} exited with {status}", exec.display());
     let text = fs::read_to_string(probe_path)
         .unwrap_or_else(|e| panic!("read probe {}: {e}", probe_path.display()));
-    serde_json::from_str(&text).unwrap()
+    let probe: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let missed = !probe["script"]["reasons"].is_null();
+    assert_eq!(status.code(), Some(missed.into()), "{probe}");
+    probe
 }
 
 fn run_probe_command(exec: &Path, cmd: &mut Command) -> std::process::ExitStatus {
@@ -539,6 +541,10 @@ fn build_window_fixture(
             "FormControls",
         ),
         (chrome, "Chrome"),
+        (
+            selected.context_menus && selected.native_hints && chrome,
+            "ToolbarMenu",
+        ),
         (selected.archive_plan.images, "Images"),
         (selected.tier2, "GlyphText"),
         (selected.character_ranges, "CharacterRange"),
@@ -547,6 +553,8 @@ fn build_window_fixture(
         (selected.clock, "Wake"),
         (selected.transport, "TransportHost"),
         (selected.video_controls, "VideoControls"),
+        (selected.video_picture, "MacVideoPicture"),
+        (selected.video_reports, "MacVideoReports"),
     ] {
         if enabled {
             compile.arg(host.join(format!("{file}.swift")));
@@ -559,7 +567,9 @@ fn build_window_fixture(
         compile.arg(ws.join("apple/native-views/AppWorker.swift"));
     }
     if selected.tier2 {
-        compile.arg(ws.join("apple/selection/GlyphLayout.swift"));
+        for file in ["GlyphLayout", "GlyphCharacter"] {
+            compile.arg(ws.join(format!("apple/selection/{file}.swift")));
+        }
         compile.arg(work.join("ExglWire.swift"));
     }
     if selected.transport {
@@ -571,6 +581,12 @@ fn build_window_fixture(
     }
     if selected.archive_plan.images || selected.video {
         compile.arg(ws.join("apple/image-pipeline/ExactAppFiles.swift"));
+    }
+    if selected.video_picture {
+        compile.arg(ws.join("apple/video/VideoPicture.swift"));
+    }
+    if selected.video_reports {
+        compile.arg(ws.join("apple/video/VideoReports.swift"));
     }
     if selected.video {
         compile
@@ -589,14 +605,20 @@ fn build_window_fixture(
             .arg(ws.join("apple/native-views/NativeViewHost.swift"))
             .arg(app.join("modules/apple/Presenter.swift"));
     }
-    if name == "ProcessIdentity" {
+    if let Some(provider) = match name {
+        "ProcessIdentity" => Some("-lLocalDiagnostics"),
+        "ListFileDrop" | "Paste" | "PasteDirect" => Some("-lLocalReader"),
+        "Activation" => Some("-lLocalAsker"),
+        "Streams" => Some("-lLocalDeck"),
+        _ => None,
+    } {
         compile
             .arg(work.join("AppModules.swift"))
             .arg(ws.join("apple/native-views/NativeProviders.swift"))
             .arg(ws.join("apple/native-views/NativeCalls.swift"))
             .arg("-L")
             .arg(&work)
-            .args(["-lLocalDiagnostics", "-lExactAppModules", "-lExactModules"]);
+            .args([provider, "-lExactAppModules", "-lExactModules"]);
     }
     if name == "Library" {
         for file in [
@@ -710,6 +732,7 @@ fn seeded_workspace_table_headers() {
 
 mod cold_boot;
 mod document;
+mod files;
 mod floor;
 mod geometry;
 mod images;

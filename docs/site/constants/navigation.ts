@@ -102,6 +102,7 @@ export const sections: NavSection[] = [
         description: 'Define an interface in Contract and implement it on each host.',
         split: true,
         sectionDescriptions: {
+          'use-one-module-in-several-apps': 'Link one module folder from each app of an npm workspace, and reload every app that uses it after a change.',
           'install-a-device-module': 'Add the ready-made camera, contacts, reminders, scanner, speech or storage provider, with the grants and Apple purpose keys each one needs.',
           'highlight-the-spoken-text': 'Use the UTF-16 range reported by the voice to highlight the text being read aloud and clear the highlight when speech stops.',
           'port-a-label-scanner': 'Read the text in a label photo on an iPhone, iPad or Mac with the scanner module, and tune recognition for serial numbers or prose.',
@@ -320,6 +321,12 @@ export const sections: NavSection[] = [
         description: 'Add native bars, tabs, sheets and a list beside its detail screen, and see what each host draws for them.',
       },
       {
+        route: 'forms',
+        path: '/docs/learn/forms',
+        source: 'site/pages/forms.md',
+        description: 'Keep what a person typed through a reload, Back or a relaunch, and start afresh for the next item or the next person.',
+      },
+      {
         route: 'windows',
         path: '/docs/learn/windows',
         source: 'site/pages/windows.md',
@@ -365,7 +372,7 @@ export const sections: NavSection[] = [
         route: 'platforms',
         path: '/docs/platforms',
         source: 'site/pages/platforms/index.md',
-        description: 'Compare the platforms Exact builds for, what each one needs and what waits until after the beta.',
+        description: 'Compare the platforms Exact builds for, what each one needs and what is not there yet.',
       },
       {
         route: 'platformIos',

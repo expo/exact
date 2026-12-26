@@ -86,6 +86,8 @@ impl Targets {
             navigation: None,
             #[cfg(feature = "fields")]
             field: None,
+            #[cfg(feature = "web")]
+            heard: None,
             #[cfg(all(windows, feature = "copy-text"))]
             press: None,
             #[cfg(all(windows, feature = "text-export"))]
@@ -97,6 +99,23 @@ impl Targets {
             window: self.clone(),
             version: self.version.load(Ordering::Acquire),
         }
+    }
+}
+
+#[cfg(feature = "web")]
+impl Targets {
+    /// What the window learned of the document of an `iframe`.
+    pub fn heard(&self, heard: crate::frames::Heard) -> Message {
+        let mut message = self.capture(Input::Tick);
+        message.heard = Some(heard);
+        message
+    }
+
+    /// A page of the web did something. The first report that waits needs this message. The
+    /// engine's thread reads them all with each message, so a full queue loses none.
+    pub fn told(&self, document: u64, told: display::host::pages::Told) -> Option<Message> {
+        let first = self.reports.add(document, told);
+        first.then(|| self.capture(Input::Tick))
     }
 }
 

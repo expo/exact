@@ -337,6 +337,7 @@ impl Loader<'_, '_> {
         capture_watch: bool,
         check_watch: bool,
     ) -> Vec<PreflightDiagnostic> {
+        self.cx.page_target = target.map(str::to_owned);
         let (manifest, path, mut diagnostics, bytes) = document;
         let mut issues = Issues::new(&path, &mut diagnostics);
         if let Some(target) = target.filter(|target| !MODULE_TARGETS.contains(target)) {
@@ -386,6 +387,23 @@ impl Loader<'_, '_> {
                     "/frame_health/mode",
                     format!("Cannot collect frame_health on {host} with this manifest. Set frame_health.mode to \"off\" or build for iOS with host.ios.minimumOS of 18.0 or later."),
                 );
+            }
+        }
+        let surfaces = manifest.json["surfaces"].as_object();
+        if surfaces.is_some_and(|rows| !rows.is_empty()) {
+            for (host, name) in [
+                ("android", "Android"),
+                ("web", "The web"),
+                ("linux", "Linux"),
+                ("windows", "Windows"),
+            ] {
+                if crate::preflight::selected_targets(&manifest.json, target).contains(&host) {
+                    issues.add(
+                        "contract-module-target-unsupported",
+                        "/surfaces",
+                        format!("{name} does not draw app surfaces yet. Build this app for iOS or macOS, or leave the canvas out."),
+                    );
+                }
             }
         }
         if let (Some("ios"), Some(parts)) = (target, manifest.json["launch"].as_array()) {
@@ -579,13 +597,17 @@ impl Loader<'_, '_> {
         use exact_module_schema::local::browser;
         if let Some(host @ ("ios" | "macos" | "android")) = target {
             if let Some((_, reader)) = own.iter().find(|(_, p)| p.name == browser::PACKAGE_ID) {
-                let world = host != "android"
-                    && manifest.json["worlds"]
-                        .as_object()
-                        .is_some_and(|w| !w.is_empty());
+                let world = host != "android" && manifest.draws_in_rust();
                 let collection = self.units.iter().any(|u| !u.file.collections().is_empty());
                 if (world || collection) && reader.operations.contains_key(browser::OPEN) {
-                    let feature = if collection { "collections" } else { "worlds" };
+                    let worlds = manifest.json["worlds"].as_object();
+                    let feature = if collection {
+                        "collections"
+                    } else if worlds.is_some_and(|rows| !rows.is_empty()) {
+                        "worlds"
+                    } else {
+                        "surfaces"
+                    };
                     issues.named(
                         "contract-module-target-unsupported", "/packages", reader.name,
                         format!("Use openBrowser from {} on {host} in a standalone app without {feature}.", reader.name),
@@ -1012,6 +1034,23 @@ impl Loader<'_, '_> {
                 .map(move |site| source(unit, site))
             };
             calls.extend(names(unit, component));
+            // A canvas draws with a package's surface.
+            for node in Node::walk(&component.view) {
+                let Node::Element { tag, attrs, .. } = node else {
+                    continue;
+                };
+                for attr in attrs
+                    .iter()
+                    .filter(|a| tag == "canvas" && a.name == "surface")
+                {
+                    if let Expr::Call(name, _, span) = &attr.value {
+                        let name = scoped(imports, unit, super::Kind::Call, name);
+                        if name == exact_plan_analysis::surface_record::SHADER {
+                            calls.insert(name.to_owned(), *span);
+                        }
+                    }
+                }
+            }
             if roots.contains(&(unit, index)) && !events.is_empty() {
                 calls.extend(
                     crate::module_events::outer_event_names(component)

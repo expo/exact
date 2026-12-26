@@ -16,6 +16,7 @@ pub const FIELDS: &[&str] = &[
     "locale",
     "formatLocale",
     "resolvedLocale",
+    "direction",
     "timeZone",
     "seed",
     "firstDayOfWeek",
@@ -150,6 +151,8 @@ pub struct WallPoll {
     /// Last sample published to the session.
     pub sample: WallSample,
     next: f64,
+    /// Every open of one launch has the same seed.
+    place: Place,
 }
 
 impl WallPoll {
@@ -160,6 +163,7 @@ impl WallPoll {
             origin,
             sample: read(origin)?,
             next: 1000.,
+            place: Place::drawn(),
         })
     }
 
@@ -170,7 +174,7 @@ impl WallPoll {
         launch.clock = Some(self.origin.elapsed().as_secs_f64() * 1000.);
         launch
             .place
-            .get_or_insert_default()
+            .get_or_insert_with(|| self.place.clone())
             .time_zone
             .clone_from(&self.sample.zone);
         launch
@@ -369,6 +373,15 @@ impl Default for Place {
 }
 
 impl Place {
+    /// The default place with a seed of its own.
+    pub fn drawn() -> Place {
+        use std::hash::{BuildHasher, RandomState};
+        Place {
+            seed: f64::from(RandomState::new().hash_one(0) as u32),
+            ..Default::default()
+        }
+    }
+
     /// A host supplies `locale NUL timeZone NUL seed` at launch, optionally
     /// followed by `NUL formatLocale`.
     pub fn launched(text: &str) -> Option<Place> {
@@ -496,6 +509,9 @@ mod tests {
         let place = launch.place.unwrap();
         assert_eq!(place.time_zone, sample.zone);
         assert!(place.preferred_languages.is_empty());
+        assert_eq!(poll.launch().place.unwrap().seed, place.seed);
+        let next = WallPoll::start(|_| Ok(sample.clone())).unwrap();
+        assert_ne!(next.launch().place.unwrap().seed, place.seed);
         let env = |key: &str| match key {
             "LANGUAGE" => Some("de_DE.UTF-8::ja_JP".into()),
             "LANG" => Some("de_CH".into()),

@@ -137,7 +137,12 @@ pub(super) fn package_for<const MOTION: bool>(
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (entry, args) = LaunchUrl::split(&args)?;
     if args.len() == 1 && args[0] == "--protocol" {
-        println!("{}", provider.protocol());
+        let tray = if cfg!(feature = "tray") {
+            api::TRAY
+        } else {
+            ""
+        };
+        println!("{}{tray}", provider.protocol());
         return Ok(None);
     }
     let dev = args.len() == 1 && args[0] == "--dev";
@@ -165,6 +170,8 @@ pub(super) fn package_for<const MOTION: bool>(
             api::Provider::Queries => queries()?,
             #[cfg(feature = "query-clock")]
             api::Provider::TimedQueries => queries()?,
+            #[cfg(feature = "script-http")]
+            p if p.app_http() => return Ok(Some((Package(bytes), false, entry))),
             #[cfg(feature = "script")]
             p if matches!(p.base(), api::Provider::Script | api::Provider::Documents) => {
                 api::script::decode_window::<MOTION>(&bytes, p).map(drop)?

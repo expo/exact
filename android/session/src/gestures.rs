@@ -73,6 +73,10 @@ impl AndroidGestureSession {
         node: u64,
         dsl: &str,
     ) -> Result<(Vec<ProgramId>, Option<GestureId>), String> {
+        // Nothing gives this session the width of a view.
+        if dsl.contains('%') {
+            return Err("this host takes a `knee` as a number".into());
+        }
         let (pids, _) = self
             .runtime
             .register_host(&mut self.engine, node, dsl)
@@ -318,9 +322,8 @@ mod tests {
 
         // 2. Android predictive back (BothEdges) yields on trailing system gesture inset.
         let mut edge_s = AndroidGestureSession::new(8.0);
-        edge_s
-            .runtime
-            .arena_mut()
+        let arena = edge_s.runtime.arena_mut();
+        arena
             .register(
                 9,
                 GestureSpec::Pan {
@@ -329,6 +332,7 @@ mod tests {
                     min_pointers: 1,
                     max_pointers: 1,
                     lock_angle_rad: std::f64::consts::FRAC_PI_4,
+                    cross_slop: None,
                     edge_yield: EdgeYield::BothEdges {
                         leading_inset: 24.0,
                         trailing_inset: 24.0,
@@ -337,9 +341,7 @@ mod tests {
                 ScrollPolicy::DirectionalLock,
             )
             .unwrap();
-        edge_s
-            .runtime
-            .arena_mut()
+        arena
             .step_down(
                 PointerSample {
                     edge: EdgeDistances {
@@ -455,5 +457,6 @@ mod tests {
         );
         assert_eq!(shared.handoff_bounds(22), Some((-240.0, 0.0)));
         assert_eq!(shared.handoff_bounds(20), None);
+        assert!(shared.register_dsl(23, "swipe(right, knee=25%)").is_err());
     }
 }

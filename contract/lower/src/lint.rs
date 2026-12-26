@@ -1,7 +1,7 @@
 //! Refusals that need no types: an element's tag, its attributes' names,
 //! and its literal style values against their rows.
 
-use crate::{dataset, native, shorthands, svg, tags, values, LowerError, MAX_REFUSALS};
+use crate::{dataset, native, shorthands, svg, tags, values, LowerError};
 use contract_syntax::{Attr, Expr, File, Node, Span};
 use contract_types::Ty;
 use exact_kernel_style::StyleId;
@@ -32,9 +32,10 @@ pub(crate) fn fragmentation(name: &str) -> Option<&'static str> {
     })
 }
 
-/// WAI-ARIA 1.2's states and properties: an unknown `aria-*` name is told
-/// whether ARIA has it, and which of these Contract carries (`tags::attr`).
+/// WAI-ARIA 1.2's states and properties, and `aria-actions` of the 1.3 draft: an unknown
+/// `aria-*` name is told whether ARIA has it, and which of these Contract carries (`tags::attr`).
 const ARIA: &[&str] = &[
+    "aria-actions",
     "aria-activedescendant",
     "aria-atomic",
     "aria-autocomplete",
@@ -361,8 +362,28 @@ pub(crate) fn unknown_attr(tag: &str, a: &Attr) -> LowerError {
     attr_refusal(tag, a, tags::renamed(&a.name))
 }
 
+/// How a list writes what component libraries call by these names.
+fn list_hint(a: &Attr) -> Option<&'static str> {
+    Some(match (a.name.as_str(), &a.value) {
+        ("estimatedItemHeight", _) => "; write `estimated-item-height`",
+        ("estimatedItemWidth", _) => {
+            "; write `estimated-item-width`, which goes with `display=\"flex\" flex-direction=\"row\"`"
+        }
+        ("initialItemCount", _) => "; write `initial-item-count`",
+        ("orientation", Expr::Str(v, _)) if v == "vertical" => VERTICAL,
+        ("horizontal", Expr::Bool(false, _)) => VERTICAL,
+        ("orientation" | "horizontal", _) => {
+            "; a list whose rows stand side by side has `display=\"flex\" flex-direction=\"row\"`"
+        }
+        _ => return None,
+    })
+}
+
+const VERTICAL: &str = "; leave it out: a list's rows stand below each other";
+
 pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> LowerError {
     let hint = match replacement {
+        _ if tag == "list" && list_hint(a).is_some() => list_hint(a).unwrap_or_default().into(),
         None if a.name == "swipeIndicator" => {
             ". Remove `swipeIndicator` and put the action on a visible button".into()
         }
@@ -396,8 +417,8 @@ pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> Lo
             ": in HTML, `open` alone shows a dialog non-modally, which Exact does not support. For a \
              modal, give the dialog an `id` and call `showModal(\"id\")` in an action, or put \
              `commandfor=\"id\" command=\"show-modal\"` on a button; close it with `close(\"id\")` \
-             or `commandfor=\"id\" command=\"close\"`. A dialog that state holds open is not \
-             available yet"
+             or `commandfor=\"id\" command=\"close\"`. To present an item on the web, \
+             bind the dialog to optional state with `bind=pending`"
                 .into()
         }
         None if a.name.starts_with("-exact-press-") => {
@@ -742,7 +763,9 @@ fn lint_components(
                         for a in attrs.iter().filter(|a| {
                             a.name != "class"
                                 && a.name != "delete"
+                                && !(tag == "dialog" && a.name == "bind")
                                 && a.name != "slot"
+                                && !(tag == "details" && a.name == "open")
                                 && a.name != crate::row_look::ROW_LOOK
                                 && a.name != crate::grouped::CARD_INSET
                                 && !native::leftover(tag, a)
@@ -929,7 +952,6 @@ fn lint_components(
     if checked(0) {
         errors.extend(crate::anatomy::platform(file));
     }
-    errors.truncate(MAX_REFUSALS);
     // A param by its full name, never its token's (LLP 1121 D15).
     let params = crate::params::tokens(file);
     for e in &mut errors {

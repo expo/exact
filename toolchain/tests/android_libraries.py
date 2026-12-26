@@ -52,11 +52,27 @@ class AndroidLibraries:
                 with self.assertRaisesRegex(ValueError, "ExactModules.json"):
                     self.preview_module(root, meta, unbound | {name: b"unbound"})
 
-    def test_play_takes_only_the_approved_native_libraries(self):
+    def test_play_links_the_sounds_of_channels(self):
+        raw = self.root / "raw"
+        raw.mkdir()
+        (raw / "AndroidManifest.xml").write_text("<manifest><application/></manifest>")
+        meta = {"id": "test.sounds", "build": "1", "version": "1.0", "name": "Sounds"}
+        sounds = raw / "sounds.zip"
+        for expected in ([], [sounds]):
+            for path in expected:
+                path.write_bytes(b"compiled")
+            with patch.dict("os.environ", ANDROID_HOME=str(self.root)), patch.object(worker, "latest", lambda path: path), \
+                    patch.object(worker, "write_module"), patch.object(worker, "run") as run:
+                worker.module(raw, self.root, self.root, meta, None)
+            self.assertEqual([arg for arg in run.call_args.args if str(arg).endswith(".zip")], expected)
+
+    def test_play_takes_only_the_files_of_the_selected_libraries(self):
         root, meta = self.prepared("android")
         raw = self.root / "raw"
         library = "lib/arm64-v8a/librender.so"
-        keep = json.dumps(["digest", [], [], {"librender.so": release.digest(b"render")}]).encode()
+        style = "assets/map/style.json"
+        files = {"librender.so": release.digest(b"render"), style: release.digest(b"style")}
+        keep = json.dumps(["digest", [], [], files]).encode()
         for name, data in [(release.LIB, b"host"), (library, b"render"), ("dex/classes.dex", b"dex"),
                            ("unstripped/libexact_android.so", b"host-debug"),
                            (release.debug_path(release.LIB), b"host-debug-metadata")]:
@@ -66,7 +82,7 @@ class AndroidLibraries:
         with ZipFile(proto, "w") as z:
             for name, data in [("AndroidManifest.xml", b"manifest"), ("resources.pb", b"resources"),
                                ("assets/app.plan", b"plan"), ("assets/ExactModules.json", b"release"),
-                               ("assets/ExactKeep.json", keep)]:
+                               ("assets/ExactKeep.json", keep), (style, b"style")]:
                 z.writestr(name, data)
 
         def elf(data, symbols):
@@ -80,8 +96,8 @@ class AndroidLibraries:
             self.assertEqual(complete[library], b"render")
             for change in [{library: b"other"}, {library: None}, {library + "2": b"other"},
                            {"lib/arm64-v8a/libother.so": b"other"}, {"lib/x86_64/librender.so": b"render"},
-                           {"assets/ExactKeep.json": b'["digest", [], []]'}]:
+                           {style: b"other"}, {style: None}, {"assets/ExactKeep.json": b'["digest", [], []]'}]:
                 changed = {n: data for n, data in (complete | change).items() if data is not None}
                 with self.subTest(change=change), self.assertRaisesRegex(
-                        ValueError, "is not the approved native library|unexpected base module entry"):
+                        ValueError, "is not the file of the selected Android library|unexpected base module entry"):
                     self.preview_module(root, meta, changed)

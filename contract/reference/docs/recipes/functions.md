@@ -18,16 +18,19 @@ what to write for a name Contract lacks. The web's methods are called on their v
   `sqrt(x)` · `cbrt(x)` · `sin(rad)` · `cos(rad)` · `atan2(y, x)` ·
   `exp(x)` · `log(x)` · `pow(x, y)` · `+ - * / %`.
 - **Formatting:** `formatNumber(n, "decimal"|"percent"|"compact")`, `(n, "decimal"|"percent", 1)`,
-  `(n, "currency", "USD")` · `n.toFixed(d)` · `formatDecimal(cents, 2)` ·
-  `formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short")` ·
+  `(n, "currency", "USD")`, `(bytes, "file")` · `formatDuration(ms, "short"|"long", units?)` · `n.toFixed(d)` · `formatDecimal(cents, 2)` ·
+  `formatDate(msOrDayKey, offsetOrZone, "medium"|"full"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short")` ·
   `formatDateRange(startKey, endKey, "medium"|"month-year"|"month-day")` ·
-  `formatTime(ms, offset, "short"|"2-digit")` ·
-  `formatDay(then, now, offset, "day"|"list"|…)` ·
+  `formatTime(ms, offsetOrZone, "short"|"2-digit")` ·
+  `formatDay(then, now, offsetOrZone, "day"|"list"|…)` ·
   `calendarAdd(day, n, "days"|"months"|"years") -> string?` ·
   `calendarDiff(from, to, "years"|"months"|"days")` · `t("key", name=value)`.
 - **Time:** `performanceNow()`, ms since launch; the date is
-  `time.epochAtZero + performanceNow()`. `utcOffsetAt(ms, time.timeZone)` looks up
-  the offset at that instant ([dates and days](dates-and-days.md)).
+  `time.epochAtZero + performanceNow()`. Format a stored time with `time.timeZone`
+  as the zone and the current time with `time.utcOffset` as the offset.
+  `utcOffsetAt(ms, time.timeZone)` looks up
+  the offset at that instant, and `timestampAt(day, "05:00", time.timeZone) -> number?`
+  gives the instant of a local time on a day ([dates and days](dates-and-days.md)).
 - **Routes:** `push(nav, location)` · `replace(nav, location)` · `back(nav)` ·
   `go(nav, location)` · `open(nav, location)` · `select(nav, tab)` · `stack(nav) -> Entry[]` ·
   `top(nav) -> Entry` · `depth(nav)` · `params(nav, name) -> string[]` ·

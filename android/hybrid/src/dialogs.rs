@@ -19,6 +19,10 @@ use std::collections::BTreeSet;
 /// 4-byte magic (`"EXDG"`, little-endian) identifying the trailing dialog table in a delta frame.
 pub const DIALOG_TAIL_MAGIC: u32 = 0x4558_4447;
 
+/// In place of a box: the popover is about to close, so it stays where it is.
+#[cfg(exact_popover_anchor)]
+pub const HOLD: u32 = u32::MAX;
+
 /// Pending declarative `commandfor` / `command` transition queued by `try_press_dialog` when the
 /// activating press produced a new engine revision that must advance `Session.snapshot` before
 /// opening/toggling the target dialog (so handlers that unmount, make inert, or imperatively close
@@ -27,6 +31,11 @@ pub const DIALOG_TAIL_MAGIC: u32 = 0x4558_4447;
 pub(crate) struct PendingInvokerTransition {
     pub(crate) target: u32,
     pub(crate) command: u32,
+    #[cfg(exact_popover_anchor)]
+    pub(crate) opener: (u32, u32),
+    /// The menu whose item was pressed.
+    #[cfg(any(exact_popovers, not(exact_core_product)))]
+    pub(crate) menu: Option<u32>,
 }
 
 impl PendingInvokerTransition {
@@ -44,6 +53,11 @@ pub struct DialogHostState {
     /// Opened by a popover command. A show-modal can target the very same node.
     #[cfg(any(exact_popovers, not(exact_core_product)))]
     pub(crate) popovers: BTreeSet<u32>,
+    #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+    pub(crate) changed_panels: BTreeSet<u32>,
+    /// The button that opened each popover, with its generation.
+    #[cfg(exact_popover_anchor)]
+    pub(crate) openers: std::collections::BTreeMap<u32, (u32, u32)>,
     /// Live commanded dialog root IDs currently marked `FLAG_DIALOG_ROOT` on the wire (`P1`).
     pub(crate) hidden_roots: BTreeSet<u32>,
     /// Cache only nonempty `EXDG` tables so removing the last dialog sends one clear.
@@ -92,6 +106,10 @@ pub struct DialogTailRow {
     pub open: bool,
     #[cfg(any(exact_popovers, not(exact_core_product)))]
     pub popover: bool,
+    /// For a popover with a `position-anchor`: its box, the button that opened it and its area.
+    /// A box or button that is gone is zero, or [`HOLD`] for a box that leaves with its popover.
+    #[cfg(exact_popover_anchor)]
+    pub place: Option<[u32; 3]>,
     pub grabber: u8,
     /// The first page of a modal route's group, or zero for a dialog.
     #[cfg(any(exact_route_sheets, not(exact_core_product)))]
@@ -168,6 +186,19 @@ impl DialogHostState {
             return true;
         }
         root != 0
+    }
+
+    /// The open menu that holds `node`.
+    #[cfg(any(exact_popovers, not(exact_core_product)))]
+    fn open_menu_of(&self, snapshot: &Snapshot, node: u32) -> Option<u32> {
+        let mut root = snapshot.parent(node)?;
+        while !self.hidden_roots.contains(&root) {
+            root = snapshot.parent(root)?;
+        }
+        (self.is_open(root)
+            && self.popovers.contains(&root)
+            && snapshot.role(root) == Some(exact_scene::Role::Menu))
+        .then_some(root)
     }
 
     pub fn clear_cache(&mut self) {
@@ -284,7 +315,7 @@ impl DialogHostState {
     }
 
     fn open_dialog(&mut self, snapshot: &Snapshot, target: u32, _popover: bool) -> bool {
-        if !Self::is_commanded_dialog(snapshot, target) || snapshot.inert(target) {
+        if !snapshot.dialog_can_open(target, !_popover) {
             return false;
         }
         let Some(item) = snapshot.item(target) else {
@@ -302,10 +333,38 @@ impl DialogHostState {
         } else {
             self.popovers.remove(&target);
         }
+        #[cfg(exact_popover_anchor)]
+        self.openers.remove(&target);
         self.open.push((target, item.node.generation));
         self.refused_text.take_if(|(dialog, _)| *dialog == target);
         self.projection_dirty = true;
         true
+    }
+
+    #[cfg(exact_popover_anchor)]
+    fn place(
+        &self,
+        engine: &crate::core_engine::CoreEngine,
+        snapshot: &Snapshot,
+        popover: u32,
+    ) -> Option<[u32; 3]> {
+        let area = engine.popover_area(popover)?;
+        let anchor = snapshot.row::<DialogPart>(popover);
+        let anchor = anchor.filter(|(part, _)| part.part == 5);
+        let opener = self.openers.get(&popover).filter(|&&(node, generation)| {
+            let item = snapshot.item(node);
+            item.is_some_and(|i| i.node.generation == generation)
+        });
+        // The press that removed the box can also close the popover, one frame later.
+        let mut waiting = self.deferred_invokers.iter();
+        let closes = waiting.any(|i| {
+            i.menu == Some(popover) || i.target == popover && matches!(i.command, 2 | 5 | 6)
+        });
+        Some([
+            anchor.map_or(if closes { HOLD } else { 0 }, |(part, _)| part.owner),
+            opener.map_or(0, |&(node, _)| node),
+            area,
+        ])
     }
 
     fn closedby(&self, row: &Dialog, _engine: &crate::core_engine::CoreEngine) -> u32 {
@@ -454,6 +513,12 @@ fn build_dialog_tail(
             open: state.is_open(id),
             #[cfg(any(exact_popovers, not(exact_core_product)))]
             popover: state.popovers.contains(&id),
+            #[cfg(exact_popover_anchor)]
+            place: state
+                .popovers
+                .contains(&id)
+                .then(|| state.place(engine, snapshot, id))
+                .flatten(),
             grabber: dlg.grabber.min(2) as u8,
             #[cfg(any(exact_route_sheets, not(exact_core_product)))]
             root: 0,
@@ -493,6 +558,15 @@ pub(crate) fn encode_dialog_tail(
         state.projection_dirty = false;
         return;
     }
+    // The root's direction turns the area of an open popover and changes no dialog row.
+    #[cfg(exact_popover_anchor)]
+    if let Some(tail) = &state.last_tail {
+        let turned = |row: &DialogTailRow| {
+            let area = row.place.map(|[_, _, area]| area);
+            area.is_some() && area != engine.popover_area(row.node)
+        };
+        state.projection_dirty |= tail.dialogs.iter().any(turned);
+    }
     if !force_emit && !state.projection_dirty && state.last_tail.is_some() {
         return;
     }
@@ -510,14 +584,20 @@ pub(crate) fn encode_dialog_tail(
         buf.push(row.kind);
         buf.push(u8::from(row.commanded));
         buf.push(row.closedby);
-        // EXDG presentation is closed (0), modal (1) or popover (2).
+        // EXDG presentation is closed (0), modal (1), popover (2) or popover with a place (3).
         let presentation = u8::from(row.open);
         #[cfg(any(exact_popovers, not(exact_core_product)))]
         let presentation = if row.popover { 2 } else { presentation };
+        #[cfg(exact_popover_anchor)]
+        let presentation = presentation + u8::from(row.place.is_some());
         buf.push(presentation);
         buf.push(row.grabber);
         #[cfg(any(exact_route_sheets, not(exact_core_product)))]
         buf.extend_from_slice(&row.root.to_le_bytes());
+        #[cfg(exact_popover_anchor)]
+        for word in row.place.iter().flatten() {
+            buf.extend_from_slice(&word.to_le_bytes());
+        }
         push_str(buf, &row.title);
         push_str(buf, &row.detents);
         push_str(buf, &row.message);
@@ -544,6 +624,8 @@ fn push_str(buf: &mut Vec<u8>, s: &str) {
     buf.extend_from_slice(bytes);
 }
 
+const PRESENTATIONS: u8 = 2 + cfg!(exact_popover_anchor) as u8;
+
 /// Decode an `EXDG` tail block starting at `slice[0..]` (for hostless tests and wire checks).
 pub fn decode_dialog_tail(slice: &[u8]) -> Option<DialogTail> {
     let (tail, consumed) = decode_dialog_tail_prefix(slice)?;
@@ -560,7 +642,7 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
         let kind = row.u8().ok()?;
         let commanded = row.u8().ok()? != 0;
         let closedby = row.u8().ok()?;
-        let presentation = row.u8().ok().filter(|&value| value <= 2)?;
+        let presentation = row.u8().ok().filter(|&value| value <= PRESENTATIONS)?;
         Some(DialogTailRow {
             node,
             generation,
@@ -569,10 +651,15 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
             closedby,
             open: presentation != 0,
             #[cfg(any(exact_popovers, not(exact_core_product)))]
-            popover: presentation == 2,
+            popover: presentation >= 2,
             grabber: row.u8().ok().filter(|&value| value <= 2)?,
             #[cfg(any(exact_route_sheets, not(exact_core_product)))]
             root: row.u32().ok()?,
+            #[cfg(exact_popover_anchor)]
+            place: match presentation {
+                3 => Some([row.u32().ok()?, row.u32().ok()?, row.u32().ok()?]),
+                _ => None,
+            },
             title: crate::wire::string(row)?,
             detents: crate::wire::string(row)?,
             message: crate::wire::string(row)?,
@@ -641,8 +728,8 @@ impl crate::Session {
                     let mounted = self.snapshot.item(id).map(|i| (id, i.node.generation));
                     if mounted.is_some_and(|m| !d.open.contains(&m)) {
                         if !projected {
-                            shows.push(id);
-                        } else if self.engine.dialog_can_open(id, true) {
+                            shows.push((id, p.command == 1));
+                        } else if self.engine.dialog_can_open(id, true, p.command == 1) {
                             return true;
                         }
                     }
@@ -686,6 +773,30 @@ impl crate::Session {
             if sheet && !self.dialogs.open.contains(&(node, generation)) {
                 self.engine
                     .update_owner(ContentOwnerId { node, generation }, None);
+            }
+        }
+        #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+        {
+            let panels = self
+                .dialogs
+                .open
+                .iter()
+                .copied()
+                .filter(|&(id, _)| {
+                    !self.dialogs.popovers.contains(&id)
+                        && self
+                            .snapshot
+                            .row::<Dialog>(id)
+                            .is_some_and(|(row, _)| row.kind == 3)
+                })
+                .collect();
+            if self.snapshot.set_modal_panels(panels) {
+                self.engine.inherit_modal_panels(&self.snapshot);
+                if self.snapshot.has_authored_inert() {
+                    self.dialogs
+                        .changed_panels
+                        .extend(self.dialogs.open.iter().chain(closed).map(|&(id, _)| id));
+                }
             }
         }
         if self.dialogs.dialog_commands_enabled {
@@ -747,11 +858,25 @@ impl crate::Session {
         let closed_by_handler = std::mem::take(&mut self.dialogs.closed_in_pending_turn);
         for item in deferred {
             if item.opens(&self.dialogs) {
+                // As with `showModal()` in HTML, the menu closes before the dialog opens. A
+                // dialog that the item's own action opened over the menu stays.
+                #[cfg(any(exact_popovers, not(exact_core_product)))]
+                if let Some(menu) = item.menu {
+                    if self.dialogs.open.last().is_some_and(|&(id, _)| id == menu)
+                        && !closed_by_handler.contains(&item.target)
+                        && !self.dialogs.is_open(item.target)
+                        && self.snapshot.dialog_can_open(item.target, true)
+                    {
+                        self.close_dialog_and_notify(menu, now_ms);
+                    }
+                }
                 if !closed_by_handler.contains(&item.target)
                     && self
                         .dialogs
                         .open_dialog(&self.snapshot, item.target, item.command != 1)
                 {
+                    #[cfg(exact_popover_anchor)]
+                    self.dialogs.openers.insert(item.target, item.opener);
                     self.sync_presented_dialogs_to_engine(&[]);
                     self.dialogs.pending_tail_sync = true;
                 }
@@ -829,6 +954,13 @@ impl crate::Session {
         now_ms: u64,
     ) -> Option<bool> {
         let action = classify_press(&self.snapshot, shown.node);
+        #[cfg(any(exact_popovers, not(exact_core_product)))]
+        let menu = match action {
+            DialogPressAction::Invoker { command: 1, .. } => {
+                self.dialogs.open_menu_of(&self.snapshot, shown.node)
+            }
+            _ => None,
+        };
         let mut activate =
             || self.post_native_dialog_event(shown, NativeEvent::Activate, 0, mouse, false, now_ms);
         match action {
@@ -852,7 +984,14 @@ impl crate::Session {
                 // or imperatively close the target dialog take precedence over a stale snapshot.
                 self.dialogs
                     .deferred_invokers
-                    .push(PendingInvokerTransition { target, command });
+                    .push(PendingInvokerTransition {
+                        target,
+                        command,
+                        #[cfg(exact_popover_anchor)]
+                        opener: (shown.node, shown.generation),
+                        #[cfg(any(exact_popovers, not(exact_core_product)))]
+                        menu,
+                    });
                 Some(true)
             }
         }

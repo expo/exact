@@ -248,7 +248,7 @@ impl super::SwiftHooks {
     pub(crate) fn attach_window_sources(&self, sources: &mut Vec<PathBuf>) {
         let root = crate::root();
         if self.window_host {
-            sources.group("swift", &["Navigation", "ModalPresent"]);
+            sources.group("swift", &["Navigation", "BackStack", "ModalPresent"]);
             sources.swift(self.back_history, "swift/HistoryPop");
             sources.swift(!self.account_view, "swift/WindowHost");
             sources.swift(self.route_split, "panes/SplitHost");
@@ -453,6 +453,7 @@ pub(crate) struct OwnerPolicy {
     pub section_reorder: bool,
     pub element_scroll: bool,
     pub smooth_end: bool,
+    pub smooth_row: bool,
     pub scroll_policy: bool,
     pub scroll_content_inset: bool,
     pub view_margins: bool,
@@ -519,7 +520,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
                 .any(|code| selection::literal_string(plan, code) == Some(name))
     };
     let arrangement = hatch("arranged-panes");
-    let inspector = !plan.route_inspectors.is_empty();
+    let inspector = selection::attached_inspectors(plan);
     let keyboard_reader = exact_core_plan::geometry_keyboard(plan);
     let owner_keyboard = inspector
         || insets.routed
@@ -579,6 +580,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         section_reorder: exact_core_plan::lists::uses_section_reorder(plan),
         element_scroll: exact_core_link::plan_uses_element_scroll(plan),
         smooth_end: selection::smooth_end_reveal(plan),
+        smooth_row: selection::smooth_row_reveal(plan),
         keep_height: owner_keyboard
             || (insets.routed && keyboard_reader)
             || matches!(widget, Some("overlays-content" | "resizes-visual")),
@@ -596,10 +598,10 @@ fn fits_route(hooks: &super::SwiftHooks, host: &str) -> Option<String> {
     (!fit.is_empty()).then(|| format!("({fit:?} as [UInt32]).contains(entry.route)"))
 }
 
-/// Continue the surface of a dialog or a fitted route through the sheet that shows it.
-fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks, routes: bool) {
-    let fitted = routes.then(|| fits_route(hooks, "host")).flatten();
-    return_if!(!hooks.appearance || (fitted.is_none() && !hooks.alerts));
+/// Continue the surface of a dialog or a route through the sheet that shows it.
+fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
+    let routes = hooks.window_host && hooks.modal_sheets;
+    return_if!(!hooks.appearance || !(routes || hooks.alerts));
     let paint = hooks.paint_layer();
     out.push_str(include_str!("../../../swift/FitSheet.swift"));
     out.push_str("@MainActor func paintFitSheet(_ host: SessionView, _ id: UInt32) {\n");
@@ -611,7 +613,12 @@ fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks, routes: bool) 
   }}"#
         );
     }
-    if let Some(fitted) = fitted {
+    if routes {
+        let base = super::swift(
+            hooks.grouped_rows,
+            "groupedSheetGround(host, id) ?? .systemBackground",
+            ".systemBackground",
+        );
         let traits = if hooks.colour_scopes {
             "content.traitCollection"
         } else {
@@ -619,15 +626,32 @@ fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks, routes: bool) 
         };
         let _ = writeln!(
             out,
-            r#"  guard !host.modals.navigation.isEmpty, let entry = host.entryByNode[id],
-    entry.modal_group != 0, entry.presentation != ScenePresentation.fullscreen.rawValue, {fitted},
-    let content = host.controllers[entry.visit]?.viewIfLoaded,
-    let frame = host.snapshot?.node(id)?.frame
+            r#"  guard let entry = sheetEntry(host, id), let page = host.controllers[entry.visit],
+    let content = page.viewIfLoaded, let frame = host.snapshot?.node(id)?.frame
   else {{ return }}
-  applyFitSheetGround(content, frame, host.{paint} ?? host.views[id]?.layer, traits: {traits})"#
+  applyFitSheetGround(content, frame, host.{paint} ?? host.views[id]?.layer, traits: {traits}, width: host.entryContent(entry).width, base: {base})"#
         );
+        out.when(hooks.chrome_badges, "  host.refreshBarGround(page, id)\n");
     }
     out.push_str("}\n");
+    return_if!(!routes);
+    // The first page of a group says how UIKit presents it. The others are pushed in it.
+    let fitted = fits_route(hooks, "host").map_or(String::new(), |fits| format!(" || {fits}"));
+    let _ = writeln!(
+        out,
+        r#"@MainActor func sheetEntry(_ host: SessionView, _ id: UInt32) -> ExactSceneEntry? {{
+  guard let entry = host.entryByNode[id], entry.modal_group != 0,
+    let root = host.snapshot?.entries.first(where: {{ $0.modal_group == entry.modal_group }}),
+    root.presentation != ScenePresentation.fullscreen.rawValue,
+    root.presentation != ScenePresentation.inspector.rawValue{fitted}
+  else {{ return nil }}
+  return entry
+}}"#
+    );
+    out.when(
+        hooks.chrome_badges,
+        include_str!("../../../swift/SheetBar.swift"),
+    );
 }
 
 pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
@@ -689,7 +713,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         no_chrome_badges(out);
     }
     swift_sources! { out;
-        policy.scroll_indicators || hooks.resident || (hooks.development && hooks.scroll) => [r#"@MainActor func applyScrollIndicators(_ view: UIView, _ node: ExactSceneNode) {
+        policy.scroll_indicators || (universal && hooks.scroll) => [r#"@MainActor func applyScrollIndicators(_ view: UIView, _ node: ExactSceneNode) {
   guard node.flags & SceneFlag.scrolls != 0, let scroll = view as? UIScrollView else { return }
   let visible = node.flags & SceneFlag.scrollbarHidden == 0
   if scroll.showsVerticalScrollIndicator != visible { scroll.showsVerticalScrollIndicator = visible }
@@ -706,6 +730,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         hooks.hrefs && (hooks.drag_links || hooks.spring_links) => [include_str!("../../../swift/LinkHit.swift")];
         hooks.hrefs && (hooks.drag_links || hooks.menu_interactions) => [include_str!("../../../swift/LinkPreview.swift")];
         drag => [
+            include_str!("../../../motion/LocalTransfer.swift"),
             include_str!("../../../swift/LinkOffer.swift"),
             include_str!("../../../swift/DragLinks.swift")
         ] else "@inline(__always) func bindDragLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n";
@@ -729,6 +754,7 @@ class RouteStack: UINavigationController {
   }
 }
 "#] else "typealias RouteStack = UINavigationController\n";
+        hooks.route_zoom => [include_str!("../../../swift/RouteZoom.swift")];
         route_bar => [include_str!("../../../panes/RouteBar.swift")]
             else "typealias WindowScreen = LaunchScreen\n";
         policy.edge_bar && hooks.window_host && hooks.scroll => [include_str!("../../../swift/ScrollEdgeBar.swift")];
@@ -778,6 +804,7 @@ class RouteStack: UINavigationController {
 }
 "#];
         policy.keep_height => [&reader("keepsViewportHeight", true)];
+        live || insets.keyboard => [&inset_reader("readsKeyboardHeight", "keyboard", true)];
         hooks.snap => [include_str!("../../../swift/SnapAreas.swift")];
     }
     let needs_credit = live
@@ -872,7 +899,7 @@ class RouteStack: UINavigationController {
 "#);
     }
     let sheets = hooks.window_host && (hooks.modal_sheets || owner);
-    emit_sheet_ground(out, hooks, sheets);
+    emit_sheet_ground(out, hooks);
     return_if!(!sheets);
     out.push_str("@MainActor func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) {\n  guard let c = content as? SceneContent else { return }\n");
     out.when(hooks.modal_sheets, "  view.sceneContentDidLayout(c)\n");
@@ -1118,11 +1145,16 @@ public func exactUIKitGroupedInsets(
         }
     }
 
+    /// The keyboard makes the page shorter.
+    pub(in super::super) fn keyboard_host(&self) -> bool {
+        self.field || self.fold_env || self.native_views || self.canvas_keyboard
+    }
+
     pub(super) fn emit_viewport_hooks(&self, out: &mut String) {
         if self.fold_env {
             self.emit_fold_hooks_body(out);
         }
-        if self.field || self.fold_env || self.native_views {
+        if self.keyboard_host() {
             swift_sources! { out;
                 self.field && self.scroll && self.viewport => [r#"@MainActor func prepareEditorReveal(_ owner: SessionView, _ scroll: UIScrollView, _ previous: CGFloat?, _ clearance: CGFloat) -> (() -> Void)? {
   KeyboardHost.prepareCaretReveal(in: scroll, owner: owner, previous: previous, clearance: clearance)
@@ -1179,8 +1211,13 @@ pub(crate) fn attach_effect_hosts(
                 &["ParagraphStorage", "SelectableParagraph", file],
             );
             sources.swift(exact_core_plan::atom_faces(plan), "selection/AtomCopy");
+            sources.swift(
+                exact_core_plan::atom_press(plan),
+                "selection/PressParagraph",
+            );
         }
-        if reloadable || exact_core_plan::uses_selection_group(plan) {
+        if reloadable || exact_core_plan::uses_selection_group(plan, true) {
+            hooks.selected_labels = true;
             sources.group("swift", &["TextSelection", "TextSelectionLayout"]);
         }
     }
@@ -1190,6 +1227,18 @@ pub(crate) fn attach_effect_hosts(
     if reloadable || exact_core_link::plan_uses_border_patterns(plan) {
         sources.push(crate::root().join(BORDER_PATTERNS));
     }
+    if reloadable {
+        hooks.vector_colours = crate::build::system_colours::all();
+    } else if !canvas {
+        hooks.vector_colours = exact_vector::uikit_system_colors(plan);
+    }
+    if !canvas && reloadable {
+        hooks.background_colours = crate::build::system_colours::all();
+    } else if !canvas {
+        hooks.background_colours = exact_core_link::system_backgrounds(plan);
+    }
+    let background = !hooks.background_colours.is_empty();
+    sources.swift(background, "accent/SystemBackground");
     let accent = enabled(exact_core_link::plan_paints_accent);
     sources.swift(accent, "accent/AccentPaint");
     hooks.alpha_shadow = enabled(exact_core_link::plan_uses_alpha_shadow);

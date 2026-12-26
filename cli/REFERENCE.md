@@ -403,6 +403,9 @@ Its result, when it passes:
                   "help": {
                     "type": "string"
                   },
+                  "many": {
+                    "type": "boolean"
+                  },
                   "name": {
                     "type": "string"
                   },
@@ -413,6 +416,7 @@ Its result, when it passes:
                 "required": [
                   "name",
                   "required",
+                  "many",
                   "help"
                 ],
                 "type": "object"
@@ -1299,14 +1303,13 @@ exact module: Manage app-owned native modules.
 
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
-`exact module new barcode` adds local/barcode to app.json and writes
-its schema and providers in modules/barcode.
-`exact module install NAME` adds Apple camera, contacts, reminders, scanner,
-speech or storage, web camera or maps, Android storage, Windows
-global-shortcuts, audio or midi on standalone iOS, Android and web, or
-speech-synthesis on those and macOS.
+`exact module new barcode` writes modules/barcode and adds it to app.json.
+`exact module install NAME` adds Apple camera, contacts, reminders, scanner or
+speech, Apple/Android storage, web camera or maps, Windows global-shortcuts or
+screen-capture, Mac/Windows desktop-window, audio or midi on standalone iOS,
+Android, web, or speech-synthesis on those and macOS.
 `exact module inspect ios` lists members and grants.
---receipt FILE exports a push candidate.
+--receipt FILE saves a push candidate.
 
 Hosts: none; it takes no host.
 Target: <action>, required. Use new, install or inspect.
@@ -2443,11 +2446,16 @@ Its result, when it passes:
           "description": "What would decide an unknown fact.",
           "type": "string"
         },
+        "reason": {
+          "description": "Why the analysis cannot prove the fact, which no edit of the app can change.",
+          "type": "string"
+        },
         "verdict": {
           "enum": [
             "held",
             "false",
-            "unknown"
+            "unknown",
+            "not-proven"
           ]
         }
       },
@@ -2524,17 +2532,21 @@ Its result, when it passes:
           "$ref": "#/$defs/evidence"
         },
         "fact": {
-          "description": "The authored test name.",
+          "description": "The authored test name, or the name of a check such as `native-calls`.",
           "type": "string"
         },
         "obligation": {
+          "type": "string"
+        },
+        "reason": {
           "type": "string"
         },
         "verdict": {
           "enum": [
             "held",
             "false",
-            "unknown"
+            "unknown",
+            "not-proven"
           ]
         }
       },
@@ -2560,7 +2572,7 @@ Its result, when it passes:
           "type": "array"
         },
         "coverage": {
-          "description": "Whether every in-scope claim has evidence.",
+          "description": "`incomplete` when a claim is unknown. A claim that is not proven leaves it `complete`.",
           "enum": [
             "complete",
             "incomplete"
@@ -2585,7 +2597,7 @@ Its result, when it passes:
           ]
         },
         "verdict": {
-          "description": "The verdict is `verified (hostless)` only when execution is zero-defects and coverage is complete. Otherwise it is `incomplete` or `not verified`, with the counts.",
+          "description": "The verdict is `verified (hostless)` only when execution is zero-defects and coverage is complete. Otherwise it is `incomplete` or `not verified`. It ends with the number of claims for each outcome.",
           "type": "string"
         },
         "world": {
@@ -4872,12 +4884,12 @@ Its result, when it passes:
 ```text
 exact test: Run Contract tests in fresh sessions.
 
-Usage: exact test [host] [file]
+Usage: exact test [host] [file]...
 
 Reports failures, replies and checkpoints.
 
 Hosts: web; optional (with none, runs hostless).
-Target: <file>, optional. Test or component file, or app folder (default app.test.contract).
+Target: <file>, optional. Test or component files or folders (default app.test.contract).
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: none. Cancellation: instant.
@@ -4910,6 +4922,9 @@ Its result, when it passes:
             },
             "type": "array"
           },
+          "file": {
+            "type": "string"
+          },
           "held_sends": {
             "additionalProperties": {
               "additionalProperties": {
@@ -4941,6 +4956,7 @@ Its result, when it passes:
           }
         },
         "required": [
+          "file",
           "name",
           "failures",
           "injected",
@@ -5026,11 +5042,16 @@ Its result, when it passes:
           "description": "What would decide an unknown fact.",
           "type": "string"
         },
+        "reason": {
+          "description": "Why the analysis cannot prove the fact, which no edit of the app can change.",
+          "type": "string"
+        },
         "verdict": {
           "enum": [
             "held",
             "false",
-            "unknown"
+            "unknown",
+            "not-proven"
           ]
         }
       },
@@ -5107,17 +5128,21 @@ Its result, when it passes:
           "$ref": "#/$defs/evidence"
         },
         "fact": {
-          "description": "The authored test name.",
+          "description": "The authored test name, or the name of a check such as `native-calls`.",
           "type": "string"
         },
         "obligation": {
+          "type": "string"
+        },
+        "reason": {
           "type": "string"
         },
         "verdict": {
           "enum": [
             "held",
             "false",
-            "unknown"
+            "unknown",
+            "not-proven"
           ]
         }
       },
@@ -5143,7 +5168,7 @@ Its result, when it passes:
           "type": "array"
         },
         "coverage": {
-          "description": "Whether every in-scope claim has evidence.",
+          "description": "`incomplete` when a claim is unknown. A claim that is not proven leaves it `complete`.",
           "enum": [
             "complete",
             "incomplete"
@@ -5168,7 +5193,7 @@ Its result, when it passes:
           ]
         },
         "verdict": {
-          "description": "The verdict is `verified (hostless)` only when execution is zero-defects and coverage is complete. Otherwise it is `incomplete` or `not verified`, with the counts.",
+          "description": "The verdict is `verified (hostless)` only when execution is zero-defects and coverage is complete. Otherwise it is `incomplete` or `not verified`. It ends with the number of claims for each outcome.",
           "type": "string"
         },
         "world": {

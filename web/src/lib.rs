@@ -11,6 +11,7 @@ pub(crate) use active::events;
 mod address_check;
 pub(crate) mod admission;
 mod agent_manifest;
+mod disclosure;
 mod press_haptic;
 mod press_keys;
 mod shortcuts;
@@ -63,13 +64,16 @@ mod list_window;
 #[doc(hidden)]
 pub use exact_session_host::edit_timing;
 pub(crate) mod expr;
+mod formats;
 mod ground;
 mod grouped;
 pub(crate) mod head;
 mod height_drag;
 pub(crate) mod img_dims;
 mod keyframes;
+mod known_values;
 pub(crate) mod leaf_updates;
+mod leaving;
 mod list_maximum;
 mod live_reads;
 mod live_replies;
@@ -83,9 +87,12 @@ pub(crate) mod mutation;
 pub(crate) mod native_route;
 pub(crate) mod number_rows;
 mod option_color;
+mod outbound;
 pub(crate) mod output;
 mod output_measure;
+mod page_data;
 pub use output_measure::{report_largest_page, Measure};
+mod offline;
 mod page_scroll;
 mod paint_edit;
 mod paint_ranges;
@@ -93,6 +100,7 @@ pub(crate) mod plan;
 mod preview;
 pub(crate) mod projection;
 pub(crate) mod provenance;
+mod read_atoms;
 #[cfg(test)]
 #[path = "../tests/support/record-index.rs"]
 pub(crate) mod recorded;
@@ -108,6 +116,7 @@ mod route_scroll;
 pub(crate) mod route_window;
 pub(crate) mod routes;
 pub mod sanitize;
+mod scroll_start;
 pub mod sdui;
 mod shapes;
 pub(crate) mod snapshot;
@@ -130,6 +139,7 @@ mod visit_writes;
 mod wall_time;
 pub(crate) mod web_keep;
 pub(crate) mod web_persist;
+mod webmcp;
 mod window_mode;
 pub mod witness;
 mod woff2;
@@ -197,6 +207,7 @@ pub(crate) struct Prepared {
     server: Option<Box<request::Server>>,
     regions: Option<serde_json::Value>,
     head_policies: Option<serde_json::Value>,
+    local_workers: bool,
     reader_policies: Option<(serde_json::Value, Option<String>)>,
     /// Authored statuses of a publication without a route table, which would carry them.
     statuses: BTreeMap<String, u16>,
@@ -221,6 +232,7 @@ fn prepare_inner(
     options: &Build,
     census: &mut census::Census,
     router_cache: &mut plan::RouterCache,
+    faces: &mut assets::Faces,
     recording: Option<&build_record::Recording<'_>>,
     cold_entries: ColdEntries,
     drawing_transport: drawing::Transport,
@@ -288,6 +300,13 @@ fn prepare_inner(
     let authored = compiled;
     let mut compiled = compiled.clone();
     lower_plan(&mut compiled, admitted, !options.development)?;
+    let mut expansions = std::borrow::Cow::Borrowed(map.expansions());
+    if !options.development && !census.check_only {
+        let settled = known_values::settle(compiled, &expansions)
+            .map_err(input_error("Repair the plan expression"))?;
+        compiled = settled.0;
+        expansions = std::borrow::Cow::Owned(settled.1);
+    }
     let reading = timed();
     let compiled_text = map.compiled_sources().collect::<BTreeMap<_, _>>();
     // Reuse the SourceMap's already-loaded sources and design directly instead of
@@ -357,6 +376,7 @@ fn prepare_inner(
     );
     let comparing = timed();
     let standalone = options.fragment.is_none() && census.embed.is_none();
+    census.offline &= standalone && manifest.pointer("/host/web/offline") == Some(&true.into());
     // The page around a fragment or an embedded module owns the fit.
     let document_fit =
         (manifest["web_viewport_fit"].as_str()).filter(|_| standalone && !census.outer_fit);
@@ -441,7 +461,7 @@ fn prepare_inner(
     let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(&compiled);
     let mut plan = plan::Plan::new(&compiled);
     plan.event_fields = Some(map.event_fields());
-    plan.expansions = Some(map.expansions());
+    plan.expansions = Some(&expansions);
     readers.check_baked(&plan, &mut replies, map, app)?;
     plan.facts.replies = replies;
     plan.locations = Some(&locations);
@@ -454,6 +474,7 @@ fn prepare_inner(
     output::check_declared_paths(&plan, manifest)?;
     routes::codec::read_options(&mut plan, manifest)
         .map_err(input_error("Check web route options in app.json"))?;
+    plan.facts.route_options.embedded = census.embed.is_some();
     if standalone {
         plan.facts.route_options.sheets = map.declared_modals().iter().cloned().collect();
     }
@@ -483,14 +504,15 @@ fn prepare_inner(
         &manifest["web_image_templates"],
         census.asset_cache.as_deref(),
         !census.edit_only,
+        faces,
         resolve,
     )
     .map_err(input_error(
         "Check the web settings in app.json and the referenced files under assets/",
     ))?;
     if standalone && collected.reads > 0 {
-        let icons = admitted.check_icons(app, "web");
-        icons.map_err(input_error("Export the icon again as a PNG"))?;
+        let icons = admitted.check_files(app, "web");
+        icons.map_err(input_error("Correct the icon or `assets` in app.json"))?;
     }
     #[cfg(test)]
     {
@@ -499,6 +521,7 @@ fn prepare_inner(
     plan.facts.asset_dims = std::sync::Arc::new(collected.dims());
     plan.facts.asset_urls = std::sync::Arc::new(collected.urls());
     plan.facts.templates = std::sync::Arc::new(collected.templates);
+    plan.facts.data_symbols = projection::props::artwork::data_symbols(&plan);
     let fonts = projection::styles::font_faces(&plan)
         .map_err(input_error("Use a local font file in the assets directory"))?;
     let mut assets = collected.files;
@@ -508,16 +531,22 @@ fn prepare_inner(
     }
     let snapshot =
         snapshot::Snapshot::read(manifest.get("web"), app, &mut external_inputs, resolve)?;
-    if plan.facts.replies.enabled()
-        && (snapshot.is_some()
-            || options.fragment.is_some()
-            || (plan.router.is_some() || static_pages::has_static_pages(&plan))
-                && plan.facts.replies.has_streams())
-    {
+    if plan.facts.replies.enabled() && (snapshot.is_some() || options.fragment.is_some()) {
         return Err(invalid(
             "Live replies require a standalone web entry",
-            "Remove snapshots, fragments and routes from the live entry",
+            "Remove snapshots and fragments from the live entry",
         ));
+    }
+    if let Some(name) = plan.facts.replies.stream().map(|name| plan.str(name)) {
+        if routes::activated(&plan, false) {
+            let mut diagnostic = refusal(
+                diagnostic::STATIC,
+                &format!("The event stream `{name}` cannot stay connected while links replace the page"),
+                "Publish every route with `render=build`, and remove route parameters, queries, guards and `navigate` handlers. Or follow the stream in an app without routes",
+            );
+            diagnostic.range = provenance::declared(map, name, app).ok().flatten();
+            return Err(diagnostic.into());
+        }
     }
     plan.facts.drawings = drawing::Drawings::read(
         manifest.get("web_drawers"),
@@ -536,6 +565,7 @@ fn prepare_inner(
     world::Worlds::init(
         manifest,
         &mut plan,
+        map,
         census,
         app,
         &mut external_inputs,
@@ -545,15 +575,17 @@ fn prepare_inner(
     modules::Modules::init(manifest, &mut plan, map, app, census, &mut assets, resolve)?;
     for (file, bytes) in &assets {
         if let Some(path) = file.strip_prefix("exact-app-modules/") {
-            external_inputs.insert(format!("modules/web/{path}"), bytes.clone());
+            let own = format!("modules/web/{path}");
+            let listed = path.starts_with("assets/") && !app.join(&own).exists();
+            external_inputs.insert(if listed { path.into() } else { own }, bytes.clone());
         }
     }
     census.modules.address(&mut assets);
     plan.facts.modules = census.modules.clone();
     app_module.attach(&mut plan, &mut assets);
+    let motion_warning = motion::check(&plan, map, app, census);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
         .map_err(input_error(motion::WASM_FIX))?;
-    let motion_warning = motion::check(&plan, map, app, census);
     plan.facts.motion = census.motion.clone();
     media::Media::init(manifest, &mut plan, census);
     texts::assets(&plan, &mut assets);
@@ -574,7 +606,8 @@ fn prepare_inner(
         census,
     )?;
     page_scroll::admit(&plan, census, standalone, snapshot.is_some());
-    let preview_head = previews.document_head(&census.frame_sizing, &mut assets);
+    let preview_head =
+        previews.document_head(&census.frame_sizing, options.development, &mut assets);
     let control_mode_css = std::mem::take(&mut census.mode_css);
     let control_paired_paint = census.paired_paint;
     let base_live = (drag || resource::live(&plan, snapshot.is_some())) && !literal_mode;
@@ -772,8 +805,7 @@ fn prepare_inner(
     let can_split = !matches!(cold_entries, ColdEntries::Full)
         && !client_shell
         && !plan.facts.replies.enabled();
-    let cache_session =
-        client_shell && standalone && !options.development && !plan.facts.replies.enabled();
+    let cache_session = client_shell && standalone && !options.development;
     let full_documents =
         can_split && standalone && snapshot.is_none() && !routes::split::selected(&plan);
     let supports_regions = full_documents && !drawing::Drawings::any_surface(&plan);
@@ -796,7 +828,8 @@ fn prepare_inner(
             .check_screens()
             .map_err(input_error("Keep only metadata and discovery links"))?;
     }
-    census.map_in_head = collected.site_head.moves_map();
+    let preview_script = preview_head.contains("<script").then_some(&*preview_head);
+    census.map_in_head = collected.site_head.moves_map() || preview_script.is_some();
     census.sdui_document = uses_sdui && census.embed.is_none();
     let tx_split = region_tx::check_eligible(
         &plan,
@@ -808,16 +841,16 @@ fn prepare_inner(
     ) && !uses_sdui
         && can_split;
     let account = admission::auth::declared(&plan);
-    let split_shell =
-        cache_session && snapshot.is_none() && !uses_sdui && !routes::split::selected(&plan);
+    let split_shell = cache_session && snapshot.is_none() && !uses_sdui;
     census.data_regions = (full_documents || split_shell)
         && !account
-        && drawing::Drawings::can_share_data(&plan)
+        && drawing::Drawings::data_blockers(&plan).is_empty()
         && routed
         && !(options.development || census.split_regions || tx_split || census.edit_only)
         && matches!(cold_entries, ColdEntries::Automatic)
         && regions::data_split::admitted(&plan, &routes, map);
-    let release = standalone && !client_shell && !options.development && !census.edit_only;
+    let publishes = standalone && !options.development && !census.edit_only;
+    let release = publishes && !client_shell;
     // A required route waives the weight only where nothing splits, so no app changes splitter.
     census.weight_waived = release
         && full_documents
@@ -889,6 +922,9 @@ fn prepare_inner(
         baked_stack,
         control_paired_paint,
     };
+    if page_data::enabled(&plan, &shared) {
+        census.own_resources();
+    }
     let mut out = route_documents::Out {
         files,
         ..Default::default()
@@ -954,8 +990,10 @@ fn prepare_inner(
         &mut files,
         &mut activations,
     )?;
-    if cache_session && census.shell_codec.is_none() {
+    if split_shell && census.shell_codec.is_none() {
         census.data_regions = false;
+    }
+    if cache_session && census.shell_codec.is_none() {
         output::cache_session(&mut files, &activations);
     }
     let document_statuses = head::apply_statuses(&mut files, statuses)
@@ -988,6 +1026,7 @@ fn prepare_inner(
         false => Default::default(),
     };
     let reloads = native_route::reloads(&plan, &route_records, &split, &openers);
+    let start = if census.offline { offline::START } else { "" };
     for file in &document_files {
         let bytes = files.get_mut(file).expect("a published document exists");
         if mask_retries.contains(file) && !split.stripped.contains(file) {
@@ -1002,18 +1041,20 @@ fn prepare_inner(
             if let Some((range, _)) = import_map.remove(file) {
                 collected
                     .site_head
-                    .combine(bytes, range, &collected.head)
+                    .combine(bytes, range, &collected.head, preview_script)
                     .map_err(input_error("Check host.web.head"))?;
             }
         }
         if reloads.contains(file) {
             bytes.extend_from_slice(native_route::RELOAD.as_bytes());
         }
+        bytes.extend_from_slice(start.as_bytes());
         if options.fragment.is_none() {
             bytes.reserve_exact(output::DOCUMENT_END.len());
             bytes.extend_from_slice(output::DOCUMENT_END.as_bytes());
         }
     }
+    files.extend((census.offline).then(|| (offline::WORKER.into(), Vec::new())));
     if admission::auth::declared(&plan)
         && census.web_auth.as_ref().is_some_and(|a| a.pkce.is_some())
     {
@@ -1043,6 +1084,7 @@ fn prepare_inner(
             &document_files,
             &mut files,
             expr::dataset::has_custom_properties(&plan),
+            plan.facts.modules.local_workers,
         )
         .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
     }
@@ -1087,7 +1129,7 @@ fn prepare_inner(
         assets::image_paths::check(&plan, routed, &files, census);
     }
     if census.refusals.is_empty() {
-        census.finish(&plan, base_live || census.local_turn)?;
+        census.finish(&plan, base_live || census.local_turn, &routes, map, app)?;
     }
     let mut ranges = provenance::NodeRanges::new(map);
     let mut warnings = collected.warnings;
@@ -1098,6 +1140,7 @@ fn prepare_inner(
     if census.refusals.is_empty() {
         warnings.extend(motion_warning);
         warnings.extend(routes::split::sheet_notes(&plan, map, app));
+        warnings.extend(drawing::keyboard_notes(&plan, map, app));
     }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
         warnings.extend(routes::kept_values_note(&plan, map, app));
@@ -1105,6 +1148,8 @@ fn prepare_inner(
     if let Some(canonical) = delivery_canonical {
         delivery::attach_prepared(canonical, &mut files);
     }
+    offline::finish(&mut files, &collected.fingerprints);
+    let files = files;
     // Include generated sidecars and assets in the final overlap check.
     let names = files
         .keys()
@@ -1114,7 +1159,7 @@ fn prepare_inner(
         return Err(refusal);
     }
     // A refused projection has no finished files to read.
-    let route_loading = if release && census.refusals.is_empty() {
+    let route_loading = if publishes && census.refusals.is_empty() {
         let split = census.split_regions || tx_split || census.data_regions;
         let app_rules = [
             (
@@ -1124,10 +1169,14 @@ fn prepare_inner(
             (uses_sdui, "The app has server-driven views"),
             (snapshot.is_some(), "The build publishes web.snapshots"),
         ];
-        let loading = route_loading::read(&plan, &routes, &files, map.wrote_notfound(), || {
-            route_loading::blocked(&plan, split, &app_rules)
-        })
-        .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the route table"))?;
+        let loading = if client_shell {
+            let (regions, wrote) = (census.regions.as_ref(), map.wrote_notfound());
+            route_loading::shell(&plan, &files, regions, wrote, &app_rules)
+        } else {
+            let blocked = || route_loading::blocked(&plan, split, &app_rules);
+            route_loading::read(&plan, &routes, &files, map.wrote_notfound(), blocked)
+                .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the route table"))?
+        };
         if !census.check_only {
             route_loading::require(&plan, map, app, loading.as_ref())?;
         }
@@ -1144,7 +1193,7 @@ fn prepare_inner(
                 .map(Box::new)
         })
         .transpose()?;
-    let reader = plan.facts.replies.editor || !plan.facts.replies.sites.is_empty();
+    let reader = plan.facts.replies.reads();
     let head_policies = if collected.head_sources.active() && !census.edit_only {
         let docs = document_files
             .iter()
@@ -1168,7 +1217,7 @@ fn prepare_inner(
                 &import_map,
                 false,
                 false,
-                false,
+                plan.facts.modules.local_workers,
                 &collected.head_sources,
             )
             .map_err(input_error("Check host.web.head in app.json"))?,
@@ -1176,26 +1225,25 @@ fn prepare_inner(
     } else {
         None
     };
+    let reader_policies = if reader {
+        let docs = document_files.into_iter().collect::<Vec<_>>();
+        let head = &collected.head_sources;
+        let rows = chunk_api::reader_policies(&docs, &files, &import_map, &plan, manifest, head)
+            .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the standalone reader"))?;
+        // A split shell with a reader has one policy, recorded under both names.
+        if let Some(regions) = &mut census.regions {
+            regions["policies"] = rows.0.clone();
+        }
+        Some(rows)
+    } else {
+        None
+    };
     Ok(Prepared {
         server,
         head_policies,
+        local_workers: plan.facts.modules.local_workers,
         regions: census.regions.clone(),
-        reader_policies: if reader {
-            let docs = document_files.into_iter().collect::<Vec<_>>();
-            Some(
-                chunk_api::reader_policies(
-                    &docs,
-                    &files,
-                    &import_map,
-                    &plan,
-                    manifest,
-                    &collected.head_sources,
-                )
-                .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the standalone reader"))?,
-            )
-        } else {
-            None
-        },
+        reader_policies,
         statuses: document_statuses,
         closure: json!(census.emitted),
         control_needs,
@@ -1221,6 +1269,8 @@ pub(crate) mod census_tests;
 pub(crate) mod expr_tests;
 #[cfg(test)]
 pub(crate) mod external_paths_tests;
+#[cfg(test)]
+mod many_routes_tests;
 #[cfg(test)]
 pub(crate) mod regressions_tests;
 #[cfg(test)]

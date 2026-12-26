@@ -9,499 +9,15 @@ use alloc::borrow::Cow;
 use alloc::sync::Arc;
 use exact_core::scene_delta::columns::Value as Column;
 pub use exact_core_plan::terminal_surface::Sample as TerminalSurfaceSample;
+use exact_core_plan::BindingKey;
 use exact_engine_api::FieldAction;
 use exact_schema::{AxisOffer, OverflowWrap, TextMeasureRequest, WhiteSpace};
 
-/// Input method preferences carried alongside a field's value.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FieldPreferences {
-    pub autofocus: bool,
-    pub autocorrect: Option<String>,
-    pub spellcheck: Option<bool>,
-    pub text_replacement: Option<bool>,
-    pub input_mode: Option<String>,
-    pub max_length: Option<u32>,
-    pub capitalization: Option<String>,
-    pub completion: Option<String>,
-    pub enter_key: Option<String>,
-    pub read_only: bool,
-    pub invalid: Option<String>,
-    pub placeholder_colour: Option<[u32; 2]>,
-}
-
-fn preferences(row: &TextNode, colour: Option<[u32; 2]>) -> Option<Box<FieldPreferences>> {
-    let prefs = FieldPreferences {
-        autofocus: carried_bool(row, PropId::Autofocus),
-        autocorrect: carried_str(row, PropId::Autocorrect),
-        spellcheck: carried_str(row, PropId::Spellcheck).and_then(|v| v.parse().ok()),
-        text_replacement: row.properties.flag(PropId::TextReplacement as u16),
-        input_mode: carried_str(row, PropId::InputMode),
-        max_length: carried_int(row, PropId::Maxlength).and_then(|n| u32::try_from(n).ok()),
-        capitalization: carried_str(row, PropId::Autocapitalize),
-        completion: carried_str(row, PropId::Autocomplete),
-        enter_key: carried_str(row, PropId::EnterKeyHint),
-        read_only: row.properties.flag(PropId::Editable as u16) == Some(false),
-        invalid: carried_str(row, PropId::AccessibilityInvalid),
-        placeholder_colour: colour,
-    };
-    (prefs != FieldPreferences::default()).then(|| Box::new(prefs))
-}
-
-/// Resolved paragraph facts for hosts using the compact scene catalogue.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct ParagraphFacts {
-    pub size: f32,
-    pub family: u16,
-    pub weight: u16,
-    pub numeric: u8,
-    pub line_height: Option<f32>,
-    pub spacing: f32,
-    pub clamp: u32,
-    pub balance: bool,
-    pub break_words: bool,
-    pub rtl: Option<bool>,
-}
-
-impl ParagraphFacts {
-    /// Resolve the ordered runs and emergency wrap policy together. Break-word
-    /// keeps a word's intrinsic minimum, while anywhere can shrink it.
-    pub fn measurement<'a>(request: &'a TextMeasureRequest<'_>) -> (Cow<'a, str>, bool) {
-        let text = match request.runs {
-            [run] => Cow::Borrowed(run.text.as_ref()),
-            runs => Cow::Owned(runs.iter().map(|run| run.text.as_ref()).collect()),
-        };
-        let split = match request.paragraph.overflow_wrap {
-            OverflowWrap::Normal => false,
-            OverflowWrap::BreakWord => matches!(request.width, AxisOffer::Definite(_)),
-            OverflowWrap::Anywhere => true,
-        };
-        (text, split)
-    }
-
-    /// Apply the same Markdown whitespace default when painting and measuring.
-    pub fn wrapping(meta: Option<&TerminalNodeMeta>) -> (WhiteSpace, bool) {
-        let Some(meta) = meta else {
-            return Default::default();
-        };
-        let authored = viewport::compact_white_space(meta.white_space);
-        let space = viewport::text_white_space(false, meta.markup_markdown, authored);
-        (space, meta.paragraph.is_some_and(|p| p.break_words))
-    }
-
-    /// Hard lines with the same spaces for bitmap and platform labels.
-    pub fn lines(text: &str, space: WhiteSpace) -> impl Iterator<Item = Cow<'_, str>> {
-        let breaks = space.preserves() || space == WhiteSpace::PreLine;
-        text.split(move |c| breaks && c == '\n').map(move |line| {
-            if space.preserves() {
-                return Cow::Borrowed(line);
-            }
-            let line = line.trim_ascii();
-            // After trimming, every collapsible byte has a following byte.
-            let collapse = line.as_bytes().windows(2).any(|pair| match pair[0] {
-                b' ' => pair[1] == b' ',
-                byte => byte.is_ascii_whitespace(),
-            });
-            if !collapse {
-                return Cow::Borrowed(line);
-            }
-            let mut out = String::with_capacity(line.len());
-            exact_core_plan::presentation::append_caption(&mut out, line, 0);
-            Cow::Owned(out)
-        })
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NavigationFacts {
-    pub bar: String,
-    pub scroll: Option<String>,
-}
-
-fn navigation(row: &TextNode) -> Option<Box<NavigationFacts>> {
-    let bar = string(row, StringProperty::NavigationBar)?;
-    let scroll = string(row, StringProperty::NavigationScroll);
-    Some(Box::new(NavigationFacts { bar, scroll }))
-}
-
-fn tint(
-    row: &TextNode,
-    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
-    source: Option<&str>,
-) -> (Option<[u32; 2]>, Option<u8>) {
-    use exact_core_plan::paint::Tint;
-    match paint
-        .and_then(|p| p.tint)
-        .map(|t| crate::border::resolved_tint(row, t))
-    {
-        Some(Tint::Pair(pair)) => (Some(pair), None),
-        // A symbol takes its ink from its artwork row, which a colour change repaints alone.
-        Some(Tint::Role(id)) => {
-            let picture = source.is_some_and(|source| !source.starts_with("symbol:"));
-            (None, picture.then_some(id))
-        }
-        Some(Tint::Current) | None => (None, None),
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct SnapFacts {
-    pub axes: (bool, bool, bool),
-    pub align: [u8; 2],
-    pub margin: [i32; 4],
-    pub padding: [i32; 4],
-}
-
-fn presentation<const SPARSE: bool>(
-    core: &exact_core::CoreSession,
-    row: &TextNode,
-    style: &exact_core::style_ir::ComputedStyle,
-    typed: bool,
-    meta: &mut TerminalNodeMeta,
-) {
-    use exact_core::style_ir::literal::{scroll_snap_align_along, scroll_snap_type_axes};
-    let snap = style.snap();
-    if snap != 0 {
-        meta.snap = Some(SnapFacts {
-            axes: scroll_snap_type_axes(snap & 15),
-            margin: exact_core_plan::native_tables::scroll_edges(core, row.id, true),
-            padding: exact_core_plan::native_tables::scroll_edges(core, row.id, false),
-            align: [false, true].map(|y| scroll_snap_align_along(snap >> 4, y)),
-        });
-    }
-    meta.sticky = row
-        .layout
-        .is_some_and(|l| l.sticky() && l.sticky_top_edge());
-    meta.pointer_ignored = style.interactive() == Some(false);
-    meta.font_slant = style.text.face.slant;
-    meta.text_decoration_line = style.text_decoration_line();
-    meta.white_space = style.white_space();
-    meta.text_overflow = style.text_overflow();
-    // A field needs the type for its placeholder and editor. An empty run can give its
-    // paragraph the line height, and a paragraph of runs its wrapping.
-    if let Some(layout) = row.layout.filter(|_| !SPARSE || typed || row.text != "") {
-        let text = layout.text;
-        let size = text.size(layout.font_size);
-        let typo = style.measurement_typography().unwrap_or_default();
-        meta.paragraph = Some(ParagraphFacts {
-            size,
-            family: text.face.family,
-            weight: text.scene_weight(false),
-            numeric: text.face.numeric,
-            line_height: text.start.line_height(size),
-            spacing: f32::from_bits(typo.spacing),
-            clamp: typo.clamp,
-            balance: typo.text_wrap_style != 0,
-            break_words: typo.overflow_wrap != 0,
-            rtl: text.directed().then_some(layout.direction as u32 != 0),
-        });
-    }
-}
-
-/// Per-node presentation facts read by `host/terminal` alongside `exact_scene::Snapshot`.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TerminalNodeMeta {
-    pub id: Option<String>,
-    pub test_id: Option<String>,
-    pub href: Option<String>,
-    pub head_title: Option<String>,
-    pub live: Option<String>,
-    pub dataset: Option<String>,
-    pub has_gesture: bool,
-    pub height_drag: bool,
-    pub height_owner: bool,
-    pub translation: Option<[f32; 2]>,
-    pub scale: Option<f32>,
-    pub controls: Option<String>,
-    pub navigation: Option<Box<NavigationFacts>>,
-    pub background_material: Option<String>,
-    pub glass_tint: Option<[u32; 2]>,
-    pub tint: Option<[u32; 2]>,
-    pub tint_role: Option<u8>,
-    pub placeholder: Option<String>,
-    pub preferences: Option<Box<FieldPreferences>>,
-    pub destructive: bool,
-    pub popover: Option<Box<terminal_menus::Popover>>,
-    #[cfg(feature = "shortcut-menu")]
-    pub context_popover: Option<String>,
-    #[cfg(feature = "shortcut-menu")]
-    pub auto_menu: bool,
-    pub dialog_command: Option<(String, String)>,
-    pub toggle: bool,
-    pub value: Option<String>,
-    pub image_source: Option<String>,
-    pub object_fit: u32,
-    pub semantic_tag: Option<String>,
-    pub aria_keyshortcuts: Option<String>,
-    pub secure: bool,
-    pub role_log: bool,
-    pub aria_busy: bool,
-    pub markup_markdown: bool,
-    pub has_press: bool,
-    pub mouse_press: bool,
-    pub has_hover: bool,
-    pub sticky: bool,
-    pub has_key: bool,
-    pub has_submit: bool,
-    pub negative_tab_index: bool,
-    pub retain_focus: bool,
-    pub border_style: [u8; 4],
-    pub opacity: f32,
-    /// The author drew the disabled state, so a host does not fade it.
-    pub disabled_styled: bool,
-    pub text_decoration_line: u8,
-    pub font_slant: u8,
-    pub white_space: u8,
-    pub text_overflow: u8,
-    pub content_bottom: Option<f32>,
-    pub pointer_ignored: bool,
-    pub paragraph: Option<ParagraphFacts>,
-    pub snap: Option<SnapFacts>,
-}
-
-/// A scene command and the chords this owner wins on one desktop.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DesktopCommand<K> {
-    pub node: u32,
-    pub generation: u32,
-    pub placement: String,
-    pub help: String,
-    pub title: String,
-    pub enabled: bool,
-    pub checked: bool,
-    /// The shortcuts this owner can actually use, in declaration order.
-    pub keys: Vec<K>,
-}
-
-impl TerminalNodeMeta {
-    /// An opaque box omitted from a sparse display.
-    pub fn plain() -> Self {
-        Self {
-            opacity: 1.0,
-            ..Default::default()
-        }
-    }
-}
-
-#[cfg(feature = "desktop-audio")]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AudioTrack {
-    pub node: u32,
-    pub generation: u32,
-    pub source: String,
-    pub paused: bool,
-}
-
-#[cfg(feature = "desktop-audio")]
-pub enum AudioEvent {
-    Ended,
-    Error,
-    RateChanged,
-    RateRefused,
-    TimeUpdate(f64),
-    DurationChange(f64),
-}
-
-/// Companion snapshot locked to a specific `exact_scene::Revision` sequence number.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TerminalCompanion {
-    pub revision: u64,
-    pub open_modals: Vec<String>,
-    /// Repeated sites can share equal facts while keeping distinct input targets.
-    pub nodes: BTreeMap<u32, Arc<TerminalNodeMeta>>,
-    #[cfg(feature = "desktop-audio")]
-    pub audio: BTreeMap<u32, AudioTrack>,
-    /// Effective level per media node, only for elements with volume or muted.
-    #[cfg(feature = "desktop-audio")]
-    pub audio_volume: BTreeMap<u32, f64>,
-    /// Requested speed for elements with an explicit playbackRate.
-    #[cfg(feature = "desktop-audio")]
-    pub audio_rate: BTreeMap<u32, f64>,
-    pub insets: BTreeMap<u32, [f32; 4]>,
-    pub scopes: BTreeMap<u32, exact_core_plan::paint::ColourScope>,
-}
-
-// Choose the higher-contrast ink after compositing translucent accents on the canvas.
-#[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
-fn contrast_ink(accent: u32, dark: bool) -> u32 {
-    let [r, g, b, a] = accent.to_be_bytes();
-    let alpha = f32::from(a) / 255.;
-    let linear = |v: u8| {
-        let c = f32::from(v) / 255. * alpha + if dark { 0. } else { 1. - alpha };
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    let y = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
-    if (y + 0.05) / 0.05 >= 1.05 / (y + 0.05) {
-        0x0000_00ff
-    } else {
-        0xffff_ffff
-    }
-}
-
-impl TerminalCompanion {
-    pub fn node(&self, id: u32) -> Option<&TerminalNodeMeta> {
-        self.nodes.get(&id).map(Arc::as_ref)
-    }
-
-    /// Resolve neutral scene roles identically for a host and its drawing requests.
-    #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
-    pub fn neutral_role(
-        role: exact_scene::ColourRole,
-        dark: bool,
-        accent: Option<u32>,
-    ) -> Option<u32> {
-        let id = (role as u8).checked_sub(1)?;
-        let r = exact_schema::metrics::role_of(id)?;
-        let neutral = if dark {
-            r.neutral_dark
-        } else {
-            r.neutral_light
-        };
-        if let Some(accent) = accent {
-            use exact_scene::ColourRole::*;
-            match role {
-                AccentColor | LinkText | Link | Symbol | ButtonText => return Some(accent),
-                Highlight => {
-                    return Some((accent & !255) | ((accent & 255) * (neutral & 255) + 127) / 255)
-                }
-                AccentColorText => return Some(contrast_ink(accent, dark)),
-                _ => {}
-            }
-        }
-        Some(neutral)
-    }
-
-    pub fn retains_focus(&self, scene: &exact_scene::Snapshot, node: u32) -> bool {
-        core::iter::successors(Some(node), |&n| scene.parent(n))
-            .any(|n| self.nodes.get(&n).is_some_and(|meta| meta.retain_focus))
-    }
-}
-
-fn string(row: &TextNode, field: StringProperty) -> Option<String> {
-    row.properties.owned(field).ok().flatten()
-}
-
-fn href(row: &TextNode) -> Option<String> {
-    string(row, StringProperty::Href).filter(|s| !s.is_empty())
-}
-
-fn carried_str(row: &TextNode, prop: PropId) -> Option<String> {
-    carried::owned_text(&row.properties, prop)
-}
-
-fn menu_action(row: &TextNode) -> Option<(Option<String>, bool)> {
-    let set = row.properties.carried()?;
-    let text = |key| carried::column_text(set.as_ref(), key);
-    let target = text(PropId::Popovertarget).and_then(|s| s.try_string().ok());
-    if target.is_none() {
-        text(PropId::Popover)?;
-    }
-    let hide = text(PropId::Popovertargetaction).is_some_and(|s| s.with_str(|a| a == "hide"));
-    Some((target, hide))
-}
-
-fn carried_int(row: &TextNode, prop: PropId) -> Option<i64> {
-    match row.properties.carried()?.get(prop as u16)? {
-        Column::Int(n) => Some(*n),
-        _ => None,
-    }
-}
-
-fn negative_tab_index(row: &TextNode) -> bool {
-    carried_int(row, PropId::TabIndex).is_some_and(|n| n < 0)
-}
-
-#[cfg(feature = "desktop-audio")]
-fn audio_rate(row: &TextNode) -> Option<f64> {
-    use exact_core::scene_delta::columns::Value;
-    let rate = match row.properties.carried()?.get(PropId::PlaybackRate as u16)? {
-        Value::Int(n) => *n as f64,
-        Value::Float(bits) => f64::from_bits(*bits),
-        _ => 1.,
-    };
-    Some(if rate.is_finite() {
-        rate.clamp(0.25, 4.)
-    } else {
-        1.
-    })
-}
-
-#[cfg(feature = "desktop-audio")]
-fn audio_volume(row: &TextNode) -> Option<f64> {
-    use exact_core::scene_delta::columns::Value;
-    let set = row.properties.carried()?;
-    if carried_bool(row, PropId::Muted) {
-        return Some(0.);
-    }
-    let level = match set.get(PropId::Volume as u16) {
-        Some(Value::Int(n)) => *n as f64,
-        Some(Value::Float(bits)) => f64::from_bits(*bits),
-        None => return set.get(PropId::Muted as u16).map(|_| 1.),
-        _ => return Some(0.),
-    };
-    Some(if level.is_finite() {
-        level.clamp(0., 1.)
-    } else {
-        0.
-    })
-}
-
-fn carried_bool(row: &TextNode, prop: PropId) -> bool {
-    let columns = row.properties.carried();
-    match columns.as_ref().and_then(|set| set.get(prop as u16)) {
-        Some(Column::Bool(value)) => *value,
-        Some(Column::Str(text)) => text.with_str(|s| s.eq_ignore_ascii_case("true")),
-        _ => false,
-    }
-}
-
-// List identity and accessibility ordinals belong to the scene. They do
-// not carry extra companion fields. Unknown columns take the full path.
-fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> bool {
-    use PropId::{AccessibilityPosInSet, AccessibilitySetSize, ListItemKey};
-    let Some(set) = row.properties.carried() else {
-        return false;
-    };
-    if set.rows().iter().all(|(id, _)| {
-        matches!(
-            PropId::from_wire(*id),
-            Some(AccessibilityPosInSet | AccessibilitySetSize | ListItemKey)
-        )
-    }) {
-        return false;
-    }
-    meta.controls = carried_str(row, PropId::AccessibilityControls);
-    #[cfg(feature = "shortcut-menu")]
-    {
-        meta.context_popover = carried_str(row, PropId::ContextPopover);
-        meta.auto_menu = row.properties.has_role_token("menu")
-            && carried_str(row, PropId::Popover).as_deref() == Some("auto");
-    }
-    meta.live = carried_str(row, PropId::AccessibilityLive);
-    meta.dataset = carried_str(row, PropId::Dataset);
-    meta.height_drag = carried_str(row, PropId::HeightDragFor).is_some();
-    meta.head_title = carried_str(row, PropId::HeadTitle);
-    meta.aria_keyshortcuts = carried_str(row, PropId::AccessibilityKeyShortcuts);
-    meta.negative_tab_index = negative_tab_index(row);
-    meta.retain_focus = carried_bool(row, PropId::RetainFocus);
-    meta.aria_busy = carried_bool(row, PropId::AccessibilityBusy);
-    meta.markup_markdown = carried::markdown_in(Some(set.as_ref()));
-    meta.background_material = carried_str(row, PropId::BackgroundMaterial);
-    meta.dialog_command =
-        carried_str(row, PropId::Command).zip(carried_str(row, PropId::Commandfor));
-    meta.destructive = carried_bool(row, PropId::Destructive);
-    meta.disabled_styled = carried_bool(row, PropId::DisabledStyled);
-    meta.toggle = set.get(PropId::AccessibilityPressed as u16).is_some();
-    true
-}
+mod facts;
+pub use facts::*;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Construct a `CoreEngine` configured for a terminal plan using
     /// `exact_core_link::terminal()` (`StyleColumn::Terminal` + cell-quantized layout).
@@ -730,7 +246,9 @@ where
             };
             let frame = reader.host_frame(row);
             let paint = reader.paint(site.declaration, row, [frame[2], frame[3]]);
-            if preferences(row, paint.as_ref().and_then(|p| p.placeholder)) != prev.preferences
+            let control = self.view.sites.control(site);
+            let colour = paint.as_ref().and_then(|p| p.placeholder);
+            if preferences(row, control, colour) != prev.preferences
                 || carried::markdown_in(row.properties.carried().as_deref()) != prev.markup_markdown
                 || navigation(row) != prev.navigation
                 || carried_str(row, PropId::HeadTitle) != prev.head_title
@@ -791,10 +309,14 @@ where
                 let (name, args) = match cmd {
                     #[cfg(exact_mac_text_export)]
                     TextExport(..) => continue,
-                    #[cfg(all(exact_native, exact_android_frames))]
+                    #[cfg(all(exact_native, any(exact_android_frames, exact_mac_frames)))]
                     Frame(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_audio_reports))]
                     SeekMedia(..) => continue,
+                    #[cfg(any(not(exact_core_product), exact_video_picture))]
+                    FloatVideo(_) => continue,
+                    #[cfg(any(not(exact_core_product), exact_reveal_results))]
+                    RevealTicket(..) => continue,
                     // The terminal collects its own scroll commands.
                     Share(_) | SetPageZoom(_) | RevealInsets(..) | TextRange(..)
                     | RemoveAllRanges | ScrollBy(..) | Reveal(..) => continue,
@@ -945,8 +467,9 @@ where
         };
         let reader = session.reader();
         let mut claimed = alloc::collections::BTreeSet::new();
+        // `eligible` judges inertness, because only the host's companion knows the open dialogs.
         scene
-            .reading_order()
+            .all_reading_order()
             .into_iter()
             .filter_map(|node| {
                 let slot = self.view.numbers.resolve(&reader, node)?;
@@ -955,7 +478,7 @@ where
                 let shortcuts = carried_str(&row, PropId::AccessibilityKeyShortcuts);
                 let help = carried_str(&row, PropId::Title);
                 let command = placement.is_some() || shortcuts.is_some() || help.is_some();
-                if !command || !eligible(node) {
+                if !command || scene.navigation_covered(node) || !eligible(node) {
                     return None;
                 }
                 let item = scene.item(node)?.node;
@@ -1048,7 +571,8 @@ where
             (Swipeleft | Swiperight | Longpress, [])
             | (Dblclick, [Value::Record(_)])
             | (Transformrelease, [_, _, _, _, _, _])
-            | (Detentrelease | Heightrelease | Panrelease, [_, _]) => {
+            | (Panrelease, [_, _, Value::Record(_)])
+            | (Detentrelease | Heightrelease, [_, _]) => {
                 self.companion_dispatch(node, event, None, args)
             }
             _ => Err("invalid companion gesture".into()),
@@ -1219,6 +743,7 @@ where
         let reader = session.style_reader();
         let raw_reader = session.reader();
         let mut sheets = Vec::new();
+        let mut named = Vec::new();
         let mut last = BTreeMap::<u32, Arc<TerminalNodeMeta>>::new();
         let plain = TerminalNodeMeta::plain();
         use exact_scene::Kind;
@@ -1243,6 +768,12 @@ where
             }
             meta.href = href(row);
             let carried = carried_metadata(row, &mut meta);
+            if carried {
+                let columns = row.properties.carried();
+                let names = columns.and_then(|c| crate::anchors::names(c.as_ref()));
+                meta.anchor_name = names.as_ref().is_some_and(|[name, _]| name.is_some());
+                named.extend(names.map(|names| (node_num, slot_id, names)));
+            }
             meta.placeholder = string(row, StringProperty::Placeholder);
             meta.value = string(row, StringProperty::Value);
             meta.image_source = string(row, StringProperty::ImageSource);
@@ -1275,11 +806,20 @@ where
                                 site: site.declaration,
                                 target,
                                 hide,
-                                right: declaration.bindings.iter().any(|id| {
-                                    let b = self.plan.binding(id);
-                                    b.kind == exact_plan::BindingKind::Style
-                                        && b.id == exact_schema::StyleId::PositionArea as u16
-                                }),
+                                anchor: None,
+                                area: declaration
+                                    .bindings
+                                    .iter()
+                                    .find_map(|id| {
+                                        let b = self.plan.binding(id);
+                                        if !b.is_style(exact_schema::StyleId::PositionArea) {
+                                            return None;
+                                        }
+                                        exact_schema::PositionArea::from_name(
+                                            b.direct_text(&self.plan)?.trim(),
+                                        )
+                                    })
+                                    .unwrap_or_default(),
                             }));
                         }
                         meta.has_gesture = meta.dataset.is_some()
@@ -1296,6 +836,8 @@ where
                                 );
                             }
                             EventKind::Hover => meta.has_hover = true,
+                            #[cfg(feature = "shortcut-menu")]
+                            EventKind::Contextmenu => meta.has_context = true,
                             EventKind::Key => meta.has_key = true,
                             EventKind::Submit => meta.has_submit = true,
                             _ => {}
@@ -1321,7 +863,7 @@ where
             }
             meta.navigation = navigation(row);
             if meta.has_gesture {
-                meta.scale = paint.as_ref().and_then(|p| p.scale);
+                meta.scale = paint.as_ref().and_then(|p| p.scale).map(|[x, _]| x);
                 let pixel_translation = paint.as_ref().is_none_or(|p| {
                     p.translate_percent.unwrap_or_default() == [0., 0.]
                         && p.translate_z.unwrap_or_default() == 0.
@@ -1336,7 +878,8 @@ where
             (meta.tint, meta.tint_role) = tint(row, paint.as_ref(), meta.image_source.as_deref());
             let colour = paint.as_ref().and_then(|p| p.placeholder);
             if carried || colour.is_some() {
-                meta.preferences = preferences(row, colour);
+                let control = site_info.and_then(|(_, site)| self.view.sites.control(site));
+                meta.preferences = preferences(row, control, colour);
             }
             if let Some(opacity) = paint.and_then(|p| p.opacity) {
                 meta.opacity = opacity;
@@ -1384,6 +927,26 @@ where
                 .and_then(|s| self.view.numbers.held(s))
             {
                 sheets.push(owner);
+            }
+        }
+        let named = named.iter().map(|(node, slot, names)| {
+            let around = exact_core_plan::native_tables::invocation_scope(session.core(), *slot);
+            (*node, names, around)
+        });
+        let parent = |&node: &u32| {
+            let slot = raw_reader.with_resolved(node, |row| row.layout?.parent)??;
+            self.view.numbers.held(slot)
+        };
+        let above = |node| {
+            core::iter::successors(parent(&node), parent).find(|n| {
+                let tag = |m: &Arc<TerminalNodeMeta>| m.semantic_tag.as_deref() == Some("dialog");
+                companion.menu_root(*n) || companion.nodes.get(n).is_some_and(tag)
+            })
+        };
+        for (popover, anchor) in crate::anchors::resolve(&named.collect::<Vec<_>>(), above) {
+            if let Some(meta) = companion.nodes.get_mut(&popover) {
+                let popover = Arc::make_mut(meta).popover.as_mut();
+                popover.into_iter().for_each(|p| p.anchor = Some(anchor));
             }
         }
         for owner in sheets {

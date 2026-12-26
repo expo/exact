@@ -290,7 +290,7 @@ impl LineHeight {
                 Self::Number(n) | Self::Length(n) => n >= 0.0,
             }
     }
-    /// The CSS spelling. Percentages and font-relative lengths are unsupported.
+    /// The CSS spelling. `relative` writes a percentage and a font-relative length.
     pub fn css(self) -> String {
         match self {
             Self::Normal => "normal".into(),
@@ -412,10 +412,9 @@ impl StyleValue<'_> {
         value
             .filter(|v| v.is_valid())
             .ok_or(StyleValueError::WrongKind {
-            style,
-            expected:
-                "nonnegative finite number, px, rem or em length, or normal (percent unsupported)",
-        })
+                style,
+                expected: "nonnegative finite number, percentage, px, rem or em length, or normal",
+            })
     }
 
     pub(crate) fn f32(&self, style: StyleId) -> Result<f32, StyleValueError> {
@@ -704,6 +703,19 @@ impl StyleValue<'_> {
                         expected: "one or two lengths in px or percentages of the box (unitless zero allowed)",
                     })
             }
+            StyleValue::Number(n) if style == StyleId::Scale && (*n as f32).is_finite() => {
+                Ok(Vec2 { x: *n as f32, y: *n as f32 })
+            }
+            StyleValue::Percent(p) if style == StyleId::Scale && p.is_finite() => {
+                let n = (*p / 100.0) as f32;
+                Ok(Vec2 { x: n, y: n })
+            }
+            StyleValue::Text(t) if style == StyleId::Scale => space::scale(t)
+                .map(|[x, y]| Vec2 { x, y })
+                .ok_or(StyleValueError::WrongKind {
+                    style,
+                    expected: "one or two numbers or percentages",
+                }),
             // `translate: -50%`: one percentage, the x's, which the
             // compiler and the runner pass as a percentage.
             StyleValue::Percent(p)

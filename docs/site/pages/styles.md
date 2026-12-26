@@ -9,8 +9,8 @@ A `style` block names a set of attribute rows, written as on an element. A line 
 - `style Raised = Card with:` starts from `Card`'s rows and adds its own.
 - `style Badge(urgent: bool):` takes parameters, and a row can compute from them.
 - `style=[Card, Badge(true)]` applies several styles, with arguments for a parameterized one. A later style wins over an earlier one, and the element's own attributes win over every style.
-- `use Card from "./styles.contract"` brings in a style that another file declares.
-- `with style(...)` gives the elements inside it attributes that children inherit: `color`, `font-size`, `font-weight`, `font-family`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `color-scheme`, `direction` and `accent-color`. As in a browser, an `input` or `textarea` does not inherit `letter-spacing`. Set it on the field itself.
+- `use Card from "./styles.contract"` brings in a style that another file declares. With `by platform` at the end of the line, a platform can have [rows of its own](#give-a-platform-its-own-styles).
+- `with style(...)` gives the elements inside it attributes that children inherit: `color`, `font-size`, `font-weight`, `font-family`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `color-scheme`, `direction` and `accent-color`. As in a browser, an `input` or `textarea` does not inherit `letter-spacing`. Set it on the field itself. On the web, a `textarea` takes the font family around it but not the size. An `input`, a `select` and a button with the browser's look keep the browser's font. Give any of them `font-family` and `font-size` to change it.
 
 ```contract
 style Card:
@@ -37,6 +37,29 @@ component App:
 This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 `exact check` refuses a `class=` that names no style in the file or its imports (`lower-unknown-class`), a parameterized style without arguments or a plain one with parentheses (`syntax-style-args`), a computed row in a style without parameters (`contract-style-literal`), a row written as CSS, such as `padding: 8` (`syntax-expected-attr`), `@media (prefers-color-scheme: dark)` in place of `light-dark()` (`syntax-media-unsupported`), and an attribute in `with style(...)` that children do not inherit (`syntax-with-style-non-inherited`).
+
+### Leave a property to the class
+
+Pass a `number?` or `string?` to a CSS property that takes that kind of value. With `some(64)`, the card below is 64 pixels wide. With `none`, the class supplies its width of 120 pixels. If neither a class nor an earlier declaration sets the property, the element keeps its usual value.
+
+```contract
+style Card:
+  width=120
+
+component App:
+  state maybeWidth: number? = none
+  action narrow:
+    maybeWidth = some(64)
+  action reset:
+    maybeWidth = none
+  view:
+    column:
+      column class=Card width=maybeWidth height=8 background-color="blue"
+      button "Narrow" press=narrow
+      button "Reset" press=reset
+```
+
+You can also write `top=(open ? some("3px") : none)`. Use one kind of present value, either numbers or strings. A quoted `"none"` is a CSS keyword, as in `display="none"`. Each host's limits on computed values still apply.
 
 ### Size a component where it is used
 
@@ -68,6 +91,20 @@ The first title fills the space beside the count and ends in an ellipsis when it
 - No style of the app can be named `style` (`syntax-sizing-name`).
 - `style` goes on one element that is always there (`syntax-sizing-place`). Put a `column` around a view that starts with an `if`, a loop or several elements.
 
+### Keep the end of a long file name
+
+On iOS, macOS, Android and Linux, `-exact-middle` puts the ellipsis in the middle of a line that is too long, so names that differ at the end stay apart.
+
+```contract
+component App:
+  view:
+    column width=200:
+      text "https://example.org/courses/2026/autumn/lesson-01.pdf" white-space="nowrap" overflow="hidden" text-overflow="-exact-middle"
+      text "https://example.org/courses/2026/autumn/lesson-02.pdf" white-space="nowrap" overflow="hidden" text-overflow="-exact-middle"
+```
+
+The `text` needs a literal `white-space="nowrap"` and no elements inside it. Screen readers and copied text have the whole line. The web, Windows and the terminal refuse the value: give the file name a `text` of its own there.
+
 ### Change a style with the width of the window
 
 Give a style other values in a narrow or a wide window with `@media (max-width: …)` and `@media (min-width: …)`. The width is in pixels, and a window of exactly that width matches.
@@ -93,13 +130,37 @@ This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows
 
 Use `class=(selected ? Selected : Plain)` to choose between two styles. For more choices, nest conditions in either arm. Each arm names a style or uses `none` to leave the element unstyled. An element's own attributes still apply.
 
-```contract
+```text
 text "Label" class=(size == "sm" ? Small : size == "md" ? Medium : none)
 ```
 
 A choice can have up to 16 arms, including repeated names and `none`. The compiler checks every style name, even when a literal prop determines the choice at build time. If a style sets a prop such as `buttonStyle`, set it in every possible style or on the element itself.
 
 Use `style=[Badge(urgent)]` to pass state to a parameterized style. iOS, Android, macOS and Linux accept both forms. On the web, run `exact check web` to see which rows can change with state.
+
+### Set the height of a line
+
+A bare number in `line-height` is a multiple that each element applies to its own font size. `em` and a percentage are a length of the element that has the property, and the elements inside inherit that length, as in CSS.
+
+| `line-height` on a 20 px `column` | Its own lines | A 40 px `text` inside |
+|---|---|---|
+| `1.5` | 30 px | 60 px |
+| `"1.5em"` or `"150%"` | 30 px | 30 px |
+| `"24px"` | 24 px | 24 px |
+
+A number suits text of several sizes.
+
+On iOS and macOS, `line-height="-exact-gap(4px)"` puts room between lines and leaves each line the height that its text style or font gives.
+
+```contract
+component App:
+  view:
+    column gap=12 padding=16 font="-exact-body" line-height="-exact-gap(4px)":
+      text "山"
+      text "山\n川\n海" white-space="pre-line"
+```
+
+The first label is as high as without the gap, and the second is 8 points higher, at every text size. Lines that wrap get the same room. The elements inside inherit the gap. As with any `line-height`, an element with its own `font` or `line-height` starts anew. `1lh` is then the height of a line and the gap after it. `exact check` refuses the value for the other targets, where `line-height=1.5` gives every line a height.
 
 ### Reserve room for lines of text
 
@@ -117,6 +178,25 @@ component App:
 ```
 
 The room follows the reader's text size, a `line-height` that the element sets, and a font that changes under the same text. `min-height="calc(2lh + 4px)"` adds to it. `line-clamp` stays a limit of its own: without it a longer text takes the lines it needs. In a terminal app `lh` is one row of cells. In other properties, such as `gap`, `1lh` is 16 px.
+
+### Fit a corner to the box around it
+
+On iOS, macOS, Android, Linux and Windows, `border-radius="-exact-concentric"` gives a box corners that run parallel to the corners of the card it stands in.
+
+```contract
+component App:
+  view:
+    column border-radius=24 padding=8 background-color="-exact-secondary-background":
+      view height=160 border-radius="-exact-concentric" background-color="AccentColor"
+```
+
+The inner radius is 16, the radius of the card less the 8 points between the two edges. It changes with the padding and with the card.
+
+- The nearest box around with a round corner counts, also the card of a grouped list. Boxes between the two only add distance.
+- Each corner has its own distance to the two sides that meet there. Where they differ, the corner is an ellipse; Android draws a circle there, with the horizontal radius.
+- A corner as far away as the radius is square. For a least radius, write `border-radius="max(6px, -exact-concentric)"`.
+- A `dialog` or a popover does not follow the box that declares it. Transforms and scrolling change no radius.
+- `exact check` refuses the value on the web and in the terminal. Write the difference there, such as `border-radius=16`.
 
 ### Cast a shadow from text or artwork
 
@@ -140,6 +220,70 @@ iOS draws one of these shadows for each element:
 - To stack two shadows, put a `drop-shadow()` on an element around the one that has the first shadow.
 - To combine a shadow with `blur()`, put the `blur()` on the inner element and the `drop-shadow()` on an element around it. iOS refuses a `blur()` around an element that has a shadow.
 - An element that clips or scrolls cannot cast either shadow. This includes `scroll`, `list` and any `overflow` other than `visible`. Put a `drop-shadow()` on an element around it.
+
+### Layer gradients behind a container
+
+`background-image` takes up to four gradients, separated by commas. The first one paints above the others. This card puts a glow over a diagonal gradient:
+
+```contract
+component App:
+  view:
+    view height=160 background-image="radial-gradient(circle at 25% 50%, #ffffff66, transparent 70%), linear-gradient(45deg, navy, teal)"
+```
+
+This app passes `exact check` on the web, iOS and macOS. Each host takes different gradients:
+
+- **iOS and macOS** draw linear and radial layers.
+- **Android** draws one linear gradient. Keep only the `linear-gradient()` layer there. To ship both versions in one app, choose by platform as in the example below.
+- **The web** also draws `conic-gradient()`, `repeating-linear-gradient()`, stops in `px`, system colors such as `AccentColor` in a stop, and an `in <space>` interpolation clause (such as `in oklch`) between plain sRGB colors.
+- **Linux, Windows and terminal apps** refuse `background-image`. Use `background-color` instead.
+
+On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Write stop positions as percentages or omit them, and use fixed colors or `light-dark()`. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
+
+Write each `background-image` as a complete literal. To switch gradients, choose between complete literals, as in `background-image=(on ? "linear-gradient(45deg, navy, teal)" : "linear-gradient(90deg, navy, teal)")`. `exact check` refuses an interpolated angle or color on the web and iOS, built macOS and Android apps cannot parse one at run time (see [Diagnose a style refusal](platforms/android.md#diagnose-a-style-refusal)), and the web also refuses a gradient read from a string state.
+
+This app reads the platform from [`exactPage()`](../../@main/modules/BUILTINS.md#read-the-time-the-screen-and-the-page) to draw one gradient on Android and both layers on the web, iOS and macOS:
+
+```contract
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.platform == "android":
+        view height=160 background-image="linear-gradient(45deg, navy, teal)"
+      else:
+        view height=160 background-image="radial-gradient(circle at 25% 50%, #ffffff66, transparent 70%), linear-gradient(45deg, navy, teal)"
+```
+
+## Give a platform its own styles
+
+Declare the style for every platform in one file, and again in a file beside it that is named after the platform:
+
+```text styles.contract
+style Surface:
+  background-color="-exact-secondary-background"
+```
+
+```text styles.ios.contract
+style Surface:
+  backgroundMaterial="glass"
+  background-color="transparent"
+```
+
+A `use` line with `by platform` loads the platform's file when there is one:
+
+```contract
+use { Surface } from "./styles.contract" by platform
+
+component App:
+  view:
+    column class=Surface padding=16:
+      text "Hello"
+```
+
+An iOS build reads `styles.ios.contract`, and every other build reads `styles.contract`. The suffix is `ios`, `macos`, `tvos`, `android`, `web`, `linux` or `windows`. Both files must declare each name in the line, and a style takes the same parameters in both. Any declaration that a `use` line can name works in the same way: a component, a `fn`, a `type`, an `enum`, `data` or `keyframes`. A `fn` can have another body, and `data` other content.
 
 ## Publish a value to a web stylesheet
 
@@ -265,7 +409,7 @@ This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses 
 | `::backdrop` | Yes | Refused | Refused | Refused | Refused |
 | `::color-swatch` | Yes | Not yet | Refused | Not yet | Refused |
 
-"Not yet" means that `exact check` accepts the part, but the host does not draw it. macOS refuses `input type="color"` itself.
+"Not yet" means that `exact check` accepts the part, but the host does not draw it. macOS refuses `input type="color"` itself. A terminal app draws a hint in its `::placeholder` colour, or the nearest one that the terminal has.
 
 ### Dim the page behind a web dialog
 
@@ -314,18 +458,35 @@ component Entry:
 
 A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `text`.
 
-| On an inner `text` | Web, iOS, Android | macOS | Linux | Windows |
+| On an inner `text` | Web, iOS, macOS | Android | Linux | Windows |
 | --- | --- | --- | --- | --- |
 | Font, weight, `color`, underline | Yes | Yes | Yes | Yes |
-| `background-color` | Yes | Not drawn | Not drawn | Yes |
-| `href`, or `press` with `role="link"` | Yes | Yes | No | No |
-| `press` with `role="button"` | Yes | No | No | No |
+| `background-color` | Yes | Yes | Not drawn | Yes |
+| `padding-left`, `padding-right` | Yes | No | No | No |
+| `href`, or `press` with a `role` | Yes | Yes | No | No |
 
-`exact check` does not report the missing ones yet. Give marked words a weight or color as well, and on Linux and Windows put a `button` or `link` beside the paragraph.
+`exact check` does not report the missing ones yet. On iOS and macOS, a percentage and the padding above and below an inner `text` have no effect. Give marked words a weight or color as well, and on Linux and Windows put a `button` or `link` beside the paragraph.
 
 ## Font sizes
 
 A plain number, such as `font-size=14`, is the same size on every host and ignores the reader's text size. A size in `rem` follows it, where the host has one. `1rem` is the platform's body size: 16 on the web and Android, 17 on iOS and 13 on macOS, before the reader changes it. The same `rem` text is therefore smaller on a Mac, like the text of other Mac apps. To set a floor, write `font-size="max(14px, 0.875rem)"`.
+
+## Font smoothing on a Mac
+
+macOS thickens the strokes of text as it smooths them. To draw text without that, set `-webkit-font-smoothing="antialiased"` on the text or on a box around it. Set `"auto"` on a box inside to bring the thicker strokes back.
+
+```contract
+component App:
+  state note = ""
+  view:
+    column -webkit-font-smoothing="antialiased" padding=20 gap=12:
+      text "Thinner strokes"
+      input bind=note placeholder="Thinner too" aria-label="Note"
+      column -webkit-font-smoothing="auto":
+        text "As the system draws it"
+```
+
+On the web and in a macOS app this covers text, inputs, text areas and their placeholders. The titles of native macOS buttons and selects keep the system's drawing. iOS, Android, Linux and Windows accept the property and draw text the same with or without it.
 
 ## Bundled fonts
 
@@ -352,7 +513,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 `exact check` refuses a path that is absolute, uses `..` or is outside `assets/` (`lower-font-path`), a file that is not TTF or OTF, such as WOFF2 (`lower-font-format`), a missing file (`lower-font-unreadable`), a family that repeats a generic or declared family (`lower-font-duplicate`), and a weight outside 1 to 1000 or a range that runs backwards (`syntax-font-weight`).
 
-Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 8 MiB a face and 24 MiB in all. Linux accepts the declaration, but does not load bundled font files yet.
+Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 32 MiB a face and 128 MiB in all. Linux accepts the declaration, but does not load bundled font files yet.
 
 ## Reserve space for changing text
 
@@ -360,7 +521,7 @@ Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes
 
 Keep the title visible. Give each sample its final font and put the fill on the surrounding column. Hiding the column would hide the fill too.
 
-```contract
+```text
 row align-items="baseline" gap=6:
   text "Distance"
   if loading:
@@ -379,7 +540,7 @@ On the web, iOS, Android and macOS, each sample keeps its width and baseline whi
 
 Name the titles a button can show in `-exact-sizing-titles`. It takes a list of one-line strings, written or computed.
 
-```contract
+```text
 button (revealed ? "Hide" : "Reveal character") press=toggle
   -exact-sizing-titles=["Hide", "Reveal character"]
 ```
@@ -394,6 +555,19 @@ The button is as wide as the longest of these titles and its own, in its current
 - `symbol:sf/<name>` names an SF Symbol. If the name matches a Forma icon or a role, the compiler uses that icon or role and warns with `lower-symbol-alias`. For example, `symbol:sf/gearshape` becomes `symbol:settings`. For other SF Symbols, `exact check` warns with `lower-symbol-platform` about hosts listed under `host` in `app.json` that leave the image blank.
 - `symbol:icon.<name>` is an icon token from the `icons` block of `app.forma` (see [Design tokens with Forma](forma.md)), such as `icon.split = icon(sf "rectangle.split.2x1", svg "icons/split.svg")`. `sf` names an SF Symbol, and `svg` names a file under `assets/` by its path there.
 
+On iOS and macOS, a symbol that points along the line, such as `symbol:forward-chevron`, points left under `direction="rtl"`. On Linux, `symbol:back` and `symbol:forward` turn around there too.
+
+To change a symbol, write each one in the image's source, as in `image (liked ? "symbol:heart-fill" : "symbol:heart") alt=""`. Unless the app declares icons in `app.forma` or template images in `app.json`, an image on the web cannot take a changing symbol from a state or a function call, and cannot change between a symbol and a file. For the latter, use two images and an `if`.
+
+This `app.forma` declares the icon for the app below:
+
+```forma
+forma icons
+
+icons
+  icon.split = icon(sf "rectangle.split.2x1", svg "icons/split.svg")
+```
+
 ```contract
 component App:
   view:
@@ -403,7 +577,7 @@ component App:
       image "symbol:icon.split" aria-label="Split view" width=24 height=24 color="AccentColor"
 ```
 
-With that token in `app.forma` and a template SVG at `assets/icons/split.svg`, this app passes `exact check` on the web, iOS, Android, macOS and Linux. A template SVG holds filled `<path>` elements in one opaque colour under the `<svg>`'s `viewBox`, all with one `fill-rule` (`nonzero` or `evenodd`), and no stroke, transform, opacity or other element. It is at most 64 KiB. When `app.json` lists hosts under `host`, `exact check` refuses an icon that one of them cannot draw (`forma-icon-missing`): an icon with `sf` alone needs an `svg` for the web, Android and Linux.
+With a template SVG at `assets/icons/split.svg`, this app passes `exact check` on the web, iOS, Android, macOS and Linux. A template SVG holds filled `<path>` elements in one opaque colour under the `<svg>`'s `viewBox`, all with one `fill-rule` (`nonzero` or `evenodd`), and no stroke, transform, opacity or other element. It is at most 64 KiB. When `app.json` lists hosts under `host`, `exact check` refuses an icon that one of them cannot draw (`forma-icon-missing`): an icon with `sf` alone needs an `svg` for the web, Android and Linux.
 
 | Source | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
@@ -464,7 +638,7 @@ On every host, `width`, `min-width` and `max-width` take three [CSS sizing keywo
 
 A flex item with `width="max-content"` can shrink. Set `min-width="max-content"` to keep it from shrinking below that width. To switch a bound from state, choose between literal values, as in `max-width=(capped ? "max-content" : "none")`.
 
-For `height`, `min-height` and `max-height`, all three keywords use the content height after wrapping at the chosen width. A scroller with `max-height="max-content"` can still grow as tall as its contents. Give it a limit such as `max-height=400` to make longer content scroll.
+For `height`, `min-height` and `max-height`, all three keywords use the content height after wrapping at the chosen width. A scroller sized by one of them, in `height` or `max-height`, can still grow as tall as its contents. Give it a limit such as `max-height=400` to make longer content scroll.
 
 ## Calculated sizes, padding and offsets
 
@@ -512,7 +686,8 @@ SwiftUI measures from the letters, so these points do not include the space that
 Exact has these numbers in a table, read from iOS 27.0 and macOS 27.2. They change with a release of Exact, not with the user's system.
 
 - Text without a text style, or with a `line-height` of its own, stands 0 points below other text. A SwiftUI `Text` without a font has the body style, so write `font="-exact-body"` for the same distance.
-- Text with a height counts as a box that is not text. Text with padding or a border counts as one on the side that has it. A nested `column` or `row` is always one, whatever it contains.
+- Text with a height counts as a box that is not text. Text with padding or a border counts as one on the side that has it.
+- A nested `column` or `row` shows its neighbors what it contains, as SwiftUI's stacks do. A `column` shows its first box above and its last box below. A `row` of only text counts as its largest text. A `row` with text beside another box stands from a box as its text does, and from text as a box does. A stack counts as a box too when it has a height, wraps, grows in its column or has nothing in it. With padding or a border it counts as one on that side.
 - The distance adds to the margins of the two boxes. A box with `display="none"` or `position="absolute"` takes none.
 - The value belongs to a `column` or a `row` that does not wrap, not to a grid. Write it in the attribute or in a style. The compiler does not check it in a state or a `derive`.
 - On any other host, `exact check` refuses both values. Use the design tokens there: `gap="space.sm" padding="space.md"`.
@@ -575,6 +750,8 @@ component App:
 This app passes `exact check` on the web, iOS, Android, macOS and Linux. iOS 26 and later report each region (earlier iOS versions fall back to the safe area). Android reports the window's insets as the safe area. On a host that reports no regions, every region is the safe area.
 
 On the web, set `background-color` on the app's full-width root to extend it behind the iPhone status bar, below a short page and into the area revealed by overscrolling. Use an opaque color in both light and dark mode. If the color is dark in both modes, also set `color-scheme="dark"` there: colors that you leave unset, such as a link's, follow the scheme and not the background. A background on an inset or rounded panel or on an individual route stays inside it. If a media query controls the root’s background or width, the background also stays inside the root.
+
+An iPhone or iPad app also continues the root's opaque, square-cornered background behind the status bar and the home indicator. Without one, those strips show the system's background, white or black.
 
 ## Foldables
 

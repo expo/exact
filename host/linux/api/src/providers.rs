@@ -152,7 +152,7 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
         #[cfg(feature = "script")]
         if let Some(module) = &data.module {
             if data.collection.is_some() {
-                script::IbexAppCarrier::verify_plan_exports(plan, module)?;
+                script::verify(plan, module, &[])?;
             } else {
                 script::validate(app, plan, module, &[])?;
             }
@@ -215,7 +215,7 @@ pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
     };
     let plan = match linked.envelope()? {
         Some(envelope) => envelope.into_plan(),
-        None => Plan::decode_runtime(bytes).map_err(|e| format!("{e:?}"))?,
+        None => Plan::decode(bytes).map_err(|e| format!("{e:?}"))?,
     };
     header.app.payload = Some(Payload::Providers(linked));
     Ok((validate_header::<false, true>(header, &plan)?, plan))

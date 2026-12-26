@@ -174,7 +174,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Pictures by URL.** With `web-pictures`, show PNG, JPEG and static
   WebP images whose source is an address that a declared read could
   use. Decode them with the [static decoder](../host/linux/api/src/images.rs)
-  and bound the longer side to 1,024 pixels. Give pictures workers of
+  and bound the longer side to 1,024 pixels. A JPEG above four megapixels
+  follows its box instead (LLP 1271.003 D1). Give pictures workers of
   their own, since a full queue refuses a data read. Request a source
   once while it stays mounted. A completed picture wakes the window
   even when the app has no data reads. Keep 32 MiB of decoded pictures for
@@ -491,8 +492,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   invoke `press` or authorize a clipboard write. Files selects the
   row and shows its actions without opening the folder.
   [Check the two targets at 200%](../host/windows/tests/window.rs).
-- **Shortcut actions.** With `shortcut-menu` link the displayed
-  control's `contextPopover` to one automatic popover with role
+- **Shortcut actions.** With `shortcut-menu` run the closest
+  `contextmenu` handler around the displayed control, and link the
+  closest `contextPopover` to one automatic popover with role
   `menu` in its visit and surface. Resolve that pair before dispatch
   and again after `contextmenu` updates selection. Honor
   `preventDefault()`. Read one to 32 named buttons, each with a
@@ -604,8 +606,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Use the [static decoder](../host/linux/api/src/images.rs) for PNG,
   JPEG and WebP with its dimension, pixel and format limits. For local pictures
   above 4,194,304 pixels, Files can also request a reduced JPEG
-  from the same bytes. Keep the 8,192-pixel side limit and allow
-  up to 16,777,216 source pixels. Accept only sequential DCT in
+  from the same bytes. Allow up to 67,108,864 source pixels. Accept only sequential DCT in
   grayscale or RGB. Progressive scans can retain coefficients for
   the entire source. Use the smallest supported decode size that
   covers the requested long edge. Check the reduced pixel count
@@ -4285,15 +4286,14 @@ of 100 timed replacements, including edits inside emphasis. Exclude
 20 warmups per batch. Measure from the first UTF-16 unit through local
 copy and caret placement.
 
-[Hold the engine](../host/windows/tests/field.rs) until system input appears on
-the desktop. Check Contract echoes in order. Time from the first UTF-16 unit
+[Hold the engine](../host/windows/tests/field.rs) while posted characters appear
+in the field. Check Contract echoes in order. Time from the first UTF-16 unit
 including both halves of a surrogate pair. Record first use separately, then
-50 warm replacements per character spread across a refresh period. Measure
-local flush and the first matching [desktop sample](../host/windows/tests/field/echo.rs).
+50 warm replacements per character. Measure to the local flush and compare the
+[window's own surface](../host/windows/tests/field/echo.rs) after each one.
 Exclude the blinking caret and require each glyph to reject the other samples.
-[Screen readback](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getdc)
-can take another refresh if it starts before the copy. Report when sampling
-begins. These timings cannot establish scanout or qualify the presenter.
+Never read the screen, which shows what a signed-in person has open. These
+timings cannot establish composition or scanout or qualify the presenter.
 
 In the [mounted field](../host/windows/src/field/control.rs), keep edits,
 selection, navigation, scrolling and replay inside the content clip. Repaint
@@ -4405,24 +4405,13 @@ end one character to the right before converting. At 96 DPI the longer
 selection used to move the first visible offset from 688 to 689.
 Check both lengths at all four scales.
 
-On Windows 11, [open the emoji picker](https://support.microsoft.com/en-us/windows/hardware/input-devices/windows-keyboard-tips-and-tricks)
-with Windows + period. [Search for a fox](../host/windows/tests/emoji.rs)
-in the first pane. Switching tabs can move focus and lose a keystroke.
-Wait for the focused search box to show the expected prefix before each
-key. Once it shows `fox`, invoke a visible, enabled result through UI
-Automation. To exclude GIFs, require an automation ID starting with
-`item-Emoji-` and a name containing 🦊.
-
-Search keys must stay in the picker. Replace a one-unit selection with
-the two-unit emoji. At the limit, check one undo and redo. One unit over,
-require the original pixels and selection with no undo entry.
-
-The shell can replace a result while the test reads its properties.
-On [`UIA_E_ELEMENTNOTAVAILABLE`](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-error-codes)
-during a lookup, find the control again within the same six-second
-deadline. Send each key and invoke each action once. Propagate any
-invocation error since the edit may already have taken effect. Check
-dismissal against the picker window itself.
+The Windows 11 [emoji picker](https://support.microsoft.com/en-us/windows/hardware/input-devices/windows-keyboard-tips-and-tricks)
+opens only for a real key on the signed-in desktop, so no test opens it.
+[Replace a one-unit selection](../host/windows/tests/field/picker.rs) with
+the two-unit emoji as it does: through a text service, in a composition that
+ends before the service moves the selection. At the limit, check one undo and
+redo. One unit over, require the original pixels and selection with no undo
+entry.
 
 `exact3` commits to **one** text-editing architecture on Windows for all fields—plain inputs, decorated `textarea`s, and Markdown editors. Windowless RichEdit (`EXACT_INK_RICHEDIT`) is not carried; RichEdit is reopened only if a demonstrated requirement cannot be satisfied by the TSF path.
 
@@ -4465,8 +4454,8 @@ dismissal against the picker window itself.
     receive plaintext or bullets as the value.
   - The [desktop check](../host/windows/tests/secure.rs) mounts a compiled
     password field. Verify identical client pixels for distinct values of
-    equal grapheme count, zero units read through TSF, unchanged clipboard
-    sequence, separate-process UIA readback, refusal after a service switch
+    equal grapheme count, zero units read through TSF, copy, cut and undo
+    answered by the field, separate-process UIA readback, refusal after a service switch
     and ordinary editing after blur. Verify the same properties in a mixed
     control tree before admitting secure fields in the runner.
 - **Mixed fields in W2.** Compile [Profile](../host/windows/form/app.contract)
@@ -4597,10 +4586,11 @@ dismissal against the picker window itself.
     focus even with the control focused on its own thread.
     [Select a read-only note](../host/windows/form/tests/desktop/reflow.rs)
     there, then Tab to an editable subject. At each stop check thread
-    focus, both inactive flags and the live caret offset. In the
-    [foreground draft](../host/windows/form/tests/mixed.rs) require focus
-    to follow Tab and check the [active caret](../host/windows/form/tests/desktop/ranges.rs)
-    at the selected range's end.
+    focus, both inactive flags and the live caret offset. In a
+    [draft of another process](../host/windows/form/tests/mixed.rs) require
+    thread focus to follow Tab and check the [caret](../host/windows/form/tests/desktop/ranges.rs)
+    at the selected range's end. No test opens a foreground window, so
+    look at both active flags by hand.
   - Expose [Text and Text2](../host/windows/src/field/control/access/range.rs)
     on ordinary fields. Use Edit for a single line and Document for multiple
     lines. Report text changes after posting edits and selection changes
@@ -4876,7 +4866,7 @@ dismissal against the picker window itself.
     a skipped copy and its reply. The skipped frame must still leave the
     field bounds alone. These two checks cannot make the final copy and
     a concurrent resize atomic.
-  - During a separate presenter stall of at least 200 ms, measure desktop
+  - During a separate presenter stall of at least 200 ms, measure the local
     echo in the mounted name field with the [same samples](../host/windows/tests/field/echo.rs)
     as the isolated engine stall. Change focus and deliver a synthetic
     DPI notification before releasing the page. Verify the last glyph,
@@ -4892,6 +4882,8 @@ dismissal against the picker window itself.
     and selection again before applying a command. Cancel on any change.
     [Dismiss an active menu](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-endmenu)
     on close so the window pump can finish pending edits.
+    [Choose by key](../host/windows/form/tests/desktop/menu.rs) in the menu
+    loop itself, and close the window from inside it.
     W3 still qualifies the Forma menu and touch handles.
   - In an editable ordinary field with a constant `spellcheck=true`,
     offer corrections for one selected word of up to 64 UTF-16 units.
@@ -4911,8 +4903,8 @@ dismissal against the picker window itself.
     the range before showing the menu. Query again after the choice
     and repeat the focus and selection checks before [reconversion](https://learn.microsoft.com/en-us/windows/win32/api/ctffunc/nf-ctffunc-itffnreconversion-reconvert).
     [Select a syllable between emoji](../host/windows/form/tests/desktop/conversion.rs)
-    from another process. Check the Menu key, Shift+F10, commit, Undo,
-    Redo and dismissal after returning to the original reading.
+    from another process. Check commit, Undo, Redo and
+    dismissal after returning to the original reading.
   - While the field owns mouse capture, extend a drag beyond the left
     or right edge of an input or above or below a textarea. Use the
     latest pointer position on each timer tick. Preserve the anchor and
@@ -6757,10 +6749,10 @@ change with that snapshot. Only the current provider can stop
 notifications when it disconnects.
 
 The [admission and selection tests](../host/windows/tests/window/hotkey.rs) run on every
-build host. The [desktop tests](../host/windows/tests/desktop/hotkey.rs)
+build host, and one checks that the registration asks Windows not to repeat
+a held chord. The [desktop tests](../host/windows/tests/desktop/hotkey.rs)
 check the registration, routing, contention and release on a private
-desktop. One sends Control+Shift+PrintScreen as keyboard input to a hidden
-window and checks that holding the chord runs its command once.
+desktop. No test holds a real key.
 
 Use [TextScaleFactor](https://learn.microsoft.com/en-us/uwp/api/windows.ui.viewmanagement.uisettings.textscalefactor)
 for form editors. Subscribe to [size changes](https://learn.microsoft.com/en-us/uwp/api/windows.ui.viewmanagement.uisettings.textscalefactorchanged)

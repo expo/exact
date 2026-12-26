@@ -7,8 +7,6 @@ use exact_plan::{Opcode, Stdlib};
 
 const ACTION: &str = "an action's parameter or effect, lowered into the page's turn; compared by the press, feed and saves fixtures";
 const GEOMETRY: &str = "an action's layout read; the page carries no layout reader";
-const INTL: &str =
-    "the runner's format tables; the page's Intl output is not yet compared with them";
 
 pub(crate) fn scalar_math(f: Stdlib) -> bool {
     use Stdlib::*;
@@ -57,14 +55,14 @@ pub(crate) const fn opcode(op: Opcode) -> Disposition {
         O::PendingResource => Lowered("resources[i].pending"),
         O::FailedResource => Lowered("resources[i].failed"),
         O::FailureResource => Lowered("resources[i].failure"),
-        O::LoadParam | O::StoreSlot | O::Send | O::Refresh | O::PendingMutation | O::FailedMutation
+        O::PendingKey => Lowered("sendKeys(mutations[i]).includes({0})"),
+        O::LoadParam | O::StoreSlot | O::Send | O::SendKey | O::Refresh | O::PendingMutation | O::FailedMutation
         | O::FailureMutation => Elsewhere(ACTION),
         O::HasMoreResource | O::CappedResource | O::FailedMoreResource | O::PendingMoreResource
         | O::FailureMoreResource | O::MoreResource | O::RetryResource
         | O::CurrentResource => Elsewhere("the paginated source schedule and its host differential"),
         O::Command => Elsewhere("the declared browser command table, released after commit"),
         O::CallActionProp => Elsewhere("the component factory callback, checked by the framed press fixture"),
-        O::SendKey | O::PendingKey => Refused("Use distinct mutations for fixed IDs or an app-owned write store for a dynamic list."),
         O::NativeProps => Refused("a native host's command or attributes, with no web carrier"),
     }
 }
@@ -123,14 +121,16 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::FormatTime => Lowered("$time({0},{1},{2})"),
         F::FormatDate => Lowered("$date({0},{1},{2})"),
         F::FormatDateRange => Lowered("$dateRange({0},{1},{2})"),
+        F::FormatDuration => Lowered("$duration({0},{1},{2})"),
         F::FormatDay => Lowered("$day({0},{1},{2},{3})"),
         F::FormatNumber => Lowered("$decimal({0})"),
         F::CalendarAdd => Lowered("$calendarAdd({0},{1},{2})"),
         F::CalendarDiff => Lowered("$calendarDiff({0},{1},{2})"),
-        F::FormatDecimal => Refused(INTL),
+        F::FormatDecimal => Lowered("$units({0},{1})"),
         F::T => Lowered("$t({0},{1},{2})"),
         F::PerformanceNow => Elsewhere("the elapsed time sampled once for an admitted timer action"),
-        F::Frame | F::Measure | F::RangeFrame | F::ElementFromPoint | F::ElementsFromPoint | F::ScrollMetrics => Refused(GEOMETRY),
+        F::Frame | F::Measure | F::RangeFrame | F::ScrollMetrics => Refused(GEOMETRY),
+        F::ElementFromPoint | F::ElementsFromPoint => Elsewhere("the elements under a point, read in an action"),
         F::QuerySelectorAll => Elsewhere("a mounted data selector scoped to the action root"),
         F::SharedFiles => Refused("a received share's files, which the web host does not receive"),
     }
@@ -166,9 +166,9 @@ pub(crate) const fn check(function: Stdlib) -> CallCheck {
         Open | Push | Replace | Back | Select | Go | Reset | SharedFiles | PerformanceNow
         | FormatShortcut | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack
         | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate | FormatDateRange
-        | StartsWith | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd
-        | UtcOffsetAt | TimestampAt | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log
-        | Pow | FirstGraphemes | Fragment => Total,
+        | FormatDuration | StartsWith | EndsWith | ParseNumber | Ceil | Round | CalendarDiff
+        | CalendarAdd | UtcOffsetAt | TimestampAt | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2
+        | Exp | Log | Pow | FirstGraphemes | Fragment => Total,
         // Handled by `stdlib_checks_string_extent` / `stdlib_list_stepped` above.
         Join | Concat | Flat | Sum | Split | Range | Slice | Includes | IndexOf
         | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase

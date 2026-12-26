@@ -11,6 +11,7 @@ pub mod document;
 pub mod door;
 pub mod journal;
 pub mod keyed;
+pub mod launch;
 pub mod layout_seam;
 pub mod order_tree;
 pub mod ordered;
@@ -32,7 +33,7 @@ pub mod vm;
 pub mod window;
 pub mod window2d;
 
-use alloc::{collections::TryReserveError, string::String, vec::Vec};
+use alloc::{boxed::Box, collections::TryReserveError, string::String, vec::Vec};
 use door::{CapabilityRecord, Completion, CompletionDoor, DoorVerdict};
 use journal::{
     DedupStamp, Limits, PreAdmissionReserve, Revision, TurnRecord, TurnScratch, Watermark, Write,
@@ -52,13 +53,13 @@ pub enum DialogTarget {
     Anchor,
 }
 use slot::{PagedColumn, SlotAllocator};
-use vm::{MiniPlan, OpcodeTable, PlanLoader, VmBudget};
 
 /// Mounted and staged navigation-split sites inspected pre-flush (`LLP 1212.003` D1).
 #[derive(Default, Debug, Clone)]
 pub struct SplitSites {
     /// `(slot, visit_id)` for every mounted or staged node with a numeric `NavigationKey`.
     pub keyed: Vec<(SlotId, u64)>,
+    /// The presentation of each of these nodes that has one.
     pub presentations: alloc::collections::BTreeMap<SlotId, Text>,
     /// Every mounted or staged node carrying `navigationSplit="placeholder"`.
     pub placeholders: Vec<SlotId>,
@@ -73,10 +74,7 @@ pub enum CoreFault {
     InvalidPhase,
     StepBudgetExceeded,
     DepthBudgetExceeded,
-    InvalidOpcode,
-    UnsupportedOpcode,
     TypeMismatch,
-    StackUnderflow,
     OutOfBounds,
     AllocationRefused,
     ResourceExhausted,
@@ -88,6 +86,8 @@ pub enum CoreFault {
     StaleBase,
     BudgetExceeded,
     StaleScope,
+    /// A mutation has as many unanswered sends as it may have.
+    SendsWaiting,
     /// A solver refused the layout, by the key the author reads.
     LayoutRefused(layout_seam::LayoutRefusalKey),
 }
@@ -105,7 +105,6 @@ pub enum CoreVerdict {
     Door(DoorVerdict),
     ResourceExhausted,
     Refused(RefusalCause),
-    InvalidPlan(CoreFault),
 }
 
 const REMOVED_TEXT: usize = usize::MAX;
@@ -114,6 +113,8 @@ pub struct CoreSession {
     keyed: keyed::Collections,
     layout: layout_seam::LayoutSeam,
     layout_links: layout_seam::LayoutLinks,
+    /// The box refused in the last refused turn, if memory allows. Its row outlives the rollback.
+    pub refused_box: Option<Box<[(layout_seam::driver::RefusedBox, Option<keyed::KeyedRow>); 1]>>,
     demand: demand::DemandGraph,
     evaluation: demand::DemandTurn,
     door: CompletionDoor,
@@ -198,6 +199,7 @@ impl CoreSession {
             keyed: keyed::Collections::new(session_id),
             layout: layout_seam::LayoutSeam::default(),
             layout_links: layout_seam::LayoutLinks::default(),
+            refused_box: None,
             demand: demand::DemandGraph::default(),
             evaluation: demand::DemandTurn::default(),
             door: CompletionDoor::new(session_id),
@@ -331,52 +333,6 @@ impl CoreSession {
         }
         Ok(())
     }
-    pub fn boot_plan(&mut self, bytes: &[u8]) -> Result<(), CoreVerdict> {
-        let table = vm::text_opcode_table();
-        let plan = PlanLoader::load(bytes, &table).map_err(CoreVerdict::InvalidPlan)?;
-        self.turn(|turn| turn.execute(&plan, &table, VmBudget::default()))
-    }
-    /// Publish the mounted text-presence index in the same order as the layout sites.
-    pub fn boot_named(
-        &mut self,
-        bytes: &[u8],
-        mut shows: impl FnMut(usize) -> bool,
-    ) -> Result<scene_names::Names, CoreVerdict> {
-        let table = vm::text_opcode_table();
-        let plan = PlanLoader::load(bytes, &table).map_err(CoreVerdict::InvalidPlan)?;
-        let mut names = scene_names::Names::default();
-        self.turn(|t| {
-            t.execute_mounted(&plan, &table, VmBudget::default(), |_, i, id| {
-                names.show(id, shows(i))
-            })
-        })?;
-        Ok(names)
-    }
-    /// Replace the mounted plan atomically. Only a successful replacement retires UI continuations.
-    pub fn reload_plan(&mut self, bytes: &[u8]) -> Result<(), CoreVerdict> {
-        let table = vm::text_opcode_table();
-        let plan = PlanLoader::load(bytes, &table).map_err(CoreVerdict::InvalidPlan)?;
-        let generation = self
-            .door
-            .next_ui_generation()
-            .ok_or(CoreVerdict::ResourceExhausted)?;
-        let previous = self.reader();
-        self.turn(|t| {
-            for index in 0..previous.len() {
-                let node = previous.node_at(index).ok_or(CoreFault::StaleSlot)?;
-                let id = node.id;
-                // Removing a window also stages removal of every mounted member.
-                if t.session.keyed.window_owners.get(id.bits()).is_none()
-                    && (node.layout.is_none() || t.session.layout.output(id).is_some())
-                {
-                    t.remove(id)?;
-                }
-            }
-            t.execute(&plan, &table, VmBudget::default())
-        })?;
-        self.door.install_ui_generation(generation);
-        Ok(())
-    }
     pub fn deliver<T>(
         &mut self,
         cap: CapabilityRecord,
@@ -478,6 +434,8 @@ impl CoreSession {
                 Ok(value)
             }
             Err(fault) => {
+                let own = |r: (_, _, _)| slot::try_box((r, self.repeated_row(r.0).cloned())).ok();
+                self.refused_box = self.layout_driver().and_then(|d| d.refused()).and_then(own);
                 let mut journal = core::mem::take(&mut self.scratch.journal);
                 let replayed = journal.replay(mark.records, self);
                 self.scratch.journal = journal;
@@ -934,54 +892,6 @@ impl Turn<'_> {
             s.scratch.effects.try_reserve(1)?;
             s.scratch.effects.push(effect);
             Ok(())
-        })
-    }
-    pub fn execute(
-        &mut self,
-        plan: &MiniPlan<'_>,
-        table: &OpcodeTable,
-        budget: VmBudget,
-    ) -> Result<(), CoreFault> {
-        self.execute_mounted(plan, table, budget, |_, _, _| Ok(()))
-    }
-    /// Apply authored fields to a layout node in its creating turn.
-    pub fn execute_mounted(
-        &mut self,
-        plan: &MiniPlan<'_>,
-        table: &OpcodeTable,
-        budget: VmBudget,
-        mount: impl FnMut(&mut Self, usize, SlotId) -> Result<(), CoreFault>,
-    ) -> Result<(), CoreFault> {
-        self.stage(|_| Ok(()))?;
-        let result = self.execute_nodes(plan, table, budget, mount);
-        if let Err(fault) = result {
-            self.fault = Some(fault);
-        }
-        result
-    }
-    fn execute_nodes(
-        &mut self,
-        plan: &MiniPlan<'_>,
-        table: &OpcodeTable,
-        budget: VmBudget,
-        mut mount: impl FnMut(&mut Self, usize, SlotId) -> Result<(), CoreFault>,
-    ) -> Result<(), CoreFault> {
-        if plan.layout.is_empty() {
-            return plan.execute_nodes(table, budget, &mut |_, text| self.create_text(text));
-        }
-        let mut mounted = Vec::new();
-        mounted.try_reserve_exact(plan.layout.len())?;
-        mounted.resize(plan.layout.len(), None);
-        plan.execute_nodes(table, budget, &mut |index, text| {
-            let node = &plan.layout[index as usize];
-            let parent = node
-                .parent
-                .map(|p| mounted[p as usize].ok_or(CoreFault::InvalidPlan))
-                .transpose()?;
-            let id = self.layout_node(text, parent, node.kind, node.space, node.site.clone())?;
-            mount(self, index as usize, id)?;
-            mounted[index as usize] = Some(id);
-            Ok(id)
         })
     }
     /// A carrier arriving synchronously at an open turn uses the same door.

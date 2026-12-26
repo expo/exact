@@ -12,7 +12,9 @@ use crate::frame::{Frame, Picture, Rect};
 use crate::keys::{chord_matches, Held, Key, Keys};
 use crate::paint::{field_value, paint_with, scroll_limit, Control, Effect, Painted, View};
 use crate::remote::{nearest, Direction};
-use exact_core_engine::{Capability, CoreEngine, DataPath, HostInputs, TerminalCompanion};
+#[cfg(feature = "hints")]
+pub use exact_core_engine::terminal_menus::Binding;
+use exact_core_engine::{Capability, CoreEngine, HostInputs, TerminalCompanion};
 pub use exact_core_engine::{ExactApp, TerminalNodeMeta};
 use exact_core_plan::{Admitted, IntoPlan, Links, StyleColumn};
 use exact_engine_api::{
@@ -34,10 +36,14 @@ mod dialogs;
 mod fields;
 mod focus;
 mod follow;
+mod gestures;
 #[cfg(feature = "headless")]
 pub mod headless;
 pub mod height;
+mod menus;
 mod mount;
+#[cfg(feature = "pages")]
+pub mod pages;
 #[cfg(feature = "pointing")]
 pub mod pointing;
 mod scroll;
@@ -95,6 +101,14 @@ pub trait Calls {
 
     fn cancel(&mut self, _key: u64) {}
 
+    /// A person picked a file, and `name` is these bytes of the window's `copy`.
+    #[cfg(feature = "app-http")]
+    fn picked(&self, _name: &str, _copy: &Arc<std::fs::File>, _bytes: std::ops::Range<u64>) {}
+
+    /// The window has given up every file that a person picked.
+    #[cfg(feature = "app-http")]
+    fn revoke_files(&self) {}
+
     #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
     fn view_command(&self, _name: &str, _args: &[Value]) -> Option<crate::providers::ViewCommand> {
         None
@@ -145,11 +159,7 @@ pub trait Http {
     }
 
     #[cfg(all(target_os = "linux", feature = "desktop"))]
-    fn image(
-        &self,
-        _url: String,
-        _answer: Box<dyn FnOnce(Option<exact_linux_api::Raster>) + Send>,
-    ) -> bool {
+    fn image(&self, _url: String, _answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
         false
     }
 
@@ -231,6 +241,7 @@ pub enum Aimed {
 #[cfg(any(
     feature = "commands",
     feature = "desktop-audio",
+    feature = "pages",
     feature = "range-text"
 ))]
 pub(crate) fn editor_node(scene: &TerminalCompanion, id: &str) -> Option<u32> {
@@ -289,7 +300,7 @@ pub struct Host<
     pub(crate) wall: Option<Box<crate::desktop::wall::Clock>>,
     #[cfg(all(target_os = "linux", feature = "activities"))]
     pub(crate) activities: Option<Box<crate::desktop::activity::Service>>,
-    calls: C,
+    pub(crate) calls: C,
     #[cfg(feature = "copy-output")]
     copy: Option<Box<dyn Fn(&str)>>,
     #[cfg(feature = "web-links")]
@@ -352,6 +363,11 @@ pub struct Host<
     native_aim: Option<Vec<(u32, Aimed)>>,
     #[cfg(feature = "range-text")]
     replacement: Option<(u32, Box<crate::TextReplacement>)>,
+    /// What actions asked of an `iframe`, with its `id`.
+    #[cfg(feature = "pages")]
+    asks: Vec<(String, pages::Ask)>,
+    #[cfg(feature = "pages")]
+    entry: pages::Entry,
     editor: Option<Editing>,
     blur: Option<Editor>,
     closed: bool,
@@ -371,8 +387,8 @@ pub struct Host<
     given: HashMap<String, Picture>,
     /// The system's keyboard, where the system has one.
     keyboard: Option<Keyboard>,
-    /// The field the system's keyboard is up for.
-    typing: Option<u32>,
+    /// The text the system's keyboard opened on, while it is up.
+    typing: Option<String>,
     /// What the system does when Back has no step left.
     leave: Option<Leave>,
     /// Which keys the display's keyboard is, and the modifier keys held on it.
@@ -453,8 +469,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     pub fn boot_product(
         plan: Plan,
@@ -515,6 +529,8 @@ where
     /// Put the focus on `node`, or on nothing, as a page's `focus()` does.
     pub fn set_focus(&mut self, node: Option<u32>) {
         self.focus = node.filter(|&id| !self.inactive_pane(id));
+        #[cfg(feature = "pages")]
+        self.focus_moved(pages::At::Last);
         self.stale = true;
     }
 
@@ -612,7 +628,11 @@ where
     }
 
     fn drain_input(&mut self) {
-        while self.engine.run() != Verdict::Idle {}
+        while self.engine.run() != Verdict::Idle {
+            if let Some(why) = self.engine.view_event_refusal() {
+                eprintln!("{why}");
+            }
+        }
     }
 
     fn settle_from(&mut self, press: bool) -> Result<(), String> {
@@ -691,9 +711,8 @@ where
                     Mail::Sent(call, line) => drop((call, line)),
                     Mail::Fetched(capability, reply) => self.deliver_fetch(capability, reply),
                     Mail::Typed(field, text) => {
-                        self.typing = None;
-                        if let Some(text) = text {
-                            self.type_text(field, text);
+                        if let Some((old, text)) = self.typing.take().zip(text) {
+                            self.type_within_limit(field, &old, text);
                         }
                     }
                 }
@@ -702,7 +721,12 @@ where
             self.http.window_epoch(self.engine.seen_auth_epoch());
             #[cfg(feature = "loopback")]
             let single = press && turn == 0 && work.len() == 1;
-            for item in work {
+            for mut item in work {
+                // Few workers send these requests, and a cancelled one keeps its worker. So no
+                // server is asked to hold one, and a `live` read polls (LLP 1016.004 D2).
+                if (item.headers.last()).is_some_and(|(k, v)| k == "Prefer" && v == "wait=7") {
+                    item.headers.truncate(item.headers.len() - 2);
+                }
                 let limit = self.engine.request_limit(&item.capability);
                 let answer = HttpAnswer::to(item.capability.clone(), limit, &self.mailbox);
                 #[cfg(feature = "loopback")]
@@ -734,6 +758,8 @@ where
             for (name, arguments) in commands {
                 self.command(&name, &arguments);
             }
+            // The action after an answer.
+            self.obey();
             self.take()?;
             if quiet && !std::mem::take(&mut self.posted) {
                 if self.unshown.is_none() && !self.awaiting_display {
@@ -847,6 +873,12 @@ where
         let answer = {
             let mut answer = answer;
             answer.activated = _activated;
+            answer
+        };
+        #[cfg(feature = "script-worker")]
+        let answer = {
+            let mut answer = answer;
+            answer.target = Some((call.target.clone(), call.capability.info().kind));
             answer
         };
         let mut reader = exact_plan::bytes::Reader::new(&call.args);
@@ -1023,89 +1055,6 @@ where
         self.engine.terminal_region(node, sites)
     }
 
-    pub fn reorders(&self) -> Vec<exact_core_engine::ReorderPart> {
-        self.engine.terminal_reorders()
-    }
-
-    pub fn gesture(
-        &mut self,
-        node: u32,
-        generation: u32,
-        kind: exact_motion::gesture::GestureCommitKind,
-    ) -> Result<(), String> {
-        use exact_motion::gesture::GestureCommitKind::*;
-        if !kind.is_valid() {
-            return Ok(());
-        }
-        if self.companion.nodes.get(&node).is_some_and(|m| {
-            (m.has_gesture || matches!(kind, ReorderDrop(_))) && !m.pointer_ignored
-        }) && self.snapshot().item(node).is_some_and(|n| {
-            n.node.generation == generation && n.node.flags & exact_scene::flag::DISABLED == 0
-        }) && !self.inert(node)
-        {
-            if matches!(kind, ReorderDrop(_)) {
-                self.engine
-                    .terminal_reorder(node, generation, &kind.format_payload())?;
-                return self.settle();
-            }
-            use exact_plan::{EventKind as Event, Value::Number};
-            let (event, args): (_, &[exact_plan::Value]) = match kind {
-                SwipeLeft => (Event::Swipeleft, &[]),
-                SwipeRight => (Event::Swiperight, &[]),
-                DoubleTap { x, y } => (
-                    Event::Dblclick,
-                    &[exact_plan::Value::record(vec![Number(x), Number(y)])],
-                ),
-                TransformRelease {
-                    x,
-                    y,
-                    scale,
-                    vx,
-                    vy,
-                    vscale,
-                } if [x, y, scale].iter().all(|&a| (a as f32).is_finite()) && scale as f32 > 0. => {
-                    (
-                        Event::Transformrelease,
-                        &[
-                            Number(x),
-                            Number(y),
-                            Number(scale),
-                            Number(vx),
-                            Number(vy),
-                            Number(vscale),
-                        ],
-                    )
-                }
-                LongPress => (Event::Longpress, &[]),
-                PanRelease { vx, vy } => (Event::Panrelease, &[Number(vx), Number(vy)]),
-                HeightRelease { height, velocity } => {
-                    (Event::Heightrelease, &[Number(height), Number(velocity)])
-                }
-                DetentRelease { target, velocity } if (target as f32).is_finite() => {
-                    (Event::Detentrelease, &[Number(target), Number(velocity)])
-                }
-                _ => return Ok(()),
-            };
-            self.engine.terminal_gesture(node, event, args)?;
-            self.settle()?;
-        }
-        Ok(())
-    }
-
-    pub fn hover(&mut self, node: u32, entered: bool) -> Result<(), String> {
-        if self
-            .companion
-            .nodes
-            .get(&node)
-            .is_some_and(|m| m.has_hover && !m.pointer_ignored)
-            && (!entered || !self.inert(node))
-        {
-            self.engine.terminal_hover(node, entered)?;
-            self.settle()?;
-        }
-        Ok(())
-    }
-
     pub(crate) fn finish_link(&mut self, fragment: Option<String>) -> Result<(), String> {
         if let Some(target) = fragment {
             self.aimed.push(Aim::Element(Aimed::Reveal, target));
@@ -1113,55 +1062,13 @@ where
         self.settle()
     }
 
-    fn menu_binding(&self, node: u32) -> Option<exact_core_engine::terminal_menus::Binding> {
-        self.companion
-            .menu_binding(&self.snapshot, node, &self.menus.stack, |n| {
-                self.navigation.covered(&self.snapshot, n)
-            })
-    }
-
-    fn menu_back(&mut self, repeat: bool) -> bool {
-        let depth = self.menus.stack.len();
-        if depth > 0 && !repeat {
-            self.dismiss_menu(depth - 1);
-        }
-        depth > 0
-    }
-
-    pub(crate) fn dismiss_menu(&mut self, depth: usize) {
-        self.menus.dismiss(depth);
-        self.project_panes();
-        self.stale = true;
-    }
-
-    fn close_dialog(&mut self, id: &str, request: bool) -> Result<(), String> {
-        let Some(node) = self.find(id) else {
-            return Ok(());
-        };
-        if !self.companion.open_modals.iter().any(|s| s == id) {
-            return Ok(());
-        }
-        if request {
-            self.prevented = false;
-            self.engine.terminal_dialog_event(node, true)?;
-            self.settle()?;
-            if self.prevented {
-                return Ok(());
-            }
-        }
-        if self.engine.close_terminal_modal_silently(id) {
-            self.engine.terminal_dialog_event(node, false)?;
-            self.settle()?;
-        }
-        Ok(())
-    }
-
     /// A native editor sees the same outstanding draft as a painted field.
     pub fn field_text(&self, node: u32) -> &str {
         field_value(&self.snapshot, &self.companion, &self.typed, node)
     }
 
-    /// Give the field `node` the text `text`, as typing it would.
+    /// Give the field `node` the text `text`, as typing it would. A native editor calls this
+    /// after it has applied `maxlength`, so that Undo can restore a longer text.
     pub fn enter(&mut self, node: u32, text: String) -> Result<(), String> {
         self.type_text(node, text);
         self.settle()
@@ -1227,8 +1134,16 @@ where
         self.given
             .retain(|source, _| held.binary_search(&source.as_str()).is_ok());
         self.stale |= self.given.len() != before;
+        #[cfg(feature = "artwork")]
+        let artwork = self.artwork.as_deref();
         #[cfg(feature = "web-reads")]
-        held.retain(|&source| !self.stills || !self.given.contains_key(source));
+        held.retain(|&source| {
+            #[cfg(feature = "artwork")]
+            if artwork.is_some_and(|all| all.artist.borrow().wants(source)) {
+                return true;
+            }
+            !self.stills || !self.given.contains_key(source)
+        });
         for source in held {
             if let Some(picture) = pictures(source) {
                 self.given.insert(source.to_string(), picture);
@@ -1256,7 +1171,7 @@ where
         };
         let title = self.snapshot.name(field).unwrap_or_default();
         let text = field_value(&self.snapshot, &self.companion, &self.typed, field);
-        self.typing = Some(field);
+        self.typing = Some(text.to_string());
         keyboard(&title, text, Typed::into(field, self.mailbox.clone()));
     }
 

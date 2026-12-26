@@ -2,23 +2,24 @@
 //! (`LLP 1191` S4a, `LLP 1243.002` D4).
 
 use crate::components::{
-    component_inputs, component_reads, reads_resource, ContextKey, SiteContexts,
+    component_inputs, component_reads, declares, reads_outer, reads_own_name, ContextKey,
+    SiteContexts,
 };
-use crate::components_frames::{bundled_family, style_prop_reads, style_results, SVG_INNER_TAGS};
-use contract_syntax::{is_scroll_document, Attr, Component, Expr, Node, Span, VisitSpans};
+use crate::components_frames::{Signatures, SVG_INNER_TAGS};
+use crate::components_inputs::{expanded_style_refusals, shared_inputs, text_menu_needs_caller};
+use contract_syntax::{is_scroll_document, Attr, Component, Expr, Node, Span};
 #[cfg(test)]
 use contract_types::Checked;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::mem::discriminant;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// Keep uses inline when lowering depends on an ancestor or a label needs the title text.
 /// Note: `button` and `list` are checked per-element below (bare `button` with
 /// `appearance="none"` and non-cell `list` with `listStyle="none"` do not taint
-/// pure-display bodies; `LLP 1243.002` D4).
+/// pure-display bodies; `LLP 1243.002` D4). A `canvas` changes only the look of a button
+/// ([`Lowerer::drawn_apart`](crate::Lowerer::drawn_apart)).
 const BAD_TAGS: &[&str] = &[
-    "canvas", "dialog", "dl", "g", "label", "ol", "option", "p", "select", "svg", "table", "text",
-    "time", "tr", "ul",
+    "dialog", "dl", "g", "label", "ol", "option", "p", "select", "svg", "table", "text", "time",
+    "tr", "ul",
 ];
 /// The element tags a compiled body may hold. Their lowering reads `parent_tag` only for
 /// a paragraph, `select`, table or SVG parent, which [`PLAIN`] and [`BAD_TAGS`] exclude.
@@ -41,6 +42,7 @@ const ROOTS: &[&str] = &["view", "column", "row", "text", "svg", "progress"];
 const PLACED_ATTRS: &[&str] = &[
     "-exact-menu-keys",
     "-exact-menu-remove",
+    "aria-actions",
     "contextTarget",
     "delete",
     "historyswipe",
@@ -108,443 +110,6 @@ fn display_only(c: &Component, classes: bool) -> bool {
         | Node::Hole(_) => false,
         _ => true,
     })
-}
-
-/// Each candidate's style attribute, by its place and name: its component, its rows, and whether
-/// it is a shorthand, whose only admission check is a colour chosen by the system's scheme.
-/// The sizes that calls give an element share the place of its `style`.
-type StyleRows<'a> = BTreeMap<
-    (contract_syntax::Span, &'a str),
-    (&'a str, &'static [exact_kernel_style::StyleId], bool),
->;
-
-/// The design's family tokens, folded only when a shared component's font needs them.
-type FamilyTokens<'f> = dyn Fn() -> &'f BTreeMap<String, Vec<String>> + 'f;
-
-#[derive(Default)]
-struct SharedInputs<'a> {
-    styles: StyleRows<'a>,
-    tint_props: BTreeSet<&'a str>,
-    hidden_prop: bool,
-    /// A size reads its number through another prop, such as a field of a record.
-    number_within: bool,
-}
-
-/// Whether AppKit decides from the caller's action to show the menu of a text in `c`.
-fn text_menu_needs_caller(
-    c: &Component,
-    types: &contract_types::ComponentTypes,
-    styles: &BTreeMap<&str, &[Attr]>,
-) -> bool {
-    let action = |ty| matches!(ty, &contract_types::Ty::Action(_));
-    types.props.iter().any(action)
-        && Node::walk(&c.view).any(|n| {
-            let Node::Element { tag, attrs, .. } = n else {
-                return false;
-            };
-            if tag != "text" || !attrs.iter().any(|a| a.name == "contextmenu") {
-                return false;
-            }
-            let style = |name: &str| styles.get(name).copied();
-            let Ok(class) = crate::class::rows(attrs, &style, &[]) else {
-                return true;
-            };
-            let rows = class.as_ref().map_or(&[][..], |(_, rows)| rows.as_slice());
-            attrs.iter().chain(rows).any(|row| {
-                row.name == "user-select" && !matches!(&row.value, Expr::Str(s, _) if s == "none")
-            })
-        })
-}
-
-fn shared_inputs<'a>(
-    c: &'a Component,
-    types: &contract_types::ComponentTypes,
-    all: &contract_types::Types,
-    file: &contract_syntax::File,
-    family_tokens: &FamilyTokens<'_>,
-    (keep_ids, strict): (bool, bool),
-    styles: &BTreeMap<&str, &[Attr]>,
-) -> Option<SharedInputs<'a>> {
-    use crate::{
-        tags::{self, AttrTarget},
-        values::{self, PropSyntax},
-    };
-    use contract_types::Ty;
-    if text_menu_needs_caller(c, types, styles) {
-        return None;
-    }
-    let mut inputs = SharedInputs::default();
-    let props: BTreeMap<_, _> = component_inputs(c)
-        .zip(&types.props)
-        .map(|(p, ty)| (p.name.as_str(), ty))
-        .collect();
-    let derives: BTreeMap<_, _> = c
-        .derives
-        .iter()
-        .map(|d| (d.name.as_str(), &d.expr))
-        .collect();
-    // A colour shows a state's start value, so it reads what that value reads.
-    let mut sources = derives.clone();
-    sources.extend(c.states.iter().map(|s| (s.name.as_str(), &s.expr)));
-    let scope = std::cell::OnceCell::new();
-
-    for node in Node::walk(&c.view) {
-        // The rows of `with style` land on elements, so they pass the same check.
-        let (tag, positional, attrs): (&str, &[Expr], &[Attr]) = match node {
-            Node::Element {
-                tag,
-                positional,
-                attrs,
-                ..
-            } => (tag, positional, attrs),
-            Node::WithStyle { attrs, .. } if strict => ("", &[], attrs),
-            _ => continue,
-        };
-        let reads_input = |value: &Expr| value.walk().any(|e| matches!(e, Expr::Ident(..)));
-        if positional.first().is_some_and(|value| {
-            tags::tag(tag)
-                .and_then(|tag| tag.positional)
-                .is_some_and(|prop| match values::prop_syntax(tag, prop) {
-                    PropSyntax::Value => false,
-                    PropSyntax::Symbol => !crate::components_frames::is_non_literal_symbol_expr(
-                        value, &props, &derives,
-                    ),
-                    _ => true,
-                })
-                && reads_input(value)
-        }) {
-            return None;
-        }
-        for a in attrs {
-            // The web publisher counts literal targets after substituting the caller's props.
-            // A shared declaration would hide repeated IDs from that check.
-            if keep_ids && a.name == "id" {
-                return None;
-            }
-            if matches!(
-                a.value,
-                Expr::Str(..) | Expr::Number(..) | Expr::Bool(..) | Expr::None(..)
-            ) {
-                continue;
-            }
-            let name = if let Some((state, row)) = contract_syntax::state::state_of(&a.name) {
-                if crate::states::literal_rows(state) && reads_input(&a.value) {
-                    return None;
-                }
-                row
-            } else {
-                &a.name
-            };
-            let literal = tags::requires_authored_value(name)
-                || matches!(name, "a11y-merge" | "-exact-safe-area-extend" | "accept")
-                || (name == "type" && !contract_syntax::text_input_type(&a.value));
-            if literal && reads_input(&a.value) {
-                return None;
-            }
-            let Some(target) = tags::attr(name) else {
-                continue;
-            };
-            let operands = || style_results(&a.value).flat_map(Expr::walk);
-            match target {
-                AttrTarget::Prop(prop) | AttrTarget::InvertedBoolProp(prop) => {
-                    let syntax = values::prop_syntax(name, prop);
-                    if syntax == PropSyntax::Value
-                        || !operands().any(|e| matches!(e, Expr::Ident(..)))
-                    {
-                        continue;
-                    }
-                    match syntax {
-                        PropSyntax::AriaBool => {}
-                        PropSyntax::AriaWords(_, words) if values::aria_takes_bool(words) => {}
-                        _ => return None,
-                    }
-                    // A constant derive can inline to a string that needs checking or rewriting.
-                    let reads = style_prop_reads(&a.value, &derives)?;
-                    if reads.is_empty()
-                        || !reads
-                            .iter()
-                            .all(|id| matches!(props.get(id), Some(Ty::Bool)))
-                    {
-                        return None;
-                    }
-                    // Label extraction skips a literal aria-hidden=true after substitution.
-                    if name == "aria-hidden" && matches!(a.value, Expr::Ident(..)) {
-                        inputs.hidden_prop = true;
-                    }
-                    continue;
-                }
-                AttrTarget::Styles(_) | AttrTarget::Flex | AttrTarget::Shorthand => {}
-                _ => continue,
-            }
-            let syntax = values::style_syntax(&target);
-            if (syntax != values::StyleSyntax::Value || !props.is_empty())
-                && operands().any(|e| matches!(e, Expr::Ident(..)))
-            {
-                let colour =
-                    matches!(&target, AttrTarget::Styles(rows) if values::scheme_colours(rows));
-                let read = style_prop_reads(&a.value, if colour { &sources } else { &derives });
-                if syntax != values::StyleSyntax::Value
-                    && !(syntax == values::StyleSyntax::Sides
-                        && read.as_ref().is_some_and(|read| {
-                            crate::components_frames::is_numeric_only_sides_expr(
-                                &a.value, &props, read,
-                            )
-                        }))
-                {
-                    return None;
-                }
-                let is_number = || {
-                    let scope = scope.get_or_init(|| all.component_scope(c, types).for_probe());
-                    contract_types::infer(&a.value, scope, &all.shapes) == Ok(Ty::Number)
-                };
-                let number_props = read.as_ref().is_some_and(|read| {
-                    let mut types = read.iter().filter_map(|name| props.get(name));
-                    types.all(|ty| **ty == Ty::Number)
-                });
-                if !number_props {
-                    if is_number() {
-                        inputs.number_within = true;
-                    } else if let (AttrTarget::Styles(rows), Some(_)) = (&target, read) {
-                        let prop = crate::components_svg_tint::direct_svg_tint_prop(
-                            tag, a, rows, &props, &derives,
-                        )?;
-                        inputs.tint_props.insert(prop);
-                    } else {
-                        return None;
-                    }
-                }
-            }
-            if let AttrTarget::Styles(rows) = target {
-                // Inline lowering resolves the element's family, including a class's
-                // family, before validating literal weights and styles.
-                use exact_kernel_style::StyleId;
-                if !file.fonts.is_empty()
-                    && rows
-                        .iter()
-                        .any(|row| matches!(row, StyleId::FontWeight | StyleId::FontStyle))
-                    && bundled_family(file, family_tokens(), attrs)
-                {
-                    return None;
-                }
-                inputs
-                    .styles
-                    .insert((a.span, a.name.as_str()), (&c.name, rows, false));
-            }
-            // Inline lowering checks each part of a shorthand chosen by a branch; a branch on
-            // the system's scheme is refused there as it is for a longhand colour.
-            if let (AttrTarget::Shorthand, Expr::Ternary(..)) = (target, &a.value) {
-                let rows = crate::shorthands::rows(name);
-                if values::scheme_colours(rows) {
-                    inputs
-                        .styles
-                        .insert((a.span, a.name.as_str()), (&c.name, rows, true));
-                }
-            }
-        }
-    }
-    if inputs.hidden_prop && crate::a11y_merge::needs_pass(&c.view) {
-        return None;
-    }
-    if !inputs.tint_props.is_empty()
-        && !crate::components_svg_tint::is_self_contained_svg_component(c)
-    {
-        return None;
-    }
-    Some(inputs)
-}
-
-/// Keep literals and bare names out of the expression cache.
-#[derive(PartialEq, Eq, Hash)]
-enum StyleLeaf<'a> {
-    Number(u64),
-    String(&'a str),
-    Bool(bool),
-    Ident(&'a str),
-}
-
-fn normalize_lifted_idents<'a>(value: &mut Expr, lifted: &mut impl FnMut(&str) -> Option<&'a str>) {
-    if let Expr::Ident(name, _) = value {
-        if let Some(first) = lifted(name) {
-            first.clone_into(name);
-        }
-    } else {
-        for child in value.operands_mut() {
-            normalize_lifted_idents(child, lifted);
-        }
-    }
-}
-
-/// Group expansions by their literals and names. Only equal expressions
-/// share a check, even when different patterns fall in the same bucket.
-fn style_bucket(value: &Expr) -> u64 {
-    let mut hash = DefaultHasher::new();
-    for e in value.walk() {
-        discriminant(e).hash(&mut hash);
-        match e {
-            Expr::Number(n, _) => n.to_bits().hash(&mut hash),
-            Expr::Bool(b, _) => b.hash(&mut hash),
-            Expr::Str(s, _) | Expr::Ident(s, _) | Expr::Call(s, ..) | Expr::Member(_, s, _) => {
-                s.hash(&mut hash)
-            }
-            Expr::Binary(op, ..) => discriminant(op).hash(&mut hash),
-            Expr::Unary(op, ..) => discriminant(op).hash(&mut hash),
-            _ => {}
-        }
-    }
-    hash.finish()
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct StyleCheck<'a> {
-    attr: &'a str,
-    written: bool,
-    rows: &'static [exact_kernel_style::StyleId],
-    shorthand: bool,
-    site: Option<Span>,
-}
-
-fn expanded_style_refusals<'a>(
-    file: &'a contract_syntax::File,
-    types: &contract_types::Types,
-    expanded: &contract_syntax::Expanded,
-    candidates: &StyleRows<'a>,
-    folding: impl FnOnce() -> Option<&'a exact_forma::Folding>,
-    #[cfg(test)] work: &mut AdmissionWork,
-) -> BTreeSet<&'a str> {
-    let mut refused = BTreeSet::new();
-    if candidates.is_empty() {
-        return refused;
-    }
-    #[cfg(test)]
-    {
-        work.walks += 1;
-    }
-    // Lowering declares these with the design, after admission: bind this file's own
-    // profiles, axes and tokens, never what an earlier compile on this thread left.
-    let _profiles = exact_kernel_style::style::profiled::declarations(
-        file.color_profiles.iter().filter_map(|p| {
-            let descriptor = |name: &str| {
-                p.attrs
-                    .iter()
-                    .find_map(|a| match (&a.value, a.name == name) {
-                        (Expr::Str(value, _), true) if !value.is_empty() => Some(value.as_str()),
-                        _ => None,
-                    })
-            };
-            let intent = descriptor("rendering-intent").unwrap_or("relative-colorimetric");
-            Some((p.name.as_str(), descriptor("src")?, intent))
-        }),
-    );
-    let mut cx = crate::cx::LowerCx::default();
-    crate::theme::bind_axes(&mut cx, file);
-    let (_theme, _) = crate::theme::lint_scope_folded(&mut cx, file, folding());
-    let root = &expanded.root;
-    let scope = types
-        .component_scope(root, &types.components[0])
-        .for_probe();
-    // Use one representative name per typed declaration. A view binder or
-    // another component's declaration can have the same written name.
-    let has_lifted = crate::components_frames::has_lifted(expanded);
-    let mut first_names = HashMap::new();
-    let mut lifted = |name: &str| {
-        use contract_types::Ref;
-        if !has_lifted || !name.contains('#') {
-            return None;
-        }
-        let (binding, ty) = scope.lookup(name)?;
-        let (name, span) = match binding {
-            Ref::Slot(i) => {
-                let state = &root.states[i as usize];
-                (&state.name, state.span)
-            }
-            Ref::Resource(i) => {
-                let resource = &root.resources[i as usize];
-                (&resource.name, resource.span)
-            }
-            Ref::Mutation(i) => {
-                let mutation = &root.mutations[i as usize];
-                (&mutation.name, mutation.span)
-            }
-            _ => return None,
-        };
-        let (first, first_ty) = first_names.entry(span).or_insert((name, ty));
-        (*first_ty == ty).then_some(first.as_str())
-    };
-    let mut leaves = HashMap::new();
-    let mut expressions: HashMap<(StyleCheck, u64), Vec<(Expr, bool)>> = HashMap::new();
-    for node in Node::walk(&root.view) {
-        #[cfg(test)]
-        {
-            work.nodes += 1;
-        }
-        let (Node::Element { attrs, .. } | Node::WithStyle { attrs, .. }) = node else {
-            continue;
-        };
-        for a in attrs {
-            let attr = a.name.as_str();
-            let Some(&(name, rows, shorthand)) = candidates.get(&(a.span, attr)) else {
-                continue;
-            };
-            if refused.contains(name) {
-                continue;
-            }
-            let leaf = match &a.value {
-                Expr::Number(n, _) => Some(StyleLeaf::Number(n.to_bits())),
-                Expr::Str(s, _) => Some(StyleLeaf::String(s)),
-                Expr::Bool(b, _) => Some(StyleLeaf::Bool(*b)),
-                Expr::Ident(id, _) => Some(StyleLeaf::Ident(lifted(id).unwrap_or(id))),
-                _ => None,
-            };
-            let key = StyleCheck {
-                attr,
-                written: a.written,
-                rows,
-                shorthand,
-                site: (!types.shapes.site_independent(&a.value)).then_some(a.span),
-            };
-            let check = || {
-                #[cfg(test)]
-                {
-                    work.style_checks += 1;
-                }
-                if shorthand {
-                    return crate::values::scheme_colour(a, rows).is_err();
-                }
-                let ty = contract_types::infer(&a.value, &scope, &types.shapes)
-                    .unwrap_or(contract_types::Ty::Unknown);
-                crate::values::check_style_value(&cx, a, rows, &ty, &[], &scope, &types.shapes)
-                    .is_err()
-            };
-            // An invalid value keeps every component that uses it inline for diagnostics.
-            let fails = if let Some(leaf) = leaf {
-                *leaves.entry((key, leaf)).or_insert_with(check)
-            } else {
-                let mut value = a.value.clone();
-                value.visit_spans(&mut |span| *span = Span::default());
-                if has_lifted {
-                    normalize_lifted_idents(&mut value, &mut lifted);
-                }
-                let seen = expressions.entry((key, style_bucket(&value))).or_default();
-                #[cfg(test)]
-                {
-                    work.style_probes += seen.len();
-                }
-                let cached = seen
-                    .iter()
-                    .find(|(other, _)| *other == value)
-                    .map(|(_, fails)| *fails);
-                let fails = cached.unwrap_or_else(check);
-                if cached.is_none() {
-                    seen.push((value, fails));
-                }
-                fails
-            };
-            if fails {
-                refused.insert(name);
-            }
-        }
-    }
-    refused
 }
 
 #[cfg(test)]
@@ -638,7 +203,8 @@ fn use_contexts<'a>(
     task_frames: &BTreeMap<String, Span>,
     styles: &BTreeMap<&str, &[Attr]>,
     svg_tint_props: &BTreeMap<String, BTreeSet<String>>,
-    untyped_actions: &BTreeMap<&str, BTreeSet<&str>>,
+    untyped_actions: &BTreeMap<&str, Signatures<'_>>,
+    boxed: &dyn Fn(&str) -> bool,
     strict: bool,
 ) -> UseContexts<'a> {
     let scoped = |v: &Expr| matches!(v, Expr::Str(r, _) if r == "alertdialog");
@@ -653,23 +219,23 @@ fn use_contexts<'a>(
         let index = actions.get_or_init(|| {
             crate::root_names::first(caller.actions.iter().map(|a| a.name.as_str()))
         });
-        props.iter().all(|prop| {
+        props.iter().all(|(prop, params)| {
             args.iter()
                 .find(|a| a.name == *prop)
                 .and_then(|a| crate::components_frames::split_action_arg(&a.value))
                 .is_some_and(|(target, bound)| {
-                    index
-                        .get(target)
-                        .is_some_and(|&i| caller.actions[i].params.len() == bound.len())
+                    index.get(target).is_some_and(|&i| {
+                        caller.actions[i].params.len() == bound.len() + params.len()
+                    })
                 })
         })
     };
-    // (node, nearest element plain, nearest element popover, under a11y-merge, bad ancestor, styled virtual cell)
+    // (node, nearest element plain, nearest element popover, under a11y-merge, bad ancestor, styled virtual cell, in a canvas)
     let mut stack: Vec<_> = (caller.view.iter().rev())
-        .map(|n| (n, false, false, false, false, false))
+        .map(|n| (n, false, false, false, false, false, false))
         .collect();
-    while let Some((n, plain, pop, merged, bad, cell)) = stack.pop() {
-        let (plain, pop, merged, bad, cell) = match n {
+    while let Some((n, plain, pop, merged, bad, cell, canvas)) = stack.pop() {
+        let (plain, pop, merged, bad, cell, canvas) = match n {
             Node::Use {
                 name,
                 args,
@@ -684,7 +250,11 @@ fn use_contexts<'a>(
                     (None, Some("unproved_tint"))
                 } else if holds_page(children) {
                     (None, Some("page_scroll"))
-                } else if plain && !bad && (!cell || task_frames.contains_key(name)) {
+                } else if plain
+                    && !bad
+                    && !(canvas && boxed(name))
+                    && (!cell || task_frames.contains_key(name))
+                {
                     (
                         Some(ContextKey {
                             popover_child: pop,
@@ -704,12 +274,12 @@ fn use_contexts<'a>(
                         children
                             .iter()
                             .rev()
-                            .map(|c| (c, plain, pop, merged, bad, cell)),
+                            .map(|c| (c, plain, pop, merged, bad, cell, canvas)),
                     );
                 }
                 continue;
             }
-            Node::WithStyle { .. } => (plain, pop, merged, bad || strict, cell),
+            Node::WithStyle { .. } => (plain, pop, merged, bad || strict, cell, canvas),
             Node::Element { tag, attrs, .. } => {
                 let bad_button =
                     tag == "button" && !attr_is_literal(attrs, styles, "appearance", "none");
@@ -732,15 +302,16 @@ fn use_contexts<'a>(
                         || bad_a11y_merge
                         || attrs.iter().any(|a| a.name == "role" && scoped(&a.value)),
                     cell || virtual_cell,
+                    canvas || tag == "canvas",
                 )
             }
-            _ => (plain, pop, merged, bad, cell),
+            _ => (plain, pop, merged, bad, cell, canvas),
         };
         for kids in n.child_lists().into_iter().rev() {
             stack.extend(
                 kids.iter()
                     .rev()
-                    .map(|c| (c, plain, pop, merged, bad, cell)),
+                    .map(|c| (c, plain, pop, merged, bad, cell, canvas)),
             );
         }
     }
@@ -859,7 +430,8 @@ pub(crate) fn prepare(
         capture_callers,
         false,
         None,
-        &mut false,
+        &mut BTreeSet::new(),
+        &Default::default(),
         work,
     )
 }
@@ -892,8 +464,8 @@ fn needs_expanded_ids(file: &contract_syntax::File, expanded: &contract_syntax::
     })
 }
 
-/// With `apart`, the components that draw `children` at more than one place expand. Without it,
-/// admission sets `apart` when only that can give the page's types.
+/// The components in `apart` expand. When only that can give the page's types, admission adds those
+/// that draw `children` at more than one place and returns `None`.
 pub(crate) fn prepare_with_expanded_tier(
     file: &contract_syntax::File,
     types: &contract_types::Types,
@@ -901,7 +473,8 @@ pub(crate) fn prepare_with_expanded_tier(
     capture_callers: bool,
     allow_frames: bool,
     mut census: Option<&mut crate::FramingCensus>,
-    apart: &mut bool,
+    apart: &mut BTreeSet<String>,
+    options: &crate::LowerOptions,
     #[cfg(test)] work: &mut AdmissionWork,
 ) -> Option<Prepared> {
     // Without the checks that `keep_keyed_calls` leaves out, a shared body can lose a style or
@@ -990,7 +563,7 @@ pub(crate) fn prepare_with_expanded_tier(
     };
     let placed_vars = crate::var_tokens::placed(file);
     let repeats = crate::components_frames::draw_children_twice(&file.components);
-    let expands = |name: &str| *apart && repeats.contains(name);
+    let expands = |name: &str| repeats.contains(name) && apart.contains(name);
     let page_roots = contract_types::page_roots(file, types);
     let mut keep = BTreeSet::new();
     let mut no_label_template = BTreeSet::new();
@@ -998,11 +571,22 @@ pub(crate) fn prepare_with_expanded_tier(
     let mut untyped_actions = BTreeMap::new();
     let mut svg_tint_props: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (ci, c) in file.components.iter().enumerate().skip(1) {
-        let min_count = if single_use(&c.name) { 1 } else { 2 };
+        let min_count = if single_use(&c.name) {
+            1
+        } else {
+            crate::components_frames::min_uses(c, false)
+        };
         let count = use_counts.get(c.name.as_str()).copied().unwrap_or(0);
         if count < min_count {
             if let Some(cs) = census.as_deref_mut() {
-                cs.reject(&c.name, if count == 0 { "unused" } else { "single-use" });
+                cs.reject(
+                    &c.name,
+                    match count {
+                        0 => "unused",
+                        1 => "single-use",
+                        _ => "insufficient-context-uses",
+                    },
+                );
             }
             continue;
         }
@@ -1028,8 +612,8 @@ pub(crate) fn prepare_with_expanded_tier(
         let typed = (ct.props.iter())
             .all(|t| !matches!(t, contract_types::Ty::Action(_)) && t.is_complete())
             && ct.derives.iter().all(contract_types::Ty::is_complete);
-        let candidate = if expands(&c.name) {
-            Err("repeated-children")
+        let candidate = if apart.contains(&c.name) {
+            Err("apart")
         } else if placed_vars.contains(c.name.as_str()) {
             Err("scoped-property")
         } else if page_roots.contains(c.name.as_str()) && !single_use(&c.name) {
@@ -1041,13 +625,14 @@ pub(crate) fn prepare_with_expanded_tier(
         } else if !c.tasks.is_empty() && !c.supports_frame_tasks(keeps_task(c)) {
             Err("task-needs-inline-owner")
         } else if stateless && typed && display_only(c, classes.is_some()) {
-            Ok((false, BTreeSet::new()))
+            Ok((false, Signatures::new()))
         } else if inline_edits.contains(&c.name) {
             Err("shared-record-edit")
         } else if allow_frames {
             crate::components_frames::framed_candidate(
                 c,
                 ct,
+                types,
                 classes,
                 (keyed.contains(c.name.as_str()), strict),
             )
@@ -1102,6 +687,11 @@ pub(crate) fn prepare_with_expanded_tier(
     // A shared body can hold a copy of a child that is not shared. The copy lowers without
     // the caller's values, so its inputs pass the same check.
     let mut copied = BTreeSet::new();
+    let router_of = |c: &Component| {
+        let routed = types.shapes.route_components.contains(&c.name);
+        types.shapes.route_slot.as_deref().filter(|_| routed)
+    };
+    let reads_router = |c: &Component| router_of(c).is_some_and(|name| reads_outer(c, name));
     if allow_frames && strict {
         let kept = file.components.iter().filter(|c| keep.contains(&c.name));
         let held: BTreeSet<&str> = kept
@@ -1110,11 +700,7 @@ pub(crate) fn prepare_with_expanded_tier(
         for (c, ct) in file.components.iter().zip(&types.components).skip(1) {
             // Only the root owns the router, which a component that a route names can read.
             if !held.contains(c.name.as_str())
-                || types.shapes.route_components.contains(&c.name)
-                    && file
-                        .routes
-                        .as_ref()
-                        .is_some_and(|r| crate::components_frames::mentions(c, &r.slot))
+                || reads_router(c)
                 || !crate::components_frames::copyable(c, classes)
             {
                 continue;
@@ -1156,17 +742,39 @@ pub(crate) fn prepare_with_expanded_tier(
         // A wheel veto depends on the caller's action, even through a wrapper.
         let wheel = |a: &Attr| a.name == "wheel";
         let wheel = |n: &Node| matches!(n, Node::Element { attrs, .. } if attrs.iter().any(wheel));
-        let bodies = file.components.iter().zip(&types.components);
-        let plain = bodies.filter(|(c, ct)| {
+        let plain = file.components.iter().zip(&types.components);
+        let plain = plain.filter(|(c, ct)| {
             !Node::walk(&c.view).any(wheel) && !text_menu_needs_caller(c, ct, &style_map)
         });
         copied = plain.map(|(c, _)| c.name.as_str()).collect();
     }
+    // A child copied into a shared wrapper also loses the caller's ancestors.
+    copied.retain(|name| !placed_vars.contains(name) && !expands(name));
+    // A copy reads the router by name, so a body that gives the name to another value cannot
+    // hold one. A router that the body declares under the name serves the copy.
+    let bodies = || file.components.iter().zip(&types.components);
+    let readers: BTreeSet<&str> = bodies()
+        .filter(|(c, _)| copied.contains(c.name.as_str()) && reads_router(c))
+        .map(|(c, _)| c.name.as_str())
+        .collect();
+    let router = (types.shapes.route_slot.as_deref()).filter(|_| !readers.is_empty());
+    let hides = |c: &Component, ct: &contract_types::ComponentTypes, name: &str| {
+        declares(c, name)
+            && !matches!(
+                types.component_scope(c, ct).lookup(name),
+                Some((_, contract_types::Ty::Record(record))) if record == "Router"
+            )
+    };
+    let hiders: BTreeSet<&str> = bodies()
+        .filter(|(c, ct)| router.is_some_and(|name| hides(c, ct, name)))
+        .map(|(c, _)| c.name.as_str())
+        .collect();
+    let may_copy = |holder: &str, child: &str| {
+        copied.contains(child) && !(readers.contains(child) && hiders.contains(holder))
+    };
     if allow_frames {
         let before = census.is_some().then(|| keep.clone());
-        // A child copied into a shared wrapper also loses the caller's ancestors.
-        copied.retain(|name| !placed_vars.contains(name) && !expands(name));
-        crate::components_frames::prune_nested_dag(file, &mut keep, &copied);
+        crate::components_frames::prune_nested_dag(file, &mut keep, &may_copy);
         if let Some(before) = before {
             crate::components_census::record_pruned(
                 census.as_deref_mut(),
@@ -1191,8 +799,9 @@ pub(crate) fn prepare_with_expanded_tier(
             continue;
         }
         if let Ok(tmpl) = crate::a11y_merge::component_template(file, c) {
-            // The caller that builds the merged label cannot see a child's resource names.
-            if !tmpl.as_ref().is_some_and(|e| reads_resource(c, e)) {
+            // The caller that builds the merged label cannot see these names of a child.
+            let router = router_of(c).filter(|name| !declares(c, name));
+            if !tmpl.as_ref().is_some_and(|e| reads_own_name(c, router, e)) {
                 a11y_templates.insert(c.name.clone(), tmpl);
             }
         }
@@ -1200,6 +809,12 @@ pub(crate) fn prepare_with_expanded_tier(
     // Selective per-use-site retention (`LLP 1243.002` D4):
     // Retain every `(name, ContextKey)` variant with `>= min_uses` (capped at 2 variants per
     // component) while selectively inlining singleton, tainted, or unproved-tint sites.
+    let icons: BTreeMap<&str, _> = (file.components.iter())
+        .filter(|c| keep.contains(&c.name))
+        .filter_map(|c| Some((c.name.as_str(), crate::components_drawings::drawings(c)?)))
+        .collect();
+    // The look of a button that stays in a call cannot be compared.
+    let boxed = |name: &str| options.in_canvas.contains(name) || !expanded.unexpanded.is_empty();
     let mut allowed_sites: Option<SiteContexts> = None;
     loop {
         if keep.is_empty() {
@@ -1224,8 +839,21 @@ pub(crate) fn prepare_with_expanded_tier(
             &style_map,
             &svg_tint_props,
             &untyped_actions,
+            &boxed,
             strict,
         );
+        // A key on another call can keep the frame of a page's component. The page's own call still
+        // expands, so that its root element carries the visit's key.
+        if let Some(routes) = &file.routes {
+            for (name, at) in crate::components_frames::page_calls(&ex.root.view, &routes.slot) {
+                let sites = contexts.get_mut(name).filter(|_| page_roots.contains(name));
+                for (span, context, why) in sites.into_iter().flatten() {
+                    if *span == at {
+                        (*context, *why) = (None, Some("page-root"));
+                    }
+                }
+            }
+        }
         let mut body_called: BTreeSet<&str> = BTreeSet::new();
         let mut body_sites = Vec::new();
         if allow_frames {
@@ -1237,6 +865,7 @@ pub(crate) fn prepare_with_expanded_tier(
                         &style_map,
                         &svg_tint_props,
                         &untyped_actions,
+                        &boxed,
                         strict,
                     );
                     for (name, list) in body_ctxs {
@@ -1272,10 +901,12 @@ pub(crate) fn prepare_with_expanded_tier(
                 by_ctx.entry(ctx).or_default().push(span);
             }
             let had_valid_ctx = !by_ctx.is_empty();
-            let min_uses = if single_use(name) || body_called.contains(name.as_str()) {
+            let min_uses = if single_use(name) {
                 1
             } else {
-                2
+                let nested = body_called.contains(name.as_str());
+                let c = file.components.iter().find(|c| c.name == *name);
+                c.map_or(2, |c| crate::components_frames::min_uses(c, nested))
             };
             let mut groups: Vec<(ContextKey, Vec<Span>)> = by_ctx
                 .into_iter()
@@ -1307,6 +938,7 @@ pub(crate) fn prepare_with_expanded_tier(
                     .or_insert(merged);
             }
             let mut kept_any = false;
+            let mut dropped = crate::components_census::site_drop_reason(all, had_valid_ctx, true);
             for (ctx, spans) in groups {
                 let clean: Vec<Span> = spans
                     .into_iter()
@@ -1314,6 +946,15 @@ pub(crate) fn prepare_with_expanded_tier(
                     .collect();
                 if clean.len() < min_uses {
                     continue;
+                }
+                if let Some(drawings) = icons.get(name.as_str()) {
+                    let bodies = called.iter().skip(1).filter(|c| keep.contains(&c.name));
+                    let nodes =
+                        Node::walk(&ex.root.view).chain(bodies.flat_map(|c| Node::walk(&c.view)));
+                    if !drawings.repay(name, &clean, nodes, options.web_target) {
+                        dropped = "conditional-svg";
+                        continue;
+                    }
                 }
                 kept_any = true;
                 defs.insert((name.clone(), ctx), ());
@@ -1324,15 +965,12 @@ pub(crate) fn prepare_with_expanded_tier(
             if kept_any {
                 next_keep.insert(name.clone());
             } else if let Some(cs) = census.as_deref_mut() {
-                cs.drop_candidate(
-                    name,
-                    crate::components_census::site_drop_reason(all, had_valid_ctx, true),
-                );
+                cs.drop_candidate(name, dropped);
             }
         }
         if allow_frames {
             let before = census.is_some().then(|| next_keep.clone());
-            crate::components_frames::prune_nested_dag(file, &mut next_keep, &copied);
+            crate::components_frames::prune_nested_dag(file, &mut next_keep, &may_copy);
             if let Some(before) = before {
                 crate::components_census::record_pruned(
                     census.as_deref_mut(),
@@ -1361,7 +999,7 @@ pub(crate) fn prepare_with_expanded_tier(
             SiteStep::Inline { names, nested } => {
                 next_keep.retain(|name| !names.contains(name.as_str()));
                 if allow_frames {
-                    crate::components_frames::prune_nested_dag(file, &mut next_keep, &copied);
+                    crate::components_frames::prune_nested_dag(file, &mut next_keep, &may_copy);
                 }
                 let dropped = keep.difference(&next_keep);
                 if keep.len() == next_keep.len()
@@ -1406,16 +1044,22 @@ pub(crate) fn prepare_with_expanded_tier(
             }
             return None;
         }
-        let Ok(types) = crate::components_frames::project_types(expanded, types, &ex, false) else {
+        let Ok(projected) = crate::components_frames::project_types(expanded, types, &ex, false)
+        else {
             if let Some(cs) = census.as_deref_mut() {
                 cs.reject_all_unset("type-projection-fallback");
             }
             // A kept call holds its `children` once, however many places draw them.
-            *apart = !*apart && !repeats.is_empty();
+            apart.extend(repeats.into_iter().map(str::to_owned));
             return None;
         };
         return Some(Prepared {
-            types,
+            types: crate::components_frames::with_signatures(
+                file,
+                types,
+                projected,
+                &untyped_actions,
+            ),
             expanded: ex,
             called,
             defs,

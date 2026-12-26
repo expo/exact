@@ -92,6 +92,9 @@ pub(crate) struct Built {
     staged_menus: Option<Vec<exact_scene::ContextMenu>>,
     #[cfg(exact_native)]
     links: Option<exact_core_plan::native_tables::NativeTables>,
+    /// Whether a reorder list reads one of the changed rows.
+    #[cfg(exact_native)]
+    list_changed: bool,
     #[cfg(test)]
     defects: Defects,
 }
@@ -310,24 +313,6 @@ impl Built {
         }
     }
 
-    /// A splice keeps each surviving node under the same parent. A held target
-    /// can still move with a wrapper or gain or lose a snapping ancestor.
-    #[cfg(exact_native)]
-    pub(crate) fn keeps_snap(&self, last: &Projection) -> bool {
-        self.rows.snapports.is_empty()
-            && !self
-                .rebuilt_removals
-                .iter()
-                .any(|r| r.table == Table::SnapPort as u32)
-            && self.items.iter().all(|(i, next)| {
-                let old = &last.tables.items[*i];
-                old.children.is_empty()
-                    || next.children.is_empty()
-                    || (old.node.kind, old.node.x, old.node.y)
-                        == (next.node.kind, next.node.x, next.node.y)
-            })
-    }
-
     #[cfg(exact_native)]
     pub(crate) fn stage_nav(
         &mut self,
@@ -434,7 +419,7 @@ impl Built {
     /// Install the revision's rows in the last projection once it is published: the host
     /// numbers, the rebuilt and removed rows, each splice, and the place of
     /// every row a splice moved.
-    pub(crate) fn install(
+    pub(crate) fn install<const SELECT: u32>(
         mut self,
         core: &exact_core::CoreSession,
         numbers: &mut NodeNumbers,
@@ -514,7 +499,7 @@ impl Built {
         });
         #[cfg(exact_native)]
         {
-            if let Some(nav) = &mut last.nav {
+            if let Some(nav) = crate::native::with_bar::<SELECT, _>(last.nav.as_mut()) {
                 for &(_, node, _) in &self.removed {
                     nav.remove(node);
                 }
@@ -537,7 +522,7 @@ impl Built {
                 }
             }
             if !self.nav_unchanged || rebuild_dialogs {
-                last.publish_bars_and_dialogs(
+                last.publish_bars_and_dialogs::<SELECT>(
                     core,
                     numbers,
                     pushed,
@@ -552,6 +537,21 @@ impl Built {
 }
 
 impl<const SELECT: u32> Sites<SELECT> {
+    /// Whether the snap and reorder rows of the nodes that `built` keeps stand. A splice
+    /// keeps each surviving node under the same parent.
+    #[cfg(exact_native)]
+    pub(crate) fn keeps_scene_wide(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        numbers: &NodeNumbers,
+        last: &Projection,
+        built: &Built,
+    ) -> bool {
+        let (items, rows, removals) = (&built.items, &built.rows, &built.rebuilt_removals);
+        (!self.reorder || !built.list_changed && self.keeps_lists(core, numbers, last))
+            && (!self.snap || self.keeps_snap(core, numbers, last, items, rows, removals))
+    }
+
     /// Structural edits can append parents after the delta's sorted rows.
     #[cfg(exact_tier2_text)]
     fn add_text_ancestors(
@@ -1009,6 +1009,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                 .map(|(_, children)| children);
             self.rebuild(
                 core,
+                #[cfg(exact_native)]
+                numbers,
                 last,
                 i,
                 node,
@@ -1036,7 +1038,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         nav_children: Option<&[u32]>,
         built: &mut Built,
     ) -> Result<(), String> {
-        if self.navigation {
+        if const { SELECT & exact_core_plan::NATIVE_BAR != 0 } && self.navigation {
             let site = self.site(core, host.row.id).ok_or("missing mounted site")?;
             let update = crate::native::Navigation::extract(
                 node,
@@ -1118,8 +1120,11 @@ impl<const SELECT: u32> Sites<SELECT> {
             self.stage_native_host(core, node, &host, Some(&host.children), built)?;
             let sides = built.fresh_rows.get_or_insert_with(Box::default);
             #[cfg(exact_native)]
-            if self.local_snap() {
-                self.snap_row(core, &reader, &host.row, sides);
+            {
+                built.list_changed |= self.reorder && self.starts_reorder(&host.row);
+                if self.snap {
+                    self.snap_row(core, &reader, &host.row, sides);
+                }
             }
             let item = self.row(core, host, sides)?;
             core.table_work().count(|c| c.sites_projected += 1);
@@ -1134,6 +1139,7 @@ impl<const SELECT: u32> Sites<SELECT> {
     fn rebuild(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
+        #[cfg(exact_native)] numbers: &NodeNumbers,
         last: &Projection,
         i: usize,
         node: u32,
@@ -1155,7 +1161,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_native)]
         {
             self.stage_native_host(core, node, &host, children.as_deref(), built)?;
-            if self.local_snap() {
+            let reordered = children.is_some();
+            built.list_changed |=
+                self.reorder && self.reads_reorder(core, numbers, last, &host.row, reordered);
+            self.keep_reorder(node, &last.tables.sides, fresh);
+            if self.snap {
                 self.snap_row(core, &core.reader(), &host.row, fresh);
             }
         }

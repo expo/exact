@@ -1,4 +1,4 @@
-const refNames=['aria-controls','aria-describedby','aria-labelledby','aria-activedescendant','popovertarget','commandfor','data-transformdragfor'/*interest{*/,'data-exact-interestfor'/*}else{*//*}interest*/];
+const refNames=['aria-actions','aria-controls','aria-describedby','aria-labelledby','aria-activedescendant','popovertarget','commandfor','data-transformdragfor'/*interest{*/,'data-exact-interestfor'/*}else{*//*}interest*/];
 const refAttrs=refNames.map(name=>'data-exact-ref-'+name);
 const refSelector=refAttrs.map(name=>'['+name+']').join(',');
 
@@ -15,7 +15,8 @@ function mountedDialog([command,id],key){
   refreshFocusRecords(focusObserver.takeRecords());
   const node=mountedTarget(id,key,true);
   if(!(node instanceof HTMLDialogElement)||node.matches(':popover-open'))return;
-  /*exits{*/if(command==='showModal')node.dispatchEvent(new Event('exact-open'));
+  /*exits{*//*bound-dialog{*/if(command==='showModal')endBoundExit(node);
+  /*}else{*//*}bound-dialog*/if(command==='showModal')node.dispatchEvent(new Event('exact-open'));
   /*}else{*//*}exits*/if(command==='showModal'&&!node.open)node.showModal();
   else if(command==='close'&&node.open/*exits{*/&&node.dispatchEvent(new Event('exact-close',{cancelable:true}))/*}else{*//*}exits*/)node.close();
 }
@@ -52,11 +53,11 @@ function mountedReferences(records){
       const names=[];
       for(const id of ids){
         const target=mountedTarget(id,node.dataset.k?.replace(/^n[0-9]+/,''));
-        if(!target)break;
+        if(!target){if(i)break;continue;}
         names.push(target.id);
       }
       const name=refNames[i];
-      if(!ids.length||names.length!==ids.length||i>=3&&ids.length>1)node.removeAttribute(name);
+      if(!names.length||i&&(names.length!==ids.length||i>=4&&ids.length>1))node.removeAttribute(name);
       else if(node.getAttribute(name)!==names.join(' '))node.setAttribute(name,names.join(' '));
     }
   }

@@ -44,6 +44,7 @@ final class SessionView: SessionViewBase {
   var testIds: [UInt32: String] = [:]
   var identifierCursor: OpaquePointer?
   var keyViewLoopDirty = true
+  var nativeKeyViews = MacNativeKeyViews()
   weak var firstContentStop: NSView?
   weak var lastContentStop: NSView?
   var fieldFocus: (node: UInt32, generation: UInt32, ending: Bool)?
@@ -51,6 +52,7 @@ final class SessionView: SessionViewBase {
   let blockHover = MacBlockHover()
   var liveRegions = MacLiveRegions()
   var defaultFocus = MacDefaultFocus()
+  var accessActions = MacAccessActions()
   var hoverPath = MacHoverPath()
   var currentCursor: NSCursor = .arrow
   let pointerInput = AppPointerInput()
@@ -62,6 +64,8 @@ final class SessionView: SessionViewBase {
   var workspaceStorage, boxShadowHostStorage: AnyObject?
   var glassBackdrops = MacGlassBackdrops()
   var fieldMaterials = MacFieldMaterials()
+  let fileDrops = MacFileDrops()
+  let importedFiles = MacImportedFiles()
   let routeRoots = AppRouteRoots()
   var routeOwners = AppRouteOwners()
   let routeDividers = AppRouteDividers()
@@ -118,6 +122,7 @@ final class SessionView: SessionViewBase {
   let windowPage = MacWindowPage()
   var pageZoom = MacPageZoom()
   var videoSeek = MacVideoSeek()
+  var frameCommands = MacFrameCommands()
   private(set) var viewport = AppViewport()
   private enum ViewportLayout { case ready, applying, pending }
   private var viewportLayout = ViewportLayout.ready
@@ -179,6 +184,8 @@ final class SessionView: SessionViewBase {
 
   func teardownForTermination() {
     retired = true
+    fileDrops.close()
+    importedFiles.close()
     closeMacWakelock(self)
     closeSounds(self)
     retirePointerAndSheets()
@@ -223,6 +230,7 @@ final class SessionView: SessionViewBase {
       pendingContextMenu = nil
       if event.window === window { editorIdle.activity() }
       flushPendingFocusOut()
+      prepareMacNativeTab(self, event)
       // Only AppKit-supplied windows lack our sendEvent override.
       if let owner = event.window, owner !== window, owner !== routeSheets.front,
         owner === macInputWindow(self)
@@ -501,6 +509,7 @@ final class SessionView: SessionViewBase {
         pointerInput.revalidate(self)
         if accepted {
           liveRegions.applied(self, revision)
+          accessActions.applied(self, revision)
           defaultFocus.offer(self)
           scrollGeometry.schedule(self)
           drainAppHostCommands(self, session, ack)
@@ -585,11 +594,13 @@ final class SessionView: SessionViewBase {
       }
       applyWindowScheme(UInt32(scheme))
     case 10...15, 53, 83: sharing.apply(self, kind, arg)
-    case 16...52, 54...56, Float.leastNormalMagnitude.bitPattern...: reveal.apply(self, arg, kind)
+    case 16...52, 54...56, 100...101, Float.leastNormalMagnitude.bitPattern...:
+      reveal.apply(self, arg, kind)
     case 2: focusMacNodeById(arg, notifyEngine: true)
     case 60: selectMacFieldText(self, arg)
     case 66: clearMacDocumentSelection(self)
-    case 80...82: videoSeek.apply(self, kind, arg)
+    case 80...85: videoSeek.apply(self, kind, arg)
+    case 86...89: frameCommands.apply(self, kind, arg)
     case 3: blurMacNode(activeFocusedMacNodeId())
     default: applyMacWindowCommand(self, kind, arg)
     }
@@ -826,7 +837,13 @@ final class SessionView: SessionViewBase {
     } catch {
       return presentRefusal("could not save --exact-probe, choose a writable JSON path")
     }
+    let missed = scriptMetrics["reasons"] as? [[String: String]] ?? []
+    for miss in missed {
+      fputs("exact-macos: missed \(miss["step"] ?? ""): \(miss["reason"] ?? "")\n", stderr)
+    }
     if ProcessInfo.processInfo.arguments.contains("--exact-exit-after-probe") {
+      // Ending the app as usual saves its state first. AppKit then exits with 0.
+      if !missed.isEmpty { atexit { _exit(1) } }
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
         // Dismiss any active foreground modal sheet before terminating so NSApp.terminate cannot stall.
         if let win = self.window { for sheet in win.sheets { win.endSheet(sheet) } }
@@ -961,11 +978,11 @@ final class SessionView: SessionViewBase {
   // A worker can accept a post and later drop the edit. Check the displayed target first.
   func postScriptText(_ nodeId: UInt32, _ value: String) -> Bool {
     guard let session, let snapshot, let node = snapshot.node(nodeId),
-      node.kind == SceneKind.field.rawValue || node.kind == SceneKind.date.rawValue
-        || node.kind == SceneKind.time.rawValue,
+      let kind = SceneKind(rawValue: node.kind),
+      [.field, .date, .time, .datetimelocal].contains(kind),
       macFieldAllowsEditing(node.flags), macFieldHasReader(node.flags),
       acceptsMacEditor(node, snapshot),
-      node.kind == SceneKind.field.rawValue || macPickerAccepts(node, snapshot, value)
+      kind == .field || macPickerAccepts(node, snapshot, value)
     else { return false }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
@@ -1086,13 +1103,16 @@ final class SessionView: SessionViewBase {
           if op == "bench-press" {
             // A worker needs room for acknowledgements in its 64-input queue.
             var run = burst ?? (step: rawStep, sent: 0, ran: 0)
-            let end = macCoreOffMain ? min(count, run.sent + 32) : count
+            let group = macRepliesOnMain ? 1 : macCoreOffMain ? 32 : count
+            let end = min(count, run.sent + group)
             run.ran -= takeDroppedMacPresses(self, posting: run.sent < count)
             for _ in run.sent..<end where performAction() { run.ran += 1 }
-            if macCoreOffMain && run.sent < count {
+            if macCoreOffMain || macRepliesOnMain, run.sent < count {
               run.ran -= takeDroppedMacPresses(self, posting: false)
               burst = (rawStep, end, run.ran)
-              continue
+              guard macRepliesOnMain else { continue }
+              DispatchQueue.main.async { executeNext() }
+              return
             }
             stepsRun += run.ran
             if run.ran < count { miss("\(run.ran) of \(count) presses were accepted. \(refusal)") }
@@ -1171,6 +1191,11 @@ final class SessionView: SessionViewBase {
             return true
           }
         case "tab": window?.selectNextKeyView(nil)
+        case "back":
+          guard routeRoots.showBack || routeSheets.front != nil, performNavigationBack() else {
+            miss("The page has nothing to go back to.")
+            continue
+          }
         default:
           guard performAction() else {
             miss(refusal)
@@ -1178,6 +1203,10 @@ final class SessionView: SessionViewBase {
           }
         }
         stepsRun += 1
+        if macRepliesOnMain {
+          DispatchQueue.main.async { executeNext() }
+          return
+        }
       }
 
       let sorted = timingsMs.sorted()

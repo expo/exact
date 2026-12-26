@@ -148,6 +148,34 @@ component Card:
 }
 
 #[test]
+fn a_passkey_app_links_with_its_domain() {
+    let app =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/packages/passkeys/tests/account");
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let plan = classify_template(&app, sdk, &HostPackManifest::default_for(sdk));
+        assert!(plan.module_link, "{:?}", plan.native_reasons);
+        let entry = "<string>webcredentials:example.org</string>";
+        assert!(plan.entitlements.contains(entry), "{}", plan.entitlements);
+    }
+}
+
+#[test]
+fn a_module_that_runs_at_launch_needs_a_standalone_build() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tool/tests/fixtures/track-probe");
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let plan = classify_template(&app, sdk, &HostPackManifest::default_for(sdk));
+        assert!(!plan.stampable && !plan.module_link, "{sdk:?}");
+        assert!(
+            plan.native_reasons
+                .iter()
+                .any(|r| r.kind == "app_launch_unsupported" && r.detail.contains("standalone")),
+            "{:?}",
+            plan.native_reasons
+        );
+    }
+}
+
+#[test]
 fn old_module_sdk_names_the_http_source_without_its_url() {
     let app = TempDir::new().unwrap();
     write_hello_app(
@@ -186,15 +214,60 @@ component App:
 }
 
 #[test]
+fn seeded_module_link_runs_app_code_only_with_the_carrier_and_the_code() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"org.example.copy","name":"Copy"},"grants":["clipboard.write"]}),
+    );
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  resource loud = shout("tea") as shape string
+  action copy:
+    copyText(loud)
+  view:
+    button "Copy" press=copy
+"#,
+    )
+    .unwrap();
+    let code = app.path().join("app.ts");
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        for (written, carrier) in [(true, true), (true, false), (false, true)] {
+            if written {
+                fs::write(&code, "export const shout = (word: string) => word;\n").unwrap();
+            } else {
+                fs::remove_file(&code).unwrap();
+            }
+            let mut wire = serde_json::to_value(HostPackManifest::default_for(sdk)).unwrap();
+            if !carrier {
+                let host = wire["hosts"][0].as_object_mut().unwrap();
+                host.remove("module_app_code").unwrap();
+            }
+            let result = classify_template(app.path(), sdk, &serde_json::from_value(wire).unwrap());
+            assert!(!result.stampable);
+            assert_eq!(result.module_link, written && carrier, "{sdk:?}");
+            let gap = result
+                .native_reasons
+                .iter()
+                .find(|r| r.kind == "app_code_unsupported");
+            assert_eq!(gap.is_some(), written && !carrier, "{sdk:?}");
+            assert!(gap.is_none_or(
+                |r| r.detail.contains("`app.ts`") && r.detail.contains("Update the pack")
+            ));
+        }
+    }
+}
+
+#[test]
 fn module_link_names_readers_that_require_a_standalone_build() {
     let app = TempDir::new().unwrap();
     write_hello_app(
         app.path(),
         serde_json::json!({"app":{"id":"org.example.copy","name":"Copy"},"grants":["clipboard.write"]}),
     );
-    for (contract, kind, feature) in [
-        (
-            r#"component App:
+    for (contract, kind, feature) in [(
+        r#"component App:
   action copy:
     copyText("Diary")
   view:
@@ -202,28 +275,9 @@ fn module_link_names_readers_that_require_a_standalone_build() {
       button "Copy" press=copy
       video src="https://example.org/film.mp4"
 "#,
-            "video_unsupported",
-            "video",
-        ),
-        (
-            r#"routes nav:
-  tab first "/"
-  tab second "/second"
-component App:
-  action pick(name: string):
-    nav = select(nav, name)
-    copyText(name)
-  view:
-    row role="tablist":
-      button role="tab" press=pick("first"):
-        image "symbol:star" alt="First"
-      button role="tab" press=pick("second"):
-        image "symbol:heart" alt="Second"
-"#,
-            "tab_bar_unsupported",
-            "UITabBarController",
-        ),
-    ] {
+        "video_unsupported",
+        "video",
+    )] {
         fs::write(app.path().join("app.contract"), contract).unwrap();
         for sdk in [SdkTarget::Simulator, SdkTarget::Device] {
             let host = HostPackManifest::default_for(sdk);
@@ -278,6 +332,57 @@ fn seeded_older_device_templates_refuse_menus_dialogs_guards_and_links() {
                 .native_reasons
                 .iter()
                 .all(|r| r.detail.contains("template") && r.detail.contains("Update the pack")));
+        }
+    }
+}
+
+/// Tabs with symbols become a UITabBarController on iOS.
+const TABS: &str = r#"routes nav:
+  tab first "/"
+  tab second "/second"
+component App:
+  state picks = 0
+  action pick(name: string):
+    nav = select(nav, name)
+    COPY
+  view:
+    row role="tablist":
+      button role="tab" press=pick("first"):
+        image "symbol:star" alt="First"
+      button role="tab" press=pick("second"):
+        image "symbol:heart" alt="Second"
+"#;
+
+#[test]
+fn native_tabs_run_on_both_hosts_with_and_without_a_module_link() {
+    let app = TempDir::new().unwrap();
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        for (call, link) in [("copyText(name)", true), ("picks = picks + 1", false)] {
+            let mut manifest = serde_json::json!({"app":{"id":"org.example.tabs","name":"Tabs"}});
+            if link {
+                manifest["grants"] = serde_json::json!(["clipboard.write"]);
+            }
+            write_hello_app(app.path(), manifest);
+            let source = TABS.replace("COPY", call);
+            fs::write(app.path().join("app.contract"), source).unwrap();
+            let mut wire = serde_json::to_value(HostPackManifest::default_for(sdk)).unwrap();
+            let host = serde_json::from_value(wire.clone()).unwrap();
+            let result = classify_template(app.path(), sdk, &host);
+            let reasons = &result.native_reasons;
+            assert_eq!(result.module_link, link, "{sdk:?} {reasons:?}");
+            assert!(link || result.stampable, "{sdk:?} {reasons:?}");
+
+            let template = wire["hosts"][0].as_object_mut().unwrap();
+            template.remove("native_tabs").unwrap();
+            let older = serde_json::from_value(wire).unwrap();
+            let result = classify_template(app.path(), sdk, &older);
+            let gap = result
+                .native_reasons
+                .iter()
+                .find(|r| r.kind == "tab_bar_unsupported");
+            // The Simulator template has always linked it.
+            assert_eq!(gap.is_some(), link || sdk == SdkTarget::Device, "{sdk:?}");
+            assert!(gap.is_none_or(|r| r.detail.contains("Update the pack")));
         }
     }
 }

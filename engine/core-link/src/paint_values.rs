@@ -6,6 +6,7 @@ use super::super::paint::{
 };
 use super::{literal_pair, resolve_role_pair};
 use exact_core_plan::{binding_closed_values_with, BindingKey, GUARD_CALLS};
+use exact_kernel_style::style::relative;
 use exact_kernel_style::svg::filter::{FilterFn, FilterList};
 use exact_kernel_style::{ColorValue, Dimension, RowValue, StyleId, StyleProps};
 use exact_plan::{BindingsId, BindingsRow, Opcode, Plan, Value};
@@ -419,6 +420,9 @@ pub(super) fn parse(
         .and_then(|s| exact_core_plan::theme_paint_value(p, k, s));
     let v = resolved.as_ref().unwrap_or(v);
     if v.as_str().is_some_and(|s| {
+        if matches!(f, PaintField::Corner(_)) && relative::concentric(s).is_some() {
+            return false;
+        }
         let s = s.trim().to_ascii_lowercase();
         (s.contains("-exact-")
             || s.contains("color(--")
@@ -439,6 +443,7 @@ pub(super) fn parse(
         return match unit {
             Unit::Em => Some(PaintOp::em(i, n.to_bits())),
             Unit::Rem => PaintOp::rem(i, n),
+            Unit::Concentric => Some(PaintOp::concentric(i, n.to_bits())),
             _ => None,
         };
     }
@@ -515,7 +520,7 @@ pub(super) fn parse(
             let bits = [axis(&origin.x, 1)?, axis(&origin.y, 2)?];
             PaintOp::transform_origin(bits, percent)
         }
-        F::Scale => PaintOp::scale(patch.scale.to_bits()),
+        F::Scale => PaintOp::scale(point(patch.scale.x, patch.scale.y)),
         F::PressOpacity => PaintOp::press_opacity(opacity(patch.press_opacity)?),
         F::PressOpacityTo => PaintOp::press_opacity_to(opacity(patch.press_opacity_to)?),
         F::PressScale if patch.press_scale.is_finite() => {
@@ -538,15 +543,12 @@ fn parse_row(
     match (f, patch.get(k)) {
         #[cfg(any(not(exact_core_product), exact_popover_side, exact_core_dynamic))]
         (F::PositionArea, RowValue::Enum(word)) => {
-            let side = match word.split_ascii_whitespace().next()? {
-                "top" => 1,
-                "bottom" => 2,
-                "left" => 3,
-                "right" => 4,
-                "center" | "none" => 0,
-                _ => return None,
-            };
+            let side = exact_core_plan::paint::popover_side(word.split_ascii_whitespace().next()?)?;
             Some(PaintOp::popover_side(side))
+        }
+        #[cfg(any(not(exact_core_product), exact_font_smoothing, exact_core_dynamic))]
+        (F::FontSmoothing, RowValue::Enum(_)) => {
+            Some(PaintOp::font_smoothing(patch.font_smoothing as u32 + 1))
         }
         (F::PressHaptic, RowValue::Enum("none")) => Some(PaintOp::press_haptic(0)),
         (F::PressHaptic, RowValue::Enum(word)) => {

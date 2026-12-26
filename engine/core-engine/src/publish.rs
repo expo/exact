@@ -17,8 +17,6 @@ pub(super) fn scroll_binding(
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Enable or disable opt-in virtualized list row replacement pairs (`LLP 1251.000`).
     #[cfg(not(target_os = "android"))]
@@ -208,10 +206,10 @@ where
                     return true;
                 }
                 let edits = core.pending_edit_count() as usize;
-                let compared = if sites.local_snap() && !sites.stacking {
-                    core.pending_update_count() as usize
-                } else {
+                let compared = if sites.stacking {
                     edits
+                } else {
+                    core.pending_update_count() as usize
                 };
                 edits + (1 + usize::from(sites.stacking)) * compared < last.tables.items.len()
             });
@@ -275,8 +273,7 @@ where
                         let scene = self.view.scene.snapshot();
                         if let Some(fresh) = fresh_stacking.take_if(|_| {
                             direct
-                                && (!sites.scene_wide()
-                                    || sites.local_snap() && built.keeps_snap(last))
+                                && sites.keeps_scene_wide(core, &self.view.numbers, last, &built)
                                 && (const { SELECT & exact_core_plan::NATIVE_BAR == 0 }
                                     || !sites.navigation
                                     || built.stage_nav(last, pushed, scene))
@@ -323,7 +320,13 @@ where
                                 |last_mut, mut built, rows, _| {
                                     built.retain_native_rows(rows);
                                     let mut numbers = numbers_cell.borrow_mut();
-                                    built.install(core, &mut numbers, last_mut, pushed, plan)?;
+                                    built.install::<SELECT>(
+                                        core,
+                                        &mut numbers,
+                                        last_mut,
+                                        pushed,
+                                        plan,
+                                    )?;
                                     sites.update_stacking_inputs(last_mut, &removed_slots, fresh);
                                     Ok(())
                                 },
@@ -335,11 +338,11 @@ where
                         let mut next = last.clone();
                         core.table_work()
                             .count(|c| c.bytes_copied += last.tables.extent().1);
-                        built.install(core, &mut numbers, &mut next, pushed, plan)?;
+                        built.install::<SELECT>(core, &mut numbers, &mut next, pushed, plan)?;
                         let tables = &mut next.tables;
                         let items = Some(tables.items.as_slice());
                         sites.publish_scene_wide(core, &numbers, items, &mut tables.sides);
-                        if let Some(nav) = &next.nav {
+                        if let Some(nav) = native::with_bar::<SELECT, _>(next.nav.as_ref()) {
                             sites.publish_tab_bars(&core.reader(), &numbers, tables, nav.tabbed);
                         }
                         if let Some(fresh) = fresh_stacking {
@@ -463,7 +466,9 @@ where
         self.view.held.1 = if overlay { entries } else { 0 };
         #[allow(unused_mut)]
         let mut next = self.view.scene.walk_projection(base, tables)?;
+        let mut held = None;
         if next.is_none() {
+            held = (self.view.last.as_mut()).map(|last| core::mem::take(&mut last.dialogs));
             self.view.held.0 = self.view.held.1;
             #[cfg(exact_positions)]
             session.settle_positions();
@@ -473,6 +478,12 @@ where
         self.view.numbers = numbers;
         self.view.last = Some(projection);
         let next = self.with_dialog_commands(next);
+        // Pending edits are relative to the last revision. If an edit is
+        // reverted before the next one, no later row will undo its dialog facts.
+        // A dialog command can still send a revision, which settles the edits.
+        if let (None, Some(held), Some(last)) = (&next, held, &mut self.view.last) {
+            last.dialogs = held;
+        }
         self.freeze_revision(next.as_ref())?;
         self.receiver.retire(retired);
         #[cfg(all(exact_native, exact_host_appkit))]
@@ -565,7 +576,7 @@ where
             let held = (self.tests.check.is_some())
                 .then(|| (last.tables.clone(), self.view.numbers.clone()));
             let last = self.view.last.as_mut().expect("the last projection");
-            built.install(core, &mut self.view.numbers, last)?;
+            built.install::<SELECT>(core, &mut self.view.numbers, last)?;
             self.view
                 .sites
                 .update_stacking_inputs(last, &removed_slots, fresh_stacking);
@@ -691,7 +702,7 @@ impl<const SELECT: u32> publication::Sites<SELECT> {
             }
             order.visit(inputs);
         }
-        let compared = order.publish(&mut next.tables);
+        let compared = order.publish::<{ exact_core::style_ir::ITEM_ORDER }>(&mut next.tables);
         core.table_work().count(|c| c.entries_compared += compared);
         next.stacking_inputs = (!retained.is_empty()).then(|| alloc::rc::Rc::new(retained));
         Ok(())

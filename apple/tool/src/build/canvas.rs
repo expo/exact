@@ -15,18 +15,23 @@ pub(super) struct Configuration {
     pub(super) images: bool,
     pub(super) clock: bool,
     pub(super) localized: bool,
+    pub(super) page: bool,
     pub(super) system_spacing: bool,
     pub(super) markdown: bool,
     pub(super) app_http: bool,
+    pub(super) app_upload: bool,
     pub(super) button_hints: bool,
     pub(super) press_detail: bool,
     pub(super) popover_side: bool,
+    pub(super) popover_anchor: bool,
     pub(super) background_layers: bool,
     pub(super) field_events: bool,
     pub(super) secure_field: bool,
     pub(super) field_change: bool,
     pub(super) field_submit: bool,
     pub(super) field_keys: bool,
+    pub(super) key_canvas: bool,
+    pub(super) canvas_keyboard: bool,
     pub(super) hover: bool,
     pub(super) accessibility_hidden: bool,
     pub(super) status_announcements: bool,
@@ -93,12 +98,15 @@ impl Configuration {
             images: crate::selection::native(plan, "Image"),
             press_detail,
             popover_side: resident || crate::selection::popover_side(plan),
+            popover_anchor: resident || crate::selection::popover_anchor(plan),
             background_layers: resident || crate::selection::background_layers(plan),
             field_events,
             secure_field: crate::selection::secure_field_text(plan),
             field_change,
             field_submit,
             field_keys,
+            key_canvas: crate::selection::key_canvas(plan),
+            canvas_keyboard: crate::selection::canvas_keyboard(plan),
             hover,
             accessibility_hidden: crate::selection::accessibility_hidden(plan),
             status_announcements: crate::selection::status_announcements(plan),
@@ -106,15 +114,24 @@ impl Configuration {
             prompt_fields: crate::selection::prompt_fields(plan),
             clock: crate::selection::clock(plan),
             localized: exact_origin_state::time::reads_region(plan),
+            page: resident || exact_core_plan::host_facts::reads_window_visibility(plan),
             system_spacing: exact_core_plan::needs_system_spacing(plan),
             markdown: crate::selection::markdown_labels(plan),
             app_http: false,
+            app_upload: false,
             button_hints: crate::selection::control_hints(plan),
         }
     }
 
     fn rust_flags(mut self, host: Host, development: bool) -> String {
-        self.app_http = matches!(host, Host::Standalone { app_http: true, .. });
+        if let Host::Standalone {
+            app_http,
+            app_upload,
+            ..
+        } = host
+        {
+            (self.app_http, self.app_upload) = (app_http, app_upload);
+        }
         if matches!(host, Host::Resident(_)) {
             self.markdown = true;
             self.button_hints = true;
@@ -126,7 +143,11 @@ impl Configuration {
 
 #[derive(Clone, Copy)]
 pub(super) enum Host {
-    Standalone { ibex_carrier: bool, app_http: bool },
+    Standalone {
+        ibex_carrier: bool,
+        app_http: bool,
+        app_upload: bool,
+    },
     Resident(ResidentKind),
 }
 

@@ -91,7 +91,7 @@ fn turns(sender: Sender<Json>, step: f64, ended: PathBuf) -> Result<Json, String
     std::thread::spawn(move || {
         for count in 1.. {
             let turned = match step < 4. {
-                true => turn(format!("Turn {}", f64::from(count) * step)),
+                true => turn(format!("Turn {count} at step {step}")),
                 false => "no reading".into(),
             };
             if sender.send(turned).is_err() {
@@ -178,7 +178,7 @@ fn seeded_a_stream_that_never_pauses_leaves_the_page_in_use_until_its_gate_close
     // Another argument opens another stream.
     click(&mut page.display, "more");
     appears(&ended.join("1"));
-    page.says("Turn ");
+    page.says("at step 2");
     assert!(!ended.join("2").exists());
     click(&mut page.display, "spin");
     appears(&ended.join("2"));
@@ -225,6 +225,17 @@ fn seeded_the_page_acts_on_every_value_and_a_shown_frame_brings_none() {
         click(&mut page.display, "fail");
         page.says(&format!("Failed at {last}"));
     }
+}
+
+#[test]
+fn seeded_the_action_after_an_answer_can_bring_the_window_back() {
+    let data = tempfile::tempdir().unwrap();
+    let mut page = open(data.path());
+    page.says(" of 1, 0 stops");
+    page.display.host.take_window();
+    click(&mut page.display, "read");
+    page.says("Process 7");
+    assert_eq!(page.display.host.take_window(), Some(true));
 }
 
 /// No window of a test is in front, so a call that did not ask again would say "In front".

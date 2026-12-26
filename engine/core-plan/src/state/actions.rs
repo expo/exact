@@ -73,9 +73,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     ) -> Result<(ActionsId, Vec<Value>, Context<Value>), ActionError> {
         #[cfg(exact_list_selection)]
         if const { SELECT & crate::WINDOWS != 0 } {
-            if let Some(selection) = self.row_selection(target).filter(|row| row.editing()) {
-                let (action, args) = selection.press(mouse());
-                return Ok((action, args, Context::default()));
+            if let Some(row) = self.row_selection(target).filter(|row| row.editing()) {
+                return Ok(self.press_row(&row, mouse()));
             }
         }
         let (action, mut args, context) = self.invocation(target, EventKind::Press, None)?;
@@ -262,6 +261,26 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
             };
             state.running_action.set(caller);
             result.map_err(ActionError::Trap)?;
+        }
+        #[cfg(exact_route_results)]
+        if let Ok(index) = plan
+            .route_results
+            .binary_search_by_key(&id.0, |row| row.action.0)
+        {
+            let row = &plan.route_results[index];
+            self.turn.result = Some(match row.receiver {
+                Some(action) => results::Intent::Push(action),
+                None => {
+                    let arg = row.args.iter().next().ok_or(ActionError::RouterRefused)?;
+                    let code = state
+                        .bodies
+                        .resolve(plan, plan.arg(arg).expr)
+                        .map_err(|_| ActionError::RouterRefused)?;
+                    results::Intent::Back(
+                        eval(state.run, &code, plan, self).map_err(ActionError::Trap)?,
+                    )
+                }
+            });
         }
         Ok(())
     }

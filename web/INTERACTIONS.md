@@ -46,7 +46,35 @@ Pass the ID of one mounted video to `requestPictureInPicture`. If the ID is miss
 
 The video's `pictureinpictureerror` handler receives the browser's error name, `NotSupportedError` for a missing API or `UnknownError` for a failure without a valid name. If you remove a video with a pending request, Exact waits for the outcome and asks the browser to close any resulting window before releasing the source. The original handler can still receive events while that page is active.
 
-Omit `disablepictureinpicture` to allow a request. Set it to `true` to ask the browser to prevent one. The iOS and macOS players always disable picture in picture, so omit the attribute there or set it to the literal `true`. Omit it on Android. Native apps read `false` for the capability and require the picture-in-picture commands and listeners to be omitted.
+Omit `disablepictureinpicture` to allow a request. Set it to `true` to ask the browser to prevent one.
+
+### Float a video on iOS and macOS
+
+The same commands, events and `disablepictureinpicture` work in standalone iOS and macOS apps.
+
+On iOS, the film plays on behind other apps, so add the `audio` background mode to `app.json`. Without it, `exact check ios` refuses the commands and events:
+
+```json
+{ "host": { "ios": { "backgroundModes": ["audio"] } } }
+```
+
+The system's own button appears on a video with `controls=true`, unless you set `disablepictureinpicture=true`. On iOS it needs the background mode above. On macOS it needs one of the commands or events in the app, or `disablepictureinpicture=false` on the video.
+
+- The window stays open when the person goes to another page, also when the video's page leaves the stack. Its return button brings back a page that others cover, unless one of them handles Back itself with `navigationBack`. Call `exitPictureInPicture()` from any page to close it.
+- If your app removes the video from a page that stays, the window closes.
+- The person's close button also pauses the film.
+- On macOS, the controls leave the page while a window from `requestPictureInPicture` is open.
+
+`pictureinpictureerror` receives one of these names:
+
+| Name | Reason |
+| --- | --- |
+| `InvalidStateError` | The video has not loaded or has `disablepictureinpicture=true` |
+| `NotSupportedError` | The device has no floating windows. An iPhone in the simulator is one |
+| `NotAllowedError` | The system opened no window within two seconds |
+| `UnknownError` | The window failed to open |
+
+Android, Linux and Windows apps read `false` for the capability and must leave out the commands and events. Omit `disablepictureinpicture` on Android.
 
 ## Early input
 
@@ -64,7 +92,7 @@ A replayed action can read a field's latest value. For example, if a field conta
 
 A page is admitted only when every control and every button on it is plain. A control is plain when: (1) its `value` or `checked` reads one state directly, that state is the page's own (a state of the root component, or of a component placed once and not inside a `for`), and no other control reads it; (2) its `input` or `change` action only stores its argument in that state, with no branch, call or second assignment, nothing else assigns that state, and a text field has an `input` action, not `change` alone; (3) nothing else about it reads a state that a control or a press changes: not `disabled` or any other attribute or style, not an option or child, not an `if`, `match` or `for` around it, not an element around it, and not the route when a press navigates; (4) it is not inside a `for`. A `button`, and a checkbox, range or `select` with a `press`, is plain by (3), and its action reads controls' states directly, not through a `derive`. A `press` on a text field or another element is not plain, nor is a checkbox, range or `select` with a reader on a page with no `press` or `submit`.
 
-Before the page's script runs, Exact records image, video and audio events that have an action. For frames it records only `load`. It delivers these events in order once the script runs. Each action receives the time, duration or error from the moment of the event. On an admitted page, presses and edits keep their place among these events.
+Before the page's script runs, Exact records image, video and audio events that have an action. For frames it records `load`, and [previews keep their messages](#preview-another-app). It delivers these events in order once the script runs. Each action receives the time, duration or error from the moment of the event. On an admitted page, presses and edits keep their place among these events.
 
 If an action replaces a source, Exact drops pending events from the old load. A seek also supersedes any remaining recorded `timeupdate` events for that player. On a page that records media events, replaying an earlier action preserves a later play, pause or seek made with the player's controls. This also applies when the action belongs to another element. When several early presses start and stop the same player, the last press wins. If the page's initial `paused` setting cancels an automatic start, the app receives neither the start nor the stop.
 
@@ -118,7 +146,7 @@ Bind `beforeunload=leave` on the editor and call `preventDefault()` in `leave` o
 
 ## Show a tooltip
 
-On the web and macOS, put `interestfor` on a button or link. Give its popover a matching literal `id` in the same component, branch and row. You can reuse the same id in every copy of a component and every keyed row.
+On the web, macOS, Linux and Windows, put `interestfor` on a button or link. Give its popover a matching literal `id` in the same component, branch and row. You can reuse the same id in every copy of a component and every keyed row.
 
 ```text
 component App:
@@ -132,7 +160,7 @@ component App:
 
 Hovering or focusing the button from the keyboard opens the row’s hint above the scrolling content. Leaving the button, moving focus away or pressing Escape dismisses it. Pressing the button with Enter or Space cancels the delay or closes the hint and runs the usual action. Touch does not start a hover timer.
 
-Set `web_tooltips.hover_delay_ms` and `web_tooltips.focus_delay_ms` in `app.json` to choose each delay. Both accept whole milliseconds from 0 through 65535. AppKit uses the system tooltip delay for each setting you omit. The other `web_tooltips` options below apply only on the web.
+Set `web_tooltips.hover_delay_ms` and `web_tooltips.focus_delay_ms` in `app.json` to choose each delay. Both accept whole milliseconds from 0 through 65535. For each setting you omit, macOS uses its system tooltip delay. Linux and Windows wait 500 ms. On Linux the delays come with the installed app, and a live update does not change them. The other `web_tooltips` options below apply only on the web.
 
 On the web you can also give the hint `id="hint" role="tooltip" popover="manual"` and reference it from the control with `aria-describedby="hint"`. Inside a dialog, put both elements in that dialog. In a keyed list, give each row its own pair. The browser shows the hint near the pointer after 380 ms or centered on a keyboard-focused control after 180 ms.
 
@@ -192,3 +220,5 @@ window.addEventListener("message", event => {
 ```
 
 The Contract `ready` action receives the string from that frame. Navigating to a new URL or removing a frame retires its previous document.
+
+A preview can finish loading before the page's script runs. Exact then keeps the frame's messages and delivers them in order once the `message` action is attached, after `load`. It keeps the latest 32 messages of a frame, up to 64 KiB of text in all, so it drops a longer message. A development build reports in the console how many it dropped. A frame that navigates, changes its `src` or leaves the page loses the messages kept for it.

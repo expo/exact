@@ -44,13 +44,14 @@ impl CoreLayoutDriver {
             safe_area_before: _,
             env: _,
             env_before: _,
-            covered: _,
+            covered,
             #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
             spacing,
             asides,
             math,
             math_slot: _,
             inset_changes: _,
+            refused_style: _, // Read after the rollback, for the message of the turn.
             observations: _,
             observations_before: _,
             tables,
@@ -58,6 +59,7 @@ impl CoreLayoutDriver {
             terminal_tables: _,
             native_button_sizing: _,
             dirty_buttons: _,
+            title_insets: _,
             unmounting: _, // Complete before any other call.
             tracks: _,
             typography: _,
@@ -125,7 +127,7 @@ impl CoreLayoutDriver {
         rules.sort_by_key(|(key, _)| *key);
         let _ = writeln!(
             out,
-            "roots {roots:?}\noutside parent {abs_nodes:?} aside {asides:?}\nbuttons {rules:?}\nslots {slots:?}\nturn {txn_active} releafed {releafed:?} undo {} saved {} labels {}",
+            "roots {roots:?}\noutside parent {abs_nodes:?} aside {asides:?} covered {covered:?}\nbuttons {rules:?}\nslots {slots:?}\nturn {txn_active} releafed {releafed:?} undo {} saved {} labels {}",
             undo.len(),
             meta_saved.len(),
             text_saved.len(),
@@ -196,16 +198,6 @@ impl FlushMarks {
 impl Drop for FlushMarks {
     fn drop(&mut self) {
         self.0.reclaim(&self.1);
-    }
-}
-
-pub(crate) struct Receipts(
-    pub(crate) Vec<(NodeKey, bool, LayoutReceipt)>,
-    pub(crate) FragmentArena,
-);
-impl Drop for Receipts {
-    fn drop(&mut self) {
-        self.1.retire_values(core::mem::take(&mut self.0));
     }
 }
 

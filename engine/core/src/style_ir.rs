@@ -258,7 +258,7 @@ impl StylePropId {
     }
     /// Whether a font-relative or point length on this property admits `n`.
     pub fn accepts_font_relative(self, n: f32) -> bool {
-        self.font_relative_length()
+        (self.font_relative_length() || self == Self::LINE_HEIGHT)
             && n.is_finite()
             && (n >= 0. || self.signed_inset() || self == Self::LETTER_SPACING)
     }
@@ -317,7 +317,7 @@ impl StylePropId {
             }
             Self::LINE_CLAMP | Self::ORDER => matches!(v, Integer(_)),
             Self::WHITE_SPACE => matches!(v, Keyword(0..=4)),
-            Self::TEXT_OVERFLOW => matches!(v, Keyword(0..=1)),
+            Self::TEXT_OVERFLOW => matches!(v, Keyword(0..=2)),
             Self::TEXT_DECORATION => matches!(v, Keyword(0..=3)),
             Self::POINTER_EVENTS => matches!(v, Keyword(0..=1)),
             p if p.scroll_spacing() => {
@@ -366,7 +366,8 @@ impl StylePropId {
                     && (0.0..=1.0).contains(&f32::from_bits(bits))
             ),
             Self::LINE_HEIGHT => match v {
-                Length(n) => n >= 0,
+                // Less than zero is the complement of the room between lines.
+                Length(_) => true,
                 Factor(bits) | Rem(bits) => {
                     f32::from_bits(bits).is_finite() && f32::from_bits(bits) >= 0.
                 }
@@ -424,6 +425,9 @@ impl StylePropId {
 
 /// Whether the distances of SwiftUI's stacks are linked. A product without them says so.
 pub const SYSTEM_SPACING: bool = cfg!(all(target_vendor = "apple", not(exact_no_system_spacing)));
+
+/// Whether CSS `order` is linked.
+pub const ITEM_ORDER: bool = cfg!(exact_item_order);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StyleOperand {
@@ -892,6 +896,8 @@ impl ComputedStyle {
                     | (1 << (StylePropId::LETTER_SPACING.0 - 1))
                     | (1 << (StylePropId::WHITE_SPACE.0 - 1))
                     | (1 << (StylePropId::LINE_CLAMP.0 - 1))
+            } else if crate::layout_seam::BUTTON_SUBTITLES {
+                1 << (StylePropId::FONT_SIZE.0 - 1)
             } else {
                 0
             };
@@ -932,7 +938,7 @@ impl ComputedStyle {
             && (self.tokens.0.as_ref().map(Arc::as_ptr) == other.tokens.0.as_ref().map(Arc::as_ptr)
                 || (self.extension(StylePropId::SAFE_AREA)
                     == other.extension(StylePropId::SAFE_AREA)
-                    && (!cfg!(exact_button_metrics)
+                    && (!(cfg!(exact_button_metrics) || crate::layout_seam::BUTTON_SUBTITLES)
                         || (self.button_configuration() == other.button_configuration()
                             && self.control_corner_style() == other.control_corner_style()))
                     && self.extension(StylePropId::FIXED_CONTAINER)

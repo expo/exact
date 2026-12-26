@@ -44,8 +44,6 @@ fn image_site((k, s): &(exact_scene::Kind, exact_core_plan::Site)) -> bool {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Resolve the picture and list through the live scene before reading ahead.
     pub fn next_image_sources(&self, list: u32, image: u32, forward: bool) -> Option<Vec<&str>> {
@@ -184,6 +182,37 @@ where
                 exact_plan::EventKind::Message,
                 Some(exact_plan::Value::str(message)),
             )?;
+        }
+        Ok(())
+    }
+
+    /// Report what a web page in the current `iframe` did, as `frames::navigation` takes it.
+    #[cfg(feature = "document-reader")]
+    pub fn webview_told(
+        &mut self,
+        (session, target, resource, source): (u64, Target, u32, &str),
+        event: exact_plan::EventKind,
+        state: [bool; 3],
+        texts: [&str; 5],
+    ) -> Result<(), String> {
+        if self.webview_current(session, target, resource, source) {
+            let record = crate::input::frames::navigation(state, texts);
+            self.companion_event(target.node, event, Some(record))?;
+        }
+        Ok(())
+    }
+
+    /// Report that the current document has ended its messages.
+    #[cfg(feature = "document-reader")]
+    pub fn webview_closed(
+        &mut self,
+        session: u64,
+        target: Target,
+        resource: u32,
+        source: &str,
+    ) -> Result<(), String> {
+        if self.webview_current(session, target, resource, source) {
+            self.companion_event(target.node, exact_plan::EventKind::Close, None)?;
         }
         Ok(())
     }
@@ -726,12 +755,13 @@ where
         Verdict::Accepted
     }
 
-    /// A receipt can outlive a mount or a change of source at the same node.
+    /// A receipt can outlive a mount or a change of source at the same node. A failure
+    /// carries the reason that the image's `error` action gets.
     pub fn terminal_image_result(
         &mut self,
         image: &ImageNodeRow,
         generation: u32,
-        loaded: bool,
+        result: Result<(), &str>,
     ) -> Result<(), String> {
         let Some(row) = self.shown_row(image.node, generation) else {
             return Ok(());
@@ -743,14 +773,13 @@ where
         {
             return Ok(());
         }
-        if loaded {
-            self.companion_event(image.node, EventKind::Load, None)
-        } else {
-            self.companion_event(
+        match result {
+            Ok(()) => self.companion_event(image.node, EventKind::Load, None),
+            Err(reason) => self.companion_event(
                 image.node,
                 EventKind::Error,
-                Some(exact_plan::Value::str("error")),
-            )
+                Some(exact_plan::Value::str(reason)),
+            ),
         }
     }
 

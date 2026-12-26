@@ -5,7 +5,7 @@ use crate::projection::escape;
 use crate::resource::quote;
 use exact_core_engine::{DevStyleSnapshot, SsrNode};
 use exact_kernel_style::{NodeType, StyleId};
-use exact_plan::{ArmsId, Code, EventKind, NodesId, NodesRow, Opcode};
+use exact_plan::{ArmsId, BindingKind, Code, EventKind, NodesId, NodesRow, Opcode};
 use exact_scene::Role;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,6 +26,8 @@ struct Sources {
     url: bool,
     /// Some names exist only at run time.
     open: bool,
+    /// Take a name that a row or a state holds as one that exists only at run time.
+    live: bool,
     /// The refusal for a listed symbol without web artwork.
     missing: Option<String>,
     symbols: BTreeSet<String>,
@@ -36,6 +38,16 @@ impl Sources {
         let mut found = Self::default();
         found.read(plan, node.arm, code, &mut BTreeSet::new());
         found
+    }
+
+    /// Whether the image takes a name from data and not from a choice in its own source.
+    fn in_data(plan: &Plan, node: &NodesRow, code: Code) -> bool {
+        let mut found = Self {
+            live: true,
+            ..Self::default()
+        };
+        found.read(plan, node.arm, code, &mut BTreeSet::new());
+        found.open
     }
 
     fn read(&mut self, plan: &Plan, arm: Option<ArmsId>, code: Code, props: &mut BTreeSet<u32>) {
@@ -56,13 +68,14 @@ impl Sources {
             }
         }
         // Keep the probe's expression helpers out of the publication. The probe has no
-        // templates: choosing its writer would ask for these sources again.
+        // templates or symbols in data: choosing its writer would ask for these sources again.
         let mut probe = plan.unselected();
         probe.facts.templates = Default::default();
+        probe.facts.data_symbols = false;
         let mut scope = Scope::at_arm(&probe, arm);
-        scope.finite_items = true;
-        scope.string_choices = true;
-        scope.validate_only = true;
+        scope.finite_items = !self.live;
+        scope.string_choices = !self.live;
+        scope.validate_only = !self.live;
         let open = expr::finite(&probe, code, &scope, &mut |value| {
             self.add(plan, value.as_str().unwrap_or_default());
             Ok(String::new())
@@ -95,7 +108,7 @@ pub(crate) fn templated(plan: &Plan, node: &NodesRow) -> bool {
 
 /// Whether an update can change more than this image's URL and alternative.
 pub(crate) fn redraws(plan: &Plan, site: usize, node: &NodesRow) -> bool {
-    let name = templated(plan, node)
+    let name = changing(plan, node)
         .then(|| crate::plan::first_prop(plan, node, PropId::ImageSource))
         .flatten();
     node.node_type == NodeType::Image as u8
@@ -499,15 +512,66 @@ pub(crate) fn symbol(plan: &Plan, source: &str) -> Result<Symbol, String> {
     })
 }
 
-/// A design with portable icons or template images can construct their names
-/// from live data. Literal sources, and choices that name neither, still go
-/// through the static symbol and URL checks.
+/// Whether live data can give this image a symbol, an icon or a template. Literal sources, and
+/// choices among literals, still go through the static symbol and URL checks.
 pub(crate) fn dynamic(plan: &Plan, node: &NodesRow) -> bool {
     crate::plan::first_prop(plan, node, PropId::ImageSource).is_some_and(|b| {
-        (!plan.icons.is_empty() || !plan.facts.templates.is_empty())
+        let artwork = !plan.icons.is_empty() || !plan.facts.templates.is_empty();
+        (artwork || plan.facts.data_symbols)
             && !matches!(crate::lowering::text(plan, b.expr), Ok(Some(_)))
-            && (!plan.icons.is_empty() || templated(plan, node))
+            && (!plan.icons.is_empty()
+                || templated(plan, node)
+                || plan.facts.data_symbols && Sources::in_data(plan, node, b.expr))
     })
+}
+
+/// Whether a changing image can show a symbol. The markup of a symbol is more than an address.
+pub(crate) fn drawn(plan: &Plan, node: &NodesRow, source: &crate::lowering::Expr) -> bool {
+    use crate::lowering::Expr;
+    fn listed(source: &Expr) -> bool {
+        match source {
+            Expr::Text(text) => text.starts_with("symbol:"),
+            Expr::Choose(_, yes, no) => listed(yes) || listed(no),
+            Expr::Parameter(value, _) | Expr::Temporary(_, value) => listed(value),
+            _ => false,
+        }
+    }
+    listed(source) || dynamic(plan, node)
+}
+
+/// Whether a string that the app keeps or computes names a symbol. An image that lists its
+/// symbols, itself or in the arguments of its component, draws them without the page's table.
+pub(crate) fn data_symbols(plan: &Plan) -> bool {
+    let symbol = |id: usize| plan.strings[id].starts_with("symbol:");
+    if !(0..plan.strings.len()).any(symbol) {
+        return false;
+    }
+    let args = plan.component_uses.iter().flat_map(|site| site.args.iter());
+    let mut listed: BTreeSet<_> = args.map(|id| plan.arg(id).expr.offset).collect();
+    // The compiler asks in a tint whether the source is a symbol.
+    let styles = plan
+        .bindings
+        .iter()
+        .filter(|b| b.kind == BindingKind::Style);
+    listed.extend(styles.map(|b| b.expr.offset));
+    for (_, node) in plan.view_nodes() {
+        let source = (node.node_type == NodeType::Image as u8)
+            .then(|| crate::plan::first_prop(plan, &node, PropId::ImageSource))
+            .flatten();
+        listed.extend(
+            source
+                .filter(|b| !Sources::in_data(plan, &node, b.expr))
+                .map(|b| b.expr.offset),
+        );
+    }
+    let mut found = false;
+    plan.each_code(&mut |body| {
+        found |= !listed.contains(&body.offset)
+            && exact_plan::bytecode::instructions(plan.code(body))
+                .flatten()
+                .any(|op| op.op == Opcode::Str && symbol(op.args[0] as usize));
+    });
+    found
 }
 
 pub(super) fn live_source(

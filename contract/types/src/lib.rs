@@ -23,9 +23,9 @@ mod activities;
 pub use activities::option_type as activity_option_type;
 mod bounds;
 mod calls;
-pub use calls::{resolve_stdlib, BUILTIN_FLAT};
+pub use calls::{resolve_stdlib, BUILTIN_FLAT, BUILTIN_MAP, BUILTIN_SOME};
 mod checks;
-pub use checks::{can_unify, style_value};
+pub use checks::{can_unify, offset_param, style_value};
 mod closed;
 pub use closed::page_roots;
 mod collections;
@@ -73,8 +73,8 @@ pub mod routes;
 mod selection;
 mod shadows;
 mod sink;
+pub use sink::TypeError;
 pub(crate) use sink::{err, err_dependent, err_for_type, Sink};
-pub use sink::{TypeError, MAX_REFUSALS};
 mod slots;
 mod static_data;
 mod surface_arguments;
@@ -95,6 +95,7 @@ pub mod strings;
 pub mod url;
 mod uses;
 mod vnext;
+pub use vnext::visit_scoped;
 
 use checks::check_shape_cycles;
 use contract_syntax::{
@@ -190,6 +191,7 @@ pub struct Shapes {
     pub routes: Option<exact_route::Table>,
     /// Declared router slot name (`routes <slot>`), when declared.
     pub route_slot: Option<String>,
+    route_returns: BTreeMap<Span, Ty>,
     /// Split rows in plan order, independent of the position of their parent route.
     pub route_splits: BTreeMap<String, usize>,
     /// Components bound directly to declarative routes (`LLP 1212` D2).
@@ -267,9 +269,9 @@ pub struct Shapes {
     pub(crate) id_prints: Arc<std::sync::Mutex<std::collections::BTreeSet<Span>>>,
     /// Set by a read of `PointerEvent.characterRange` (`selection::drop_unread_character`).
     pub(crate) reads_character: Arc<AtomicBool>,
-    /// Set by a read of the built-in `ExactTime.firstDayOfWeek`; `None` when the app
+    /// Set by reads of the built-in `ExactTime`'s optional fields; `None` when the app
     /// declares the record itself.
-    pub(crate) reads_first_day: Option<Arc<AtomicBool>>,
+    pub(crate) reads_clock: Option<Arc<selection::ClockReads>>,
     track_list_maxima: bool,
     shadows_array: bool,
     collections: Option<Box<collections::Collections>>,
@@ -310,11 +312,7 @@ impl Shapes {
         if selection::is_character(shape, name) {
             self.reads_character.store(true, Ordering::Relaxed);
         }
-        if let Some(read) =
-            (self.reads_first_day.as_ref()).filter(|_| selection::is_first_day(shape, name))
-        {
-            read.store(true, Ordering::Relaxed);
-        }
+        selection::read_clock(self, shape, name);
         records::field(self, shape, name)
     }
 }
@@ -744,13 +742,7 @@ pub fn ascribe(
 }
 
 /// `t`, `expr`'s inferred type, as `declared` when it fits.
-pub(crate) fn fits(
-    declared: &Ty,
-    t: &Ty,
-    expr: &Expr,
-    scope: &Scope,
-    shapes: &Shapes,
-) -> Option<Ty> {
+pub fn fits(declared: &Ty, t: &Ty, expr: &Expr, scope: &Scope, shapes: &Shapes) -> Option<Ty> {
     checks::accepts_expr(declared, expr, t, scope, shapes).then(|| {
         if declared.contains_enum() || declared.contains_list_maximum() {
             declared.clone()
@@ -829,6 +821,9 @@ pub fn check_declarations(
     // declarations shadow cleanly, and excluded from `shapes.declared` so apps cannot construct
     // fake host records.
     selection::declare_host_shapes(file, &mut shapes);
+    if let Some(routes) = &file.routes {
+        routes::results::declare(file, routes, &mut shapes)?;
+    }
     shapes.measure_shapes();
     for s in &file.shapes {
         shapes.bounded(&Ty::Record(s.name.clone()), s.span)?;
@@ -927,8 +922,7 @@ pub fn check(file: &File, style_attr: fn(&str) -> bool) -> Result<Checked<'_>, T
         .map_err(|mut all| all.swap_remove(0))
 }
 
-/// Check a file and report every independent refusal (at most
-/// [`MAX_REFUSALS`]), call sites first; `mapped` retains source provenance.
+/// Check a file and report every independent refusal, call sites first; `mapped` retains source provenance.
 /// `style_attr` says which attribute names set style rows; `strings` are the
 /// app's tables, which `t(...)` is checked against.
 pub fn check_all(
@@ -1101,7 +1095,7 @@ fn check_with_sites(
     let holes = sink.holes;
     if sink.errors.is_empty() {
         selection::drop_unread_character(&mut types.shapes);
-        selection::drop_unread_first_day(&mut types.shapes);
+        selection::drop_unread_clock(&mut types.shapes);
         (
             Ok(Checked {
                 file,

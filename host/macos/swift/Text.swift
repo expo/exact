@@ -111,7 +111,7 @@ func measureStyledTextMac(
       let end = start + Int(run.text_count)
       return end <= arena.count ? String(decoding: arena[start..<end], as: UTF8.self) : ""
     }
-    if !holdsAtom(runBuf, arena) && runBuf.count == 1 {
+    if !holdsAtom(runBuf, arena) && !holdsRoom(runBuf, arena) && runBuf.count == 1 {
       let run = runBuf[0]
       let font = runFont(run)
       let text = normalizeMacWhitespace(runText(run), whitespace: p.whitespace)
@@ -137,8 +137,10 @@ func measureStyledTextMac(
       var attrs: [NSAttributedString.Key: Any] = [.font: font]
       if run.style.spacing != 0 { attrs[.kern] = CGFloat(run.style.spacing) }
       if let paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
-      composed.append(atomRun(NSAttributedString(string: runText(run), attributes: attrs)))
+      let text = NSAttributedString(string: runText(run), attributes: attrs)
+      composed.append(atomRun(roomRun(text, idx)))
     }
+    holdRooms(composed)
     adviseAtoms(composed)
     let width = fittingWidth(offer, composed, p.wrap, &breaks)
     answer(
@@ -151,6 +153,11 @@ func measureStyledTextMac(
 @inline(__always) private func holdsAtom<T>(_: T, _: UnsafeBufferPointer<UInt8>) -> Bool { false }
 @inline(__always) private func atomRun<T>(_ run: T) -> T { run }
 @inline(__always) private func adviseAtoms<T>(_: T) {}
+
+// A paragraph with padding inside it links the concrete overloads.
+@inline(__always) private func holdsRoom<T>(_: T, _: UnsafeBufferPointer<UInt8>) -> Bool { false }
+@inline(__always) private func roomRun<T>(_ run: T, _: Int) -> T { run }
+@inline(__always) private func holdRooms<T>(_: T) {}
 
 func normalizeMacWhitespace(_ input: String, whitespace: UInt32) -> String {
   if macWhitespaceIsPre(whitespace) {
@@ -314,9 +321,15 @@ private func macLineOverflows(_ line: CTLine, width: CGFloat, text: NSString) ->
     && macStableSingleLine(line, text: text)
 }
 
-private func macParagraphStyle(_ height: CGFloat) -> NSMutableParagraphStyle {
+// An app that puts room between its lines links the concrete overloads.
+@inline(__always) func lineRoom<T>(_: T) -> CGFloat { 0 }
+@inline(__always) func fixedLine<T>(_ height: T) -> T { height }
+
+private func macParagraphStyle(_ height: CGFloat?) -> NSMutableParagraphStyle {
   let style = NSMutableParagraphStyle()
-  (style.minimumLineHeight, style.maximumLineHeight) = (height, height)
+  let fixed = fixedLine(height) ?? 0
+  (style.minimumLineHeight, style.maximumLineHeight) = (fixed, fixed)
+  style.lineSpacing = lineRoom(height)
   return style
 }
 
@@ -475,6 +488,7 @@ func macLineBaseline(_ ascent: CGFloat, _ descent: CGFloat, _ lineHeight: CGFloa
 func macLineMetrics(_ line: CTLine, _ lineHeight: CGFloat?)
   -> (width: CGFloat, height: CGFloat, baseline: CGFloat)
 {
+  let lineHeight = fixedLine(lineHeight)
   var (asc, desc, lead): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
   let width = CGFloat(CTLineGetTypographicBounds(line, &asc, &desc, &lead))
   let height = lineHeight ?? ceil(asc + desc + lead)
@@ -524,6 +538,7 @@ func measureMacLabel(
 }
 
 private func emptyMacMetrics(_ font: CTFont, _ lineHeight: CGFloat?) -> ExactSceneMetrics {
+  let lineHeight = fixedLine(lineHeight)
   let asc = CTFontGetAscent(font)
   let h = Float(lineHeight ?? ceil(asc + CTFontGetDescent(font) + CTFontGetLeading(font)))
   let baseline = macLineBaseline(asc, CTFontGetDescent(font), lineHeight)
@@ -550,13 +565,14 @@ private func measureMacLines(
   let lineCount = CFArrayGetCount(rawLines)
   guard lineCount > 0 else { return emptyMacMetrics(font, lineHeight) }
   var (maxLineW, totalH, firstBaseline): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
-  for i in 0..<(clamp > 0 ? min(clamp, lineCount) : lineCount) {
+  let shown = clamp > 0 ? min(clamp, lineCount) : lineCount
+  for i in 0..<shown {
     let metrics = macLineMetrics(
       unsafeBitCast(CFArrayGetValueAtIndex(rawLines, i), to: CTLine.self), lineHeight)
     (maxLineW, totalH) = (max(maxLineW, metrics.width), totalH + metrics.height)
     if i == 0 { firstBaseline = metrics.baseline }
   }
-  let h = Float(totalH)
+  let h = Float(totalH + lineRoom(lineHeight) * CGFloat(shown - 1))
   return ExactSceneMetrics(
     width: Float(min(maxW, maxLineW)), height: h, baseline: clampBaseline(firstBaseline, height: h))
 }
@@ -591,12 +607,16 @@ struct MacLabel: Hashable {
   let lineHeight: CGFloat?
   let clamp: Int
   let clips, ellipsis: Bool
+  fileprivate let keepsEnd: Bool
   let inset: CGPoint
   let insetSize: CGSize
   let font: NSFont
+  let smoothing: MacSmoothing
   fileprivate let source: MacLabelText
   let runs: MacInlineRuns
   var text: String { source.value }
+  /// Whether the ellipsis goes in the middle of the line.
+  var cutsMiddle: Bool { macosHasMiddleEllipsis && keepsEnd }
 
   func contentRect(_ bounds: CGRect) -> CGRect {
     CGRect(
@@ -658,8 +678,10 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   func configure(
     text: String, font: NSFont, lightInk: UInt32, darkInk: UInt32, hasInk: Bool,
     alignment: NSTextAlignment, decoration: UInt32, spacing: Float, lineHeight: CGFloat?,
-    clamp: Int, ellipsis: Bool, whitespace: UInt32, paint: ExactScenePaint? = nil,
-    runs: MacInlineRuns = MacInlineRuns(), insets: NSEdgeInsets = NSEdgeInsets()
+    clamp: Int, ellipsis: Bool, keepsEnd: Bool = false, whitespace: UInt32,
+    paint: ExactScenePaint? = nil,
+    runs: MacInlineRuns = MacInlineRuns(), insets: NSEdgeInsets = NSEdgeInsets(),
+    smoothing: MacSmoothing = MacSmoothing()
   ) {
     let displayed = shownText(runs.joined) ?? normalizeMacWhitespace(text, whitespace: whitespace)
     let effectiveClamp = macWhitespaceIsNowrap(whitespace) ? 1 : clamp
@@ -667,9 +689,9 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       alignment: alignment, decoration: decoration, spacing: spacing, lineHeight: lineHeight,
       clamp: effectiveClamp,
       clips: !macWhitespaceWraps(whitespace) && !(ellipsis && effectiveClamp == 1),
-      ellipsis: ellipsis, inset: CGPoint(x: insets.left, y: insets.top),
+      ellipsis: ellipsis, keepsEnd: keepsEnd, inset: CGPoint(x: insets.left, y: insets.top),
       insetSize: CGSize(width: insets.left + insets.right, height: insets.top + insets.bottom),
-      font: font, source: MacLabelText(value: displayed), runs: runs)
+      font: font, smoothing: smoothing, source: MacLabelText(value: displayed), runs: runs)
     if label == next && lightInk == self.lightInk && darkInk == self.darkInk
       && hasInk == hasAuthoredInk && (boxPaint == nil) == (paint == nil)
     {
@@ -688,6 +710,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   override func invalidateDisplay() {
     inlineHits = MacInlineHits()
     inlineToolTips.textChanged(self)
+    atomsChanged(self)
     super.invalidateDisplay()
   }
 
@@ -720,6 +743,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     if let link = inlineHits.link(in: self, at: point) { return link }
+    if let pill = atomHit(self, point) { return pill }
     if acceptsWheel { return super.hitTest(point) }
     guard MacParagraph.reader(self)?.isSelectable == true else {
       return appContextTextHit(self, point) ? self : padHit(point)
@@ -736,6 +760,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       edgeLayers?.layout(self)
     }
     inlineToolTips.sync(self)
+    layAtoms(self)
   }
 
   // Scrolling can move the cached image without drawing the glyphs again.
@@ -785,12 +810,13 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     var origins = [CGPoint](repeating: .zero, count: limit)
     CTFrameGetLineOrigins(frame, CFRange(location: 0, length: limit), &origins)
 
-    var content = CGSize.zero
+    let (fixed, gap) = (fixedLine(label.lineHeight), lineRoom(label.lineHeight))
+    var content = CGSize(width: 0, height: gap * CGFloat(max(0, limit - 1)))
     for i in origins.indices {
       origins[i].y = pathHeight - origins[i].y
-      if label.lineHeight != nil || center {
-        let metrics = macLineMetrics(lines[i], label.lineHeight)
-        if let height = label.lineHeight { origins[i].y = CGFloat(i) * height + metrics.baseline }
+      if fixed != nil || center {
+        let metrics = macLineMetrics(lines[i], fixed)
+        if let height = fixed { origins[i].y = CGFloat(i) * (height + gap) + metrics.baseline }
         content.width = max(content.width, metrics.width)
         content.height += metrics.height
       }
@@ -860,6 +886,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       guard !rect.isEmpty else { return nil }
       func bitmap(_ right: CGFloat) -> CGContext? {
         let ctx = textBitmap(right, scale, colorSpace)
+        label.smoothing.apply(to: ctx)
         if label.insetSize != .zero {
           // Core Text gives us the entire unwrapped line. The bitmap counts up from the bottom.
           var clip = rect
@@ -905,8 +932,10 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
         let (line, baseline) = (lines[i], bitmapHeight - origins[i].y)
         if i == limit - 1 && truncates {
           let start = CTLineGetStringRange(line).location
-          let end = macTruncationEnd(
-            lines, from: i, width: rect.width, text: attr.string as NSString)
+          let end =
+            label.cutsMiddle
+            ? attr.length
+            : macTruncationEnd(lines, from: i, width: rect.width, text: attr.string as NSString)
           drawTruncatedTail(
             attr, from: start, to: end, label: label, ink: ink, baseline: baseline, in: ctx)
         } else {
@@ -970,7 +999,10 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     }
     let paragraph = NSMutableParagraphStyle()
     (paragraph.alignment, paragraph.lineBreakMode, paragraph.allowsDefaultTighteningForTruncation) =
-      (label.alignment, .byTruncatingTail, label.spacing == 0)
+      (
+        label.alignment, label.cutsMiddle ? .byTruncatingMiddle : .byTruncatingTail,
+        label.spacing == 0
+      )
     let font = label.font
     var attrs = text.attributes(at: start, effectiveRange: nil)
     (attrs[.paragraphStyle], attrs[.foregroundColor]) = (paragraph, NSColor(cgColor: ink))
@@ -982,11 +1014,13 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   override func isAccessibilityElement() -> Bool { !axHidden && MacParagraph.reader(self) == nil }
   override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
   override func accessibilityValue() -> Any? {
-    if let speech = atomSpeech(self) { return speech }
+    if let speech = macName(super.accessibilityValue() as? String) ?? atomSpeech(self) {
+      return speech
+    }
     return label?.text ?? ""
   }
   override func accessibilityLabel() -> String? {
-    if let speech = atomSpeech(self) { return speech }
+    if let speech = macName(super.accessibilityLabel()) ?? atomSpeech(self) { return speech }
     return label?.text ?? ""
   }
 }
@@ -1128,6 +1162,12 @@ class SceneBitmapView: SceneDrawingView {
 // A text with inline atoms links the concrete overloads.
 @inline(__always) private func shownText<T>(_ text: T) -> T { text }
 @inline(__always) private func atomSpeech<T>(_: T) -> String? { nil }
+// An app with a labelled text links the concrete overload.
+@inline(__always) func macName<T>(_: @autoclosure () -> T) -> String? { nil }
+// Pills that hear a press link these.
+@inline(__always) private func layAtoms<T>(_: T) {}
+@inline(__always) private func atomsChanged<T>(_: T) {}
+@inline(__always) private func atomHit<T>(_: T, _: NSPoint) -> NSView? { nil }
 @inline(__always) private func waitsForAtoms<T>(_: T) -> Bool { false }
 @inline(__always) private func placeAtoms<T>(_ text: T, _: NSView) -> T { text }
 @inline(__always) private func atomLines<T>(_ text: T, _: NSView, _: CGRect) -> T { text }

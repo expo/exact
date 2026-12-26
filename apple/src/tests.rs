@@ -1,6 +1,7 @@
 use super::*;
 #[cfg(unix)]
 mod live_return;
+mod page;
 mod refusals;
 mod turn_retention;
 pub(crate) struct Measured;
@@ -123,6 +124,27 @@ fn standalone_wall_clock_matches_the_first_elapsed_reading() {
         }
     }
     assert_eq!(hello(2).engine().unwrap().engine.wall_time(), (0., 0.));
+}
+
+/// Two launches roll the same with a chance of one in 2^32.
+#[cfg(target_vendor = "apple")]
+#[test]
+fn each_launch_has_a_seed_of_its_own_and_keeps_it() {
+    let plan = contract::compile(
+        "type Time = { seed: number }\ncomponent App:\n  resource time = exactTime() as shape Time\n  view:\n    text `${time.seed}`\n",
+    )
+    .unwrap()
+    .encode();
+    let seeds = [1, 2].map(|id| {
+        let mut session =
+            Session::boot::<true>(&plan, id, 390., 700., 17., Box::new(Measured)).unwrap();
+        let engine = &mut session.engine().unwrap().engine;
+        let time = engine.resource_by_name("time").cloned();
+        engine.refresh_wall_clock().unwrap();
+        assert_eq!(engine.resource_by_name("time"), time.as_ref());
+        time
+    });
+    assert_ne!(seeds[0], seeds[1]);
 }
 
 #[cfg(unix)]
@@ -1186,7 +1208,7 @@ fn translations_use_the_device_place_without_exact_time() {
 #[test]
 fn staged_workspace_table_uses_the_installed_declaration() {
     let words = include_str!("../../host/macos/tests/words/app.contract");
-    let schema = "vocabulary\0café\0cafe\u{301}\0reads\0last";
+    let schema = "vocabulary\0café\0cafe\u{301}\0reads\0last\0level";
     let installed = |source: &str, activation, type_select| {
         let bytes = contract::compile(source).unwrap().encode();
         unsafe {
@@ -1222,7 +1244,7 @@ fn staged_workspace_table_uses_the_installed_declaration() {
     assert!(!accepts(
         &words.replace("id=\"last\"", "id=\"last\" colspan=2")
     ));
-    let fifth = words
+    let sixth = words
         .replace(
             "                tbody:",
             "                    th id=\"last\":\n                      text \"Extra\"\n                tbody:",
@@ -1231,7 +1253,7 @@ fn staged_workspace_table_uses_the_installed_declaration() {
             "text w.last",
             "text w.last\n                      td:\n                        text w.last",
         );
-    assert!(!accepts(&fifth));
+    assert!(!accepts(&sixth));
     assert!(!accepts(&words.replace("vocabulary", "other")));
 }
 

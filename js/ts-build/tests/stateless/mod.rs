@@ -73,6 +73,17 @@ fn seeded_only_stateless_bytecode_admits_computed_keys() {
         let refusal = result.unwrap_err();
         assert!(refusal.contains("[<dynamic>]"), "{refusal}");
     }
+    for kept in [None, Some(&Default::default())] {
+        let hostless = exact_js_ts_build::calls::compile_hostless(
+            req.app_dir,
+            req.contract_dts,
+            req.expected_sources,
+            &env,
+            kept,
+        )
+        .unwrap();
+        assert!(hostless.starts_with(b"XSC1"));
+    }
     let ibc = exact_js_ts_build::calls::compile_app(
         req.app_dir,
         req.contract_dts,
@@ -93,6 +104,47 @@ fn seeded_only_stateless_bytecode_admits_computed_keys() {
     assert!(hex.unwrap().starts_with("58534331"));
     let manifest: serde_json::Value = serde_json::from_str(&manifest.unwrap()).unwrap();
     assert_eq!(manifest["runtime_keys"]["node_modules/lookup"], 3);
+}
+
+#[test]
+fn seeded_a_package_random_call_stays_in_the_stateless_artifact() {
+    use std::fs;
+    if resolve_tools_or_skip("package random call").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let package = app.path().join("node_modules/dice");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("index.ts"),
+        "export function roll(): number { return Math.random(); }",
+    )
+    .unwrap();
+    let build = |grants: &str, stateless: bool| {
+        fs::write(
+            app.path().join("app.ts"),
+            format!("import {{roll}} from './node_modules/dice/index';\n{grants}\nexport function run() {{ return roll(); }}"),
+        )
+        .unwrap();
+        driver_output(serde_json::json!({
+            "app_dir": app.path(), "sources": ["run"],
+            "contract_dts": "export interface TypeScriptSources { run(): number }",
+            "dev": false, "skip_typecheck": false, "stateless_native": stateless
+        }))
+        .unwrap()
+    };
+    let granted = "export const grants = 'crypto.random';";
+    let [esm, manifest, hex] = build(granted, true);
+    // Other hosts read the ESM and raw bytecode, and their admission refuses the call.
+    assert!(esm.is_none(), "{esm:?}");
+    assert!(hex.unwrap().starts_with("58534331"));
+    let manifest: serde_json::Value = serde_json::from_str(&manifest.unwrap()).unwrap();
+    assert_eq!(manifest["runtime_keys"]["node_modules/dice"], 1);
+    for (grants, stateless) in [(granted, false), ("", true)] {
+        let [esm, _, hex] = build(grants, stateless).map(Option::unwrap);
+        assert!(esm.contains("may not read `Math.random`"), "{esm}");
+        assert!(hex.starts_with("49424330"));
+    }
 }
 
 #[test]
@@ -163,4 +215,99 @@ fn spread_resolves_a_browser_name_across_package_boundaries() {
         .unwrap();
         assert!(esm.contains("...frames"), "{esm}");
     }
+}
+
+#[test]
+fn browser_exports_replace_only_an_unbundled_default() {
+    use std::fs;
+    if resolve_tools_or_skip("package conditions").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let pkg = app.path().join("node_modules/choice");
+    fs::create_dir_all(&pkg).unwrap();
+    fs::write(
+        pkg.join("package.json"),
+        r#"{"exports":{"browser":"./browser.ts","default":"./default.ts"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.ts"),
+        "import {value} from 'choice'; export function run(): string {return value}",
+    )
+    .unwrap();
+    let build = |browser: &str, default: &str, stateless| {
+        fs::write(pkg.join("browser.ts"), browser).unwrap();
+        fs::write(pkg.join("default.ts"), default).unwrap();
+        run_driver(serde_json::json!({
+            "app_dir": app.path(), "sources": ["run"],
+            "contract_dts": "export interface TypeScriptSources { run(): string }",
+            "dev": false, "skip_typecheck": false, "stateless_native": stateless
+        }))
+    };
+    let portable = "export const value = 'portable'";
+    let node = "// @ts-ignore\nimport {sep} from 'node:path'; export const value: string = sep";
+    let dom = "export const value: string = (globalThis as any).window.name";
+
+    // A default that bundles keeps its implementation.
+    assert!(build(dom, portable, true).unwrap()[0].contains("portable"));
+
+    assert!(build(portable, node, true).unwrap()[0].contains("portable"));
+    assert_eq!(
+        build(portable, node, false).unwrap_err()["code"],
+        "contract-ts-bundle"
+    );
+
+    // The checker reads the browser types. A refused retry reports the
+    // default's error.
+    for browser in ["export const value = 42", dom] {
+        let err = build(browser, node, true).unwrap_err();
+        assert_eq!(err["code"], "contract-ts-bundle", "{err}");
+        assert!(
+            err["message"].as_str().unwrap().contains("node:path"),
+            "{err}"
+        );
+    }
+}
+
+/// The file grant selects the host's file sender, so it travels only with a bundle that can
+/// send a file.
+#[test]
+fn a_file_grant_travels_with_a_bundle_that_sends_a_file() {
+    use exact_js_ts_build::build_with_default_tools;
+    if resolve_tools_or_skip("file grant").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "export interface TypeScriptSources { send(path: string): number }",
+        expected_sources: &["send".into()],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    let compiled = |statement: &str| {
+        let source = format!(
+            r#"export const grants = `fs.read app:/tmp
+net.fetch https://api.example.test`;
+import {{ fetch }} from "exact:http";
+export function send(path: string): number {{
+    const url = "https://api.example.test/x";
+    {statement}
+}}"#,
+        );
+        std::fs::write(app.path().join("app.ts"), source).unwrap();
+        let built = build_with_default_tools(&req).unwrap();
+        exact_js_ts_build::compile_to_ibc(&built).unwrap()
+    };
+    let bytes = compiled(r#"return fetch(url, { method: "PUT", body: path }).status;"#);
+    assert!(bytes.ends_with(b"net.fetch https://api.example.test"));
+    let file = compiled(
+        r#"// @ts-expect-error A range counts bytes.
+    fetch(url, { method: "PUT", exactBodyFrom: { path, start: "5" } });
+    return fetch(url, { method: "PUT", exactBodyFrom: { path, start: 5 } }).status;"#,
+    );
+    assert!(file.ends_with(b"net.fetch https://api.example.test\nfs.read app:/tmp"));
 }

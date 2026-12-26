@@ -11,6 +11,8 @@ pub use reserved::{
 };
 #[path = "routes_guards.rs"]
 mod guards;
+#[path = "routes_results.rs"]
+pub(crate) mod results;
 #[path = "routes_sheets.rs"]
 mod sheets;
 pub(super) use guards::{check_link_attrs, check_route_guards};
@@ -292,7 +294,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                 return err(
                     "route-split-modal",
                     format!(
-                        "`split` on route `{}` cannot be combined with `modal`, `fullscreen`, `modal-on-compact`, or `notfound`",
+                        "`split` on route `{}` cannot be combined with `modal`, `fullscreen`, `modal-on-compact`, `inspector`, or `notfound`",
                         row.name
                     ),
                     row.span,
@@ -1179,13 +1181,15 @@ fn path_parts<'a>(
         .iter()
         .find(|r| r.name == name)
         .expect("Table::path checked the name");
+    // A route can hold raw text, such as a space. The link is an address.
+    let pattern = exact_route::canonical(&route.pattern);
     // Keep a static path as one literal so the runner never joins its segments.
     if args.len() == 1 {
-        return Ok(vec![PathPart::Text(route.pattern.clone())]);
+        return Ok(vec![PathPart::Text(pattern)]);
     }
     let mut values = positional.into_iter();
     let mut parts = Vec::new();
-    for (i, segment) in route.pattern.split('/').enumerate() {
+    for (i, segment) in pattern.split('/').enumerate() {
         if i > 0 {
             parts.push(PathPart::Text("/".into()));
         }

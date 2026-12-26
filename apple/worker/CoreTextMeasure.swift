@@ -182,8 +182,10 @@ final class WorkerCoreTextMeasurer {
     _ offer: Float
   ) -> ExactSceneMetrics {
     guard !runs.isEmpty else { return ExactSceneMetrics() }
-    let fixedLH: CGFloat? =
+    let authored: CGFloat? =
       paragraph.strut.line_height_set == 0 ? nil : CGFloat(paragraph.strut.line_height)
+    let gap = workerLineRoom(self, authored)
+    let fixedLH = workerFixedLine(self, authored)
     let nowrap = paragraph.whitespace == Self.whiteSpaceNoWrap
     let preserveNoWrap = paragraph.whitespace == Self.whiteSpacePre
     let clamp = nowrap ? 1 : Int(paragraph.clamp)
@@ -193,7 +195,7 @@ final class WorkerCoreTextMeasurer {
     let offer: Float = unbounded ? .infinity : offer
 
     // Fast single-run cached path (covers >99.9% of list row text).
-    if !holdsAtom(runs, bytes) && runs.count == 1 {
+    if !holdsAtom(runs, bytes) && !holdsRoom(runs, bytes) && runs.count == 1 {
       let run = runs[0]
       let start = Int(run.text_offset)
       let len = Int(run.text_count)
@@ -217,7 +219,8 @@ final class WorkerCoreTextMeasurer {
             size: run.style.size.bitPattern, weight: run.style.weight, slant: run.style.slant,
             family: run.style.family, numeric: run.style.numeric)
           var key = LabelKey(
-            textHash: hash.finalize(), font: font, lineHeight: fixedLH.map { Float($0).bitPattern },
+            textHash: hash.finalize(), font: font,
+            lineHeight: authored.map { Float($0).bitPattern },
             clamp: UInt32(clamp), spacing: run.style.spacing.bitPattern,
             whitespace: paragraph.whitespace,
             alignment: paragraph.alignment, direction: paragraph.direction,
@@ -269,8 +272,8 @@ final class WorkerCoreTextMeasurer {
         }
 
         if let measured = workerSingleLabel(
-          self, text, label, ctFont, run.style.spacing, CGFloat(labelWidth), clamp, fixedLH,
-          alphabetic)
+          self, text, label, ctFont, run.style.spacing, CGFloat(labelWidth), clamp,
+          authored, alphabetic)
         {
           return store(measured.metrics, advance: measured.singleLineAdvance)
         }
@@ -298,7 +301,7 @@ final class WorkerCoreTextMeasurer {
             paragraph.whitespace)
         let result = measureMultilineAttr(
           combined: multiLabel, width: measureWidth, clamp: clamp,
-          fixedLH: fixedLH, naturalLH: naturalLH, baseAscender: baseAscender)
+          fixedLH: fixedLH, gap: gap, naturalLH: naturalLH, baseAscender: baseAscender)
         return store(result)
       }
     }
@@ -308,7 +311,7 @@ final class WorkerCoreTextMeasurer {
     let combined = CFAttributedStringCreateMutable(kCFAllocatorDefault, 0)!
     var maxAscender: CGFloat = 0
     var maxNaturalLH: CGFloat = 0
-    for run in runs {
+    for (index, run) in runs.enumerated() {
       let start = Int(run.text_offset)
       let len = Int(run.text_count)
       guard len > 0, start + len <= bytes.count else { continue }
@@ -316,16 +319,16 @@ final class WorkerCoreTextMeasurer {
       let ctFont = resolveFont(run.style)
       let (lh, asc) = Self.fontMetrics(ctFont, sharedLH)
       (maxNaturalLH, maxAscender) = (max(maxNaturalLH, lh), max(maxAscender, asc))
-      let part = atomRun(
-        attributed(rawText, ctFont, run.style.spacing, lineHeight: sharedLH) as NSAttributedString)
+      let source = attributed(rawText, ctFont, run.style.spacing, lineHeight: sharedLH)
+      let part = atomRun(roomRun(source as NSAttributedString, index))
       CFAttributedStringReplaceAttributedString(
         combined, CFRange(location: CFAttributedStringGetLength(combined), length: 0), part)
     }
     let text = atomAdvances(
-      workerParagraph(self, combined, paragraph.whitespace) as NSAttributedString)
+      placeRooms(workerParagraph(self, combined, paragraph.whitespace) as NSAttributedString))
     let width = preserveNoWrap ? .infinity : fittingWidth(offer, text, paragraph.wrap, &breaks)
     var metrics = measureMultilineAttr(
-      combined: text, width: width, clamp: clamp, fixedLH: sharedLH,
+      combined: text, width: width, clamp: clamp, fixedLH: sharedLH, gap: gap,
       naturalLH: maxNaturalLH, baseAscender: maxAscender)
     if offer == 0 { metrics.width = width }
     return metrics
@@ -343,7 +346,7 @@ final class WorkerCoreTextMeasurer {
   }
 
   private func measureMultilineAttr(
-    combined: CFAttributedString, width: Float, clamp: Int, fixedLH: CGFloat?,
+    combined: CFAttributedString, width: Float, clamp: Int, fixedLH: CGFloat?, gap: CGFloat,
     naturalLH: CGFloat, baseAscender: CGFloat
   ) -> ExactSceneMetrics {
     let maxW: CGFloat = width.isFinite ? CGFloat(width) : 1_000_000.0
@@ -361,7 +364,14 @@ final class WorkerCoreTextMeasurer {
         fixedLH.flatMap {
           $0 > 0 && fit.height > 0 ? $0 * max(1, (fit.height / $0).rounded()) : nil
         } ?? fit.height
-      let mh = Float(fixedLH == nil ? ceil(rawH) : workerTextAdvance(self, rawH))
+      var mh = Float(fixedLH == nil ? ceil(rawH) : workerTextAdvance(self, rawH))
+      if gap > 0 {
+        let path = CGPath(
+          rect: CGRect(x: 0, y: 0, width: maxW, height: 1_000_000), transform: nil)
+        let frame = CTFramesetterCreateFrame(
+          framesetter, CFRange(location: 0, length: 0), path, nil)
+        mh += Float(gap) * Float(max(1, CFArrayGetCount(CTFrameGetLines(frame))) - 1)
+      }
       return ExactSceneMetrics(
         width: Float(workerTextAdvance(self, fit.width)), height: mh,
         baseline: clampBaseline(first ?? baseAscender, height: mh))
@@ -371,12 +381,12 @@ final class WorkerCoreTextMeasurer {
       (CTFrameGetLines(frame) as! [CTLine]).first
     }
     return measureFrame(
-      frame, maxW: maxW, clamp: clamp, fixedLH: fixedLH, naturalLH: naturalLH,
+      frame, maxW: maxW, clamp: clamp, fixedLH: fixedLH, gap: gap, naturalLH: naturalLH,
       baseAscender: first ?? baseAscender)
   }
 
   private func measureFrame(
-    _ frame: CTFrame, maxW: CGFloat, clamp: Int, fixedLH: CGFloat?,
+    _ frame: CTFrame, maxW: CGFloat, clamp: Int, fixedLH: CGFloat?, gap: CGFloat,
     naturalLH: CGFloat, baseAscender: CGFloat
   ) -> ExactSceneMetrics {
     let cfLines = CTFrameGetLines(frame)
@@ -391,7 +401,8 @@ final class WorkerCoreTextMeasurer {
       maxLineW = max(maxLineW, lw)
       totalH += fixedLH ?? ceil(m.ascent + m.descent + m.leading)
     }
-    let mh = Float(workerTextAdvance(self, totalH > 0 ? totalH : naturalLH * CGFloat(n)))
+    let lines = totalH > 0 ? totalH : naturalLH * CGFloat(n)
+    let mh = Float(workerTextAdvance(self, lines + gap * CGFloat(n - 1)))
     return ExactSceneMetrics(
       width: Float(workerTextAdvance(self, min(maxLineW, maxW))), height: mh,
       baseline: clampBaseline(baseAscender, height: mh))
@@ -501,6 +512,11 @@ func measureWorkerCoreText(
 @inline(__always) private func workerNormalLine<T: AnyObject>(
   _: T, _: @autoclosure () -> [CTFont]
 ) -> CGFloat? { nil }
+// An app that puts room between its lines links the concrete overloads.
+@inline(__always) private func workerLineRoom<T: AnyObject>(_: T, _: CGFloat?) -> CGFloat { 0 }
+@inline(__always) private func workerFixedLine<T: AnyObject>(
+  _: T, _ height: CGFloat?
+) -> CGFloat? { height }
 @inline(__always) private func workerParagraph<T: AnyObject>(
   _: T, _ text: CFAttributedString, _: UInt32
 ) -> CFAttributedString { text }
@@ -512,3 +528,8 @@ func measureWorkerCoreText(
 @inline(__always) private func holdsAtom<T>(_: T, _: UnsafeBufferPointer<UInt8>) -> Bool { false }
 @inline(__always) private func atomRun<T>(_ run: T) -> T { run }
 @inline(__always) private func atomAdvances<T>(_ paragraph: T) -> T { paragraph }
+
+// A paragraph with padding inside it links the concrete overloads.
+@inline(__always) private func holdsRoom<T>(_: T, _: UnsafeBufferPointer<UInt8>) -> Bool { false }
+@inline(__always) private func roomRun<T>(_ run: T, _: Int) -> T { run }
+@inline(__always) private func placeRooms<T>(_ paragraph: T) -> T { paragraph }

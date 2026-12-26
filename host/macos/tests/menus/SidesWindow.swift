@@ -17,6 +17,18 @@ extension ExactMacAppDelegate {
     func id(_ name: String) -> UInt32 { host.testIds.first { $0.value == name }!.key }
     let word = id("word")
     let button = host.views[word]!
+    let next = host.views[id("flip")]!
+    // The popover is a text between the two buttons.
+    func takesNoRoom(_ state: String) {
+      guard button.frame.maxY == next.frame.minY else {
+        fatalError("\(state) text popover: \(button.frame) then \(next.frame)")
+      }
+    }
+    takesNoRoom("closed")
+    dialogs.showDialog(id("aside"), invoker: word, explicit: true)
+    until { host.views[id("aside")]?.isHiddenOrHasHiddenAncestor == false }
+    takesNoRoom("open")
+    dialogs.dismissDialog(id("aside"), notifyClose: true)
     let screen = window.screen!.visibleFrame
     window.center()
     var frames = ""
@@ -75,6 +87,15 @@ extension ExactMacAppDelegate {
     flip("left")
     open("left")
     vertical("bottom")
+    flip("right")
+    let language = host.views[id("language")]!
+    let logical = host.views[id("logical")]!
+    precondition(host.performAccessiblePress(id("language")))
+    until { logical.window != nil && frame(logical).minX >= frame(language).maxX }
+    precondition(host.performAccessiblePress(id("reverse")))
+    until { logical.window != nil && frame(logical).maxX <= frame(language).minX }
+    precondition(dialogs.isOpenDialog(id("logical")))
+    dialogs.dismissDialog(id("logical"), notifyClose: true)
     flip("right")
     if background {
       button.frame.origin.x += frame(host).maxX - 20 - frame(button).maxX

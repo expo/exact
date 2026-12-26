@@ -6,7 +6,7 @@ use exact_core::door::{CapabilityClass, Completion};
 use exact_core_data::{Capability, Failure, Target, TicketState};
 use exact_core_eval::ResourcePart;
 
-impl<const SELECT: u32> Session<true, SELECT> {
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Commit an opening, or an event with its callback's writes. The request stays live.
     pub fn stream_event(
         &mut self,
@@ -21,6 +21,26 @@ impl<const SELECT: u32> Session<true, SELECT> {
             data.confirm_event(index, cap);
         }
         Ok(writes)
+    }
+
+    /// A new subscription shows no event of the arguments before it. `None` when there is none.
+    pub fn clear_stream(&mut self, cap: Capability) -> Result<Option<Vec<SlotsId>>, ActionError> {
+        let index = self.stream_index(cap)?;
+        let data = self.data().ok_or(ActionError::MissingRouter)?;
+        if data.is_current(index) || !data.has_answer(index) {
+            return Ok(None);
+        }
+        let writes = self.stream_turn(index, Some(Sample::Clear), None)?;
+        if let Some(data) = self.data_mut() {
+            data.forget_answer(index);
+        }
+        Ok(Some(writes))
+    }
+
+    /// Wait for the next connection of a stream that opens again by itself.
+    pub fn lose_stream(&mut self, cap: Capability) -> Result<Vec<SlotsId>, ActionError> {
+        let index = self.stream_index(cap)?;
+        self.stream_turn(index, Some(Sample::Lost), None)
     }
 
     /// Commit the end with its callback's writes, then spend the request. If the callback
@@ -88,19 +108,22 @@ impl<const SELECT: u32> Session<true, SELECT> {
             let state = self.state.as_ref().ok_or(ActionError::MissingRouter)?;
             let book = self.data().ok_or(ActionError::MissingRouter)?;
             let cell = |part| book.cell(index, part);
-            let (failure, current) = match sample {
+            let settled = match sample {
                 Sample::Value(value) => {
                     let value = state.resource_write(index, value.clone());
                     changes.insert(cell(ResourcePart::Value), value);
-                    (None, true)
+                    Some((None, true))
                 }
-                Sample::End { failure, current } => (failure.as_ref(), *current),
+                Sample::Clear | Sample::Lost => None,
+                Sample::End { failure, current } => Some((failure.as_ref(), *current)),
             };
-            changes.insert(cell(ResourcePart::Pending), Value::Bool(false));
-            changes.insert(cell(ResourcePart::Failed), Value::Bool(failure.is_some()));
-            changes.insert(cell(ResourcePart::Current), Value::Bool(current));
-            if let Some(cell) = state.failure_cell(index) {
-                changes.insert(cell, Failure::option(failure));
+            if let Some((failure, current)) = settled {
+                changes.insert(cell(ResourcePart::Pending), Value::Bool(false));
+                changes.insert(cell(ResourcePart::Failed), Value::Bool(failure.is_some()));
+                changes.insert(cell(ResourcePart::Current), Value::Bool(current));
+                if let Some(cell) = state.failure_cell(index) {
+                    changes.insert(cell, Failure::option(failure));
+                }
             }
         }
         self.settle_with_reply(
@@ -141,7 +164,7 @@ impl<const SELECT: u32> Session<true, SELECT> {
             None,
             false,
             [],
-            sample.map(|sample| (index, sample)),
+            &mut sample.map(|sample| (index, sample)).into_iter(),
         )
     }
 }

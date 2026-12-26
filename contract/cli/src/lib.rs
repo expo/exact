@@ -43,7 +43,7 @@ mod formatting;
 pub use formatting::format_source_at;
 #[doc(hidden)]
 pub mod testing;
-pub use excerpt::{cap_diagnostics, excerpt};
+pub use excerpt::cap_diagnostics;
 mod declaration;
 /// A faced tool's signature and digest (LLP 1133.023 D8).
 pub mod faces;
@@ -56,8 +56,10 @@ pub use test_secrets::{check_test_secrets, SecretNames};
 /// The Lean backend: a program as a term of `semantics/` (LLP-free; see
 /// `semantics/README.md`).
 pub mod lean;
-pub use exact_module_schema::local::{app_owned as app_owned_module, test_permission};
-pub use lowered::{compile_native, compile_path_for_authored_test};
+pub use exact_module_schema::local::{
+    app_owned as app_owned_module, linked::module as module_folder, test_permission,
+};
+pub use lowered::{answers_in_tests, compile_native, compile_path_for_authored_test};
 mod lowered;
 use lowered::{
     compile_file_inline, compile_file_once, compile_loaded, compile_path_warned,
@@ -73,6 +75,7 @@ pub use preflight::{module_findings, preflight, PreflightDiagnostic};
 pub mod previews;
 pub use previews::{previews_path_json, verify_previews_path_json};
 mod fact_enums;
+mod image_sources;
 mod map;
 mod scrolling;
 pub use scrolling::target_links;
@@ -86,6 +89,7 @@ mod package_views;
 mod page_growth;
 pub mod percentages;
 pub mod picker;
+mod reminders;
 mod resolve;
 pub mod resolved_use;
 mod retained;
@@ -102,6 +106,7 @@ mod publication;
 pub use publication::{publish_plan, publish_plan_output};
 mod reach;
 mod rust;
+mod shader;
 mod sources;
 mod strings;
 mod surface;
@@ -138,17 +143,18 @@ pub use contract_types::strings::Strings;
 /// The data seam, re-exported for an app's build script: the bake asks the
 /// crate its grants for the compatibility id (`Caltrain.grants()`).
 pub use exact_data_seam::DataSource;
+pub use image_sources::uses_image_data;
 pub use manifest::{
     admit_external_paths, external_paths, reserved_literals_refusal, separate_routes, web_auth,
     Activity, AuthManifest, CapturedManifest, Configuration, EventStream, Manifest, Parameter,
-    ResolvedStream, TooltipPlacement, TooltipSettings, WebAuth, Widget, WEB_FIX,
+    ResolvedStream, TooltipPlacement, TooltipSettings, WatchEntry, WebAuth, Widget, WEB_FIX,
     WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };
 pub use map::{
-    binding_declarations, cache_only_image, compile_path_mapped_inline,
+    binding_declarations, by_message, cache_only_image, compile_path_mapped_inline,
     compile_path_mapped_with_omissions, compile_path_mapped_with_omissions_and_warnings,
     contract_revision, contract_revision_label, paint_row, plan_digest, unheeded_uses,
-    uses_image_data, ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap,
+    ComponentLocations, Declaration, DevelopmentLocation, DevelopmentTable, SourceMap,
 };
 pub use module_rust::module_rust;
 pub use resolve::Origin;
@@ -1386,8 +1392,9 @@ pub(crate) use bake_lint::lint_at;
 
 mod module_targets;
 pub use module_targets::{
-    admit_saved_web_plan, module_plan_map, package_admission_path, reached_module_slices,
-    saved_package_admission, web_package_bindings, MODULE_TARGETS,
+    admit_saved_web_plan, binds_dialog, closes_bound_dialog, module_plan_map,
+    package_admission_path, reached_module_slices, saved_package_admission, web_package_bindings,
+    MODULE_TARGETS,
 };
 
 /// Check the reached package declarations for the build's target; the web

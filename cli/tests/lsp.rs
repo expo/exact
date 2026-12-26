@@ -371,12 +371,12 @@ fn ten_corpus_files_match_check_json() {
         "canvas",
         "empty-list",
         "grouped-touch",
-        "inline-image",
         "list-construction",
         "lists",
         "motion",
         "now-screen",
         "search",
+        "tabs",
     ] {
         let file = fixtures.join(format!("{name}.contract"));
         let src = std::fs::read_to_string(&file).unwrap();
@@ -935,6 +935,8 @@ fn test_steps_complete_names_from_the_unsaved_app() {
     for (i, (step, name)) in [
         ("tap \"dra|", "draft-name"),
         ("expect tree has dra|", "draft-name"),
+        ("remember layout dra|", "draft-name"),
+        ("remember screenshot dra|", "draft-name"),
         ("expect state dra|", "draft"),
     ]
     .into_iter()

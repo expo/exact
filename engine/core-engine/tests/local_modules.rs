@@ -1,7 +1,7 @@
 #![cfg(all(exact_native, feature = "app-modules"))]
 //! Exercise app-owned provider calls and typed view events through a published plan.
 
-use exact_core_engine::{CoreEngine, HostInputs};
+use exact_core_engine::{Capability, CoreEngine, HostInputs};
 use exact_core_plan::StyleColumn;
 use exact_engine_api::{
     Answered, Calls, Deadlines, Engine, Event, Measurement, Metrics, Question, Reply,
@@ -10,6 +10,8 @@ use exact_engine_api::{
 use exact_plan::{Plan, Value};
 use exact_scene::{Acknowledgement, NativeEvent, NativeViewData, Snapshot, Target};
 use std::fs;
+
+mod shared_reads;
 
 struct Fixed;
 impl StyledPlatform for Fixed {
@@ -77,6 +79,7 @@ module:
     prop status: string
     event changed(sample: Sample)
     event cleared()
+    command flash(times: number) once
 "#,
     )
     .unwrap();
@@ -225,14 +228,32 @@ fn local_event_decodes_a_record_and_updates_only_the_mounted_view() {
     );
     let revision = snapshot.header.revision;
     let generation = snapshot.item(node).unwrap().node.generation;
-    for (gen, payload) in [
+    for (gen, payload, expected, why) in [
         (
             generation,
             r#"{"exact:event":"changed","args":[{"code":3}]}"#,
+            Verdict::CommitRefused,
+            Some("event changed does not match its declaration"),
         ),
-        (generation, r#"{"exact:event":"unrecognized","args":[]}"#),
-        (generation, r#"{"exact:event":"changed","args":[]}"#),
-        (generation + 1, r#"{"exact:event":"cleared","args":[]}"#),
+        (
+            generation,
+            r#"{"exact:event":"changed","args":[]}"#,
+            Verdict::CommitRefused,
+            Some("event changed does not match its declaration"),
+        ),
+        // The app need not listen to every event of a view.
+        (
+            generation,
+            r#"{"exact:event":"unheard","args":[]}"#,
+            Verdict::Accepted,
+            None,
+        ),
+        (
+            generation + 1,
+            r#"{"exact:event":"cleared","args":[]}"#,
+            Verdict::Dropped,
+            None,
+        ),
     ] {
         assert_eq!(
             engine.post(Event::Native {
@@ -243,12 +264,8 @@ fn local_event_decodes_a_record_and_updates_only_the_mounted_view() {
             }),
             Verdict::Queued
         );
-        let expected = if gen == generation {
-            Verdict::CommitRefused
-        } else {
-            Verdict::Dropped
-        };
         assert_eq!(engine.run(), expected, "{payload}");
+        assert_eq!(engine.view_event_refusal(), why, "{payload}");
         assert!(engine.take_revision().unwrap().is_none());
         assert!(engine.take_calls().is_empty());
     }
@@ -377,6 +394,83 @@ component App:
             Verdict::Queued
         );
         assert_eq!(engine.run(), verdict);
+    }
+}
+
+#[test]
+fn a_view_command_addresses_the_instance_that_ran_it() {
+    let (_, mut engine, mut scene) = boot_with_source(
+        r#"use meter-view from "local/meter"
+routes nav:
+  home "/" Home:
+    reading "/reading/:id" Reading
+  notfound NotFound
+component App:
+  action read(id: string):
+    nav = push(nav, path("reading", id))
+  view:
+    column:
+      main navigationKey=`${top(nav).id}`:
+        outlet
+      button "First" testId="read-1" press=read("1")
+      button "Second" testId="read-2" press=read("2")
+component Home:
+  view:
+    text "Home"
+component Reading(id: string):
+  action flash:
+    meter-view.flash(target="meter", times=2)
+  view:
+    column:
+      meter-view id="meter" testId=`meter-${id}` status="" width=100 height=50
+      button "Flash" testId=`flash-${id}` press=flash
+      for side in ["left", "right"] key=side:
+        Lamp(name=`${side}-${id}`)
+component Lamp(name: string):
+  action flash:
+    meter-view.flash(target="meter", times=1)
+  view:
+    column:
+      meter-view id="meter" testId=`meter-${name}` status="" width=100 height=50
+      button "Flash" testId=`flash-${name}` press=flash
+component NotFound:
+  view:
+    text "Not found"
+"#,
+    );
+    let address = |engine: &mut CoreEngine, scene: &Snapshot, id: &str| {
+        let node = find(engine, id);
+        let (_, payload) = scene.row::<NativeViewData>(node).unwrap();
+        let props: serde_json::Value =
+            serde_json::from_str(payload.split_once('\0').unwrap().1).unwrap();
+        props["@exact:id"].as_str().unwrap().to_owned()
+    };
+    let press = |engine: &mut CoreEngine, id: &str| {
+        let node = find(engine, id);
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    };
+    let flashed = |engine: &mut CoreEngine, id: &str| {
+        press(engine, id);
+        let [call] = engine.take_calls().try_into().ok().expect("one command");
+        let args = format!("{:?}", Value::from_bytes(&call.args).unwrap());
+        let reply = Reply::Called(Ok(Value::Unit.to_bytes()));
+        assert_eq!(engine.deliver(&call.capability, reply), Verdict::Accepted);
+        args
+    };
+    press(&mut engine, "read-1");
+    present(&mut engine, &mut scene);
+    press(&mut engine, "read-2");
+    present(&mut engine, &mut scene);
+    // The first visit stays mounted below the second.
+    let places = ["1", "left-1", "right-1", "2", "left-2", "right-2"];
+    let addresses = places.map(|p| address(&mut engine, &scene, &format!("meter-{p}")));
+    for (place, own) in places.iter().zip(&addresses) {
+        assert_eq!(addresses.iter().filter(|a| *a == own).count(), 1);
+        if place.ends_with('2') {
+            let args = flashed(&mut engine, &format!("flash-{place}"));
+            assert!(args.contains(&format!("{own:?}")), "{args}");
+        }
     }
 }
 
@@ -976,8 +1070,9 @@ fn the_session_confirms_only_a_committed_sample_on_the_current_lease() {
         r#"use observeDeck, Sample from "local/meter"
 component App:
   resource page = observeDeck(deckID="birds", search="red") as shape Sample
+  resource total = observeDeck(deckID="birds", search="red") as shape Sample
   view:
-    text page.code
+    text `${page.code} ${total.code}`
 "#,
     );
     let mut session = exact_core_plan::boot_selected(
@@ -1002,15 +1097,21 @@ component App:
         );
         bytes
     };
-    let cap = session.take_calls().remove(0).capability;
+    let calls = session.take_calls();
+    let readers = [0, 1].map(|i| calls[i].capability);
+    let [cap, other] = readers;
+    let positions =
+        |session: &exact_core_plan::Session| [0, 1].map(|i| session.next_module_sequence(i));
     assert!(session
-        .publish_module_value(cap, Value::Bool(false), None)
+        .publish_shared_value(&readers, Value::Bool(false), None)
         .is_err());
     assert!(!session.is_resource_current(0));
+    assert_eq!(positions(&session), [Some(1), Some(1)]);
     session
-        .publish_module_value(cap, sample("finch"), None)
+        .publish_shared_value(&readers, sample("finch"), None)
         .unwrap();
-    assert!(session.is_resource_current(0));
+    assert!(session.is_resource_current(0) && session.is_resource_current(1));
+    assert_eq!(positions(&session), [Some(2), Some(2)]);
     // The next expected position is state even when the value repeats.
     let first = canonical(&session);
     session
@@ -1020,6 +1121,12 @@ component App:
     session.settle_answer(cap, None).unwrap();
     assert!(!session.is_resource_current(0));
     assert_eq!(session.resource_value(0), Some(&sample("finch")));
+    // A reader whose request has ended refuses the value for both.
+    assert!(session
+        .publish_shared_value(&[other, cap], sample("kite"), None)
+        .is_err());
+    assert_eq!(session.resource_value(1), Some(&sample("finch")));
+    assert_eq!(positions(&session)[1], Some(2));
 }
 
 #[test]
@@ -1050,12 +1157,18 @@ component App:
 fn a_sample_that_ends_its_own_lease_does_not_confirm_the_next_one() {
     use std::{cell::Cell, rc::Rc};
 
-    for (query, next_lease) in [
+    // A condition that turns false drops the value.
+    for (query, next_lease, shown) in [
         (
             r#"tally(poll=(performanceNow() < 1000 ? "day" : "night"))"#,
             true,
+            3,
         ),
-        (r#"tally(poll="day") when performanceNow() < 1000"#, false),
+        (
+            r#"tally(poll="day") when performanceNow() < 1000"#,
+            false,
+            0,
+        ),
     ] {
         let (_, mut engine, _) = boot_with_source(
             &r#"use tally from "local/meter"
@@ -1079,7 +1192,7 @@ component App:
             Verdict::Accepted
         );
         assert!(!engine.accepts_reply(&first));
-        expect_text(&mut engine, "state", &format!("3 {next_lease} false"));
+        expect_text(&mut engine, "state", &format!("{shown} {next_lease} false"));
         let calls = engine.take_calls();
         assert_eq!(calls.len(), usize::from(next_lease));
         for call in calls {

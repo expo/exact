@@ -9,6 +9,7 @@ mod product;
 
 fn main() {
     let [inline_sides, ..] = product::style_readers();
+    product::marked("exact_run_room", product::code_links::RUN_ROOM);
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     let enabled = |name: &str| env::var_os(format!("CARGO_CFG_EXACT_{name}")).is_some();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
@@ -74,6 +75,7 @@ fn main() {
         [164., 36.],       // Date
         [131.796_88, 36.], // Time
         [247., 36.],       // DateTimeLocal
+        [94., 32.],        // Stepper
     ]
     .map(|size| size.map(to_u));
     // The light and dark colour of each inset side, top first, as the kernel paints it:
@@ -93,7 +95,7 @@ const IOS_COLUMN: usize = {ios};
 #[cfg(all(target_vendor = \"apple\", not(exact_no_system_spacing)))]
 const MAC_COLUMN: usize = {mac};
 pub(crate) const BUTTON_SIZE: [i32; 2] = {button:?};
-pub(crate) const CONTROL_SIZES: [[i32; 2]; 8] = {controls:?};
+pub(crate) const CONTROL_SIZES: [[i32; 2]; 9] = {controls:?};
 pub(crate) const INSET_SHADES: [(u32, u32); 4] = {shades:?};
 const LENGTHS: &[[f32; BODY_COUNT]] = &["
     )

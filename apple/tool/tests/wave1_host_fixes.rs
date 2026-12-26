@@ -107,8 +107,13 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
     };
     let elevated_results = seed(
         "style_elevated_results",
-        "if resultParent(self, node) != nil { return rank ?? 0 }",
+        "if resultParent(self, node) != nil { return rank }",
         "",
+    );
+    let masked_wrapper = seed(
+        "style_masked_wrapper",
+        "contains(node) { rank = paintRank(node, snapshot) }",
+        "contains(node) { return paintRank(node, snapshot) }",
     );
     let no_overflow = seed(
         "style_no_overflow",
@@ -196,6 +201,10 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
     expect_failure(
         &elevated_results,
         "the result root covered the system preview",
+    );
+    expect_failure(
+        &masked_wrapper,
+        "a row of rank 0 hid the rank of its positioned wrapper",
     );
     expect_failure(&no_overflow, "scrolled content lost its tap");
     expect_failure(&shallow, "deep overflow lost its tap");
@@ -586,7 +595,7 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
             "disabled",
             " & ~SceneFlag.disabled",
             "",
-            "an enabled action must not show the alert again",
+            "Save action.isEnabled must update to true in place",
         ),
         (
             "retry",
@@ -1276,11 +1285,39 @@ fn outgoing_video_pauses_without_losing_its_frame() {
 }
 
 #[test]
+fn a_floating_video_tells_the_app_and_outlives_its_page() {
+    let (view, _) = include_str!("../../video/VideoView.swift")
+        .split_once("  func clipVideoCorners(")
+        .unwrap();
+    let (_, retire) = include_str!("../../video/VideoView.swift")
+        .split_once("  func retireVideoView(")
+        .unwrap();
+    let policy = exact_apple_tool::admit::Playback {
+        picture: true,
+        ..Default::default()
+    }
+    .swift();
+    let clip = include_bytes!("../../../host/macos/tests/mail/clip.mp4");
+    let probe = include_str!("VideoPicture.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
+    check_simulator_sources(
+        &[
+            &format!("{policy}{view}  func retireVideoView({retire}"),
+            include_str!("../../video/VideoPicture.swift"),
+            include_str!("../../video/VideoPictureUIKit.swift"),
+            include_str!("../../video/PlaybackControls.swift"),
+            include_str!("../../image-pipeline/ExactAppFiles.swift"),
+            &probe,
+        ],
+        "floating video passed",
+    );
+}
+
+#[test]
 fn video_reports_what_its_player_does() {
     let (view, _) = include_str!("../../video/VideoView.swift")
         .split_once("  func clipVideoCorners(")
         .unwrap();
-    let reports = include_str!("../../video/VideoReports.swift")
+    let uikit = include_str!("../../video/VideoReportsUIKit.swift")
         .replace("UIApplication.shared.applicationState", "applicationState");
     let policy = exact_apple_tool::admit::Playback {
         video_reports: true,
@@ -1293,7 +1330,8 @@ fn video_reports_what_its_player_does() {
     check_simulator_sources(
         &[
             &format!("{policy}{view}}}"),
-            &reports,
+            include_str!("../../video/VideoReports.swift"),
+            &uikit,
             include_str!("../../image-pipeline/ExactAppFiles.swift"),
             &probe,
         ],
@@ -1360,6 +1398,7 @@ mod playback;
 fn swipe_actions_follow_the_current_row() {
     let presenter = concat!(
         include_str!("../../list-placement/SwipeRow.swift"),
+        include_str!("../../accessibility/ElementActions.swift"),
         include_str!("../../swift/SwipeActions.swift"),
         include_str!("SwipeReuse.swift"),
     );

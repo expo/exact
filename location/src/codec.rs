@@ -149,7 +149,7 @@ fn push_encoded_path(
             }
             path_params += 1;
         } else {
-            out.push_str(part);
+            crate::url::push_literal(part, out);
         }
     }
     if out.len() == start {
@@ -420,10 +420,13 @@ pub fn split_query(url: &str) -> Result<(String, BTreeMap<String, String>), Refu
     let (p, pairs) = split_query_pairs(url, |_| true)?;
     Ok((p.to_owned(), own_pairs(pairs)))
 }
-/// Filter external web parameters before decoding their values; reserved names stay strict.
+/// Filter external web parameters before decoding their values. The router's own names stay
+/// strict. Any other name can come from an ad, a mail or an analytics tool, `_gl` for example.
 pub fn web_entry_query(url: &str, declared: impl Fn(&str) -> bool) -> Result<String, Refusal> {
     let (path, pairs) = split_query_pairs(url, |k| {
-        k.is_some_and(|k| !k.is_empty() && (k.starts_with('_') || declared(k)))
+        k.is_some_and(|k| {
+            k == "_context" || k.starts_with("_outlet.") || !k.is_empty() && declared(k)
+        })
     })?;
     Ok(join_query(path, own_pairs(pairs)))
 }

@@ -16,7 +16,7 @@ exact-native-cache = { path = "../js/native-cache" }
 exact-trust = { path = "../trust" }
 ring = "0.17"
 exact-android-tool = { path = "../android/tool" }
-exact-linux-api = { path = "../host/linux/api", features = ["transfers","account","script","providers","query-clock","activity-compiler","signed-updates","signed-live","page-activities"] }
+exact-linux-api = { path = "../host/linux/api", features = ["local-photos","transfers","account","script","providers","query-clock","activity-compiler","signed-updates","signed-live","page-activities","tray"] }
 same-file = "1"
 tempfile = "3"
 url = "2"
@@ -28,7 +28,7 @@ contract = { path = "../contract/cli", default-features = false }
 contract-lower = { path = "../contract/lower" }
 contract-syntax = { path = "../contract/syntax" }
 exact-delivery = { path = "../delivery" }
-exact-engine-carrier = { path = "../engine/carrier" }
+exact-engine-carrier = { path = "../engine/carrier", features = ["build"] }
 toml = "1"
 syn = { version = "2", features = ["full", "extra-traits"] }
 exact-static-web = { path = "../web", features = ["packed-toolchain"] }

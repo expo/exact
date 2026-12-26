@@ -33,7 +33,7 @@ impl Reads {
         Self::workers(&agent(), 4, 16, response)
     }
 
-    /// Fetch a still for `answer` to decode on the worker. False means the URL is refused
+    /// Fetch a still for `answer`, which runs on the worker. False means the URL is refused
     /// or the queue is full.
     #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
     pub fn picture(&self, url: String, answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
@@ -92,10 +92,7 @@ impl Reads {
                             feature = "web-reads",
                             all(target_os = "linux", feature = "reads")
                         ))]
-                        Answer::Picture(done) => done(match read() {
-                            Reply::Response { body, .. } => Some(body),
-                            _ => None,
-                        }),
+                        Answer::Picture(done) => done(request().and_then(picture).ok()),
                     }
                 })
                 .map_err(|e| e.to_string())?;
@@ -107,13 +104,8 @@ impl Reads {
 #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
 impl Http for Reads {
     #[cfg(all(target_os = "linux", feature = "reads"))]
-    fn image(
-        &self,
-        url: String,
-        answer: Box<dyn FnOnce(Option<exact_linux_api::Raster>) + Send>,
-    ) -> bool {
-        let decode = |bytes: Vec<u8>| exact_linux_api::raster(&bytes).ok();
-        self.picture(url, Box::new(move |bytes| answer(bytes.and_then(decode))))
+    fn image(&self, url: String, answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
+        self.picture(url, answer)
     }
 
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
@@ -417,6 +409,17 @@ pub(crate) fn response(mut response: Response) -> Result<Reply, ureq::Error> {
         headers,
         body,
     })
+}
+
+/// A picture's bytes, with one more than the decoder takes when the reply is too large.
+#[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+fn picture(mut response: Response) -> Result<Vec<u8>, ureq::Error> {
+    use std::io::Read;
+    let most = exact_linux_api::STILL_BYTES as u64 + 1;
+    let mut bytes = Vec::new();
+    let body = response.body_mut().with_config().limit(most + 1).reader();
+    body.take(most).read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 pub(crate) fn refused(message: &str) -> Reply {

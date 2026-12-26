@@ -169,6 +169,11 @@ fn self_only_style_change(
         // A fieldset reads the legend's alignment when placing it.
         || (old_s.part == Some(BoxPart::RenderedLegend)
             && old_s.grid_container.legacy_text_align != new_s.grid_container.legacy_text_align)
+        // A block with content alignment keeps its children's margins inside and stands
+        // beside floats (CSS Box Alignment 3 §5.1).
+        || (old_s.display == Display::Block
+            && (old_s.align_content == AlignContent::Normal)
+                != (new_s.align_content == AlignContent::Normal))
         || (old_s.display != Display::Block && !old_s.display.is_flex_or_grid())
         || !old_s.same_outer(new_s, false)
     {
@@ -195,9 +200,10 @@ fn self_only_style_change(
             return None;
         }
         let p = resolve_nonneg_edges(&s.padding, None, calc).ok()?;
+        let outside = s.padding_edge_inset();
         Some([
-            p[3] + p[1] + s.border.left + s.border.right,
-            p[0] + p[2] + s.border.top + s.border.bottom,
+            p[3] + p[1] + outside.left + outside.right,
+            p[0] + p[2] + outside.top + outside.bottom,
         ])
     };
     let (Some(old_e), Some(new_e)) = (edges(old_s), edges(new_s)) else {
@@ -364,16 +370,21 @@ impl SimpleTree {
                 | (u16::from(h.intrinsic_depends_on_block != 0) << 8)
                 | (u16::from(d.viewport != 0) << 9)
         };
+        let reads_height = |h: &SubtreeHints| h.intrinsic_depends_on_block != 0;
         let mut child_changed = false;
+        // Whether the box itself, its child and its grandchild changed in this, from the last bit.
+        let mut widths = u8::from(reads_height(&old_h) != reads_height(&new_h));
         while let Some(k) = next {
             let n = self.node_mut(k);
-            let before = mask(&n.deps, &n.hints);
+            let before = (mask(&n.deps, &n.hints), reads_height(&n.hints));
             n.deps.replace(old, new);
             n.hints.replace(old_h, new_h);
-            let changed = mask(&n.deps, &n.hints) != before;
+            let changed = mask(&n.deps, &n.hints) != before.0;
+            widths = widths << 1 | u8::from(reads_height(&n.hints) != before.1);
             next = n.parent;
-            // The parent of a changed box read its summary to choose the box's constraints.
-            if changed || child_changed {
+            // The parent of a changed box read its summary to choose the box's constraints. A
+            // grid also asks whether a child of its item can give the item a width by its height.
+            if changed || child_changed || widths & 0b110 != 0 {
                 on_crossed(k);
             }
             child_changed = changed;
@@ -1157,7 +1168,7 @@ impl SimpleTree {
             && !matches!(s.max_size[0], LengthValue::Keyword(_))
             && s.flex_item_keywords == FlexItemKeywords::default()
             && s.aspect_ratio.is_none();
-        let no_own_block_basis = s.display == Display::Flex
+        let no_own_block_basis = matches!(s.display, Display::Flex | Display::Grid)
             && s.position != Position::Sticky
             && s.writing.mode == WritingMode::HorizontalTb
             && s.size_containment().is_none()
@@ -1205,6 +1216,7 @@ impl SimpleTree {
                     || s.leaf_sizing.is_replaced()
                         && (s.size[0].is_auto_or_intrinsic()
                             || s.size[0].reads_basis(calc)
+                            || s.has_intrinsic_bounds(0)
                             || s.flex_basis != LengthValue::Auto)
                         && (s.size[1] == LengthValue::Auto || deps.reads_basis(1, false))
                     || (matches!(s.display, Display::Flex | Display::InlineFlex)

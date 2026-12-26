@@ -282,6 +282,31 @@ fn a_shorthand_read_from_a_name_is_left_to_lowering() {
     assert!(e.message.contains("subtraction"), "{e}");
 }
 
+/// The names that component libraries give a list's axis and estimates.
+#[test]
+fn a_list_written_with_a_library_name_is_refused_with_what_to_write() {
+    let row = "`display=\"flex\" flex-direction=\"row\"`";
+    for (attribute, needles) in [
+        ("estimatedItemHeight=48", ["`estimated-item-height`", ""]),
+        ("estimatedItemWidth=48", ["`estimated-item-width`", row]),
+        ("initialItemCount=4", ["`initial-item-count`", ""]),
+        ("orientation=\"horizontal\"", [row, ""]),
+        ("horizontal=true", [row, ""]),
+        ("horizontal=wide", [row, ""]),
+        ("orientation=\"vertical\"", ["leave it out", ""]),
+        ("horizontal=false", ["leave it out", ""]),
+    ] {
+        let src = format!(
+            "component A\n  state wide = true\n  view\n    list virtualized=true height=100 {attribute}\n      for n in range(9) key=n\n        text `${{n}}`\n"
+        );
+        let e = contract::compile(&src).unwrap_err();
+        assert_eq!(e.id, "lower-unknown-attr", "{attribute}: {e}");
+        for needle in needles {
+            assert!(e.message.contains(needle), "{attribute}: {e}");
+        }
+    }
+}
+
 /// What a port writes first is refused with what to write.
 #[test]
 fn a_react_native_habit_is_refused_with_what_to_write() {
@@ -1305,14 +1330,64 @@ fn one_run_reports_every_independent_mistake_call_sites_first() {
         ],
         "{found:#?}"
     );
-    // At most twenty.
-    let many = format!(
-        "component App\n  view\n    column\n{}",
-        (0..30)
-            .map(|i| format!("      text missing{i}\n"))
-            .collect::<String>()
+}
+
+/// Twenty errors are listed. A last line counts the others by id, whichever pass finds them.
+#[test]
+fn the_errors_past_the_limit_are_counted_by_id() {
+    let app = |rows: &dyn Fn(usize) -> String, count| {
+        let rows: String = (0..count).map(rows).collect();
+        format!("component App:\n  view:\n    column:\n{rows}")
+    };
+    let types = app(&|i| format!("      text missing{i}\n"), 30);
+    let lint = app(
+        &|i| match i % 3 {
+            0 => format!("      txet{i} \"a\"\n"),
+            _ => format!("      text \"a\" colr{i}=\"red\"\n"),
+        },
+        30,
     );
-    assert_eq!(compile_all("cap", &many).len(), contract::MAX_DIAGNOSTICS);
+    let lines = app(&|_| "      text \"open\n".into(), 30);
+    let members: String = (0..30).map(|i| format!("  state s{i} = = 1\n")).collect();
+    let members = format!("component App:\n{members}  view:\n    text \"a\"\n");
+    let one = app(&|i| format!("      text missing{i}\n"), 21);
+    for (source, left, line) in [
+        (
+            types,
+            "10 more errors are not listed (10 `type-unknown-name`)",
+            24,
+        ),
+        (
+            lint,
+            "10 more errors are not listed (7 `lower-unknown-attr`, 3 `lower-unknown-tag`)",
+            24,
+        ),
+        (
+            lines,
+            "10 more errors are not listed (10 `syntax-unterminated-string`)",
+            24,
+        ),
+        (
+            members,
+            "10 more errors are not listed (10 `syntax-expected-expression`)",
+            22,
+        ),
+        (
+            one,
+            "1 more error is not listed (1 `type-unknown-name`)",
+            24,
+        ),
+    ] {
+        let found = compile_all("cap", &source);
+        assert_eq!(found.len(), contract::MAX_DIAGNOSTICS + 1, "{found:#?}");
+        let (id, at, message) = found.last().unwrap();
+        assert_eq!(
+            (id.as_str(), *at),
+            ("contract-more-errors", line),
+            "{found:#?}"
+        );
+        assert!(message.starts_with(left), "{message}");
+    }
 }
 
 /// A refused member is skipped and the passes after the syntax check the

@@ -73,8 +73,8 @@ pub use midi::MidiStep;
 pub use module_decl::{ModuleDecl, ModuleKind, PlatformWords};
 pub use normalize_vnext::sizing::{check_style_name, sized_components};
 pub use normalize_vnext::{
-    normalize_merged, normalize_selected, COMPUTED_SIZE, EXACT_RM_RESOURCE, EXACT_RM_SHAPE,
-    STYLE_SHORTHANDS,
+    normalize_merged, normalize_selected, BOUND_DIALOG_CLOSE, BOUND_DIALOG_SET, COMPUTED_SIZE,
+    EXACT_RM_RESOURCE, EXACT_RM_SHAPE, STYLE_PROPS, STYLE_SHORTHANDS,
 };
 pub use notfound::implicit_notfound;
 pub use parser::{
@@ -85,7 +85,9 @@ pub use platform_arms::select_platform;
 pub use sequence::Sequence;
 pub use share::share_calls;
 pub use spans::VisitSpans;
-pub use test_steps::{CallFailure, CallFailureKind, FetchFailure, SecretValue, StreamEvent};
+pub use test_steps::{
+    CallFailure, CallFailureKind, FetchFailure, SecretValue, StreamEvent, LAYOUT_MEASURES,
+};
 pub use walk::{Binds, ChildLists, ChildListsMut, ScopedChildLists, ScopedChildListsMut, Walk};
 
 /// A token range in one source file. Lines and byte columns are 1-based.
@@ -314,7 +316,7 @@ pub const HOST_COMMANDS: &[&str] = &[
     // as `BrowserWindow.hide`. The Mac's; a host or an app that cannot keep running refuses
     // it.
     "hideWindow",
-    // @ref LLP 1096 D2, D14 — `playSound(src, at=, gain=, group=, playbackRate=, pan=)`,
+    // @ref LLP 1096 D2, D14 — `playSound(src, at=, gain=, group=, playbackRate=, pan=, loop=)`,
     // `playSounds(hits)`, `stopSounds(group=)` and `setSounds(group=, gain=,
     // playbackRate=, pan=, ramp=)`: the runner keeps the voice table, so
     // every host skips them as the runner's own.

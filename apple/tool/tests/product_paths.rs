@@ -73,6 +73,15 @@ fn install_link_tools(tools: &Path) {
         r#"
 pieces="session shown"
 case " $* " in
+  " fetch "*"/toolchain/lib/rustlib/src/rust/library/Cargo.toml ")
+    touch "$EXACT_APPLE_TOOLS/std-crates"
+    exit 0 ;;
+esac
+# An offline build finds the crates of the standard library only after that fetch.
+case " $* " in
+  *" --offline "*" -Zbuild-std="*) test -f "$EXACT_APPLE_TOOLS/std-crates" ;;
+esac
+case " $* " in
   *" -p exact-apple-account-origin "*)
     printf '%s\n' "$@" > "$EXACT_APPLE_TOOLS/account-args"
     pieces=account_origin ;;
@@ -85,6 +94,19 @@ for piece in $pieces; do
     fi
     printf '{"reason":"compiler-artifact","target":{"name":"exact_apple_%s"},"filenames":["%s/%s.a"]}\n' "$piece" "$EXACT_APPLE_TOOLS" "$piece"
 done
+"#,
+    );
+    // A device build compiles the standard library from the sources of this toolchain.
+    let library = tools.join("toolchain/lib/rustlib/src/rust/library");
+    fs::create_dir_all(library.join("std")).unwrap();
+    for file in ["Cargo.lock", "std/Cargo.toml"] {
+        fs::write(library.join(file), "").unwrap();
+    }
+    tool(
+        "rustc",
+        r#"
+test "$*" = "--print sysroot"
+echo "$EXACT_APPLE_TOOLS/toolchain"
 "#,
     );
     tool(
@@ -1044,12 +1066,15 @@ fn stripped_hello_adds_zero_wall_clock_bytes() -> Result<()> {
 /// Hello on the core is at most 2,000,000 B, and its release link holds no forbidden
 /// object, contribution or reachable sentinel entry point. The seed is the same build on
 /// the current engine, which is over the bound and which the forbidden-object gate
-/// refuses in every group and by every sentinel. Each clause is reported, and the test
-/// fails by any.
+/// refuses in each group that engine links. Each clause is reported, and the test fails
+/// by any.
 #[test]
 #[ignore = "links Hello for a device on the current engine and on the core"]
 fn hello_on_the_core_meets_the_device_budget() -> Result<()> {
     const BOUND: u64 = 2_000_000;
+    // No shipping build links a symbolizer, and the current engine links neither a URL parser
+    // nor the copied engine's crates.
+    const SEEDED: [&str; 4] = ["css-parser", "json-parser", "motion", "std"];
     let options = Options {
         simulator: false,
         development: false,
@@ -1059,13 +1084,14 @@ fn hello_on_the_core_meets_the_device_budget() -> Result<()> {
     let (core, held) = linked(build::build_core(options)?)?;
     let refused = refused.findings();
     assert!(seed.executable_bytes > BOUND, "{}", seed.executable_bytes);
-    for (group, _) in exact_apple_tool::ledger::FORBIDDEN {
+    for group in SEEDED {
         let held = refused
             .iter()
             .any(|row| row.starts_with(&format!("contribution of {group}:")));
         assert!(held, "the current engine's link holds no {group}");
     }
-    for (group, fragment) in exact_apple_tool::ledger::SENTINELS {
+    let sentinels = exact_apple_tool::ledger::SENTINELS.iter();
+    for (group, fragment) in sentinels.filter(|(group, _)| SEEDED.contains(group)) {
         let reached = format!("sentinel of {group}: {fragment} in ");
         assert!(
             refused.iter().any(|row| row.starts_with(&reached)),

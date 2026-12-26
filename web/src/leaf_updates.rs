@@ -165,9 +165,11 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
         eligible
     })
 }
-/// Whether the script updates leaves. The pages of a split share the answer.
+/// Whether the script updates leaves. The pages of a split share the answer. A leaf belongs to one
+/// element, so a list that shows other rows in an element redraws them.
 pub(crate) fn enabled(plan: &Plan) -> bool {
     !crate::viewport_list::enabled(plan)
+        && !crate::list_window::recycles(plan)
         && crate::bindings::scoped(plan)
         && !row_slots(plan).is_empty()
 }
@@ -215,12 +217,20 @@ pub(crate) fn indices(plan: &Plan, codes: &[exact_plan::Code]) -> Vec<usize> {
         })
         .collect()
 }
+/// The statement that prepares the scene of a turn.
+pub(crate) fn scene(plan: &Plan) -> &'static str {
+    crate::control_emission::choose(
+        enabled(plan),
+        "prepared=leafPrepare(saved.slots,view);",
+        "prepared=view();",
+    )
+}
 pub(crate) fn turn(plan: &Plan, mut source: String) -> Result<String, String> {
     if enabled(plan) {
         source.before("patch(r,prepared);", "leafCommit();")?;
         source.patch(
             "/*turn.validate*/prepared=view();",
-            "/*turn.validate*/prepared=leafPrepare(saved.slots,view);",
+            &format!("/*turn.validate*/{}", scene(plan)),
         )?;
     }
     Ok(source)

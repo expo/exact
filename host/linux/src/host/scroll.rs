@@ -3,16 +3,24 @@ use super::*;
 
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>
-where
-    CoreEngine<D, E, R, S>: DataPath,
 {
-    /// Scroll each scroller above `node` the least that brings `node` into its port.
+    /// Scroll each scroller above `node` the least that brings `node` into its port. Of a
+    /// node longer than the port, the start is shown.
     pub(super) fn reveal(&mut self, node: u32) {
+        self.reveal_part(node, None);
+    }
+
+    pub(super) fn reveal_part(&mut self, node: u32, caret: Option<[f32; 3]>) {
         let Some((_left, mut top, _width, height)) = self.snapshot.window_frame(node) else {
             return;
         };
         #[cfg(feature = "pointing")]
-        let mut left = _left;
+        let (mut left, width) = match caret {
+            Some([x, ..]) => (_left + x, 1.),
+            None => (_left, _width),
+        };
+        let [_, dy, height] = caret.unwrap_or([0., 0., height]);
+        top += dy;
         // An open dialog is painted over the page that holds it, which must stay.
         #[cfg(feature = "dialogs")]
         let dialog = crate::paint::open_dialogs(&self.companion).last();
@@ -28,7 +36,7 @@ where
                 continue;
             };
             let nearest = |within: f32, length: f32, offset: f32, port: f32| {
-                if within < offset {
+                if within < offset || length > port {
                     within
                 } else if within + length > offset + port {
                     within + length - port
@@ -45,7 +53,7 @@ where
             #[cfg(feature = "pointing")]
             {
                 let across = self.offset_across(scroller);
-                let wanted = nearest(left - (_x + clip.x), _width, across, clip.width);
+                let wanted = nearest(left - (_x + clip.x), width, across, clip.width);
                 self.pan_to(scroller, wanted);
                 left -= self.offset_across(scroller);
             }

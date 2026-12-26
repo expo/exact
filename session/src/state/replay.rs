@@ -91,7 +91,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             .retain(|ticket| books.outstanding.contains(ticket));
         self.withheld.retain(|t| books.outstanding.contains(t));
         self.sends.retain_live(&books.outstanding, |_, _| {});
-        self.fetches.retain_live(&books.outstanding);
+        self.held_replies.retain_live(&books.outstanding, |_, _| {});
         self.asked = books
             .outstanding
             .iter()
@@ -121,7 +121,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             self.between.push((n, Between::ResetPresentation));
         }
         self.source_shifts.retain(|(at, _)| *at <= cursor);
-        self.authored = self.app.as_deref().map(crate::authored::Sources::read);
+        if self.authored.is_some() {
+            self.authored = crate::authored::Sources::preview(self.app.as_deref());
+        }
         self.digests.truncate(n + 1);
         self.revisions.truncate(n);
         shrink!(self.journal, self.between, self.source_shifts);

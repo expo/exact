@@ -1,16 +1,42 @@
 import XCTest
 
 final class Observe: XCTestCase {
+  func testChoiceActivates() {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    func hears(_ name: String) {
+      XCTAssertTrue(
+        app.staticTexts[name].waitForExistence(timeout: 5),
+        "expected \(name) in \(app.staticTexts.allElementsBoundByIndex.map(\.label))")
+    }
+    hears("none")
+    app.switches["Switch"].tap()
+    hears("switch")
+    app.buttons["Size"].tap()
+    app.buttons["Large"].tap()
+    hears("select")
+    app.sliders["Level"].adjust(toNormalizedSliderPosition: 0.8)
+    hears("level")
+    // Only the input event of a drag runs this action.
+    app.sliders["Drag"].adjust(toNormalizedSliderPosition: 0.8)
+    hears("refused")
+  }
+
   func testSwipeBack() {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
     defer { app.terminate() }
     let review = app.buttons["Review"]
     let below = app.staticTexts["Outside card"]
+    // The build links the bar because a page has a header. No page has a bar property.
+    let title = app.navigationBars["Study"].staticTexts["Study"]
     func open() {
       XCTAssertTrue(review.waitForExistence(timeout: 8))
+      XCTAssertTrue(title.waitForExistence(timeout: 5), "the first page has no title")
       review.tap()
       XCTAssertTrue(below.waitForExistence(timeout: 8))
+      XCTAssertTrue(title.waitForExistence(timeout: 5), "the pushed page has no title")
     }
     func drag(_ y: CGFloat, _ x: CGFloat, to end: CGFloat, _ speed: XCUIGestureVelocity = 1000) {
       let origin = app.coordinate(withNormalizedOffset: .zero)
@@ -21,6 +47,8 @@ final class Observe: XCTestCase {
     }
     open()
     let right = app.frame.maxX - 10
+    // Two ninths of the width stay short of a knee at a quarter of it.
+    drag(-90, 100, to: 100 + app.frame.width * 2 / 9, 200)
     // At 8,000 points a second, one move passes the thresholds of both recognizers.
     let swipes: [(CGFloat, CGFloat, XCUIGestureVelocity)] = [
       (100, right, 200), (100, right, 8000), (right, 100, 1000),
@@ -240,6 +268,15 @@ final class Observe: XCTestCase {
     expect("second finger", [1: 1])
     try drag("Pan", [CGVector(dx: 60, dy: 0)])
     expect("pan", [4: 1])
+    let panned = app.staticTexts["panned"]
+    XCTAssertEqual(numbers(panned.label).first, 0, panned.label)
+    // The pan that begins keeps the drag through a change of course.
+    try drag("Pan", [y(60), CGVector(dx: 60, dy: 60)])
+    expect("pan down, then across", [4: 1])
+    let travel = numbers(panned.label)
+    XCTAssertEqual(travel.first, 1, panned.label)
+    XCTAssertEqual(travel[1], 60, accuracy: 2, panned.label)
+    XCTAssertTrue((1...30).contains(travel[2]), panned.label)
     try drag("Photo", [CGVector(dx: 60, dy: 0)])
     expect("photo", [3: 1])
     try drag("Photo", [CGVector(dx: 60, dy: 0), .zero])
@@ -372,11 +409,12 @@ final class Observe: XCTestCase {
 
     let first = app.buttons["new"].frame
     let last = b.frame
-    func sweep(_ from: CGFloat, _ to: CGFloat) throws {
+    func sweep(_ from: CGFloat, _ to: CGFloat, hold: Double = 0) throws {
       try touches(
         [-24.0, 24.0].map { offset in
           let x = first.midX + offset
-          return [(CGPoint(x: x, y: from), 0), (CGPoint(x: x, y: to), 0.4)]
+          let end = CGPoint(x: x, y: to)
+          return [(CGPoint(x: x, y: from), 0), (end, 0.4), (end, 0.4 + hold)]
         })
     }
     try sweep(first.midY, last.midY)
@@ -385,6 +423,18 @@ final class Observe: XCTestCase {
     try sweep(last.midY, first.midY)
     expect("Selected []")
     expect("Opened [B]")
+    // Fingers that rest near the bottom edge select more rows than the list can show.
+    let list = app.descendants(matching: .any)["cards"].frame
+    try sweep(first.midY, list.maxY - 6, hold: 3)
+    let label = NSPredicate(format: "label BEGINSWITH 'Selected [new,A,B,'")
+    let held = app.staticTexts.matching(label)
+    XCTAssertTrue(held.firstMatch.waitForExistence(timeout: 4))
+    let keys = held.firstMatch.label.split(separator: ",")
+    XCTAssertGreaterThan(keys.count, 20)
+    XCTAssertEqual(keys.dropFirst(3).first, "Card 3")
+    XCTAssertEqual(keys.last, Substring("Card \(keys.count - 1)]"))
+    app.buttons["Select"].tap()
+    expect("Selected []")
     app.buttons["Edit"].tap()
     app.buttons["Fill"].tap()
     let second = app.buttons["Second"]

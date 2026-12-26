@@ -1,9 +1,11 @@
 //! One actor per session and login (LLP 1192 D1, LLP 1209.001 D1).
 //! Only StatefulActor retains the live module between turns.
 
+pub mod http;
+
 use crate::{
-    carrier::local::Host, turn_host, ArgsInput, CachedBytes, IbexAppCarrier, IbexEngine,
-    LocalRequest, ModuleRef,
+    carrier::local::Host, turn_host, wire::rows::Rows, ArgsInput, CachedBytes, IbexAppCarrier,
+    IbexEngine, LocalRequest, ModuleRef,
 };
 use exact_engine_api::{CallFailure, Reply};
 use exact_grants::{origin_of, Origin};
@@ -65,6 +67,12 @@ pub struct ActorTicket {
 #[derive(Debug)]
 pub struct ActorOperation(ActorInstance, u64);
 
+enum Input<'a> {
+    Start(&'a str, &'a [u8], &'a CallSignature),
+    Module,
+    Fetched(Box<dyn FnOnce(&mut Vm, &mut http::Exchange)>),
+}
+
 struct Pending {
     ticket: ActorTicket,
     source: String,
@@ -83,11 +91,13 @@ struct Diagnostics {
 struct Realm {
     module: CachedBytes,
     exports: usize,
+    rows: Rows,
     clock: bool,
     fixed: Rc<Cell<Option<i64>>>,
     local: Option<Rc<RefCell<Host>>>,
     _binding: Option<turn_host::BoundCall>,
     pending: Vec<Pending>,
+    http: Option<Arc<std::sync::Mutex<http::Exchange>>>,
 }
 
 pub struct IbexActorRuntime {
@@ -98,6 +108,7 @@ pub struct IbexActorRuntime {
     engine: Option<IbexEngine>,
     realm: Option<Realm>,
     last_ticket: u64,
+    install_http: Option<http::Install>,
     replies: Vec<(ActorTicket, Reply)>,
     diagnostics: Diagnostics,
     allowed_origins: BTreeSet<Origin>,
@@ -135,6 +146,7 @@ impl IbexActorRuntime {
             engine: Some(engine),
             realm: None,
             last_ticket: 0,
+            install_http: None,
             replies: Vec::new(),
             diagnostics: Diagnostics::default(),
             allowed_origins: normalized_origins,
@@ -178,6 +190,7 @@ impl IbexActorRuntime {
             engine.release_idle_vm();
             engine.replace_retired_runtime();
             engine.turn_host = None;
+            engine.install_policy = None;
         }
     }
 
@@ -207,6 +220,7 @@ impl IbexActorRuntime {
         engine.counters.reset();
         engine.host_state.borrow_mut().reset_for_turn();
         let verified = crate::verified_module(&module.module().bytes)?;
+        crate::refuse_unkept_secrets(&verified, false)?;
         let grants = engine.apply_grant_limit(verified.grants);
         let local = carrier.map(Host::open).transpose()?;
         engine.turn_host = local.as_ref().map(|_| turn_host::HostBinding::default());
@@ -219,16 +233,28 @@ impl IbexActorRuntime {
         let read = fixed.clone();
         let state = engine.host_state.clone();
         let callbacks = crate::prelude_callbacks(state.clone(), grants, move || read.get());
+        let http = self
+            .install_http
+            .zip(carrier)
+            .and_then(|(install, app)| install(engine, app));
         let initial = engine.evaluate_fresh(verified.ibc, grants, state, callbacks)?;
-        let exports = engine.pooled_vm.as_mut().unwrap().push_root(initial);
+        let vm = engine.pooled_vm.as_mut().unwrap();
+        // Keep these roots below the contiguous roots for pending calls.
+        let rows = Rows::new(vm);
+        if let Some(exchange) = &http {
+            exchange.lock().unwrap().open(vm);
+        }
+        let exports = vm.push_root(initial);
         self.realm = Some(Realm {
             module: module.cache_key(),
             exports,
+            rows,
             clock: grants.clock,
             fixed,
             local,
             _binding: binding,
             pending: Vec::new(),
+            http,
         });
         Ok(())
     }
@@ -286,7 +312,7 @@ impl IbexActorRuntime {
             source: source.into(),
             result: signature.result.clone(),
         });
-        self.run_local(source, Some((args, signature)));
+        self.run_local(Input::Start(source, args, signature));
         Ok(ticket)
     }
 
@@ -322,7 +348,7 @@ impl IbexActorRuntime {
         if host.borrow_mut().complete(*id, result).is_err() {
             return;
         }
-        self.run_local("__exactLocalPump", None);
+        self.run_local(Input::Module);
     }
 
     /// Keep the first 64 diagnostics within the console byte limit. Drop the
@@ -364,13 +390,13 @@ impl IbexActorRuntime {
         result
     }
 
-    fn run_local(&mut self, source: &str, call: Option<(&[u8], &CallSignature)>) {
+    fn run_local(&mut self, input: Input<'_>) {
         // Once a ticket is issued, even a trap is delivered through take_replies.
         let _ = self.guarded(|a| {
             let realm = a.realm.as_mut().unwrap();
             let host = realm.local.as_ref().unwrap();
             let engine = a.engine.as_mut().unwrap();
-            if call.is_none() {
+            if !matches!(input, Input::Start(..)) {
                 Self::resume(engine);
             }
             let mut turn = Turn {
@@ -380,7 +406,7 @@ impl IbexActorRuntime {
                 diagnostics: &mut a.diagnostics,
             };
             let base = realm.exports + 1;
-            if let Some((args, sig)) = call {
+            if let Input::Start(source, args, sig) = input {
                 let result = turn.invoke(realm.exports, source, ArgsInput::Bytes(args), Some(sig));
                 if let Err(fault) = result {
                     let i = realm.pending.len() - 1;
@@ -388,7 +414,18 @@ impl IbexActorRuntime {
                         .push(Pending::finish(&mut realm.pending, i, Err(fault))?);
                 }
             } else {
-                let pumped = Host::invoke(turn.vm, turn.config, realm.exports, source, 0..0);
+                let pumped = if let Input::Fetched(settle) = input {
+                    settle(turn.vm, &mut realm.http.as_ref().unwrap().lock().unwrap());
+                    Ok(crate::JsValue::UNDEFINED)
+                } else {
+                    Host::invoke(
+                        turn.vm,
+                        turn.config,
+                        realm.exports,
+                        "__exactLocalPump",
+                        0..0,
+                    )
+                };
                 if let Err(fault) = turn.drain(pumped) {
                     if fault.retires_vm() {
                         return Err(fault);
@@ -408,12 +445,24 @@ impl IbexActorRuntime {
                     .find(|i| !turn_host::promise_pending(turn.vm, turn.vm.root_at(base + i)));
                 let i = match ready {
                     Some(i) => i,
-                    None if !host.borrow().pending.is_empty() => break,
+                    None if !host.borrow().pending.is_empty()
+                        || realm
+                            .http
+                            .as_ref()
+                            .is_some_and(|h| h.lock().unwrap().pending()) =>
+                    {
+                        break
+                    }
                     // No provider can make progress. Reject the unsettled roots.
                     None => 0,
                 };
                 let call = &realm.pending[i];
-                let result = turn.encode(base + i, &call.source, call.result.as_ref());
+                let result = turn.encode(
+                    base + i,
+                    &call.source,
+                    call.result.as_ref(),
+                    &mut realm.rows,
+                );
                 a.replies
                     .push(Pending::finish(&mut realm.pending, i, result)?);
                 turn.vm.roots.handles.swap_remove(base + i);
@@ -471,7 +520,8 @@ impl IbexActorRuntime {
             return self.guarded(|a| {
                 a.prepare(ModuleRef::Borrowed(module), None)?;
                 let engine = a.engine.as_mut().unwrap();
-                let exports = a.realm.as_ref().unwrap().exports;
+                let realm = a.realm.as_mut().unwrap();
+                let exports = realm.exports;
                 let mut turn = Turn {
                     vm: engine.pooled_vm.as_mut().unwrap(),
                     config: &engine.config,
@@ -481,7 +531,8 @@ impl IbexActorRuntime {
                 let bytes = turn
                     .invoke(exports, export, ArgsInput::Values(args), signature)
                     .and_then(|root| {
-                        turn.encode(root, export, signature.and_then(|s| s.result.as_ref()))
+                        let shape = signature.and_then(|s| s.result.as_ref());
+                        turn.encode(root, export, shape, &mut realm.rows)
                     });
                 turn.vm.pop_roots(exports + 1);
                 if !bytes.as_ref().is_err_and(|fault| fault.retires_vm()) {
@@ -637,11 +688,17 @@ impl Turn<'_> {
         root: usize,
         source: &str,
         shape: Option<&Shape>,
+        rows: &mut Rows,
     ) -> Result<Vec<u8>, RuntimeFault> {
         let value = self.vm.root_at(root);
         self.vm.mark_promise_rejection_observed(value);
-        let result = crate::unwrap_promise(self.vm, value, source, self.config)
-            .and_then(|v| Host::encode(self.vm, self.config, v, shape));
+        let result =
+            crate::unwrap_promise(self.vm, value, source, self.config).and_then(|v| match shape {
+                Some(shape) => rows
+                    .encode(self.vm, source, v, shape, self.config.memory_limit_bytes)
+                    .map_err(Host::encode_fault),
+                None => Host::encode(self.vm, self.config, v, None),
+            });
         self.drain(result)
     }
 
@@ -749,4 +806,36 @@ fn runtime_panic_retires_the_live_instance() {
         .call_turn(&actor.instance(), &module, "count", &[], None)
         .unwrap();
     assert_eq!(result.value_bytes, PlanValue::Number(1.).to_bytes());
+}
+
+#[test]
+fn an_actor_copies_the_rows_it_answered_before() {
+    let source = r#"
+        let rows = ["a", "b", "c"].map((id) => Object.freeze({ id, price: 1 }));
+        export function quotes() { return rows; }
+        export function rise() {
+            rows = rows.map((row) => row.id === "b" ? Object.freeze({ ...row, price: 2 }) : row);
+            return rows;
+        }
+    "#;
+    let module = exact_js_ibex_compile::compile_module("actor.ts", source).unwrap();
+    let fields = vec![
+        ("id".to_owned(), Shape::String),
+        ("price".into(), Shape::Number),
+    ];
+    let row = Shape::Record(exact_js_value::RecordFields::new(fields));
+    let signature = CallSignature {
+        args: vec![],
+        result: Some(Shape::List(Arc::new(row))),
+    };
+    let mode = ExecutionMode::StatefulActor;
+    let mut actor = IbexActorRuntime::new(EngineConfig::default(), 1, mode, []).unwrap();
+    let mut copied = |name: &str| {
+        let instance = actor.instance();
+        let turn = actor.call_turn(&instance, &module, name, &[], Some(&signature));
+        turn.unwrap();
+        actor.realm.as_ref().unwrap().rows.copied
+    };
+    assert_eq!(["quotes"; 3].map(&mut copied), [0, 0, 3]);
+    assert_eq!(["rise", "quotes"].map(&mut copied), [0, 2]);
 }

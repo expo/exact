@@ -81,6 +81,7 @@ fn range_actions_follow_the_authored_step() {
   state level = 100
   state stride = "5"
   state locked = false
+  state normal = "100"
   state inputs = 0
   state changes = 0
   state saved = 100
@@ -92,14 +93,17 @@ fn range_actions_follow_the_authored_step() {
     changes = changes + 1
   action setStep(next: string):
     stride = next
+  action setNormal(next: string):
+    normal = next
   action lock:
     locked = !locked
   view:
     column:
-      input type="range" min=50 max=200 step=stride value=level input=preview change=commit disabled=locked aria-label="Level" width=240 height=28
+      input type="range" min=50 max=200 step=stride value=level input=preview change=commit disabled=locked -exact-neutral-value=normal aria-label="Level" width=240 height=28
       button "Refine" press=setStep("0.25") aria-label="Refine"
       button "Any step" press=setStep("any") aria-label="Any step"
       button "Lock" press=lock aria-label="Lock"
+      button "Plain" press=setNormal("") aria-label="Plain"
       text `${level}/${saved} ${inputs}/${changes}`
 "#,
     )
@@ -109,6 +113,74 @@ fn range_actions_follow_the_authored_step() {
         &workspace_root().join("target/macos-range-window"),
         "Level",
         include_str!("RangeWindow.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "builds a stepper and exercises native actions offscreen"]
+fn stepper_holds_at_its_last_step() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Deck","id":"org.example.deck"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"component Deck:
+  state perDay = 10
+  state locked = false
+  state log = ""
+  action choose(n: number):
+    perDay = n
+  action commit(n: number):
+    log = `${log}${n} `
+  action lock:
+    locked = !locked
+  view:
+    column align-items="flex-start":
+      input type="range" appearance="-exact-stepper" min=5 max=32 step=5 value=perDay input=choose change=commit disabled=locked aria-label="New cards"
+      button "Lock" press=lock aria-label="Lock"
+      text `${perDay}: ${log}`
+"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-stepper-window"),
+        "Deck",
+        include_str!("StepperWindow.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "clicks controls that call a module in an offscreen window"]
+fn a_choice_starts_a_presenting_call_and_a_drag_does_not() {
+    exercise_activation("target/macos-activation-window", false);
+}
+
+#[test]
+#[ignore = "clicks controls that call a module, with Core on a worker"]
+fn a_choice_starts_a_presenting_call_on_a_worker() {
+    exercise_activation("target/macos-worker-activation", true);
+}
+
+fn exercise_activation(out: &str, worker: bool) {
+    let ws = workspace_root();
+    let app = tempfile::tempdir().unwrap();
+    super::document::copy_dir(&ws.join("apple/tool/tests/gestures/activation"), app.path());
+    let path = app.path().join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["host"]["macos"]["workerEngine"] = worker.into();
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    exercise_window(
+        app.path(),
+        &ws.join(out),
+        "Activation",
+        include_str!("ActivationWindow.swift"),
         false,
     );
 }

@@ -102,6 +102,15 @@ extension ExactMacAppDelegate {
       )
     }
     checkZoomedDraft(in: window)
+    let (natural, roomy) = (find("natural")!, find("roomy")!)
+    until("room between the lines of a draft") {
+      guard let lines = host.snapshot?.node(natural)?.height,
+        let height = host.snapshot?.node(roomy)?.height,
+        let layout = (host.views[roomy] as? SceneTextAreaScroll)?.textArea.textLayoutManager
+      else { return false }
+      layout.ensureLayout(for: layout.documentRange)
+      return height == lines + 8 && layout.usageBoundsForTextContainer.height == CGFloat(height)
+    }
     // Layout measures the letter-spacing, so the editor must draw it to fit its box.
     guard let spacedID = find("spaced"),
       let spaced = (host.views[spacedID] as? SceneTextAreaScroll)?.textArea,
@@ -185,11 +194,12 @@ extension ExactMacAppDelegate {
     precondition(storage.attribute(.kern, at: end.location, effectiveRange: nil) as? Double == 1)
     check(50)
     guard let prompt = area.subviews.compactMap({ $0 as? NSTextField }).first,
-      !prompt.isHidden,
+      prompt.layer?.opacity == 1,
       prompt.alignmentRect(forFrame: prompt.frame)
         == NSRect(origin: area.textContainerOrigin, size: NSSize(width: 220, height: 40))
     else { fatalError("placeholder rectangle") }
     replace("One")
+    precondition(prompt.layer?.opacity == 0)
     check(30)
     scroll.additionalSafeAreaInsets.top = 6
     window.layoutIfNeeded()

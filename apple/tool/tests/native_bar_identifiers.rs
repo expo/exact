@@ -12,8 +12,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[path = "native_bar_identifiers/holds.rs"]
+mod holds;
 #[path = "native_bar_identifiers/menus.rs"]
 mod menus;
+#[path = "native_bar_identifiers/outlet.rs"]
+mod outlet;
+#[path = "native_bar_identifiers/page_menus.rs"]
+mod page_menus;
+#[path = "native_bar_identifiers/pages.rs"]
+mod pages;
 #[path = "support/ui.rs"]
 mod ui;
 
@@ -442,8 +450,8 @@ fn bar_identifiers() -> (Probe, Probe) {
             },
             Mutation {
                 file: "TabBarHost.swift",
-                anchor: "if let session = sessionView {\n        rebuildTabController(on: session)",
-                replacement: "if !$active, let session = sessionView {\n        rebuildTabController(on: session)",
+                anchor: "if let session = sessionView, bar.map({ keepsTabs($0) }) != true {\n        rebuildTabController(on: session)",
+                replacement: "if !$active, let session = sessionView, bar.map({ keepsTabs($0) }) != true {\n        rebuildTabController(on: session)",
                 failure: "live tab testId update on iOS 18+ must rebuild UITabBarController before mounting",
             },
             Mutation {

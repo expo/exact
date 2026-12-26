@@ -37,13 +37,14 @@ pub(crate) fn prop_syntax(name: &str, prop: PropId) -> PropSyntax {
         PropId::TabBarMinimize => PropSyntax::Words(&["automatic", "never", "on-scroll-down", "on-scroll-up"], "`tab-bar-minimize` takes \"automatic\", \"never\", \"on-scroll-down\" or \"on-scroll-up\""),
         PropId::StatusBarAnimation => PropSyntax::Words(&["none", "fade"], "`status-bar-animation` takes \"none\" or \"fade\""),
         // @ref LLP 1115.000 D5.2 — no bar is something a route says, in one word.
-        PropId::NavigationBar => PropSyntax::Words(&["none", "auto", "transparent"], "`navigationBar` takes \"none\" (this route shows no navigation bar: a full-bleed screen that draws its own way back), \"transparent\" (the bar drawn clear at the top of the route's scroller, whose content starts under it: a full-bleed picture) or \"auto\" (the platform's bar, the default)"),
+        PropId::NavigationBar => PropSyntax::Words(&["none", "auto", "transparent", "clear", "opaque"], "`navigationBar` takes \"none\" (this route shows no navigation bar: a full-bleed screen that draws its own way back), \"transparent\" (the bar drawn clear at the top of the route's scroller, whose content starts under it: a full-bleed picture), \"clear\" (no background behind the bar's title and buttons, also while the page scrolls), \"opaque\" (a background also at the top of the page) or \"auto\" (the platform's bar, the default)"),
         // A sheet's grabber, said or left to the platform (LLP 1115 §2).
         PropId::NavigationGrabber => PropSyntax::Words(&["visible", "hidden", "auto"], "`navigationGrabber` takes \"visible\", \"hidden\" or \"auto\" (the default: the platform's, a grabber on a sheet with several detents)"),
         // @ref LLP 1115.000 D5.5 — the ways the navigation root offers now.
         PropId::NavigationHistory => PropSyntax::Words(&["back forward", "back", "forward", "none"], "`navigationHistory` takes \"back forward\" (the default: Back and Forward, wherever the router has somewhere to go), \"back\", \"forward\" or \"none\", the ways through history the navigation root offers now"),
         // LLP 1115 D6, LLP 1252 D3.
         PropId::ReturnPresses => PropSyntax::Words(&["descendants", "none", "default"], "`-exact-return-presses` takes \"descendants\" or \"none\" on a container, or \"default\" on one alert or header button"),
+        PropId::ButtonRole => PropSyntax::Words(&["close", "cancel", "confirm"], "`-exact-button-role` takes \"close\", \"cancel\" or \"confirm\""),
         PropId::FocusGuide => PropSyntax::Words(&["auto"], "`focusGuide` takes \"auto\""),
         PropId::MenuOrder => PropSyntax::Words(&["fixed", "priority", "automatic"], "`menuOrder` takes \"fixed\" (the rows as written, wherever the menu opens), \"priority\" (the first row nearest the finger) or \"automatic\" (the default: the platform's order, which on iOS shows a menu that opens upward last row first)"),
         PropId::Wakelock => PropSyntax::Words(&["screen", "none"], "`wakelock` takes \"screen\" (the display stays awake while this element is displayed) or \"none\" (the default)"),

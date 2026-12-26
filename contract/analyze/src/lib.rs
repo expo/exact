@@ -109,6 +109,10 @@ pub fn check_surface_arguments(
                 let Expr::Call(name, args, span) = &attr.value else {
                     continue;
                 };
+                // A package's surface is not the game's.
+                if name.starts_with('@') {
+                    continue;
+                }
                 let Some(fields) = declared.get(name) else {
                     out.push(finding(format!("unknown surface `{name}`"), *span));
                     continue;
@@ -301,7 +305,9 @@ fn check_mutation_continuations(c: &Component) -> Vec<AnalyzeError> {
                 });
                 continue;
             };
-            if !failed && !a.params.is_empty() {
+            // The type check has compared a `parallel` one with the reply and the key it receives.
+            let receives = failed || m.mode == contract_syntax::MutationMode::Parallel;
+            if !receives && !a.params.is_empty() {
                 errors.push(AnalyzeError {
                     id: "analyze-handler-arity",
                     message: format!(
@@ -632,7 +638,10 @@ fn check_handler(
                 | "heightrelease"
                 | "transformgeometry"
                 | "transformrelease"
-        ) && params[given..].iter().any(|ty| *ty != Ty::Number)
+        ) && params[given..]
+            .iter()
+            .take(*handler_arity(attr, 0).expect("a numeric event").start())
+            .any(|ty| *ty != Ty::Number)
         {
             return err(
                 "analyze-handler-type",

@@ -111,6 +111,23 @@ pub(super) fn project<const MOTION: bool>(
             (m.id.as_ref() == Some(id) || m.test_id.as_ref() == Some(id)).then_some(node)
         })
     });
+    let described = std::cell::OnceCell::new();
+    let describe = |node: u32, ids: &str| {
+        let named = described.get_or_init(|| {
+            let references = || {
+                let all = companion.nodes.values();
+                all.filter_map(|m| m.described_by.as_deref())
+                    .flat_map(str::split_ascii_whitespace)
+            };
+            let wanted: std::collections::HashSet<_> = references().collect();
+            companion.nearest(scene, |id| wanted.contains(id))
+        });
+        let texts = ids
+            .split_ascii_whitespace()
+            .filter_map(|id| named.find(scene, node, id))
+            .map(|id| paint::label(scene, id));
+        texts.collect::<Vec<_>>().join(" ")
+    };
     let mut dialog = None;
     let mut in_dialog = false;
     let mut controls = Vec::new();
@@ -226,7 +243,7 @@ pub(super) fn project<const MOTION: bool>(
             {
                 in_port = true;
                 if meta.sticky {
-                    if let Some(&(owner, _, _)) = groups.get(&id) {
+                    if let Some(&(owner, _, _, _)) = groups.get(&id) {
                         let parent = scene.parent(node).and_then(|p| scene.item(p)).unwrap();
                         let travel = (parent.node.height - item.node.y - item.node.height).max(0.);
                         sticky = Some(scroll::Sticky { owner, top, travel });
@@ -419,6 +436,7 @@ pub(super) fn project<const MOTION: bool>(
                     && !meta.height_drag
                     && !meta.has_gesture
                     && !meta.has_hover
+                    && !layers::asks_context(&meta)
                     && !bound
                     && meta.id.is_none()
                     && meta.live.is_none()
@@ -426,7 +444,7 @@ pub(super) fn project<const MOTION: bool>(
                     && (!whole || meta.opacity == 1.);
                 // The root holds a page that has to scroll as a whole.
                 let holds = whole && scene.parent(node).is_none();
-                if passive && !holds && native::structure(role).is_none() {
+                if passive && !holds && !meta.anchor_name && native::structure(role).is_none() {
                     return false;
                 }
                 group = true;
@@ -442,6 +460,7 @@ pub(super) fn project<const MOTION: bool>(
         }
         let mut ancestor = scene.parent(node).filter(|_| !root);
         let mut parent = None;
+        let mut in_button = false;
         let mut hidden = authored.state & state::HIDDEN != 0;
         if let Some(icon) = &graphic {
             if name.is_empty() {
@@ -457,8 +476,9 @@ pub(super) fn project<const MOTION: bool>(
         }
         let mut offset = dialog.as_ref().filter(|_| !root).map(|d| d.rect);
         while let Some(id) = ancestor {
-            if let Some(&(owner, origin, concealed)) = groups.get(&id) {
+            if let Some(&(owner, origin, concealed, within)) = groups.get(&id) {
                 hidden |= concealed;
+                in_button = within;
                 parent = Some(owner);
                 offset = Some(origin);
                 break;
@@ -469,13 +489,16 @@ pub(super) fn project<const MOTION: bool>(
             ancestor = scene.parent(id);
         }
         if group {
-            groups.insert(node, (target, rect, hidden));
+            let within = in_button || kind == Kind::Pressable;
+            groups.insert(node, (target, rect, hidden, within));
             // Shift the port while keeping children relative to its original origin.
             if let Some((_, amount)) = host.nav.expand.iter().find(|(id, _)| *id == node) {
                 rect.y -= amount;
                 rect.h += amount;
             }
         }
+        // The text of a button cannot be selected, so a press on it reaches the button.
+        meta.pointer_ignored |= in_button && kind == Kind::Text;
         if let Some(origin) = offset {
             rect.x -= origin.x;
             rect.y -= origin.y;
@@ -535,6 +558,10 @@ pub(super) fn project<const MOTION: bool>(
             #[cfg(feature = "commands")]
             picker,
             #[cfg(feature = "commands")]
+            files: (kind == Kind::File)
+                .then(|| host.engine.file_input(node))
+                .flatten(),
+            #[cfg(feature = "commands")]
             form: matches!(kind, Kind::Checkbox | Kind::Switch | Kind::Range)
                 .then(|| host.engine.form_state(node))
                 .flatten()
@@ -561,9 +588,13 @@ pub(super) fn project<const MOTION: bool>(
             title,
             runs,
             name,
+            description: (meta.described_by.as_ref())
+                .map(|ids| describe(node, ids))
+                .unwrap_or_default(),
             parent,
             role,
             symbol,
+            rtl: flags & flag::LAYOUTRTL != 0,
             graphic,
             photo,
             hidden,
@@ -571,7 +602,7 @@ pub(super) fn project<const MOTION: bool>(
             state: authored.state,
             value: authored.value,
             enabled: resolved
-                && (!host.inert(node) || group && host.nav.holds_modal(scene, node))
+                && (!host.inert(node) || group && host.nav.holds_modal(scene, companion, node))
                 && flags & flag::DISABLED == 0
                 && (routed || meta.href.as_deref().is_none_or(api::web_link) || meta.has_press),
             group,
@@ -628,7 +659,7 @@ pub(super) fn project<const MOTION: bool>(
         let mut y = 0;
         for c in controls
             .iter_mut()
-            .filter(|c| c.modal && c.parent.is_none())
+            .filter(|c| c.modal && c.parent.is_none() && !companion.menu_root(c.target.node))
         {
             c.rect = Rect {
                 x: 0,

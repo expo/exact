@@ -1,10 +1,7 @@
 use super::*;
 use crate::{demand::ViewQuery, journal::Write, CoreSession, Turn};
 use alloc::{boxed::Box, collections::LinkedList, rc::Rc};
-#[cfg(any(
-    exact_text_fit,
-    all(target_vendor = "apple", not(exact_no_system_spacing))
-))]
+#[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
 use core::cell::Cell;
 
 #[inline]
@@ -169,6 +166,11 @@ impl LayoutRow {
             precise: None,
             #[cfg(exact_typography)]
             content_baseline: self.content_baseline,
+            #[cfg(exact_item_order)]
+            order: match style.position {
+                2 | 4 => 0,
+                _ => style.order(),
+            },
             text,
             appearance: style.appearance
                 | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
@@ -219,6 +221,10 @@ impl LayoutRow {
                         bounds.padding = *edges;
                     } else {
                         bounds.padding = route.map(i32::from);
+                    }
+                    #[cfg(exact_run_room)]
+                    if self.room != [0; 2] {
+                        bounds.padding = [0, self.room[1], 0, self.room[0]];
                     }
                     #[cfg(all(exact_native, exact_android_canvas))]
                     if matches!(self.kind, LayoutKind::Field | LayoutKind::TextArea) {
@@ -296,7 +302,7 @@ impl LayoutSeam {
         let ready = Shared(self.pool.put(StoredStyle::new(style, retained)?)?);
         self.edit(id, journal)?.style = ready;
         self.needs_flush = true;
-        self.sync_paragraph_runs(id, None, driver)
+        self.sync_paragraph_runs(id, None, journal, driver)
     }
 
     /// Share identical non-empty inline declarations between a repeated row and its peer.
@@ -411,10 +417,6 @@ enum HostText {
 #[derive(Default, Clone)]
 pub struct TextSource {
     host: Option<Rc<HostText>>,
-    /// The size in 1/64 px and the first line of a text that its last measurement shrank.
-    /// The size is 0 if it shrank none.
-    #[cfg(exact_text_fit)]
-    pub shrunk: Cell<[i32; 2]>,
     #[cfg(exact_button_metrics)]
     buttons: Option<Rc<ButtonMetrics>>,
     /// The size of the host's switch, or 0 for the size of the control table.
@@ -468,7 +470,6 @@ pub(crate) struct LayoutLinks {
     pub(super) text: TextSource,
     pub(crate) borders: Option<BorderReader>,
     pub(crate) driver: Option<Box<dyn LayoutDriver>>,
-    native_button_sizing: bool,
     retiring: Option<Box<LinkedList<LayoutRetirement>>>,
 }
 
@@ -589,8 +590,6 @@ impl SessionInputs {
         };
         result.layout_links.text = TextSource {
             host: self.measure.map(platform),
-            #[cfg(exact_text_fit)]
-            shrunk: Cell::default(),
             #[cfg(exact_button_metrics)]
             buttons: self.buttons,
             #[cfg(exact_switch_control)]
@@ -599,7 +598,7 @@ impl SessionInputs {
             popup_font: self.body,
         };
         result.layout_links.borders = borders;
-        result.layout_links.native_button_sizing = self.native_button_sizing;
+        result.layout.native_button_sizing = self.native_button_sizing;
         result.set_layout_factory(self.driver);
         result
     }
@@ -623,7 +622,7 @@ impl CoreSession {
 
     /// Set native button caption sizing for current and future layout drivers (`LLP 1258.003` D1).
     pub fn set_native_button_sizing(&mut self, enabled: bool) {
-        self.layout_links.native_button_sizing = enabled;
+        self.layout.native_button_sizing = enabled;
         if let Some(driver) = self.layout_links.driver.as_mut() {
             driver.set_native_button_sizing(enabled);
         }
@@ -646,7 +645,7 @@ impl CoreSession {
     }
     pub fn set_layout_driver(&mut self, mut driver: Option<Box<dyn LayoutDriver>>) {
         if let Some(driver) = &mut driver {
-            driver.set_native_button_sizing(self.layout_links.native_button_sizing);
+            driver.set_native_button_sizing(self.layout.native_button_sizing);
             driver.set_text_source(&self.layout_links.text);
             driver
                 .set_root_font(self.layout.body)
@@ -850,7 +849,7 @@ impl CoreSession {
         id: SlotId,
         value: Option<&Text>,
     ) -> Result<(), CoreFault> {
-        if !self.layout_links.native_button_sizing {
+        if !self.layout.native_button_sizing {
             return Ok(());
         }
         let Some(row) = self.layout.rows.get(id) else {
@@ -965,8 +964,12 @@ impl Turn<'_> {
             // mounted so a later invalid instant can reveal it again.
             if row.formatted_time != reservation.is_some() {
                 s.layout.edit(id, &mut s.scratch.journal)?.formatted_time = reservation.is_some();
-                s.layout
-                    .sync_paragraph_runs(id, None, &mut s.layout_links.driver)?;
+                s.layout.sync_paragraph_runs(
+                    id,
+                    None,
+                    &mut s.scratch.journal,
+                    &mut s.layout_links.driver,
+                )?;
             }
             if let Some(driver) = s.layout_links.driver.as_mut() {
                 driver.set_text_reservation(id, reservation)?;
@@ -1142,8 +1145,12 @@ impl Turn<'_> {
                 if off == LayoutKind::ButtonBox {
                     s.layout.restyle(id, j, &mut s.layout_links.driver)?;
                 }
-                s.layout
-                    .sync_paragraph_runs(id, None, &mut s.layout_links.driver)?;
+                s.layout.sync_paragraph_runs(
+                    id,
+                    None,
+                    &mut s.scratch.journal,
+                    &mut s.layout_links.driver,
+                )?;
                 s.layout.needs_flush = true;
             }
             Ok(())
@@ -1369,6 +1376,9 @@ impl Turn<'_> {
                 &mut s.layout_links.driver,
             )
         })
+    }
+    pub fn is_text(&self, id: SlotId) -> bool {
+        self.session.layout.is_text_paragraph(id)
     }
     pub fn layout_parent(&self, id: SlotId) -> Option<SlotId> {
         self.session.layout.row(id).ok().and_then(|r| r.parent)

@@ -171,6 +171,8 @@ impl Properties {
             "auto" => Ok(0),
             "none" => Ok(1),
             "transparent" => Ok(2),
+            "clear" => Ok(3),
+            "opaque" => Ok(4),
             _ => Err(CoreFault::TypeMismatch),
         }
     }
@@ -193,6 +195,16 @@ impl Properties {
         self.0
             .as_ref()
             .is_some_and(|h| h.read(|f| f.own().and_then(|o| o.string(field)).is_some()))
+    }
+    /// Whether the node can be a page, an outlet or a split placeholder. The column that
+    /// names a placeholder is the caller's to know, so any column with that text counts.
+    pub(super) fn navigates(&self) -> bool {
+        self.has_string(StringProperty::NavigationKey)
+            || self.has_string(StringProperty::NavigationBack)
+            || self.carried().is_some_and(|set| {
+                let mut rows = set.rows().iter();
+                rows.any(|(_, v)| matches!(v, columns::Value::Str(t) if *t == "placeholder"))
+            })
     }
     pub fn has_role_token(&self, token: &str) -> bool {
         self.with_string(StringProperty::RoleTokens, |roles| {
@@ -851,7 +863,7 @@ impl Turn<'_> {
         let mut presentations = BTreeMap::new();
         let mut placeholders = BTreeSet::<SlotId>::new();
         let mut outlets = BTreeSet::<SlotId>::new();
-        self.session.scene.reader.for_each_node(|node| {
+        let mut read = |node: &super::TextNode| {
             if let Some(Ok(visit)) = node
                 .properties
                 .with_string(StringProperty::NavigationKey, str::parse::<u64>)
@@ -869,8 +881,19 @@ impl Turn<'_> {
                     presentations.insert(node.id, text.clone());
                 }
             }
-            true
-        });
+        };
+        let reader = &self.session.scene.reader;
+        reader.for_each_pane(&mut read);
+        for write in &self.session.scratch.writes {
+            // A mounted node that becomes a page in this turn brings its presentation.
+            if let Write::Property(
+                id,
+                PropertyWrite::String(StringProperty::NavigationKey, Some(_)),
+            ) = write
+            {
+                reader.prior_row(*id, &mut read);
+            }
+        }
         for write in &self.session.scratch.writes {
             match write {
                 Write::Remove(id) => {
@@ -945,11 +968,10 @@ impl Turn<'_> {
         let reader = &self.session.scene.reader;
         let writes = &self.session.scratch.writes;
         let mut ids = BTreeSet::new();
-        reader.for_each_node(|node| {
+        reader.for_each_named(|node| {
             if node.properties.string_eq(StringProperty::Id, target_id) {
                 ids.insert(node.id);
             }
-            true
         });
         for write in writes {
             match write {

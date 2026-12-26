@@ -116,7 +116,7 @@ pub(super) fn finish_tier2<const BUTTONS: bool>(mut reg: SolverRegistry) -> Box<
                         Solver::Grid => grid(node, k),
                         _ => Ok(tier2_block_frame(k, &slot)),
                     });
-                return Some(Ok(Box::new(frame.with_clamped_labels())));
+                return Some(Ok(Box::new(frame.with_inline_labels())));
             }
             (q.solver == Solver::Block).then(|| Ok(tier2_block_frame(&q.kind, &shaper)))
         });
@@ -511,6 +511,9 @@ impl CoreLayoutDriver {
                 && inline.native_hyphens.is_some_and(|value| {
                     style.extension(StylePropId::HYPHENS) == Some(StyleValue::Keyword(value))
                 }))
+            // The host's paragraph opens the lines of a font.
+            && !(cfg!(any(exact_tier2_text, test))
+                && style.text.start.line_height(1.).is_some_and(|height| height < 0.))
     }
 
     // A style change can move a live paragraph between the two solvers.
@@ -828,6 +831,10 @@ impl CoreLayoutDriver {
             exact_core::style_ir::apply_text_transform(&meta.text, transform).into_owned()
         };
         let typo = meta.style.typography();
+        // The host cuts a line in its middle, and needs the whole text for that.
+        if typo.overflow == 2 {
+            return None;
+        }
         let clamp_limit = typo.clamp as usize;
         let single_line_ellipsis = clamp_limit == 0
             && typo.whitespace == 2

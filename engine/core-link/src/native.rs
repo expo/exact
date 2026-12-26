@@ -300,9 +300,12 @@ pub fn enable_plan_updates(links: &mut String) {
         ITEM_ORDER,
         TEXT_FIT,
         REREADS,
+        SHARED_ANSWERS,
         FORMAT_HOURS,
         FIRST_DAY,
+        LOCALE_CHOICE,
         FULL_DATES,
+        FILE_SIZES,
     ] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);
@@ -327,16 +330,16 @@ pub(super) fn read_values(
     styles: &mut String,
     theme: &mut String,
 ) {
-    let column = match host {
-        AdmissionHost::UIKit => "Ios",
-        AdmissionHost::AppKit => "Mac",
+    let links = match (host, images) {
+        (AdmissionHost::UIKit, false) => "dynamic(exact_core_plan::StyleColumn::Ios)",
+        (AdmissionHost::UIKit, true) => "dynamic_images(exact_core_plan::StyleColumn::Ios)",
+        (AdmissionHost::AppKit, false) => "appkit_development(false)",
+        (AdmissionHost::AppKit, true) => "appkit_development(true)",
         _ => return,
     };
-    let links = if images { "dynamic_images" } else { "dynamic" };
     for (link, field) in [(styles, "styles"), (theme, "theme")] {
         if link != "None" {
-            *link =
-                format!("exact_core_link::{links}(exact_core_plan::StyleColumn::{column}).{field}");
+            *link = format!("exact_core_link::{links}.{field}");
         }
     }
 }
@@ -993,360 +996,14 @@ pub fn paint_refusal(p: &Plan, gaps: &[PaintGap]) -> (String, &'static str) {
     (message, repair)
 }
 
-#[path = "android_interactive.rs"]
-mod interactive;
-
-/// Admission for the Android source host (LLP 1209.002 D1).
-pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
-    use exact_core_plan::vocab::{NodeType, PropId, StyleId::*};
-
-    if super::plan_uses_composition_end(plan) {
-        return Err("For compositionend on Windows, supply --host-pack STAGE built with the Android hybrid host for this plan.".into());
-    }
-    let paragraphs = super::plan_uses_paragraphs(plan);
-    if plan.nodes.iter().any(|node| {
-        node.node_type != NodeType::View as u8
-            && exact_core_plan::node_bindings(plan, &node).any(|b| b.is_style(BackgroundImage))
-    }) {
-        return Err("Set background-image on a view containing the text or image.".into());
-    }
-    if super::plan_uses_background_layers(plan) {
-        return Err("Android draws a background-image of one linear gradient. Replace the radial gradient or the extra layers, as in background-image=\"linear-gradient(white, black)\".".into());
-    }
-    let run_binding = |b: BindingsRow| {
-        b.is_prop(PropId::Text)
-            || b.is_prop(PropId::FontShorthand)
-            || matches!(
-                b.style_id(),
-                Some(
-                    FontSize
-                        | FontWeight
-                        | FontStyle
-                        | FontFamily
-                        | FontVariantNumeric
-                        | LetterSpacing
-                        | TextColor
-                )
-            )
-    };
-    // Android measures and paints each run as a span with no layout box of its own.
-    let text = |id| plan.node(id).node_type == NodeType::Text as u8;
-    if exact_core_plan::mount_parents(plan).any(text)
-        || plan.nodes.iter().any(|node| {
-            node.parent.is_some_and(text)
-                && (node.node_type != NodeType::Text as u8
-                    || !exact_core_plan::node_bindings(plan, &node).all(run_binding))
-        })
-    {
-        return Err("An inline text run supports text, color, font styles and letter spacing. Set padding and background-color on the paragraph. Place images outside it.".into());
-    }
-    let supported = |b: BindingsRow, button: bool, field: bool| {
-        if field {
-            if b.is_prop(PropId::Value) {
-                return interactive::slot_read(plan, b.expr, exact_plan::TypeKind::String);
-            }
-            if b.is_prop(PropId::Placeholder) || b.is_prop(PropId::AccessibilityLabel) {
-                return b.direct_text(plan).is_some();
-            }
-            if b.is_prop(PropId::Type) {
-                return b.direct_text(plan) == Some("text");
-            }
-        }
-        if button
-            && !b.written
-            && (b.is_prop(PropId::Type)
-                || b.is_prop(PropId::AccessibilityRole)
-                || b.is_style(Appearance)
-                || b.is_style(BoxSizing))
-        {
-            return b.direct_text(plan).is_some();
-        }
-        if b.is_prop(PropId::TestId) {
-            return b.direct_text(plan).is_some();
-        }
-        if b.is_prop(PropId::ImageSource) {
-            return b
-                .direct_text(plan)
-                .is_some_and(|src| src.starts_with("assets/"));
-        }
-        if b.is_prop(PropId::Text) {
-            return b.direct_text(plan).is_some() || interactive::local_read(plan, b.expr);
-        }
-        let style = match b.style_id() {
-            Some(
-                Width | Height | PaddingTop | PaddingRight | PaddingBottom | PaddingLeft
-                | PaddingInlineStart | PaddingInlineEnd,
-            ) => true,
-            Some(Display | FlexDirection | AlignItems | JustifyContent) => true,
-            Some(RowGap | ColumnGap) => true,
-            Some(AccentColor | ColorScheme | BackgroundColor) => true,
-            Some(BackgroundImage) => true,
-            Some(
-                LineHeight | LineClamp | WhiteSpace | TextAlign | TextWrapStyle | OverflowWrap,
-            ) => !paragraphs,
-            _ => run_binding(b),
-        };
-        style
-            && exact_core_plan::literal_value(plan, &b).is_some_and(|value| {
-                !b.is_style(BackgroundImage) || super::parse_style(plan, &b, &value).is_some()
-            })
-    };
-    if !plan.nodes.iter().all(|n| {
-        let button = exact_core_plan::button_box(plan, &n) || exact_core_plan::button(plan, &n);
-        let input = exact_core_plan::handles(plan, &n, exact_plan::EventKind::Input);
-        let field = n.node_type == NodeType::TextInput as u8
-            && n.handlers.len == 1
-            && input
-            && exact_core_plan::node_bindings(plan, &n).any(|b| b.is_prop(PropId::Value));
-        ((button && !input)
-            || field
-            || (n.handlers.is_empty()
-                && matches!(
-                    NodeType::from_wire(n.node_type),
-                    Some(NodeType::View | NodeType::Text | NodeType::Image)
-                )))
-            && exact_core_plan::node_bindings(plan, &n).all(|b| supported(b, button, field))
-    }) || !plan.looks.iter().all(|look| {
-        look.bindings
-            .iter()
-            .all(|id| supported(plan.binding(id), false, false))
-    }) || !interactive::supported(plan)
-        || !plan.resources.is_empty()
-        || !plan.routes.is_empty()
-        || !plan.timers.is_empty()
-        || !plan.sources.is_empty()
-        || !plan.keyframes.is_empty()
-        || plan.root_settings_required()
-        || exact_core_plan::wakelock_required(plan)
-        || (paragraphs && super::plan_needs_tier2_text(plan))
-    {
-        return Err("Windows source builds support views, text, bundled images, buttons, keyed rows and text inputs with local state. Supply --host-pack STAGE for another app.".into());
-    }
-    Ok(())
-}
-
-pub struct PresenterRefusal {
-    pub key: String,
-    pub message: String,
-    pub repair: String,
-    pub sites: BTreeSet<AdmissionSite>,
-}
-
-/// Check the commands at compile time and again with the linked Android presenters.
-pub fn check_android_commands(
-    plan: &Plan,
-    fields: bool,
-    reveals: bool,
-) -> Result<(), &'static str> {
-    let mut check = Ok(());
-    exact_core_plan::any_command(plan, |name, arity| {
-        check = match (name, arity) {
-            ("focus", 1) | ("blur", 0 | 1) if fields => Ok(()),
-            ("focus" | "blur", _) => {
-                Err("Use focus(id), blur() or blur(id) with --cfg exact_field_commands")
-            }
-            ("scrollIntoView", 4 | 7) if reveals => Ok(()),
-            ("scrollIntoView", _) => {
-                Err("Use element or keyed scrollIntoView with --cfg exact_list_reveals")
-            }
-            _ => Ok(()),
-        };
-        check.is_err()
-    });
-    check
-}
+#[path = "android_admission.rs"]
+mod android;
+pub use android::{
+    android_presenter_refusals, check_android_commands, check_android_source_plan, PresenterRefusal,
+};
 
 const REFRESH_REPAIR: &str =
     "Remove `refresh` and `refreshing`. Use a button to run the refresh action.";
-
-/// Android check and the APK linker must reject the same missing presenters.
-pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRefusal> {
-    use exact_core_plan::binding_closed_values;
-    use exact_core_plan::presentation::{
-        carries, drag, may_have_gesture, scale_origin, slop_edge, transition_text,
-    };
-    use exact_motion::{Property, Transitions};
-    use std::collections::BTreeMap;
-
-    #[derive(PartialEq, Eq, PartialOrd, Ord)]
-    enum Gap {
-        Transition(Property),
-        OpenTransition,
-        OpenAnimation,
-        BorderPattern,
-        HitSlop,
-        InitialColour,
-        Range,
-        Radio,
-        PullToRefresh,
-        Frame(String),
-        FrameCommand(String),
-    }
-
-    let mut gaps = BTreeMap::<Gap, BTreeSet<_>>::new();
-    if !super::reader::selected(p) {
-        // The build links the page host only for an `iframe`. Without one, `reload(id)` does nothing.
-        exact_core_plan::any_command(p, |name, n| {
-            if name != "reload" && exact_core_plan::frame_command(name, n as usize) {
-                gaps.entry(Gap::FrameCommand(name.into())).or_default();
-            }
-            false
-        });
-    }
-    let mut record = |gap, site| gaps.entry(gap).or_default().insert(site);
-    for node in exact_core_plan::range_inputs(p) {
-        record(Gap::Range, AdmissionSite::Node(node));
-    }
-    for (i, node) in p.nodes.iter().enumerate() {
-        let radio = node.node_type == exact_core_plan::vocab::NodeType::Control as u8
-            && exact_core_plan::node_bindings(p, &node).any(|b| {
-                b.is_prop(exact_core_plan::vocab::PropId::Type) && b.direct_text(p) == Some("radio")
-            });
-        if radio {
-            record(Gap::Radio, AdmissionSite::Node(NodesId(i as u32)));
-        }
-    }
-    for site in super::refresh_sites(p) {
-        record(Gap::PullToRefresh, site);
-    }
-    if super::reader::selected(p) {
-        let command = super::reader::android_command(p);
-        for (i, node) in p.nodes.iter().enumerate() {
-            if node.node_type != exact_core_plan::vocab::NodeType::WebView as u8 {
-                continue;
-            }
-            let site = AdmissionSite::Node(NodesId(i as u32));
-            if let Err(error) = super::reader::android(p, node) {
-                record(Gap::Frame(error), site);
-            }
-            if let Some(reason) = &command {
-                record(Gap::Frame(format!("Android iframe {reason}.")), site);
-            }
-        }
-    }
-    let mut border_pattern = super::predicates::border_pattern(p);
-    // A gesture's spring owns the translation, scale and opacity of its box, or of the photo it drags.
-    let gestured: BTreeSet<_> = p
-        .nodes
-        .iter()
-        .filter(|node| may_have_gesture(p, node))
-        .chain(
-            (0..p.nodes.len() as u32)
-                .filter_map(|id| drag(p, NodesId(id), true))
-                .map(|(target, _)| p.node(target)),
-        )
-        .flat_map(|node| node.bindings.iter())
-        .collect();
-    // The engine reserves translation for the offset from the centre to the scale pivot.
-    let pivots: BTreeSet<_> = p
-        .nodes
-        .iter()
-        .filter(|node| exact_core_plan::node_bindings(p, node).any(|b| scale_origin(p, node, &b)))
-        .flat_map(|node| node.bindings.iter())
-        .collect();
-    // The canvas receives the width and colour of each edge.
-    for (index, b) in p.bindings.iter().enumerate() {
-        if b.kind != exact_plan::BindingKind::Style {
-            continue;
-        }
-        let id = BindingsId(index as u32);
-        let site = AdmissionSite::Binding(id);
-        if b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation) {
-            if super::literal_value(p, &b).is_none()
-                && product_forms(p, &b, ANDROID_STYLES).is_none()
-            {
-                record(Gap::OpenAnimation, site);
-            }
-        } else if b.id == StyleId::Transition as u16 {
-            // One entry the row cannot carry drops the whole list.
-            let plays = carries(p, &b) && !gestured.contains(&id);
-            let known = binding_closed_values(p, &b, |value| {
-                let rows = Transitions::parse(transition_text(&value)?).ok()?;
-                for property in [Property::Translate, Property::Opacity, Property::Rotate] {
-                    if (!plays || (property == Property::Translate && pivots.contains(&id)))
-                        && rows.matching(property).is_some_and(|row| row.starts())
-                    {
-                        record(Gap::Transition(property), site);
-                    }
-                }
-                Some(())
-            });
-            if known.is_none() {
-                record(Gap::OpenTransition, site);
-            }
-        } else if border_pattern(b) {
-            record(Gap::BorderPattern, site);
-        } else if b.style_id().and_then(slop_edge).is_some() && !carries(p, &b) {
-            record(Gap::HitSlop, site);
-        } else if super::style::invalid_initial_colour(p, &b) {
-            record(Gap::InitialColour, site);
-        }
-    }
-    gaps.into_iter().map(|(gap, sites)| {
-        let (key, message, repair) = match gap {
-            Gap::Transition(property) => {
-                let name = property.name();
-                (
-                    format!("host.android.transition.{name}"),
-                    format!("Android cannot animate `{name}` with this `transition`."),
-                    format!("Omit `transition` for an immediate `{name}` change. On a box without a `gesture` or `transform-origin`, Android animates `opacity`, `rotate`, `scale` and `translate` with a keyword, `cubic-bezier()` or `-exact-spring()` easing."),
-                )
-            }
-            Gap::OpenAnimation => (
-                "host.android.animation".into(),
-                "Android cannot read every value of this animation.".into(),
-                "Write a complete animation string as a literal or choose between complete literal strings.".into(),
-            ),
-            Gap::OpenTransition => (
-                "host.android.transition".into(),
-                "Android cannot check every property in this transition.".into(),
-                "Use a literal transition or omit `transition`.".into(),
-            ),
-            Gap::BorderPattern => (
-                "host.android.border-pattern".into(),
-                "Android draws dashed and dotted borders as solid lines.".into(),
-                "Use `solid` for the border style or `none` to hide the border.".into(),
-            ),
-            Gap::HitSlop => (
-                "host.android.hit-slop".into(),
-                "Android takes `-exact-hit-slop` only as fixed pixel lengths.".into(),
-                "Write each length in px, such as `-exact-hit-slop=\"8px\"`.".into(),
-            ),
-            Gap::InitialColour => (
-                "host.android.initial-colour".into(),
-                "Android cannot read this record field as a colour.".into(),
-                "Initialize the field with a colour such as `#123456` or `AccentColor`.".into(),
-            ),
-            Gap::Range => (
-                "input.range".into(),
-                "Android cannot display or adjust `input type=\"range\"`.".into(),
-                "Use buttons to set the value or change it by one step.".into(),
-            ),
-            Gap::Radio => (
-                "host.android.unpresented-control.radio".into(),
-                "Android cannot display `input type=\"radio\"`.".into(),
-                "Use a `select`, or a `role=\"radiogroup\"` of `button role=\"radio\"` choices.".into(),
-            ),
-            Gap::PullToRefresh => (
-                "host.android.pull-to-refresh".into(),
-                "Android has no pull-to-refresh control for a `scroll` or `list`.".into(),
-                REFRESH_REPAIR.into(),
-            ),
-            Gap::FrameCommand(name) => (
-                format!("command.{name}"),
-                format!("`{name}` needs an `iframe`, and this app has none."),
-                "Add an `iframe` with that `id`, or remove the command.".into(),
-            ),
-            Gap::Frame(message) => (
-                "host.android.iframe".into(),
-                message,
-                r#"Use an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts". It takes the load, navigate, currententrychange, navigatesuccess and navigateerror handlers."#.into(),
-            ),
-        };
-        PresenterRefusal { key, message, repair, sites }
-    })
-    .chain(length_refusals(p, super::ANDROID_STYLES))
-}
 
 /// Check that the selected native target can present every admitted style and control.
 pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Result<(), String> {
@@ -1364,8 +1021,11 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         "This host cannot report compositionend. Use submit on a single-line input."
     } else if !scene && p.handlers.iter().any(|h| h.event == Scrolldragstart) {
         "scrolldragstart requires the native UIKit scroll delegate"
-    } else if !scene && exact_core_plan::uses_text_selection(p) {
-        "selectable paragraphs require a native Apple text presenter"
+    } else if !scene
+        && host != Some(AdmissionHost::AndroidCanvas)
+        && exact_core_plan::uses_text_selection(p)
+    {
+        "selectable paragraphs require a native text presenter"
     } else if host == Some(AdmissionHost::AndroidCanvas) {
         if let Some(issue) = android_presenter_refusals(p).next() {
             return Err(format!("{} {}", issue.message, issue.repair));

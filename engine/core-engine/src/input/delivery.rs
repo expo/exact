@@ -3,8 +3,6 @@ use super::*;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     #[cfg(any(exact_native, exact_engine_development))]
     pub(in super::super) fn deliver_key(
@@ -96,6 +94,11 @@ where
         let session = self.session.as_mut().expect("mounted target");
         let changed = match result {
             Ok(changed) => changed,
+            // A module's view can send an event that this mount does not listen to.
+            #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+            Err(exact_core_plan::ActionError::Event(
+                exact_core_plan::EventError::MissingHandler(EventKind::Message),
+            )) => return Verdict::Accepted,
             Err(error) => {
                 self.log.refused.push((
                     self.log.next_index(),

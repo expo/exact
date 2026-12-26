@@ -33,13 +33,18 @@ The remaining lines name files in your app, as in this output for an Exact 2 app
 ```text
 app.json#/rust: Use a value allowed by the manifest schema.
 app.contract: ready for `exact migrate --write`.
-drums.contract: the built-in sampler, transport, MIDI and sequence playback are unavailable in the beta. On standalone iOS, Android and web, run `exact module install audio` for timed samples and `exact module install midi` for notes from a keyboard.
+drums.contract: no host runs `sequence`. On standalone iOS, Android and web, run `exact module install audio` for timed samples and `exact module install midi` for notes from a keyboard.
+pads.contract: unchanged
+pads.contract: `exact check` refuses its sounds on Linux, Windows. To ship there, move them to a component file that you import `by platform`, and add a file without sounds for each of these hosts.
 ```
 
 - **`app.json`.** Each line names a field by its JSON pointer and says what Exact 3 expects there.
 - **Contract files.** The scan includes nested `.contract` files and skips symbolic links, `.git`, `node_modules` and `target`. A line and column point to a manual edit. **Ready** means the syntax can be rewritten. **Unchanged** means the rewriter found no edits. Check each target even when the rewrite succeeds.
-- **Unavailable in the beta.** Keep those parts on Exact 2 or remove them from the port. For example, no beta target plays a Contract `sequence` or accepts `exactTransport()` or `exactMIDI()`. On standalone iOS, Android and web, the [sounds](../../@main/modules/AUTHORING.md#schedule-short-sounds) and [MIDI](../../@main/modules/AUTHORING.md#read-notes-from-a-midi-keyboard) modules take their place for short takes and for the notes of a keyboard. The beta has no `@exact/media-capture` package, and Contract cannot import the live `pcmTap` stream from `@exact/media`.
-- **Sounds on the web.** The checklist prints the built-in sampler line for any file that declares a `sound`, even if you ship only the web. A web app can keep its `sound` declarations and its [`playSound`, `playSounds`, `setSounds` and `stopSounds`](contract-grammar.md#theme-font-sound-and-other-resources) calls. iOS, Android, macOS, Linux and Windows refuse both the declarations and the calls.
+- **No host runs.** Every host refuses `sequence`, `exactTransport()`, `exactMIDI()`, `requestMIDIAccess()` and `sendMIDI()`. Keep an app that needs them on Exact 2, or replace them. On standalone iOS, Android and web, the [sounds](../../@main/modules/AUTHORING.md#schedule-short-sounds) and [MIDI](../../@main/modules/AUTHORING.md#read-notes-from-a-midi-keyboard) modules play short takes and read the notes of a keyboard. There is no `@exact/media-capture` package, and Contract cannot import the live `pcmTap` stream from `@exact/media`.
+- **Declares no `sound`.** The file calls `playSound` or `playSounds` and declares no WAV file, so nothing is heard. Declare each one at the top level: `sound "assets/kick.wav"`.
+- **Refuses its sounds.** Declared sounds and [`playSound`, `playSounds`, `setSounds` and `stopSounds`](contract-grammar.md#theme-font-sound-and-other-resources) run on the web, macOS, and standalone iOS and Android. The line names the hosts that refuse them. If you do not ship there, keep the file as it is.
+  - To ship there too, import the component with `use Pads from "./pads.contract" by platform`. A build for Linux then reads `pads.linux.contract` when that file exists, and a build for Windows reads `pads.windows.contract`. Give those files the same component without sounds.
+  - The rest of an app can also rule sounds out. On iOS and macOS, omit collections and `worlds`. On iOS, omit Canvas drawers too, and [build a standalone app](platforms/ios.md#build-a-standalone-simulator-app), because the shared and prebuilt hosts refuse sounds. For Android, build from a source checkout on a Mac or Linux computer.
 
 ## Check Siri and Shortcuts metadata on iOS
 
@@ -68,7 +73,7 @@ cargo run --locked -p exact-cli --bin exact -- migrate ../my-app/app.contract --
 
 For an Exact 2 file, it updates retired syntax, such as ending each block's first line with a colon and turning a `shape` into a `type`. This Exact 2 declaration:
 
-```contract
+```text
 shape Note
   id: string
   title: string
@@ -76,7 +81,7 @@ shape Note
 
 becomes:
 
-```contract
+```text
 type Note = {
   id: string,
   title: string,
@@ -99,9 +104,9 @@ Then check the app for each platform you ship. A check without a host can pass e
 cargo run --locked -p exact-cli --bin exact -- check ios ../my-app/app.contract
 ```
 
-Exact 3 has 17 `@exact/*` packages: `auth-session`, `background`, `clipboard`, `device`, `in-app-browser`, `keyboard`, `local-auth`, `local-server`, `location`, `maps`, `media`, `notifications`, `oauth`, `photos`, `sign-in`, `translation` and `webview`.
+Exact 3 has 21 `@exact/*` packages: `auth-session`, `background`, `barcode-scanner`, `clipboard`, `contacts`, `device`, `in-app-browser`, `keyboard`, `local-auth`, `local-server`, `location`, `maps`, `media`, `notifications`, `oauth`, `passkeys`, `photos`, `shader`, `sign-in`, `translation` and `webview`.
 
-Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-packages-run) before porting a package call. The web runs selected operations. iOS, Android, macOS and Linux support `writeText` from `@exact/clipboard` as a statement. Standalone iOS and macOS apps without collections support `scheduleLocal`. Adding a grant cannot enable a missing operation.
+Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-packages-run) before porting a package call. The web runs selected operations. iOS, Android, macOS and Linux support `writeText` from `@exact/clipboard` as a statement. Standalone iOS, macOS and Android apps without collections support `scheduleLocal`. Adding a grant cannot enable a missing operation.
 
 On the web, record audio with `@exact/media`. Standalone iOS, macOS and Android apps without collections can use the same calls. On iOS the app must also omit Canvas drawers and `worlds`.
 
@@ -138,7 +143,7 @@ exact close
 
 The test clock stays fixed across writes. If each save sends one mutation and the next press needs a distinct timestamp, put `clock +1` after each save. Use `clock data` for replies alone and `clock settle` to run a pending one-millisecond timer.
 
-For a shared safe-area guide, place the guide above the route loop so both screens can measure it. If the guide belongs to the first route and the test fixes the viewport, check its edge before navigating, for example `expect layout "guide" right == 390`. Then use `expect layout "next" right <= 390`. The runner refuses taps on controls behind the active route.
+To compare the next screen with a safe-area guide on the first one, write `remember layout "guide" as safe` before navigating. Then use `expect layout "next" right <= layout safe right`. The guide itself cannot be measured once the next route covers it. The runner refuses taps on controls behind the active route.
 
 ## Migrate an SVG chart to iOS
 
@@ -182,7 +187,7 @@ component App:
 
 For a changing line, replace the first `path` in `defs` with the group below and set `state paths = ["M20 40H140"]` in the component. An action can move the stroke with `paths = ["M20 32H140"]`. Keep the ID on the group. An ID inside the loop belongs to one iteration, so the five `use` elements outside it would lose their reference.
 
-```contract
+```text
 g id="line":
   for line in paths key=line:
     path d=line fill="none" stroke-width=12 stroke-linecap="round"
@@ -214,7 +219,7 @@ To show the video alone, use `requestFullscreen("clip")` and move `fullscreencha
 
 If a link inside the player pushes a page onto the [stack](contract.md#routes-and-overlays), the browser stays in full screen. The new page may not respond to clicks, and Back returns to the full-screen player. To leave full screen when following the link, set `navigate=follow` on `main` and call `exitFullscreen()` before `go`.
 
-```contract
+```text
 action follow(url: string):
   exitFullscreen()
   nav = go(nav, url)
@@ -252,7 +257,7 @@ Ship a new mobile binary for Exact 3. For [signed Exact 3 updates](../../@main/t
 
 Exact 3 has no `exactHost()` global in `app.ts`. In `app.contract`, declare `type Page = { platform: string }` above your component. Inside it, use `exactPage()` to pass the platform to a [TypeScript source](typescript.md#export-a-function).
 
-```contract
+```text
   resource page = exactPage() as shape Page
   resource host = readHost(page.platform) as shape string
 ```

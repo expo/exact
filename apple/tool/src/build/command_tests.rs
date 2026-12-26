@@ -357,6 +357,45 @@ fn a_reveal_without_fields_or_sharing_selects_the_session_drain() {
 }
 
 #[test]
+fn a_focus_command_links_the_drain_only_for_a_canvas_or_box_with_keys() {
+    for (command, view, selected) in [
+        (
+            "focus(\"it\")",
+            "view id=\"it\" tabindex=0 keydown=hear",
+            true,
+        ),
+        ("blur()", "canvas id=\"it\" tabindex=0 keydown=hear", true),
+        (
+            "seen = \"\"",
+            "view id=\"it\" tabindex=0 keydown=hear",
+            false,
+        ),
+        ("focus(\"it\")", "view id=\"it\" keydown=hear", false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state seen = ""
+  action hear(key: string):
+    seen = key
+  action go:
+    {command}
+  view:
+    column:
+      button "Go" press=go
+      {view}
+"#
+        ))
+        .unwrap();
+        let commands = super::select(&plan, false, false, false).unwrap();
+        assert!(!commands.field_drain);
+        let (mut header, mut registry, mut sources) = Default::default();
+        emit(None, commands, &mut sources, &mut header, &mut registry);
+        let drain = crate::root().join("apple/swift/FieldCommands.swift");
+        assert_eq!(sources.contains(&drain), selected, "{command} {view}");
+    }
+}
+
+#[test]
 fn modal_blur_checks_command_order_inside_an_action() {
     for (body, selected) in [
         ("blur()", false),
@@ -402,4 +441,66 @@ fn modal_blur_across_action_props() {
     assert!(command_sources(&plan)
         .iter()
         .any(|p| p.ends_with("ModalBlur.swift")));
+}
+
+#[test]
+fn only_a_reveal_that_names_an_action_links_the_observer_of_scroll_views() {
+    for (then, observer) in [("", false), (", then=finished", true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state last = "@then/finished"
+  action finished(outcome: string):
+    last = outcome
+  action show:
+    scrollIntoView("end"{then})
+  view:
+    scroll height=100:
+      button "Show" press=show
+      text last id="end"
+"#
+        ))
+        .unwrap();
+        let commands = select(&plan, false, false, false).unwrap();
+        assert_eq!(commands.reveal_results, observer);
+        // The answer reaches the engine as a native event.
+        assert_eq!(crate::selection::native_hints(&plan), observer);
+        let mut sources = Vec::new();
+        emit(
+            None,
+            Commands {
+                reveal: true,
+                ..commands
+            },
+            &mut sources,
+            &mut String::new(),
+            &mut String::new(),
+        );
+        let mut expected = vec!["Reveal.swift", "FieldCommands.swift"];
+        if observer {
+            expected.extend(["RevealResults.swift", "RevealFollowing.swift"]);
+        }
+        assert_sources(&sources, &expected);
+        for (canvas, origin) in [(true, false), (false, true)] {
+            assert_eq!(
+                command_refusal(&plan, canvas, origin).map(|(key, _)| key),
+                observer.then_some("command.scrollIntoView.then"),
+            );
+        }
+        for (host, admits) in [
+            (AdmissionHost::AppKit, true),
+            (AdmissionHost::UIKit, true),
+            (AdmissionHost::Portable, false),
+            (AdmissionHost::AndroidCanvas, false),
+        ] {
+            let report = exact_core_link::DYNAMIC
+                .admit_on(host, &plan, |_, _| {})
+                .unwrap();
+            assert_eq!(
+                report.missing.contains_key("command.scrollIntoView.then"),
+                observer && !admits,
+                "{:?}",
+                report.missing
+            );
+        }
+    }
 }

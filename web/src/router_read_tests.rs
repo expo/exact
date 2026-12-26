@@ -392,6 +392,25 @@ fn a_direct_sibling_keeps_a_scalar_written_elsewhere_in_markup() {
 }
 
 #[test]
+fn a_route_repeats_a_scalar_written_elsewhere_without_a_script() {
+    let source = MIXED.replace(
+        "        text \"About\"",
+        "        for i in [1, 2] key=i:\n          text count.toString()",
+    );
+    assert_ne!(source, MIXED);
+    let (_temp, mut request) = fixture(&source);
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["about/index.html"]).unwrap();
+    assert_eq!(html.matches(">0<").count(), 2, "{html}");
+    assert!(component_dom::extract_scripts(html).is_empty());
+    assert_eq!(
+        script(&source, "/counter/", false),
+        script(MIXED, "/counter/", false)
+    );
+}
+
+#[test]
 fn a_sibling_can_need_turns_for_its_label() {
     for (app, before, after) in [
         (
@@ -420,20 +439,21 @@ assert.deepEqual(walk(root), ['Add', '1', '{after}']);
 }
 
 #[test]
-fn direct_siblings_still_refuse_repeated_buttons() {
+fn a_route_with_repeated_buttons_gets_turns_alone() {
     let button = r#"button "Add" press=add"#;
-    let app = MIXED.replace(
+    let simple = MIXED.replace("if count < 3:\n      ", "");
+    let app = simple.replace(
         button,
         &format!("for i in [1, 2] key=i:\n          {button}"),
     );
-    let (_temp, mut request) = fixture(&app);
-    request.development = false;
-    let errors = crate::prepare(&request)
-        .err()
-        .expect("two buttons share one site");
-    assert_eq!(errors[0].id, "web.repeated-active-site");
-    let range = errors[0].range.as_ref().unwrap();
-    assert_eq!(&app[range.start..range.end], button);
+    component_dom::run(
+        &page(&app, "/counter/", false),
+        r#"
+buttons(root)[1].onclick(ev());
+require('node:assert/strict').deepEqual(walk(root), ['Add', 'Add', '1']);
+"#,
+    );
+    assert_eq!(script(&app, "/", false), script(&simple, "/", false));
 }
 
 #[test]
@@ -503,10 +523,10 @@ fn a_read_only_sibling_keeps_the_initial_value_in_markup() {
 
 #[test]
 fn an_unsupported_local_action_identifies_its_button() {
-    let app = MIXED.replacen("count + 1", "formatDecimal(count, 0).length", 1);
+    let app = MIXED.replacen("count + 1", "elementsFromPoint(count, 0).length", 1);
     let (_temp, mut request) = fixture(&app);
     request.development = false;
-    let error = crate::regressions_tests::refused(&request, "FormatDecimal");
+    let error = crate::regressions_tests::refused(&request, "ElementsFromPoint");
     let range = error.range.unwrap();
     assert_eq!(&app[range.start..range.end], r#"button "Run" press=run"#);
 }
@@ -723,6 +743,52 @@ component Page
         assert!(
             page(shared, path, false) == page(&separate, path, false),
             "{path}"
+        );
+    }
+}
+
+// A component that a route names can also stand under a key, where it keeps a frame.
+#[test]
+fn a_page_component_reads_the_router_in_a_keyed_frame() {
+    let app = r#"routes nav
+  home "/" Place
+    render=build
+  far "/far" Place
+    render=build
+  notfound render=build
+component App
+  state selected = 1
+  action other
+    selected = selected + 1
+  view
+    column
+      button "Other" press=other
+      Place() key=selected
+      outlet
+component Place
+  state count = 0
+  action more
+    count = count + 1
+  view
+    column
+      button "More" press=more
+      text `${top(nav).name} ${count}`
+"#;
+    // The script also adds a style, which the check does not read.
+    let head = "(()=>{document.head={insertAdjacentHTML(){}};";
+    for dev in [false, true] {
+        component_dom::run(
+            &page(app, "/", dev).replacen("(()=>{", head, 1),
+            r#"
+const assert = require('node:assert/strict');
+const press = name => buttons(root).find(b => walk(b).includes(name)).onclick(ev());
+const lines = () => walk(root).filter(t => /\d$/.test(t));
+assert.deepEqual(lines(), ['home 0', 'home 0']);
+press('More');
+assert.deepEqual(lines(), ['home 1', 'home 0']);
+press('Other');
+assert.deepEqual(lines(), ['home 0', 'home 0']);
+"#,
         );
     }
 }

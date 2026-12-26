@@ -621,6 +621,7 @@ fn stdlib_calls(plan: &Plan) -> (bool, bool, bool) {
                     Some(
                         Stdlib::FormatDate
                         | Stdlib::FormatDateRange
+                        | Stdlib::FormatDuration
                         | Stdlib::FormatNumber
                         | Stdlib::ToFixed
                         | Stdlib::FormatDecimal
@@ -694,7 +695,7 @@ pub fn keeps_midi(plan: &Plan) -> bool {
 /// Whether the plan's code runs `setLocale`: only then does a language the
 /// app chose, kept in the store, choose its strings at the next launch.
 pub fn chooses_locale(plan: &Plan) -> bool {
-    runs_command(plan, &["setLocale"])
+    plan.chooses_locale()
 }
 
 fn runs_command(plan: &Plan, names: &[&str]) -> bool {
@@ -761,6 +762,7 @@ pub fn uses_units(units: &(impl Units + ?Sized)) -> Uses {
                     Some(
                         Stdlib::FormatDate
                         | Stdlib::FormatDateRange
+                        | Stdlib::FormatDuration
                         | Stdlib::FormatNumber
                         | Stdlib::ToFixed
                         | Stdlib::FormatDecimal

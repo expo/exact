@@ -39,7 +39,9 @@ pub(crate) struct Selection {
     request_fullscreen: bool,
     exit_fullscreen: bool,
     reveal: bool,
-    seek: bool,
+    pub(crate) seek: bool,
+    /// `scrollIntoView` names a row and asks for a smooth scroll.
+    pub(crate) smooth_seek: bool,
     /// A command can scroll. The browser scrolls to a field that takes the focus.
     scrolls: bool,
     /// `scrollBy(x, y)`, which moves the window.
@@ -47,6 +49,8 @@ pub(crate) struct Selection {
     geometry: bool,
     range: bool,
     metrics: bool,
+    /// Whether an action calls `elementFromPoint`, and `elementsFromPoint`.
+    point: (bool, bool),
     popover: bool,
     pub(crate) context: bool,
     pub(crate) picture: bool,
@@ -55,7 +59,8 @@ pub(crate) struct Selection {
     pub(crate) fields: bool,
     pub(crate) field_command: Cell<bool>,
     pub(crate) block_moves: Cell<bool>,
-    outbound: bool,
+    pub(crate) outbound: bool,
+    copy_text: bool,
     blur: bool,
     event_commands: bool,
     module_command: bool,
@@ -64,6 +69,8 @@ pub(crate) struct Selection {
     pub(crate) root_font: bool,
     haptic: bool,
     sounds: bool,
+    /// A sound that repeats until it is stopped or its page is left.
+    sound_loops: bool,
     pub window: bool,
     pub(crate) open_window: bool,
     /// True only when a synchronous user-input handler reaches a command requiring
@@ -94,22 +101,12 @@ fn event_commands<'a>(plan: &'a Plan, action: ActionsId) -> BTreeSet<&'a str> {
     if !selected(plan).event_commands {
         return names;
     }
-    let (mut seen, mut pending) = (BTreeSet::new(), vec![action]);
-    while let Some(action) = pending.pop() {
-        for target in plan.action_targets(vec![action]) {
-            if !seen.insert(target.0) {
-                continue;
-            }
-            for i in crate::active::walk(plan, vec![plan.action(target).body]) {
-                match i.op {
-                    Opcode::CallActionProp => pending.push(ActionsId(i.args[0] as u32)),
-                    Opcode::Command => {
-                        let name = plan.str(exact_plan::StrId(i.args[0] as u32));
-                        if matches!(name, "preventDefault" | "stopPropagation") {
-                            names.insert(name);
-                        }
-                    }
-                    _ => {}
+    for target in plan.action_targets(vec![action]) {
+        for i in crate::active::walk(plan, vec![plan.action(target).body]) {
+            if i.op == Opcode::Command {
+                let name = plan.str(exact_plan::StrId(i.args[0] as u32));
+                if matches!(name, "preventDefault" | "stopPropagation") {
+                    names.insert(name);
                 }
             }
         }
@@ -140,7 +137,11 @@ fn admits(event: EventKind, name: &str) -> bool {
             event,
             E::Contextmenu | E::Press | E::Pointerdown | E::Pointerup | E::Pointermove
         )
-        || name == "preventDefault" && matches!(event, E::Wheel | E::Cancel | E::Beforeunload)
+        || name == "preventDefault"
+            && matches!(
+                event,
+                E::Wheel | E::Cancel | E::Beforeunload | E::Beforeinput | E::Paste
+            )
 }
 
 fn unlowered(name: &str) -> String {
@@ -204,12 +205,12 @@ pub(crate) fn handler_body(
     (body, captures_row)
 }
 
-fn command_roots(plan: &Plan) -> Vec<Code> {
+pub(crate) fn command_roots(plan: &Plan) -> Vec<Code> {
     if plan.facts.cold_region.is_some() {
         return crate::regions::codes(plan);
     }
     let mut roots = crate::active::handler_roots(plan, |_| true);
-    let replies = plan.mutation_actions();
+    let replies = plan.eventless_actions();
     let timers = plan.timers.iter().map(|t| t.action);
     let actions = replies.chain(timers).chain(plan.facts.replies.actions());
     roots.extend(actions.map(|id| plan.action(id).body));
@@ -245,6 +246,20 @@ pub(crate) fn played_sounds<'a>(plan: &'a Plan) -> Vec<&'a exact_plan::SoundsRow
     (plan.sounds.iter())
         .filter(|sound| computed || sources.contains(plan.str(sound.src)))
         .collect()
+}
+
+/// `behavior` is a literal, and the row of an outer list, `None` here, follows it.
+fn smooth_seek(plan: &Plan, ops: &[exact_plan::bytecode::Instruction]) -> bool {
+    let named = |op: &exact_plan::bytecode::Instruction, name| {
+        plan.str(exact_plan::StrId(op.args[0] as u32)) == name
+    };
+    let reveals = ops
+        .iter()
+        .any(|op| op.op == Opcode::Command && op.args[1] == 7 && named(op, "scrollIntoView"));
+    reveals
+        && ops.windows(2).any(|pair| {
+            pair[0].op == Opcode::Str && named(&pair[0], "smooth") && pair[1].op == Opcode::None
+        })
 }
 
 /// The instructions that leave the first argument of the command `ops[at]`, when no branch
@@ -316,6 +331,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
         crate::active::visit(plan, roots, |ops, _| {
             let runs =
                 |&at: &usize| !exact_plan_analysis::page::skips_command(plan, ops, at, "web");
+            seen.smooth_seek |= smooth_seek(plan, ops);
             instructions.extend((0..ops.len()).filter(runs).map(|at| ops[at].clone()));
         });
         for instruction in instructions {
@@ -325,6 +341,8 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     Some(Stdlib::Frame | Stdlib::Measure) => seen.geometry = true,
                     Some(Stdlib::RangeFrame) => seen.range = true,
                     Some(Stdlib::ScrollMetrics) => seen.metrics = true,
+                    Some(Stdlib::ElementFromPoint) => seen.point.0 = true,
+                    Some(Stdlib::ElementsFromPoint) => seen.point.1 = true,
                     Some(Stdlib::QuerySelectorAll) => seen.browser = true,
                     _ => {}
                 }
@@ -363,6 +381,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.media_seek |= name == "fastSeek";
                     seen.focus |= matches!(name, "requestPictureInPicture" | "fastSeek");
                     seen.outbound |= matches!(name, "openURL" | "share");
+                    seen.copy_text |= name == "copyText" && plan.facts.modules.copies;
                     seen.fields |= matches!(name, "format" | "setRangeText");
                     seen.dialog |=
                         !plan.facts.mounted_refs && matches!(name, "showModal" | "close");
@@ -381,6 +400,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.root_font |= name == "setRootFontSize";
                     seen.haptic |= name == "haptic";
                     seen.sounds |= exact_plan::SOUND_COMMANDS.contains(&name);
+                    seen.sound_loops |= name == "playSound" && instruction.args[1] == 7;
                     seen.event_commands |= matches!(name, "preventDefault" | "stopPropagation");
                 }
             }
@@ -390,6 +410,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             || seen.geometry
             || seen.range
             || seen.metrics
+            || seen.point != (false, false)
             || seen.popover
             || seen.element_command
             || seen.fields;
@@ -401,23 +422,26 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
         let sync_handler_codes = crate::active::handler_roots(plan, |e| {
             matches!(e, EventKind::Press | EventKind::Submit)
         });
-        seen.activation_gated_handler = reached(plan, sync_handler_codes).any(|name| {
-            !matches!(
-                name,
-                "setMode"
-                    | "setScheme"
-                    | "setLocale"
-                    | "setRootFontSize"
-                    | "haptic"
-                    | "showModal"
-                    | "close"
-                    | "exitFullscreen"
-                    | "blur"
-                    | "scrollIntoView"
-            ) && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
-        });
+        seen.activation_gated_handler =
+            reached(plan, sync_handler_codes).any(|name| needs_activation(plan, name));
         seen
     })
+}
+/// Whether the browser can refuse this command outside a press.
+pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
+    !matches!(
+        name,
+        "setMode"
+            | "setScheme"
+            | "setLocale"
+            | "setRootFontSize"
+            | "haptic"
+            | "showModal"
+            | "close"
+            | "exitFullscreen"
+            | "blur"
+            | "scrollIntoView"
+    ) && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
 }
 fn reached<'a>(plan: &'a Plan, codes: Vec<Code>) -> impl Iterator<Item = &'a str> {
     crate::active::walk(plan, codes)
@@ -639,18 +663,9 @@ pub(crate) fn lower(
                 "browserCommands.push([outbound,['openURL',null,null,{url}]]);"
             ))
         }
-        // The Web Share API has no HTML. Its receivers get the text.
-        ("share", [title, text, url, files] | [title, text, url, files, _]) if files == "null" => {
-            return Ok(format!(
-                "browserCommands.push([outbound,['share',{title},{text},{url}]]);"
-            ))
-        }
-        ("share", _) => {
-            return Err(
-                "Web share accepts title, text, html and url. Remove files, or share them only \
-                 where the `canSharePictures` field of `exactPage()` is true. It is false on the web."
-                    .into(),
-            )
+        ("share", args) => return crate::outbound::share(plan, args),
+        ("copyText", [text]) if plan.facts.modules.copies => {
+            return Ok(format!("browserCommands.push([copyText,{text}]);"))
         }
         ("copyText", _) => {
             return Err("`copyText(value)` needs the `clipboard.write` grant in app.json.".into())
@@ -673,9 +688,7 @@ pub(crate) fn lower(
         ("showModal" | "close", [_]) if plan.facts.mounted_refs => {
             return Ok(target_command("mountedDialog"));
         }
-        ("saveFile", [_, path, file])
-            if plan.facts.modules.file_picker || plan.facts.app_module.has_owned_sources() =>
-        {
+        ("saveFile", [_, path, file]) if plan.facts.modules.app_sources => {
             return Ok(format!(
                 "browserCommands.push([moduleCommand,['app','saveFile',[{path},{file}]]]);"
             ));
@@ -717,6 +730,11 @@ pub(crate) fn lower(
                 args.join(",")
             ));
         }
+        (name, _) if name.starts_with(exact_plan::REVEAL_THEN) => {
+            return Err(
+                "The web cannot run an action when `scrollIntoView` ends. Remove `then=`.".into(),
+            )
+        }
         ("scrollIntoView", [id, block, inline, behavior]) => {
             if let Ok(target) = serde_json::from_str::<String>(id) {
                 crate::focus::validate(plan, handler.map(|site| site.node), &target, name)?;
@@ -742,7 +760,10 @@ pub(crate) fn lower(
                 }
                 return Err("Declare a WAV file with `sound \"assets/kick.wav\"` before using sound commands.".into());
             }
-            return Ok(format!("browserCommands.push([soundCommand,['{name}',{}]]);", args.join(",")));
+            return Ok(format!(
+                "browserCommands.push([soundCommand,['{name}',{}]]);",
+                args.join(",")
+            ));
         }
         ("haptic", [kind]) => return Ok(format!("browserCommands.push([hapticCue,{kind}]);")),
         ("blur", []) => return Ok("browserCommands.push([blurActive]);".into()),
@@ -819,6 +840,7 @@ impl Selection {
             || self.picture
             || self.exit_fullscreen
             || self.outbound
+            || self.copy_text
             || self.event_commands
             || self.post_message
             || self.game_message
@@ -933,11 +955,32 @@ pub(crate) fn wire(
     }
     let mut script = String::new();
     let exits = plan.facts.motion.closes_dialogs();
+    let bound = contract::binds_dialog(plan);
+    if exits && bound {
+        let ids: Vec<_> = plan
+            .view_nodes()
+            .filter(|(_, node)| {
+                node.handlers
+                    .iter()
+                    .any(|id| contract::closes_bound_dialog(plan, &plan.handler(id)))
+            })
+            .filter_map(|(_, node)| {
+                let id = crate::plan::first_prop(plan, &node, exact_kernel_style::PropId::Id)?;
+                crate::plan::literal_string(plan, id.expr)
+            })
+            .collect();
+        let ids = crate::sanitize::escape_inline_script(&serde_json::to_string(&ids).unwrap());
+        // A new item cannot inherit the focus of an opening that is still leaving.
+        script.push_str(&format!(
+            "const endBoundExit=n=>{{if({ids}.includes(n.id)&&n.hasAttribute('data-exact-closing'))n.close();}};"
+        ));
+    }
     let command_queue = scoped || selection.ordered() || selection.departing_dialog(plan);
     if selection.dialog {
         if command_queue {
             // The choice inside another is selected first.
-            let dialog = select_template(include_str!("focus-dialog.js"), "exits", exits);
+            let dialog = select_template(include_str!("focus-dialog.js"), "bound-dialog", bound);
+            let dialog = select_template(&dialog, "exits", exits);
             let dialog = select_template(&dialog, "close-dialog", selection.close_dialog);
             script.push_str(&select_template(&dialog, "scoped-dialog", scoped));
             if scoped
@@ -982,11 +1025,16 @@ pub(crate) fn wire(
                 || selection.range
                 || selection.fields,
             pages,
+            crate::control::Inert::for_plan(plan),
         )?;
         script.push_str(&idref::field::read_authored(plan, &focus));
         if plan.facts.mounted_refs {
             let references = select_template(
-                &select_template(include_str!("mounted-references.js"), "exits", exits),
+                &select_template(
+                    &select_template(include_str!("mounted-references.js"), "bound-dialog", bound),
+                    "exits",
+                    exits,
+                ),
                 "interest",
                 crate::tooltip::has_interest(plan),
             );
@@ -998,11 +1046,18 @@ pub(crate) fn wire(
         if selection.seek {
             script.push_str("const seekByKey=(()=>{");
             script.push_str(include_str!("list-window-item.js"));
-            script.push_str(&crate::routes::select_template(
-                include_str!("reveal-row.js"),
-                "development",
-                development,
-            ));
+            let holds = crate::list_window::holds_end(plan);
+            let mut row =
+                select_template(include_str!("reveal-row.js"), "development", development);
+            // `glides` contains the others.
+            for (choice, taken) in [
+                ("holds-end", holds),
+                ("padded", crate::list_window::padded(plan)),
+                ("glides", crate::list_window::glides(plan)),
+            ] {
+                row = select_template(&row, choice, taken);
+            }
+            script.push_str(&row);
             script.push_str("return seek;})();\n");
         }
         if selection.popover || selection.context {
@@ -1027,6 +1082,12 @@ pub(crate) fn wire(
             let metrics = include_str!("scroll-metrics.js");
             script.push_str(&crate::page_scroll::select(plan, "page", metrics));
         }
+        let (one, all) = selection.point;
+        if one || all {
+            let point = select_template(include_str!("element-from-point.js"), "one", one);
+            let point = select_template(&point, "all", all);
+            script.push_str(&crate::events::compact_script(&point));
+        }
         script.push_if(selection.fields, "/*field-command*/");
         script.push_if(
             selection.request_fullscreen,
@@ -1042,7 +1103,10 @@ pub(crate) fn wire(
     {
         script.push_str(include_str!("popover-tab.js"));
     }
-    script.push_if(selection.outbound, include_str!("outbound.js"));
+    if selection.outbound {
+        script.push_str(&crate::outbound::script(plan));
+    }
+    script.push_if(selection.copy_text, include_str!("copy-text.js"));
     script.push_if(
         selection.exit_fullscreen,
         include_str!("exit-fullscreen.js"),
@@ -1056,21 +1120,28 @@ pub(crate) fn wire(
     }
     script.push_if(selection.root_font, include_str!("root-font.js"));
     if selection.sounds {
+        let loops = selection.sound_loops;
         let files: Vec<_> = played_sounds(plan)
             .into_iter()
             .map(|sound| {
                 let path = plan.str(sound.src);
-                (
-                    path,
-                    (
-                        crate::assets::url_for(plan, path),
-                        sound.frames as f64 / sound.rate as f64,
-                    ),
-                )
+                let url = crate::assets::url_for(plan, path);
+                let mut file = vec![
+                    serde_json::json!(url),
+                    serde_json::json!(sound.frames as f64 / sound.rate as f64),
+                ];
+                if loops {
+                    file.push(serde_json::json!(sound.rate));
+                }
+                (path, file)
             })
             .collect();
         let files = crate::sanitize::escape_inline_script(&serde_json::to_string(&files).unwrap());
-        script.push_str(&include_str!("sounds.js").replace("SOUND_FILES", &files));
+        let modal = crate::routes::split::has_presentation(plan);
+        let source = select_template(include_str!("sounds.js"), "loop-modal", modal);
+        let source = select_template(&source, "loop-routes", activated);
+        let source = select_template(&source, "loop", loops);
+        script.push_str(&source.replace("SOUND_FILES", &files));
     }
     if selection.haptic {
         let kinds = serde_json::to_string(&exact_plan::HAPTIC_KINDS).unwrap();
@@ -1092,9 +1163,13 @@ pub(crate) fn wire(
         if selection.locale {
             crate::texts::publish(plan, &mut turn)?;
         }
+        let turn = select_template(&turn, "loop", selection.sound_loops);
         let kept = activated && scrolls_placed(plan);
         let turn = select_template(&turn, "kept", kept);
         let turn = select_template(&turn, "covered", covers);
+        // A `behavior` or a `scroll-behavior` names a smooth scroll.
+        let glides = selection.scrolls && plan.strings.iter().any(|s| s == "smooth");
+        let turn = select_template(&turn, "glides", glides);
         script.push_str(&select_template(
             &turn,
             "commit-blur",
@@ -1228,148 +1303,5 @@ pub(crate) fn scheme_turn(
 mod popover_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn seeded_module_commands_need_one_turn_and_keep_the_retry_argument() {
-        let turn = "function turn(body,retry){return retry;}";
-        assert_eq!(
-            module_turn(turn).unwrap(),
-            "function commitBrowserTurn(body,retry){return retry;}"
-        );
-        assert!(module_turn("").is_err());
-        assert!(module_turn(&turn.repeat(2)).is_err());
-    }
-
-    #[test]
-    fn seeded_dialog_command_hooks_refuse_missing_and_duplicate_anchors() {
-        let plan=contract::compile("component App\n  action reveal\n    showModal(\"confirm\")\n  view\n    button press=reveal\n      text \"Reveal\"\n").unwrap();
-        let plan = crate::plan::Plan::new(&plan);
-        let runtime = include_str!("mutation.js");
-        let template = turn_template(&plan, runtime, true).unwrap();
-        let wired = wire(&plan, template, false, true, false).unwrap();
-        assert!(wired.contains("queueMicrotask(()=>complete(capability,reply))"));
-        assert!(wired.contains("queueMicrotask(()=>deliver(capability,reply))"));
-        assert!(wired.contains("queueMicrotask(land)"));
-        let turn_body = &wired[wired.find("function turn(body)").expect("turn body")..];
-        let close_pos = turn_body
-            .find("closeDialogs(_d)")
-            .expect("closeDialogs hook");
-        let put_back_pos = turn_body.find("putBack(saved)").expect("putBack call");
-        let restore_pos = turn_body
-            .find("restoreDialogs(_df,_po)")
-            .expect("restoreDialogs hook");
-        let busy_clear_pos = turn_body[restore_pos..]
-            .find("dialogBusy=0")
-            .map(|o| restore_pos + o)
-            .expect("dialogBusy clear after restoreDialogs");
-        assert!(
-            close_pos < put_back_pos && put_back_pos < restore_pos && restore_pos < busy_clear_pos,
-            "closeDialogs must run before DOM rollback and restoreDialogs after DOM rollback before clearing dialogBusy"
-        );
-        for (from, _) in TRANSACTION {
-            for changed in [
-                runtime.replace(from, ""),
-                runtime.replace(from, &from.repeat(2)),
-            ] {
-                assert!(turn_template(&plan, &changed, true)
-                    .unwrap_err()
-                    .contains(from));
-            }
-        }
-    }
-    #[test]
-    fn dialog_command_helper_stays_under_its_byte_row() {
-        fn compressed(source: &str) -> usize {
-            let mut output = Vec::new();
-            {
-                let mut w = brotli::CompressorWriter::new(&mut output, 4096, 11, 22);
-                std::io::Write::write_all(&mut w, source.as_bytes()).unwrap();
-            }
-            output.len()
-        }
-        let limits: toml::Value = crate::recorded::ratchets();
-        let accepts = |source: &str| {
-            source.len() <= limits["browser_commands"]["raw"].as_integer().unwrap() as usize
-                && compressed(source)
-                    <= limits["browser_commands"]["brotli"].as_integer().unwrap() as usize
-        };
-        // The helper with its popover stack is the largest a page ships.
-        let helper = stack(&HELPER, true);
-        println!(
-            "browser command helper: raw={} Brotli={}",
-            helper.len(),
-            compressed(&helper)
-        );
-        assert!(accepts(&helper));
-        let seed = format!(
-            "{helper}{}",
-            "x".repeat(
-                limits["browser_commands"]["raw"].as_integer().unwrap() as usize + 1 - helper.len()
-            )
-        );
-        assert!(!accepts(&seed));
-    }
-    mod acceptance {
-        use crate as exact_static_web;
-        include!("../tests/dialog_commands.rs");
-        include!("../tests/modal_derive.rs");
-    }
-
-    #[test]
-    fn a_picture_is_shared_only_where_the_page_can_share_one() {
-        let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/viewport/app.contract");
-        let app = |action: &str| {
-            r##"type Page = { canSharePictures: bool, canShare: bool, platform: string }
-component App:
-  resource page = exactPage() as shape Page
-  action send:
-    ACTION
-  view:
-    column:
-      text "12 reviewed" id="report"
-      button "Share" press=send
-"##
-            .replace("ACTION", action)
-        };
-        let findings = |action: &str| crate::check_source(&entry, &app(action));
-        let picture = "share(files=[\"#report\"])";
-        let text = "share(text=\"12 reviewed\")";
-        for action in [
-            format!(
-                "if page.canSharePictures:\n      {picture}\n    elif page.canShare:\n      {text}"
-            ),
-            format!("if !page.canSharePictures:\n      {text}\n    else:\n      {picture}"),
-            format!("if page.platform == \"ios\":\n      {picture}\n    else:\n      {text}"),
-            format!("if \"ios\" == page.platform:\n      {picture}"),
-            format!("if page.platform != \"web\":\n      if page.canShare:\n        {picture}"),
-            format!("if page.platform == \"web\":\n      {text}\n    else:\n      {picture}"),
-        ] {
-            let found = findings(&action);
-            assert!(found.is_empty(), "{action}\n{found:?}");
-            let plan = contract::compile(&app(&action)).unwrap();
-            let plan = crate::plan::Plan::new(&plan);
-            assert_eq!(selected(&plan).outbound, action.contains(text), "{action}");
-        }
-        for action in [
-            picture.to_owned(),
-            format!("if page.canSharePictures:\n      {text}\n    {picture}"),
-            format!("if page.canSharePictures:\n      {text}\n    else:\n      {picture}"),
-            format!("if page.canShare:\n      {picture}"),
-            format!("if page.platform == \"web\":\n      {picture}"),
-            format!("if page.platform != \"web\":\n      {text}\n    else:\n      {picture}"),
-            format!("if (page.canShare ? true : page.canSharePictures):\n      {picture}"),
-            format!("if (page.canShare || page.canSharePictures):\n      {picture}"),
-            format!("if (page.canShare && !page.canSharePictures):\n      {text}\n    else:\n      {picture}"),
-            format!("if !(page.canShare ? false : page.canSharePictures):\n      {picture}"),
-            format!("if (page.canShare ? \"ios\" : page.platform) == \"ios\":\n      {picture}"),
-        ] {
-            let found = findings(&action);
-            assert!(
-                matches!(&found[..], [one] if one.message.contains("`canSharePictures`")),
-                "{action}\n{found:?}"
-            );
-        }
-    }
-}
+#[path = "commands_tests.rs"]
+mod tests;

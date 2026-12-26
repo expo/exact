@@ -21,6 +21,8 @@ impl SwiftHooks {
             && (reloadable || selection::native_property(plan, &[PropId::NavigationKey]));
         let material_container =
             self.material && (reloadable || selection::material_container(plan));
+        self.route_zoom = navigation
+            && (reloadable || selection::native_property(plan, &[PropId::NavigationSource]));
         self.moving_mounts = reloadable
             || navigation
             || selection::moving_mounts(plan)
@@ -86,7 +88,7 @@ impl SwiftHooks {
         sources.swift(menus && contexts, "swift/LinkMenu");
         swift_sources! { out;
             chrome && menus => ["@MainActor @inline(__always) func settleBarSelection(_ host: SessionView, _ accepted: Bool) {\n  BarPop.settle(host, accepted)\n  refreshBarMenus(host)\n}\n"];
-            chrome && !menus => ["@MainActor @inline(__always) func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? { nil }\n"];
+            chrome && !menus => ["@MainActor @inline(__always) func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? { nil }\n@MainActor @inline(__always) func barMenuFlag(_ host: SessionView, _ id: UInt32) -> UInt32 { 0 }\n"];
             menus => ["@MainActor @inline(__always) func menuHitHook(_ view: UIView, _ hit: UIView?) -> UIView? { menuHit(view, hit) }\n"];
             menus && self.scroll_touch => ["extension ControlMenuButton: SceneTapTarget {}\n"];
             menus && self.images => [include_str!("../../../swift/MenuSymbol.swift")];
@@ -108,14 +110,19 @@ impl SwiftHooks {
     ) {
         let shared = own.links_every_reader(self.resident);
         self.alerts = shared || selection::alerts(plan);
-        self.accessibility =
-            own.config.list_selection || shared || self.alerts || selection::accessibility(plan);
+        self.accessibility = own.config.list_selection
+            || shared
+            || self.alerts
+            || selection::accessibility(plan)
+            || own.config.atom_press;
         self.test_identifiers = shared || selection::test_identifiers(plan);
         let appearance = shared || fades_disabled(plan);
         self.visual_effects = appearance || selection::visual_effects(plan);
         self.snap = shared || selection::snap(plan);
+        self.later_rows = !self.development && exact_core_plan::lists::opens_long_pages(plan);
         // A reloadable host has no pills, so only the app's own faces link their field.
         self.field_atoms = own.config.inline_atoms && exact_core_plan::field_atoms(plan);
+        self.field_presses = self.field_atoms && own.config.atom_press;
         self.document_head = shared || selection::native(plan, "Head");
         self.colour_scopes = shared || selection::colour_scopes(plan);
         self.hrefs = shared || selection::hrefs(plan);
@@ -148,7 +155,12 @@ impl SwiftHooks {
         self.appearance_acceptance = (development || simulator) && app == "apple-appearance";
         let accessibility_fixture = matches!(
             app,
-            "product-tabs" | "hidden-row-access" | "inline-access" | "tab-hints" | "editor-hints"
+            "product-tabs"
+                | "hidden-row-access"
+                | "inline-access"
+                | "tab-hints"
+                | "editor-hints"
+                | "disclosure-access"
         );
         self.notes_acceptance = development && app == "notes" && !is_resident;
         self.captured_input_acceptance = simulator

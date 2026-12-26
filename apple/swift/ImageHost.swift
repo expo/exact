@@ -9,7 +9,9 @@ extension SessionView {
     }
 
     func flushCanvasImageSizes() {
-      if !pendingImageSizes.isEmpty { reportImageSizes() }
+      guard !pendingImageSizes.isEmpty else { return }
+      reportListsHook(self, above: pendingImageSizes.keys)
+      reportImageSizes()
     }
   #else
     func currentImageSource(_ snapshot: Snapshot, _ id: UInt32) -> String {
@@ -45,7 +47,11 @@ extension SessionView {
     if buttonFace && !flushingButtonFaceSizes { buttonFaceSizePending = true }
     guard !imageSizePosted else { return }
     imageSizePosted = true
-    DispatchQueue.main.async { [weak self] in self?.reportImageSizes() }
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      reportListsHook(self, above: pendingImageSizes.keys)
+      reportImageSizes()
+    }
   }
 
   func reportButtonFaceSize(_ node: UInt32, _ gen: UInt32, _ source: String, _ size: CGSize?) {
@@ -175,7 +181,8 @@ extension SessionView {
 
   func imageFace(_ id: UInt32) {
     guard let snapshot = snapshot, let n = snapshot.node(id),
-      let view = views[id] as? SceneImageView
+      let view = views[id] as? SceneImageView,
+      !tabImagesLinked(self) || (snapshot.row(id, .covered) as ExactSceneCovered?)?.whole != 1
     else { return }
     let row: ExactSceneImageSource? = snapshot.row(id, .imagesource)
     #if DEVELOPMENT
@@ -227,6 +234,9 @@ extension SessionView {
       view.preferredSymbolConfiguration = paint
     }
     view.imageEdges = style?.extend ?? 0
+    // UIKit mirrors a symbol that points along the line, such as a chevron.
+    view.semanticContentAttribute =
+      n.flags & SceneFlag.layoutRtl != 0 ? .forceRightToLeft : .unspecified
     #if VECTORS
       view.templateCatalogue = vectorCatalogue
     #endif
@@ -282,6 +292,10 @@ extension SessionView {
       var r = record
       r.source_offset = UInt32(arena.count)
       r.source_count = UInt32(source.utf8.count)
+      #if CANVAS
+        // A list's position can have changed the scene since the picture loaded.
+        r.revision = snapshot.header.revision
+      #endif
       arena.append(contentsOf: source.utf8)
       records.append(r)
     }
@@ -304,6 +318,7 @@ extension SessionView {
   }
 }
 
+@MainActor private func reportListsHook(_: some UIView, above _: some Sequence<UInt32>) {}
 @MainActor func syncImageLoadSourceHook(
   _: some UIView, _: UInt32, _: UInt32, _: UInt32, _: String
 ) {}
@@ -320,3 +335,5 @@ private func symbolPaint<T>(_ style: T?, _ tint: UIColor?) -> UIImage
   .SymbolConfiguration?
 { nil }
 private func symbolForeground<T>(_ style: T?) -> UIColor? { nil }
+
+@MainActor private func tabImagesLinked(_: some UIView) -> Bool { false }

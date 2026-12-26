@@ -82,6 +82,12 @@ private let macBareDark = NSColor(srgbRed: 0.62, green: 0.65, blue: 0.71, alpha:
 private let macAreaLight = NSColor(srgbRed: 0.45, green: 0.47, blue: 0.52, alpha: 0.85)
 private let macAreaDark = NSColor(srgbRed: 0.62, green: 0.65, blue: 0.71, alpha: 0.85)
 
+class MacPlaceholderLabel: NSTextField {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func accessibilityChildren() -> [Any]? { [] }
+  override func accessibilityHitTest(_ point: NSPoint) -> Any? { nil }
+}
+
 struct MacPlaceholderCache: Equatable {
   let alignment: NSTextAlignment, lineBreakMode: NSLineBreakMode
   let color: NSColor, font: NSFont
@@ -168,12 +174,15 @@ extension NSTextField {
 
 extension MacInsetCell {
   func setAccessibleText(_ value: Any?, using write: (Any?) -> Void) {
-    guard isEnabled, isEditable, let text = value as? String,
-      let field = controlView as? NSTextField & MacTextDraft,
-      !macSameUTF8(text, field.draftText)
+    guard isEnabled, isEditable, let value = value as? String,
+      let field = controlView as? MacSingleLine
     else { return }
+    let draft = field.draftText
+    let text = fittingText(field, value, draft, NSRange(0..<draft.utf16.count))
+    guard !macSameUTF8(text, field.draftText) else { return }
     // AppKit notifies the delegate only when the shared field editor owns the edit.
     let editing = field.currentEditor() != nil
+    if !editing { field.history.reset() }
     write(text)
     if !editing, let host = field.host { _ = field.commitDraft(to: host, id: field.nodeId) }
   }
@@ -256,6 +265,7 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
   var pendingValue: String?
   var lastAuthoredValue = ""
   var interruptedSelection: NSRange?
+  var history = MacFieldHistory()
 
   override var isEnabled: Bool {
     willSet { if newValue != isEnabled { newValue ? resumeDraft() : saveInterruptedEdit() } }
@@ -280,6 +290,12 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
 
   required init?(coder: NSCoder) { preconditionFailure("create SceneTextField programmatically") }
 
+  func undoManager(for view: NSTextView) -> UndoManager? { history.forEditor(view, self) }
+
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    pastePlainText(event) || super.performKeyEquivalent(with: event)
+  }
+
   override func becomeFirstResponder() -> Bool {
     guard super.becomeFirstResponder() else { return false }
     lineFocused()
@@ -297,12 +313,61 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
   }
 }
 
-@MainActor protocol MacSingleLine: MacTextDraft where Self: NSTextField {
+// AppKit changes the text on undo and redo without telling the field's delegate.
+private final class MacFieldUndo: UndoManager {
+  weak var field: MacSingleLine?
+
+  override func undo() {
+    super.undo()
+    field?.lineChanged()
+  }
+
+  override func redo() {
+    super.redo()
+    field?.lineChanged()
+  }
+}
+
+// The undo actions refer to ranges in one field and target the shared field editor.
+// Either a different editor or a replacement of the draft makes them stale.
+@MainActor struct MacFieldHistory {
+  private weak var editor: NSTextView?
+  private var manager: UndoManager?
+
+  mutating func forEditor(_ view: NSTextView, _ field: MacSingleLine) -> UndoManager {
+    if editor === view, let manager { return manager }
+    reset()
+    let next = MacFieldUndo()
+    next.field = field
+    editor = view
+    manager = next
+    return next
+  }
+
+  func reset() { manager?.removeAllActions() }
+}
+
+@MainActor protocol MacSingleLine: MacTextDraft, NSTextViewDelegate where Self: NSTextField {
+  var history: MacFieldHistory { get }
   var leavingFocus: Bool { get set }
   var interruptedSelection: NSRange? { get set }
 }
 
 extension MacSingleLine {
+  func pastePlainText(_ event: NSEvent) -> Bool {
+    let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+    guard modifiers == [.command, .shift],
+      let key = event.charactersIgnoringModifiers, key == "v" || key == "V",
+      isEnabled, isEditable, !writingValue, let editor = activeEditor, !editor.hasMarkedText(),
+      let window, window.firstResponder === editor,
+      event.window == nil || event.window?.firstResponder === editor,
+      NSApp.keyWindow == nil || NSApp.keyWindow?.firstResponder === editor
+    else { return false }
+    // A field in a sheet hears the shortcut before the menu bar. An app's own item keeps it.
+    if NSApp.mainMenu?.performKeyEquivalent(with: event) != true { editor.pasteAsPlainText(nil) }
+    return true
+  }
+
   // Disabling a field or hiding its page can detach the shared editor without a callback, and
   // its text is lost. End the edit as a blur does: confirm the marked text and fill the cell.
   func saveInterruptedEdit() {
@@ -313,13 +378,19 @@ extension MacSingleLine {
     let range = editor.selectedRange()
     validateEditing()
     interruptedSelection = range
+    forgetSecret()
   }
+
+  // AppKit's own secure fields also drop their undo actions when the person leaves.
+  private func forgetSecret() { if cell is NSSecureTextFieldCell { history.reset() } }
 
   func lineFocused() {
     if window?.keyViewSelectionDirection == .directSelection {
       activeEditor?.restoreSavedRange(interruptedSelection)
     }
     interruptedSelection = nil
+    // Undo takes back what was typed in one visit, not in an earlier one.
+    activeEditor?.breakUndoCoalescing()
     composition.focus(self, activeEditor)
     selectionWatch.focus(host, nodeId, self, activeEditor)
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
@@ -339,6 +410,7 @@ extension MacSingleLine {
     guard acceptValue(value, isComposing: isComposing) else { return }
     interruptedSelection = nil
     guard !macSameUTF8(draftText, value) else { return }
+    history.reset()
     selectionWatch.reset()
     writingValue = true
     if let editor = activeEditor {
@@ -352,7 +424,9 @@ extension MacSingleLine {
   }
 
   func lineChanged() {
-    guard !writingValue, !isComposing else { return }
+    guard !isComposing else { return }
+    cutCommittedLine(self)
+    guard !writingValue else { return }
     spaceMacEditor(self)
     publishDraftChange()
   }
@@ -362,6 +436,7 @@ extension MacSingleLine {
     leavingFocus = true
     finishDraft(stringValue)
     leavingFocus = false
+    forgetSecret()
   }
 }
 
@@ -490,10 +565,10 @@ class SceneTextAreaView: NSTextView {
       }
       return
     }
-    let placeholderField = self.placeholderField ?? NSTextField(labelWithString: "")
+    let placeholderField = self.placeholderField ?? macPlaceholderLabel()
     if self.placeholderField == nil {
       placeholderField.setAccessibilityElement(false)
-      placeholderField.isHidden = true
+      placeholderField.cell?.setAccessibilityElement(false)
       placeholderField.lineBreakMode = .byWordWrapping
       placeholderField.maximumNumberOfLines = 0
       self.placeholderField = placeholderField
@@ -518,8 +593,18 @@ class SceneTextAreaView: NSTextView {
   func syncPlaceholderVisibility() {
     guard let placeholderField, placeholderCache != nil else { return }
     let show = utf16TextLength == 0
-    if show && placeholderField.superview == nil { addSubview(placeholderField) }
-    if placeholderField.isHidden != !show { placeholderField.isHidden = !show }
+    if show && placeholderField.superview == nil {
+      placeholderField.wantsLayer = true
+      addSubview(placeholderField)
+    }
+    // Keep the view hierarchy stable on the first keystroke and clear the prompt immediately.
+    let opacity: Float = show ? 1 : 0
+    if let layer = placeholderField.layer, layer.opacity != opacity {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      layer.opacity = opacity
+      CATransaction.commit()
+    }
     guard show else { return }
     let padX = textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 5)
     let padY = textContainerOrigin.y
@@ -842,6 +927,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
   var pendingValue: String?
   var lastAuthoredValue: String = ""
   var interruptedSelection: NSRange?
+  var history = MacFieldHistory()
   var changeOnly = false
 
   override var isEnabled: Bool {
@@ -865,6 +951,12 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
 
   required init?(coder: NSCoder) {
     preconditionFailure("create SceneSecureTextField programmatically")
+  }
+
+  func undoManager(for view: NSTextView) -> UndoManager? { history.forEditor(view, self) }
+
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    pastePlainText(event) || super.performKeyEquivalent(with: event)
   }
 
   override func becomeFirstResponder() -> Bool {
@@ -1035,6 +1127,7 @@ extension SessionView {
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
     guard postAppText(session, target, value, snapshot) else { return false }
+    activateNativeModules(self)
     take()
     return true
   }

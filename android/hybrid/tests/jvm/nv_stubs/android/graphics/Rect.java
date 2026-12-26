@@ -29,10 +29,14 @@ public final class Rect {
         right = r;
         bottom = b;
     }
+    public void set(Rect r) { set(r.left, r.top, r.right, r.bottom); }
     public boolean intersect(int l, int t, int r, int b) {
         if (left >= r || right <= l || top >= b || bottom <= t) return false;
         set(Math.max(left, l), Math.max(top, t), Math.min(right, r), Math.min(bottom, b));
         return true;
+    }
+    public void sort() {
+        set(Math.min(left, right), Math.min(top, bottom), Math.max(left, right), Math.max(top, bottom));
     }
     public int width() { return right - left; }
     public int height() { return bottom - top; }

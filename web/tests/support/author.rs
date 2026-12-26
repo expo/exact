@@ -133,7 +133,7 @@ fn admission() -> String {
                     "CSS `translate` for x and y offsets. Static pages refuse a nonzero z offset".into()
                 }
                 styles::Disposition::RemovalOrLayout if *id == StyleId::ExitAnimation => "Plays a finite animation on an inert copy of the departing element, or on a closing dialog or popover".into(),
-                styles::Disposition::RemovalOrLayout => "Accepted on ordinary elements. Layout changes are immediate".into(),
+                styles::Disposition::RemovalOrLayout => "Plays when an ordinary element takes another place or size. A dialog or popover changes immediately".into(),
                 styles::Disposition::MergedInto(owner) => format!("`{}`", styles::css_name(owner)),
                 styles::Disposition::Print(_) => format!("`{}`", styles::css_name(*id)),
                 styles::Disposition::Behaviour(why) | styles::Disposition::NotYet(why) => {
@@ -399,12 +399,19 @@ fn author_static_translate_requires_a_zero_z_offset() {
 fn element_reference_examples_publish() {
     let reference =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE)).unwrap();
-    let [link, listbox, label] = blocks(&reference, "contract")
+    let [link, listbox, label, disclosure] = blocks(&reference, "contract")
         .try_into()
-        .expect("the link, listbox and label examples in the element reference");
+        .expect("the link, listbox, label and disclosure examples in the element reference");
     let markdown = guide();
     let manifest = blocks(&markdown, "json")[0];
     checked_site(manifest, label, false).unwrap();
+    let section = checked_site(manifest, disclosure, false).unwrap();
+    contains(
+        &section.path().join("site"),
+        "index.html",
+        &["<details", "<summary", r#"data-exact-open="false""#],
+    )
+    .unwrap();
     let options = checked_site(manifest, listbox, false).unwrap();
     contains(
         &options.path().join("site"),

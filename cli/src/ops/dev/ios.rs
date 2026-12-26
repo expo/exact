@@ -24,6 +24,7 @@ impl Modules {
             release::installed_host_pack(app, sdk, |_| {})?
         } else {
             if self.checkout_pack.is_none() {
+                module_pack::check_sources(app)?;
                 eprintln!("exact dev (iOS): preparing the simulator module SDK from source...");
                 let dir = tempfile::tempdir()?;
                 let revision = exact_apple_tool::run(
@@ -60,7 +61,7 @@ impl Modules {
                 link: Some(&|input| self.executable.link(input)),
                 icons: Some(module_pack::stamp_icons),
                 prepare_signer: Some(&|_| sign::simulator(true)),
-                archive: None,
+                archive: false,
             },
         )
         .map_err(|e| e.to_string())?;

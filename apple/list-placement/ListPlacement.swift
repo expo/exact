@@ -157,7 +157,7 @@ extension SessionView {
     let state = ListPlacementHost.on(snapshot).state(id, node.generation)
     let earlier: ListPlacementRow? = snapshot.row(id, .scrollplacement)
     guard row.sequence > state.sequence, row.sequence != earlier?.sequence,
-      !state.placesEnd(row)
+      state.asksWrappers(row)
     else { return }
     state.incoming = row.sequence
     state.origin = scroll.contentOffset.y
@@ -213,6 +213,23 @@ extension SessionView {
     guard let snapshot, let state = ListPlacementHost.existing(on: snapshot)?.existingState(id)
     else { return false }
     return state.gesture && state.generation == generation
+  }
+
+  /// Core keeps a list's rows in place if a picture loads above the position it
+  /// knows. Report one that a drag held back if the picture is above the screen.
+  func reportLists(above pictures: some Sequence<UInt32>) {
+    for id in reports.skipped {
+      guard let snapshot, let scroll = views[id] as? UIScrollView,
+        let state = ListPlacementHost.existing(on: snapshot)?.existingState(id), state.gesture,
+        state.generation == snapshot.node(id)?.generation
+      else { continue }
+      let inset = scroll.adjustedContentInset.top
+      let top = Float(scroll.contentOffset.y + inset + state.translation)
+      if pictures.contains(where: { rowStartsAbove(snapshot, $0, in: id, top: top) }) {
+        enqueueScroll(scroll, allowQuiet: false, interactive: true)
+      }
+    }
+    if !reports.pending.isEmpty { flushReports() }
   }
 
   // Velocity projections use the full quiet interval. A slow sample may
@@ -381,7 +398,10 @@ extension SessionView {
         let end = max(-inset.top, scroll.contentSize.height - scroll.bounds.height + inset.bottom)
         let y = placed.end ? end : min(end, max(-inset.top, requested))
         if y != scroll.contentOffset.y {
-          scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: false)
+          let next = CGPoint(x: scroll.contentOffset.x, y: y)
+          if placed.end || !carryReveal(scroll, next) {
+            scroll.setContentOffset(next, animated: false)
+          }
         }
       }
       answer(session, snapshot, scroll, placed.answer)
@@ -413,3 +433,5 @@ extension SessionView {
     }
   }
 }
+
+private func carryReveal(_: some UIScrollView, _: CGPoint) -> Bool { false }

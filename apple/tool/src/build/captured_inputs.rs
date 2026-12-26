@@ -42,14 +42,15 @@ impl CapturedInputs {
             || super::sharing::uses_share(plan)
             || crate::selection::alerts(plan)
             || crate::selection::hrefs(plan)
-            || ["Field", "Range", "Switch", "Date", "Time"]
+            || ["Field", "Range", "Stepper", "Switch"]
                 .iter()
                 .any(|kind| crate::selection::native(plan, kind))
+            || crate::selection::date_picker(plan, false, false)
             || exact_core_link::plan_uses_native_views(plan)
             || exact_core_link::plan_uses_refresh(plan)
             || plan.handlers.iter().any(|h| match h.event {
                 Press | Input | Change | Key | Keycapture | Hover | Submit => true,
-                Intersect | Scrolldragstart | Load | Error | Message => true,
+                Intersect | Resize | Scrolldragstart | Load | Error | Message | Atompress => true,
                 event => super::swift_hooks::is_gesture_commit(event),
             });
         (clock || shown || scroll || companion).then_some(Self { clock, shown })
@@ -285,17 +286,16 @@ pub(super) fn add_event_sources(
     fields: bool,
     all_events: bool,
     other_native: bool,
-) {
+) -> bool {
     use exact_plan::EventKind::{Blur, Focus};
     let observe = fields
         && (all_events
             || crate::selection::field_handles(plan, Focus)
             || crate::selection::field_handles(plan, Blur));
     sources.swift(observe, "swift/FieldEvents");
-    sources.swift(
-        observe || other_native || crate::selection::scroll_drag_start(plan),
-        "swift/NativeInput",
-    );
+    let native = observe || other_native || crate::selection::scroll_drag_start(plan);
+    sources.swift(native, "swift/NativeInput");
+    native
 }
 
 impl super::swift_hooks::SwiftHooks {
@@ -330,6 +330,8 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.field_decorations, "controls/DecoratedTextArea");
         sources.swift(self.field_atoms, "fonts/FieldAtoms");
         sources.swift(self.field_atoms, "selection/AtomTextArea");
+        sources.swift(self.field_presses, "fonts/FieldPress");
+        sources.swift(self.field_presses, "selection/PressTextArea");
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
         sources.swift(self.field_selection, "swift/TextAreaSelection");
         sources.swift(self.padded_fields, "swift/InsetTextField");
@@ -360,6 +362,11 @@ pub(super) fn emit_field_entries(
     let root = crate::root();
     sources.push(root.join("apple/swift/Field.swift"));
     sources.swift(fields.submit, "swift/FieldSubmit");
+    if fields.canvas && fields.commands {
+        sources.swift(true, "swift/FieldFocus");
+        sources.focus(true);
+        super::sharing::emit_drain(None, false, sources, header, swift);
+    }
     let prefix = if let Some(origin) = fields.origin {
         origin
     } else if fields.canvas {
@@ -369,6 +376,7 @@ pub(super) fn emit_field_entries(
             .selected
             .expect("a UIKit field selects the shown-input session");
         sources.swift(fields.commands || fields.autofocus, "swift/FieldFocus");
+        sources.focus(fields.commands || fields.autofocus);
         sources.swift(fields.autofocus, "swift/FieldAutofocus");
         if fields.commands {
             super::sharing::emit_drain(Some(inputs), fields.companion, sources, header, swift);

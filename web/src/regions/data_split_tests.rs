@@ -15,6 +15,8 @@ const ROUTED: &str = "apps/web-fixture/routes";
 const READ: &str = "web/tests/route-loading/read-routes";
 const STACK_ROUTES: &str = "web/tests/route-loading/stack-routes";
 
+#[path = "data_split_tests/client_shell_tests.rs"]
+mod client_shell;
 #[path = "data_split_tests/drawn_routes_tests.rs"]
 mod drawn_routes;
 #[path = "data_split_tests/fixture_tests.rs"]
@@ -776,13 +778,37 @@ fn the_second_preparation_of_a_shell_keeps_the_session_selection() {
 }
 
 #[test]
-fn client_shell_with_an_extra_document_keeps_each_activation() {
+fn a_client_shell_shares_one_runtime_with_its_extra_documents() {
     let app = local_routes(true, 48);
+    // A class for this style would save bytes only in the document that draws the view.
+    let source = app.path().join("app.contract");
+    let text = std::fs::read_to_string(&source).unwrap();
+    let styled = r#"" font-size=19 padding=7 margin=5 text-align="center""#;
+    let text = text.replace("Screen 1 row 0\"", &format!("Screen 1 row 0{styled}"));
+    std::fs::write(source, text).unwrap();
     let path = app.path().join("app.json");
     let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     manifest["web_entries"] = serde_json::json!(["/page1"]);
     std::fs::write(path, manifest.to_string()).unwrap();
-    assert_cached_session(app.path());
+    let (regions, files) = published(app.path(), Default::default());
+    assert_eq!(regions["templates"].as_object().unwrap().len(), 8);
+    let entries = regions["entries"].as_object().unwrap();
+    let routes: BTreeMap<_, _> = entries
+        .iter()
+        .map(|(file, row)| (row["route"].as_str().unwrap(), file))
+        .collect();
+    assert_eq!(
+        routes.keys().copied().collect::<Vec<_>>(),
+        ["home", "page1"]
+    );
+    let html = |route| std::str::from_utf8(&files[Path::new(routes[route])]).unwrap();
+    assert!(!html("home").contains("Screen ") && html("page1").contains("Screen 1 row 0"));
+    let runtime = regions["continuation"].as_str().unwrap();
+    assert!(html("home").contains(runtime) && html("page1").contains(runtime));
+    // Without a view worth a fetch of its own, each document keeps the one cached script.
+    let small = local_routes(true, 1);
+    std::fs::write(small.path().join("app.json"), manifest.to_string()).unwrap();
+    assert_cached_session(small.path());
 }
 
 #[test]
@@ -847,6 +873,9 @@ fn unwrapped(library: Vec<String>) -> Vec<String> {
         "addEventListener('popstate',",
         "const regionArms=",
         "function regionArm(name){",
+        "let regionShown",
+        "function regionSeen(){",
+        "function regionFailed(",
     ];
     library
         .into_iter()
@@ -904,7 +933,14 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
                 .strip_prefix("export default function(r,regionLibrary){")
                 .and_then(|rest| rest.strip_suffix('}'))
                 .unwrap();
-            let mut route = statements(route_body);
+            // Only a runtime that loads as a module can start after a traversal.
+            let mut route_body = unhandled(route_body);
+            let (before, after) = crate::routes::requests::EARLY_TRAVERSAL;
+            for added in [before, after] {
+                assert_eq!(route_body.matches(added).count(), 1, "{app} {file}");
+                route_body = route_body.replacen(added, "", 1);
+            }
+            let mut route = statements(&route_body);
             assert!(
                 route[0].contains("regionLibrary({"),
                 "{app} {file}: {}",

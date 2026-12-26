@@ -32,6 +32,7 @@
 extern crate alloc;
 
 use alloc::{borrow::Cow, collections::BTreeMap, string::String, vec, vec::Vec};
+mod answers;
 mod components;
 mod defaults;
 mod family_name;
@@ -39,6 +40,7 @@ mod fetch_body;
 mod functions;
 mod lives;
 mod mutation_failures;
+mod refusal;
 mod sheets;
 mod sources;
 mod timeouts;
@@ -62,11 +64,15 @@ mod unsettled;
 pub use code_pool::CodeSlice;
 pub use entry::entry_identifier;
 pub use family_name::is_css_family_name;
+pub use refusal::{CodeError, PlanError, MAX_SITE_DEPTH};
 pub use units::Units;
 pub use unsettled::is_literal;
 
 /// Whether the product prints `formatDate`'s `"full"`, the last of [`DATE_STYLES`].
 pub const FULL_DATES: bool = cfg!(all(exact_date_styles, exact_full_dates));
+
+/// Whether the product prints `formatNumber`'s `"file"`.
+pub const FILE_SIZES: bool = cfg!(exact_file_sizes);
 
 impl Plan {
     /// Whether any code counts the scalars of a string.
@@ -110,6 +116,10 @@ impl Plan {
 /// Static routes store this sentinel in `routes.pages` (LLP 1235 D2).
 /// `routes.pages_args` holds a `Value::List` of strings. Authored identifiers exclude `@`.
 pub const STATIC_PAGES: &str = "@static";
+
+/// Begins the command that follows a reveal with `then=`. The action's name completes it, and the
+/// held values are its arguments (LLP 1070.000 §1).
+pub const REVEAL_THEN: &str = "@then/";
 
 /// Commands drained together after a successful turn (LLP 1096).
 pub const SOUND_COMMANDS: [&str; 4] = ["playSound", "playSounds", "stopSounds", "setSounds"];
@@ -298,198 +308,6 @@ pub struct Bytes {
     pub len: u32,
 }
 
-/// Why a plan (or a value) was refused. Nothing was adopted.
-#[allow(missing_docs)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PlanError {
-    Truncated {
-        needed: usize,
-        available: usize,
-    },
-    BadMagic,
-    /// An executable derive references itself or a later executable row.
-    DeriveOrder {
-        row: u32,
-        dependency: u32,
-    },
-    /// A running host received a snapshot, or the snapshot reader received another entry.
-    WrongEntry,
-    /// A plan compiled for another surface than the host's (LLP 1101.003
-    /// D9): a terminal plan on a GUI host, or a GUI plan on the terminal.
-    WrongSurface {
-        plan: String,
-        host: &'static str,
-    },
-    UnsupportedVersion(u32),
-    FormatDigestMismatch {
-        expected: u64,
-        actual: u64,
-    },
-    /// A Format-7 plan carries a table outside the decoder's `ADMITTED` mask (`LLP 1248` D4).
-    UnadmittedTable {
-        id: u8,
-        table: &'static str,
-    },
-    /// A Format-7 `EXT_FEATURES` optional table digest differs from this decoder's schema (`LLP 1248` D4).
-    TableDigestMismatch {
-        table: &'static str,
-        expected: u64,
-        actual: u64,
-    },
-    BadCount(u32),
-    BadUtf8,
-    TrailingBytes(usize),
-    UnknownEnum {
-        table: &'static str,
-        field: &'static str,
-        value: u8,
-    },
-    BadReference {
-        table: &'static str,
-        row: u32,
-        field: &'static str,
-    },
-    BadCode {
-        table: &'static str,
-        row: u32,
-        field: &'static str,
-        error: CodeError,
-    },
-    UnknownValueTag(u8),
-    NonFiniteValue,
-    ValueTooDeep,
-    /// A region's arm count does not match its kind (`if`/`match` 2, `for` 1).
-    RegionArms {
-        region: u32,
-        kind: RegionKind,
-        arms: u32,
-    },
-    /// An arm's back-reference names a region that does not own it.
-    ArmOwner {
-        arm: u32,
-    },
-    /// A timer carries invalid wait or tolerance options (LLP 1147).
-    TimerWait {
-        /// The invalid timer row.
-        timer: u32,
-    },
-    /// A timer with a zero interval would never make progress.
-    ZeroInterval {
-        timer: u32,
-    },
-    /// A frame timer (LLP 1073) carries no interval and repeats.
-    FrameTimer {
-        timer: u32,
-    },
-    /// Only a gated or keyed one-shot with a zero interval can own a delay expression.
-    #[cfg(not(exact_literal_timers))]
-    TimerDelay {
-        timer: u32,
-    },
-    /// A mutation needs a valid arm chain and separate status slots for repeated owners.
-    MutationSlotOwned {
-        mutation: u32,
-        slot: u32,
-    },
-    /// A mutation's result slot is not `option<T>` for the mutation's `T`.
-    MutationSlotType {
-        mutation: u32,
-        slot: u32,
-    },
-    /// A face's weight range leaves CSS Fonts' 1–1000 domain or runs
-    /// backwards.
-    FaceWeight {
-        face: u32,
-        weight: u16,
-    },
-    /// A face's stretch range is empty or runs backwards.
-    FaceStretch {
-        face: u32,
-    },
-    /// A face source is not a portable local relative path.
-    FaceSource {
-        face: u32,
-    },
-    /// A family repeats one `(weight range, stretch range, italic)` face.
-    DuplicateFace {
-        family: u32,
-        face: u32,
-        weight: u16,
-        italic: bool,
-    },
-    /// A CSS fallback stack requires one to 64 members.
-    StackMembers {
-        stack: u32,
-        members: u32,
-    },
-    /// A stack member is either a family reference or one generic, not both.
-    StackMember {
-        member: u32,
-    },
-    /// The eight generic stacks at ids 0–7 are missing or out of order.
-    GenericStacks,
-    /// A `u16` kernel row cannot carry this many stack ids.
-    TooManyStacks(usize),
-    /// A node or region nests deeper than [`MAX_SITE_DEPTH`], or its parents
-    /// form a cycle; realization recurses once per level.
-    SiteTooDeep {
-        table: &'static str,
-        row: u32,
-    },
-    /// A type contains itself; every type-directed walk must end.
-    TypeCycle {
-        ty: u32,
-    },
-}
-
-/// How deeply sites may nest: nodes inside nodes and region arms.
-pub const MAX_SITE_DEPTH: usize = 256;
-
-/// Why a code range was refused.
-#[allow(missing_docs)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CodeError {
-    Empty,
-    Truncated {
-        pc: usize,
-    },
-    UnknownOpcode {
-        pc: usize,
-        byte: u8,
-    },
-    NonFinite {
-        pc: usize,
-    },
-    BadIndex {
-        pc: usize,
-        table: &'static str,
-        index: u32,
-    },
-    BadEnum {
-        pc: usize,
-        name: &'static str,
-        value: u8,
-    },
-    NoReturn,
-    /// A jump that is backward or not on an instruction boundary.
-    BadJump {
-        pc: usize,
-        target: u32,
-    },
-}
-
-impl CodeError {
-    /// Attach the row this code belongs to.
-    pub fn at(self, table: &'static str, row: u32, field: &'static str) -> PlanError {
-        PlanError::BadCode {
-            table,
-            row,
-            field,
-            error: self,
-        }
-    }
-}
-
 impl Plan {
     /// The declared list maximum, when the type has one.
     pub fn list_maximum(&self, ty: TypesId) -> Option<core::num::NonZeroU32> {
@@ -534,8 +352,8 @@ impl Plan {
         let mut code = self.code.reader();
         self.validate_base_semantics_in(&mut code)?;
         #[cfg(exact_send_keys)]
-        self.validate_send_keys()?;
-        self.validate_mutation_failures::<{ table_id::ALL_MASK }>()?;
+        self.validate_send_keys_in(&mut code)?;
+        self.validate_mutation_failures()?;
         self.validate_resource_pages_in(&mut code)?;
         #[cfg(exact_functions)]
         self.validate_functions_in(&mut code)?;
@@ -1114,14 +932,6 @@ pub fn is_portable_asset_path(source: &str) -> bool {
         .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
 }
 
-impl core::fmt::Display for PlanError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "{self:?}")
-    }
-}
-
-impl core::error::Error for PlanError {}
-
 pub use sources::{
     account_field, account_source, host_owned_source, is_account_source, runner_owned_source,
     ResourceSource, RUNNER_OWNED_SOURCES,
@@ -1321,7 +1131,8 @@ impl Plan {
             .find(|f| self.str(self.sources[f.source.0 as usize].name) == name)
     }
 
-    /// A second top-level string to try after `reason` on HTTP failure.
+    /// Where to look after `reason` on HTTP failure: a top-level member, or a JSON Pointer
+    /// when it starts with `/`.
     pub fn refusal_field(&self, source: SourcesId) -> Option<&str> {
         self.refusals
             .binary_search_by_key(&source.0, |row| row.source.0)
@@ -1354,6 +1165,31 @@ impl Plan {
         self.fetch_parts[start..start + range.len as usize]
             .iter()
             .map(|p| (self.str(p.name), self.str(p.value)))
+    }
+
+    /// The action that a command following a reveal names ([`REVEAL_THEN`]).
+    pub fn reveal_action(&self, command: &str) -> Option<ActionsId> {
+        let name = command.strip_prefix(REVEAL_THEN)?;
+        let at = self.actions.iter().position(|a| self.str(a.name) == name)?;
+        Some(ActionsId(at as u32))
+    }
+
+    /// Every action that a reveal's `then=` can run, once.
+    pub fn reveal_actions(&self) -> Vec<ActionsId> {
+        let mut found = Vec::new();
+        // Without such a name there is no such command, and no need to read the code.
+        if self.strings.iter().any(|s| s.starts_with(REVEAL_THEN)) {
+            self.each_code(&mut |code| {
+                for op in bytecode::instructions(&self.code_at(code)).flatten() {
+                    if op.op == Opcode::Command {
+                        found.extend(self.reveal_action(self.str(StrId(op.args[0] as u32))));
+                    }
+                }
+            });
+            found.sort_unstable();
+            found.dedup();
+        }
+        found
     }
 
     /// The native module row of source `name`, when a module answers it

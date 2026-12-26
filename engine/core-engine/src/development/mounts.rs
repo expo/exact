@@ -7,8 +7,6 @@ use exact_plan::{Opcode, RegionKind};
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Every node of the current scene, in tree order; none without the source map.
     pub fn scene(&self) -> Vec<Mounted> {
@@ -214,7 +212,7 @@ fn subject_reads(
                 op if exact_core_eval::reads_resource(op) => {
                     out.extend(plan.resources.get(at).map(|r| plan.str(r.name).to_string()))
                 }
-                Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
+                op if op.reads_mutation() => {
                     out.extend(plan.mutations.get(at).map(|m| plan.str(m.name).to_string()))
                 }
                 Opcode::LoadDerive if seen.insert(at) => {

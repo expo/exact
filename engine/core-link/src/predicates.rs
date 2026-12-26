@@ -2,12 +2,13 @@
 
 use crate::paint::{field, PaintField};
 use crate::style::paint_values::{active_text, has_style_value, literal_none, TRANSLATIONS};
-use exact_core_plan::{binding_literal_value, node_bindings, BindingKey};
+use exact_core_plan::{binding_literal_value, enclosing_row, node_bindings, BindingKey};
 use exact_kernel_style::{
     generated::{NodeType, PropId},
     StyleId,
 };
-use exact_plan::{BindingsRow, Opcode, Plan, Value};
+use exact_plan::{BindingsRow, NodesId, NodesRow, Opcode, Plan, Value};
+use std::collections::BTreeMap;
 
 /// Whether `p` declares any `Image` node (`LLP 1224.000` D2).
 pub fn plan_uses_images(p: &Plan) -> bool {
@@ -37,59 +38,79 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
     any_native_tab_bar(p, |_| true)
 }
 
-/// Check individual lists because a page can also have text-only tabs.
-pub fn any_native_tab_bar(p: &Plan, include: impl Fn(exact_plan::NodesId) -> bool) -> bool {
-    if p.routes.iter().filter(|r| r.tab).nth(1).is_none() {
-        return false;
-    }
-    let may_have_role = |n: &exact_plan::NodesRow, expected: &str| {
-        node_bindings(p, n).any(|b| {
-            b.is_prop(PropId::AccessibilityRole)
-                && b.direct_text(p).is_none_or(|role| role == expected)
+/// Whether `p` can let a tab bar turn into a sidebar.
+pub fn plan_uses_sidebar_tabs(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        node_bindings(p, &n).any(|b| {
+            b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == "sidebar-adaptable")
         })
-    };
-    let is_literal_appearance_none = |n: &exact_plan::NodesRow| {
-        node_bindings(p, n)
-            .any(|b| b.is_style(StyleId::Appearance) && b.direct_text(p) == Some("none"))
-    };
-    // A for inside an if has no direct node parent until the enclosing arm.
-    let parent = |node: &exact_plan::NodesRow| {
-        exact_core_plan::enclosing_row(p, node).map(|id| id.0 as usize)
-    };
-    let may_have_tab_image = |tab_idx: usize| {
-        p.nodes.iter().any(|child| {
-            parent(&child) == Some(tab_idx)
-                && child.node_type == NodeType::Image as u8
-                && node_bindings(p, &child).any(|b| {
-                    b.is_prop(PropId::ImageSource)
-                        && b.direct_text(p).is_none_or(|src| {
-                            src.starts_with("symbol:")
-                                || exact_core_plan::native_tables::bundled_tab_icon(src)
-                        })
-                })
-        })
-    };
-    p.nodes.iter().enumerate().any(|(bar_idx, n)| {
-        if !include(exact_plan::NodesId(bar_idx as u32))
-            || !may_have_role(&n, "tablist")
-            || is_literal_appearance_none(&n)
-        {
-            return false;
-        }
-        let mut sym_tabs = 0usize;
-        for (idx, child) in p.nodes.iter().enumerate() {
-            if parent(&child) == Some(bar_idx)
-                && may_have_role(&child, "tab")
-                && may_have_tab_image(idx)
-            {
-                sym_tabs += 1;
-                if sym_tabs == 2 || (child.parent.is_none() && child.arm.is_some()) {
-                    return true;
-                }
-            }
-        }
-        false
     })
+}
+
+/// Check individual lists because a page can also have text-only tabs.
+pub fn any_native_tab_bar(p: &Plan, include: impl Fn(NodesId) -> bool) -> bool {
+    select_tab_bars(p, false, include).bar
+}
+
+/// What the native tab bar of a plan needs from the build.
+#[derive(Default)]
+pub struct NativeTabs {
+    pub bar: bool,
+    pub remote_icons: bool,
+}
+
+pub fn native_tabs(p: &Plan, photos: bool) -> NativeTabs {
+    select_tab_bars(p, photos, |_| true)
+}
+
+/// Follows the engine's projection. A bound value counts for every word it can take.
+fn select_tab_bars(p: &Plan, photos: bool, include: impl Fn(NodesId) -> bool) -> NativeTabs {
+    use exact_core_plan::native_tables::{bundled_tab_icon, remote_tab_icon};
+    let mut found = NativeTabs::default();
+    if p.routes.iter().filter(|r| r.tab).nth(1).is_none() {
+        return found;
+    }
+    let role = |n: &NodesRow, word: &str| {
+        node_bindings(p, n).any(|b| {
+            b.is_prop(PropId::AccessibilityRole) && b.direct_text(p).is_none_or(|r| r == word)
+        })
+    };
+    let drawn = |n: &NodesRow| {
+        node_bindings(p, n).any(|b| {
+            b.direct_text(p).is_some_and(|word| {
+                b.is_style(StyleId::Appearance) && word == "none"
+                    || b.is_prop(PropId::AccessibilityOrientation)
+                        && word.eq_ignore_ascii_case("vertical")
+            })
+        })
+    };
+    let mut bars = BTreeMap::new();
+    let images = NodeType::Image as u8;
+    for image in p.nodes.iter().filter(|n| n.node_type == images) {
+        // A for inside an if has no direct node parent until the enclosing arm.
+        let row = |n: &NodesRow| enclosing_row(p, n).map(|id| (id, p.node(id)));
+        let Some((id, tab)) = row(&image).filter(|(_, tab)| role(tab, "tab")) else {
+            continue;
+        };
+        let Some((bar, _)) =
+            row(&tab).filter(|(id, bar)| include(*id) && role(bar, "tablist") && !drawn(bar))
+        else {
+            continue;
+        };
+        for b in node_bindings(p, &image).filter(|b| b.is_prop(PropId::ImageSource)) {
+            let local = any_word(p, &b, |s| s.starts_with("symbol:") || bundled_tab_icon(s));
+            let remote = photos && any_word(p, &b, remote_tab_icon);
+            if !local && !remote {
+                continue;
+            }
+            let (first, many, photo) = bars.entry(bar).or_insert((id, false, false));
+            *many |= id != *first || tab.parent.is_none() && tab.arm.is_some();
+            *photo |= remote;
+            found.bar |= *many;
+            found.remote_icons |= *many && *photo;
+        }
+    }
+    found
 }
 
 fn word_binding_active(p: &Plan, b: &BindingsRow, pred: fn(&str) -> bool) -> bool {
@@ -186,6 +207,7 @@ pub fn plan_uses_android_palette(p: &Plan) -> bool {
     plan_uses_colour_roles(p)
         || plan_uses_android_progress(p)
         || exact_core_plan::needs_toggle(p)
+        || exact_core_plan::needs_slider(p)
         || p.bindings.iter().any(|b| {
             b.is_style(StyleId::CaretColor) && crate::style::caret_follows_host(p, &b)
                 || b.is_prop(PropId::ButtonStyle)
@@ -344,6 +366,48 @@ pub fn plan_paints_accent(p: &Plan) -> bool {
     })
 }
 
+/// The system colours that backgrounds name, each one plus its role in the schema. Where state
+/// decides, these are the tokens of the design and the names in the expression. A role that the
+/// design replaces or that follows the tint is no system colour.
+pub fn system_backgrounds(p: &Plan) -> std::collections::BTreeSet<u8> {
+    use exact_core_plan::{guarded_forms, literal_value, paint::PaintValue, Declaration::Paint};
+    use exact_kernel_style::style::roles;
+    let read = |p: &Plan, b: &BindingsRow, v: &Value| crate::style::parse_with_roles(p, b, v, true);
+    let _batch = crate::style::theme_batch::enter(p);
+    let mut found = Vec::new();
+    for b in p.bindings.iter() {
+        if !b.is_style(StyleId::BackgroundColor) {
+            continue;
+        }
+        if let Some(v) = literal_value(p, &b) {
+            found.extend(read(p, &b, &v));
+        } else if let Some(forms) = guarded_forms::<{ crate::STYLE_CHOICES }>(p, &b, read) {
+            found.extend(forms.into_iter().map(|(_, form)| form));
+        } else {
+            let names = exact_core_plan::theme_css_colours(p);
+            found.extend(names.filter_map(|(name, _)| read(p, &b, &Value::str(name))));
+            let mut fallback = |_: &Value, form| {
+                found.push(form);
+                Some(())
+            };
+            crate::style::open_roles(p, &b, read, &mut fallback, false);
+        }
+    }
+    let role = |declaration| match declaration {
+        Paint(op) => match op.value {
+            PaintValue::Role(role) => Some(role),
+            _ => None,
+        },
+        _ => None,
+    };
+    let system = |&role: &u8| {
+        roles::role_of(role - 1).is_some_and(|row| {
+            !row.ios.starts_with('@') && crate::style::fixed_role_pair(p, row.name).is_none()
+        })
+    };
+    found.into_iter().filter_map(role).filter(system).collect()
+}
+
 fn each_expanded(p: &Plan, b: &BindingsRow, value: &Value, check: impl Fn(&Value) -> bool) -> bool {
     use exact_kernel_style::style::metrics;
     if !b.written && value.as_str().and_then(metrics::sheet).is_some() {
@@ -419,7 +483,7 @@ pub fn plan_uses_border_patterns(p: &Plan) -> bool {
     p.bindings.iter().any(border_pattern(p))
 }
 
-pub(super) fn border_pattern(p: &Plan) -> impl FnMut(BindingsRow) -> bool + '_ {
+fn border_pattern(p: &Plan) -> impl FnMut(BindingsRow) -> bool + '_ {
     use crate::{Declaration::*, StyleValue::Keyword};
     use exact_scene::KernelBorderStyle as Style;
 
@@ -633,6 +697,20 @@ pub fn app_background_playback(plan: &Plan, path: &std::path::Path) -> Result<bo
     .map_err(String::from)
 }
 
+/// The `audio_session` of an app whose sounds an Android host must play.
+pub fn app_sound_session(plan: &Plan, path: &std::path::Path) -> Result<Option<String>, String> {
+    if !exact_core_plan::sounds_required(plan) {
+        return Ok(None);
+    }
+    let manifest = crate::native::app_manifest(path)?;
+    match manifest["audio_session"].as_str().unwrap_or("ambient") {
+        session @ ("ambient" | "playback" | "playback-mix") => Ok(Some(session.into())),
+        other => Err(format!(
+            "audio_session in app.json is {other}. Use ambient, playback or playback-mix."
+        )),
+    }
+}
+
 /// Whether a video in `p` can ask a host for native playback controls (`P9`).
 pub fn plan_uses_video_controls(p: &Plan) -> bool {
     video_control_sites(p).next().is_some()
@@ -646,6 +724,12 @@ pub fn video_control_sites(p: &Plan) -> impl Iterator<Item = exact_core_plan::Ad
             exact_core_plan::native_tables::requests_playback_controls(p, &p.binding(id))
         })
         .map(exact_core_plan::AdmissionSite::Binding)
+}
+
+pub fn plan_uses_resize(p: &Plan) -> bool {
+    p.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Resize)
 }
 
 pub fn plan_uses_composition_end(p: &Plan) -> bool {
@@ -678,16 +762,7 @@ pub fn plan_uses_paragraphs(p: &Plan) -> bool {
 
 /// A press handler or href on a run needs the geometry of its enclosing paragraph.
 pub fn plan_uses_inline_controls(plan: &Plan) -> bool {
-    let mut cache = Default::default();
-    let mounts = exact_core_plan::Mounts::new(plan, &mut cache);
-    let text = NodeType::Text as u8;
-    plan.nodes.iter().filter(|n| n.node_type == text).any(|n| {
-        exact_core_plan::has_press_action(plan, &n)
-            && mounts
-                .ancestors(&n)
-                .iter()
-                .any(|&id| plan.node(id).node_type == text)
-    })
+    exact_core_plan::any_run(plan, |n| exact_core_plan::has_press_action(plan, n))
 }
 
 /// Whether `p` declares any inline `<svg>` vector node (`vectors.bin`).

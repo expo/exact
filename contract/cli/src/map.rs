@@ -26,7 +26,7 @@ mod selection_sites;
 mod style_sites;
 
 pub(crate) use admission_sites::check_saved_host_support;
-pub use admission_sites::{binding_declarations, cache_only_image, unheeded_uses, uses_image_data};
+pub use admission_sites::{binding_declarations, by_message, cache_only_image, unheeded_uses};
 pub use component_locations::ComponentLocations;
 pub use development_table::{DevelopmentLocation, DevelopmentTable};
 
@@ -36,6 +36,19 @@ pub use development_table::{DevelopmentLocation, DevelopmentTable};
 pub fn paint_row(a: &contract_syntax::Attr) -> bool {
     let rows = contract_lower::tags::rows(a);
     !rows.is_empty() && !rows.iter().any(|r| r.affects_layout())
+}
+
+/// The table of the plan that a declaration belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Declaration {
+    /// A state, or the outcome of a mutation.
+    Slot,
+    /// A `derive`.
+    Derive,
+    /// A `resource`.
+    Resource,
+    /// An `action`.
+    Action,
 }
 
 /// Compiler-owned locations for plan nodes and named declarations.
@@ -52,6 +65,8 @@ pub struct SourceMap {
     event_streams: Result<Vec<(String, crate::EventStream)>, String>,
     wrote_notfound: bool,
     declared_modals: Vec<String>,
+    /// See [`contract_lower::walks_visits`].
+    pub(crate) walks_visits: bool,
     collection: Option<std::sync::Arc<CollectionSites>>,
 }
 
@@ -252,12 +267,14 @@ impl SourceMap {
             ),
             sources: sources.into(),
             wrote_notfound: contract_syntax::implicit_notfound(&file),
+            walks_visits: contract_lower::walks_visits(&file),
             declared_modals: file
                 .routes
                 .iter()
                 .flat_map(|table| &table.rows)
                 .filter(|row| {
-                    row.presentation_written && row.presentation.as_deref() == Some("modal")
+                    row.presentation_written
+                        && matches!(row.presentation.as_deref(), Some("modal" | "inspector"))
                 })
                 .map(|row| row.name.clone())
                 .collect(),
@@ -529,12 +546,8 @@ impl SourceMap {
     }
 
     fn at(&self, out: &mut Vec<u8>, span: Span) {
-        Self::at_file(out, span, &self.sources.path(span).to_string_lossy());
-    }
-
-    fn at_file(out: &mut Vec<u8>, span: Span, file: &str) {
         out.extend_from_slice(b"\"file\":");
-        quote(out, file);
+        quote(out, &self.sources.path(span).to_string_lossy());
         write!(
             out,
             ",\"line\":{},\"col\":{},\"end_col\":{}",
@@ -603,12 +616,7 @@ impl SourceMap {
         (steps != lexical).then_some(steps)
     }
 
-    fn declarations(
-        &self,
-        out: &mut Vec<u8>,
-        declarations: &[Declared],
-        public: bool,
-    ) -> Result<(), String> {
+    fn declarations(&self, out: &mut Vec<u8>, declarations: &[Declared]) {
         out.push(b'{');
         for (i, declaration) in declarations.iter().enumerate() {
             if i != 0 {
@@ -616,11 +624,7 @@ impl SourceMap {
             }
             quote(out, &declaration.name);
             out.extend_from_slice(b":{");
-            if public {
-                Self::at_file(out, declaration.span, self.public_name(declaration.span)?);
-            } else {
-                self.at(out, declaration.span);
-            }
+            self.at(out, declaration.span);
             out.extend_from_slice(b",\"component\":");
             quote(
                 out,
@@ -632,7 +636,6 @@ impl SourceMap {
             out.push(b'}');
         }
         out.push(b'}');
-        Ok(())
     }
 
     /// The authored command or send source at an offset in this action's bytecode.
@@ -843,6 +846,14 @@ impl SourceMap {
             .filter(|node| node.button.as_ref().is_some_and(|b| b.migrate))
             .map(|node| (self.sources.path(node.span), node.span))
             .collect()
+    }
+
+    /// Buttons that lowering drew as a bare box, each with its reason.
+    pub(crate) fn bare_buttons(&self) -> impl Iterator<Item = (&Path, Span, &str)> {
+        self.sites.nodes.iter().filter_map(|node| {
+            let reason = node.button.as_ref()?.bare_reason.as_deref()?;
+            Some((self.sources.path(node.span), node.span, reason))
+        })
     }
 
     /// The authored declaration of a resource, including lifted component instances.
@@ -1141,8 +1152,7 @@ impl SourceMap {
             }
             out.push(b']');
         }
-        self.write_declarations(&mut out, false)
-            .expect("the full map retains the compiler's paths");
+        self.write_declarations(&mut out);
         if !self.sites.component_uses.is_empty() {
             out.extend_from_slice(b",\"component_uses\":[");
             for (i, &(span, _)) in self.sites.component_uses.iter().enumerate() {
@@ -1165,30 +1175,35 @@ impl SourceMap {
         String::from_utf8(out).expect("JSON serialization is UTF-8")
     }
 
-    /// Only the declarations an engine's journal needs at open.
-    pub fn declarations_json(&self) -> Result<String, String> {
-        let mut out = vec![b'{'];
-        self.write_declarations(&mut out, true)?;
-        out.push(b'}');
-        Ok(String::from_utf8(out).expect("JSON serialization is UTF-8"))
+    /// Every slot, derive, resource and action of the plan: its kind and name, its public file and
+    /// its first token.
+    pub fn declaration_places(&self) -> Result<Vec<(Declaration, &str, &str, Span)>, String> {
+        let sites = &self.sites;
+        [
+            (Declaration::Slot, &sites.slots),
+            (Declaration::Derive, &sites.derives),
+            (Declaration::Resource, &sites.resources),
+            (Declaration::Action, &sites.actions),
+        ]
+        .into_iter()
+        .flat_map(|(kind, declared)| declared.iter().map(move |d| (kind, d)))
+        .map(|(kind, d)| Ok((kind, d.name.as_str(), self.public_name(d.span)?, d.span)))
+        .collect()
     }
 
-    fn write_declarations(&self, out: &mut Vec<u8>, public: bool) -> Result<(), String> {
+    fn write_declarations(&self, out: &mut Vec<u8>) {
         let sections = [
             ("slots", &self.sites.slots),
             ("derives", &self.sites.derives),
             ("resources", &self.sites.resources),
             ("actions", &self.sites.actions),
         ];
-        for (i, (kind, declarations)) in sections.into_iter().enumerate() {
-            if !public || i != 0 {
-                out.push(b',');
-            }
+        for (kind, declarations) in sections {
+            out.push(b',');
             quote(out, kind);
             out.push(b':');
-            self.declarations(out, declarations, public)?;
+            self.declarations(out, declarations);
         }
-        Ok(())
     }
 }
 

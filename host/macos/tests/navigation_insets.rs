@@ -69,6 +69,20 @@ fn authored_scroll_positions_select_the_writer_on_both_owners() {
         let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("zero"), true);
         assert!(selected.native_hints && selected.scroll_positions, "{axis}");
     }
+    let chart = r#"component App
+  view
+    scroll height=120 overflow-x="scroll" overflow-y="hidden" scroll-start="end"
+      view width=600
+"#;
+    for (start, wanted) in [("end", true), ("start", false)] {
+        let plan = contract::compile(&chart.replace("\"end\"", &format!("{start:?}"))).unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("chart"), true);
+        assert_eq!(
+            (selected.native_hints, selected.scroll_positions),
+            (wanted, wanted),
+            "{start}"
+        );
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -150,6 +164,7 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
         include_str!("../../../apple/selection/ParagraphStorage.swift"),
         include_str!("../../../modules/apple-runtime/ExactAppModules.swift"),
         include_str!("../swift/TextMark.swift"),
+        include_str!("../../../apple/fonts/LineRoom.swift"),
         include_str!("IdleLayerParity.swift"),
     ]);
 }
@@ -181,8 +196,41 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         ..links.find("struct ScrollPositionWrites").unwrap()];
     let script = &links[links.find("func scriptAppScroll(").unwrap()
         ..links.find("func scriptAppScrollSettle(").unwrap()];
-    let links = [script, &format!("enum Plain {{\n{stub}\n}}"), &scroll];
+    let named = contract::compile(
+        r#"component App:
+  state last = ""
+  action seen(outcome: string):
+    last = outcome
+  action go:
+    scrollIntoView("row", then=seen)
+  view:
+    scroll height=120:
+      button last press=go id="row"
+"#,
+    )
+    .unwrap();
+    let named = select_for_plan(&named, &MacosAppConfig::defaults_for("named"), true);
+    let (_, named) = emit_links(&named);
+    let answers = [
+        "private func postShownInput(",
+        "func postAppNativeEventWithRequest(",
+    ]
+    .map(|name| {
+        named[named.find(name).unwrap()..]
+            .split_inclusive("\n}")
+            .next()
+            .unwrap()
+    });
+    let links = [
+        script,
+        answers[0],
+        answers[1],
+        &format!("enum Plain {{\n{stub}\n}}"),
+        &scroll,
+    ];
     let tests = [
+        include_str!("../../../apple/scene/RevealResults.swift"),
+        include_str!("../swift/RevealFollowing.swift"),
         include_str!("Pull.swift"),
         include_str!("ScrollInsets.swift"),
         include_str!("NestedWheels.swift"),
@@ -190,8 +238,14 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         include_str!("SheetClearance.swift"),
         include_str!("ZoomScroll.swift"),
         include_str!("ListPlacementRows.swift"),
+        include_str!("RevealEnds.swift"),
     ];
-    run_appkit(&[&links[..], &scroll_sources::sources(), &tests].concat());
+    // `Pull.swift` drives the control that earlier systems get.
+    let system = "{ return MacSystemRefresh(scroll, generation) }";
+    let sources = scroll_sources::sources().join("\n");
+    assert_eq!(sources.matches(system).count(), 1);
+    let sources = sources.replace(system, "{}");
+    run_appkit(&[&links[..], &[&sources], &tests].concat());
 }
 
 #[cfg(target_os = "macos")]
@@ -199,6 +253,7 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
 fn spring_link_rechecks_the_window_hit_and_presented_destination() {
     run_appkit(&[
         include_str!("../swift/WindowHit.swift"),
+        include_str!("../../../apple/motion/LocalTransfer.swift"),
         include_str!("../../../apple/swift/LinkOffer.swift"),
         include_str!("../swift/DragLinks.swift"),
         include_str!("../swift/SpringLinks.swift"),
@@ -944,4 +999,27 @@ component App
         let (_, swift) = emit_links(&selected);
         assert_eq!(swift.contains("let readsAuxiliary = true"), area);
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn finder_drop_copies_regular_files_for_the_live_receiver() {
+    let copy = include_str!("../../../apple/scene/PickedFiles.swift").replace(
+        "try manager.copyItem(at: url, to: destination)",
+        "try copyForTest(url, destination)",
+    );
+    let imported = include_str!("../swift/ImportedFiles.swift").replace(
+        "try? FileManager.default.removeItem(at: directory)",
+        "removals.remove(directory)",
+    );
+    run_appkit(&[
+        include_str!("../../../apple/motion/LocalTransfer.swift"),
+        &imported,
+        include_str!("../swift/FinderDrop.swift"),
+        include_str!("../../../apple/motion/LocalDrop.swift"),
+        &copy,
+        include_str!("../swift/DropLinks.swift"),
+        include_str!("FileDrag.swift"),
+        include_str!("FinderDrop.swift"),
+    ]);
 }

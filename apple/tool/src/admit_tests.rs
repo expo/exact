@@ -293,84 +293,6 @@ fn uikit_rotation_on_a_photo_target_reports_the_affected_node() {
 }
 
 #[test]
-fn date_picker_admits_a_controlled_time_and_refuses_canvas() {
-    let source = r#"component App:
-  state meal = "12:30"
-  action choose(v: string):
-    meal = v
-  view:
-    main:
-      input type="time" value=meal input=choose change=choose aria-label="Meal time"
-"#;
-    let (dir, plan) = compile_ios_plan(source);
-    admit_ios_plan(&plan, dir.path(), false).unwrap();
-    check_ios_plan(&plan, dir.path(), false, false).unwrap();
-
-    let (_, canvas) = compile_ios_plan(&format!(
-        "{source}      canvas surface=rectangle(20,\"#14954a\") width=40 height=32\n"
-    ));
-    let drawers = crate::root().join("apple/tool/tests/canvas/resident");
-    let refusals = admit_ios_plan(&canvas, &drawers, false).unwrap_err();
-    assert_eq!(
-        refusals[0].key.as_deref(),
-        Some("host.ios.unpresented-control.time")
-    );
-    assert_eq!(refusals[0].nodes, [NodesId(1)]);
-    assert!(inspect_scene(&canvas, true, false)
-        .refusals
-        .iter()
-        .any(|r| r.message.contains("time")));
-}
-
-#[test]
-fn date_picker_rejects_unsupported_clock_precision_and_overnight_bounds() {
-    for attrs in [
-        r#"value="10:20:30""#,
-        r#"min="20:00" max="06:00""#,
-        r#"step="30""#,
-    ] {
-        let source = format!(
-            "component App:\n  view:\n    input type=\"time\" {attrs} aria-label=\"Time\"\n"
-        );
-        let (dir, plan) = compile_ios_plan(&source);
-        let refusals = admit_ios_plan(&plan, dir.path(), false).unwrap_err();
-        assert!(refusals
-            .iter()
-            .any(|r| r.key.as_deref() == Some("host.ios.time-precision")));
-    }
-}
-
-#[test]
-fn date_picker_admits_a_controlled_date_and_refuses_canvas() {
-    let source = r#"component App:
-  state day = "2024-02-29"
-  action choose(v: string):
-    day = v
-  view:
-    main:
-      input type="date" value=day input=choose change=choose aria-label="Sample date"
-"#;
-    let (dir, plan) = compile_ios_plan(source);
-    admit_ios_plan(&plan, dir.path(), false).unwrap();
-    check_ios_plan(&plan, dir.path(), false, false).unwrap();
-
-    let (_, canvas) = compile_ios_plan(&format!(
-        "{source}      canvas surface=rectangle(20,\"#14954a\") width=40 height=32\n"
-    ));
-    let drawers = crate::root().join("apple/tool/tests/canvas/resident");
-    let refusals = admit_ios_plan(&canvas, &drawers, false).unwrap_err();
-    assert_eq!(
-        refusals[0].key.as_deref(),
-        Some("host.ios.unpresented-control.date")
-    );
-    assert_eq!(refusals[0].nodes, [NodesId(1)]);
-    assert!(inspect_scene(&canvas, true, false)
-        .refusals
-        .iter()
-        .any(|r| r.message.contains("date")));
-}
-
-#[test]
 fn select_uses_the_native_control_catalogue_during_admission() {
     let (dir, plan) = compile_ios_plan(
         r#"component App:
@@ -925,14 +847,6 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
             .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")),
         "orphan literal popovertarget alongside dynamic alertdialog ID must be refused"
     );
-
-    let (dir, plan) = compile_ios_plan(
-        "component App:\n  view:\n    main:\n      input(aria-label=\"Field\", type=\"datetime-local\")\n",
-    );
-    assert!(admit_ios_plan(&plan, dir.path(), false)
-        .unwrap_err()
-        .iter()
-        .any(|r| r.key.as_deref() == Some("host.ios.unpresented-control.datetime-local")));
 }
 
 #[test]
@@ -955,6 +869,8 @@ fn file_picker_selects_only_uikit_and_delivers_a_typed_list() {
 
 #[path = "bar_menu_tests.rs"]
 mod bar_menu;
+#[path = "page_menu_tests.rs"]
+mod page_menu;
 
 #[test]
 fn context_popover_refusal_locates_the_button_even_without_a_menu() {
@@ -1092,6 +1008,26 @@ fn range_requires_the_native_slider_and_its_own_role() {
 }
 
 #[test]
+fn a_stepper_needs_no_slider_and_a_slider_brings_no_stepper() {
+    let stepper = r#"input type="range" appearance="-exact-stepper" aria-label="Cards""#;
+    let slider = r#"input type="range" aria-label="Level""#;
+    for (rows, steps, slides) in [
+        ([stepper, "text \"Cards\""], true, false),
+        ([slider, "text \"Level\""], false, true),
+        ([slider, stepper], true, true),
+    ] {
+        let [first, second] = rows;
+        let (dir, plan) = compile_ios_plan(&format!(
+            "component App:\n  view:\n    column:\n      {first}\n      {second}\n"
+        ));
+        admit_ios_plan(&plan, dir.path(), false).unwrap();
+        check_ios_plan(&plan, dir.path(), false, false).unwrap();
+        assert_eq!(crate::selection::stepper(&plan, false, false), steps);
+        assert_eq!(crate::selection::slider(&plan, false, false), slides);
+    }
+}
+
+#[test]
 fn range_with_default_bounds_still_selects_the_form_control_row() {
     let (_, plan) = compile_ios_plan(
         "component App:\n  view:\n    input type=\"range\" value=33 aria-label=\"Level\"\n",
@@ -1177,59 +1113,23 @@ component App:
 }
 
 #[test]
-fn page_button_opens_the_menu_beside_it() {
-    let source = r#"component App:
-  state picked = "First"
-  action pick(value: string):
-    picked = value
-  view:
-    main:
-      row:
-        button popovertarget="picker" aria-haspopup="menu" testId="choose":
-          text "Choose"
-        column id="picker" popover="auto" role="menu":
-          view role="separator"
-          for a in ["First", "Second"] key=a:
-            button press=pick(a) popovertarget="picker" popovertargetaction="hide" role="menuitemradio" aria-checked=(a == picked) testId=a:
-              image "symbol:checkmark"
-              text a
-              text "Details"
-      text picked
-"#;
-    let (dir, plan) = compile_ios_plan(source);
-    admit_ios_plan(&plan, dir.path(), false).unwrap();
-    assert!(product_menus(&plan).unwrap());
-    for (from, to) in [
-        (
-            "        button popovertarget=",
-            "        button \"More\" popovertarget=\"picker\"\n        button popovertarget=",
-        ),
-        ("      row:", "      for n in [1, 2] key=n:"),
-        ("\"picker\"", "\"\""),
-        ("press=pick(a) ", ""),
-        ("action=\"hide\"", "action=\"show\""),
-        ("aria-checked=(a == picked) ", ""),
-        ("popover=\"auto\"", "popover=\"manual\""),
-        (
-            "button popovertarget=",
-            "button press=pick(\"x\") popovertarget=",
-        ),
-        ("text a", "text a\n              text a"),
-        ("text a", "image \"symbol:star\""),
-        (
-            "view role=\"separator\"",
-            "button \"Bad\" role=\"separator\" press=pick(\"x\")",
-        ),
-        (
-            "      text picked",
-            "      column id=\"picker\" popover=\"auto\" role=\"menu\":\n        text \"x\"",
-        ),
-        ("        column id=", "      row:\n        column id="),
+fn a_development_launch_opens_the_start_url_of_an_app_with_routes() {
+    let app = tempfile::tempdir().unwrap();
+    let routes = "routes nav\n  home \"/\"\n  log \"/log\"\n";
+    for (routes, start, url) in [
+        (routes, "/log", "/log"),
+        (routes, "/", "exact3:///"),
+        ("", "/log", "exact3:///"),
     ] {
-        let (dir, plan) = compile_ios_plan(&source.replace(from, to));
-        assert!(
-            admit_ios_plan(&plan, dir.path(), false).is_err(),
-            "{from} -> {to}"
+        let source = format!("{routes}component App\n  view\n    text \"Trips\"\n");
+        let plan = contract::compile(&source).unwrap();
+        fs::write(app.path().join("hello.plan"), plan.encode()).unwrap();
+        let manifest =
+            serde_json::json!({"app":{"id":"org.example.log","name":"Log"}, "start_url":start});
+        fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+        assert_eq!(
+            crate::interactive::first_url(app.path(), app.path()).unwrap(),
+            url
         );
     }
 }
@@ -1498,3 +1398,5 @@ fn popover_commands_use_the_panel_opener_rules() {
 mod atom_tests;
 #[path = "decoration_tests.rs"]
 mod decoration_tests;
+#[path = "picker_tests.rs"]
+mod picker_tests;

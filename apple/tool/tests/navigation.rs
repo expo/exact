@@ -58,6 +58,7 @@ fn navigation_modules_use_the_live_session_and_original_mount() {
         .arg(root().join("modules/apple-runtime/ExactAppModules.swift"))
         .arg(apple.join("native-views/NativeProviders.swift"))
         .arg(apple.join("native-views/PresentationOwner.swift"))
+        .arg(apple.join("native-views/DialogPresenter.swift"))
         .arg(apple.join("tool/tests/navigation/Observers.swift"))
         .arg("-o")
         .arg(&probe)
@@ -91,6 +92,11 @@ fn navigation_fixture_selects_native_links_chrome_and_viewport() {
     for kind in ["image", "Checkbox", "Field"] {
         assert!(!selection::native(&p, kind), "{kind}");
     }
+    // The app of `a_header_in_the_bar_leaves_no_icon_in_the_page` has a bar and no visual style.
+    // `Checks.swift` compiles only with the viewport.
+    let covered = contract::compile(include_str!("navigation/covered_header.contract")).unwrap();
+    assert!(selection::navigation_chrome(&covered) && selection::viewport(&covered));
+    assert!(!selection::appearance(&covered));
 }
 #[test]
 fn held_dialog_press_fixture_selects_dialog_commands() {
@@ -981,6 +987,17 @@ fn pinned_heading_tracks_native_clearance() -> Result<()> {
             }
             Ok(())
         },
+    )
+}
+
+#[test]
+#[ignore = "opens a sheet whose bar shows its header, in an app without a styled box"]
+fn a_header_in_the_bar_leaves_no_icon_in_the_page() -> Result<()> {
+    check_scroll_clearance(
+        "covered-header",
+        include_str!("navigation/covered_header.contract"),
+        "--covered-header",
+        |_| Ok(()),
     )
 }
 

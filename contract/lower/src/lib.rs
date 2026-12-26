@@ -20,6 +20,7 @@
 #![deny(missing_docs)]
 
 mod a11y_merge;
+mod access_actions;
 mod action_bodies;
 mod alert_parts;
 pub mod anatomy;
@@ -40,7 +41,9 @@ mod components;
 mod components_admit;
 mod components_census;
 pub use components_census::{ComponentCensus, FramingCensus, FramingStage};
+mod components_drawings;
 mod components_frames;
+mod components_inputs;
 mod components_svg_tint;
 pub use collection::check_collection_port;
 mod color_profile;
@@ -67,6 +70,7 @@ mod error;
 pub mod expr;
 mod fetches;
 pub use fetches::{header_secrets, send_using};
+mod disclosure;
 mod fields;
 mod fieldset;
 mod font_axes;
@@ -139,6 +143,7 @@ mod timers;
 pub use timers::timer_interval;
 mod tips;
 mod tools;
+pub use tools::SKIPPED as TOOL_SKIPS;
 mod type_tokens;
 mod values;
 pub mod var_tokens;
@@ -162,7 +167,7 @@ pub use sites::{
     Sites, Written,
 };
 pub use states::PRESS_OPACITY_TO;
-pub use stmts::merge_updates;
+pub use stmts::{local_effect, merge_updates, EFFECTS};
 pub use swipe_rows::expand_row_deletes;
 pub use theme::{lint_folding, native_palette, vocab as forma_vocab};
 
@@ -212,7 +217,7 @@ pub use theme::packages::{banded as package_band_line, unband as package_unband}
 /// What a design is checked against (LLP 1121 D2): the schema's roles.
 pub use theme::retained::DesignScan;
 pub use theme::rows;
-pub use warnings::{warnings, MAX_WARNINGS};
+pub use warnings::{visits::walks_visits, warnings, MAX_WARNINGS};
 
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};
 use contract_types::{Ref, Scope, Ty, Types};
@@ -263,7 +268,8 @@ pub(crate) struct Lowerer<'a> {
     field_defaults: Option<&'a contract_syntax::FieldDefaults>,
     pub theme: Vec<theme::ThemeEntry>,
     inherited_dials: Vec<(String, exact_forma::Kind)>,
-    sites: Option<Sites>,
+    /// Boxed, since unoptimised code copies a lowerer on the stack.
+    sites: Option<Box<Sites>>,
     origin: Option<&'a mut origin::OriginState>,
     text_styles: Option<&'a mut warnings::TextStyles>,
     pub types: &'a Types,
@@ -339,7 +345,7 @@ pub(crate) struct Lowerer<'a> {
     /// decided it: `Some(None)` when no table formats otherwise than `en`
     /// (LLP 1054.000.003 D6).
     format: Option<Option<exact_plan::SlotsId>>,
-    date_fields: formats::DateFields,
+    format_fields: formats::UsedFields,
     /// Only keys read by runtime `t` calls enter the locale tables.
     texts_used: std::collections::BTreeSet<String>,
     /// The surface the plan is for: a terminal entry's block link is not tinted.
@@ -369,6 +375,8 @@ pub(crate) struct Lowerer<'a> {
     /// are: 1 says it is one (LLP 1121 D8, `ElementStep::rows`).
     pub(crate) row_depth: u8,
     list_actions: list_actions::ListActions,
+    /// The state that each bound list selects into, and the slot of its range anchor.
+    list_anchors: Vec<(usize, exact_plan::SlotsId)>,
     /// Whether the enclosing element contains its exclusions (LLP 1043.000).
     parent_positioned: bool,
     /// The element whose children are being lowered, through any region arms between (an arm's root has no plan
@@ -393,6 +401,7 @@ pub(crate) struct Lowerer<'a> {
     route_entry_var: Option<String>,
     /// Active route arm name when lowering `if e.name == "<route>"` inside a route stack loop.
     route_arm_name: Option<String>,
+    anchors: values::Anchors,
     hint_ids: menu_rows::HintIds,
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
     pub(crate) inherited_styles: Vec<Vec<Attr>>,
@@ -431,13 +440,15 @@ struct FontUse<F = DeclaredFont> {
     italic: Option<bool>,
 }
 
-/// At most this many refusals from one lowering.
-pub const MAX_REFUSALS: usize = 20;
-
 impl From<LowerError> for Vec<LowerError> {
     fn from(e: LowerError) -> Self {
         vec![e]
     }
+}
+
+/// Whether the plan is for a scene, which has no document to look an ID up in.
+fn native_scene(profile: Profile, capture: CaptureSites) -> bool {
+    profile != Profile::Terminal && !matches!(capture, CaptureSites::Publication { .. })
 }
 
 #[rustfmt::skip] // Keep cfg-only hooks from moving linked panic locations.
@@ -469,7 +480,7 @@ fn lower_with_sites(
                 ),
                 span,
             })
-        }).take(MAX_REFUSALS).collect());
+        }).collect());
     }
     let root = &ex.root;
     let types = selective.and_then(|p| p.types.as_ref()).unwrap_or(types);
@@ -479,7 +490,7 @@ fn lower_with_sites(
         .iter()
         .map(|f| contract_syntax::share_calls(&f.body, &is_fn))
         .collect();
-    cx.native_scene = profile != Profile::Terminal && !matches!(capture, CaptureSites::Publication { .. });
+    cx.native_scene = native_scene(profile, capture);
     let mut l = Lowerer {
         file,
         authored_choices: (capture == CaptureSites::Selection).then(|| selection::Authored::new(file)),
@@ -489,7 +500,7 @@ fn lower_with_sites(
         field_defaults: file.names.vnext().map(|vn| &vn.field_defaults),
         theme: Vec::new(),
         inherited_dials: Vec::new(),
-        sites: capture.is_mapped().then(|| Sites::declared(file, ex, capture)),
+        sites: capture.is_mapped().then(|| Box::new(Sites::declared(file, ex, capture))),
         text_styles,
         origin: origin.map(|origin| &mut origin.state),
         types,
@@ -534,6 +545,7 @@ fn lower_with_sites(
         element_children: false,
         row_depth: 0,
         list_actions: Default::default(),
+        list_anchors: Vec::new(),
         parent_positioned: true,
         site_parent: None,
         site_slot_hosts: Vec::new(),
@@ -546,6 +558,7 @@ fn lower_with_sites(
         declared_routes: routes::DeclaredRoutesMeta::from_file(file),
         route_entry_var: None,
         route_arm_name: None,
+        anchors: Default::default(),
         hint_ids: Default::default(),
         host_transforms: Default::default(),
         inherited_styles: Vec::new(),
@@ -560,7 +573,7 @@ fn lower_with_sites(
         locale: None,
         sets_locale: false,
         format: None,
-        date_fields: Default::default(),
+        format_fields: Default::default(),
         texts_used: Default::default(),
         profile,
         control_parts: Vec::new(),
@@ -593,6 +606,7 @@ fn lower_with_sites(
             if let Some(sites) = &mut l.sites {
                 sites.expansions = std::mem::take(&mut l.b.expansions);
             }
+            l.anchors.check()?;
             let mut plan = std::mem::take(&mut l.b).finish().map_err(|e| LowerError {
                 id: "lower-invalid-plan",
                 message: format!("{e:?}"),
@@ -607,12 +621,11 @@ fn lower_with_sites(
             .into();
             l.selection_program(&plan, file)?;
             if let Some(sites) = &l.sites { sites.check_regions(plan.regions.len(), root.span)?; }
-            Ok((plan, l.sites))
+            Ok((plan, l.sites.map(|sites| *sites)))
         }
         Err(fatal) => Err(error::merge_refusals(
             std::mem::take(&mut l.errors),
             fatal,
-            MAX_REFUSALS,
         )),
     }
 }
@@ -686,8 +699,10 @@ fn lower_body<'a>(
         l.resources.push(id);
     }
     let interest = menu_rows::interest(&full_ex.root.view, &mut l.hint_ids)?;
+    let access_actions = access_actions::check(&full_ex.root.view, &mut l.hint_ids)?;
     if let Some(sites) = &mut l.sites {
         sites.interest = interest;
+        sites.access_actions = access_actions;
     }
     l.declare_module_sources(file, root_types, &full_ex.root.view)?;
     // A mutation is a slot of `option<T>`, `none` at boot, plus its row.
@@ -701,10 +716,18 @@ fn lower_body<'a>(
             if let (Owner::Arm { tag, .. }, _) = ex.requests[&m.name] {
                 l.sharing.mutation_arms.insert(tag);
             }
-            let boolean = l.ty_id(&Ty::Bool)?;
+            // A keyed owner holds the keys of its outstanding sends, any other a flag.
+            let (pending, idle) = match root_types.send_keys.get(&i) {
+                Some(key) => (
+                    Ty::List(Box::new(key.clone())),
+                    Value::List(Vec::new().into()),
+                ),
+                None => (Ty::Bool, Value::Bool(false)),
+            };
+            let pending = l.ty_id(&pending)?;
             let failure = l.ty_id(&Ty::Option(Box::new(Ty::Record("Failure".into()))))?;
-            let idle = l.b.constant(&Value::Bool(false));
-            l.b.slot(&format!("@pending:{}", m.name), boolean, idle);
+            let idle = l.b.constant(&idle);
+            l.b.slot(&format!("@pending:{}", m.name), pending, idle);
             l.b.slot(&format!("@failed:{}", m.name), failure, init);
         }
         l.mutation_slots.push(slot);
@@ -809,6 +832,28 @@ fn lower_body<'a>(
             params.push((p.name.clone(), Ref::Param(u32::from(at)), ty));
         }
         inner.push(params);
+        if let Some((assignment, value, path)) = file
+            .routes
+            .as_ref()
+            .and_then(|r| contract_syntax::inline::routes::result_call(&a.body, &r.slot))
+        {
+            let (receiver, args) = if path.is_some() {
+                let receiver = routes::receiver(ex, i, value)
+                    .map(|idx| l.actions[idx])
+                    .filter(|&id| l.b.plan().action(id).params.len == 1)
+                    .ok_or_else(|| LowerError {
+                        id: "route-result",
+                        message: "Use a receiving action on the routed editor that reads only local state and its result parameter.".into(),
+                        span: value.span(),
+                    })?;
+                (Some(receiver), l.b.args(&[]))
+            } else {
+                let code = l.expr_code(value, &inner, 0)?;
+                (None, l.b.args(&[code]))
+            };
+            l.b.route_result(l.actions[i], receiver, args);
+            return l.action_body(l.actions[i], &[assignment], &inner);
+        }
         l.action_body(l.actions[i], &a.body, &inner)
     };
     // A continuation can read the row item or visit that supplies its props.
@@ -836,17 +881,14 @@ fn lower_body<'a>(
         if let Some(key) = root_types.send_keys.get(&i) {
             let ty = l.ty_id(key)?;
             l.b.send_key(l.mutations[i], ty);
-            if let Some(sites) = &mut l.sites {
-                sites.send_key.get_or_insert(m.span);
-            }
-        }
-        if let Some((name, _)) = &m.then {
-            let action = l.actions[l.action_names[name.as_str()]];
-            l.b.set_mutation_then(l.mutations[i], action);
         }
         if let Some((name, _)) = &m.failed {
             let action = l.actions[l.action_names[name.as_str()]];
             l.b.set_mutation_failure(l.mutations[i], action);
+        }
+        if let Some((name, _)) = &m.then {
+            let action = l.actions[l.action_names[name.as_str()]];
+            l.b.set_mutation_then(l.mutations[i], action);
         }
     }
     // Each module event the root hears, and the action it runs (LLP 1133.004 D6).
@@ -925,6 +967,16 @@ fn lower_body<'a>(
     }
     l.host_transforms = tags::host_transform_recipients(l, view);
     if let Some(prep) = compiled {
+        let kept = l.expandable(prep, full_ex);
+        let (apart, in_canvas) = l.drawn_apart(prep, full_ex, &kept);
+        let boxed = !in_canvas.is_empty();
+        l.cx.apart = apart;
+        l.cx.in_canvas.extend(in_canvas);
+        let labelled = l.labelled_apart(&kept, full_ex);
+        l.cx.apart.extend(labelled);
+        if boxed || !l.cx.apart.is_empty() {
+            return Err(Vec::new());
+        }
         l.declare_component_defs(
             &prep.called,
             &prep.defs,
@@ -974,6 +1026,9 @@ fn lower_body<'a>(
                 l.sharing.arm = None;
                 l.b.set_slot_init(l.slots[i], init);
                 l.b.set_slot_owner(l.slots[i], id);
+                for &(_, anchor) in l.list_anchors.iter().filter(|(state, _)| *state == i) {
+                    l.b.set_slot_owner(anchor, id);
+                }
             }
         }
     }

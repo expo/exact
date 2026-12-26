@@ -665,10 +665,13 @@ fn multiline_edits_follow_the_mount_across_scene_changes() {
     for bad in [
         "\n1\na1 1 none measure\na",
         "insertText\n4\n🌊1 1 none measure\n🌊",
+        "insertText\n=5\n2 2 none measure\n🌊",
     ] {
         assert_eq!(send(&mut host, draft, bad), Verdict::AppRefused);
     }
-    assert_eq!(send(&mut host, draft, first), Verdict::Accepted);
+    // The size alone names the inserted text that ends the range.
+    let held = "insertFromPaste\n=4\n2 2 none measure\n🌊";
+    assert_eq!(send(&mut host, draft, held), Verdict::Accepted);
     host.apply(&Op::Present);
     assert!(host.scene.header.revision > draft.revision);
     let deletion = "deleteContentBackward\n0\n0 0 none measure\n";
@@ -785,6 +788,74 @@ fn change_only_text_uses_the_commit_handlers_arity() {
         session.slot(exact_plan::SlotsId(0)),
         Some(&exact_plan::Value::str("scalarrecord"))
     );
+}
+
+/// A covered screen stays mounted, and can hold the id that the screen over it uses.
+#[test]
+fn a_command_reaches_the_element_on_the_open_screen() {
+    use super::failure_tests::{Host, Op};
+    use crate::HostCommand;
+    use exact_engine_api::Engine;
+
+    let plan = contract::compile(
+        r#"
+routes nav
+  home "/"
+    item "/i/:id"
+  notfound
+component App
+  action deeper
+    nav = push(nav, path("item", "1"))
+  action find
+    focus("boat")
+  action seek(id: string)
+    scrollIntoView(id)
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0
+          button "Boat" id="boat"
+          if e.name == "home"
+            button "Keel" id="keel"
+      for id in ["boat", "keel", "mast"] key=id
+        button "Seek" press=seek(id) testId=`seek-${id}`
+      button "Deeper" press=deeper testId="deeper"
+      button "Find" press=find testId="find"
+"#,
+    )
+    .unwrap();
+    let mut h = Host::new(&plan);
+    h.engine.open("/").unwrap();
+    while h.apply(&Op::Present).starts_with("taken") {}
+    h.apply(&Op::Press("deeper"));
+    while h.apply(&Op::Present).starts_with("taken") {}
+    h.apply(&Op::Press("find"));
+    let commands = h.engine.take_host_commands();
+    let [HostCommand::Focus(mut node)] = commands[..] else {
+        panic!("{commands:?}");
+    };
+    let entries = h.scene.entries();
+    while !entries.iter().any(|(entry, ..)| entry.node == node) {
+        node = h.scene.parent(node).unwrap();
+    }
+    assert_eq!(node, entries.last().unwrap().0.node);
+
+    // The open screen has no keel and no screen has a mast.
+    let reveals = cfg!(any(
+        exact_host_appkit,
+        exact_list_reveals,
+        target_os = "ios"
+    ));
+    for (press, missed) in [
+        ("seek-boat", None),
+        ("seek-keel", Some("keel")),
+        ("seek-mast", Some("mast")),
+    ] {
+        h.apply(&Op::Press(press));
+        h.engine.take_host_commands();
+        let missed = missed.filter(|_| reveals).map(String::from);
+        assert_eq!(h.engine.take_missed_reveal(), missed, "{press}");
+    }
 }
 
 /// A collapsing title repeats its report with the entire stack still mounted.

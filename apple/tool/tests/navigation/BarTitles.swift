@@ -1,5 +1,10 @@
 import UIKit
 
+@MainActor var shownInSheet = true
+@MainActor func sheetEntry(_ host: SessionView, _ id: UInt32) -> ExactSceneEntry? {
+  shownInSheet ? ExactSceneEntry(visit: 2, node: id, outlet: 1, column: 0) : nil
+}
+
 // The harness links Chrome without the rest of the text presenter.
 func textWeight(_ value: UInt32) -> UIFont.Weight {
   value == 500 ? .medium : .bold
@@ -185,6 +190,119 @@ extension ChromeBarItemsMain {
     snap.chromeItems[22] = row
     snap.store.texts[button] = previous
     snap.subtitles[31] = subtitle
+    session.applyNavigationChrome(changed: true, coverage: [])
+  }
+
+  static func checkGround(_ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem) {
+    let own = snap.chromes[20]!
+    let page = session.controllers[2]!
+    let bar = page.navigationController!.navigationBar
+    let paper = page.view.backgroundColor
+    let (standard, edge) = (bar.standardAppearance, bar.scrollEdgeAppearance)
+    let material = standard.copy()
+    material.backgroundEffect = UIBlurEffect(style: .systemMaterial)
+    bar.standardAppearance = material
+    bar.scrollEdgeAppearance = nil
+    func faces(_ colour: UIColor, _ style: UIUserInterfaceStyle = .light)
+      -> [UINavigationBarAppearance?]
+    {
+      bar.overrideUserInterfaceStyle = style
+      if #available(iOS 17, *) { bar.updateTraitsIfNeeded() }
+      page.view.backgroundColor = colour
+      session.refreshBarGround(page, 20)
+      return [
+        item.standardAppearance, item.compactAppearance, item.scrollEdgeAppearance,
+        item.compactScrollEdgeAppearance,
+      ]
+    }
+    func white(_ face: UINavigationBarAppearance?) -> CGFloat? {
+      var white: CGFloat = -1
+      let ink = face?.titleTextAttributes[.foregroundColor] as? UIColor
+      ink?.getWhite(&white, alpha: nil)
+      return ink == nil || ink == .label ? nil : white
+    }
+    let black = faces(.black)
+    var onPage = [2, 3]
+    if #available(iOS 26, *) { onPage = [0, 1, 2, 3] }
+    check(
+      black.indices.allSatisfy { white(black[$0]) == (onPage.contains($0) ? 1 : nil) },
+      "a dark sheet must have a light title")
+    check(
+      black[0]?.backgroundEffect != nil && black[2]?.backgroundEffect == nil,
+      "a light title must keep the bar clear at the top")
+    check(faces(.red).allSatisfy { $0 == nil }, "a readable title must keep the system's colour")
+    check(faces(.black, .dark).allSatisfy { $0 == nil }, "a dark bar already has a light title")
+    let paperWhite = faces(.white, .dark)
+    check(onPage.allSatisfy { white(paperWhite[$0]) == 0 }, "a light sheet needs a dark title")
+    for system in [UIColor.systemBackground, .systemGroupedBackground, .clear] {
+      check(faces(system).allSatisfy { $0 == nil }, "a system sheet must keep the system's bar")
+    }
+    snap.chromes[20]?.title_mode = 0
+    snap.chromes[20]?.mode = 4
+    for (colour, ink) in [(UIColor.black, CGFloat(1)), (.red, nil)] as [(UIColor, CGFloat?)] {
+      check(
+        faces(colour).allSatisfy { $0?.backgroundColor == colour && white($0) == ink },
+        "an opaque bar must take the sheet's colour")
+    }
+    check(
+      faces(.black, .dark).allSatisfy { $0?.backgroundColor == .black && white($0) == nil },
+      "an opaque bar kept the title of the other scheme")
+    shownInSheet = false
+    check(
+      faces(.black).allSatisfy { $0?.backgroundColor != .black },
+      "a page outside a sheet coloured its bar")
+    shownInSheet = true
+    snap.chromes[20] = own
+    _ = faces(paper ?? .clear, .unspecified)
+    page.view.backgroundColor = paper
+    bar.standardAppearance = standard
+    bar.scrollEdgeAppearance = edge
+    session.applyNavigationChrome(changed: true, coverage: [])
+  }
+
+  static func checkBackground(_ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem) {
+    let scroll = UIScrollView()
+    let own = snap.chromes[20]!
+    session.views[77] = scroll
+    snap.chromes[20]?.scroll = 77
+    func faces(_ mode: UInt32) -> [UINavigationBarAppearance?] {
+      snap.chromes[20]?.mode = mode
+      session.applyNavigationChrome(changed: true, coverage: [])
+      return [
+        item.standardAppearance, item.compactAppearance, item.scrollEdgeAppearance,
+        item.compactScrollEdgeAppearance,
+      ]
+    }
+    func dimmed() -> Bool {
+      if #available(iOS 26, *) { return !scroll.topEdgeEffect.isHidden }
+      return true
+    }
+    check(
+      faces(3).allSatisfy {
+        $0 != nil && $0?.backgroundEffect == nil && $0?.backgroundColor == nil
+      },
+      "a clear bar must keep no background")
+    if #available(iOS 26, *) { check(!dimmed(), "a clear bar must not dim the page") }
+    snap.chromes[20]?.title_mode = 0
+    check(
+      faces(4).allSatisfy { $0?.backgroundColor == .systemBackground },
+      "an opaque bar must cover the page at every position")
+    if #available(iOS 26, *) {
+      snap.chromes[20]?.title_mode = 1
+      let large = faces(4)
+      check(
+        large[0]?.backgroundColor == .systemBackground && large[2] == nil,
+        "an opaque bar must not cover a large title")
+    }
+    check(dimmed(), "another bar must dim the page again")
+    _ = faces(3)
+    let transparent = faces(2)
+    check(
+      transparent[0] == nil && transparent[2]?.backgroundEffect == nil && dimmed(),
+      "a transparent bar must be clear at the top only")
+    check(faces(0).allSatisfy { $0 == nil }, "an automatic bar must keep no appearance of its own")
+    snap.chromes[20] = own
+    session.views[77] = nil
     session.applyNavigationChrome(changed: true, coverage: [])
   }
 
@@ -611,6 +729,8 @@ extension ChromeBarItemsMain {
       item.standardAppearance == nil && item.compactAppearance == nil
         && item.scrollEdgeAppearance == nil && item.compactScrollEdgeAppearance == nil,
       "clearing heading weight kept a styled appearance")
+    checkBackground(session, snap, item)
+    checkGround(session, snap, item)
     checkButtonOwners()
     checkLeadingTitle(session, snap, item)
   }

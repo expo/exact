@@ -1,5 +1,6 @@
-//! `lh` is the used line height of the element that a length is written on.
-use super::super::{find, host, present, Engine, Event, Snapshot, Verdict, VIEWPORT};
+//! `lh` is the used line height of the element that a length is written on. A line height in `em` or
+//! percent is a length of the element that states it, and a bare number is a multiple.
+use super::super::{find, host, present, receipt, Engine, Event, Snapshot, Verdict, VIEWPORT};
 
 const DEFINITIONS: &str = r#"component App
   state size = SIZE
@@ -189,4 +190,262 @@ fn a_host_reads_the_padding_that_a_line_gives() {
         let (face, _) = scene.row::<exact_scene::ButtonFace>(node).unwrap();
         assert_eq!((face.inset_left, face.flags & 15), (48., 8));
     }
+}
+
+/// Children inherit the length that `em` or a percentage makes of the font size, and a number as
+/// it is (CSS Inline 3 §4.2). The line heights are Chromium's.
+#[test]
+fn children_inherit_the_length_of_an_em_and_the_multiple_of_a_number() {
+    // The value and how state writes it. Then the line of the box, and those of a child of 40 px
+    // and of 10 px, with a box of 20 px and after it grows to 30 px.
+    let table = [
+        ("1.5", "n", [[30., 60., 15.], [45., 60., 15.]]),
+        ("\"1.5em\"", "`${n}em`", [[30.; 3], [45.; 3]]),
+        ("\"150%\"", "`${n * 100}%`", [[30.; 3], [45.; 3]]),
+        ("\"24px\"", "`${n * 16}px`", [[24.; 3], [24.; 3]]),
+    ];
+    for (literal, live, expected) in table {
+        for value in [literal, live] {
+            let source = format!(
+                r#"component App
+  state n = 1.5
+  state size = 20
+  action grow
+    size = 30
+  view
+    column font-size=size line-height={value}
+      view height="1lh" testId="own"
+      view height="1lh" font-size=40 testId="larger"
+      view height="1lh" font-size=10 testId="smaller"
+      button "Grow" testId="grow" press=grow
+"#
+            );
+            let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{e}"));
+            let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            for lines in expected {
+                // Lines in px stay as they are, and then there is no new frame.
+                if let Some(revision) = engine.take_revision().unwrap() {
+                    scene.apply(&revision).unwrap();
+                    engine.acknowledge(receipt(revision.header));
+                }
+                let heights = ["own", "larger", "smaller"].map(|id| {
+                    let node = find(&mut engine, id).unwrap();
+                    scene.item(node).unwrap().node.height
+                });
+                assert_eq!(heights, lines, "{value}");
+                let node = find(&mut engine, "grow").unwrap();
+                assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+            }
+        }
+    }
+}
+
+/// Lines as high as their font without a line height, and one below zero with room between them.
+struct Lines;
+impl exact_engine_api::StyledPlatform for Lines {
+    fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> exact_engine_api::Metrics {
+        let style = &r.runs[0].style;
+        let font = style.font_size;
+        let lines = r.runs[0].text.split('\n').count() as f32;
+        let (line, gap) = match style.line_height {
+            Some(both) if both < 0. => {
+                let line = both.to_bits() >> 15 & 0xffff;
+                let line = if line == 0 { font } else { line as f32 / 64. };
+                (line, (both.to_bits() & 0x7fff) as f32 / 64.)
+            }
+            height => (height.unwrap_or(font), 0.),
+        };
+        exact_engine_api::Metrics::new(20., line * lines + gap * (lines - 1.), line)
+    }
+}
+
+/// A text style brings a line height, and the gap leaves that alone as well.
+#[test]
+fn a_gap_adds_room_to_the_lines_of_a_text_style() {
+    let source = r#"component App
+  state gap = 0
+  action widen
+    gap = 4
+  view
+    column
+      column font="-exact-body" line-height=`-exact-gap(${gap}px)`
+        text "One" testId="one"
+        text "One\ntwo\nthree" testId="three"
+        text "One\ntwo\nthree" font-size=34 testId="larger"
+        text "One\ntwo\nthree" font-size="-exact-title1" testId="title"
+        text "One\ntwo\nthree" line-height="24px" testId="own"
+      column line-height=`-exact-gap(${gap}px)`
+        text "One\ntwo\nthree" font-size="-exact-title1" testId="loose"
+        text "One\ntwo\nthree" font="-exact-title1" testId="shorthand"
+      column line-height=1.5
+        text "One\ntwo\nthree" font-size=20 line-height=`-exact-gap(${gap}px)` testId="declared"
+      button "Widen" testId="widen" press=widen
+"#;
+    let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e}"));
+    let mut inputs = host(VIEWPORT);
+    inputs.platform = Box::new(Lines);
+    inputs.column = exact_core_plan::StyleColumn::Ios;
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, inputs).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let ids = [
+        "one",
+        "three",
+        "larger",
+        "title",
+        "own",
+        "loose",
+        "shorthand",
+        "declared",
+    ];
+    let heights = |engine: &mut exact_core_engine::CoreEngine, scene: &Snapshot| {
+        ids.map(|id| scene.item(find(engine, id).unwrap()).unwrap().node.height)
+    };
+    let without = heights(&mut engine, &scene);
+    // iOS sets a body text of 16 px on lines of 21 px.
+    assert_eq!(without[..2], [21., 63.]);
+    let node = find(&mut engine, "widen").unwrap();
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    engine.run();
+    scene
+        .apply(&engine.take_revision().unwrap().unwrap())
+        .unwrap();
+    let with = heights(&mut engine, &scene);
+    // A `font` starts a new line height and a declared one replaces the gap, as in CSS.
+    let room = [0., 8., 8., 8., 0., 8., 0., 8.];
+    for (i, id) in ids.iter().enumerate() {
+        assert!(
+            (with[i] - without[i] - room[i]).abs() < 0.1,
+            "{id}: {with:?} {without:?}"
+        );
+    }
+    assert_eq!(
+        without[7], 60.,
+        "the lines of the font replace the declared 1.5"
+    );
+}
+
+/// `lh` is a line and the room after it.
+#[test]
+fn a_gap_leaves_a_line_the_height_of_its_font() {
+    let source = r#"component App
+  state gap = 4
+  action widen
+    gap = 6
+  action close
+    gap = 0
+  view
+    column font-size=20 line-height=`-exact-gap(${gap}px)`
+      view height="1lh" testId="own"
+      view height="1lh" line-height="normal" testId="own-font"
+      column font-size=40
+        view height="1lh" testId="larger"
+        view height="1lh" line-height="normal" testId="larger-font"
+        text "One\ntwo\nthree" testId="text"
+      button "Widen" testId="widen" press=widen
+      button "Close" testId="close" press=close
+"#;
+    let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e}"));
+    let mut inputs = host(VIEWPORT);
+    inputs.platform = Box::new(Lines);
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, inputs).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    // The font is 40 px, and a line without a height is as high as that.
+    let measured = |gap: f32| 3. * 40. + 2. * gap;
+    for (gap, next) in [(4., "widen"), (6., "close"), (0., "widen")] {
+        let mut height = |id| {
+            let node = find(&mut engine, id).unwrap();
+            scene.item(node).unwrap().node.height
+        };
+        assert_eq!(height("own"), height("own-font") + gap);
+        assert_eq!(height("larger"), height("larger-font") + gap);
+        assert!(height("own-font") < height("larger-font"));
+        assert_eq!(height("text"), measured(gap), "{gap}");
+        let node = find(&mut engine, next).unwrap();
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        present(&mut engine, &mut scene);
+    }
+}
+
+/// No host links the lines for a word that the plan does not hold.
+#[test]
+fn a_gap_that_the_plan_cannot_foresee_leaves_the_line_height() {
+    for (action, height) in [
+        ("`${start}gap(4px)`", 20.),
+        ("`-exact-gap(${room}px)`", 44.),
+    ] {
+        let source = format!(
+            r#"component App
+  state start = "-exact-"
+  state room = 4
+  state height = "20px"
+  action open
+    height = {action}
+  view
+    column font-size=40 line-height=height
+      view height="1lh" testId="own"
+      button "Open" testId="open" press=open
+"#
+        );
+        let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{e}"));
+        let mut inputs = host(VIEWPORT);
+        inputs.platform = Box::new(Lines);
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, inputs).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        present(&mut engine, &mut scene);
+        let own = find(&mut engine, "own").unwrap();
+        assert_eq!(scene.item(own).unwrap().node.height, 20.);
+        let node = find(&mut engine, "open").unwrap();
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        engine.run();
+        if let Some(revision) = engine.take_revision().unwrap() {
+            scene.apply(&revision).unwrap();
+        }
+        assert_eq!(scene.item(own).unwrap().node.height, height, "{action}");
+    }
+}
+
+/// The length follows the font size that a text style or the reader's text size gives.
+#[test]
+fn a_line_in_ems_follows_a_text_style_and_the_readers_text_size() {
+    let source = r#"component App
+  view
+    column
+      column line-height="1.5em"
+        view height="1lh" testId="body"
+        view height="1.5em" testId="body-size"
+      column font-size="-exact-title1" line-height="150%"
+        view height="1lh" testId="title"
+        view height="1.5em" testId="title-size"
+"#;
+    let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e}"));
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let mut lines = |engine: &mut exact_core_engine::CoreEngine| {
+        present(engine, &mut scene);
+        let ids = ["body", "body-size", "title", "title-size"];
+        let [body, body_size, title, title_size] = ids.map(|id| {
+            let node = find(engine, id).unwrap();
+            scene.item(node).unwrap().node.height
+        });
+        assert_eq!([body, title], [body_size, title_size]);
+        [body, title]
+    };
+    let before = lines(&mut engine);
+    let larger = exact_engine_api::Viewport {
+        font: VIEWPORT.font * 2.,
+        ..VIEWPORT
+    };
+    assert_eq!(engine.resize(larger), Verdict::Accepted);
+    let after = lines(&mut engine);
+    assert!(before[0] < before[1] && before[0] < after[0] && before[1] < after[1]);
 }

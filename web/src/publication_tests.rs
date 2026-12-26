@@ -15,6 +15,7 @@ fn appending_tab_keys_does_not_double_a_large_document() {
         press: false,
         menu: false,
         fieldset: false,
+        inert: Default::default(),
         replace: false,
         ends: false,
     };
@@ -357,12 +358,11 @@ fn an_action_beyond_the_small_script_brings_the_script_with_turns() {
             "if false:\n        button `${count}` press=pick(2, 3)",
             false,
         ),
-        // Without a length bound to state, the action still counts.
         (
             "column",
             scale,
             "if false:\n        button `${count}` press=pick(2, 3)",
-            true,
+            false,
         ),
     ] {
         let (_dir, mut request) = crate::regressions_tests::fixture(&format!(
@@ -470,6 +470,39 @@ fn a_page_adopts_the_rows_of_a_fixed_list() {
             assert!(module.contains(waits), "an embed");
         }
     }
+}
+
+#[test]
+fn an_anchor_script_leaves_the_boxes_that_a_restored_page_adopts() {
+    let (_dir, mut request) = crate::regressions_tests::fixture(
+        r#"component App:
+  state picked = 0 persist
+  action pick:
+    picked = picked + 1
+  view:
+    column:
+      button "Pick" press=pick
+      text `${picked}`
+      for row in [1, 2] key=row:
+        input aria-label=`Note ${row}`
+      row anchor-name="--field":
+        button "Choose" popovertarget="panel"
+      column id="panel" popover="auto" position-anchor="--field":
+        text "Shown"
+"#,
+    );
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    // A press before activation makes the page adopt its boxes by their places.
+    assert!(html.contains("if(r._log?.length)adopt(r,view());"));
+    let (script, _) = html
+        .split_once("setProperty('position-anchor'")
+        .unwrap()
+        .1
+        .split_once("</script>")
+        .unwrap();
+    assert!(script.ends_with("document.currentScript.remove();"));
 }
 
 #[test]

@@ -132,17 +132,38 @@ extension ExactMacAppDelegate {
       until("focus hides search") { scene.text(find("focusPair")) == "closed,closed" }
       precondition(dialogs.openDialogIds.isEmpty)
     }
+    let menus = host.menuHostStorage as! MacMenuHost
+    func shortcut(_ key: String) -> Bool {
+      menus.dispatchShortcut(MacKeyChord.parse(key)!)
+    }
+    guard !shortcut("D") else { fatalError("closed popover took a letter") }
+    for (index, key) in ["Control+D", "Meta+D", "ArrowDown"].enumerated() {
+      precondition(shortcut(key), key)
+      until(key) { scene.text(find("letters")) == String(index + 1) }
+    }
     press("anchor")
     check("5/4/1", open: true)
+    precondition(shortcut("D"))
+    until("popover letter") { scene.text(find("letters")) == "4" }
     dialogs.popoverClosedByPlatform(popover)
     dialogs.popoverClosedByPlatform(popover)
     check("5/5/1", open: false)
+    precondition(!shortcut("D"))
     press("reopen")
     check("6/5/1", open: true)
     press("remove")
     until("removed") { scene.node(popover) == nil }
     dialogs.popoverClosedByPlatform(popover)
     precondition(dialogs.openDialogIds.isEmpty && scene.text(counts) == "6/5/1")
+    for (row, letters) in [("delete", "4"), ("rename", "5")] {
+      press("item")
+      until("item menu") { dialogs.openDialogIds == [find("itemMenu")] }
+      press(row)
+      until("dialog from \(row)") { dialogs.openDialogIds == [sheet] }
+      until("action of \(row)") { scene.text(find("letters")) == letters }
+      dialogs.dismissDialog(sheet, notifyClose: true)
+      until("closed dialog") { dialogs.openDialogIds.isEmpty }
+    }
     window.resignKey()
     precondition(menu() == nil)
   }
