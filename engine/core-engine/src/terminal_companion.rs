@@ -448,6 +448,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_event(node, if cancel { Cancel } else { Close }, None)
     }
 
+    /// Whether an item opens the dialog (LLP 1259.003).
+    pub fn binds_dialog(&self, node: u32) -> bool {
+        let close = self
+            .mounted_node(node)
+            .and_then(|(session, id)| session.handler_row(id, EventKind::Close));
+        close.is_some_and(|row| exact_core_plan::closes_bound_dialog(&self.plan, &row))
+    }
+
     pub fn terminal_handles_field(&self, node: u32, action: &FieldAction) -> bool {
         use EventKind::{Blur, Focus};
         let Some((session, id)) = self.mounted_node(node) else {

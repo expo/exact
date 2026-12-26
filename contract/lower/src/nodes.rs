@@ -308,9 +308,7 @@ impl Lowerer<'_> {
                 if let Some(sites) = &mut self.sites {
                     sites.dialog_bind.get_or_insert(a.span);
                 }
-                if self.profile == Profile::Terminal
-                    || self.cx.shortcut_platform.is_some_and(|host| host != "web")
-                {
+                if self.profile == Profile::Terminal || self.cx.shortcut_platform == Some("tvos") {
                     return err("lower-attr-tag", "This host does not support dialog `bind`. Use an explicit confirmation view.", a.span);
                 }
                 let mut owner = arm;
