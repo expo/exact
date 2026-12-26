@@ -896,9 +896,14 @@ fn compiled_plan_and_app_bindings_decide_reuse() {
     let (compatible, report) = requirements(&app, &config, dir, false);
     assert!(compatible, "{report}");
     assert!(requirements(&app, &config, dir, true).1["missing"] == serde_json::json!(["worlds"]));
-    for file in ["app.ts", "delivery.json"] {
-        fs::write(dir.join(file), "").unwrap();
-        assert!(!requirements(&app, &config, dir, false).0);
+    let actor = r#"{"app":{"id":"org.example.hello","name":"Hello"},"dataActor":{"scope":"session-reset","sources":["notes"]}}"#;
+    for (file, text, binding) in [
+        ("delivery.json", "", "delivery"),
+        ("app.json", actor, "data_actor"),
+    ] {
+        fs::write(dir.join(file), text).unwrap();
+        let (_, report) = requirements(&app, &config, dir, false);
+        assert_eq!(report["missing"], serde_json::json!([binding]));
         fs::remove_file(dir.join(file)).unwrap();
     }
     config.store = true;
@@ -1003,7 +1008,7 @@ fn missing_native_features_prevent_reuse() {
     app.dialog_commands = false;
     assert!(app.capabilities().is_subset(&host.capabilities()));
     app.prepare_editor = true;
-    app.archive_plan.clipboard_writer = true;
+    app.archive_plan.wakelock = true;
     app.archive_plan.mac_table = true;
     let missing = app
         .capabilities()
@@ -1012,9 +1017,9 @@ fn missing_native_features_prevent_reuse() {
         .collect::<Vec<_>>();
     assert_eq!(
         missing,
-        ["core.clipboard_writer", "core.mac_table", "prepare_editor"]
+        ["core.mac_table", "core.wakelock", "prepare_editor"]
     );
-    app.widen("14.0");
+    assert!(app.widen(&crate::MacosAppConfig::defaults_for("trial")));
     assert_eq!(app.archive_plan.uikit, Default::default());
     assert!(app.capabilities().contains("core.mac_table"));
     app.reader_navigations.push(1);

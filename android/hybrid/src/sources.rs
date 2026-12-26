@@ -98,9 +98,9 @@ pub(crate) struct SourceCalls {
 }
 
 impl Session {
-    /// Check the auth fence before accepting any worker reply.
+    /// Take what other windows did before accepting any worker reply.
     pub fn owner_wake(&mut self, now_ms: u64) -> bool {
-        self.sync_auth_fence_at(now_ms) || self.dispatch_sources(now_ms)
+        self.wake_window(now_ms) || self.dispatch_sources(now_ms)
     }
 
     pub(crate) fn dispatch_sources(&mut self, now_ms: u64) -> bool {

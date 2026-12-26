@@ -4,6 +4,7 @@
 plan_answers \
     --has-accent-color \
     --has-access-actions \
+    --has-access-sets \
     --has-app-sources \
     --has-atom-faces \
     --has-atom-press \
@@ -80,6 +81,7 @@ plan_answers \
     --has-set-scheme \
     --has-share \
     --has-shared-elements \
+    --has-shared-settings \
     --has-sizing-titles \
     --has-slider \
     "--has-sounds=$app_dir/app.json" \
@@ -104,6 +106,7 @@ plan_answers \
 read -r \
     has_accent_color \
     has_access_actions \
+    has_access_sets \
     has_ibc \
     has_atoms \
     has_atom_press \
@@ -180,6 +183,7 @@ read -r \
     has_set_scheme \
     has_share \
     has_shared_elements \
+    has_shared_settings \
     has_sizing_titles \
     has_slider \
     sound_session \

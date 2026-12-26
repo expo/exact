@@ -4,7 +4,7 @@
 
 use super::cell::{own_layout, text_lines, texts};
 use super::value::{box_rows, cut, written};
-use super::{attr, hidden, n, s, ClassRows, SECONDARY};
+use super::{attr, count, hidden, n, s, ClassRows, SECONDARY};
 use contract_syntax::{Attr, Expr, Node, Span};
 
 /// Marks the box around a laid out pair.
@@ -62,7 +62,7 @@ pub(super) fn ends(row: &Node, class: ClassRows<'_>) -> bool {
     let Node::Element { children, .. } = row else {
         return false;
     };
-    place(row, class).is_some_and(|at| children[at + 1..].iter().all(hidden))
+    place(row, class).is_some_and(|at| children[at + 1..].iter().all(|c| hidden(c) || count::is(c)))
 }
 
 /// `row` with its pair laid out as a value cell, if it has one.

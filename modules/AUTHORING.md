@@ -723,11 +723,11 @@ TypeScript imports use the declared operation name. Since
 Use `Uint8Array` for bytes. Keep `read` operations, subscriptions,
 published values and view bindings in Contract.
 
-On iOS and macOS, a Swift operation can throw `ModuleCallError.busy` or
-`ModuleCallError.invalidArgument`. In an app session, check the rejected
-error's `code` in TypeScript or `Failure.code` in Contract for `busy` or
-`invalidArgument`. For example, offer a retry for `busy`. The resource,
-field and detail stay private. Other Swift errors have no TypeScript code
+On iOS and macOS, a Swift operation can throw `ModuleCallError.busy`,
+`ModuleCallError.invalidArgument` or `ModuleCallError.permissionDenied`. In an
+app session, check the rejected error's `code` in TypeScript or `Failure.code`
+in Contract for `busy`, `invalidArgument` or `PermissionDenied`. For example,
+offer a retry for `busy`. The resource, field and detail stay private. Other Swift errors have no TypeScript code
 and use `error` in Contract. An iOS background handler receives the same
 TypeScript codes. When a provider throws, both callers receive the
 message `native provider declined the request`.

@@ -138,6 +138,46 @@ host_tool() {{ :; }}
 
 #[cfg(unix)]
 #[test]
+fn a_build_that_compiles_the_host_again_says_why() {
+    let script = include_str!("../build.sh");
+    let from = script.find("# Cargo compiles the host again").unwrap();
+    let to = from + script[from..].find("\nif [ \"$installed\" = 1 ]").unwrap();
+    let block = &script[from..to];
+    let done = script.lines().find(|l| l.contains(": > \"$compiled\""));
+    let done = done.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let build = |flags: &str, links: &str| {
+        std::fs::write(dir.path().join("links.rs"), links).unwrap();
+        let probe = format!(
+            "set -eu; exec 3>&1; storage=$PWD stage=$PWD/stage links=links.rs installed=0 \
+             profile=host-dev cargo_feature_flags= rustflags='{flags}'; mkdir -p stage\n\
+             {block}\n{done}\ncp \"$links\" core-links.rs"
+        );
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", &probe])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let first = build("--cfg exact_native", "a");
+    assert!(first.contains("takes a few minutes") && !first.contains("last one"));
+    let feature = build("--cfg exact_native --cfg exact_motion", "a");
+    assert!(
+        feature.ends_with("only the last one has: motion\n"),
+        "{feature}"
+    );
+    assert_eq!(build("--cfg exact_native --cfg exact_motion", "a"), "");
+    let links = build("--cfg exact_native --cfg exact_motion", "b");
+    assert!(
+        links.starts_with("Compiling part of the Android host again"),
+        "{links}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn hybrid_link_keeps_the_version_script_path_in_one_argument() {
     let script = include_str!("../build.sh");
     let helper = &script[script.find("run_locked_cdylib_build() {").unwrap()..];
@@ -700,6 +740,18 @@ for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/
     host_product classes load
 done
 (JAVA_TOOL_OPTIONS=-Xmx256m miss untracked)
+KOTLINC="$root/kotlinc" host_product classes load
+printf session > "$stage/SoundSession.kt"
+printf '%s\0' "$root/Host.kt" "$stage/SoundSession.kt" > "$stage/kt-sources.list"
+miss generated-added
+host_product classes save
+mv "$stage" "$root/next stage"
+stage="$root/next stage"
+printf '%s\0' "$root/Host.kt" "$stage/SoundSession.kt" > "$stage/kt-sources.list"
+host_product classes load
+printf changed > "$stage/SoundSession.kt"
+miss generated-source
+printf '%s\0' "$root/Host.kt" > "$stage/kt-sources.list"
 touch World.java
 printf '%s\0' "$root/World.java" > "$stage/java-sources.list"
 miss java-added
@@ -708,6 +760,17 @@ host_product classes load
 printf changed > World.java
 miss java-source
 : > World.java
+for home in kotlin brew/libexec; do
+    mkdir -p "$home/bin" "$home/lib" brew/bin
+    touch "$home/bin/kotlinc" "$home/lib/kotlin-compiler.jar" brew/bin/kotlinc
+    kotlin_compiler_cp="" kotlinc="$root/${{home%/libexec}}/bin/kotlinc"
+    miss "$home"
+    host_product classes save
+    host_product classes load
+    printf changed > "$home/lib/kotlin-compiler.jar"
+    miss "compiler in $home"
+done
+host_product classes save
 printf damaged >> target/android/host.classes
 miss damaged
 printf changed > Host.kt

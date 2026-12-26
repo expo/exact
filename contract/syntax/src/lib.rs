@@ -81,7 +81,7 @@ pub use parser::{
     is_launch, is_reserved, parse, parse_source, parse_source_all, parse_source_partial,
     parse_source_partial_raw, same_launch, Partial, SyntaxError,
 };
-pub use platform_arms::select_platform;
+pub use platform_arms::{platform_view, select_platform};
 pub use sequence::Sequence;
 pub use share::share_calls;
 pub use spans::VisitSpans;

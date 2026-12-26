@@ -582,7 +582,10 @@ pub(super) fn check_command(
             Some(owner) if owner != component => format!(
                 "`{name}` is an action of `{owner}`, not in `{component}`'s scope; pass it as an `action` prop or `provide` it"
             ),
-            None if matches!(name, "showNotification" | "closeNotification" | "setAppBadge" | "clearAppBadge") => format!(
+            None if matches!(name, "setAppBadge" | "clearAppBadge") => format!(
+                "`{name}` is an operation of a package; add `use {name} from \"@exact/notifications\"`"
+            ),
+            None if matches!(name, "showNotification" | "closeNotification") => format!(
                 "`{name}` is not a built-in host command; Exact's `@exact/notifications` package provides `scheduleLocal`, `subscribePush`, and `unsubscribePush` (`modules/registry/declarations/notifications.json`)"
             ),
             _ => format!(
