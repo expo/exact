@@ -103,6 +103,12 @@ impl<
         self.asked_window.take()
     }
 
+    /// `true` when the app wants its window to fill the display, `false` when it wants it back.
+    #[cfg(feature = "full-screen")]
+    pub fn take_screen(&mut self) -> Option<bool> {
+        self.asked_screen.take()
+    }
+
     /// Refill a locally drawn list before resolving the press. Only the
     /// final state is frozen. The list program excludes scroll handlers.
     #[cfg(feature = "desktop")]
@@ -303,6 +309,10 @@ impl<
             ("hideWindow", _) => self.asked_window = Some(false),
             #[cfg(feature = "kept-window")]
             ("focus", None) => self.asked_window = Some(true),
+            #[cfg(feature = "full-screen")]
+            ("requestFullscreen" | "exitFullscreen", _) => {
+                self.asked_screen = Some(name == "requestFullscreen");
+            }
             #[cfg(feature = "web-links")]
             ("setScheme", Some(scheme)) => {
                 self.scheme = match scheme {

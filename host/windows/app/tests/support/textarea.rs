@@ -3,7 +3,7 @@ use windows::Win32::Graphics::Gdi::{
     ClientToScreen, CreateRectRgn, DeleteObject, GetWindowRgn, RectInRegion,
 };
 
-unsafe fn focus(window: &Window) -> Result<HWND> {
+pub(super) unsafe fn focus(window: &Window) -> Result<HWND> {
     until("Note", || window.find("Note")).SetFocus()?;
     Ok(until("the editor", || {
         let child = FindWindowExW(Some(window.hwnd), None, None, None).ok()?;
