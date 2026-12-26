@@ -804,8 +804,9 @@ pub(crate) fn select_with_modules(
     let keys = exact_core_plan::native_tables::key_listeners(plan);
     let keyboard = s.key_capture || s.shortcuts || keys.any;
     s.editor_keys = s.field && s.key_capture || keys.editor;
-    s.held_keys =
-        s.editor_keys || s.keyboard_navigation || s.archive_plan.list_selection && keys.any;
+    s.held_keys = s.editor_keys
+        || s.keyboard_navigation
+        || s.archive_plan.list_selection && (s.key_capture || keys.any);
     s.select_text = s.host_commands && command("selectText");
     let can_focus = s.select_text
         || s.replace_text
