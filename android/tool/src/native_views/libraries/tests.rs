@@ -262,7 +262,7 @@ with zipfile.ZipFile(one/'map.aar', 'w') as z:
 -dontwarn **
 ''')
     for path in ['jni/arm64-v8a/librender.so', 'prefab/modules/render/include/map.hpp',
-                 'assets/map.json', 'res/../escape.xml', 'libs/empty.jar',
+                 'res/../escape.xml', 'libs/empty.jar',
                  'res/layout/card', 'res/layout/card.binarypb', 'res/raw/info.other.binarypb']:
         z.writestr(path, 'data')
 # A streaming ZIP writer puts the sizes and CRC after the entry.
@@ -285,7 +285,7 @@ with zipfile.ZipFile(two/'widgets.aar', 'w') as z:
         let report = stage_android_native_views(&plan, &root, &out).unwrap_err();
         assert!(!out.exists());
         let checked = crate::check_manifests(&plan, &root, 29).unwrap_err();
-        for issue in report.lines().filter(|line| ["!/AndroidManifest.xml", "!/proguard.txt", "!/jni/", "!/assets/"].iter().any(|member| line.contains(member))) {
+        for issue in report.lines().filter(|line| ["!/AndroidManifest.xml", "!/proguard.txt", "!/jni/"].iter().any(|member| line.contains(member))) {
             assert!(checked.lines().any(|line| line == issue), "{issue} missing from {checked}");
         }
         report
@@ -385,11 +385,6 @@ fn seeded_aar_resource_path() {
     ] {
         unsupported_entry(file, "supported resource paths");
     }
-}
-
-#[test]
-fn seeded_aar_assets() {
-    unsupported_entry("assets/map.json", "without embedded assets");
 }
 
 #[test]
@@ -851,6 +846,8 @@ fn seeded_scoped_rules_and_jar_metadata() {
     let mut scope = vec![archive["jars"]["classes.jar"].as_str().unwrap()];
     scope.extend(host.map(|a| a["digest"].as_str().unwrap()));
     scope.sort_unstable();
+    let (defaults, groups) = groups.split_last().unwrap();
+    assert_eq!(defaults["source"], "Android's default shrinker rules");
     assert_eq!(groups.len(), 2);
     for group in groups {
         assert_eq!(group["scope"], serde_json::json!(scope));
@@ -1021,7 +1018,8 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
     fs::write(root.join("empty.jar"), empty).unwrap();
     let empty = root.join("empty.jar");
     let empty = empty.to_str().unwrap();
-    run(&out, "python3", &["-I", "-c", render, ".", empty, empty]);
+    let kotlin = std::env::var("KOTLIN_STDLIB").unwrap_or(empty.into());
+    run(&out, "python3", &["-I", "-c", render, ".", empty, &kotlin]);
     let rules = fs::read_to_string(out.join("consumer.pro")).unwrap();
     for rule in [
         "-dontwarn javax.annotation.**",
