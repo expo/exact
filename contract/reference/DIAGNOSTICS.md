@@ -6760,7 +6760,7 @@ component App:
 ```
 
 ```text
-12:13 warning [lower-delete-row] `delete=` is a list row's swipe to delete, and this element is no row of a `list`, so it does nothing here: put it on a row of a grouped list's `section`, or on a row of a `list` whose rows go down the page (docs/recipes/list-rows.md)
+12:13 warning [lower-delete-row] `delete=` is a list row's swipe to delete, and this element is no row of a `list`, so it does nothing here: put it on a row of a grouped list's `section`, or on a row of a `list` whose rows go down the page. The web, Linux and Windows refuse it there (docs/recipes/list-rows.md)
 ```
 
 ### `lower-details`
@@ -8349,7 +8349,7 @@ component App:
 ```
 
 ```text
-14:11 warning [lower-row-delete-button] if this button deletes the row, write `delete=<its press>` on the row and iOS offers it as a swipe (docs/recipes/list-rows.md)
+14:11 warning [lower-row-delete-button] if this button deletes the row, write `delete=<its press>` on the row and iOS, macOS and Android offer it as a swipe; the web, Linux and Windows refuse `delete` (docs/recipes/list-rows.md)
 ```
 
 ### `lower-row-lookup`
@@ -9000,23 +9000,6 @@ component A:
 5:19 [lower-timeline-row] `keyframes ring` animates `r`, and this `animation` follows an `animation-timeline`: a timeline drives paint rows only (opacity, translate, scale, rotate, the colours, box-shadow), never layout or geometry
 ```
 
-### `lower-timer-computed`
-
-```contract
-component App:
-  state delay = 250
-  action retry:
-    delay = delay * 2
-  task backoff mount:
-    after(delay, retry)
-  view:
-    text delay.toString()
-```
-
-```text
-6:11 [lower-timer-computed] Give `task backoff` a `when` or `key=` to read the delay when it arms. For a mount task, write a literal such as `after(1000, …)`.
-```
-
 ### `lower-timer-interval`
 
 ```contract
@@ -9032,23 +9015,6 @@ component A:
 
 ```text
 6:5 [lower-timer-interval] `every` needs a whole number of milliseconds, at least 1; given 0: a tick each display frame is `every(frame, …)`
-```
-
-### `lower-timer-literal`
-
-```contract
-component A:
-  state n = 1
-  action tick:
-    n = n + 1
-  task t mount:
-    every(n, tick)
-  view:
-    text "a"
-```
-
-```text
-6:11 [lower-timer-literal] `every` needs a literal interval such as `every(1000, …)`. For a delay that changes between attempts, use `after(delay, action)` on a task keyed by the attempt.
 ```
 
 ### `lower-timer-wait`
@@ -10120,7 +10086,7 @@ component A:
 ```
 
 ```text
-[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, prefersColorScheme, colorGamut, dynamicRange, displayMode, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, gpuTier, accessibilityTextSize, update
+[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, prefersColorScheme, colorGamut, dynamicRange, displayMode, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, gpuTier, accessibilityTextSize, update
 ```
 
 ### `bake-zero-size`
@@ -11681,9 +11647,9 @@ a snapshot has no timer or `every`; return dated entries from the refresh functi
 ### `snapshot-viewport`
 
 ```text
-`snapshot_viewport.segments` needs a list of a declared rectangle record; declare `segments: …[]` and `type … = { x: number, y: number, width: number, height: number }`
-`snapshot_viewport.segments`: `….…` is `number` in the viewport fact; declare it `…: number`
-`snapshot_viewport.segments`: `…` has a field `…` the viewport fact does not supply; use only `x`, `y`, `width` and `height`
+`snapshot_viewport.…` needs …; declare `…: ……` and `type … = { …: number }`
+`snapshot_viewport.…`: `….…` is `number` in the viewport fact; declare it `…: number`
+`snapshot_viewport.…`: `…` has a field `…` the viewport fact does not supply; use only `…` and `…`
 `…` is declared with another shape in `…`; every component reads the family's size through one shape
 `…` needs a declared shape of the viewport's fields: declare `type … = { width: number, height: number }`
 `…` needs its shape: `inject` with `…: <shape>` of `width` and `height`

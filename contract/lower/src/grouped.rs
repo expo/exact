@@ -902,10 +902,6 @@ fn separator(separated: bool, span: Span) -> Option<Attr> {
     })
 }
 
-fn s_val(value: &str, span: Span) -> Expr {
-    Expr::Str(value.into(), span)
-}
-
 /// A row and its direct parts: a cell's metrics (on iOS 52 high, 16 in, the
 /// text at 56 after an icon; on the Mac 36 high with 10 around its content),
 /// its separator, the icon, a value or subtitle in the secondary colour, an
@@ -1077,15 +1073,16 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
     // its push button: the button's height, its title at the button's
     // padding and no wider than its words, and `appearance`, which is how a
     // host is told the platform draws it. Elsewhere each is the row's own.
-    let destructive = tag == "button" && attrs.iter().any(|a| a.name == "destructive");
-    let button = |row: &str, pushed: &str, plain: Expr| -> Attr {
-        attr(
-            row,
-            flagged(attrs, "destructive", mv(pushed, span), plain, span),
-            span,
-        )
-    };
-    let unset = || Expr::Str("unset".into(), span);
+    // A button keeps one shape while the app runs: under a computed flag the
+    // row keeps its own, and only its ink changes.
+    let destructive = tag == "button"
+        && matches!(
+            attrs.iter().rev().find(|a| a.name == "destructive"),
+            Some(Attr {
+                value: Expr::Bool(true, _),
+                ..
+            })
+        );
     // The row's content starts at its inset; a leading symbol stands there
     // and its text after it, where the line under the row starts too
     // (`Kernel::grouped_separator`), so an author's start padding moves all
@@ -1158,7 +1155,7 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
         s("align-items", "center", span),
         m("gap", "row-gap", span),
         if destructive {
-            button("min-height", "button-min-height", row_height)
+            m("min-height", "button-min-height", span)
         } else {
             attr("min-height", row_height, span)
         },
@@ -1186,30 +1183,12 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
     // button's box instead, at the row's inset and the button's padding.
     if destructive {
         sheet.extend([
-            button("box-sizing", "button-box-sizing", s_val("border-box", span)),
-            button("margin-left", "button-margin-inline", unset()),
-            button("margin-right", "button-margin-inline", unset()),
-            attr(
-                "padding-left",
-                flagged(
-                    attrs,
-                    "destructive",
-                    mv("button-padding-start", span),
-                    start,
-                    span,
-                ),
-                span,
-            ),
-            button(
-                "padding-right",
-                "button-padding-end",
-                mv("row-padding-end", span),
-            ),
-            button(
-                "appearance",
-                "button-appearance",
-                Expr::Str("none".into(), span),
-            ),
+            m("box-sizing", "button-box-sizing", span),
+            m("margin-left", "button-margin-inline", span),
+            m("margin-right", "button-margin-inline", span),
+            m("padding-left", "button-padding-start", span),
+            m("padding-right", "button-padding-end", span),
+            m("appearance", "button-appearance", span),
         ]);
     } else {
         sheet.extend([
@@ -1224,17 +1203,10 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
     // The title grows to push a value to the far edge; a push button's is
     // as wide as its words.
     let title_grow = || {
-        let grows = Expr::Number(1.0, span);
         if destructive {
-            flagged(
-                attrs,
-                "destructive",
-                mv("button-title-grow", span),
-                grows,
-                span,
-            )
+            mv("button-title-grow", span)
         } else {
-            grows
+            Expr::Number(1.0, span)
         }
     };
     let mut texts = Count::Known(0);

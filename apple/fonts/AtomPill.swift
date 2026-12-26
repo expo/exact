@@ -387,17 +387,12 @@ func atomAdvances(_ paragraph: NSAttributedString, within line: CGFloat) -> NSAt
   return result
 }
 
-/// The text of a range with each pill's Markdown source, or other words for it, in its place.
-func atomSource(
-  _ text: NSAttributedString, _ range: NSRange,
-  _ words: (AtomPill) -> String = { String(decoding: $0.paint.source, as: UTF8.self) }
-) -> String {
-  let result = NSMutableString(string: (text.string as NSString).substring(with: range))
-  // Two equal pills side by side share one run of attributes, so each character is read alone.
-  for at in (0..<range.length).reversed() {
-    let pill = text.attribute(.attachment, at: range.location + at, effectiveRange: nil)
-    guard let pill = pill as? AtomPill else { continue }
-    result.replaceCharacters(in: NSRange(location: at, length: 1), with: words(pill))
+/// The words for a character that is a pill.
+func pillWords(_ pill: Any?, _ words: PillWords) -> String? {
+  guard let pill = pill as? AtomPill else { return nil }
+  return switch words {
+  case .source: String(decoding: pill.paint.source, as: UTF8.self)
+  case .spoken where !pill.paint.name.isEmpty: pill.paint.name
+  default: pill.label
   }
-  return result as String
 }

@@ -49,6 +49,7 @@ grow = [
   [9, "Keep literal path reservations opt-in for dynamic routes."],
   [32, "Check literal reservations in the compiler and route table and omit a shadowed ancestor on cold entry (LLP 1212 D1)."],
   [4, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
+  [17, "Let path() links work in a table with an escaped route. A route such as `/a%20b/studio`, `/é/x` or `/Sign_In.html` anywhere in the routes table made the `location` reader refuse the whole table."],
 ]
 
 [[piece]]
