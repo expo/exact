@@ -27,6 +27,28 @@ pub unsafe extern "C" fn exact_widget_time(raw: *mut c_void, node: u32, unix_ms:
     }
 }
 
+/// The state in `text` for the plan of an activity, or none for the plan of a widget.
+#[cfg(any(exact_activities, test))]
+fn activity_state(
+    plan: &exact_plan::Plan,
+    text: &[u8],
+) -> Option<Result<(SlotsId, exact_plan::Value), String>> {
+    use exact_js_value::{from_json_text, Shape};
+    let mut slots = plan.slots.iter();
+    let index = slots.position(|slot| plan.str(slot.name) == "snapshot_state")?;
+    let id = SlotsId(index as u32);
+    let text = std::str::from_utf8(text).ok();
+    let shape = Shape::from_plan(plan, plan.slot(id).ty).ok();
+    let value = text
+        .zip(shape)
+        .and_then(|(text, shape)| from_json_text(text, &shape).ok());
+    Some(
+        value
+            .map(|value| (id, value))
+            .ok_or("the state has another shape".into()),
+    )
+}
+
 /// Show the props in `bytes`, one entry that the app saved, or the state of a Live Activity as
 /// JSON. False when they have another shape, as those of another version of the app.
 ///
@@ -42,7 +64,7 @@ pub unsafe extern "C" fn exact_widget_settle(
     let text = std::slice::from_raw_parts(bytes, len);
     crate::watch_state::settle(session, |plan| {
         #[cfg(any(exact_activities, test))]
-        if let Some(state) = crate::activities::state(plan, text) {
+        if let Some(state) = activity_state(plan, text) {
             return Ok(vec![state?]);
         }
         let mut slots = plan.slots.iter();

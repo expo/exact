@@ -3,8 +3,8 @@
 use crate::Session;
 use exact_core_engine::ActivitySend;
 use exact_engine_api::{CallFailure, CallFailureKind, Engine as _, Reply};
-use exact_js_value::{from_json_text, to_json, Shape};
-use exact_plan::{Plan, SlotsId, Value};
+use exact_js_value::{to_json, Shape};
+use exact_plan::{Plan, Value};
 use serde_json::{json, Value as Json};
 use std::ffi::c_void;
 
@@ -37,23 +37,6 @@ pub unsafe extern "C" fn exact_session_activities(
     } else {
         -1
     }
-}
-
-/// The state in `text` for the plan of an activity, or none for the plan of a widget.
-pub(crate) fn state(plan: &Plan, text: &[u8]) -> Option<Result<(SlotsId, Value), String>> {
-    let mut slots = plan.slots.iter();
-    let index = slots.position(|slot| plan.str(slot.name) == "snapshot_state")?;
-    let id = SlotsId(index as u32);
-    let text = std::str::from_utf8(text).ok();
-    let shape = Shape::from_plan(plan, plan.slot(id).ty).ok();
-    let value = text
-        .zip(shape)
-        .and_then(|(text, shape)| from_json_text(text, &shape).ok());
-    Some(
-        value
-            .map(|value| (id, value))
-            .ok_or("the state has another shape".into()),
-    )
 }
 
 /// `["7", "startActivity", "departure", { … }]`: the ticket, the name and the arguments.
