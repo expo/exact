@@ -3443,6 +3443,7 @@ grow = [
   [2, "A symbol in a Mac app, such as the chevron of a disclosure, points along the text in a section that runs right to left."],
   [19, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
   [4, "Give the row geometry of a list its own file. `engine/core-plan/src/lists.rs` held 1,410 of the 1,500 lines that a file may have."],
+  [39, "An Android app can show links and tokens in a Markdown text as pills with their own label, icon and press action, drawn in the platform's text layout."],
 ]
 
 [[piece]]
@@ -4983,6 +4984,7 @@ grow = [
   [1, "When a reply takes a derived value or a list past the step limit, the Android log names it."],
   [67, "An Android panel, menu or hint opens beside the box that position-anchor names, follows it and moves to its button when the box is gone."],
   [3, "A declared sound repeats without a gap until it is stopped or its page is left, on the web, iOS, macOS and Android."],
+  [110, "An Android app can show links and tokens in a Markdown text as pills with their own label, icon and press action, drawn in the platform's text layout."],
 ]
 
 [[piece]]
