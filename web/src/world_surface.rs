@@ -13,9 +13,9 @@ type Files = BTreeMap<String, Vec<u8>>;
 
 /// The compiled surfaces.
 pub struct Module {
-    /// `surface.wasm`, and the glue that it imports.
-    pub files: Files,
-    /// The files that it was built from.
+    /// `surface.wasm` and the glue that it imports, or why the surfaces did not compile.
+    pub files: Result<Files, String>,
+    /// The files that it was built from, or that can repair it.
     pub sources: Vec<PathBuf>,
 }
 
@@ -26,7 +26,7 @@ pub type Compile = fn(
     rows: &BTreeMap<String, String>,
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
-) -> Result<Module, String>;
+) -> Module;
 
 /// How a build compiles the surfaces, and what it made of them.
 #[derive(Clone, Default)]
@@ -64,8 +64,12 @@ impl super::Worlds {
             return Ok(());
         }
         let input = |why: String| input_error("Correct \"surfaces\" in app.json")(why);
-        let mut rows = BTreeMap::new();
+        let games = manifest["worlds"].as_object().into_iter().flatten();
+        let mut rows = games
+            .filter_map(|(name, row)| Some((name.clone(), row.as_str()?.to_owned())))
+            .collect();
         contract::surfaces::declare(manifest, &mut rows).map_err(input)?;
+        rows.retain(|_, row| contract::surfaces::drawer(row).is_some());
         if rows.is_empty() {
             return Ok(());
         }
@@ -89,7 +93,7 @@ impl super::Worlds {
             }
         }
         for (site, _, name, _) in &sites {
-            let why = if static_only {
+            let why = if static_only || census.embed.is_some() {
                 "a surface needs a live standalone document"
             } else if shader::read_from_two_places(plan, *site, name) {
                 super::bundle::ONE_PLACE
@@ -107,7 +111,7 @@ impl super::Worlds {
         }
         let mut files = Files::new();
         if !census.check_only {
-            let module = census.surfaces.module(app, &rows, plan, map)?;
+            let module = census.surfaces.module(app, &rows, plan, map);
             for source in &module.sources {
                 // The watcher of `exact dev` learns of the file from the lookup.
                 let own = resolve(source).ok();
@@ -118,7 +122,8 @@ impl super::Worlds {
                     inputs.insert(name.to_owned(), bytes);
                 }
             }
-            files.clone_from(&module.files);
+            let fix = "Correct the surface's crate or its canvas, then run exact build web";
+            files = (module.files.clone()).map_err(|why| refusal(INPUT, why, fix))?;
         }
         let runtime = RUNTIME.iter().chain(&shader::RING);
         files.extend(runtime.map(|(name, text)| ((*name).to_owned(), text.as_bytes().to_vec())));
@@ -168,17 +173,17 @@ impl Compiler {
         rows: &BTreeMap<String, String>,
         plan: &Plan,
         map: &contract::SourceMap,
-    ) -> Result<Rc<Module>, Box<exact_diag::Diagnostic>> {
-        if let Some(module) = &self.module {
-            return Ok(module.clone());
-        }
-        let compiled = match self.compile {
+    ) -> Rc<Module> {
+        let compile = || match self.compile {
             Some(compile) => compile(app, rows, plan, map),
-            None => Err("This build has no Rust compiler for \"surfaces\"".into()),
+            None => Module {
+                files: Err("This build has no Rust compiler for \"surfaces\"".into()),
+                sources: Vec::new(),
+            },
         };
-        let fix = "Correct the surface's crate or its canvas, then run exact build web";
-        let module = Rc::new(compiled.map_err(|why| refusal(INPUT, why, fix))?);
-        Ok(self.module.insert(module).clone())
+        self.module
+            .get_or_insert_with(|| Rc::new(compile()))
+            .clone()
     }
 }
 

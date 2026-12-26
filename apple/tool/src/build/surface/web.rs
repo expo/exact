@@ -95,6 +95,14 @@ pub fn module(root: &Path, app_dir: &Path, rows: &Rows, given: &Given) -> Result
     })
 }
 
+/// The folders of the surfaces' crates, or none if the app does not list one of them.
+pub fn crates(root: &Path, app_dir: &Path, rows: &Rows) -> Vec<PathBuf> {
+    let dirs = linked(root, app_dir, rows).map_or_else(|_| BTreeMap::new(), |linked| linked.dirs);
+    dirs.values()
+        .filter_map(|dir| dir.canonicalize().ok())
+        .collect()
+}
+
 fn files(out: &Path, wasm: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
     let bytes = fs::read(wasm)?;
     let mut files = BTreeMap::new();

@@ -9,7 +9,7 @@ const CANVAS=0,DRAW_AND_PRESENT=0,DRAW=1,PRESENT=2,MOST_LOSSES=5;
 const encoder=new TextEncoder(),decoder=new TextDecoder();
 
 let wasm,session,device,submit,canvas,kinds,most;
-let size,visible=true,busy=true,lost=false,ended=false,watching=false,losses=0,submission=0n;
+let size=[0,0],visible=true,busy=true,lost=false,ended=false,watching=false,losses=0,submission=0n;
 let raf=0,timer=0,panic;
 /** What came before the surface was open. */
 let early=[];
@@ -41,7 +41,7 @@ function end(error) {
 function look() {
   if(ended||busy||raf||!visible)return;
   clearTimeout(timer);
-  const due=lost?0:wasm.due(session);
+  const due=wasm.due(session,Number(lost));
   if(due<0)return;
   const wait=due-performance.now();
   if(wait>0)timer=setTimeout(look,wait);
@@ -64,7 +64,7 @@ async function frame(now) {
     }
   }
   if(ended)return;
-  if(!lost&&wasm.pictured(session))losses=0;
+  if(!lost)losses=0;
   busy=false;
   tell();
   look();
@@ -118,7 +118,7 @@ function guard() {
 }
 
 async function recover() {
-  if(++losses>MOST_LOSSES)throw Error(`The GPU was lost ${MOST_LOSSES} times with no picture between.`);
+  if(++losses>MOST_LOSSES)throw Error(`The GPU was lost ${MOST_LOSSES} times with no frame between.`);
   device.poll();
   await device.recover();
   lost=false;
@@ -128,10 +128,10 @@ async function recover() {
 
 /** The arguments as Args::read takes them: the name, the type and the value of each. */
 function encodeArgs(values) {
-  const fields=kinds.flatMap(([name,kind],i)=>{
-    const value=kind==='number'
-      ?new Uint8Array(new Float64Array([values[i]??NaN]).buffer)
-      :encoder.encode(values[i]);
+  const fields=kinds.flatMap(([name,known],i)=>{
+    // JSON has no NaN and writes null for it.
+    const given=values[i]??NaN,kind=known||typeof given;
+    const value=kind==='number'?new Uint8Array(new Float64Array([given]).buffer):encoder.encode(given);
     return [encoder.encode(name),encoder.encode(kind),value];
   });
   const bytes=new Uint8Array(fields.reduce((n,field)=>n+4+field.length,0));

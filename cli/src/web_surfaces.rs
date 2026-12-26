@@ -7,13 +7,23 @@ pub fn compile(
     rows: &BTreeMap<String, String>,
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
-) -> Result<SurfaceModule, String> {
+) -> SurfaceModule {
     use exact_apple_tool::build;
     let given = build::given_to_surfaces(plan, map);
-    let module = build::web_surface_module(&exact_apple_tool::root(), app, rows, &given)
-        .map_err(|e| e.to_string())?;
-    Ok(SurfaceModule {
-        files: module.files,
-        sources: module.sources.into_iter().collect(),
-    })
+    let root = exact_apple_tool::root();
+    match build::web_surface_module(&root, app, rows, &given) {
+        Ok(module) => SurfaceModule {
+            files: Ok(module.files),
+            sources: module.sources.into_iter().collect(),
+        },
+        // Cargo lists the sources of a build that passed. The app's own folder is watched anyway.
+        Err(why) => SurfaceModule {
+            files: Err(why.to_string()),
+            sources: build::surface_crates(&root, app, rows)
+                .iter()
+                .filter(|dir| !dir.starts_with(app))
+                .flat_map(|dir| exact_engine_carrier::contents(dir))
+                .collect(),
+        },
+    }
 }

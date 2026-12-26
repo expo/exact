@@ -332,7 +332,8 @@ sides, and `auto` both.
 In a browser the canvas hears keys while it has the focus, which a tap or Tab gives it. Tab also
 leaves it, and the browser keeps its own shortcuts, so do not count on a key with Control or Command.
 A pinch comes from two fingers, or from a trackpad in a browser that sends it as a wheel with
-`ctrlKey`; Safari on a Mac does not.
+`ctrlKey`; Safari on a Mac does not. A browser does not say which device scrolled, so there `w.precise`
+is a guess from the size of the step: a mouse wheel on a Mac or on a zoomed page counts as a trackpad.
 
 ## Say what the picture shows
 
@@ -354,7 +355,8 @@ rustup target add wasm32-unknown-unknown
 
 The surface runs in a worker of its own, which the page loads when the canvas first comes on the
 screen. The browser compiles the WGSL as you wrote it. `apps/surface-meter` adds 61 KB of compressed
-files to its page, of which its own crate and the Rust half of the host are 31 KB.
+files to its page, of which its own crate and the Rust half of the host are 31 KB. The page must be a
+whole document that runs scripts: a build with `--embed` refuses `surfaces`.
 
 **Without WebGPU** the canvas stays empty, and `error=` hears
 `This browser has no WebGPU. Show another view from error=.` Browsers offer WebGPU on

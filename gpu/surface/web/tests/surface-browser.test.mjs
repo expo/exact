@@ -14,9 +14,16 @@ const ROOT=fileURLToPath(new URL('../../../..',import.meta.url));
 const SOFTWARE=['--enable-unsafe-webgpu','--use-webgpu-adapter=swiftshader','--use-angle=swiftshader','--enable-features=Vulkan','--use-vulkan=swiftshader','--disable-vulkan-surface'];
 const NO_GPU=`Object.defineProperty(Navigator.prototype,'gpu',{value:undefined});`;
 // The worker tells the page of each animation frame and each device that it asks for, and loses its
-// device when the page says so.
+// device when the page says so. Its first frame has a time before its own start, as a browser can give.
 const COUNTED=`const channel=new BroadcastChannel('asked'),ask=self.requestAnimationFrame.bind(self);
-self.requestAnimationFrame=f=>{channel.postMessage('frames');return ask(f);};
+let first=-5;
+self.requestAnimationFrame=f=>{
+  channel.postMessage('frames');
+  return ask(now=>{
+    f(first??now);
+    first=undefined;
+  });
+};
 const make=GPUAdapter.prototype.requestDevice;
 GPUAdapter.prototype.requestDevice=async function(...args){
   const device=await make.apply(this,args);
@@ -24,11 +31,23 @@ GPUAdapter.prototype.requestDevice=async function(...args){
   channel.postMessage('devices');
   return device;
 };`;
+/** Keeps every size from the page until `resize()`. */
+const UNSIZED=`const late=[];let sizes=false;
+window.ResizeObserver=class extends ResizeObserver{
+  constructor(heard){super((...given)=>sizes?heard(...given):late.push(()=>heard(...given)));}
+};
+window.resize=()=>{sizes=true;late.forEach(heard=>heard());};`;
 const COUNT=`window.frames=window.devices=0;new BroadcastChannel('asked').onmessage=({data})=>window[data]++;`;
 
 const tmp=mkdtempSync(join(tmpdir(),'exact-surface-')),sites={},policies={};
 let browser;
 setDefaultTimeout(30000);
+
+async function freePort() {
+  const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response()}),{port}=server;
+  await server.stop(true);
+  return port;
+}
 
 async function publish(name,app) {
   const out=join(tmp,name,'site');
@@ -62,11 +81,12 @@ afterAll(async()=>{
   rmSync(tmp,{recursive:true,force:true});
 });
 
-async function open(name,setup='') {
+async function open(name,setup='',serve=text=>text) {
   const server=Bun.serve({hostname:'127.0.0.1',port:0,async fetch(request){
     const {pathname}=new URL(request.url),file=Bun.file(join(sites[name],pathname==='/'?'index.html':pathname));
     if(!await file.exists())return new Response(null,{status:404});
     const headers=policies[name]&&pathname==='/'?{'Content-Security-Policy':policies[name]}:{};
+    if(pathname==='/')return new Response(serve(await file.text()),{headers:{...headers,'Content-Type':'text/html'}});
     if(!pathname.endsWith('/worker.mjs'))return new Response(file,{headers});
     return new Response(COUNTED+await file.text(),{headers:{'Content-Type':'text/javascript'}});
   }});
@@ -126,8 +146,8 @@ async function open(name,setup='') {
   await page.until('the canvas',`!!document.querySelector('canvas')`);
   return page;
 }
-const using=(name,setup,run)=>async()=>{
-  const page=await open(name,setup);
+const using=(name,setup,run,serve)=>async()=>{
+  const page=await open(name,setup,serve);
   try{await run(page);}finally{await page.close();}
 };
 
@@ -267,3 +287,119 @@ test('a lost device is asked for again, and the picture comes back',using('meter
   await page.shows([0.7,0.8],[GREEN,GREY]);
   expect(await page.text('failure')).toBe('');
 }));
+
+test('a surface waits for its size with no frame, then draws',using('probe',UNSIZED,async page=>{
+  await page.until('the device','devices===1');
+  await Bun.sleep(500);
+  expect(await page.evaluate('frames')).toBe(0);
+  expect(await page.text('failure')).toBe('');
+  await page.evaluate('resize()');
+  await page.shows([0.5],['128,0,0']);
+}));
+
+test('a surface that cannot start says so before it has a size',using('probe',UNSIZED,async page=>{
+  await page.press('broken');
+  await page.says('failure','The probe cannot start.');
+  expect(await page.text('failures')).toBe('1');
+}));
+
+const HIDE=`Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))`;
+const SHOW=`delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))`;
+test.each([
+  ['with no height',`document.head.insertAdjacentHTML('beforeend','<style id="flat">canvas{height:0!important}</style>')`,`document.getElementById('flat').remove()`],
+  ['on a hidden page',HIDE,SHOW],
+])('a surface %s asks for no frame, and draws the newest argument when it is seen',(_,away,back)=>
+  using('meter','',async page=>{
+    await page.shows([0.35,0.45],[GREEN,GREY]);
+    await page.evaluate(away);
+    await Bun.sleep(300);
+    const before=await page.evaluate('frames');
+    for(const level of ['low','high']){
+      await page.press(level);
+      await Bun.sleep(200);
+    }
+    expect(await page.evaluate('frames')).toBe(before);
+    await page.evaluate(back);
+    await page.shows([0.7,0.8],[GREEN,GREY]);
+  })());
+
+test('a surface that draws nothing outlives any number of lost devices',using('probe','',async page=>{
+  await page.shows([0.5],['128,0,0']);
+  await page.press('still');
+  for(let made=2;made<9;made++){
+    await Bun.sleep(200);
+    await page.evaluate(`new BroadcastChannel('lose').postMessage(1)`);
+    await page.until('device '+made,`devices===${made}`);
+  }
+  await Bun.sleep(200);
+  expect(await page.text('failure')).toBe('');
+}));
+
+test('a wheel with steps is told from a trackpad, also where reading the mode first turns pixels to lines',using('probe','',async page=>{
+  await page.shows([0.5],['128,0,0']);
+  const turn=async(event,heard)=>{
+    await page.evaluate(`(()=>{const event=${event};document.querySelector('canvas').dispatchEvent(event);})()`);
+    await page.says('heard',heard);
+  };
+  const pixels=down=>`new WheelEvent('wheel',{deltaY:${down},cancelable:true})`;
+  await turn(pixels(100),'Wheel [0.0, 100.0] false');
+  await turn(pixels(-240),'Wheel [0.0, -240.0] false');
+  await turn(pixels(37),'Wheel [0.0, 37.0] true');
+  await turn(`(()=>{
+    let read=false,lines=false;
+    return Object.defineProperties(${pixels(49)},{
+      deltaMode:{get(){lines||=!read;return Number(lines);}},
+      deltaY:{get(){read=true;return lines?3:49;}},
+    });
+  })()`,'Wheel [0.0, 48.0] false');
+}));
+
+test('an argument whose type the build does not know goes by its value',using('meter','',async page=>{
+  await page.shows([0.35,0.45],[GREEN,GREY]);
+  expect(await page.text('failure')).toBe('');
+},html=>{
+  // The options are in the page's elements and in its script.
+  const untyped=html.replaceAll('[[&quot;level&quot;,&quot;number&quot;]]','[[&quot;level&quot;,&quot;&quot;]]')
+    .replaceAll('[[\\"level\\",\\"number\\"]]','[[\\"level\\",\\"\\"]]');
+  expect(untyped).not.toMatch(/level[^,]*,[^,]*number/);
+  return untyped;
+}));
+
+test('exact dev web builds a crate beside the app again after each edit, also after a first build that failed',async()=>{
+  const dir=join(tmp,'dev'),app=join(dir,'app'),crate=join(dir,'crate'),meter=join(ROOT,'apps/surface-meter');
+  mkdirSync(app,{recursive:true});
+  for(const file of ['app.json','app.contract'])cpSync(join(meter,file),join(app,file));
+  writeFileSync(join(app,'Cargo.toml'),'[dependencies]\nmeter-view = { path = "../crate" }\n');
+  cpSync(join(meter,'src'),join(crate,'src'),{recursive:true});
+  writeFileSync(join(crate,'Cargo.toml'),`[workspace]\n[package]\nname = "meter-view"\nversion = "0.1.0"\nedition = "2024"\n[dependencies]\nexact-gpu-surface = { path = "${ROOT}gpu/surface" }\n`);
+  const shader=join(crate,'src/bar.wgsl'),wgsl=readFileSync(shader,'utf8');
+  writeFileSync(shader,wgsl+'\nfn broken(');
+  const port=await freePort();
+  const dev=Bun.spawn([webPublisher(process.env.EXACT_WEB_PUBLISHER),'dev','web','--port',String(port),'--no-interactive'],{cwd:app,stdin:'pipe',stdout:'ignore',stderr:'ignore'});
+  const shown=async(what,signal)=>{
+    for(let end=Date.now()+60000;Date.now()<end;await Bun.sleep(100)){
+      const page=await fetch(`http://127.0.0.1:${port}/`).then(answer=>answer.text()).catch(()=>'');
+      const found=signal(page);
+      if(found)return found;
+    }
+    throw Error('No '+what);
+  };
+  try{
+    await shown('refusal',page=>page.includes('bar.wgsl'));
+    writeFileSync(shader,wgsl);
+    let module;
+    const next=page=>{
+      const [found]=page.match(/worlds\/[0-9a-f]{64}/)??[];
+      return found&&found!==module&&(module=found);
+    };
+    await shown('page after the repair',next);
+    writeFileSync(shader,wgsl+'\n// Edited.\n');
+    await shown('page after an edit to the WGSL',next);
+    const rust=join(crate,'src/lib.rs');
+    writeFileSync(rust,readFileSync(rust,'utf8').replace('0.8, 0.8, 0.8','0.7, 0.7, 0.7'));
+    await shown('page after an edit to the Rust',next);
+  }finally{
+    dev.kill();
+    await dev.exited;
+  }
+},240000);

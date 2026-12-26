@@ -8,7 +8,7 @@ const MOST_POSTS=64;
 const SLOP=8;
 /** A trackpad's pinch comes as wheel events, which name no end. */
 const PINCH_IDLE=150;
-const LINE=16;
+const LINE=16,NOTCHES=[100,120];
 
 export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
   const listeners=new AbortController(),{signal}=listeners;
@@ -155,22 +155,26 @@ export function mount(canvas,{row,args,fonts,keyTarget,onRecord,onError}) {
     squeeze=undefined;
   };
   on(canvas,'wheel',event=>{
+    // Firefox counts a wheel's steps in lines only if the mode is read before the distance.
+    const mode=event.deltaMode,pixels=mode===WheelEvent.DOM_DELTA_PIXEL;
+    const unit=pixels?1:mode===WheelEvent.DOM_DELTA_LINE?LINE:canvas.clientHeight;
+    const right=event.deltaX*unit,down=event.deltaY*unit;
     if(event.ctrlKey){
       event.preventDefault();
-      const scale=Math.exp(-event.deltaY/100);
+      const scale=Math.exp(-down/100);
       if(!squeeze)send('pinch',null,DOWN,...at(event),1);
       clearTimeout(squeeze?.timer);
       squeeze={at:at(event),timer:setTimeout(release,PINCH_IDLE)};
       send('pinch',null,MOVE,...squeeze.at,scale);
       return;
     }
-    if(leaves(event.deltaX,event.deltaY))return;
+    if(leaves(right,down))return;
     event.preventDefault();
-    const pixels=event.deltaMode===WheelEvent.DOM_DELTA_PIXEL;
-    const unit=pixels?1:event.deltaMode===WheelEvent.DOM_DELTA_LINE?LINE:canvas.clientHeight;
-    // No event says what device it is from. A wheel with steps turns by lines or by whole notches.
-    const steps=!pixels||(event.wheelDeltaY||event.wheelDeltaX||1)%120===0;
-    send('wheel',null,Number(!steps),...at(event),event.deltaX*unit,event.deltaY*unit);
+    // No event says what device it is from. A wheel with steps turns by lines, or by 100 or 120
+    // pixels a notch. Two cases cannot be told: a trackpad that moves by just that much counts as a
+    // wheel, and a wheel whose notch is another size, as on a Mac or a zoomed page, as a trackpad.
+    const steps=!pixels||NOTCHES.some(notch=>(down||right)%notch===0);
+    send('wheel',null,Number(!steps),...at(event),right,down);
   },{passive:false});
 
   const held=new Set();

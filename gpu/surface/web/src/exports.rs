@@ -57,9 +57,10 @@ exports! {
     fn pinch(s, step: u32, x: f32, y: f32, scale: f32) {
         s.step(Input::Pinch(Pinch { at: [x, y], scale, phase: phase(step) }));
     }
-    fn due(s) -> f64 { s.due() }
-    /// Sets the time at which the display shows the next frame, in milliseconds.
-    fn clock(s, now: f64) { s.now = Duration::from_secs_f64(now / 1000.0); }
+    fn due(s, lost: u32) -> f64 { s.due(lost != 0) }
+    /// Sets the time at which the display shows the next frame, in milliseconds since the worker
+    /// started. A browser can give the first frame a time before that.
+    fn clock(s, now: f64) { s.now = Duration::from_secs_f64((now / 1000.0).max(0.0)); }
     /// Encodes a frame: 0 draws and presents, 1 draws, and 2 presents what 1 drew. Answers 1
     /// for a refusal, whose reason is in `text`.
     fn frame(s, what: u32, _phase: f32) -> u32 {

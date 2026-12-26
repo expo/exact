@@ -16,26 +16,39 @@ fn compile(
     rows: &BTreeMap<String, String>,
     _plan: &exact_plan::Plan,
     _map: &contract::SourceMap,
-) -> Result<Module, String> {
+) -> Module {
     assert_eq!(rows["meter"], "m::Meter");
     // A second call in one build fails.
-    fs::create_dir(app.join("compiled")).map_err(|e| e.to_string())?;
-    Ok(Module {
-        files: [("surface.wasm".into(), b"compiled".to_vec())].into(),
+    let first = fs::create_dir(app.join("compiled")).map_err(|e| e.to_string());
+    Module {
+        files: first.map(|()| [("surface.wasm".into(), b"compiled".to_vec())].into()),
         sources: vec![app.join("lib.rs")],
-    })
+    }
 }
 fn refused(
     _: &Path,
     _: &BTreeMap<String, String>,
     _: &exact_plan::Plan,
     _: &contract::SourceMap,
-) -> Result<Module, String> {
-    Err("m PIPELINES[0], bar.wgsl:3: no such type".into())
+) -> Module {
+    Module {
+        files: Err("m PIPELINES[0], bar.wgsl:3: no such type".into()),
+        sources: Vec::new(),
+    }
 }
 
 /// The page and the published files, or the first finding's message.
 fn build(manifest: &str, contract: &str, compile: Compile) -> Result<(String, Files), String> {
+    build_with(manifest, contract, compile, |options, recording| {
+        crate::build_recorded_with_measure(options, Some(recording), Measure::RawOnly)
+    })
+}
+fn build_with(
+    manifest: &str,
+    contract: &str,
+    compile: Compile,
+    publish: impl FnOnce(&Build, &Recording<'_>) -> exact_op::Envelope,
+) -> Result<(String, Files), String> {
     let temp = tempfile::tempdir().unwrap();
     let (app, out) = (temp.path().join("app"), temp.path().join("out"));
     fs::create_dir_all(&app).unwrap();
@@ -54,7 +67,7 @@ fn build(manifest: &str, contract: &str, compile: Compile) -> Result<(String, Fi
         app_source_maps: false,
         surfaces: Some(compile),
     };
-    let built = crate::build_recorded_with_measure(&options, Some(&recording), Measure::RawOnly);
+    let built = publish(&options, &recording);
     if let Some(finding) = built.findings.into_iter().next() {
         return Err(finding.message);
     }
@@ -127,4 +140,21 @@ fn a_build_names_what_the_author_can_correct() {
         let why = build(MANIFEST, contract, compile).unwrap_err();
         assert!(why.contains(expected), "{why}");
     }
+}
+
+#[test]
+fn a_name_in_surfaces_and_in_worlds_is_refused_where_no_canvas_uses_it() {
+    let both = MANIFEST.replace("\"surfaces\"", "\"worlds\":{\"a\":\"game\"},\"surfaces\"");
+    let why = build(&both, APP, compile).unwrap_err();
+    assert_eq!(why, "\"a\" is in \"surfaces\" and in \"worlds\". Keep one.");
+}
+
+#[test]
+fn a_module_for_another_page_holds_no_surface() {
+    let embed = |options: &Build, recording: &Recording<'_>| {
+        crate::build_recorded_embed(options, &Default::default(), Some(recording))
+    };
+    let why = build_with(MANIFEST, APP, compile, embed).unwrap_err();
+    let expected = "surface \"meter\": a surface needs a live standalone document";
+    assert!(why.contains(expected), "{why}");
 }

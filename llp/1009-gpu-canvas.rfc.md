@@ -199,7 +199,8 @@ would bring the games' session with it.
 - `exact build web` links the surfaces of one app into one module, in the order of their names, and a
   canvas's options say which one it is. The files are published under the digest of their contents.
 - The worker and the module load when the canvas first meets the screen. The worker presents to the
-  canvas through an `OffscreenCanvas`, and asks for no frame while the canvas is off the screen.
+  canvas through an `OffscreenCanvas`, and asks for no frame while the canvas is off the screen or has
+  no size, or while its page is hidden.
 - `session_new` only allocates. `open` then mounts the surface, because the glue of wasm-bindgen takes
   the module's exports after it is instantiated, and `new` may call it.
 - The publisher runs no compiler, so the CLI hands it a function that runs Cargo, on a crate that it

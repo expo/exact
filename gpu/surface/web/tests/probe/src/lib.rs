@@ -11,6 +11,7 @@ pub struct Probe {
     messages: u32,
     next: Next,
     fails: bool,
+    still: bool,
 }
 
 impl Probe {
@@ -60,6 +61,7 @@ impl Surface for Probe {
             messages: 0,
             next: Next::Rest,
             fails: false,
+            still: false,
         })
     }
 
@@ -91,6 +93,7 @@ impl Surface for Probe {
                     }
                     "timer" => later(self.waker.clone(), self.woken.clone()),
                     "busy" => self.next = Next::Frame,
+                    "still" => self.still = true,
                     "fail" => self.fails = true,
                     "panic" => panic!("The probe panicked."),
                     _ => {}
@@ -106,9 +109,30 @@ impl Surface for Probe {
         if self.fails {
             return Err("The probe failed.".into());
         }
+        if self.still {
+            return Ok(Next::Rest);
+        }
         let woken = self.woken.load(Ordering::Relaxed);
         gpu.pass([self.tint, if woken { 1.0 } else { 0.0 }, 0.0, 1.0], |_| {})?;
         Ok(self.next)
+    }
+}
+
+/// A surface that never starts.
+pub struct Broken;
+
+impl Surface for Broken {
+    const ARGS: &'static [Arg] = &[];
+    const PIPELINES: &'static [Pipeline] = &[];
+
+    fn new(_cx: &mut Cx) -> Result<Self, Refusal> {
+        Err("The probe cannot start.".into())
+    }
+    fn device(&mut self, _gpu: &mut Gpu<'_>) -> Result<(), Refusal> {
+        Ok(())
+    }
+    fn draw(&mut self, _view: &View, _gpu: &mut Gpu<'_>) -> Result<Next, Refusal> {
+        Ok(Next::Rest)
     }
 }
 

@@ -80,6 +80,7 @@ pub struct Session {
     /// Whether arguments or steps wait in `link`.
     passed: bool,
     sized: bool,
+    hidden: bool,
     next: Next,
     picture: Option<Handle<Texture>>,
     frame: Frame,
@@ -99,6 +100,7 @@ impl Session {
             failed: None,
             passed: false,
             sized: false,
+            hidden: false,
             next: Next::Rest,
             picture: None,
             frame: Frame {
@@ -135,6 +137,7 @@ impl Session {
         }
     }
     pub(crate) fn hide(&mut self, hidden: bool) {
+        self.hidden = hidden;
         if let Some(surface) = &mut self.surface {
             surface.hide(hidden);
         }
@@ -173,10 +176,18 @@ impl Session {
             surface.input(step);
         }
     }
-    /// Milliseconds on the clock of `now` at which the next frame is due. Negative for none.
-    pub(crate) fn due(&self) -> f64 {
-        let surface = self.surface.as_ref().filter(|_| self.sized);
-        if self.failed.is_some() || self.passed || surface.is_some_and(|s| s.wanted()) {
+    /// Milliseconds on the clock of `now` at which the next frame is due. Negative for none, which
+    /// is also the answer while nobody can see the surface, unless it failed. A `lost` device is
+    /// made again by the next frame.
+    pub(crate) fn due(&self, lost: bool) -> f64 {
+        if self.failed.is_some() {
+            return 0.0;
+        }
+        let seen = self.sized && !self.hidden;
+        let Some(surface) = self.surface.as_ref().filter(|_| seen) else {
+            return -1.0;
+        };
+        if lost || self.passed || surface.wanted() {
             return 0.0;
         }
         match self.next {
