@@ -321,6 +321,7 @@ admission! {
         ("resources.each", Metadata),
         ("routes.render.client", Metadata),
         ("routes.render.build", Metadata),
+        ("routes.render.cached", Metadata),
         ("routes.render.request", Metadata),
         ("routes.pages", Metadata),
         ("routes.pages_args", Metadata),
