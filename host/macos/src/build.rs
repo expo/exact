@@ -974,6 +974,12 @@ fn build_compiled(
     let mut attach =
         || packages.attach_swift(&ctx, &mut swift_sources, cache_help, options.release);
     let core = layers.as_ref().map_or(&local_work, |(core, _, _)| core);
+    let why = decision
+        .as_ref()
+        .and_then(|(_, report)| compatibility::first_compile(report, core));
+    if let Some(why) = why {
+        eprintln!("{why}");
+    }
     let build = || match origin_archive {
         Some(archive) => Ok(archive),
         None => prebuilt::archive(

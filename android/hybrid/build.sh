@@ -765,8 +765,15 @@ if [ "$profile" = web ] && [ "$installed" = 0 ]; then sysroot=$(rustc --print sy
 android_lock="$root/target/android/android-target.lock"
 # Cargo compiles the host again for flags it has not seen.
 compiled="$storage/compiled-$(printf '%s\n' "${CARGO_TARGET_DIR:-}" "$profile" "$rustflags" "$cargo_feature_flags" | cksum | tr ' ' -)"
+# shellcheck disable=SC2086
+printf '%s\n' $rustflags | sed -n 's/^exact_//p' | sort -u > "$stage/features"
 if [ "$installed" = 0 ] && [ ! -e "$compiled" ]; then
     echo "Compiling the Android host with the features this app uses. This takes a few minutes, and later builds reuse it." >&3
+    if [ -f "$storage/features" ]; then
+        echo "Features that only this build or only the last one has: $(comm -3 "$storage/features" "$stage/features" | tr -d '\t' | paste -sd ' ' -)" >&3
+    fi
+elif [ "$installed" = 0 ] && [ -n "$links" ] && ! cmp -s "$links" "$storage/core-links.rs"; then
+    echo "Compiling part of the Android host again, because the edit changed the code that this app links." >&3
 fi
 if [ "$installed" = 1 ]; then
     if ! select_android_library "$root/android/hosts/$key" "$stage/unstripped/libexact_android.so"; then
@@ -801,7 +808,7 @@ else
             --target aarch64-linux-android --message-format=json-render-diagnostics
     )
 fi
-[ "$installed" = 1 ] || : > "$compiled"
+[ "$installed" = 1 ] || { : > "$compiled" && cp "$stage/features" "$storage/features"; }
 if [ -x "$strip_bin" ]; then
     "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_android.so" "$stage/unstripped/libexact_android.so"
 else

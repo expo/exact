@@ -45,6 +45,31 @@ pub(super) fn requirements(
     )
 }
 
+/// Why the first compile in `core`, which is silent for minutes, does not use the shared host.
+pub(super) fn first_compile(report: &Value, core: &Path) -> Option<String> {
+    let compiled = fs::read_dir(core)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| {
+            entry
+                .file_name()
+                .as_encoded_bytes()
+                .starts_with(b"rust-core")
+        });
+    let missing = report["missing"].as_array()?;
+    let mut names: Vec<_> = missing
+        .iter()
+        .filter_map(|name| name.as_str()?.rsplit('.').next())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    (!compiled && !names.is_empty()).then(|| {
+        let names = names.join(", ");
+        format!("exact: the shared macOS host lacks what this app uses: {names}")
+    })
+}
+
 pub(super) fn manifest(inputs: &str, report: &Value) -> Result<Value, String> {
     let builder = std::env::current_exe().map_err(|e| e.to_string())?;
     let version = |args: &[&str]| {

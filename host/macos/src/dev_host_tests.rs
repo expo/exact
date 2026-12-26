@@ -65,6 +65,16 @@ fn seeded_a_dedicated_host_survives_an_edit_that_uses_another_feature() {
     });
 }
 
+#[test]
+fn the_first_compile_of_a_dedicated_host_names_what_the_shared_host_lacks() {
+    let core = tempfile::tempdir().unwrap();
+    let report = serde_json::json!({"missing": ["core.tier2", "launch", "tier2"]});
+    let why = super::compatibility::first_compile(&report, core.path()).unwrap();
+    assert!(why.ends_with(": launch, tier2"), "{why}");
+    std::fs::create_dir(core.path().join("rust-core-dynamic")).unwrap();
+    assert!(super::compatibility::first_compile(&report, core.path()).is_none());
+}
+
 /// `exact build macos` then links the archive that `exact dev macos` has compiled.
 #[test]
 fn an_app_that_the_shared_host_can_open_has_the_archive_of_that_host() {
