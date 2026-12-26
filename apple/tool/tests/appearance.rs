@@ -1378,7 +1378,7 @@ final class SessionView: UIView {
             source("gradient/NativeGradient.swift"),
             source("gradient/UIKitGradient.swift"),
             source("swift/NativeAppearance.swift"),
-            source("swift/Hover.swift"),
+            source("hover/Hover.swift"),
             source("swift/ButtonCaption.swift"),
             source("glass/ButtonConfiguration.swift"),
             source("swift/Button.swift"),

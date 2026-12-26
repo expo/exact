@@ -96,7 +96,7 @@ func workerSingleLabel(
 func workerTextFrame(
   _: WorkerCoreTextMeasurer, _ text: CFAttributedString, _ width: CGFloat, _ clamp: Int
 ) -> CTFrame {
-  macTextFrame(text as NSAttributedString, width: width, clamp: clamp).0
+  macTextFrame(text as NSAttributedString, width: width, clamp: clamp, maximum: 1_000_000).0
 }
 "#, optional(selected.inline_paragraphs, include_str!("../swift/WorkerFirstLine.swift"))]);
     }
@@ -1402,5 +1402,7 @@ fn emit_font_links(selected: &SelectedPlan, swift: &mut String) {
 }"#];
     }
     swift_sources!(swift; !selected.custom_fonts => ["@inline(__always) func trimMacFontCaches(_ host: SessionView) {}\n\
-             @inline(__always) func resolveMacCustomFont(_ host: SessionView?, _ familyIndex: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32, _ numeric: UInt32) -> NSFont? { nil }\n"]);
+             @inline(__always) func resolveMacCustomFont(_ host: SessionView?, _ familyIndex: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32, _ numeric: UInt32) -> NSFont? { nil }\n"]
+        else concat!(include_str!("../../../apple/fonts/NormalBox.swift"), include_str!("../swift/NormalLine.swift")));
+    swift_sources!(swift; selected.custom_fonts && selected.worker_engine => [include_str!("../../../apple/worker/NormalLine.swift")]);
 }

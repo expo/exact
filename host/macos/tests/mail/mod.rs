@@ -711,6 +711,12 @@ fn exercise_keys(worker: bool) {
         include_str!("tab.contract"),
         include_str!("TabWindow.swift"),
     );
+    exercise_list_fixture(
+        worker,
+        "Release",
+        include_str!("release.contract"),
+        include_str!("ReleaseWindow.swift"),
+    );
     // A key handler can remove the focused editor without requesting focus or blur.
     exercise_list_fixture(
         worker,

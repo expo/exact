@@ -238,6 +238,13 @@ struct MacExportCommand {
     swift_sources!(swift; selected.run_room => [include_str!("../../../apple/fonts/RunRoom.swift")] else r#"struct RunRoom: Hashable {}
 @inline(__always) func readRoom(_: Snapshot, _: UInt32) -> RunRoom { RunRoom() }
 "#);
+    swift.push_str(optional(
+        selected.run_symbol,
+        concat!(
+            include_str!("../../../apple/fonts/RunSymbol.swift"),
+            include_str!("../swift/InlineSymbols.swift")
+        ),
+    ));
     swift_sources!(swift; selected.archive_plan.inline_atoms || selected.run_room => [
         include_str!("../../../apple/fonts/ShownWords.swift"),
         optional(selected.text_selection && selected.native_hints, include_str!("../swift/AtomReader.swift"))
@@ -264,7 +271,7 @@ struct MacInlineRuns: Hashable {
   func attributed(_ style: NSParagraphStyle, _ fallback: Any, _ dark: Bool) -> NSAttributedString? { nil }
 }
 "#);
-    swift_sources!(swift; selected.inline_pills => [include_str!("../swift/InlinePills.swift")] else r#"struct MacRunPill: Hashable { static var none: Self { Self() } }
+    swift_sources!(swift; selected.inline_pills => [include_str!("../../../apple/fonts/PillShape.swift"), include_str!("../swift/InlinePills.swift")] else r#"struct MacRunPill: Hashable { static var none: Self { Self() } }
 @inline(__always) func macRunPill(_: Snapshot, _: UInt32, in outer: MacRunPill) -> MacRunPill { outer }
 @inline(__always) func macPillRun(_: MacRunPill, _: NSFont) -> Any? { nil }
 enum MacPillRun { static let key = NSAttributedString.Key("") }
@@ -360,10 +367,12 @@ struct MacFades {
 extension Revision { var macTransformNodes: EmptyCollection<(UInt32, Bool)> { .init() } }
 @inline(__always) func macScaleCollapsed(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 @MainActor @inline(__always) func placeMacView(_ view: NSView, _ frame: CGRect, _ id: UInt32, _ snapshot: Snapshot) -> Bool {
+  let frame = runFrame(view, frame)
   guard view.frame != frame else { return false }
   view.frame = frame
   return true
 }
+@inline(__always) private func runFrame<T: NSView>(_: T, _ box: CGRect) -> CGRect { box }
 "#);
     let worker_layout = selected.layout_transitions && selected.worker_engine;
     swift_sources!(header; worker_layout => ["bool exact_worker_frame_resized(void *);\n"]);

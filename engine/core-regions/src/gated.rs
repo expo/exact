@@ -45,6 +45,12 @@ pub trait Gate {
         render(keep, site)
     }
 
+    /// Whether a region's rows can be kept beside other children of their node. A panel
+    /// gate reads a kept region in place of all its node's children.
+    fn beside(&self) -> bool {
+        false
+    }
+
     /// How the node declared `id` stands at `path`.
     fn holds(
         &mut self,
@@ -59,6 +65,10 @@ pub trait Gate {
 pub(super) struct Ungated;
 impl Gate for Ungated {
     fn reuse_fields(&self) -> bool {
+        true
+    }
+
+    fn beside(&self) -> bool {
         true
     }
 
@@ -93,6 +103,10 @@ struct Walk<'a, G> {
     depth: u16,
     first_branch: Option<usize>,
     row_region: Option<u32>,
+    /// The key length of the node whose children the walk appends, while a keyed region
+    /// among them, or in the conditions among them, can be kept. A node keeps one region,
+    /// so the children before its rows change only when the node renders again.
+    holder: usize,
 }
 
 /// A whole render, as [`Forest::render`], through `gate`.
@@ -117,6 +131,7 @@ pub fn render<G: Gate>(
         depth: 0,
         first_branch: None,
         row_region: None,
+        holder: 0,
     };
     walk.append(
         (forest.tree.root, Cow::Borrowed("")),
@@ -157,6 +172,7 @@ pub fn occurrence<G: Gate>(
         depth: row.depth,
         first_branch: None,
         row_region,
+        holder: 0,
     };
     let earlier = scope.reads().map(core::mem::take);
     let mut frame = Item {
@@ -165,9 +181,8 @@ pub fn occurrence<G: Gate>(
     };
     let (mut rows, mut run) = (Vec::new(), Run::new(hook));
     let result = (|| {
-        if let Some(keep) = run.hook.as_deref_mut() {
-            keep.charge_outer(p, keyed.bytes)?;
-        }
+        run.budget.0 = row.charged;
+        run.charge(p, keyed.bytes, 0)?;
         let subject_pc = forest.region_exec(p, region)?.subject.return_pc();
         let at = Arm {
             region,
@@ -190,7 +205,7 @@ pub fn occurrence<G: Gate>(
         first_else: walk.first_branch == Some(1),
         nodes: rows,
         reads,
-        bytes: run.budget.0 + keyed.bytes,
+        bytes: run.budget.0 - row.charged,
     })
 }
 
@@ -350,7 +365,7 @@ impl<G: Gate> Walk<'_, G> {
         run: &mut Run<'_, '_>,
         slots: ScopePath<'_>,
     ) -> Result<(), Trap> {
-        let (forest, p) = (self.forest, self.p);
+        let p = self.p;
         if !p.node(NodesId(id)).handlers.is_empty() {
             self.live.bind(path.clone(), id, context);
         }
@@ -359,28 +374,12 @@ impl<G: Gate> Walk<'_, G> {
         let stand = self
             .gate
             .holds(id, &node.row.key, self.previous, self.writes, self.live);
-        let needs_parent = slots.call.is_some() || stand != Stand::Free || self.inside_panel;
         let group = Group::Node(id);
         self.descend(stand != Stand::Free, |this| {
             if stand == Stand::Held {
                 return Ok(());
             }
-            let sole = run
-                .hook
-                .as_deref_mut()
-                .and_then(|keep| super::sole(&forest.tree, p, group).map(|region| (region, keep)))
-                .filter(|(region, keep)| keep.keeps(p, *region, needs_parent));
-            if let Some((region, keep)) = sole {
-                let site = slots.site(region, node.row.key.clone(), context, this.depth);
-                let (children, bytes) = this.gate.nested(keep, site, |keep, site| {
-                    keep.render(forest, site, p, scope, this.writes, this.live)
-                })?;
-                run.budget
-                    .charge_pc(bytes, 0)
-                    .map_err(|e| e.at(ReadSite::Region(region)))?;
-                node.children = children;
-                return Ok(());
-            }
+            let holder = core::mem::replace(&mut this.holder, node.row.key.len());
             let inside = this.inside_panel;
             this.inside_panel |= stand == Stand::Open;
             let result = this.append(
@@ -392,10 +391,51 @@ impl<G: Gate> Walk<'_, G> {
                 slots,
             );
             this.inside_panel = inside;
+            this.holder = holder;
             result
         })?;
         rows.push(node);
         Ok(())
+    }
+
+    /// Render the keyed region at `path` through the hook that keeps its rows, or return the
+    /// path where they render with their node.
+    #[allow(clippy::too_many_arguments)]
+    fn keep(
+        &mut self,
+        (region, path, sole): (u32, String, bool),
+        scope: &mut dyn Scope,
+        context: &Context<Value>,
+        rows: &mut Vec<Node<Value>>,
+        run: &mut Run<'_, '_>,
+        slots: ScopePath<'_>,
+    ) -> Result<Option<String>, Trap> {
+        let (forest, p) = (self.forest, self.p);
+        let needs_parent = slots.call.is_some() || self.inside_panel;
+        let holder = core::mem::take(&mut self.holder);
+        let keep = run.hook.as_deref_mut().filter(|keep| {
+            holder != 0
+                && keep.keeps(p, region, needs_parent)
+                && (sole || self.gate.beside() && keep.beside(region))
+        });
+        let Some(keep) = keep else {
+            return Ok(Some(path));
+        };
+        let node = path[..holder].to_owned();
+        let place = (node, path, rows.len() as u32, run.budget.0);
+        let site = slots.site(region, place, context, self.depth);
+        let (mut kept, bytes) = self.gate.nested(keep, site, |keep, site| {
+            keep.render(forest, site, p, scope, self.writes, self.live)
+        })?;
+        run.budget
+            .charge_pc(bytes, 0)
+            .map_err(|e| e.at(ReadSite::Region(region)))?;
+        if sole {
+            *rows = kept;
+        } else {
+            rows.append(&mut kept);
+        }
+        Ok(None)
     }
 
     fn append(
@@ -425,10 +465,28 @@ impl<G: Gate> Walk<'_, G> {
             };
             path.push('/');
             push_decimal(&mut path, position);
+            let site = packed.unpack();
+            let condition = match site {
+                Site::Branch(i) if p.regions[i as usize].kind == RegionKind::Each => {
+                    let sole = children.len() == 1 && matches!(at, Group::Node(_));
+                    match self.keep((i, path, sole), scope, context, rows, run, slots)? {
+                        Some(unkept) => path = unkept,
+                        None => continue,
+                    }
+                    false
+                }
+                Site::Branch(_) => true,
+                _ => false,
+            };
             if split && run.reuse(scope, position, &path, rows.len(), false) {
                 continue;
             }
-            match packed.unpack() {
+            // Only a condition's contents stand among the node's own children.
+            let holder = self.holder;
+            if !condition {
+                self.holder = 0;
+            }
+            match site {
                 Site::Node(id) => self.emit_node(id, path, scope, context, rows, run, slots)?,
                 Site::Branch(i) => forest
                     .region_exec(p, i)
@@ -553,6 +611,9 @@ impl<G: Gate> Walk<'_, G> {
                         })?;
                     }
                 }
+            }
+            if !condition {
+                self.holder = holder;
             }
             if split {
                 run.finish(scope, position, rows.len(), false);

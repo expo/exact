@@ -100,6 +100,8 @@ pub(super) struct Sites<const SELECT: u32> {
     #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
     pub key_capture: bool,
     #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
+    pub key_release: bool,
+    #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
     pub bubbling_keys: alloc::collections::BTreeSet<exact_plan::ActionsId>,
     #[cfg(all(exact_native, exact_host_appkit))]
     pointer: bool,

@@ -36,9 +36,9 @@ pub(crate) use wheel::conditional_wheel_veto;
 pub use wheel::wheel_consumption;
 
 pub(crate) fn non_key_stop(plan: &exact_plan::Plan) -> bool {
-    use exact_plan::EventKind::{Key, Keycapture};
+    use exact_plan::EventKind::{Key, Keycapture, Keyup};
     plan.handlers.iter().any(|h| {
-        !matches!(h.event, Key | Keycapture)
+        !matches!(h.event, Key | Keycapture | Keyup)
             && action_command(plan, h.action, |name, _| name == "stopPropagation")
     })
 }
@@ -51,7 +51,10 @@ pub fn bubbling_keys(
 ) -> alloc::collections::BTreeSet<exact_plan::ActionsId> {
     plan.handlers
         .iter()
-        .filter(|h| h.event == exact_plan::EventKind::Key)
+        .filter(|h| {
+            use exact_plan::EventKind::{Key, Keyup};
+            matches!(h.event, Key | Keyup)
+        })
         .filter(|h| {
             let params = plan.action(h.action).params;
             params.len > h.args.len + 1
