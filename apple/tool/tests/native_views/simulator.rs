@@ -1,6 +1,9 @@
 use super::{fs, repo_root, xctest, Path};
 use exact_apple_tool::simulator::Simulator;
 
+#[path = "scanner.rs"]
+mod scanner;
+
 pub(super) fn check_keychain_sections(
     executable: &Path,
     expected: &[(&str, usize)],
