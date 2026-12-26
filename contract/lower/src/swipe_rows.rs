@@ -606,8 +606,8 @@ pub(crate) fn cell(node: &Node) -> Node {
 }
 
 /// A card that says `delete=`, in its swipe: the scroll takes the card's place in its
-/// container and its corners, so that Delete stands inside them. `class` gives the rows of the
-/// card's class. @ref LLP 1263.004 D13
+/// container, a copy of its corners, so that Delete stands inside them, and its shadow, which the
+/// scroll would clip. `class` gives the rows of the card's class. @ref LLP 1263.004 D13
 pub(crate) fn card(node: &Node, class: &dyn Fn(&[Attr]) -> Option<Vec<Attr>>) -> Node {
     let Node::Element {
         tag,
@@ -627,9 +627,18 @@ pub(crate) fn card(node: &Node, class: &dyn Fn(&[Attr]) -> Option<Vec<Attr>>) ->
     }
     let place = |a: &Attr| tags::rows(a).into_iter().any(placed);
     let corner = |a: &Attr| tags::rows(a).into_iter().any(rounds);
-    let outer = attrs.iter().filter(|a| place(a) || corner(a)).cloned();
-    let outer = outer.collect();
-    attrs.retain(|a| !place(a));
+    let shadow = |a: &Attr| {
+        let inset = matches!(&a.value, Expr::Str(v, _) if v.contains("inset"));
+        tags::rows(a).contains(&StyleId::BoxShadow) && !inset
+    };
+    let outer = attrs.iter().filter(|a| place(a) || corner(a) || shadow(a));
+    let outer = outer.cloned().collect();
+    let positioned = last(&attrs, "position").is_some();
+    attrs.retain(|a| !place(a) && !shadow(a));
+    if positioned {
+        // The card still holds its absolutely positioned children.
+        attrs.push(s("position", "relative", *span));
+    }
     let card = Node::Element {
         tag: tag.clone(),
         positional: positional.clone(),
@@ -664,6 +673,16 @@ fn placed(style: StyleId) -> bool {
             | FlexBasis
             | GridColumn
             | GridRow
+            | PositionType
+            | Top
+            | Right
+            | Bottom
+            | Left
+            | InsetBlockStart
+            | InsetBlockEnd
+            | InsetInlineStart
+            | InsetInlineEnd
+            | ZIndex
     )
 }
 

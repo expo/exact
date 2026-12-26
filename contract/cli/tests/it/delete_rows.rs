@@ -6,7 +6,7 @@
 
 use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
 use crate::exact_runner::{Kernel, Offer};
-use exact_kernel_style::PropId;
+use exact_kernel_style::{PropId, StyleId};
 
 struct NoData;
 impl DataSource for NoData {
@@ -281,6 +281,8 @@ fn a_cards_delete_leaves_the_card_in_its_place() {
         "flex=1",
         "height=120 margin-bottom=8 box-sizing=\"border-box\"",
         "box-sizing=\"border-box\" min-width=390 border-radius=20 border-width=2 border-style=\"solid\"",
+        "position=\"relative\" top=6 box-shadow=\"0px 2px 8px black\"",
+        "position=\"absolute\" left=20 top=90 width=200 box-sizing=\"border-box\"",
     ];
     let boxes = [
         "column gap=16 padding=16 height=700",
@@ -293,7 +295,7 @@ fn a_cards_delete_leaves_the_card_in_its_place() {
             for class in [false, true] {
                 let at = |delete: &str| {
                     let own = if class { "class=Card" } else { style };
-                    let view = format!("{inside}\n  text \"Queue\"\n  for n in notes key=n.id\n    column {own}{delete} testId=`note-${{n.id}}` padding=16\n      text n.title testId=`title-${{n.id}}`\n  text \"End\" testId=\"end\"");
+                    let view = format!("{inside} position=\"relative\"\n  text \"Queue\"\n  for n in notes key=n.id\n    column {own}{delete} testId=`note-${{n.id}}` padding=16\n      text n.title testId=`title-${{n.id}}`\n  text \"End\" testId=\"end\"");
                     let mut source = app(&view);
                     if class && !style.is_empty() {
                         let rows = style.replace("\" ", "\"\n  ").replace("0 ", "0\n  ");
@@ -323,6 +325,9 @@ fn a_cards_delete_leaves_the_card_in_its_place() {
                     scroll.props.str(PropId::SwipeTrailing),
                     Some("delete exact-swipe-delete")
                 );
+                // The scroll clips the card, so a shadow has to be its own.
+                let shadow = [&scroll, &card].map(|n| n.style.mask.has(StyleId::BoxShadow));
+                assert_eq!(shadow, [style.contains("box-shadow"), false], "{what}");
             }
         }
     }

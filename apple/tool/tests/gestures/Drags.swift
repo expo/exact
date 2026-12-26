@@ -89,25 +89,25 @@ final class Observe: XCTestCase {
     }
     let storyDelete = app.buttons["A short story-delete"]
     let essayDelete = app.buttons["An essay-delete"]
+    // A closed card's Delete waits past the card, where the swipe clips it.
+    let edge = storyDelete.frame.minX
+    func shows(_ delete: XCUIElement) -> Bool { abs(delete.frame.maxX - edge) < 1 }
+    func waits(_ delete: XCUIElement) -> Bool { abs(delete.frame.minX - edge) < 1 }
     drag(story, -110)
-    settle("a short swipe reveals Delete") {
-      story.frame.minX < start.minX - 30 && storyDelete.isHittable && !essayDelete.isHittable
-    }
+    settle("a short swipe reveals Delete") { shows(storyDelete) && waits(essayDelete) }
     drag(essay, -110)
-    settle("the second card closes the first") {
-      essayDelete.isHittable && abs(story.frame.minX - start.minX) < 1
-    }
+    settle("the second card closes the first") { shows(essayDelete) && waits(storyDelete) }
     app.staticTexts["Reading queue"].tap()
-    settle("a tap elsewhere closes the card") { abs(essay.frame.minX - start.minX) < 1 }
+    settle("a tap elsewhere closes the card") { waits(essayDelete) }
     drag(story, 0, -120)
     settle("a vertical drag on a card scrolls the queue") {
-      story.frame.minY < start.minY - 60 && abs(story.frame.minX - start.minX) < 1
+      story.frame.minY < start.minY - 60 && waits(storyDelete)
     }
     XCTAssertTrue(app.staticTexts["6 left"].exists)
     drag(essay, -280)
     settle("a full swipe deletes") { app.staticTexts["5 left"].exists && !essay.exists }
     drag(story, -110)
-    settle("Delete is offered again") { storyDelete.isHittable }
+    settle("Delete is offered again") { shows(storyDelete) }
     storyDelete.tap()
     settle("a tap on Delete deletes") { app.staticTexts["4 left"].exists && !story.exists }
   }
