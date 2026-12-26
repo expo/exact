@@ -9,7 +9,6 @@ fn a_held_key_repeats_until_it_ends_or_its_surface_goes() {
     let sdk = strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]);
     let sdk = sdk_tool("xcrun", &sdk).unwrap();
     let source = include_str!("../../../keyboard/KeySurface.swift");
-    let source = &source.replace("final class KeyBox", "class KeyBox");
     let dir = tempfile::tempdir().unwrap();
     let compile = |name: &str, source: &str| {
         let file = dir.path().join(format!("{name}.swift"));

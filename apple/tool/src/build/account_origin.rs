@@ -97,7 +97,7 @@ fn unsupported(plan: &exact_plan::Plan, ios: bool) -> Vec<&'static str> {
         (selection::field_submit(plan), "a field's `submit` handler"),
         (
             selection::separator_keys(plan),
-            "a separator's `keydown` handler",
+            "the `keydown` handler of a separator or spinbutton",
         ),
         (selection::window_keys(plan), "a keyboard event handler"),
         (

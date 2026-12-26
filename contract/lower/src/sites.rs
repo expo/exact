@@ -148,6 +148,8 @@ pub struct Sites {
     /// The `files=` of each share request and its literal file paths, keyed as `commands`, for
     /// hosts that share less.
     pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), (Span, Vec<Span>)>,
+    /// The rows that a press gives a named child, for the hosts that leave them out.
+    pub pressed_children: Vec<(Span, String)>,
     /// First node with inline atoms, for host admission.
     pub atoms: Option<Span>,
     /// First node whose atoms no Apple host draws: those without `atomFaces`.
@@ -172,6 +174,8 @@ pub struct Sites {
     pub button_role: Option<Span>,
     /// Native buttons outside a menu that can stack two texts, for host admission.
     pub button_subtitles: std::collections::BTreeSet<Span>,
+    /// The `-exact-sizing-titles` of each native button that shows a symbol beside its title.
+    pub titles_beside_symbol: std::collections::BTreeSet<Span>,
     /// First keyframe with independent horizontal and vertical scale.
     pub scale_pair: Option<Span>,
     /// First `transform` list on a box or in a keyframe that no row expresses,
@@ -595,6 +599,7 @@ impl Sites {
             split_read: None,
             form_width: None,
             share_files: Default::default(),
+            pressed_children: Vec::new(),
             atoms: None,
             undrawn_atoms: None,
             backdrop: None,
@@ -607,6 +612,7 @@ impl Sites {
             return_default: None,
             button_role: None,
             button_subtitles: Default::default(),
+            titles_beside_symbol: Default::default(),
             scale_pair: None,
             transform: None,
             system_spacing: None,

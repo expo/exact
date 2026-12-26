@@ -1060,7 +1060,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         kind,
                         value,
                         [0.; 2],
-                        self.names_character(),
+                        self.pointer_names(),
                     ) {
                         Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
                         None => Verdict::AppRefused,
@@ -1323,7 +1323,7 @@ pub(super) fn pointer_record(
     buttons: f64,
     pressure: f64,
     flags: u8,
-    character: Option<Value>,
+    [primary, character]: [Option<Value>; 2],
 ) -> Value {
     // PointerEvent fields follow the Contract declaration order.
     let mut fields = Vec::with_capacity(13);
@@ -1331,6 +1331,6 @@ pub(super) fn pointer_record(
     fields.push(Value::str(pointer));
     fields.extend([1., client_x, client_y].map(Value::Number));
     fields.extend([1, 2, 4, 8].map(|mask| Value::Bool(flags & mask != 0)));
-    fields.extend(character);
+    fields.extend(primary.into_iter().chain(character));
     Value::record(fields)
 }

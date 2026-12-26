@@ -434,8 +434,20 @@ impl Lexer {
                             && prev.span.line == span.line
                             && prev.span.end_col == span.col
                     });
-                    if touching_prev_ident
-                        && !body.is_empty()
+                    // So does `#id:` that begins a line, a child named in a state part.
+                    let heads_block = line_raw
+                        .get(code_start + offset + 1)
+                        .is_some_and(|t| t.text(src) == ":")
+                        && out.last().is_some_and(|prev| {
+                            matches!(
+                                prev.kind,
+                                TokenKind::Newline
+                                    | TokenKind::Indent
+                                    | TokenKind::Dedent
+                                    | TokenKind::Punct("/-")
+                            )
+                        });
+                    if (touching_prev_ident || heads_block)
                         && body
                             .as_bytes()
                             .first()

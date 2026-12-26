@@ -217,11 +217,11 @@ impl Measurement {
     }
 }
 
-/// A text of a document for the app.
+/// A text of a document for the app, or none once the document has ended its messages.
 pub(super) struct Message {
     grant: Grant,
     active: std::sync::Weak<AtomicBool>,
-    text: String,
+    text: Option<String>,
     _slot: Arc<()>,
 }
 
@@ -235,17 +235,44 @@ impl Message {
             return Ok(());
         };
         let g = self.grant;
-        engine.webview_message(g.session, g.target, g.resource, &g.source, &self.text)
+        let (session, target, resource, source) = (g.session, g.target, g.resource, &*g.source);
+        match self.text {
+            Some(text) => engine.webview_message(session, target, resource, source, &text),
+            None => engine.webview_closed(session, target, resource, source),
+        }
     }
 }
 
 // Traverse adjacent document and scroll controls in the displayed
 // container. Keep GTK's usual key handling elsewhere.
 fn traversal(window: &gtk4::Window) {
+    use gtk4::gdk::{Event, Key, ModifierType};
+    let inside = |focus: &Widget| {
+        let parent = focus.parent();
+        parent.is_some_and(|parent| parent.has_css_class("exact-reader"))
+    };
+    // The last Tab of a page. When the page has nothing more to focus, WebKit moves the focus to
+    // the next widget, without a key. Another page there needs the key to reach its first field.
+    let passed = Rc::new(RefCell::new(None::<Event>));
+    let next = passed.clone();
+    window.connect_focus_widget_notify(move |window| {
+        let Some(focus) = gtk4::prelude::GtkWindowExt::focus(window) else {
+            return;
+        };
+        if let Some(event) = next.take().filter(|_| inside(&focus)) {
+            #[allow(deprecated)] // GTK has no other call for this.
+            WidgetExt::display(window).put_event(&event);
+        }
+    });
+    let pointer = gtk4::GestureClick::builder().button(0).build();
+    pointer.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let pressed = passed.clone();
+    pointer.connect_pressed(move |_, _, _, _| drop(pressed.take()));
+    window.add_controller(pointer);
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    keys.connect_key_pressed(|controller, key, _, modifiers| {
-        use gtk4::gdk::{Key, ModifierType};
+    keys.connect_key_pressed(move |controller, key, _, modifiers| {
+        passed.take();
         if !matches!(key, Key::Tab | Key::ISO_Left_Tab)
             || modifiers.intersects(
                 ModifierType::ALT_MASK | ModifierType::CONTROL_MASK | ModifierType::SUPER_MASK,
@@ -261,6 +288,9 @@ fn traversal(window: &gtk4::Window) {
         else {
             return glib::Propagation::Proceed;
         };
+        if inside(&focus) {
+            passed.replace(controller.current_event());
+        }
         let Some(parent) = focus.parent().and_downcast::<gtk4::Fixed>() else {
             return glib::Propagation::Proceed;
         };
@@ -365,6 +395,10 @@ impl App {
                 eprintln!("{UNSAFE}");
                 return Err(UNSAFE);
             }
+            // GTK takes a session without a font resolution to have 96 dots per inch. WebKit
+            // would give its pages no width.
+            let settings = gtk4::Settings::default().filter(|s| s.gtk_xft_dpi() <= 0);
+            settings.inspect(|settings| settings.set_gtk_xft_dpi(96 * 1024));
             webkit.keep_context();
             Ok(Rc::new(webkit))
         };
@@ -455,7 +489,8 @@ impl Mount {
     }
 
     fn open(&mut self, grant: Grant, page: Option<Page>, size: Size) {
-        // A read-only document is one tab stop. The view of any other takes the focus itself.
+        // A read-only document is one tab stop until `stops` finds a link in it. The view of any
+        // other page takes the focus itself.
         self.root
             .set_focusable(matches!(page, Some(Page::Document { scripts: false, .. })));
         let load = Rc::new(Load {
@@ -471,6 +506,7 @@ impl Mount {
             steps: RefCell::new(Some(Vec::new())),
             delivered: RefCell::default(),
             failed: Cell::new(false),
+            closed: Cell::new(false),
             posts: RefCell::default(),
         });
         match (load.page.clone(), self.app.webkit()) {
@@ -539,6 +575,8 @@ struct Load {
     // document, even if its replacement has the same source and generation.
     delivered: RefCell<Arc<AtomicBool>>,
     failed: Cell<bool>,
+    /// The document has closed itself, or its process has ended.
+    closed: Cell<bool>,
     /// Texts of the app until the document asks for them, and its request until there is one.
     posts: RefCell<(VecDeque<String>, Option<webkit::Reply>)>,
 }
@@ -570,11 +608,29 @@ impl Load {
 
     fn post(&self, text: String) {
         let mut posts = self.posts.borrow_mut();
-        if self.failed.get() || posts.0.len() == 64 {
+        if self.failed.get() || self.closed.get() || posts.0.len() == 64 {
             return;
         }
         posts.0.push_back(text);
         self.answer(&mut posts);
+    }
+
+    fn tell(&self, text: Option<String>, slot: Arc<()>) {
+        let _ = self.tx.send(Action::Message(Box::new(Message {
+            grant: self.grant.clone(),
+            active: Arc::downgrade(&self.delivered.borrow()),
+            text,
+            _slot: slot,
+        })));
+    }
+
+    /// End the messages of a document with scripts. It stays in its box if it closed itself.
+    fn close(&self) {
+        let scripts = matches!(self.page, Some(Page::Document { scripts: true, .. }));
+        if scripts && !self.closed.replace(true) {
+            self.posts.take();
+            self.tell(None, Arc::default());
+        }
     }
 
     fn answer(&self, (texts, asked): &mut (VecDeque<String>, Option<webkit::Reply>)) {
@@ -673,7 +729,6 @@ async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()>
             };
             let view = prepare(&webkit, owner, guest)?;
             navigation(&webkit, &view, owner, "about:blank".into());
-            // WebKit's hidden text input traps Tab even on a page with nothing to focus.
             view.set_can_focus(scripts);
             // Standards mode keeps body metrics independent of the old viewport.
             webkit.load_html(
@@ -802,6 +857,13 @@ fn prepare(webkit: &Rc<WebKit>, owner: &Weak<Load>, guest: Guest<'_>) -> Option<
     let process = owner.clone();
     view.connect_local("web-process-terminated", false, move |_| {
         refuse(&process);
+        // The refusal has cancelled every report before this one.
+        process.upgrade().inspect(|load| load.close());
+        None
+    });
+    let done = owner.clone();
+    view.connect_local("close", false, move |_| {
+        done.upgrade().inspect(|load| load.close());
         None
     });
     let failed = owner.clone();
@@ -831,12 +893,31 @@ fn prepare(webkit: &Rc<WebKit>, owner: &Weak<Load>, guest: Guest<'_>) -> Option<
                 load.report(None);
             }
         } else if event == webkit::FINISHED && !load.ready.replace(true) {
-            measure(&values[0].get::<Widget>().unwrap(), &load);
+            let view = values[0].get::<Widget>().unwrap();
+            measure(&view, &load);
+            if load.root.is_focusable() {
+                glib::spawn_future_local(stops(committed.clone(), ready.clone(), view));
+            }
         }
         None
     });
     load.root.add_overlay(&view);
     Some(view)
+}
+
+/// Let Tab into a read-only document that has something to focus, such as a link.
+async fn stops(webkit: Rc<WebKit>, owner: Weak<Load>, view: Widget) {
+    const FIND: &str = "Number([...document.querySelectorAll('*')].some(e => e.tabIndex >= 0))";
+    let found = webkit.evaluate(&view, FIND, Some("exact.measure")).await;
+    let load = owner.upgrade().filter(|load| !load.failed.get());
+    if let Some(load) = load.filter(|_| found == Some(1.)) {
+        let focused = load.root.has_focus();
+        view.set_can_focus(true);
+        load.root.set_focusable(false);
+        if focused {
+            view.grab_focus();
+        }
+    }
 }
 
 /// The `scheme://host` or `scheme://host:port` of an address on the web.
@@ -864,6 +945,13 @@ fn secure(address: &str) -> bool {
 fn navigation(webkit: &Rc<WebKit>, view: &Widget, owner: &Weak<Load>, expected: String) {
     let first = Cell::new(true);
     let (webkit, owner) = (webkit.clone(), owner.clone());
+    let (opens, window) = (webkit.clone(), owner.clone());
+    view.connect_local("create", false, move |values| {
+        if let Some(load) = window.upgrade().filter(|load| !load.failed.get()) {
+            open(&load, &opens.action(&values[1]));
+        }
+        Some(None::<Widget>.to_value())
+    });
     view.connect_local("decide-policy", false, move |values| {
         let decision = values[1].get::<glib::Object>().unwrap();
         let kind = webkit::number(&values[2]);
@@ -907,6 +995,10 @@ fn navigation(webkit: &Rc<WebKit>, view: &Widget, owner: &Weak<Load>, expected: 
             });
             return Some(true.to_value());
         }
+        if kind == webkit::NEW_WINDOW && load.web() {
+            open(&load, &step);
+            return allow(false);
+        }
         let web = origin(&step.address).is_some();
         if step.gesture && step.link && web && !(load.web() && home(&step.address)) {
             (load.app.browse)(&step.address);
@@ -925,6 +1017,15 @@ fn navigation(webkit: &Rc<WebKit>, view: &Widget, owner: &Weak<Load>, expected: 
         }
         allow(true)
     });
+}
+
+/// Show the new window of a page with `allow-popups` in the browser of the person, once they have
+/// pressed something. A form that posts what they wrote opens nothing, since an address leaves it out.
+fn open(load: &Load, step: &webkit::Step) {
+    let allowed = matches!(&load.page, Some(Page::Web(sandbox)) if has(sandbox, "allow-popups"));
+    if allowed && step.gesture && step.get && origin(&step.address).is_some() {
+        (load.app.browse)(&step.address);
+    }
 }
 
 const LISTENER: &str = r#"
@@ -960,7 +1061,10 @@ fn listen(
     secure: bool,
 ) -> Option<()> {
     const WORLD: &str = "exact.page";
-    let current = |owner: &Weak<Load>| owner.upgrade().filter(|load| !load.failed.get());
+    let current = |owner: &Weak<Load>| {
+        let load = owner.upgrade()?;
+        (!load.failed.get() && !load.closed.get()).then_some(load)
+    };
     // Only GTK allocates slots. Dropping a queued action on any worker path
     // returns its slot, including discarded actions from a previous visit.
     let slots = Arc::new(());
@@ -973,12 +1077,7 @@ fn listen(
             return;
         }
         if let Ok(text) = std::str::from_utf8(&bytes) {
-            let _ = load.tx.send(Action::Message(Box::new(Message {
-                grant: load.grant.clone(),
-                active: Arc::downgrade(&load.delivered.borrow()),
-                text: text.into(),
-                _slot: slots.clone(),
-            })));
+            load.tell(Some(text.into()), slots.clone());
         }
     })?;
     if !secure {

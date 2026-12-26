@@ -144,6 +144,22 @@ fn only_a_native_button_with_a_text_title_names_its_other_titles() {
     ] {
         compile(&format!("button \"Show\" -exact-sizing-titles={titles}")).unwrap();
     }
+    let beside = |symbol: &str| {
+        format!("button -exact-sizing-titles=[\"Hide\"]\n      {symbol}\n      if n > 1\n        text \"Show\"\n      else\n        text \"Hide\"")
+    };
+    compile(&beside("image \"symbol:forward-chevron\"")).unwrap();
+    // A symbol that comes, goes or changes with the title gives each title another width.
+    for symbol in [
+        "if n > 1\n        image \"symbol:forward-chevron\"",
+        "image (n > 1 ? \"symbol:forward-chevron\" : \"symbol:close\")",
+    ] {
+        let error = compile(&beside(symbol)).unwrap_err();
+        assert_eq!(error.id, "lower-button-style-attr", "{symbol}: {error}");
+        assert!(
+            error.message.contains("one symbol that stays the same"),
+            "{error}"
+        );
+    }
     let (kind, face) = ("lower-attr-type", "lower-button-style-attr");
     for (element, id) in [
         (r#"button "Show" -exact-sizing-titles="Hide""#, kind),
@@ -154,7 +170,7 @@ fn only_a_native_button_with_a_text_title_names_its_other_titles() {
         (r#"text "Show" -exact-sizing-titles=["Hide"]"#, face),
         (r#"button "Show" appearance="none" -exact-sizing-titles=["Hide"]"#, face),
         (
-            "button -exact-sizing-titles=[\"Hide\"]\n      image \"symbol:forward-chevron\"\n      text \"Show\"",
+            "button aria-label=\"Show\" -exact-sizing-titles=[\"Hide\"]\n      image \"symbol:forward-chevron\"",
             face,
         ),
         (

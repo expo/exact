@@ -178,7 +178,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         );
         out.when(
             self.remote_tab_icons,
-            "@MainActor func tabImagesLinked(_: SessionView) -> Bool { true }\n",
+            "@MainActor func tabShowsImage(_ host: SessionView, _ id: UInt32) -> Bool {
+  (host.snapshot?.row(id, .covered) as ExactSceneCovered?)?.whole == 1
+}
+",
         );
         swift_sources! { out;
             self.typography && self.middle_ellipsis => ["@inline(__always) func cutsMiddle(_ overflow: UInt32) -> Bool { overflow == SceneKernelTextOverflow.exactmiddle.rawValue }\n"];

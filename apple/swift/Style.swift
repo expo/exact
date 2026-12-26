@@ -608,9 +608,7 @@ extension SessionView {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
     // Last, over all that the box paints.
     defer { scrollGroundHook(self, id) }
-    defer { paintGroupedLines(self, id) }
-    defer { paintFitSheet(self, id) }
-    defer { paintInspectorSheet(self, id) }
+    defer { refreshDirectPaint(id) }
     defer { syncGradient(self, id, snapshot) }
     defer { boxShadowFaceHook(self, id) }
     let z = applyPaintOrder(id, snapshot)
@@ -765,17 +763,13 @@ extension SessionView {
     return result
   }
   func refreshDirectPaint(_ id: UInt32) {
-    paintGroupedLines(self, id)
-    paintFitSheet(self, id)
     paintInspectorSheet(self, id)
+    paintFitSheet(self, id)
+    paintGroupedLines(self, id)
   }
   func refreshStyles() {
     for id in Set(views.keys).union(layers.keys) { style(id) }
-    refreshRadioGroups(self)
-    refreshHeaderGrounds(self)
-    refreshMaterialAppearanceHook(self)
-    refreshBoxShadowAppearanceHook(self)
-    refreshMotionAppearanceHook(self)
+    refreshLinkedStyles(self)
   }
   func paint(
     _ p: ExactScenePaint, _ size: CGSize, on layer: CALayer, fill: UIColor? = nil,
@@ -1037,16 +1031,12 @@ private func hasGlassRoom(_: (some UIView)?) -> Bool { false }
 private func clipMaterialCornersHook(_: some UIView, _: UInt32, _: CALayer?) {}
 private func paintInspectorSheet(_: some UIView, _: UInt32) {}
 private func paintFitSheet(_: some UIView, _: UInt32) {}
-private func refreshRadioGroups(_: some UIView) {}
-private func refreshHeaderGrounds(_: some UIView) {}
-private func refreshMaterialAppearanceHook(_: some UIView) {}
+private func refreshLinkedStyles(_: some UIView) {}
 private func presentsTransforms(_: some UIView) -> Bool { false }
 private func boxShadowFaceHook(_: some UIView, _: UInt32) {}
 private func cornerCurveHook(_: some UIView, _: UInt32) -> CALayerCornerCurve { .circular }
 private func scrollGroundHook(_: some UIView, _: UInt32) {}
 private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
-private func refreshBoxShadowAppearanceHook(_: some UIView) {}
-private func refreshMotionAppearanceHook(_: some UIView) {}
 private func notifyScrollRebalanceImages(_: some UIView) {}
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
 private func isNativeViewContainer(_: some UIView) -> Bool { false }
