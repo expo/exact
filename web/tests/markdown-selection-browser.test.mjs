@@ -782,3 +782,95 @@ test.each(engines)('%s: changing Markdown and its field keep the lists, quotes a
     rmSync(app,{recursive:true,force:true});
   }
 },30000);
+
+test.each(engines)('%s: Markdown is formatted up to its limit in bytes, and the rest stays source',async engine=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-long-markdown-')),out=join(app,'site');
+  let browser,server;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Notes',app:{name:'Notes',id:'dev.exact.notes'},
+      data:['markdown-tables'],web_live_markdown:true,web_styled_markdown:true}));
+    writeFileSync(join(app,'app.contract'),`component App:
+  state open = false
+  state body = ""
+  state selected = ""
+  action show:
+    open = true
+  action pick(s: Selection):
+    selected = s.start.toString() + "/" + s.end.toString() + " " + s.text
+  view:
+    column:
+      button "Edit" press=show
+      if open:
+        textarea aria-label="Draft" markup="markdown" bind=body
+      text body testId="live" markup="markdown" user-select="text" selectionchange=pick
+      text body testId="table" markup="markdown" data-markdown-tables="true"
+      text selected testId="selected"
+`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,1200)).toBe(0);
+    server=site(out);
+    browser=await suiteBrowser(engine);
+    const page=await browser.newPage(),errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.setDefaultTimeout(10000);
+    await page.goto(server.url);
+    await page.getByRole('button',{name:'Edit'}).click();
+    const field=page.getByLabel('Draft'),live=page.getByTestId('live'),table=page.getByTestId('table');
+    // The app draws the new source in the same turn as the input.
+    const put=value=>field.evaluate((n,value)=>{
+      n.focus();n.value=value;n.setSelectionRange(value.length,value.length);
+      n.dispatchEvent(new InputEvent('input',{bubbles:true}));
+    },value);
+    const items=()=>field.locator('[data-exact-line=bullet]').count();
+    const text=node=>node.evaluate(n=>n.textContent);
+    await put('**ready**');
+    await live.getByText('ready',{exact:true}).waitFor();
+
+    // 1,000 items of four pieces each are within both limits.
+    await put(Array(1000).fill('- **b** it').join('\n'));
+    expect([await items(),await live.locator('li').count()]).toEqual([1000,1000]);
+    expect([await text(field),await text(live)].some(s=>s.includes('**'))).toBe(false);
+
+    // The limit counts the 9 bytes of a line, not its 5 units.
+    const line='- 日本\n',full=line.repeat(2300)+'\n**end**';
+    await put(full);
+    const cut=Math.floor(16384/9);
+    expect([await items(),await live.locator('li').count()]).toEqual([2300,cut]);
+    const rest=full.slice(cut*line.length);
+    expect(await live.evaluate(n=>[n.lastElementChild.tagName,n.lastElementChild.textContent])).toEqual(['DIV',rest]);
+    // A selection across the end of the formatted part keeps its source offsets.
+    await live.evaluate(n=>{
+      const item=[...n.querySelectorAll('li')].at(-1),range=document.createRange();
+      const texts=document.createTreeWalker(item,NodeFilter.SHOW_TEXT);
+      range.setStart(texts.nextNode(),0);range.setEnd(n.lastElementChild.firstChild,3);
+      getSelection().removeAllRanges();getSelection().addRange(range);
+    });
+    const at=cut*line.length;
+    await page.waitForFunction(()=>document.querySelector('[data-testid=selected]').textContent);
+    expect(await text(page.getByTestId('selected'))).toBe(`${at-line.length+2}/${at+3} 日本\n- 日`);
+
+    // The field stops at 64 KiB. Its last lines stay editable source.
+    const long='- **b** it\n'.repeat(6000)+'**end**';
+    await put(long);
+    const drawn=Math.floor(65536/11);
+    expect(await items()).toBe(drawn);
+    expect(await field.evaluate(n=>[...n.children].at(-1).textContent)).toBe('**end**');
+    await page.keyboard.type('!');
+    expect(await field.evaluate(n=>[n.value,n.selectionStart])).toEqual([long+'!',long.length+1]);
+    // One line over the limit has no whole line to format.
+    await put('**a** '+'b'.repeat(16384));
+    expect(await live.evaluate(n=>[n.childElementCount,n.textContent.slice(0,6)])).toEqual([0,'**a** ']);
+
+    // A table has no limit of its own. Filling short rows has one.
+    const cells=()=>table.evaluate(n=>[n.querySelectorAll('tr').length,n.querySelectorAll('td').length]);
+    await put('| a | b |\n|---|---|\n'+'| **c** | d |\n'.repeat(400));
+    expect(await cells()).toEqual([401,800]);
+    await put('|'+'a|'.repeat(300)+'\n|'+'-|'.repeat(300)+'\n'+'|x|\n'.repeat(300));
+    expect(await cells()).toEqual([301,300]);
+    expect(errors).toEqual([]);
+  }finally{
+    server?.close();
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+},30000);
