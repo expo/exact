@@ -204,11 +204,11 @@ const picture = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfF
 
 /** Publishes the app for release and for development, and checks the page of each.
  * The check must refuse the release page with each seeded fault. */
-async function published(contract, check, implementation, seeds = [], {module = 'modules/web/index.mjs', init} = {}) {
+async function published(contract, check, implementation, seeds = [], {module = 'modules/web/index.mjs', init, grants = []} = {}) {
   const app = mkdtempSync(join(tmpdir(), 'exact-field-events-'));
   let chromium;
   try {
-    const manifest = {app: {id: 'dev.example.events', name: 'Events'}, 
+    const manifest = {app: {id: 'dev.example.events', name: 'Events'}, grants,
       web_live_markdown: true, web_styled_markdown: true};
     if (implementation) {
       mkdirSync(dirname(join(app, module)), {recursive: true});
@@ -690,4 +690,106 @@ component Item(name: string, open: action(string)):
     ['!!e.isPrimary', 'false'],
     ['turn(()=>{;browserCommands.push([()=>e.stopPropagation()]);', 'turn(()=>{;'],
   ]);
+}, 60000);
+
+test('a focused grid copies its own text and takes a paste, and its fields keep theirs', async () => {
+  await published(`component App:
+  state seen = ""
+  state draft = "draft"
+  action copied(where: string):
+    preventDefault()
+    copyText("1\\t2")
+    seen = where + " copied"
+  action pasted(where: string, e: ClipboardEvent):
+    seen = where + "|" + e.text + "|" + e.files.join(",")
+  action edit(value: string):
+    draft = value
+  view:
+    column:
+      text "Outside words" testId="words" user-select="text"
+      column copy=copied("around") paste=pasted("around"):
+        button "Around"
+        column role="group" tabindex=0 aria-label="Cells" copy=copied("grid") paste=pasted("grid"):
+          text "One"
+          input value=draft input=edit aria-label="Cell"
+          input value="fixed" readonly=true aria-label="Fixed"
+          input value="own" copy=copied("field") aria-label="Own"
+      text seen testId="seen"
+`, async page => {
+    const seen = () => page.getByTestId('seen').textContent();
+    const saw = text => page.waitForFunction(text => document.querySelector('[data-testid=seen]').textContent === text, text);
+    const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+    const put = text => page.evaluate(text => navigator.clipboard.writeText(text), text);
+    const press = key => page.keyboard.press(`ControlOrMeta+${key}`);
+    const cells = page.getByRole('group', {name: 'Cells'}), cell = page.getByLabel('Cell', {exact: true});
+    // The keyboard puts the focus on the grid and leaves the selection where it was.
+    await page.getByRole('button', {name: 'Around'}).focus();
+    await page.keyboard.press('Tab');
+    expect(await cells.evaluate(node => node === document.activeElement)).toBe(true);
+    await press('c');
+    await saw('grid copied');
+    expect(await clipboard()).toBe('1\t2');
+    await press('v');
+    await saw('grid|1\t2|');
+    await page.getByText('One', {exact: true}).click();
+    await press('c');
+    await saw('grid copied');
+    // The nearest action hears the event, and the ones around it do not.
+    await page.getByRole('button', {name: 'Around'}).focus();
+    await press('v');
+    await saw('around|1\t2|');
+    const prevented = await cells.evaluate(node => {
+      node.focus();
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File(['x'], 'a.csv'));
+      const event = new ClipboardEvent('paste', {clipboardData, bubbles: true, cancelable: true});
+      document.body.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    expect(prevented).toBe(true);
+    await saw('grid||picked:a.csv');
+    // A field keeps its own copy and paste. A read-only one takes no paste, and copies only a selection.
+    await cell.focus();
+    await press('a');
+    await press('c');
+    expect(await clipboard()).toBe('draft');
+    await page.keyboard.press('End');
+    await press('c');
+    await press('v');
+    await page.waitForFunction(() => document.querySelector('[aria-label=Cell]').value === 'draftdraft');
+    expect(await seen()).toBe('grid||picked:a.csv');
+    await page.getByLabel('Own').focus();
+    await press('c');
+    await saw('field copied');
+    await page.getByLabel('Fixed').focus();
+    await page.getByLabel('Fixed').evaluate(node => node.setSelectionRange(1, 1));
+    await put('late');
+    await press('v');
+    await saw('grid|late|');
+    await press('c');
+    await saw('grid copied');
+    await press('v');
+    await saw('grid|1\t2|');
+    await press('a');
+    await press('c');
+    expect(await clipboard()).toBe('fixed');
+    await press('v');
+    await saw('grid|fixed|');
+    // Text that the reader selected keeps its copy, also while the grid has the focus.
+    await cells.evaluate(node => {
+      node.focus();
+      getSelection().selectAllChildren(document.querySelector('[data-testid=words]'));
+    });
+    await press('c');
+    expect((await clipboard()).trim()).toBe('Outside words');
+    expect(await seen()).toBe('grid|fixed|');
+  }, `export const implementation = () => ({
+    pickFiles: files => files.map(f => ({path: 'picked:' + f.name, name: f.name, type: f.type, size: f.size})),
+  });`, [
+    ['!r.contains(active) ? target : active;', '!r.contains(active) ? target : target;'],
+    ['&& !getSelection().isCollapsed', '&& false'],
+    ['if (n._clipboard?.[type]) return n;', 'if (n._clipboard?.[type] && n.parentElement === r) return n;'],
+    ["(type === 'paste' || ", '('],
+    ["r._copying.clipboardData.setData('text/plain',text)", 'null'],
+  ], {grants: ['clipboard.write']});
 }, 60000);

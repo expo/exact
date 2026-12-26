@@ -166,6 +166,8 @@ row_hooks! {
     menu_pointer: bool = false,
     character: bool = false,
     primary: bool = false,
+    /// An element that is no field hears `copy` or `paste`.
+    clipboard: bool = false,
     paste_html: bool = false,
     drag_record: bool = false,
     /// Delivers the document's early media events, where no log of early presses does.

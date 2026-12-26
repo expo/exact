@@ -615,7 +615,11 @@ impl Census {
             false => recorded,
         };
         let planned = crate::regions::handler_count(plan);
-        if count == recorded && count == planned {
+        // A refused handler has its own message, and no record.
+        let refused = (self.refusals.keys())
+            .filter_map(|(site, ..)| site.strip_prefix("handler:"))
+            .collect::<BTreeSet<_>>();
+        if count == recorded && count <= planned && planned - count <= refused.len() {
             Ok(())
         } else {
             Err(format!(

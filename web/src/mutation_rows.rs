@@ -168,6 +168,7 @@ pub(super) fn hooks(
     row_hooks.menu_pointer = plan.view_handlers().any(|h| events::menu_record(plan, &h));
     row_hooks.character = plan.names_character();
     row_hooks.primary = plan.names_primary();
+    row_hooks.clipboard = events::clipboard(plan);
     row_hooks.drag_record = events::drag_record(plan);
     row_hooks.paste_html = exact_core_plan::paste_html_required(plan);
     row_hooks.route_blur = route_blur;

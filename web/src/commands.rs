@@ -1119,7 +1119,12 @@ pub(crate) fn wire(
     if selection.outbound {
         script.push_str(&crate::outbound::script(plan));
     }
-    script.push_if(selection.copy_text, include_str!("copy-text.js"));
+    if selection.copy_text {
+        // In a `copy` action the text takes the place of the selection, also over plain HTTP.
+        let copies = plan.handlers.iter().any(|h| h.event == EventKind::Copy);
+        let source = include_str!("copy-text.js");
+        script.push_str(&select_template(source, "event", copies));
+    }
     script.push_if(
         selection.exit_fullscreen,
         include_str!("exit-fullscreen.js"),
