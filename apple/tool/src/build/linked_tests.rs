@@ -178,7 +178,7 @@ fn an_icon_in_a_skipped_folder_is_an_input() {
 #[test]
 fn an_edited_widget_is_an_input_and_the_app_beside_it_is_not() {
     let app = tempfile::tempdir().unwrap();
-    let manifest = json!({
+    let manifest = serde_json::json!({
         "app": {"id": "example.card", "name": "Card"},
         "widgets": [{"kind": "card", "families": ["systemSmall"], "component": "Card",
             "props": "Props", "refresh": "card", "preview": {"title": "Card"}}]
