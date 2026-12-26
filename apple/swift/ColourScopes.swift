@@ -55,6 +55,22 @@ extension SessionView {
       }
       return tint
     }
+    func caret(_ id: UInt32) -> UIColor? {
+      var current: UInt32? = id
+      while let node = current {
+        if let scope: ExactSceneColourScope = snapshot.row(node, .colourscope),
+          scope.caret != SceneScopeCaret.inherit.rawValue
+        {
+          return scope.caret == SceneScopeCaret.rgba.rawValue
+            ? packedControlColour(scope.caret_light, scope.caret_dark)
+            : UIColor { [weak self] traits in
+              (self?.window?.tintColor ?? .systemBlue).resolvedColor(with: traits)
+            }
+        }
+        current = UInt32(exactly: snapshot.parent(node))
+      }
+      return nil
+    }
     var removed = Set(
       revision.removals.filter { $0.table == SceneTable.colourscope.rawValue }
         .map { UInt32(truncatingIfNeeded: $0.key) })
@@ -101,7 +117,8 @@ extension SessionView {
           continue
         }
       #endif
-      view.tintColor = tint
+      let isEditor = view is UITextField || view is UITextView
+      view.tintColor = isEditor ? (caret(id) ?? tint) : tint
     }
     // A navigation controller can mount a route outside its logical ancestors.
     // Bridge the nearest accent once at that boundary. UIKit handles descendants.
@@ -122,6 +139,14 @@ extension SessionView {
           parent = snapshot.parent(id)
         }
         if changed { routeScopeRoot(self, entry.visit)?.tintColor = accent(inherited) }
+      }
+    }
+    // A caret-color scope on an ancestor applies to descendant text editors.
+    if !ids.isEmpty {
+      for id in snapshot.subtree(Array(ids)) {
+        guard let view = views[id], view is UITextField || view is UITextView else { continue }
+        let scope: ExactSceneColourScope? = snapshot.row(id, .colourscope)
+        view.tintColor = caret(id) ?? accent(scope)
       }
     }
     // UIKit resolves dynamic colours on views. A CALayer stores resolved CGColors.

@@ -187,12 +187,14 @@ impl<'p, const SELECT: u32> StyleOptOuts<'p, SELECT> {
                         || matches!(kind, Some(Text | View)) && *passive,
                 );
             }
-            let excluded = match (self.preview || self.host == AppKit, kind) {
+            let excluded = match (self.preview || matches!(self.host, AppKit | UIKit), kind) {
                 (true, Some(View | Text | Image | ScrollView | List | Pressable)) => true,
-                (_, Some(Text)) => *passive && !grouped_inline_run(&self.mounts, &node),
+                (_, Some(Text)) => *passive,
                 (_, Some(View)) => *passive,
                 _ => uikit_control,
             };
+            let excluded = excluded
+                && !(self.host == UIKit && kind == Some(Text) && grouped_inline_run(&self.mounts, &node));
             Some(excluded && !requests_text_selection(p, &node))
         }
     }

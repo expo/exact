@@ -190,10 +190,7 @@ fn macos_check_uses_appkit_for_pointer_handlers_and_text_fields() {
             [("app.contract", 6)]
         );
     }
-    assert_eq!(
-        finding_sites(&ios, "style.caret_color"),
-        [("app.contract", 7)]
-    );
+    assert!(finding(&ios, "style.caret_color").is_none());
     assert!(finding(&android, "style.caret_color").is_none());
 }
 

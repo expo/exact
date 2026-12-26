@@ -526,7 +526,7 @@ fn system_gap(p: &Plan, computed: impl Fn(exact_plan::Code) -> bool) -> bool {
     })
 }
 
-pub(super) fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
+pub fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
     if !crate::native_tables::editor(plan, node, false) {
         return false;
     }

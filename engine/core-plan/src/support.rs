@@ -193,7 +193,8 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "handlers.event.intersect" if !appkit && host != crate::AdmissionHost::UIKit => None,
         "handlers.event.toggle" if !appkit && host != crate::AdmissionHost::UIKit => None,
         "command.showPopover" | "command.hidePopover" if !apple => None,
-        "style.resize" | "style.overscroll_behavior_y" if !appkit => None,
+        "style.resize" if !apple => None,
+        "style.overscroll_behavior_y" if !appkit => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips, exact_vector_gradients))]
         "node.SvgDefs" if host != crate::AdmissionHost::UIKit => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips))]

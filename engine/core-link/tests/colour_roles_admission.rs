@@ -206,9 +206,9 @@ fn uikit_release_links_open_brand_colours_and_refuses_fields_without_a_reader() 
     exact_core_link::admit_ios(&open, false).unwrap();
     let emit = |plan: &_| exact_core_link::emit_uikit(plan, false, false, true, true);
     let unsupported =
-        contract::compile(&plain.replace("accent-color=ink", "caret-color=ink")).unwrap();
+        contract::compile(&plain.replace("accent-color=ink", "column-rule-color=ink")).unwrap();
     let report = emit(&unsupported).unwrap_err();
-    assert!(report.contains(r#""style.caret_color": 1"#), "{report}");
+    assert!(report.contains(r#""style.column_rule_color": 1"#), "{report}");
     use exact_core_plan::{
         paint::{PaintOp, ScopeColor, Tint},
         Declaration,

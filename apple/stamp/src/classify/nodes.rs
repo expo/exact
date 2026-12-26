@@ -137,6 +137,7 @@ pub fn uikit_node_style<'p, 'plan>(
             // Only an anchored panel can prefer a side. UIKit places menus itself.
             || (id == StyleId::PositionArea as u32 && anchored(site))
             || presented
+            || (id == StyleId::Resize as u32 && exact_core_plan::editor_sizing(plan, &node, binding))
             || presentation::scale_origin(plan, &node, binding)
             || exact_scene::uikit_style(id).is_some_and(|r| r.1)
             || row_default(mounts, &node, binding, glyph_conflict)

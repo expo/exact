@@ -702,6 +702,7 @@ pub(super) fn supports_open_paint(
     use exact_core_plan::paint::PaintField as F;
     field.is_some_and(F::supports_open_scalar)
         || host == AdmissionHost::AppKit && id == StyleId::PlaceholderColor
+        || host == AdmissionHost::UIKit && field == Some(F::CaretColor)
         || matches!(host, AdmissionHost::AppKit | AdmissionHost::AndroidCanvas)
             && matches!(
                 field,

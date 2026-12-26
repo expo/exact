@@ -20,16 +20,8 @@ fn passive_box_excludes_text_without_selecting_a_presenter() {
     assert!(!exact_core_plan::uses_text_selection(&plan));
     assert!(exact_core_plan::presentation::resolve(&plan).is_empty());
     for other in [
-        CAPTION.replace("column", "column tabindex=0"),
-        CAPTION.replace("column", "column autofocus=true"),
-        CAPTION.replace("column", "column href=\"/open\""),
-        CAPTION
-            .replace(
-                "  view:",
-                "  state seen = false\n  action mark:\n    seen = true\n  view:",
-            )
-            .replace("column", "column focus=mark"),
         CAPTION.replace("none", "all"),
+        "component App:\n  view:\n    input aria-label=\"Field\" user-select=\"none\"\n".to_string(),
     ] {
         let invalid = compile(&other);
         let err = exact_core_link::admit_ios(&invalid, false).err().unwrap();
@@ -579,5 +571,40 @@ fn appkit_admits_literal_user_select_none_on_unselectable_nodes() {
             exact_core_link::emit_appkit(&plan, false, false, true, false).is_err(),
             "{body}"
         );
+    }
+}
+
+#[test]
+fn uikit_admits_caret_color_resize_none_and_user_select_none() {
+    for body in [
+        r##"    input aria-label="Query" caret-color="#123456""##,
+        r#"    input aria-label="Query" caret-color="auto""#,
+        r#"    input aria-label="Query" caret-color=ink"#,
+        r#"    textarea aria-label="Note" resize="none""#,
+        "    column user-select=\"none\":\n      text \"Chrome\"",
+        "    button press=toggle user-select=\"none\":\n      text \"Press\"",
+        "    button press=toggle:\n      text \"Press\" user-select=\"none\"",
+        "    text \"Open\" href=\"/open\" user-select=\"none\"",
+        "    text \"Read\" tabindex=0 user-select=\"none\"",
+        "    column tabindex=0 user-select=\"none\":\n      text \"Caption\"",
+    ] {
+        let plan = compile(&format!(
+            "component App:\n  state on = true\n  state ink = \"#146428\"\n  action toggle():\n    on = !on\n  view:\n{body}\n"
+        ));
+        exact_core_link::admit_ios(&plan, false).unwrap_or_else(|e| panic!("{body}: {e}"));
+        exact_core_link::emit_uikit(&plan, false, false, true, true)
+            .unwrap_or_else(|e| panic!("{body}: {e}"));
+    }
+    for body in [
+        r#"    input aria-label="Field" user-select="none""#,
+        r#"    text "One" user-select="all""#,
+        r#"    textarea aria-label="Note" resize="vertical""#,
+        r#"    input aria-label="Query" resize="none""#,
+        "    column user-select=(on ? \"none\" : \"text\"):\n      text \"Hello\"",
+    ] {
+        let plan = compile(&format!(
+            "component App:\n  state on = true\n  action toggle():\n    on = !on\n  view:\n{body}\n"
+        ));
+        assert!(exact_core_link::admit_ios(&plan, false).is_err(), "{body}");
     }
 }
