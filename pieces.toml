@@ -4930,6 +4930,7 @@ grow = [
   [98, "Run the Android packaging tests in one Python. The packaging scripts for the libraries of an Android app are Python, and the tests start one of them about 140 times."],
   [8, "Android serves the passkeys package: the build stages its adapter and checks the grant."],
   [9, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
+  [220, "An Android library can bring asset files and name shared libraries of the device, and every library gets Android's default shrinker rules."],
 ]
 
 [[piece]]
