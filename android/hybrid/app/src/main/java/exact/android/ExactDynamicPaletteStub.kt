@@ -10,11 +10,19 @@ import android.graphics.Color
  * `--has-colour-roles` is `1`.
  */
 class ExactThemeState : WindowScheme() {
-    fun initFrom(@Suppress("UNUSED_PARAMETER") context: Context) {}
+    fun initFrom(@Suppress("UNUSED_PARAMETER") context: Context): IntArray? = null
 
-    fun updateFrom(@Suppress("UNUSED_PARAMETER") context: Context): Boolean = false
+    fun sampleFrom(@Suppress("UNUSED_PARAMETER") context: Context): IntArray? = null
 
-    fun applyToSession(@Suppress("UNUSED_PARAMETER") handle: Long): Boolean = false
+    @Suppress("UNUSED_PARAMETER")
+    fun bootSession(handle: Long, first: IntArray?) {}
+
+    @Suppress("UNUSED_PARAMETER")
+    fun applyToSession(handle: Long, next: IntArray?): Boolean = false
+
+    internal fun takePalette(@Suppress("UNUSED_PARAMETER") ready: Boolean): IntArray? = null
+
+    internal fun present(@Suppress("UNUSED_PARAMETER") next: IntArray) {}
 
     fun surfaceArgb(dark: Boolean): Int = if (dark) 0xFF0F172A.toInt() else 0xFFF8FAFC.toInt()
 

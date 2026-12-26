@@ -96,6 +96,7 @@ object AndroidHybridRegressionTest {
         testOwnerSettleWaiters()
         testClosesWindow()
         testWindowScheme()
+        testPaletteHandover()
         testNativePress()
         testVectorIconReuse()
         testRoundedBoxClips()
