@@ -61,6 +61,9 @@ final class WindowBarsTest {
                 if (window.isNavigationBarContrastEnforced()) {
                     throw new AssertionError("navigation bar contrast on API " + level);
                 }
+                if (window.forcesDarkButtonsForTest) {
+                    throw new AssertionError("dark navigation buttons forced on API " + level);
+                }
             });
         }
         System.out.println("WindowBarsTest passed");

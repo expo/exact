@@ -124,10 +124,9 @@ internal class ExactWindowInsets(
 @Suppress("DEPRECATION")
 internal fun Window.applyEdgeToEdge(background: Int) {
     if (Build.VERSION.SDK_INT >= 30) setDecorFitsSystemWindows(false)
-    if (Build.VERSION.SDK_INT < 35) {
-        statusBarColor = Color.TRANSPARENT
-        navigationBarColor = Color.TRANSPARENT
-    }
+    if (Build.VERSION.SDK_INT < 35) statusBarColor = Color.TRANSPARENT
+    // From Android 15, a window without this colour keeps dark buttons while its theme is light.
+    navigationBarColor = Color.TRANSPARENT
     decorView.setBackgroundColor(background)
     // Installing the decor reads the theme's contrast setting.
     if (Build.VERSION.SDK_INT >= 29) isNavigationBarContrastEnforced = false
