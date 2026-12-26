@@ -114,7 +114,7 @@ pub(super) struct Sites<const SELECT: u32> {
     #[cfg(exact_native)]
     pub moves: Option<u16>,
     #[cfg(exact_accent_roles)]
-    accents: Option<accents::Accents>,
+    accents: Option<Box<accents::Accents>>,
     #[cfg(exact_native)]
     pub snap: bool,
     #[cfg(exact_native)]

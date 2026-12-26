@@ -162,11 +162,12 @@ apple_links!(names);
 
 pub mod appkit;
 mod canvas;
+pub use canvas::app_drawers_requested;
 #[cfg(test)]
 pub(crate) use canvas::canvas;
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use canvas::drawing_worker;
-pub(crate) use canvas::{app_canvas, app_drawers_requested, resident_canvas, CanvasSelection};
+pub(crate) use canvas::{app_canvas, resident_canvas, CanvasSelection};
 
 pub fn swift(bytes: &[u8]) -> Result<(String, String)> {
     swift_registry(bytes).map(|(registry, _)| registry)

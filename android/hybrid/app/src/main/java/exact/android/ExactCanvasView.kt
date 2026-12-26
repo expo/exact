@@ -562,9 +562,7 @@ class ExactCanvasView(
                     scene.backdrops.prepare(scene, 0, this, density, drawPbFrame == null, themeState.surfaceArgb(isDarkMode)) { drawPage(it) }
                 }
                 drawPage(canvas)
-                if (SHARED_ELEMENTS) scene.shared.draw(scene, canvas, density) { node, w, h ->
-                    drawNodeBody(canvas, node, w, h, childrenCanCache = false, childCacheDepth = 1)
-                }
+                if (SHARED_ELEMENTS) scene.shared.paint(scene, canvas, this)
                 if (pb != null && pb.phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) {
                     pbRender?.drawCommitExitOverlay(canvas, density, pb)
                 }
@@ -886,7 +884,7 @@ class ExactCanvasView(
         if (EXIT_MOTION && node.isEditable && scene.exits.recording) scene.exits.drawField(fieldHost, canvas, node)
         if (node.isScrollable) {
             // Clip the stretched viewport on the parent canvas so its corners stay fixed.
-            val clipSave = if (hasRadius && node.clipEnabled) {
+            val clipSave = if (hasRadius && (node.clipEnabled || EXIT_MOTION && scene.exits.cuts(node))) {
                 canvas.save().also { primitives.clipChildren(canvas, node, wPx, hPx, hasRadius) }
             } else -1
             // A box inside the list is recorded unstretched, as the stretch moves its blur with it.
@@ -918,7 +916,7 @@ class ExactCanvasView(
             if (clipSave >= 0) canvas.restoreToCount(clipSave)
             if (more) postInvalidateOnAnimation()
         } else if ((node.children.isNotEmpty() || EXIT_MOTION && scene.exits.holds(node.id)) && node.kind != KIND_SVG) {
-            val clipSave = if (node.clipEnabled) {
+            val clipSave = if (node.clipEnabled || EXIT_MOTION && scene.exits.cuts(node)) {
                 canvas.save().also { primitives.clipChildren(canvas, node, wPx, hPx, hasRadius) }
             } else -1
             drawChildren(

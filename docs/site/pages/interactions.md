@@ -1178,10 +1178,12 @@ While the condition is false, the section has no footer and no space for
 one. The field in the row stays mounted. A `header` needs a `text` for every
 case, as in `text (busy ? "Saving" : "Details")`.
 
-With `virtualized=true`, an `"inset-grouped"` or `"grouped"` list refuses such
-a footer (`lower-grouped-list`), unless the section sets a fixed
-`margin-bottom` of its own, such as `margin-bottom=16`. Otherwise, give the
-footer a `text` for every case, or remove `virtualized`.
+A `virtualized=true` list takes such a footer too, and each section keeps the
+platform's space with and without it. A condition inside a component that has
+a `state`, `resource` or `mutation` of its own cannot decide it there
+(`lower-grouped-list`). Move that condition to the `footer`, or set a fixed
+`margin-bottom` on the section. The footer and its text take no
+`margin-bottom` there. Use `padding-bottom` in the footer.
 
 ### Show a count on a link
 
