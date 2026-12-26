@@ -106,7 +106,7 @@ pub struct App {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local: Option<exact_linux_api::Binding>,
     /// The streams that `event_streams` declares, as `contract::Manifest::native_streams` gives
-    /// them (LLP 1016.000 D10).
+    /// them (LLP 1016.000 D11).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub streams: String,
     /// How long the pointer and the focus rest on a button before its hint opens.

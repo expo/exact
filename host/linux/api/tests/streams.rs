@@ -1,4 +1,4 @@
-//! What a window accepts of `event_streams` (LLP 1016.000 D10).
+//! What a window accepts of `event_streams` (LLP 1016.000 D11).
 use exact_linux_api::{decode, describe, encode, sends_headers, STREAMS_REPAIR};
 
 const APP: &str = r#"source edits() -> string:
@@ -28,6 +28,11 @@ fn only_a_streams_own_source_sends_headers() {
     assert!(!sends(&plan("Bearer {secret:token}", "")));
     let shared = "resource again = edits() as shape string else empty()";
     assert!(!sends(&plan("Bearer x", shared)));
+    let pressed = "mutation sent as shape string\n  action send:\n    send sent = edits()";
+    assert!(!sends(&plan("Bearer x", pressed)));
+    let mut unread = plan("Bearer x", "");
+    unread.resources.clear();
+    assert!(!sends_headers("", &unread, &unread.fetches[0]));
     let plan = plan("Bearer x", "");
     assert!(!sends_headers(
         "other record - - 60000 0",

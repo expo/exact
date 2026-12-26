@@ -1,4 +1,4 @@
-//! `event_streams` in the packaged page, from a server of the test (LLP 1016.000 D10).
+//! `event_streams` in the packaged page, from a server of the test (LLP 1016.000 D11).
 #![cfg(feature = "streams")]
 mod support;
 use exact_windows_api::{describe, App};

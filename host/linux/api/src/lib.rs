@@ -69,7 +69,7 @@ pub struct App {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surfaces: Option<surfaces::Surfaces>,
     /// A line for each stream that `event_streams` declares. It starts with the resource. The build
-    /// replaces it with the row that the engine reads (LLP 1016.000 D10).
+    /// replaces it with the row that the engine reads (LLP 1016.000 D11).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub streams: String,
     /// Restored only by the linked registry after matching the package schema.

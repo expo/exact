@@ -24,7 +24,7 @@ pub enum Runner {
     Script,
     /// Everything in `Script`, and WebView2 for an `iframe` (LLP 1271.009).
     Web,
-    /// Everything in `Web`, and the reader of `event_streams` (LLP 1016.000 D10).
+    /// Everything in `Web`, and the reader of `event_streams` (LLP 1016.000 D11).
     Streams,
 }
 

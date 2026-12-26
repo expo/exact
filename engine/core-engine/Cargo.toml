@@ -53,7 +53,7 @@ development = ["ssr", "dep:serde", "dep:contract", "dep:exact-plan-observe", "ap
 state-schema = ["development"]
 document-reader = []
 # The streams that `event_streams` declares, for a general engine whose host reads the rows from
-# its package (LLP 1016.000 D9).
+# its package (LLP 1016.000 D11).
 event-streams = ["app-modules"]
 typed-drag = []
 form-controls = []

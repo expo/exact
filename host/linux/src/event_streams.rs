@@ -1,4 +1,4 @@
-//! The connections of the streams that `event_streams` declares (LLP 1016.000 D10). The engine
+//! The connections of the streams that `event_streams` declares (LLP 1016.000 D11). The engine
 //! decides when each one opens and ends. A thread waits for the server, and the host's own
 //! thread runs every turn.
 use crate::answer::{Mail, Mailbox};

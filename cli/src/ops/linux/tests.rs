@@ -267,10 +267,10 @@ component App:
     let package = super::super::windows::compile(dir.path(), false).unwrap();
     assert_eq!(package.app.streams, app.streams);
     assert_eq!(package.runner, exact_windows_api::Runner::Streams);
-    // A limit that the compiler does not read is refused with the name of the stream.
+    // `exact build` refuses a limit out of range.
     write(r#","event_streams":{"event":{"on_event":"record","idle_ms":1}}"#);
     let refused = super::compile(dir.path(), false, None).err().unwrap();
-    assert!(refused.contains("event"), "{refused}");
+    assert!(refused.contains("event/idle_ms"), "{refused}");
     // Without the declaration no reader sends the header.
     write("");
     let refused = super::compile(dir.path(), false, None).err().unwrap();
