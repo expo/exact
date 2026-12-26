@@ -102,7 +102,7 @@ pub fn platform_view(file: &File, root: &Component, platform: &str, known: &[&st
 /// Whether a module or an app source of [`PAGE`]'s name answers instead of the device.
 fn answered(file: &File) -> bool {
     let mut used = file.uses.iter().flat_map(|line| &line.names);
-    used.any(|name| name.local() == PAGE)
+    used.any(|n| n.local() == PAGE)
         || file.modules.iter().any(|module| module.name == PAGE)
         || file.sources.iter().any(|source| source.name == PAGE)
 }
