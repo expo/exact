@@ -14,4 +14,4 @@ exact-kernel-style = { path = "../kernel/style" }
 contract = { path = "../contract/cli" }
 serde_json = "1"
 exact-engine-api = { path = "../engine/api" }
-exact-core-engine = { path = "../engine/core-engine", features = ["development"] }
+exact-core-engine = { path = "../engine/core-engine", features = ["development", "shape-values"] }

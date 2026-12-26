@@ -1349,13 +1349,13 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 
 State can change these values of a shape. A choice is one between literals, as in `stroke=(done ? "green" : "gray")`.
 
-| Value | Web | iOS, macOS | Android, Linux, Windows |
+| Value | Web | iOS, macOS, Linux, Windows | Android |
 | --- | --- | --- | --- |
 | `fill`, `stroke` | A choice | Yes | Yes |
 | `d`, `points`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry`, the `width` and `height` of a `rect`, the end points of a `line` | Yes | Yes | No |
 | `stroke-width`, `stroke-opacity`, `stroke-dasharray`, `stroke-dashoffset` | A choice | Yes | No |
 
-`pathLength` takes a literal on the web, iOS and macOS. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
+`pathLength` takes a literal everywhere except on Android. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
 
 To fill or stroke a shape with a gradient on the web and iOS, define the gradient in the same `svg` and name its `id`:
 

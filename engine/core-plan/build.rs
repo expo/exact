@@ -266,6 +266,25 @@ fn binding_index(out: &mut String, keys: &[String], kind: &str, rows: &[(u16, &s
     writeln!(out, "const {table}_RULES: &[u16] = &{index:?};").unwrap();
 }
 
+/// Only a release that takes any expression compares an update's kinds with its own. The
+/// build of its core or of a tool reads the list, and every other product stays as it is.
+fn update_kinds() {
+    println!("cargo:rustc-check-cfg=cfg(exact_update_kinds)");
+    println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
+    let linked = match env::var_os("EXACT_CORE_LINKS").map(PathBuf::from) {
+        Some(links) => {
+            println!("cargo:rerun-if-changed={}", links.display());
+            fs::read_to_string(links)
+                .expect("read the generated core links")
+                .contains(product::code_links::KINDS)
+        }
+        None => env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none(),
+    };
+    if linked {
+        println!("cargo:rustc-cfg=exact_update_kinds");
+    }
+}
+
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_android_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
@@ -275,6 +294,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_live_options)");
     product::marked("exact_format_hours", product::code_links::FORMAT_HOURS);
     product::marked("exact_first_day", product::code_links::FIRST_DAY);
+    update_kinds();
     println!("cargo:rustc-check-cfg=cfg(exact_localized)");
     println!("cargo:rustc-check-cfg=cfg(exact_locale_choice)");
     if localized() {
