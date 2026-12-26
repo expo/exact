@@ -72,7 +72,10 @@ pub mod native_session;
 pub mod native_views;
 mod sdui;
 mod surface;
-pub use surface::canvas_refusals;
+pub use surface::{
+    calls as surface_calls, canvas_refusals, has_drawer, hears_surfaces,
+    swift_hooks as surface_swift_hooks,
+};
 mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
@@ -434,6 +437,11 @@ fn build_at(
         BuildAction::LinkWithLaunchAudit(source) => Some(source),
         _ => None,
     };
+    let calls = compiled
+        .as_ref()
+        .map_or_else(Default::default, |((plan, map), ..)| {
+            surface_calls(plan, map)
+        });
     let hooks = if let Some(((plan, map), bytes, vector_data)) = compiled {
         let vectors = vector_data.is_some();
         let vector_acceptance = vectors && development && app.starts_with("apple-vectors");
@@ -622,6 +630,8 @@ fn build_at(
             || hooks.date_picker.any();
         hooks.press_detail = reloadable || plan.reads_mouse_record();
         own.config.press_detail = hooks.press_detail;
+        hooks.surfaces = has_drawer(&app_worlds);
+        hooks.surface_events = hooks.surfaces && (reloadable || hears_surfaces(&plan));
         let direct_input = hooks.press_detail
             || hooks.alerts
             || hooks.hrefs
@@ -644,6 +654,7 @@ fn build_at(
                 || hooks.growing_textarea
                 || canvas_field_events
                 || hooks.native_views
+                || hooks.surface_events
                 || image_events.any()
                 || own.config.playback.audio_reports
                 || own.config.playback.video_reports
@@ -899,7 +910,7 @@ fn build_at(
         let placement = list_placement::select(&plan, captured, is_resident, &mut sources)?;
         if let Some(selected) = captured_inputs {
             if !app_worlds.is_empty() {
-                selected.emit_worlds(&mut header, &mut registry);
+                selected.emit_worlds(hooks.surfaces, &mut header, &mut registry);
             }
             selected.emit(
                 &mut header,
@@ -1419,6 +1430,7 @@ fn build_at(
             probe,
             selected_inputs,
             app_worlds: &app_worlds,
+            surface_calls: &calls,
             two_contacts: !contact_surfaces.is_empty(),
             delivery_json: delivery_json.as_deref(),
             auth: auth.as_deref(),

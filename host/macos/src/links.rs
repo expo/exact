@@ -138,13 +138,15 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     if selected.worlds {
         header.push_str("#include \"exact_world.h\"\n");
         swift_sources!(header; selected.archive_plan.development => ["#include \"exact_world_snapshot.h\"\n"]);
+        swift_sources!(header; selected.surfaces => ["#include \"exact_world_surface.h\"\n"]);
         if let Some(captured) = selected.captured {
-            captured.emit_worlds(&mut header, &mut swift);
+            captured.emit_worlds(selected.surfaces, &mut header, &mut swift);
         } else {
             header.push_str(
                 "bool exact_session_set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n\
                  bool exact_session_take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n",
             );
+            swift_sources!(header; selected.surfaces => ["const uint8_t *exact_session_surface_args(void *, uint32_t, uint32_t, size_t *);\n"]);
         }
     }
     if selected.archive_plan.tier2 {

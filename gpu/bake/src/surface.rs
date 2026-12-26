@@ -9,16 +9,19 @@ use std::process::ExitCode;
 /// Cargo answers 101 for a crate that does not build.
 pub const REFUSED: u8 = 3;
 
-/// Writes the [`Bundle`] of `S`, which `app.json` calls `name` and which is in `krate`.
+/// The name and the type of each argument that one `canvas` passes.
+pub type Call<'a> = &'a [(&'a str, &'a str)];
+
+/// Writes the [`Bundle`] of `S`, which `app.json` calls `name` and which is in `krate`. Refuses
+/// it where one of the `calls` differs from what `S` declares.
 pub fn bake_surface<S: Surface>(
     name: &str,
     krate: &str,
     target: MetalTarget,
+    calls: &[Call<'_>],
 ) -> Result<Vec<u8>, String> {
-    if !S::ARGS.is_empty() {
-        return Err(format!(
-            "surface {name:?} cannot take arguments yet. Send the setting with postMessage."
-        ));
+    for call in calls {
+        exact_gpu_surface::check(name, S::ARGS, call.iter().copied()).map_err(|why| why.0)?;
     }
     let layouts: Vec<_> = S::PIPELINES.iter().map(Pipeline::vertices).collect();
     let mut keys = Vec::new();
