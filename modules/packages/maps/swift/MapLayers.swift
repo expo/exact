@@ -184,8 +184,11 @@ final class MapSurface: MapCamera {
         if pin.title != item.caption { pin.title = item.caption }
         let old = pin.item
         pin.item = item
-        if (old.image == nil) != (item.image == nil) {
-          // A pin and a picture are views of different classes.
+        // A pin and a picture are views of different classes. MapKit separates only views that
+        // had a priority when they were added.
+        if (old.image == nil) != (item.image == nil)
+          || old.collisionPriority == nil && item.collisionPriority != nil
+        {
           map.removeAnnotation(pin)
           map.addAnnotation(pin)
         } else if old != item, let view = map.view(for: pin) {

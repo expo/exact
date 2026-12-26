@@ -53,13 +53,11 @@ import enum ExactModules.ModuleCallError
 
   // The price has no priority and stays. The shop returns as soon as it has room.
   try place(shop("assets/shop@2x.png", 0, 1), price)
-  wait(#line) { shown.isHidden }
+  wait(#line) { view()?.isHidden == true }
   try place(shop("assets/shop@2x.png", 100, 1), price)
-  wait(#line) { !shown.isHidden }
+  wait(#line) { view()?.isHidden == false }
   try place(shop("assets/shop@2x.png", 0), price)
-  wait(#line) {
-    !shown.isHidden && camera.annotations.allSatisfy { camera.view(for: $0)?.isHidden == false }
-  }
+  wait(#line) { camera.annotations.allSatisfy { camera.view(for: $0)?.isHidden == false } }
 
   // The session hands every prop over as text.
   try map.setProps([
