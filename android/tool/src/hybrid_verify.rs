@@ -10,6 +10,7 @@
 //! `extractNativeLibs=false`, release-not-debuggable, no default cleartext traffic, cryptographic
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
+pub(crate) mod assets;
 pub(crate) mod delivery;
 pub(crate) mod jni;
 mod manifest;
@@ -28,7 +29,9 @@ use crate::{Result, TARGET_SDK};
 use exact_module_schema::{local, Target};
 use exact_toolchain_api::android_sdk;
 use manifest::playback_tree;
-pub(crate) use manifest::{check_cleartext, component_tree, PLAYBACK_PERMISSIONS};
+pub(crate) use manifest::{
+    check_cleartext, component_tree, PLAYBACK_PERMISSIONS, WINDOW_EXTENSIONS,
+};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -247,6 +250,7 @@ pub fn check_play_input(stage: &Path) -> Result<()> {
         .exists()
         .then(|| io(fs::read(&receipt), "read ExactKeep.json"))
         .transpose()?;
+    assets::check_stage(stage, receipt.as_deref())?;
     native::check_stage(stage, receipt.as_deref(), |name, _| {
         sdk.dynamic_section(&stage.join(name), &format!("read {name} dynamic section"))
     })?;
@@ -791,6 +795,7 @@ pub(crate) fn verify_hybrid_with(
     let mut notices = None;
     let mut services = native_views::Services::new();
     let mut natives = BTreeMap::new();
+    let mut library_assets = BTreeMap::new();
     let mut shader_entry = None;
     let mut asset_entry = None;
     let descriptor =
@@ -942,6 +947,11 @@ pub(crate) fn verify_hybrid_with(
                 item.require_stored(&format!("aapt2 -0 .{ext}"))?;
                 *slot = Some((name, item.data));
                 sizes.shaders += len;
+            }
+            name if name.starts_with("assets/") && !assets::is_host_asset(name) => {
+                library_assets.insert(name, item);
+                sizes.resources += len;
+                continue;
             }
             _ => {
                 check_media(&item, &mut media_bytes)?;
@@ -1118,6 +1128,9 @@ pub(crate) fn verify_hybrid_with(
     // Dynamic NEEDED and packaged `.dynsym` JNI export checks on stored ELF libraries.
     let android_dyn = tools.needed(HYBRID_LIB, android_lib)?;
     check_platform_needed(HYBRID_LIB, &android_dyn)?;
+    assets::check(library_assets, payload(KEEP), |item, hash| {
+        item.extract(hash)
+    })?;
     native::check(&natives, payload(KEEP), |name, data| {
         tools.needed(name, data)
     })?;
