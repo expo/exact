@@ -246,6 +246,7 @@ fn seeded_commands_to_a_document_link_only_where_an_action_has_one() {
         (r#"postMessage(data, "note")"#, true),
         (r#"reload("note")"#, true),
         (r#"reload("note", ignoreCache=true)"#, true),
+        (r#"openFind("note")"#, true),
         ("last = data", false),
     ] {
         let plan = contract::compile(&format!(
@@ -270,6 +271,9 @@ fn seeded_commands_to_a_document_link_only_where_an_action_has_one() {
             assert_eq!(flag, used, "{command}");
             let linked = swift.contains("as? ExactWebViewReader)?.reload()");
             assert_eq!(linked, used, "{command}");
+            // Only an app that opens Find carries the reader that searches.
+            let searches = swift.contains("class FindReader");
+            assert_eq!(searches, command.starts_with("openFind"), "{command}");
         }
     }
 }
@@ -305,20 +309,27 @@ fn seeded_symlink_cannot_bundle_html_from_outside_the_app() {
     assert!(errors[0].message.contains("inside the app"));
 }
 
-/// Compile the reader with an edit of its source beside a test program, and run it.
+/// Compile the reader and other sources, one of them with an edit, beside a test program, and
+/// run it.
 #[cfg(target_os = "macos")]
 fn run_reader(program: &str, others: &[&str], (from, to): (&str, &str)) -> bool {
     use std::process::Command;
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("reader");
     let host = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let source = std::fs::read_to_string(
-        host.join("../../modules/packages/webview/swift/ExactWebView.swift"),
-    )
-    .unwrap();
-    assert!(source.contains(from), "{from}");
-    let edited = dir.path().join("ExactWebView.swift");
-    std::fs::write(&edited, source.replace(from, to)).unwrap();
+    let mut found = false;
+    let sources: Vec<_> = ["../../modules/packages/webview/swift/ExactWebView.swift"]
+        .iter()
+        .chain(others)
+        .map(|path| {
+            let source = std::fs::read_to_string(host.join(path)).unwrap();
+            found |= source.contains(from);
+            let edited = dir.path().join(host.join(path).file_name().unwrap());
+            std::fs::write(&edited, source.replace(from, to)).unwrap();
+            edited
+        })
+        .collect();
+    assert!(found, "{from}");
     let compile = |args: &[&str]| {
         let mut command = Command::new("xcrun");
         command
@@ -340,10 +351,9 @@ fn run_reader(program: &str, others: &[&str], (from, to): (&str, &str)) -> bool 
     .status()
     .unwrap()
     .success());
-    assert!(compile(others)
-        .args([program, "-I"])
+    assert!(compile(&[program, "-I"])
         .arg(dir.path())
-        .arg(&edited)
+        .args(&sources)
         .arg("-o")
         .arg(&bin)
         .status()
@@ -385,6 +395,35 @@ fn seeded_a_document_hears_the_app_in_order_from_its_start() {
         ),
     ] {
         assert!(!run_reader(program, &[], fault), "{fault:?}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles and runs the Find bar over a document"]
+fn seeded_find_in_a_document_goes_through_its_matches_and_stays() {
+    let program = "tests/reader/Find.swift";
+    let others = ["swift/ReaderFind.swift"];
+    assert!(run_reader(program, &others, ("", "")));
+    for fault in [
+        // A bar over text of the document, and one that opens before the document has loaded.
+        ("frame.size.height -= safeAreaInsets.top + header", ""),
+        ("while self?.isLoading == true", "while false"),
+        // Text that does not show, text across blocks, and text that the markup splits.
+        (r#"if (style.display === "none" || "#, "if ("),
+        (r#"if (apart) text += "\\n";"#, ""),
+        (r#"gap[0] > " " ? "" : " ""#, "gap"),
+        (r#" ? 1 : 0"#, " ? 0 : 0"),
+        // The document stays where it was, or loses the match when the bar opens again.
+        ("scrollBy({", "void ({"),
+        ("content.scrollToVisible(", "_ = ("),
+        ("show(selection)\n", "\n"),
+        ("finder = NSTextFinder()\n    text", "text"),
+        // A key belongs to the view with the focus.
+        ("focus.isDescendant(of: self)", "true"),
+        ("next ? .nextMatch : .previousMatch", ".nextMatch"),
+    ] {
+        assert!(!run_reader(program, &others, fault), "{fault:?}");
     }
 }
 

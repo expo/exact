@@ -91,10 +91,14 @@ struct MacFrameCommands {
         true, "uint32_t", "_webview_policy", "void *, uint64_t, const ExactSceneTarget *" => "let macReaderPolicy";
     }
     writeln!(header, "{result} {owner}_webview_sizes(void *, uint64_t, const ExactSceneTarget *, uint32_t, float, float);").unwrap();
+    swift_sources!(swift; selected.reader_find => [
+        include_str!("../swift/ReaderFind.swift"),
+        "typealias AppReader = FindReader\n"
+    ] else "typealias AppReader = ExactWebViewReader\n");
     swift.push_str(r#"
 @MainActor func macReaderView(_ kind: UInt32, _ old: NSView?) -> NSView? {
   guard kind == SceneKind.webview.rawValue else { return nil }
-  return old as? ExactWebViewReader ?? ExactWebViewReader(frame: .zero)
+  return old as? AppReader ?? AppReader(frame: .zero)
 }
 @MainActor func closeMacReaders(_ host: SessionView) {
   host.readerPreparation.close()

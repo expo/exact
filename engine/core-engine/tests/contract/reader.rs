@@ -198,6 +198,8 @@ fn commands_go_to_the_document_that_the_same_action_shows() {
     postMessage("two", "page")
     postMessage("lost", absent)
     reload("page", ignoreCache=true)
+    openFind("page")
+    openFind(absent)
     postMessage("three", "page")
   action close
     shown = false
@@ -236,7 +238,11 @@ fn commands_go_to_the_document_that_the_same_action_shows() {
     let page = page.unwrap();
     let post = |text: &str| HostCommand::Frame(page, FrameCommand::Post(text.into()));
     let reload = HostCommand::Frame(page, FrameCommand::Reload);
-    assert_eq!(commands, [post("one"), post("two"), reload, post("three")]);
+    let find = HostCommand::Frame(page, FrameCommand::Find);
+    assert_eq!(
+        commands,
+        [post("one"), post("two"), reload, find, post("three")]
+    );
     assert_eq!(press(1), (vec![], None));
 }
 

@@ -237,6 +237,8 @@ pub const HOST_COMMANDS: &[&str] = &[
     // @ref LLP 1020.002 D11 — `<webview>.openDevTools()`: the platform's inspector for the
     // frame's guest, in a window of its own.
     "openDevTools",
+    // `openFind(id)`: the system's Find bar over the frame's document (LLP 1253.002 D7).
+    "openFind",
     "relaunch",
     "removeAllRanges",
     "selectText",
