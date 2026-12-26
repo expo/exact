@@ -682,6 +682,7 @@ grow = [
   [9, "A Mac app can hold a disclosure that speaks whether it is open and takes the focus back when its content closes, and in a grouped list on the web the line below one starts at the row's inset."],
   [30, "A web page has to know when an answer is current whatever way it draws, and to compare arguments that come from another answer"],
   [35, "Open a page whatever parameters other sites add to its address. An address such as `/a?_gl=abc` did not open its page."],
+  [239, "A client shell loads each large view on first use when its app uses press commands, modes, media, motion, a live reader or a module, reports what keeps it whole, and recovers when a view cannot be fetched."],
 ]
 
 [[piece]]
