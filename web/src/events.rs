@@ -18,7 +18,8 @@ pub(crate) enum Carried {
     Scroll,
     Location,
     ImageError,
-    Drag,
+    /// A drop, and whether its target takes only files, only text or both.
+    Drag(DropTokens),
     /// The `ClipboardEvent` of a paste, with its HTML only where the app reads it.
     Paste(bool),
 }
@@ -168,7 +169,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Selectionchange => Disposition::Lowered(Lowered { dom: "selectionchange", inline: false, carried: Carried::Selection, attachment: Attachment::Listener }),
         E::Beforeunload => Disposition::Lowered(Lowered { dom: "beforeunload", inline: false, carried: Carried::None, attachment: Attachment::Window }),
         E::Wheel => Disposition::Lowered(Lowered { dom: "wheel", inline: false, carried: Carried::Fixed(&["wheelPayload(e)"]), attachment: Attachment::Listener }),
-        E::Drop => Disposition::Lowered(Lowered { dom: "drop", inline: false, carried: Carried::Drag, attachment: Attachment::Listener }),
+        E::Drop => Disposition::Lowered(Lowered { dom: "drop", inline: false, carried: Carried::Drag(DropTokens::FILES), attachment: Attachment::Listener }),
         E::Resize => Disposition::Lowered(Lowered { dom: "resize", inline: false, carried: Carried::Fixed(&["e.width", "e.height"]), attachment: Attachment::Resize }),
         E::Seekbackward => Disposition::Refused("seekbackward needs its own web delivery mechanism"),
         E::Seekforward => Disposition::Refused("seekforward needs its own web delivery mechanism"),
@@ -315,6 +316,12 @@ pub(crate) fn on_node(
     }
     if kind == EventKind::Load && node.node_type == exact_kernel_style::NodeType::Image as u8 {
         row.carried = Carried::Fixed(IMAGE_LOAD_ARGS);
+    }
+    if kind == EventKind::Drop {
+        row.carried = Carried::Drag(DropTokens::on(plan, &node));
+        if let Some(why) = drops::refused(plan, &node) {
+            return Err(why);
+        }
     }
     if drags(&[kind]) && !meets_drop(plan, id) {
         return Err(format!(
@@ -465,7 +472,8 @@ pub(crate) fn arguments(
             "[e.key,e.shiftKey,e.ctrlKey,e.altKey,e.metaKey,e.code,e.repeat,!!(e.isComposing||e.keyCode===229)]",
         ],
         Carried::ImageError => &["'error'"],
-        Carried::Drag => DRAG_ARGS,
+        Carried::Drag(tokens) if tokens.text => DROP_TEXT_ARGS,
+        Carried::Drag(_) => DRAG_ARGS,
         Carried::Paste(false) => &["[e.text,e.picked.map(f=>f.path)]"],
         Carried::Paste(true) => &["[e.text,e.picked.map(f=>f.path),e.html]"],
         Carried::Scroll if window && count == 3 => &[
@@ -503,8 +511,11 @@ fn attached_field(row: Lowered) -> String {
         serde_json::json!([row.dom, format!("{:?}", row.attachment)])
     )
 }
+#[path = "drops.rs"]
+pub(crate) mod drops;
 #[path = "reach.rs"]
 pub(crate) mod reach;
+use drops::DropTokens;
 pub(crate) fn handles(plan: &Plan, node: &NodesRow, kind: EventKind) -> bool {
     node.handlers
         .iter()
@@ -725,6 +736,7 @@ pub(crate) fn runtime_for_plan(
             primary: plan.names_primary(),
             paste_outside: pastes_outside(plan),
             drag_record: drag_record(plan),
+            drop_tokens: DropTokens::of(plan),
             hover_record: hover_record(plan),
             paste_html: exact_core_plan::paste_html_required(plan),
             early_media: early,
@@ -1120,23 +1132,19 @@ fn runtime_for(
         out.push_str("if(row.event[0]==='paste'){attachPaste(n,run);return;}");
     }
     let drag = drags(kinds);
-    removal.push_if(
-        hooks.drag_record,
-        &compact_script(&select_template(include_str!("read-drop.js"), "drag", drag)),
-    );
+    removal.push_str(&hooks.drop_tokens.scripts(hooks.drag_record, drag));
     if drag {
-        removal.push_str(&compact_script(&select_template(
-            include_str!("drag.js"),
-            "record",
-            hooks.drag_record,
-        )));
         out.push_str("if(row.event[0]==='dragenter'||row.event[0]==='dragleave'){(n._drag??={})[row.event[0]]=run;return;}");
     }
     if kinds.contains(&EventKind::Drop) {
         // During dragover the browser exposes the types but protects the files.
         out.push_str("if(row.event[0]==='drop'){");
         out.push_if(drag, "(n._drag??={}).drop=true;");
-        out.push_str("n.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('Files'))e.preventDefault()});n.addEventListener('drop',e=>{if(e.dataTransfer?.files.length){e.preventDefault();run(e)}});return;}");
+        out.push_str(if hooks.drop_tokens.listed {
+            "const takes=e=>(e._drop??=n)===n&&e.dataTransfer&&dropFits(e,n);n.addEventListener('dragover',e=>{if(takes(e))e.preventDefault()});n.addEventListener('drop',e=>{if(takes(e)){e.preventDefault();run(e)}});return;}"
+        } else {
+            "n.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('Files'))e.preventDefault()});n.addEventListener('drop',e=>{if(e.dataTransfer?.files.length){e.preventDefault();run(e)}});return;}"
+        });
     }
     out.push_if(
         intersect,
