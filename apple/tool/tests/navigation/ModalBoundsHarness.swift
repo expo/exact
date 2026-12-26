@@ -265,12 +265,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let stack = [gallery, detail].map { host.modalEntryController($0) }
         nav.setViewControllers(stack, animated: false)
         let split = makeColumnContainer(host, nav) as! UISplitViewController
-        split.traitOverrides.horizontalSizeClass = .regular
-        parent.addChild(split)
-        host.addSubview(split.view)
-        split.view.frame = CGRect(x: 0, y: 0, width: 1050, height: 700)
-        split.didMove(toParent: parent)
-        split.view.layoutIfNeeded()
+        host.mountRegularDetail(split, on: parent, in: host)
         host.modalEntryController(info).view.backgroundColor = .systemGroupedBackground
         let attached = syncInspector(host, snap.entries)
         check(attached == info.visit && !split.isCollapsed, "missing initial inspector")
@@ -331,16 +326,19 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         panel?.view.isOpaque = false
         split.traitOverrides.horizontalSizeClass = .regular
         split.view.layoutIfNeeded()
-        let expanded = await waitUntil {
-          !split.isCollapsed && split.transitionCoordinator == nil
-            && mountedInspector(host) == info.visit
+        func checkMyPlace(_ step: String) async {
+          let expanded = await waitUntil {
+            !split.isCollapsed && split.transitionCoordinator == nil
+              && mountedInspector(host) == info.visit
+          }
+          check(
+            expanded && nav.viewControllers == stack && host.controllers[info.visit] === panel
+              && panel?.view.window === window && host.posts == 0,
+            "lost detail or inspector on \(step)")
+          checkOrder()
+          checkMaterial()
         }
-        check(
-          expanded && nav.viewControllers == stack && host.controllers[info.visit] === panel
-            && panel?.view.window === window && host.posts == 0,
-          "lost detail or inspector on expansion")
-        checkOrder()
-        checkMaterial()
+        await checkMyPlace("expansion")
         host.checkInspectorTransfer(info, check)
         // A later reconciliation can hide a second presentation.
         _ = split.delegate?.splitViewController?(
@@ -398,15 +396,18 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
           restored && pair([leading, trailing]) && nav.viewControllers == stack && host.posts == 0,
           "lost detail during sidebar handoff")
         check(syncInspector(host, snap.entries) == info.visit, "paired inspector unavailable")
-        split.willMove(toParent: nil)
-        split.view.removeFromSuperview()
-        split.removeFromParent()
+        host.detachDetail(split)
         check(
           panel?.navigationController == nil
             && panel?.view.backgroundColor == .secondarySystemGroupedBackground
             && panel?.view.isOpaque == false, "teardown retained the inspector")
         check(
           sidebar.parent === parent && sidebar.view.superview === host, "lost sidebar on teardown")
+        // A tab can take this same split after its old parent lets go of the sidebar.
+        let destination = sidebar.topViewController!
+        host.mountRegularDetail(split, on: destination, in: destination.view)
+        await checkMyPlace("return to another visible parent")
+        host.detachDetail(split)
 
         let columns = SplitHost()
         host.navigation[100] = sidebar

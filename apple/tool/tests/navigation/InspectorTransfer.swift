@@ -198,6 +198,24 @@ extension SessionView {
   }
 
   @available(iOS 26, *)
+  func mountRegularDetail(
+    _ split: UISplitViewController, on parent: UIViewController, in view: UIView
+  ) {
+    split.traitOverrides.horizontalSizeClass = .regular
+    parent.addChild(split)
+    view.addSubview(split.view)
+    split.view.frame = CGRect(x: 0, y: 0, width: 1050, height: 700)
+    split.didMove(toParent: parent)
+    split.view.layoutIfNeeded()
+  }
+
+  func detachDetail(_ split: UISplitViewController) {
+    split.willMove(toParent: nil)
+    split.view.removeFromSuperview()
+    split.removeFromParent()
+  }
+
+  @available(iOS 26, *)
   func checkInspectorTransfer(_ info: ExactSceneEntry, _ check: (Bool, String) -> Void) {
     guard let original = secondary, let parent = window?.rootViewController,
       let controller = controllers[info.visit], let entries = snapshot?.entries
@@ -207,12 +225,7 @@ extension SessionView {
     }
     let replacement = UINavigationController(rootViewController: UIViewController())
     let split = makeColumnContainer(self, replacement) as! UISplitViewController
-    split.traitOverrides.horizontalSizeClass = .regular
-    parent.addChild(split)
-    addSubview(split.view)
-    split.view.frame = CGRect(x: 0, y: 0, width: 1050, height: 700)
-    split.didMove(toParent: parent)
-    split.view.layoutIfNeeded()
+    mountRegularDetail(split, on: parent, in: self)
     guard let (panel, _) = inspectorChrome(self) else {
       check(false, "missing panel before transfer")
       return
@@ -233,9 +246,7 @@ extension SessionView {
     secondary = original
     check(mountedInspector(self) == nil, "previous split retained inspector")
     check(syncInspector(self, entries) == info.visit, "inspector did not return to original split")
-    split.willMove(toParent: nil)
-    split.view.removeFromSuperview()
-    split.removeFromParent()
+    detachDetail(split)
     checkFills()
     check(
       controller.navigationController === inspectorChrome(self)?.0

@@ -88,6 +88,7 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
       releaseSidebar()
     }
     super.willMove(toParent: parent)
+    if parent != nil { reconcile() }
   }
 
   func clear() {
@@ -203,7 +204,7 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
-    if entry != nil { reconcile() }
+    reconcile()
   }
 
   func splitViewController(
