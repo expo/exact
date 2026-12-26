@@ -37,17 +37,26 @@ pub fn page_address(text: &str) -> Option<String> {
     exact_core_fetch::normalized_request_url(text)
 }
 
+/// How a host shows web pages in an `iframe`, beside the documents of the app.
+#[derive(Clone, Copy)]
+pub struct Web {
+    /// It keeps the cookies and storage of a page with `allow-same-origin`.
+    pub keeps: bool,
+    /// It tells the app where a page goes, with the events of `FRAME_EVENTS` after `load`.
+    pub moves: bool,
+}
+
 /// Keys are one-based declaration numbers. Computed sources may
 /// supply HTML data at runtime but never add files to this catalogue.
 /// A host that delivers `message` also runs the scripts of a document.
-/// With `web`, it shows web pages too, which are not in the catalogue.
+/// Web pages are not in the catalogue.
 pub fn documents(
     plan: &Plan,
     app: &Path,
     origin: bool,
     host: &str,
     events: &[EventKind],
-    web: bool,
+    web: Option<Web>,
 ) -> Result<Vec<(usize, String)>, String> {
     let mut docs = Vec::new();
     if !selected(plan) {
@@ -64,14 +73,21 @@ pub fn documents(
         return Err(format!("{host} iframe documents must ship with their plan. Remove delivery.json and distribute a new app bundle when the document changes."));
     }
     // A page of the web refuses the last two with a reason of its own.
-    let of_pages = [&FRAME_EVENTS[..], &[Message, Close]].concat();
+    let moves = web.is_some_and(|web| web.moves);
+    let of_pages = [
+        &FRAME_EVENTS[..if moves { FRAME_EVENTS.len() } else { 1 }],
+        &[Message, Close],
+    ]
+    .concat();
     for (index, node) in plan.nodes.iter().enumerate() {
         if node.node_type != NodeType::WebView as u8 {
             continue;
         }
-        let page = web && web_page(plan, &node);
+        let page = web.filter(|_| web_page(plan, &node));
         let mut heard = node.handlers.iter().map(|id| plan.handler(id).event);
-        if let Some(event) = heard.find(|e| web && !page && FRAME_EVENTS[1..].contains(e)) {
+        if let Some(event) =
+            heard.find(|e| moves && page.is_none() && FRAME_EVENTS[1..].contains(e))
+        {
             return Err(refuse(&format!(
                 "reports `{}=` only of a web page. Give the iframe an https:// address, or remove the handler",
                 event.name()
@@ -83,15 +99,27 @@ pub fn documents(
             navigates,
             sandbox,
             src,
-        } = frame(plan, node, if page { &of_pages } else { events }, &refuse)?;
-        if page {
+        } = frame(
+            plan,
+            node,
+            if page.is_some() { &of_pages } else { events },
+            &refuse,
+        )?;
+        if let Some(web) = page {
             if navigates && vetoes(plan, node) {
                 return Err(refuse(FOLLOWS));
             }
-            if messages || closes || !matches!(sandbox, Some("" | "allow-scripts")) {
-                return Err(refuse(
-                    r#"with a web page needs sandbox="" or sandbox="allow-scripts", and no `message=` or `close=`. Only a document of the app exchanges messages"#,
-                ));
+            let known =
+                |token| token == "allow-scripts" || web.keeps && token == "allow-same-origin";
+            if messages || closes || !sandbox.is_some_and(|s| s.split_ascii_whitespace().all(known))
+            {
+                let keeps = match web.keeps {
+                    true => ", with allow-same-origin to keep its cookies,",
+                    false => ",",
+                };
+                return Err(refuse(&format!(
+                    r#"with a web page needs sandbox="" or sandbox="allow-scripts"{keeps} and no `message=` or `close=`. Only a document of the app exchanges messages"#
+                )));
             }
             continue;
         }
@@ -131,7 +159,7 @@ pub fn documents(
                 Some("html" | "htm")
             )
         {
-            return Err(refuse(match web {
+            return Err(refuse(match web.is_some() {
                 true => "requires an HTTPS address, a local HTML file inside the app directory or a data:text/html source",
                 false => "requires a local HTML file inside the app directory or a data:text/html source",
             }));

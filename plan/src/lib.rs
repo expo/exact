@@ -121,6 +121,15 @@ pub const STATIC_PAGES: &str = "@static";
 /// held values are its arguments (LLP 1070.000 §1).
 pub const REVEAL_THEN: &str = "@then/";
 
+/// The type of a range that a field's selection hands an action (LLP 1258.001 D3.2).
+pub const TEXT_RANGE: &str = "TextRange";
+
+/// The field of a [`TEXT_RANGE`] that names the text it belongs to. Authored names exclude `@`.
+pub const TEXT_RANGE_TEXT: &str = "@text";
+
+/// The send that replaces a range only while the field still holds that text.
+pub const COMMIT_TEXT_RANGE: &str = "commitTextRange";
+
 /// Commands drained together after a successful turn (LLP 1096).
 pub const SOUND_COMMANDS: [&str; 4] = ["playSound", "playSounds", "stopSounds", "setSounds"];
 

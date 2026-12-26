@@ -421,6 +421,7 @@ pub(super) fn select_opt_in_hosts(
     };
     sources.swift(hooks.control_label, "controls/ControlLabel");
     sources.swift(hooks.radio_segments, "controls/RadioSegments");
+    sources.swift(hooks.radio_segments, "controls/RepeatTap");
     sources.swift(hooks.native_views, "native-views/NativeViewHost");
     sources.swift(hooks.hatches, "native-views/HatchHost");
     sources.swift(hooks.select_control, "swift/Select");

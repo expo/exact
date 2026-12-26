@@ -964,8 +964,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 // Only handler events require an interactive target. Intrinsic size
                 // validates the displayed native view at delivery. A ticket names the
-                // reveal that ended.
-                if matches!(*kind, NativeEvent::IntrinsicSize | NativeEvent::RevealEnd) {
+                // reveal that ended or the text range that was committed.
+                if matches!(
+                    *kind,
+                    NativeEvent::IntrinsicSize | NativeEvent::RevealEnd | NativeEvent::RangeCommit
+                ) {
                     return Ok(*input);
                 }
                 if self.navigable(target, *kind).is_some() {

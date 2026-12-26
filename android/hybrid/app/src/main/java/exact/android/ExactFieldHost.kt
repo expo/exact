@@ -617,7 +617,7 @@ internal class ExactFieldHost(
                 private fun isAxSuppressed(host: View): Boolean {
                     val edit = host as? ExactEditText
                     return edit?.axHidden == true || edit?.viewportClip?.isEmpty == true ||
-                        bindings[id]?.isAxHidden == true || !isSurfaceActive()
+                        bindings[id]?.isAxHidden == true || !isSurfaceExposed()
                 }
 
                 override fun onInitializeAccessibilityNodeInfo(
@@ -928,6 +928,10 @@ internal class ExactFieldHost(
         }
     }
 
+    /** The field of an alert has no canvas. Accessibility services reach it while the alert is in front. */
+    private fun isSurfaceExposed(): Boolean =
+        if (canvasView == null) isSurfaceActive() else canvasView.isAnnouncementSurfaceActive?.invoke() != false
+
     private fun syncAxHidden(binding: FieldBinding, axHidden: Boolean) {
         if (binding.isAxHidden == axHidden) return
         val edit = binding.view
@@ -942,7 +946,7 @@ internal class ExactFieldHost(
             binding.contentDesc = ""
             edit.contentDescription = null
         }
-        if (rootLayout.isAttachedToWindow && axManager?.isEnabled == true && isSurfaceActive()) {
+        if (rootLayout.isAttachedToWindow && axManager?.isEnabled == true && isSurfaceExposed()) {
             val event = CanvasAccessibility.newAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
             event.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
             rootLayout.sendAccessibilityEventUnchecked(event)
@@ -970,7 +974,7 @@ internal class ExactFieldHost(
         if (expandedChanged) binding.expandedState = nextExpanded
         val notifyExpanded = expandedChanged && Build.VERSION.SDK_INT >= 36
         if ((invalidChanged || notifyExpanded) && !axHidden &&
-            axManager?.isEnabled == true && edit.isAttachedToWindow && isSurfaceActive()
+            axManager?.isEnabled == true && edit.isAttachedToWindow && isSurfaceExposed()
         ) {
             val event = CanvasAccessibility.newAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
             var types = 0

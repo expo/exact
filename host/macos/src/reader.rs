@@ -32,7 +32,7 @@ pub(crate) fn documents(
             EventKind::Close,
             EventKind::Navigate,
         ],
-        false,
+        None,
     )
 }
 

@@ -111,7 +111,7 @@ struct AppShortcutInput {
 
   @MainActor mutating func post(
     _ host: SessionView, _ target: ExactSceneTarget, _ snapshot: Snapshot,
-    _ activation: UInt64 = 0
+    _ activation: UInt64 = 0, _ value: String = ""
   ) -> Bool {
     guard let session = host.session, let authority = snapshot.authority else { return false }
     if waiting(session) {
@@ -120,10 +120,10 @@ struct AppShortcutInput {
     }
     var t = target
     next &+= 1
-    if activation != 0, let kind = macMouseActivation {
+    if activation != 0 || !value.isEmpty, let kind = macMouseActivation {
       if next > UInt32.max { next = 1 }
       let request = next << 32 | activation
-      guard postAppNativeEventWithRequest(session, target, kind, request, "", snapshot)
+      guard postAppNativeEventWithRequest(session, target, kind, request, value, snapshot)
       else { return false }
     } else if !exact_worker_shortcut(session, &t, authority.raw, next) {
       return false

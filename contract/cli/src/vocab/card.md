@@ -75,7 +75,7 @@ scroll | scrollTop navigationScroll keyboardDismissMode | scroll scrollend
 dialog | closedby | cancel close
 
 ## rules
-- Event payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
+- Payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
 - Text `input`/`change` can pass an `InputEvent` after text.
 
 ```contract
@@ -183,7 +183,7 @@ column:
     text("Failed")
 ```
 ### a dated record
-Log an `"iso"` day key. `formatDay` says Today/Yesterday, `time.utcOffset` is now's: a stored time takes `time.timeZone` instead. Tests pin `epoch` and `time-zone`.
+Log an `"iso"` day key. `formatDay` says Today/Yesterday, `time.utcOffset` is now's: a stored time takes `time.timeZone`. Tests pin `epoch` and `time-zone`.
 ```contract
 state days = []
 resource time = exactTime()
