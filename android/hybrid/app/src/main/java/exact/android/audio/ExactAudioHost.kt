@@ -58,8 +58,9 @@ internal class ExactAudioHost(
     internal val address: (String) -> String,
 ) {
     internal class Sound(val node: Int, val generation: Int, val src: String) {
-        /** The element's `id`, in an app that reads how loud it plays. */
+        // The element's `id` and the number of its moves, in an app that reads how loud it plays.
         var id = ""
+        var moves = 0
         var player: MediaPlayer? = null
         var prepared = false
         var started = false
@@ -83,7 +84,6 @@ internal class ExactAudioHost(
         val stopped get() = ended || has(COVERED) || !wanted
         // Only an `audio` plays a bundled file by its `app:` address.
         val bundled get() = has(BUNDLED) || src.startsWith("app:/assets/")
-        val path get() = if (bundled) src.removePrefix("app:") else src
     }
 
     internal val sounds = HashMap<Int, Sound>(4)
@@ -157,6 +157,7 @@ internal class ExactAudioHost(
             sound.rewinds = (sound.ended || !sound.wanted) && player.duration in 1..to
             if (PLAYER_REPORTS) reports?.moves(sound.node, to)
             player.seekTo(to.toLong(), MediaPlayer.SEEK_CLOSEST)
+            if (PLAYBACK_LEVEL) sound.moves++
         } catch (e: RuntimeException) {
             fail(sound, "refused ${e.javaClass.simpleName}")
         }
@@ -175,6 +176,8 @@ internal class ExactAudioHost(
 
     private fun open(sound: Sound) {
         if (sound.src.isEmpty()) return
+        val bundled = sound.bundled
+        val src = if (bundled) sound.src.removePrefix("app:") else sound.src
         val player = MediaPlayer()
         sound.player = player
         if (PLAYER_REPORTS) reports?.watch(sound.node, sound.generation, sound.src, sound.flags) {
@@ -213,7 +216,7 @@ internal class ExactAudioHost(
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build(),
             )
-            if (player.open(context, sound.path, sound.bundled, TYPES, address)) {
+            if (player.open(context, src, bundled, TYPES, address)) {
                 player.prepareAsync()
             } else {
                 fail(sound, "has a source that it may not open")

@@ -1,15 +1,21 @@
 package exact.android
 
+import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaPlayer
 import android.media.Pcm
+import android.net.Uri
 import android.os.Handler
 import exact.android.AudioPlaybackTest.Room
 import exact.android.AudioPlaybackTest.Row
+import java.util.concurrent.CountDownLatch
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.resume
 import kotlin.coroutines.startCoroutine
+import kotlin.coroutines.suspendCoroutine
+import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.system.exitProcess
 
@@ -22,20 +28,38 @@ internal object PlaybackLevelTest {
     private const val LIVE = "https://example.org/live.mp3"
     private const val LONG = "https://example.org/long.mp3"
     private const val SLOW = "https://example.org/slow.mp3"
+    private const val AGAIN = "https://example.org/again.mp3"
+    private const val NEXT = "https://example.org/next.mp3"
 
     /** A view that reads the level of `id`. */
     private class Reader(room: Room, id: String) {
         val context = ExactModuleContext(androidContext = room)
         val levels = ArrayList<Double>()
         var end: Result<Double>? = null
+        private var sent: Continuation<Unit>? = null
 
         init {
-            suspend { room.playbackLevel(context, id) { levels += it } }.startCoroutine(
+            suspend {
+                room.playbackLevel(context, id) {
+                    levels += it
+                    suspendCoroutine { next -> sent = next }
+                }
+            }.startCoroutine(
                 object : Continuation<Double> {
                     override val context = EmptyCoroutineContext
                     override fun resumeWith(result: Result<Double>) { end = result }
                 },
             )
+            Handler.settle()
+            answer()
+        }
+
+        /** The view has got the level. The app says so on a thread of its own. */
+        fun answer() {
+            val next = sent ?: return
+            sent = null
+            thread { next.resume(Unit) }.join()
+            check(!looking) { "it goes on beside the main thread" }
             Handler.settle()
         }
     }
@@ -43,16 +67,24 @@ internal object PlaybackLevelTest {
     /** Whether a reader waits for its next look. */
     private val looking get() = Handler.delayed.any { it.value == 60L }
 
-    private fun look() {
+    private fun look(reader: Reader) {
         val next = Handler.delayed.single { it.value == 60L }
         Handler.delayed.remove(next)
         next.key.run()
+        Handler.settle()
+        reader.answer()
     }
 
     private fun MediaPlayer.look(ms: Int, reader: Reader): Double {
         position = ms
-        look()
+        look(reader)
         return reader.levels.last()
+    }
+
+    /** A sound starts, which wakes a reader. */
+    private fun Room.play(reader: Reader, vararg rows: Row) {
+        send(*rows)
+        reader.answer()
     }
 
     /** Whether the player was told last to start. */
@@ -92,8 +124,12 @@ internal object PlaybackLevelTest {
         Pcm.files[SLOW] = Pcm(List(100) { 0.5f }, endless = true)
         followsTheFile()
         waitsAndGoesOn()
+        anotherFile()
+        startsMeanwhile()
+        countsWholePeaks()
         findsTheSound()
         unfinished()
+        opening()
         failures()
         println("PlaybackLevelTest passed")
     }
@@ -123,7 +159,7 @@ internal object PlaybackLevelTest {
                 room.send(Row(1, volume = volume, payload = NOTE, id = "note", rate = rate, flags = MUTED))
                 expect(player.look(400, reader), 0.0, "muted")
                 reader.context.close()
-                look()
+                look(reader)
                 check(reader.end?.isSuccess == true && !looking) { "it reads on after its view has gone" }
                 room.onDestroy()
             }
@@ -148,8 +184,7 @@ internal object PlaybackLevelTest {
         expect(player.look(460, reader), 0.0, "a pause")
         check(!looking) { "it looks at a paused sound" }
         val silent = reader.levels.size
-        room.send(Row(1, payload = NOTE, id = "note"))
-        Handler.settle()
+        room.play(reader, Row(1, payload = NOTE, id = "note"))
         check(reader.levels.size == silent && looking) { "Play gives the level before the pause" }
         expect(player.look(520, reader), loudest(520), "Play")
         check(MediaExtractor.made.size == files + 1) { "it read the file again after a pause" }
@@ -160,11 +195,16 @@ internal object PlaybackLevelTest {
         check(!looking && player.runs()) { "the sound that plays on off screen is looked at" }
         room.onStart()
         Handler.settle()
+        reader.answer()
         expect(player.look(600, reader), loudest(600), "back on screen")
 
         expect(player.look(300, reader), at(300), "a move back")
-        expect(player.look(1400, reader), at(1400), "a move ahead")
-        expect(player.look(1460, reader), loudest(1460), "after a move")
+        for (ms in listOf(450, 1400)) {
+            room.seek(ms)
+            expect(player.look(ms, reader), at(ms), "a move to $ms")
+            expect(player.look(ms + 20, reader), maxOf(at(ms), at(ms + 10), at(ms + 20)), "after a move to $ms")
+        }
+        expect(player.look(1480, reader), loudest(1480), "after a move")
 
         player.complete()
         expect(player.look(600, reader), 0.0, "the end")
@@ -178,28 +218,85 @@ internal object PlaybackLevelTest {
         val room = Room()
         val files = MediaExtractor.made.size
         val wind = Row(1, payload = WIND, id = "wind")
-        room.open(wind)
+        val other = room.open(wind)
         val reader = Reader(room, "note")
-        look()
+        look(reader)
         check(reader.levels == listOf(0.0) && MediaExtractor.made.size == files) { "it reads another sound" }
         val player = room.open(wind, Row(2, PAUSED, payload = NOTE, id = "note"))
         expect(player.look(300, reader), 0.0, "a paused sound beside one that plays")
         room.send(wind, Row(2, payload = NOTE, id = "note"))
-        look()
+        look(reader)
         decoded(files + 1)
         expect(player.look(330, reader), loudest(330), "a second sound")
         room.send(Row(1, payload = WIND, id = "note"), Row(2, payload = NOTE, id = "other"))
-        look()
+        look(reader)
         decoded(files + 2)
-        look()
-        expect(reader.levels.last(), 0.25, "a sound that gets the id")
+        expect(other.look(100, reader), 0.25, "a sound that gets the id")
         reader.context.close()
-        look()
+        look(reader)
         room.onDestroy()
     }
 
+    /** An app can record again into the same file and show it in a new element. */
+    private fun anotherFile() {
+        val room = Room()
+        val files = MediaExtractor.made.size
+        Pcm.files[AGAIN] = Pcm(List(100) { 0.25f })
+        val first = room.open(Row(1, payload = AGAIN, id = "note"))
+        val reader = Reader(room, "note")
+        decoded(files + 1)
+        expect(first.look(100, reader), 0.25, "the first file")
+        Pcm.files[AGAIN] = Pcm(List(100) { if (it == 45) 1f else 0.75f })
+        val second = room.open(Row(2, payload = AGAIN, id = "note"))
+        expect(second.look(460, reader), 0.0, "a file that is not read yet")
+        decoded(files + 2)
+        expect(second.look(480, reader), 0.75, "the second file, from where its player started")
+        reader.context.close()
+        look(reader)
+        room.onDestroy()
+    }
+
+    private fun startsMeanwhile() {
+        val room = Room()
+        val context = ExactModuleContext(androidContext = room)
+        var sent: Continuation<Unit>? = null
+        suspend { room.playbackLevel(context, "note") { suspendCoroutine { next -> sent = next } } }
+            .startCoroutine(Continuation(EmptyCoroutineContext) {})
+        Handler.settle()
+        room.open(Row(1, payload = NOTE, id = "note"))
+        Handler.settle()
+        thread { sent!!.resume(Unit) }.join()
+        Handler.settle()
+        check(looking) { "a sound that starts while the view takes a level is not heard" }
+        Handler.delayed.clear()
+        context.close()
+        Handler.settle()
+        room.onDestroy()
+    }
+
+    private fun countsWholePeaks() {
+        // Each packet ends in the middle of 10 ms.
+        val half = Pcm(List(100) { 0.5f }, shift = 5_000)
+        val held = CountDownLatch(1)
+        Pcm.files[NEXT] = half
+        MediaCodec.held = held
+        val peaks = SoundPeaks { it.setDataSource(Context(), Uri.parse(NEXT), null); true }
+        until("nothing is decoded") { MediaCodec.waits }
+        expect(peaks.at(0, 0, 1f).toDouble(), 0.5, "a whole peak")
+        expect(peaks.at(10, 10, 1f).toDouble(), 0.0, "a peak that can still rise")
+        held.countDown()
+        MediaCodec.held = null
+        until("the last peak is missing") { peaks.at(1000, 1000, 1f) > 0.4f }
+    }
+
     private fun unfinished() {
-        val room = Room().apply { server = { it.replace("/served/", "/") } }
+        val main = Thread.currentThread()
+        val room = Room().apply {
+            server = {
+                check(Thread.currentThread() === main) { "the decoder asks the activity for the address" }
+                it.replace("/served/", "/")
+            }
+        }
         val served = Row(1, payload = SLOW.replace(".org/", ".org/served/"), id = "note")
         val files = MediaExtractor.made.size
         val player = room.open(served)
@@ -207,14 +304,43 @@ internal object PlaybackLevelTest {
         while (reader.levels.last() == 0.0) player.look(player.position xor 10, reader)
         check(MediaExtractor.made.count { !it.released } == 1) { "no file is being read" }
         room.send(Row(1, PAUSED, payload = served.payload, id = "note"))
-        look()
+        look(reader)
+        room.play(reader, served)
+        look(reader)
+        check(MediaExtractor.made.size == files + 1 && !MediaExtractor.made.last().released) {
+            "a pause ends the read of the file"
+        }
+        room.send()
+        look(reader)
         decoded(files + 1)
-        room.send(served)
-        look()
-        until("Play does not read the file again") { MediaExtractor.made.size == files + 2 }
+
+        room.open(served)
+        Handler.settle()
+        until("the element does not come back") { MediaExtractor.made.size == files + 2 }
+        room.onDestroy()
         reader.context.close()
-        look()
         decoded(files + 2)
+        Handler.delayed.clear()
+        Handler.settle()
+    }
+
+    /** An address that takes long to answer keeps neither the activity nor a decoder. */
+    private fun opening() {
+        val room = Room()
+        val files = MediaExtractor.made.size
+        val answer = CountDownLatch(1)
+        MediaExtractor.answer = answer
+        room.open(Row(1, payload = NOTE, id = "note"))
+        val reader = Reader(room, "note")
+        until("it does not open the file") { MediaExtractor.made.size == files + 1 && MediaExtractor.made.last().context != null }
+        check(MediaExtractor.made.last().context === room.applicationContext) { "the open file holds the activity" }
+        val decoders = MediaCodec.made
+        reader.context.close()
+        look(reader)
+        answer.countDown()
+        decoded(files + 1)
+        check(MediaCodec.made == decoders) { "it decodes for a view that has gone" }
+        MediaExtractor.answer = null
         room.onDestroy()
     }
 
@@ -225,7 +351,7 @@ internal object PlaybackLevelTest {
             val player = room.open(Row(1, payload = source, id = "note"))
             val reader = Reader(room, "note")
             decoded(files + 1)
-            look()
+            look(reader)
             check(reader.end?.isFailure == true && !looking) { "$source has a level" }
             check(player.runs()) { "$source stops" }
             room.onDestroy()

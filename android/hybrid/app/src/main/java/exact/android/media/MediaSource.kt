@@ -1,6 +1,7 @@
 package exact.android
 
 import android.content.Context
+import android.content.res.AssetFileDescriptor
 import android.media.MediaPlayer
 import android.net.Uri
 import exact.android.images.AppFiles
@@ -12,7 +13,7 @@ internal fun MediaPlayer.open(
     context: Context, src: String, bundled: Boolean, types: String, address: (String) -> String,
 ): Boolean = openSource(
     context, src, bundled, types, address,
-    { file, start, length -> setDataSource(file, start, length) }, { setDataSource(it) }, { setDataSource(context, it) },
+    { setDataSource(it.fileDescriptor, it.startOffset, it.length) }, { setDataSource(it) }, { setDataSource(context, it) },
 )
 
 /**
@@ -25,13 +26,13 @@ internal inline fun openSource(
     bundled: Boolean,
     types: String,
     address: (String) -> String,
-    asset: (FileDescriptor, Long, Long) -> Unit,
+    asset: (AssetFileDescriptor) -> Unit,
     stored: (FileDescriptor) -> Unit,
     web: (Uri) -> Unit,
 ): Boolean {
     if (bundled) {
         val path = normalizeBundledAssetPath(src, types) ?: return false
-        context.assets.openFd(path).use { asset(it.fileDescriptor, it.startOffset, it.length) }
+        context.assets.openFd(path).use(asset)
     } else if (src.startsWith("app:/")) {
         val file = AppFiles.forApp(context.filesDir, context.cacheDir).path(src) ?: return false
         FileInputStream(file.toFile()).use { stored(it.fd) }

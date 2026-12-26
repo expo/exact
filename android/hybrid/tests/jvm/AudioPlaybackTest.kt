@@ -1,5 +1,6 @@
 package exact.android
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.ImageDecoder
 import android.media.AudioManager
@@ -35,6 +36,9 @@ internal object AudioPlaybackTest {
         val service = PlaybackService()
         var refuses = false
         var server: (String) -> String = { it }
+        private val app = Context()
+
+        override fun getApplicationContext() = app
 
         override fun startForegroundService(intent: Intent) {
             check(!refuses) { "the app is in the background" }

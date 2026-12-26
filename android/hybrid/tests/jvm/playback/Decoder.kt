@@ -6,16 +6,19 @@ import java.io.FileDescriptor
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
 
 /**
  * A file whose packets hold samples. Its last channel has one of the `peaks` for every 10 ms, and
  * the first is silent. Without `seconds` it is a live stream. An `endless` file repeats itself.
+ * A `shift` in microseconds moves its packets.
  */
 class Pcm(
     val peaks: List<Float>,
     val floats: Boolean = false,
     val seconds: Double? = peaks.size / 100.0,
     val endless: Boolean = false,
+    val shift: Long = 0,
 ) {
     val rate = 8000
     val channels = 2
@@ -57,12 +60,17 @@ class MediaExtractor {
     private lateinit var file: Pcm
     private var packet = 0
     @Volatile var released = false
+    @Volatile var context: Context? = null
 
     init { made.add(this) }
 
     fun setDataSource(file: FileDescriptor): Unit = error("no stored sounds")
     fun setDataSource(file: FileDescriptor, start: Long, length: Long): Unit = error("no bundled sounds")
-    fun setDataSource(context: Context, uri: Uri, headers: Map<String, String>?) { file = Pcm.files.getValue(uri.toString()) }
+    fun setDataSource(context: Context, uri: Uri, headers: Map<String, String>?) {
+        this.context = context
+        answer?.await()
+        file = Pcm.files.getValue(uri.toString())
+    }
     val trackCount = 2
     fun getTrackFormat(index: Int) = MediaFormat(
         if (index == 0) mapOf(MediaFormat.KEY_MIME to "video/avc") else buildMap {
@@ -79,7 +87,7 @@ class MediaExtractor {
         buffer.put(bytes)
         return size
     }
-    val sampleTime get() = packet * 10_000L
+    val sampleTime get() = packet * 10_000L + file.shift
     fun advance(): Boolean {
         packet++
         if (file.endless) packet %= file.peaks.size
@@ -89,6 +97,8 @@ class MediaExtractor {
 
     companion object {
         val made: MutableList<MediaExtractor> = Collections.synchronizedList(ArrayList())
+        /** What a web address waits for. */
+        @Volatile var answer: CountDownLatch? = null
     }
 }
 
@@ -134,7 +144,13 @@ class MediaCodec {
     }
 
     fun getOutputBuffer(index: Int): ByteBuffer? = buffer.duplicate().apply { clear() }
-    fun releaseOutputBuffer(index: Int, render: Boolean) { packet = null }
+    fun releaseOutputBuffer(index: Int, render: Boolean) {
+        packet = null
+        held?.let {
+            waits = true
+            it.await()
+        }
+    }
     fun release() {}
 
     companion object {
@@ -142,6 +158,10 @@ class MediaCodec {
         const val BUFFER_FLAG_END_OF_STREAM = 4
         /** What the next decoder answers with. */
         @Volatile var floats = false
-        fun createDecoderByType(type: String) = MediaCodec()
+        /** What a decoder waits for after a packet, and whether one waits. */
+        @Volatile var held: CountDownLatch? = null
+        @Volatile var waits = false
+        @Volatile var made = 0
+        fun createDecoderByType(type: String) = MediaCodec().also { made++ }
     }
 }
