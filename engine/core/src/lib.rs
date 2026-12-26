@@ -59,6 +59,7 @@ use slot::{PagedColumn, SlotAllocator};
 pub struct SplitSites {
     /// `(slot, visit_id)` for every mounted or staged node with a numeric `NavigationKey`.
     pub keyed: Vec<(SlotId, u64)>,
+    /// The presentation of each of these nodes that has one.
     pub presentations: alloc::collections::BTreeMap<SlotId, Text>,
     /// Every mounted or staged node carrying `navigationSplit="placeholder"`.
     pub placeholders: Vec<SlotId>,
