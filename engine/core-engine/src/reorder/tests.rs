@@ -495,12 +495,7 @@ fn a_grid_publishes_its_tiles_and_checks_the_drop_against_them() {
     assert_eq!(drop(&mut host, "b", Some("e")), Verdict::Accepted);
     assert_eq!(published(&mut host), "acdbe");
     // The same place, a neighbour that is not a tile, and an item that is none.
-    for (item, before) in [
-        ("b", Some("e")),
-        ("e", None),
-        ("b", Some("x")),
-        ("x", None),
-    ] {
+    for (item, before) in [("b", Some("e")), ("e", None), ("b", Some("x")), ("x", None)] {
         assert_eq!(drop(&mut host, item, before), Verdict::Dropped, "{item}");
     }
     assert_eq!(drop(&mut host, "c", None), Verdict::Accepted);
