@@ -422,16 +422,21 @@ const SECTION: &str = r##"component App
   state draft = ""
   action changed(e: ToggleEvent)
     open = e.newState == "open"
+  state saved = false
+  action edit(value: string)
+    draft = value
   action shut
     open = false
+  action save(value: string)
+    saved = value == "a"
   view
     column width="100%" height="100%" background-color="#ffffff"
-      button appearance="none" press=shut width=60 height=30 background-color="#ccddee"
+      button appearance="none" press=shut width=60 height=30 background-color=(saved ? "#112233" : "#ccddee")
         text "Shut" font-size=12
       details open=open toggle=changed width="100%"
         summary display="flex" height=30 background-color=(open ? "#22aa44" : "#aa2244")
           text "Note" font-size=12
-        input bind=draft aria-label="Draft" width="100%" height=30 background-color="#eeeeee"
+        input value=draft input=edit change=save aria-label="Draft" width="100%" height=30 background-color="#eeeeee"
 "##;
 
 #[test]
@@ -471,6 +476,10 @@ fn seeded_a_section_that_closes_returns_the_focus_and_keeps_its_draft() {
     assert_eq!(window.pixel(200, 45), closed);
     assert_eq!(window.host.focused, summary);
     assert!(window.host.editor.is_none());
+    // The edit ends with the focus, and the app hears of the change.
+    assert_eq!(window.pixel(57, 2), 0xccddee);
+    window.next();
+    assert_eq!(window.pixel(57, 2), 0x112233);
 
     window.host.stroke(key(0xff0d, None), 0, false);
     window.next();

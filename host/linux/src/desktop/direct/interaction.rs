@@ -249,6 +249,9 @@ impl Model {
                 }
             } else if let Some(mut edit) = self.editor.take() {
                 if self.frame.folded.contains_key(&edit.target.node) {
+                    let _ = self
+                        .input
+                        .send(Action::Editor(edit.target, edit.session, false));
                     edit.leave();
                     self.drafts.insert(edit.target, edit);
                 }

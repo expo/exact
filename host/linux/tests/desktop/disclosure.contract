@@ -2,6 +2,7 @@ component App:
   state noted = false
   state draft = ""
   state more = false
+  state tips = false
   state turns = 0
   state agree = false
   state other = ""
@@ -11,6 +12,11 @@ component App:
     noted = e.newState == "open"
   action unfold(e: ToggleEvent):
     more = e.newState == "open"
+  action tip(e: ToggleEvent):
+    turns = turns + 100
+    tips = e.newState == "open"
+  action stow:
+    tips = !tips
   action flip:
     noted = !noted
   action refuse:
@@ -34,11 +40,21 @@ component App:
         text "Content"
         details open=more toggle=unfold:
           summary "Inner"
-          input bind=deep aria-label="Deep" placeholder="Deep"
+          row role="group" aria-label="Fields":
+            input bind=deep aria-label="Deep" placeholder="Deep"
+      column width="100%" role=(tips ? "group" : "none"):
+        column width="100%" role=(tips ? "group" : "none"):
+          column width="100%" role=(tips ? "group" : "none"):
+            details open=tips toggle=tip:
+              summary display="flex":
+                text "Tips"
+              row role="group" aria-label="Notes":
+                textarea bind=other aria-label="Tip" height=40
       details open=false toggle=refuse:
         summary "Shut"
         text "Never"
       input bind=other aria-label="Other" placeholder="Other"
       button "Flip" press=flip
+      button "Stow" press=stow
       text `${turns} turns`
       text (agree ? "Agreed" : "Not agreed")

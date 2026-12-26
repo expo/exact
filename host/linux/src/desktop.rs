@@ -540,10 +540,12 @@ impl WindowState {
             .filter(|_| !folded.is_empty())
             .and_then(|w| {
                 let holds = |n: &Native| w == n.widget || w.is_ancestor(&n.widget);
-                let closing = old.iter().find(|(_, n)| holds(n))?.0;
-                let node = folded.get(&closing.node)?;
+                // A box around the section can leave with it, and holds the focus too.
+                let node = old
+                    .iter()
+                    .find_map(|(t, n)| folded.get(&t.node).filter(|_| holds(n)))?;
                 let opener = self.widgets.iter().find(|(t, _)| t.node == *node)?;
-                Some(opener.1.widget.clone())
+                Some(opener.1.widget.clone()).filter(|w| w.is_sensitive())
             });
         self.parked = old
             .extract_if(|t, n| n.holds_text() && folded.contains_key(&t.node))

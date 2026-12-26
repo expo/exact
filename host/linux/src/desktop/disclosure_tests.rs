@@ -186,6 +186,28 @@ async fn use_disclosures() {
     let line = deep.delegate().and_downcast::<gtk4::Text>().unwrap();
     assert_eq!(line.selection_bounds(), Some((1, 3)));
     assert_eq!(line.selection_bound(), 3);
+
+    // A caret comes back too.
+    deep.grab_focus();
+    deep.set_position(2);
+    terms.downcast_ref::<gtk4::Button>().unwrap().emit_clicked();
+    until("the focus returns again", &|| on(&terms)).await;
+    hand.click_in("1", &label("Terms"), 0.5).await;
+    hand.shows("Content").await;
+    assert_eq!((line.selection_bounds(), line.position()), (None, 2));
+
+    // The boxes around a section leave with its content, and its summary still gets the focus.
+    let stow = button("Stow").downcast::<gtk4::Button>().unwrap();
+    stow.emit_clicked();
+    until("the tips", &|| editor().is_some()).await;
+    for turns in [114, 214, 314, 414] {
+        editor().unwrap().grab_focus();
+        stow.emit_clicked();
+        until("the tips close", &|| editor().is_none()).await;
+        hand.key("space").await;
+        hand.shows(&format!("{turns} turns")).await;
+        assert!(editor().is_some());
+    }
     hand.0.close();
 }
 
