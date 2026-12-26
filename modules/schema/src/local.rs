@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "../../packages/in-app-browser/src/identity.rs"]
 pub mod browser;
+#[path = "../../packages/clipboard/src/identity.rs"]
+pub mod clipboard;
 #[path = "../../packages/contacts/src/identity.rs"]
 pub mod contacts;
 #[path = "../../packages/device/src/identity.rs"]
@@ -923,6 +925,7 @@ pub fn provider_interface(id: &str) -> &str {
             | MAPS
             | webview::PACKAGE_ID
             | browser::PACKAGE_ID
+            | clipboard::PACKAGE_ID
             | contacts::PACKAGE_ID
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
@@ -977,11 +980,21 @@ pub fn standalone_ios_refusals(
     })
 }
 
+/// Send a standard package's call to its linked provider.
+pub fn bind_provider(m: &mut contract_syntax::ModuleDecl) {
+    // The host writes the clipboard itself. A plan keeps one package for each extension, so the
+    // reader needs its own.
+    if m.package == clipboard::PACKAGE_ID {
+        m.extension = "clipboard-read".into();
+    }
+    m.package.insert_str(0, "local/");
+}
+
 pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
     for m in &mut file.modules {
         let slice = request_slice(&m.request);
         if slice.is_some_and(|slice| links_call(&m.package, slice, &m.declared, target)) {
-            m.package.insert_str(0, "local/");
+            bind_provider(m);
         }
     }
 }
@@ -1008,6 +1021,9 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (contacts::PACKAGE_ID, contacts::CORE, contacts::SELECT)
         | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
             matches!(target, "ios" | "android")
+        }
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT) => {
+            matches!(target, "android" | "linux")
         }
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "web"),
@@ -1058,6 +1074,25 @@ pub fn browser_provider(
         &[(browser::CORE, &[browser::OPEN])],
         include_bytes!("../../registry/declarations/in-app-browser.json"),
     )
+}
+
+/// The operation carries the grant, because the other operations of its slice write.
+pub fn clipboard_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    let mut schema = linked_slice(
+        plan,
+        id,
+        schema,
+        &[(clipboard::CORE, &[clipboard::READ_TEXT])],
+        include_bytes!("../../registry/declarations/clipboard.json"),
+    )?;
+    schema.slices[0].grants = schema.operations[0].grants.clone();
+    // A read changes nothing that another read must wait for.
+    schema.operations[0].resources.clear();
+    Ok(schema)
 }
 
 pub fn contacts_provider(

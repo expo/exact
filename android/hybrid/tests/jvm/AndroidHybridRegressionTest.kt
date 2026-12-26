@@ -150,6 +150,7 @@ object AndroidHybridRegressionTest {
         testWorldHostDistinguishesUnattachedFromClosed()
         testFocusScopeAndCoverDetection()
         testScrollReportAxis()
+        testLeftwardScroll()
         testScrollSnap()
         testWheelScroll()
         testQuietScrollWakeSuppression()
@@ -1233,6 +1234,34 @@ object AndroidHybridRegressionTest {
         check(inert.inert && inert.reportsScrollX)
         inert.reset(2)
         check(!inert.inert && !inert.reportsScrollX)
+    }
+
+    // Content that continues to the left starts at the right end and keeps its distance from there.
+    private fun testLeftwardScroll() = with(ScrollFrames()) {
+        var revision = 0L
+        fun rail(
+            width: Float, flags: Int = FLAG_LAYOUT_RTL, left: Float? = null, whole: Boolean = false,
+        ) = publish(++revision, if (left == null) 2 else 6, left, null, whole || revision == 1L, flags = flags, width = width)
+        fun expect(x: Float, node: SceneNode) = requireHybridEquals(x, node.scrollX, "leftward offset")
+        expect(480f, rail(720f))
+        expect(600f, rail(840f))
+        val node = scene.nodes[1]!!
+        node.moveScroll(400f, 0f)
+        node.glideX = 0f // A fling starts.
+        expect(460f, rail(900f))
+        requireHybridEquals(60f, node.glideX, "a fling follows its content")
+        node.moveScroll(0f, 0f)
+        expect(0f, rail(900f, whole = true))
+        expect(60f, rail(960f, whole = true))
+        expect(620f, rail(960f, left = -100f))
+        expect(0f, rail(960f, left = -9999f))
+        expect(720f, rail(960f, left = 0f))
+        scene.nodes[1]!!.moveScroll(620f, 0f)
+        expect(100f, rail(960f, flags = 0, left = 0f))
+        expect(620f, rail(960f, left = 0f))
+        // A view that shows another visit starts at its own start.
+        scene.nodes[1]!!.resetScroll()
+        expect(720f, rail(960f))
     }
 
     private fun testQuietScrollWakeSuppression() {

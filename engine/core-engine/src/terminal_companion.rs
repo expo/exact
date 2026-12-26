@@ -73,7 +73,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .update_terminal_surface(sample)
             .map_err(|e| format!("terminal surface update failed: {e:?}"))?;
         if changed {
-            self.view.status.changed(false);
+            self.publish_turn(false);
         }
         Ok(changed)
     }
@@ -690,11 +690,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if self.session.is_none() {
             return;
         }
-        let routed = self.router_changed(changed) || self.requests_changed();
-        if routed {
-            self.reproject(self.window.split_geometry());
-        }
-        self.view.status.changed(routed);
+        self.publish_turn(self.router_changed(changed));
     }
 
     /// Drain only editor requests. Dialog effects still belong to the modal presenter.

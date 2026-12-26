@@ -114,29 +114,11 @@ mod app_bytecode;
 
 pub mod actor;
 
-pub const APP_HTTP_STUB: &str = "@inline(__always) func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { worker }\n";
-pub const APP_HTTP_HEADER: &str = "bool exact_http_sender_install(void *, void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)), void (*)(void *, bool));\n";
-
-pub fn app_http(ibc: Option<&[u8]>) -> bool {
-    ibc.is_some_and(|bytes| exact_js_ibex::fetch_grants(bytes).is_ok_and(|lines| !lines.is_empty()))
-}
-
-/// `HttpSender.swift` calls the installer. An app that sends no file gets the empty one.
-pub const APP_UPLOAD_STUB: &str =
-    "@inline(__always) func installIbexUpload(_ worker: UnsafeMutableRawPointer) {}\n";
-pub const APP_UPLOAD_HEADER: &str = "void exact_http_upload_install(void *, int32_t (*)(const uint8_t *, size_t), void *(*)(const uint8_t *, size_t, int32_t, uint64_t, uint64_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)));\n";
-
-/// For the macOS builder, which has no carrier of its own.
-pub use exact_js_ibex::refuse_reply_files;
-
-/// The TypeScript build keeps an `fs.read` line only for a bundle that names `exactBodyFrom`.
-pub fn app_upload(ibc: Option<&[u8]>) -> bool {
-    ibc.is_some_and(|bytes| {
-        exact_js_ibex::fetch_grants(bytes)
-            .is_ok_and(|lines| lines.iter().any(|line| line.starts_with("fs.read ")))
-    })
-}
-
+mod http_links;
+pub use http_links::{
+    app_download, app_http, app_upload, APP_DOWNLOAD_HEADER, APP_DOWNLOAD_STUB, APP_HTTP_HEADER,
+    APP_HTTP_STUB, APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
+};
 mod page;
 mod products;
 pub(crate) use products::build_preparing;
@@ -315,8 +297,10 @@ fn build_at(
     let ibex_carrier = live || origin.is_none() && app_bytecode.is_some();
     let app_http = live || ibex_carrier && app_http(app_bytecode.as_deref());
     let app_upload = live || app_http && app_upload(app_bytecode.as_deref());
+    let app_download = live || app_http && app_download(app_bytecode.as_deref());
     own.config.app_http = app_http;
     own.config.app_upload = app_upload;
+    own.config.app_download = app_download;
     let (dedicated, mut session_archive) = own.select_session_archive(
         compiled.as_ref().map(|((plan, _), _, _)| plan),
         origin.is_some() || resident.is_some() || !standalone_drawers.is_empty(),
@@ -326,6 +310,7 @@ fn build_at(
     if let Some(archive) = &mut session_archive {
         archive.app_http = app_http;
         archive.app_upload = app_upload;
+        archive.app_download = app_download;
     }
     let archive_root = if unpublished || dedicated || session_archive.is_some() {
         root().join("target/skelios")
@@ -417,6 +402,7 @@ fn build_at(
                 ibex_carrier,
                 app_http,
                 app_upload,
+                app_download,
             },
             false,
             plan,
@@ -479,6 +465,7 @@ fn build_at(
             .enumerate()
             .any(|(i, _)| exact_vector::lower::has_bound_path(&plan, i as u32));
         own.config.date_picker = hooks.date_picker.any();
+        own.config.color_well = hooks.color_well;
         own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
@@ -551,7 +538,7 @@ fn build_at(
             .map_err(|(_, message)| Failure::check(message))?;
         own.config.uikit.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         own.config.share_html = commands.share_html;
-        own.config.reveal_results = commands.reveal_results;
+        own.config.reveal_results = commands.reveal_results || commands.selection_results;
         own.config.text_ranges = commands.text_ranges;
         hooks.field = commands.field;
         hooks.canvas_keyboard = canvas_config.is_some_and(|config| config.canvas_keyboard);
@@ -630,7 +617,8 @@ fn build_at(
             || hooks.stepper
             || hooks.switch_control
             || hooks.file_picker
-            || hooks.date_picker.any();
+            || hooks.date_picker.any()
+            || hooks.color_well;
         hooks.press_detail = reloadable || plan.reads_mouse_record();
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
@@ -844,6 +832,7 @@ fn build_at(
             ibex_carrier,
             app_http,
             app_upload,
+            app_download,
             account_view: account,
             ..hooks
         };
@@ -1014,7 +1003,7 @@ fn build_at(
             registry += &image_swift;
         }
         sources.swift(
-            images || media || app_upload,
+            images || media || app_upload || app_download,
             "image-pipeline/ExactAppFiles",
         );
         if images {
@@ -1236,6 +1225,14 @@ fn build_at(
             auth: auth.as_deref().map(auth::hooks),
             ..hooks
         };
+        let target = exact_module_schema::Target::Ios;
+        hooks.icon_items = exact_module_schema::local::info_keys(&manifest.json, target)?
+            .keys()
+            .any(|key| key.starts_with("UIApplicationShortcutItems"));
+        if origin.is_some() {
+            // An app with collections opens at its first page and takes no address.
+            (hooks.icon_rows, hooks.icon_items) = (false, false);
+        }
         hooks.prepare_background(&identifier, &manifest, &plan, app_bytecode.as_deref())?;
         hooks.select_image_readers(&plan, reloadable);
         keyboard_host = hooks.keyboard_host();
@@ -1405,6 +1402,7 @@ fn build_at(
             alerts: is_resident,
             visual_effects: is_resident,
             snap: is_resident,
+            scrolls_left: is_resident,
             hrefs: is_resident,
             viewport: is_resident,
             ..Default::default()

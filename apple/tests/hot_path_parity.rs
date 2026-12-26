@@ -45,6 +45,7 @@ fn command_words_fit_inline_or_in_one_string_buffer() {
                 mode: RangeMode::Backward,
                 generation: 17,
                 revision: (2_u64 << 32) | 4,
+                ticket: 0,
             }),
         ),
         &[

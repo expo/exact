@@ -761,6 +761,15 @@ pub(crate) fn keep(
     }
 }
 
+/// The input that changes when a column opens. The route stays the same then, and the column can
+/// have kept stale bindings while it was hidden.
+pub(crate) fn split_revision(plan: &Plan) -> Option<String> {
+    (plan.facts.split_navigation
+        && !plan.route_splits.is_empty()
+        && (!plan.reads_split() || crate::routes::split::any_asks(plan)))
+    .then(|| "routeSplitRevision".into())
+}
+
 /// A leaf updates without its row, so the row leaves its slot out. Put back the slots that
 /// components in the row take as arguments, because they read them when the row is drawn.
 fn argument_inputs(plan: &Plan, id: usize, deps: &mut Vec<String>) {
@@ -815,10 +824,7 @@ pub(crate) fn row_plan(
             (None, _) => "nav".into(),
         };
         deps.push(visibility);
-        // Opening a column can reveal stale bindings without changing the route.
-        if plan.facts.split_navigation && !plan.route_splits.is_empty() && !plan.reads_split() {
-            deps.push("routeSplitRevision".into());
-        }
+        deps.extend(split_revision(plan));
     }
     Ok(crate::binding_elide::RowPlan::new(
         plan,

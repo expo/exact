@@ -7,13 +7,14 @@ use super::*;
 use crate::cx::CompileCx;
 use contract_lower::{ComponentTier, DeclaredView, LowerOptions, LoweredPlan};
 use contract_syntax::ModuleKind;
+use exact_module_schema::local::{bind_provider, clipboard};
 use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
 use std::collections::BTreeMap;
 
 mod host_checks;
 mod selected;
 pub(crate) use host_checks::word;
-use host_checks::{selection_actions, sidebar_tabs};
+use host_checks::{icon_rows, selection_actions, sidebar_tabs};
 pub(crate) use selected::CheckedSelection;
 use selected::{compile_loaded_lowered_with_holes, declare_inferred_types};
 
@@ -115,7 +116,7 @@ pub(crate) fn compile_path_warned_inline(
 /// `writeText` to a command, which a session runs itself.
 pub fn answers_in_tests(package: &str, operation: &str, request: &str) -> bool {
     package.starts_with("@exact/")
-        && (package, operation) != ("@exact/clipboard", "writeText")
+        && (package, operation) != (clipboard::PACKAGE_ID, clipboard::WRITE_TEXT)
         && request.starts_with("schema:")
 }
 
@@ -128,7 +129,7 @@ fn carry_package_calls(file: &mut File, selected: Option<&mut File>) {
         if answers_in_tests(&m.package, &m.declared, &m.request)
             && !matches!(m.kind, ModuleKind::Event | ModuleKind::Surface)
         {
-            m.package.insert_str(0, "local/");
+            bind_provider(m);
         }
     }
 }
@@ -394,6 +395,7 @@ fn compile_loaded_once(
     crate::search_controls::check(&file, host)
         .and_then(|()| selection_actions(&file, host))
         .and_then(|()| sidebar_tabs(&file, host))
+        .and_then(|()| icon_rows(&file, host))
         .and_then(|()| crate::text_ranges::refuse(&file, host))
         .map_err(|e| vec![sources.resolve(e.into())])?;
     if let Some(host) = host.filter(|h| *h != "web") {

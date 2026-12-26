@@ -351,6 +351,8 @@ fn direction_is_that_of_the_layout_and_turns_with_the_table() {
         ("ar", r#"{"title":"عنوان"}"#),
     ];
     let p = compiled(&tables, source);
+    // A host links the start at the right for the table alone.
+    assert!(exact_core_plan::lists::scrolls_left(&p));
     let mut session = open(&p, 1, "ar-EG", "");
     let read = |session: &Session, name: &str, layout: exact_core_plan::Direction| {
         let Some(Value::Record(clock)) = session.resource_by_name("clock") else {

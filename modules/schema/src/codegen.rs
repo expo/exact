@@ -1009,7 +1009,7 @@ pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str("pub use exact_linux::providers::Context;\n");
     out.push_str("use exact_linux::providers::{Fields, Json, Service};\n");
-    service::results("Linux", schema, &mut out)?;
+    service::results(linux::HOST, schema, &mut out)?;
     linux::emit(schema, &mut out)?;
     linux::operations(schema, &mut out)?;
     Ok(out)
@@ -1030,7 +1030,10 @@ fn refuse_sender(schema: &ModuleSchema) -> Result<(), String> {
 
 /// Emit the bindings of a Windows package (LLP 1271.008).
 pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
-    const HOST: &str = "Windows";
+    const HOST: service::Host = service::Host {
+        name: "Windows",
+        bytes: false,
+    };
     let id = &schema.package_id;
     if let Some(value) = schema.published_values.first() {
         return Err(format!(
@@ -1072,14 +1075,14 @@ fn split_streams(schema: &ModuleSchema) -> (ModuleSchema, Vec<StreamDecl>) {
 /// Emit the Rust interface of a provider in `rust/` for `target` (LLP 1172.008.003 D3).
 /// The build puts it beside the provider and the `module` that runs it.
 pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<String, String> {
-    let (id, host) = (&schema.package_id, target.as_str());
+    let (id, system) = (&schema.package_id, target.as_str());
     if let Some(value) = schema.published_values.first() {
         let remedy = match target {
             Target::Android => ". Declare it as a `latest-value` stream",
             _ => "",
         };
         return Err(format!(
-            "A provider in Rust has no published values yet, so {host} refuses `value {}` of {id}{remedy}",
+            "A provider in Rust has no published values yet, so {system} refuses `value {}` of {id}{remedy}",
             value.name
         ));
     }
@@ -1087,11 +1090,15 @@ pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<S
     let refused = streams.first().filter(|_| target != Target::Android);
     if let Some(stream) = refused {
         return Err(format!(
-            "A provider in Rust sends streams on Android alone, so {host} refuses `stream {}` of {id}",
+            "A provider in Rust sends streams on Android alone, so {system} refuses `stream {}` of {id}",
             stream.name
         ));
     }
-    let operations = worker_operations("Rust", schema)?;
+    let host = service::Host {
+        name: "Rust",
+        bytes: target == Target::Android,
+    };
+    let operations = worker_operations(host, schema)?;
     if operations.is_empty() {
         return Err(format!("{id} needs an operation in Rust"));
     }
@@ -1101,11 +1108,11 @@ pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<S
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str("pub use super::module::Context;\n");
     out.push_str("use super::module::{Fields, Json, Service};\n");
-    service::results("Rust", schema, &mut out)?;
+    service::results(host, schema, &mut out)?;
     if !streams.is_empty() {
         out.push_str("pub use super::stream::Sender;\n");
     }
-    service::operations("Rust", &operations, streams, &mut out)?;
+    service::operations(host, &operations, streams, &mut out)?;
     // The encoding of the plan has the values of a record in the order of their names.
     out.push_str("pub(super) fn arguments(operation: &str) -> &'static [&'static str] {\nmatch operation {\n");
     for op in operations {
@@ -1118,7 +1125,7 @@ pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<S
 
 /// A worker thread answers `async` and `read` operations. It has no view and no way to publish.
 fn worker_operations<'a>(
-    host: &str,
+    host: service::Host,
     schema: &'a ModuleSchema,
 ) -> Result<Vec<&'a OperationDecl>, String> {
     let id = &schema.package_id;

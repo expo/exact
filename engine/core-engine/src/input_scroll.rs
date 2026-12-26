@@ -15,6 +15,13 @@ struct ScrollOutcome {
     scrollend: Option<(u32, bool)>,
 }
 
+/// The axis of a scroll action. `left` marks content that continues to the left of its start.
+#[derive(Clone, Copy)]
+enum Along {
+    Column,
+    Row { left: bool },
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
@@ -579,7 +586,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     session.observe_native_offset(id, shown.offset);
                     self.view.forget_frames();
                 }
-                let dispatched = self.scroll_action(id, offset, shown, drawn, false, writes)?;
+                let dispatched =
+                    self.scroll_action(id, offset, shown, drawn, Along::Column, writes)?;
                 return Ok(Some(outcome(position, shown.offset != offset, dispatched)));
             }
         }
@@ -622,10 +630,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             (extent + padding - f64::from(client)).max(0.)
         };
+        // Hosts count from the left edge of the content. The engine keeps the distance from the
+        // start, which is the right edge where the content continues to the left.
+        let left = horizontal && style.scrolls_left();
         drop(style);
+        let flip = |at: f64| if left { maximum - at } else { at };
         let previous = self.view.numbers.reported_scroll_offset(id);
-        let next = apply(previous.max(0.), maximum)?;
-        let offset = next.clamp(0.0, maximum);
+        let next = apply(flip(previous.max(0.)), maximum)?;
+        let ends = matches!(motion, ScrollMotion::Start | ScrollMotion::End);
+        let next = if ends { flip(next) } else { next };
+        let shown = next.clamp(0.0, maximum);
+        let offset = flip(shown);
         let reported = if const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 }
             && native_maximum.is_some()
             && !horizontal
@@ -644,9 +659,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             offset: reported,
             maximum,
         };
-        let prior_action = self.scroll_action(id, previous, observed, 0., horizontal, writes)?;
+        let axis = if horizontal {
+            Along::Row { left }
+        } else {
+            Along::Column
+        };
+        let prior_action = self.scroll_action(id, previous, observed, 0., axis, writes)?;
+        let position = ScrollPosition {
+            offset: shown,
+            maximum,
+        };
         Ok(Some(outcome(
-            ScrollPosition { offset, maximum },
+            position,
             previous.max(0.) != offset,
             prior_action,
         )))
@@ -659,7 +683,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         position: ScrollPosition,
         // The displacement a translating host draws beyond its offset.
         drawn: f64,
-        horizontal: bool,
+        axis: Along,
         writes: &mut Vec<Write>,
     ) -> Result<bool, Verdict> {
         if const { SELECT & exact_core_plan::SCROLL_ACTIONS == 0 } || previous == position.offset {
@@ -669,10 +693,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(handler) = session.handler_row(id, Scroll) else {
             return Ok(false);
         };
-        let (left, top) = if horizontal {
-            (position.offset, 0.)
-        } else {
-            (0., position.offset)
+        let horizontal = !matches!(axis, Along::Column);
+        let (left, top) = match axis {
+            // CSSOM View counts down from 0 where the content continues to the left.
+            Along::Row { left: true } => (0. - position.offset, 0.),
+            Along::Row { left: false } => (position.offset, 0.),
+            Along::Column => (0., position.offset),
         };
         let (x, y) = (Value::Number(left), Value::Number(top));
         // Contract accepts the two offsets and an optional trailing ScrollEvent.

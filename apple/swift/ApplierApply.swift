@@ -219,6 +219,7 @@ extension SessionView {
     let recycle = prepareRowRecycle(snapshot, revision, removed)
     if rootsChanged { containers.insert(-1) }
     #if SCROLL || NOTES
+      var leftward = LeftwardScrolls(self, snapshot, revision, replaced)
       func scrollPort(_ view: UIView?) -> UIScrollView? {
         guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }
         return scroll
@@ -398,7 +399,10 @@ extension SessionView {
       }
     }
     #if REPORTS
-      resetRenewedViews(touched)
+      let renewed = resetRenewedViews(touched)
+      #if SCROLL || NOTES
+        leftward.restart(renewed)
+      #endif
     #endif
     #if COLOUR_SCOPES
       // Raster preparation can change the mount list after the scene moves are known.
@@ -651,6 +655,11 @@ extension SessionView {
     #if SCROLL || NOTES
       syncScrollExtents(&scrolls, removals: removals, snapshot: snapshot) {
         resizeScroll($0, $1, listSizeHook(self, $0, $1, $2))
+      }
+      leftward.restore(self, snapshot) { id, scroll in
+        #if VIEWPORT && SCROLL
+          positions[id] = positions[id].map { .init(horizontal: .init(scroll), vertical: $0) }
+        #endif
       }
       syncListSelection(self, touched, ancestors)
     #endif
