@@ -4,10 +4,10 @@ An app can draw a `canvas` in Rust with its own WGSL shaders: a meter, a wavefor
 terminal. You write a type that implements `Surface` and name it in `app.json`. The build
 compiles the shaders and links the type into the app.
 
-macOS, [Linux](#build-for-linux) and
+macOS, [Linux](#build-for-linux), [the web](#build-for-the-web) and
 [standalone iOS builds](../../../../docs/site/pages/platforms/ios.md#build-a-standalone-simulator-app)
-have this today. `exact check` refuses `surfaces` for Android, the web and Windows. The trait may
-still change until an example terminal is built on it.
+have this today. `exact check` refuses `surfaces` for Android and Windows. The trait may still change
+until an example terminal is built on it.
 
 For a game with a simulation, use `worlds` and the [game guide](../../../../game/GUIDE.md).
 
@@ -126,6 +126,8 @@ because `exact dev ios` and `exact build ios` use a host that cannot link your c
 cargo run --locked -p exact-apple-tool --bin exact-apple-tool -- build simulator core development --app ../meter/app.contract
 ```
 
+For the web, run `exact build web`. The page needs [a little more](#build-for-the-web).
+
 ### Build for Linux
 
 Linux needs a presenter with the `surfaces` feature. Install it from your
@@ -174,7 +176,8 @@ All methods run on the surface's own thread. The state lives as long as the `can
 including while it is hidden, and nothing saves it.
 
 An `Err` ends the surface and leaves the rest of the app running. The reason goes to the action
-that `error=` names on the `canvas`, to the system log on iOS and to standard error on macOS and Linux:
+that `error=` names on the `canvas`, to the system log on iOS and to standard error on macOS and Linux.
+On the web a panic does the same:
 
 ```text
 canvas surface=meter(level=level) message=heard error=failed width=320 height=48
@@ -195,6 +198,9 @@ std::thread::spawn(move || {
     waker.wake();
 });
 ```
+
+A browser gives a surface no threads. There a [timer or a promise](#wake-from-a-timer-or-a-promise)
+wakes it.
 
 Many wakes before a frame give one `draw`. A wake during a `draw` gives one more, and a wake
 after the canvas is gone does nothing.
@@ -323,6 +329,11 @@ A gesture that starts on the canvas is yours, also inside a page that scrolls. T
 and down to the page, write `touch-action="pan-y"` on the `canvas`; `pan-x` leaves the ones to the
 sides, and `auto` both.
 
+In a browser the canvas hears keys while it has the focus, which a tap or Tab gives it. Tab also
+leaves it, and the browser keeps its own shortcuts, so do not count on a key with Control or Command.
+A pinch comes from two fingers, or from a trackpad in a browser that sends it as a wheel with
+`ctrlKey`; Safari on a Mac does not.
+
 ## Say what the picture shows
 
 A screen reader reads the canvas's `aria-label`, then the text that you gave last with
@@ -331,6 +342,66 @@ A screen reader reads the canvas's `aria-label`, then the text that you gave las
 On Linux, the screen reader reads both when the canvas has no elements inside it.
 
 Mount one of these canvases at a time. Two at once have not been measured.
+
+## Build for the web
+
+`exact build web` compiles the crate to WebAssembly and puts it beside the page. It needs the Rust
+target once:
+
+```sh
+rustup target add wasm32-unknown-unknown
+```
+
+The surface runs in a worker of its own, which the page loads when the canvas first comes on the
+screen. The browser compiles the WGSL as you wrote it. `apps/surface-meter` adds 61 KB of compressed
+files to its page, of which its own crate and the Rust half of the host are 31 KB.
+
+**Without WebGPU** the canvas stays empty, and `error=` hears
+`This browser has no WebGPU. Show another view from error=.` Browsers offer WebGPU on
+[secure pages](https://developer.mozilla.org/en-US/docs/Web/API/WebGPU_API) alone: HTTPS or
+`localhost`.
+
+```text
+if failure == "":
+  canvas surface=meter(level=level) error=failed width=320 height=48
+else:
+  text `Level ${level}`
+```
+
+**Fonts:** `cx.glyphs()` draws with the browser's fonts and with each `font` of your Contract. A
+browser does not say that no font has a character, so such a character draws as the browser's box.
+
+### Wake from a timer or a promise
+
+`std::thread::spawn` fails in a browser. Call the browser with
+[wasm-bindgen](https://wasm-bindgen.github.io/wasm-bindgen/) instead, and wake the surface from the
+callback. Declare it for this target alone, because the crate also builds on your machine:
+
+```toml
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+```
+
+```rust
+#[cfg(target_arch = "wasm32")]
+fn later(waker: Waker) {
+    use wasm_bindgen::prelude::*;
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_name = setTimeout)]
+        fn set_timeout(run: JsValue, milliseconds: i32);
+    }
+    let run = Closure::once_into_js(move || {
+        // Store the new data where `draw` reads it, then ask for a frame.
+        waker.wake();
+    });
+    set_timeout(run, 50);
+}
+```
+
+A `WebSocket`'s `onmessage` and a future of `wasm-bindgen-futures` call `wake()` in the same way. A
+crate that uses wasm-bindgen needs its tool in the version of your `Cargo.lock`; the build prints the
+command that installs it.
 
 ## Test without a GPU
 
@@ -365,4 +436,6 @@ that `device` makes everything again.
 | `surface terminal takes font as a number, not a string.` | Pass a number, or declare `Arg::string`. |
 | `terminal_view must also build on this machine, which bakes its shaders. …` | Move device-only dependencies under `[target.…dependencies]`. |
 | `terminal_view PIPELINES[0], cells.wgsl:14: …` | Fix the shader at that line. |
+| `The app's surfaces use wasm-bindgen, whose tool did not run. …` | Run the `cargo install` command that the message ends with. |
+| `The app's surfaces did not build for the web. …` | Correct what Cargo printed above it, or install the Rust target. |
 | `Declare this shader in PIPELINES. …` | Move a shader made with raw commands into `PIPELINES`. An app holds no WGSL. |
