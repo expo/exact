@@ -18,7 +18,10 @@ import enum ExactModules.ModuleCallError
       .write(to: folder.appendingPathComponent(name))
   }
   func place(_ markers: MapMarker..., mapType: MapType? = nil) throws {
-    try map.update(.init(center: center, zoom: zoom, mapType: mapType, markers: markers))
+    try map.update(
+      .init(
+        center: center, zoom: zoom, cameraPaddingBottom: nil, mapType: mapType, polylines: nil,
+        polygons: nil, markers: markers))
   }
   func shop(_ image: String, _ x: Double? = nil, _ priority: Double? = nil) -> MapMarker {
     MapMarker(
@@ -97,12 +100,14 @@ import enum ExactModules.ModuleCallError
     let badPin = MapMarker(id: "flat", coordinate: outside, label: "$249")
     let initial: Void? = try? map.update(
       .init(
-        center: phone.center, zoom: 4, cameraPaddingBottom: nil, polylines: nil, polygons: nil,
+        center: phone.center, zoom: 4, cameraPaddingBottom: nil, mapType: nil, polylines: nil,
+        polygons: nil,
         markers: [badPin]))
     precondition(initial == nil && events.isEmpty)
     try map.update(
       .init(
-        center: phone.center, zoom: phone.zoom, cameraPaddingBottom: nil, polylines: nil,
+        center: phone.center, zoom: phone.zoom, cameraPaddingBottom: nil, mapType: nil,
+        polylines: nil,
         polygons: nil, markers: nil))
     precondition(phone.zoom == 0 && phone.bounds == full.bounds)
     let close = visible(MKMapRect(x: 0, y: 0, width: 1, height: 1))!
@@ -110,7 +115,8 @@ import enum ExactModules.ModuleCallError
     for zoom in [-1.0, 23.0] {
       try map.update(
         .init(
-          center: phone.center, zoom: zoom, cameraPaddingBottom: nil, polylines: nil, polygons: nil,
+          center: phone.center, zoom: zoom, cameraPaddingBottom: nil, mapType: nil, polylines: nil,
+          polygons: nil,
           markers: nil))
     }
 
@@ -135,7 +141,8 @@ import enum ExactModules.ModuleCallError
     func request(_ center: MapCenter, _ zoom: Double) throws {
       try map.update(
         .init(
-          center: center, zoom: zoom, cameraPaddingBottom: nil, polylines: nil, polygons: nil,
+          center: center, zoom: zoom, cameraPaddingBottom: nil, mapType: nil, polylines: nil,
+          polygons: nil,
           markers: nil))
     }
     try request(first.center, first.zoom)
@@ -204,10 +211,10 @@ import enum ExactModules.ModuleCallError
     try map.update(
       .init(
         center: MapCenter(latitude: 10, longitude: 75), zoom: 12,
-        cameraPaddingBottom: nil, polylines: nil, polygons: nil, markers: nil))
+        cameraPaddingBottom: nil, mapType: nil, polylines: nil, polygons: nil, markers: nil))
     try map.update(
       .init(
-        center: echo.center, zoom: echo.zoom, cameraPaddingBottom: 88, polylines: nil,
+        center: echo.center, zoom: echo.zoom, cameraPaddingBottom: 88, mapType: nil, polylines: nil,
         polygons: nil, markers: nil))
     setBottomInset(0)
     precondition(abs(camera.centerCoordinate.longitude - 75) < 0.001)
@@ -218,11 +225,13 @@ import enum ExactModules.ModuleCallError
     setBottomInset(map.view.bounds.height)
     let moveEast = MapInstance.Props(
       center: MapCenter(latitude: 10, longitude: 90), zoom: 13, cameraPaddingBottom: 88,
+      mapType: nil,
       polylines: nil, polygons: nil, markers: nil)
     try map.update(moveEast)
     try map.update(
       .init(
-        center: current.center, zoom: current.zoom, cameraPaddingBottom: 88, polylines: nil,
+        center: current.center, zoom: current.zoom, cameraPaddingBottom: 88, mapType: nil,
+        polylines: nil,
         polygons: nil, markers: nil))
     setBottomInset(0)
     precondition(abs(camera.centerCoordinate.longitude - 75) < 0.001)
@@ -261,7 +270,7 @@ import enum ExactModules.ModuleCallError
         id: "metro", coordinates: points, color: "#d42e12", width: 6, zIndex: z)
       try map.update(
         .init(
-          center: center, zoom: second.zoom, cameraPaddingBottom: nil,
+          center: center, zoom: second.zoom, cameraPaddingBottom: nil, mapType: nil,
           polylines: points.isEmpty ? [] : [line],
           polygons: [area], markers: [pin]))
     }
@@ -292,7 +301,8 @@ import enum ExactModules.ModuleCallError
     let count = events.count
     try map.update(
       .init(
-        center: outside, zoom: 0, cameraPaddingBottom: nil, polylines: nil, polygons: nil,
+        center: outside, zoom: 0, cameraPaddingBottom: nil, mapType: nil, polylines: nil,
+        polygons: nil,
         markers: nil))
     precondition(events.count == count + 1 && events.last!.contains("unavailable"))
     precondition(
