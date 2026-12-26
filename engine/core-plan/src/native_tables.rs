@@ -352,6 +352,12 @@ pub fn is_popover_command(cmd: &str) -> bool {
     cmd.to_ascii_lowercase().ends_with("-popover")
 }
 
+/// A menu row with this command opens a dialog when it is chosen.
+#[inline]
+pub fn is_show_modal_command(cmd: &str) -> bool {
+    cmd.eq_ignore_ascii_case("show-modal")
+}
+
 #[inline]
 pub fn is_popover_hide_action(action: &str) -> bool {
     action.eq_ignore_ascii_case("hide")
