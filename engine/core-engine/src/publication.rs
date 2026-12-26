@@ -630,9 +630,12 @@ impl<const SELECT: u32> Sites<SELECT> {
                 );
             }
         }
-        // An authored direction sets the inline start of text and progress, and the side of a thumb.
-        let directed = matches!(kind, Kind::Text | Kind::Field | Kind::Progress)
-            || cfg!(exact_android_toggles) && kind == Kind::Switch
+        // An authored direction sets the inline start of text, progress and a button's caption, and
+        // the side of a thumb.
+        let directed = matches!(
+            kind,
+            Kind::Text | Kind::Field | Kind::Progress | Kind::Button
+        ) || cfg!(exact_android_toggles) && kind == Kind::Switch
             || cfg!(exact_android_slider) && kind == Kind::Range;
         // A symbol such as a chevron points along the line.
         #[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
@@ -869,7 +872,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                     paint.as_ref().and_then(|p| p.tint),
                 );
                 if let Some(layout) = row.layout.filter(|_| image.kind == 2) {
-                    if layout.text.font() {
+                    // Android draws the symbol of a button with the size layout measured.
+                    if cfg!(exact_android_canvas) || layout.text.font() {
                         side(sides, Font::new(node, layout.text.size(layout.font_size)));
                     }
                     let weight = layout.text.scene_weight(false);

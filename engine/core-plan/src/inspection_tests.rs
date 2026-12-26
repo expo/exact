@@ -231,6 +231,37 @@ fn repeated_boxes_replay_gaps_and_distinguish_nested_images() {
     );
 }
 
+/// Android places a native button's caption by the direction the button has now. Its other
+/// controls still need a fixed one.
+#[test]
+fn only_android_admits_a_native_button_under_any_direction() {
+    use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Portable, UIKit};
+    let compile = |direction: &str, control: &str| {
+        let source = format!(
+            "component App:\n  state on = true\n  view:\n    view direction={direction}:\n      {control}\n"
+        );
+        contract::compile(&source).unwrap()
+    };
+    let (fixed, computed) = (r#""rtl""#, r#"(on ? "rtl" : "ltr")"#);
+    let (button, field) = (r#"button "Next""#, r#"input value="" aria-label="Name""#);
+    let caption = "layout.button-text-direction";
+    let inheritance = "style-binding.control-inheritance";
+    let refused = |host, plan: &Plan| {
+        let missing = DYNAMIC.admit_on(host, plan, |_, _| {}).unwrap().missing;
+        [caption, inheritance].map(|key| missing.contains_key(key))
+    };
+    for host in [AndroidCanvas, AndroidHybrid] {
+        for direction in [fixed, computed] {
+            assert_eq!(refused(host, &compile(direction, button)), [false; 2]);
+        }
+        assert_eq!(refused(host, &compile(computed, field)), [false, true]);
+    }
+    for host in [UIKit, AppKit, Portable] {
+        assert_eq!(refused(host, &compile(fixed, button)), [true, false]);
+        assert_eq!(refused(host, &compile(computed, button)), [true, true]);
+    }
+}
+
 #[test]
 fn a_closed_arm_reads_live_width_and_line_height_when_opened() {
     use exact_core::{

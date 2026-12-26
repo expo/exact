@@ -120,10 +120,10 @@ pub trait Native {
         false
     }
 
-    /// The width of a caption on one line, to centre it with the symbol beside it.
+    /// The width and height of a caption on one line, to centre it with its symbol.
     #[cfg(feature = "artwork")]
-    fn caption_width(&self, _view: &View<'_>, _button: u32, text: &str) -> f32 {
-        font::width(text) as f32
+    fn caption_size(&self, _view: &View<'_>, _button: u32, text: &str) -> (f32, f32) {
+        (font::width(text) as f32, font::LINE as f32)
     }
 
     fn pending(&self) -> bool {
