@@ -19,11 +19,16 @@ final class Observe: XCTestCase {
         return out
       }
     }
-    if id == "symbol" { config.image = UIImage(systemName: "checkmark") }
-    let button = UIButton(configuration: config)
+    let button = UIButton()
     button.traitOverrides.preferredContentSizeCategory = .init(
       rawValue: "UICTContentSizeCategory\(size)")
     button.updateTraitsIfNeeded()
+    if id == "symbol" {
+      config.image = UIImage(systemName: "checkmark")
+      config.preferredSymbolConfigurationForImage = .init(
+        font: .preferredFont(forTextStyle: .body, compatibleWith: button.traitCollection))
+    }
+    button.configuration = config
     button.updateConfiguration()
     return button.sizeThatFits(CGSize(width: width, height: 4096))
   }
