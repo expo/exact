@@ -68,10 +68,11 @@ fn resolve<'a>(engine: &'a impl Committed, path: &str, sent: bool) -> Result<Obs
     let mut parts = path.split('.').peekable();
     let root = parts.next().unwrap_or_default();
     let (mut ty, value) = if sent {
+        let source = crate::test_faults::source_named(plan, root);
         let row = plan
             .sources
             .iter()
-            .find(|s| plan.str(s.name) == root)
+            .find(|s| plan.str(s.name) == source)
             .ok_or_else(|| format!("no source named {root:?}"))?;
         let (count, args) = engine.sent(row.name);
         let Some(key) = parts.next() else {

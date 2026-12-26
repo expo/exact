@@ -25,6 +25,14 @@ final class SceneButton: SceneButtonBase {
         if host.views[id] === self { host.reportButtonFace(id, self) }
       }
     }
+    // UIKit does not tell the image view the direction, so a chevron would point the wrong way.
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      guard symbolImage != nil, let view = imageView else { return }
+      if view.semanticContentAttribute != semanticContentAttribute {
+        view.semanticContentAttribute = semanticContentAttribute
+      }
+    }
   #endif
   var faceSignature: ButtonFaceSignature?
   override func tintColorDidChange() {
@@ -96,6 +104,9 @@ extension SessionView {
     let isRtl = (node?.flags ?? 0) & SceneFlag.layoutRtl != 0
     let hasInk = ink != nil || subtitle?.sharesInk == false
     let keepInk = hasInk ? buttonInkKeeper(button, style, node, disabledStyled) : nil
+    // UIKit places the caption, its image and its insets by the button's own direction.
+    let direction: UISemanticContentAttribute = isRtl ? .forceRightToLeft : .forceLeftToRight
+    if button.semanticContentAttribute != direction { button.semanticContentAttribute = direction }
     #if IMAGES
       let rawImage = button.symbolImage ?? button.image(for: .normal)
       let imageKey =

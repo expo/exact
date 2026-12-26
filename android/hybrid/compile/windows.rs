@@ -24,6 +24,7 @@ pub(crate) struct Features {
     keyboard_dismissal: bool,
     scroll_drags: bool,
     key_routes: bool,
+    key_shortcuts: bool,
     tap_positions: bool,
     images: bool,
     image_sizes: bool,
@@ -54,8 +55,10 @@ pub(crate) struct Features {
     box_shadows: bool,
     image_blur: bool,
     hit_slop: bool,
+    keyframes: bool,
     press: bool,
     access_actions: bool,
+    access_sets: bool,
     tier2: bool,
     colours: bool,
     viewport_scheme: bool,
@@ -119,6 +122,8 @@ impl Features {
         flags.extend(context.then_some("--cfg=exact_context_events"));
         let sizing_titles = exact_core_plan::sizing_titles(plan);
         flags.extend(sizing_titles.then_some("--cfg=exact_sizing_titles"));
+        let keyframes = link::plan_uses_entry_keyframes(plan);
+        flags.extend(keyframes.then_some("--cfg=exact_android_keyframes"));
         let live_options = exact_core_plan::select_mounts(plan).next().is_some();
         flags.extend(live_options.then_some("--cfg=exact_live_options"));
         let keyboard_dismissal = exact_core_plan::keyboard_dismissal(plan);
@@ -136,6 +141,7 @@ impl Features {
             keyboard_dismissal,
             scroll_drags,
             key_routes,
+            key_shortcuts: exact_core_plan::key_shortcuts(plan),
             field_scheme: scheme && keyboard,
             caret,
             disclosures: exact_core_plan::disclosures(plan),
@@ -164,8 +170,10 @@ impl Features {
             box_shadows: link::plan_uses_box_shadow(plan),
             image_blur: link::plan_uses_foreground_blur(plan),
             hit_slop: link::plan_uses_hit_slop(plan),
+            keyframes,
             press: link::plan_uses_press_feedback(plan),
             access_actions: exact_core_plan::access_actions(plan),
+            access_sets: exact_core_plan::access_sets(plan),
             // The paragraph's measurer takes the language of a plain text too.
             paragraphs: atoms || language || link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
@@ -201,6 +209,9 @@ impl Features {
         if self.image_sizes {
             map.push_str(" Java_exact_android_images_ImageNative_report;");
         }
+        if self.keyframes {
+            map.push_str(" Java_exact_android_KeyframesNative_play;");
+        }
         map.push_str(" local: *; };");
         map
     }
@@ -226,7 +237,7 @@ impl Features {
             sources.push(src.join("clock/InstalledVersionStub.kt"));
             sources.push(src.join("clock/PreferredLanguages.kt"));
         }
-        let hit_test = self.inline_controls || self.rounded_clips;
+        let hit_test = self.inline_controls || self.rounded_clips || self.keyframes;
         for (selected, directory, name) in [
             (self.localized, "clock", "ExactWallClock"),
             (self.overflow, "scroll", "WheelScroll"),
@@ -242,9 +253,11 @@ impl Features {
             (self.box_shadows, "paint", "BoxShadow"),
             (self.image_blur, "paint", "ImageBlur"),
             (self.hit_slop, "geometry", "HitSlop"),
+            (self.keyframes, "keyframes", "Keyframes"),
             (self.press, "press", "PressFeedback"),
             (self.context, "press", "ContextPress"),
             (self.access_actions, "press", "ElementActions"),
+            (self.access_sets, "controls", "AccessSets"),
             (self.gradients, "gradients", "ExactGradients"),
             (self.atoms, "atoms", "Atoms"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
@@ -273,6 +286,12 @@ impl Features {
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),
             (self.key_routes, "keyboard", "KeySurface"),
+            (self.key_shortcuts, "keyboard", "Shortcuts"),
+            (
+                self.key_routes || self.key_shortcuts,
+                "keyboard",
+                "KeyNames",
+            ),
             (self.tap_positions, "gestures", "TapPositions"),
             (self.field_length, "fields", "FieldLength"),
             (self.field_decorations, "fields", "FieldDecorations"),
@@ -491,6 +510,8 @@ pub(crate) fn compile_rust(
         (features.child_order, "--cfg=exact_android_child_order"),
         (features.access_actions, "--cfg=exact_invokers"),
         (features.access_actions, "--cfg=exact_access_actions"),
+        (features.access_sets, "--cfg=exact_access_sets"),
+        (features.key_shortcuts, "--cfg=exact_android_shortcuts"),
         (features.select, "--cfg=exact_select_control"),
         (features.toggles, "--cfg=exact_android_toggles"),
         (features.toggles, "--cfg=exact_control_label"),

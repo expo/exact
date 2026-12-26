@@ -2,10 +2,10 @@
 //! around a title, a title and value, or a column of one or two texts.
 
 use super::inputs::column_row;
-use super::{accessory, hidden, symbol};
+use super::{accessory, count, hidden, symbol};
 use contract_syntax::{Expr, Node};
 
-/// A row's shown parts between a leading symbol and a trailing accessory.
+/// A row's shown parts between a leading symbol and its trailing accessories.
 pub(super) fn texts(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> Vec<Node> {
     // What the kernel reads at a row's ends, or a condition between it and
     // nothing (a checkmark shown by an `if`).
@@ -38,6 +38,9 @@ pub(super) fn texts(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> Vec<N
         rest.remove(0);
     }
     if rest.last().is_some_and(|last| either(last, &trailing)) {
+        rest.pop();
+    }
+    if rest.last().is_some_and(count::is) {
         rest.pop();
     }
     rest

@@ -240,7 +240,10 @@ pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, sw
       registry.appHandle = app.appHandle
       _ = registry.openAuxiliaryWindow(
         planData: app.planData, url: url, title: host.window?.title ?? "Exact",
-        size: host.frame.width > 100 ? host.frame.size : NSSize(width: 680, height: 500),
+        size: host.frame.width > 100
+          // A sidebar takes its width from the page, not from the window.
+          ? NSSize(width: host.window?.contentLayoutRect.width ?? host.frame.width, height: host.frame.height)
+          : NSSize(width: 680, height: 500),
         targetId: target?.isEmpty == true ? nil : target, reuse: flag, epoch: epoch)
     } else if kind == 2 && !host.isPrimaryWindow {
       if flag { host.window?.close() } else { host.window?.performClose(nil) }
@@ -533,7 +536,8 @@ extension ExactWindow {
     ]);
     swift_sources!(swift; selected.reorder => [
         include_str!("../../../apple/motion/AppleReorder.swift"),
-        &include_str!("../swift/Reorder.swift").replace("/* $final */", optional(!selected.swipes, "final"))
+        &include_str!("../swift/Reorder.swift").replace("/* $final */", optional(!selected.swipes, "final")),
+        optional(selected.lifts_selection, include_str!("../../../apple/motion/ReorderSelection.swift"))
     ]);
     swift.push_str(match (selected.reorder, selected.swipes) {
         (_, true) => "typealias AppPointerInput = MacSwipeInput\n",

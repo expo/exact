@@ -51,13 +51,6 @@ impl Covers {
     }
 }
 
-/// Whether a box leaves pixels of its own.
-pub(super) fn shows(paint: &Paint) -> bool {
-    paint.background_light & 255 != 0
-        || paint.background_dark & 255 != 0
-        || [paint.top, paint.right, paint.bottom, paint.left] != [0.; 4]
-}
-
 /// Draw a field's face and its text or hint. The border and ground follow the
 /// author's when the field has them.
 #[allow(clippy::too_many_arguments)]

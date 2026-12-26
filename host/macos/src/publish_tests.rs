@@ -262,7 +262,7 @@ fn native_layers_share_compilers_but_never_previous_imports() {
     assert!(swift.join("Removed.swiftmodule").exists());
     drop(lock);
     let (other, next, _guard) =
-        native_workspace(ws, &ws.join("second/.exact/dev-macos"), "links").unwrap();
+        native_workspace(ws, &ws.join("second/.exact/build/macos"), "links").unwrap();
     assert_eq!((core, swift), (other.clone(), next.clone()));
     assert_eq!(fs::read(other.join("core-links.rs")).unwrap(), b"links");
     assert_eq!(fs::read(next.join("swift-cache/job")).unwrap(), b"object");

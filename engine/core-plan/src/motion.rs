@@ -113,6 +113,8 @@ impl Rotation {
 pub enum Timeline {
     Source(u32),
     Horizontal(bool),
+    /// The translation a gesture gives this node, and whether it reads the horizontal one.
+    Drag(u32, bool),
     Scope(Box<[u32]>),
     Consumer(u32),
     Range([u32; 2], u8),
@@ -122,6 +124,7 @@ pub enum Timeline {
 pub struct TimelineInputs<'a> {
     pub source: u32,
     pub horizontal: bool,
+    pub drag: bool,
     pub scope: &'a [u32],
     pub consumer: u32,
     pub range: Option<([f32; 2], u8)>,
@@ -132,6 +135,9 @@ impl Timeline {
         match self {
             Self::Source(id) => out.source = *id,
             Self::Horizontal(x) => out.horizontal = *x,
+            // `none` leaves the element to its scroll timeline.
+            Self::Drag(0, _) => {}
+            Self::Drag(id, x) => (out.source, out.horizontal, out.drag) = (*id, *x, true),
             Self::Scope(ids) => out.scope = ids,
             Self::Consumer(id) => out.consumer = *id,
             Self::Range(edges, mask) => out.range = Some((edges.map(f32::from_bits), *mask)),

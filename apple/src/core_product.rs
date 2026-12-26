@@ -63,6 +63,12 @@ const LINKS: exact_core_plan::Links = {
     if cfg!(exact_host_appkit) {
         links.columns = Some(exact_core_link::STATUS_COLUMNS);
     }
+    // The full text engine attaches its shaper to a driver of its own.
+    #[cfg(feature = "tier2-text")]
+    let links = exact_core_plan::Links {
+        layout: Some(exact_core_layout::driver_all_tier2),
+        ..links
+    };
     links
 };
 #[cfg(any(not(exact_core_product), exact_apple_world))]

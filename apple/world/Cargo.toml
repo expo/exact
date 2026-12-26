@@ -15,7 +15,7 @@ default = ["rendered"]
 # `RenderedWorld`, for a world that runs a game session.
 rendered = ["dep:exact-game-hosted", "dep:exact-game-session"]
 # Rows whose drawer is an app's `Surface` (LLP 1009).
-surface = ["dep:exact-game-surface", "dep:exact-gpu-surface"]
+surface = ["dep:exact-game-os-text", "dep:exact-game-surface", "dep:exact-gpu-surface"]
 # The headless host and the counter world, for tests: a shipping Apple archive has neither.
 fixture = []
 
@@ -24,6 +24,7 @@ exact-game-core = { path = "../../game/core" }
 exact-game-host = { path = "../../game/host" }
 exact-game-hosted = { path = "../../game/hosted", optional = true }
 exact-game-mount = { path = "../../game/mount" }
+exact-game-os-text = { path = "../../game/os-text", features = ["surface"], optional = true }
 exact-game-session = { path = "../../game/session", optional = true }
 exact-game-surface = { path = "../../game/surface", optional = true }
 exact-gpu-device = { path = "../../gpu/device" }

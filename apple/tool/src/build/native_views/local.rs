@@ -18,6 +18,7 @@ pub struct Packages {
     providers: Vec<Provider>,
     temporary_files: bool,
     pub picked_files: bool,
+    pub playback_level: bool,
     documents: bool,
     safari_services: bool,
     pub apple_sign_in: bool,
@@ -42,6 +43,8 @@ pub struct Packages {
     /// Entitlements that a signed Mac app needs for its device grants.
     pub entitlements: BTreeSet<&'static str>,
     live_activities: bool,
+    /// A server starts a Live Activity of the app by push.
+    push_start: bool,
     pub(super) routes: BTreeMap<String, String>,
     pub callbacks: BTreeSet<String>,
     pub(super) installed_abi: bool,
@@ -323,8 +326,12 @@ fn resolve_packages(
         }
         let module = codegen::pascal_slug(&schema.package_id);
         let mut provider_type = codegen::swift_provider(&module);
-        if schema.package_id == local::media::PACKAGE_ID && !schema.streams.is_empty() {
-            provider_type.insert_str(0, "Metered");
+        if schema.package_id == local::media::PACKAGE_ID {
+            let reads = |name| schema.streams.iter().any(|stream| stream.name == name);
+            if reads(local::media::LEVEL) {
+                provider_type.insert_str(0, "Metered");
+            }
+            result.playback_level |= reads(local::media::PLAYBACK_LEVEL);
         }
         if let Some(first) = seen.insert(module.clone(), id) {
             return Err(format!("Swift target {module} belongs to both {first} and {id}").into());
@@ -689,10 +696,17 @@ impl Packages {
         if let Some(domain) = &self.passkey_domain {
             entitlements.enable_passkeys(domain);
         }
-        if self.push_notifications() {
+        if self.push_notifications() || self.push_start {
             entitlements.enable_push(development);
         }
         entitlements
+    }
+
+    pub(in crate::build) fn start_activities_by_push(&mut self, frequent: bool) {
+        (self.push_start, self.live_activities) = (true, true);
+        if frequent {
+            self.flags.insert("NSSupportsLiveActivitiesFrequentUpdates");
+        }
     }
 
     pub(in crate::build) fn push_notifications(&self) -> bool {
@@ -946,6 +960,7 @@ impl Packages {
 
     fn can_register(&self) -> bool {
         !self.temporary_files
+            && !self.playback_level
             && self.launch.is_empty()
             && self.legacy.is_empty()
             && self.legacy_root.is_none()
@@ -1224,6 +1239,9 @@ impl Packages {
             if self.picked_files {
                 runtime.push(sdk.join("ExactPickedFiles.swift"));
                 runtime.push(root().join("apple/image-pipeline/ExactAppFiles.swift"));
+            }
+            if self.playback_level {
+                runtime.push(sdk.join("ExactPlayback.swift"));
             }
             if self.documents {
                 runtime.push(sdk.join("ExactDocuments.swift"));
