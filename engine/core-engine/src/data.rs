@@ -1072,6 +1072,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let asked_for_kept = resource
             .filter(|&i| http && kept::kept_declared(&self.plan, i))
             .and_then(|i| session.resource_asked(i).map(|a| (i, a.to_vec())));
+        let refused = asked_for_kept.is_some()
+            && matches!(&reply, Some(Reply::Response { status, .. }) if matches!(status, 401 | 403));
         let mut resolved_from_304 = None;
         let answer = match (http, reply) {
             (true, Some(Reply::Response { status, body, .. })) if (200..300).contains(&status) => {
@@ -1098,7 +1100,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             (failure.http_reason)(&self.plan, row, &body)
                         });
                     let message = format!("{source}: HTTP {status} from {origin}");
-                    Err(WorkFailure::new("error", &message, &reason))
+                    let mut failure = WorkFailure::new("error", &message, &reason);
+                    failure.1 = refused;
+                    Err(failure)
                 }
             }
             (true, Some(Reply::Failed { kind, message })) => {
@@ -1224,19 +1228,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else if http && committed.is_some() {
             session.heard(target, exact_core_plan::Heard::Answer(false, None));
         }
-        if let (Some(answer), Some((i, args))) = (committed, asked_for_kept) {
-            if forbids_keep {
+        if let Some((i, args)) = asked_for_kept {
+            if refused || forbids_keep && committed.is_some() {
                 // A no-store or Vary: * reply also scrubs any stale disk entry (LLP 1240.004 D2).
                 if let Some(store) = &mut self.kept {
                     store.dirty |= store.image.remove_resource(&self.plan, i);
                 }
-            } else if let Some(key) = resolved_from_304 {
+                if refused {
+                    session.drop_kept(i);
+                }
+            } else if let Some(key) = resolved_from_304.filter(|_| committed.is_some()) {
                 if let Some(store) = &mut self.kept {
                     store.dirty |= store
                         .image
                         .update_validators(&self.plan, i, key, &resp_headers);
                 }
-            } else {
+            } else if let Some(answer) = committed {
                 let account = self
                     .kept
                     .as_ref()
