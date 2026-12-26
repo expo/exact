@@ -481,12 +481,18 @@ impl Grid {
         Ok(())
     }
 
+    /// The cursor, if it is on one of the cells.
+    fn placed_cursor(&self) -> Option<Cursor> {
+        self.cursor
+            .filter(|c| c.row < self.rows && c.column < self.columns)
+    }
+
     /// Whether the cursor shows now, and when that changes.
     fn blink(&mut self, view: &View) -> (bool, Next) {
         if self.seen.0 != self.cursor {
             self.seen = (self.cursor, view.time);
         }
-        if !self.cursor.is_some_and(|cursor| cursor.blinks) || !view.focused {
+        if !self.placed_cursor().is_some_and(|cursor| cursor.blinks) || !view.focused {
             return (true, Next::Rest);
         }
         let since = self.seen.1;
@@ -503,16 +509,15 @@ impl Grid {
         shown: bool,
         gpu: &mut Gpu<'_>,
     ) -> Result<(), Refusal> {
+        let cursor = self.placed_cursor().filter(|_| shown);
         let made = self.made.as_mut().expect("upload made it");
         let face = self.face.as_ref().expect("upload measured it");
         let index = |row: usize, column: usize| (row * self.columns + column) as u32;
-        let cursor = self
-            .cursor
-            .filter(|c| shown && c.row < self.rows && c.column < self.columns);
         let at = cursor.map_or(u32::MAX, |c| index(c.row, c.column));
         let shape = cursor.map_or(0, |c| c.shape as u32);
         let selected = self.selection.map_or([0; 2], |s| {
-            [s.start, s.end].map(|[row, column]| index(row, column.min(self.columns)))
+            [s.start, s.end]
+                .map(|[row, column]| index(row.min(self.rows), column.min(self.columns)))
         });
         let [cell, slot] = [face.cell, face.slot()].map(|pair| pair.map(|n| n as f32));
         let [line, _] = face.lines();

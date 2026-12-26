@@ -65,7 +65,7 @@ pub(crate) fn draw(character: u32, size: [u32; 2], thick: u32) -> Option<Vec<u8>
                 0x254c..=0x254f => 2,
                 _ => 0,
             };
-            let axis = usize::from(arms & 0x44 != 0);
+            let axis = usize::from(arms & 0xcc != 0);
             for dash in 1..=dashes {
                 let end = size[axis] * dash / dashes;
                 let gap = (size[axis] / dashes / 3).max(1);
@@ -239,6 +239,40 @@ mod tests {
                         "{what} side {i} at {size:?}"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_dashed_line_is_the_whole_one_with_gaps_along_it() {
+        for size in SIZES {
+            for character in (0x2504..=0x250b).chain(0x254c..=0x254f) {
+                let (dashed, whole) = (
+                    drawn(character, size),
+                    drawn(0x2500 + (character & 3), size),
+                );
+                let axis = (character as usize & 2) / 2;
+                let part = |pixels: &[u8], along: u32| -> Vec<u8> {
+                    let at = |across| [(along, across), (across, along)][axis];
+                    let pixel = |(x, y)| pixels[(y * size[0] + x) as usize];
+                    (0..size[1 - axis]).map(|n| pixel(at(n))).collect()
+                };
+                let what = char::from_u32(character).unwrap();
+                let solid: Vec<bool> = (0..size[axis])
+                    .map(|along| {
+                        let (seen, whole) = (part(&dashed, along), part(&whole, along));
+                        let gap = seen.iter().all(|p| *p == 0);
+                        assert!(gap || seen == whole, "{what} at {along} of {size:?}");
+                        !gap
+                    })
+                    .collect();
+                let gaps = solid.windows(2).filter(|pair| pair[0] && !pair[1]).count();
+                let dashes = match character {
+                    0x2504..=0x2507 => 3,
+                    0x2508..=0x250b => 4,
+                    _ => 2,
+                };
+                assert_eq!(gaps, dashes, "{what} at {size:?}");
             }
         }
     }

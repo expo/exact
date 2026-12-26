@@ -202,7 +202,9 @@ impl Surface for Terminal {
     const PIPELINES: &'static [Pipeline] = &PIPELINES;
 
     fn new(_cx: &mut Cx) -> Result<Self, Refusal> {
-        Ok(Self { grid: Grid::new(80, 24), face: Face })
+        let mut terminal = Self { grid: Grid::new(80, 24), face: Face };
+        terminal.fill();
+        Ok(terminal)
     }
 
     fn device(&mut self, _gpu: &mut Gpu<'_>) -> Result<(), Refusal> {

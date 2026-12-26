@@ -1,6 +1,6 @@
 //! What a grid uploads and when it draws, on a stage without a GPU (LLP 1009 D11 to D13).
 mod support;
-use exact_gpu_cells::{Cell, Cursor, Grid, Shape, cell_flag::*};
+use exact_gpu_cells::{Cell, Cursor, Grid, Selection, Shape, cell_flag::*};
 use exact_gpu_surface::device::ByteRange;
 use exact_gpu_surface::{Binding, BindingResource, Command, Frame, Input, Stage};
 use std::collections::HashMap;
@@ -98,11 +98,58 @@ fn a_cursor_draws_only_to_blink() {
     assert_eq!(blinks.len(), 20, "a blinking cursor");
     assert!(blinks.iter().all(|frame| uploads(frame) == [UNIFORM, 0]));
 
+    let outside = Cursor {
+        row: 60,
+        ..cursor(true)
+    };
+    edit(&mut stage, |grid| grid.cursor = Some(outside));
+    let before = stage.frames().len();
+    stage.run(10 * SECOND).unwrap();
+    assert_eq!(stage.frames().len(), before, "a cursor outside the grid");
+
+    edit(&mut stage, |grid| grid.cursor = Some(cursor(true)));
     stage.input(Input::Focus(false));
     stage.run(SECOND).unwrap();
     let before = stage.frames().len();
     stage.run(10 * SECOND).unwrap();
     assert_eq!(stage.frames().len(), before, "without focus");
+}
+
+#[test]
+fn a_selection_past_the_grid_ends_with_it() {
+    let mut stage = stage();
+    edit(&mut stage, |grid| {
+        grid.selection = Some(Selection {
+            start: [1, 3],
+            end: [usize::MAX, 0],
+            color: [255; 4],
+        });
+    });
+    let frame = stage.frames().last().unwrap();
+    assert_eq!(uploads(frame), [UNIFORM, 0]);
+    let cell = |at: usize| u32::from_le_bytes(frame.bytes[at..at + 4].try_into().unwrap());
+    assert_eq!([cell(64), cell(68)], [203, 12_000]);
+}
+
+/// Three screens of 1,000 characters pass over an atlas with room for 2,070.
+#[test]
+fn a_full_atlas_gives_up_what_left_the_screen_first() {
+    let mut stage = Stage::<Terminal>::new().unwrap();
+    stage.surface().grid.borrow_mut().size = 20.0;
+    stage.surface().grid.borrow_mut().resize(200, 5);
+    let mut show = |screen: u32| {
+        edit(&mut stage, |grid| {
+            for line in 0..5 {
+                let from = 0x4e00 + screen * 1000 + line * 200;
+                grid.set(line as usize, 0, &row(from, 200));
+            }
+        });
+        last(&stage)[1]
+    };
+    let screen = show(0);
+    assert_eq!([show(1), show(2)], [screen; 2]);
+    assert_eq!(show(1), 0, "the screen that left last");
+    assert!(show(0) > 0, "the screen that left first");
 }
 
 /// The GPU's memory after a list of frames, as far as a glyph needs it.
