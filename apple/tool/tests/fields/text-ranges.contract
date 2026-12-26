@@ -52,6 +52,7 @@ component App:
     locked = !locked
   action write(text: string):
     note = text
+    spell(text)
   action spell(text: string):
     cards = cards.map(c => c.id == shown ? Card(id=c.id, word=text) : c)
   action turn:

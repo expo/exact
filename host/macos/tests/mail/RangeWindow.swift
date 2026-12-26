@@ -134,5 +134,14 @@ extension ExactMacAppDelegate {
     check(line.activeEditor?.selectedRange() == NSRange(location: 3, length: 0), "caret")
     line.activeEditor?.undoManager?.undo()
     until("one undo step in the line") { line.draftText == "生と生" }
+
+    editor.setSelectedRange(NSRange(location: 0, length: 1))
+    until("selected once more") { text("said") == "0:1" }
+    check(window.makeFirstResponder(note), "leave the line")
+    press("rewrite")
+    until("rewrite the line") { line.stringValue == "生と生。" }
+    press("restore")
+    until("restore the line") { line.stringValue == "生と生" }
+    put("a write by the app to a line without the focus", "stale")
   }
 }
