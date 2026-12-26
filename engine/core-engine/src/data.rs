@@ -1,4 +1,8 @@
 use super::*;
+#[cfg(any(exact_engine_development, exact_event_streams))]
+mod event_decoder;
+#[cfg(any(exact_engine_development, exact_event_streams))]
+pub(crate) mod events;
 #[cfg(not(exact_core_no_std))]
 pub mod stream;
 #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
@@ -171,6 +175,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 forced: issued.work.forced,
                 cacheable: issued.work.cacheable,
             });
+            #[cfg(any(exact_engine_development, exact_event_streams))]
+            self.divert_stream(&mut out);
         }
         out
     }
@@ -196,6 +202,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .map_or_else(Vec::new, |s| s.take_cancelled());
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
         let cancelled = self.cancelled_streams(cancelled);
+        #[cfg(any(exact_engine_development, exact_event_streams))]
+        self.cancel_streams(&cancelled);
         if let Some(store) = self.kept.as_deref_mut() {
             for ticket in &cancelled {
                 store.conditional.remove(ticket);
@@ -488,6 +496,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         Some(out)
+    }
+
+    /// The name that a mounted canvas gives its surface.
+    #[cfg(not(exact_core_no_std))]
+    pub fn surface_name(&self, node: u32, generation: u32) -> Option<&str> {
+        let session = self.session.as_ref()?;
+        let slot = session.shown_target(&self.view.numbers, node, generation)?;
+        let surface = self.plan.node(session.node_site(slot)?).surface?;
+        Some(self.plan.str(self.plan.surface(surface).name))
     }
 
     /// The directions of a scroll that `touch-action` leaves to the page when it starts on a
@@ -1243,7 +1260,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .image
                         .update_validators(&self.plan, i, key, &resp_headers);
                 }
-            } else if let Some(answer) = committed {
+            } else if let Some(answer) = committed.filter(|_| session.keeps(cap.record)) {
                 let account = self
                     .kept
                     .as_ref()
