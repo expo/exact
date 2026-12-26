@@ -141,8 +141,7 @@ fn the_setting_takes_one_spelling() {
     }
 }
 
-/// The core admits a first field, but the app has no view for it. Each other use here is one
-/// that the installed core refuses.
+/// The installed core compares the same list.
 #[test]
 fn seeded_a_record_names_what_native_code_covers() {
     let app = |state: &str, view: &str| {
@@ -161,6 +160,16 @@ fn seeded_a_record_names_what_native_code_covers() {
             "",
             "      input aria-label=\"Name\"\n",
             Some("node.TextInput"),
+        ),
+        (
+            "",
+            "      input type=\"date\" aria-label=\"Day\"\n",
+            Some("prop.type.date"),
+        ),
+        (
+            "",
+            "      text:\n        text \"a\"\n        text \"b\" padding-left=4\n",
+            Some("layout.run-padding"),
         ),
         (
             "",

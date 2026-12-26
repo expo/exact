@@ -4,7 +4,7 @@ pub(crate) use crate::plan::literal_string as literal_value;
 use crate::{census::Census, plan::Plan, projection::props};
 use exact_core_engine::{DevStyleSnapshot, SsrNode};
 use exact_kernel_style::PropId;
-use exact_plan::{Items, Value};
+use exact_plan::{Items, RouteSplitsRow, Value};
 
 const SPLIT_MINIMUM_PX: u16 = 900;
 
@@ -158,6 +158,33 @@ pub(crate) fn asks(plan: &Plan, site: usize) -> bool {
 
 pub(crate) fn any_asks(plan: &Plan) -> bool {
     (0..plan.nodes.len()).any(|site| asks(plan, site))
+}
+
+/// Each pair of declared splits whose lists can stand side by side, the enclosing one first.
+fn nested(plan: &exact_plan::Plan) -> impl Iterator<Item = (&RouteSplitsRow, &RouteSplitsRow)> {
+    plan.route_splits.iter().flat_map(move |parent| {
+        let within = move |child: &&RouteSplitsRow| {
+            super::declared_ancestors(plan, child.route.0 as usize)
+                .any(|i| i == parent.route.0 as usize)
+        };
+        let children = plan.route_splits.iter().filter(within);
+        children.map(move |child| (parent, child))
+    })
+}
+
+/// Whether the lists of a nested pair, at `width` each, can leave no room for the detail.
+/// The compiler refuses a single list that does.
+fn crowded(pair: (&RouteSplitsRow, &RouteSplitsRow), width: fn(&RouteSplitsRow) -> u32) -> bool {
+    let (parent, child) = pair;
+    let lists = width(parent).saturating_add(width(child));
+    lists.saturating_add(2) > threshold(parent).max(threshold(child))
+}
+
+/// Whether the runtime has to fit the declared columns to the outlet. A list with bounds
+/// already gives way, down to its minimum.
+fn overflows(plan: &Plan) -> bool {
+    let least = |s: &RouteSplitsRow| if s.max_pane == 0 { s.width } else { s.min_pane };
+    nested(plan).any(|pair| crowded(pair, least))
 }
 
 pub(crate) fn pane_width(plan: &Plan, site: usize, attrs: &mut Vec<String>) -> bool {
@@ -644,7 +671,7 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
         #[derive(Default)]
         struct Layout {
             widths: Vec<u32>,
-            nested: Vec<(u32, u32, u32)>,
+            nested: Vec<(u32, u32, u32, bool)>,
         }
         let mut by_min = std::collections::BTreeMap::<_, Layout>::new();
         for split in &plan.route_splits {
@@ -702,18 +729,12 @@ inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!impor
             );
         }
         // Collect nested (col 0 -> col 1) split pairs for zero-CLS 3-pane cold SSR fallback.
-        for parent in &plan.route_splits {
-            for child in &plan.route_splits {
-                if parent.route != child.route
-                    && super::declared_ancestors(plan, child.route.0 as usize)
-                        .any(|i| i == parent.route.0 as usize)
-                {
-                    let entry = &mut by_min.entry(threshold(child)).or_default().nested;
-                    let tuple = (parent.width, threshold(parent), child.width);
-                    if !entry.contains(&tuple) {
-                        entry.push(tuple);
-                    }
-                }
+        for (parent, child) in nested(plan) {
+            let entry = &mut by_min.entry(threshold(child)).or_default().nested;
+            let crowded = crowded((parent, child), |s| s.width);
+            let tuple = (parent.width, threshold(parent), child.width, crowded);
+            if !entry.contains(&tuple) {
+                entry.push(tuple);
             }
         }
         for (min_w, Layout { widths, nested }) in by_min {
@@ -732,7 +753,7 @@ inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!impor
 {empty}{{display:block!important;inset-inline-start:var(--exact-detail-offset,{w}px)!important;inset-inline-end:0!important;inline-size:auto!important}}"
                 ));
             }
-            for (pw, pmin, cw) in nested {
+            for (pw, pmin, cw, crowded) in nested {
                 let p_sel = format!(
                     "[data-route-list=\"{pw}\"][data-route-min=\"{pmin}\"][data-route-col=\"0\"][data-route-top=false]"
                 );
@@ -741,10 +762,20 @@ inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!impor
                 );
                 let c_sel = format!("{child}[data-route-top=false]");
                 let c_top = format!("{child}[data-route-top=true]");
-                let sum = pw + cw;
+                let sum = pw.saturating_add(cw);
+                let (width, offset) = if crowded {
+                    // Leave the detail a point, as the runtime does.
+                    let taken = pw + 1;
+                    (
+                        format!("min({cw}px,100% - {taken}px)"),
+                        format!("min({sum}px,100% - 1px)"),
+                    )
+                } else {
+                    (format!("{cw}px"), format!("{sum}px"))
+                };
                 style.push_str(&format!(
-                        "{p_sel}~{c_sel},{p_sel}~{c_top}:has(~[data-route-split-empty]){{inset-inline-start:var(--exact-col-offset,{pw}px)!important;inline-size:var(--exact-col-width,{cw}px)!important;visibility:visible;pointer-events:auto}}\
-{p_sel}~{c_sel}~[data-route-top=true]:not([data-route-modal]),{p_sel}~{c_top}~[data-route-split-empty]{{inset-inline-start:var(--exact-detail-offset,{sum}px)!important}}"
+                        "{p_sel}~{c_sel},{p_sel}~{c_top}:has(~[data-route-split-empty]){{inset-inline-start:var(--exact-col-offset,{pw}px)!important;inline-size:var(--exact-col-width,{width})!important;visibility:visible;pointer-events:auto}}\
+{p_sel}~{c_sel}~[data-route-top=true]:not([data-route-modal]),{p_sel}~{c_top}~[data-route-split-empty]{{inset-inline-start:var(--exact-detail-offset,{offset})!important}}"
                     ));
             }
             style.push('}');
@@ -1106,12 +1137,13 @@ pub(crate) fn runtime_for(
     js.push_str(&crate::output::split_input_js(plan));
     // Tabs keep their visits mounted. The split's host is the parent of the current stack's first
     // one, and `split-tabs` releases the lists of the other stacks.
+    let asks = any_asks(plan);
     let mut source = include_str!("route-split.js").to_owned();
-    // Inner markers (`split-asks`, `split-tabs`, `split-fold`, `split-resize`) MUST expand before enclosing `split-decl`.
+    // A marker MUST expand before one that encloses it: `split-resize`, then `split-fit`, then `split-decl`.
     for (choice, selected) in [
         // Panes that ask for a width, or 0 to hide their column. A patch keeps the old content of
         // a column it finds hidden, so showing one takes another turn.
-        ("split-asks", any_asks(plan)),
+        ("split-asks", asks),
         // A field named style shadows its form's CSS declaration.
         (
             "split-form",
@@ -1121,6 +1153,8 @@ pub(crate) fn runtime_for(
                     .any(|(_, node)| crate::active::events::form(plan, &node)),
         ),
         ("split-tabs", super::tab_contexts(plan)),
+        // `Number` reads `0x10`, `0o10` and `0b10`. Rust, and so the engine, does not.
+        ("split-width", asks || bound(plan)),
         ("split-bound", bound(plan)),
         ("split-fold", fold_enabled),
         ("split-reader", plan.reads_split()),
@@ -1130,6 +1164,7 @@ pub(crate) fn runtime_for(
         ),
         ("split-listen-fold", fold_enabled),
         ("split-resize", resizable),
+        ("split-fit", asks || overflows(plan)),
         ("split-decl", decl_split),
         ("split-modal", has_modal),
         ("split-scopes", crate::bindings::scoped(plan)),

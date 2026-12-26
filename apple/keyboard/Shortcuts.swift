@@ -157,7 +157,8 @@ extension ScreenController {
       guard target.count == 2, let node = scene.node(target[0]) else { return false }
       guard self.inShortcutPresentation(scene, target[0]) else { return false }
       return node.flags & SceneFlag.pressable != 0
-        && (node.width > 0 || node.height > 0 || shortcutBarItem(scene, target[0]))
+        && (node.width > 0 || node.height > 0 || shortcutBarItem(scene, target[0])
+          || shortcutMenuOnly(scene, target[0]))
         && scene.acceptsTarget(target[0], generation: target[1])
         && Shortcut.read(scene, target[0]).contains { $0.id == key }
     }.min { (scene.place($0[0]) ?? .max) < (scene.place($1[0]) ?? .max) }

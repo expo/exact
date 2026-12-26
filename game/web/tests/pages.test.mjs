@@ -110,6 +110,8 @@ describe('a description is refused before anything compiles', () => {
         ['good', good, null],
         ['frame rate', good.replace('  keys:', '  frameRate: true, keys:'), null],
         ['rate disabled', good.replace('  keys:', '  frameRate: false, keys:'), null],
+        ['multi-touch', good.replace('  keys:', '  multiTouch: true, keys:'), null],
+        ['a count of fingers', good.replace('  keys:', '  multiTouch: 5, keys:'), /multiTouch is invalid; fix: write multiTouch: true/],
         ['rate as text', good.replace('  keys:', "  frameRate: 'false', keys:"), /frameRate.*boolean/],
         ['devices with a whole-game embed', good.replace("'simple'", "'whole'").replace("keys: { Space: 'gust' }", "devices: true, embed: { html: 'hud.html', command: 'control' }"), null],
         ['read-only embed', good.replace('  keys:', "  embed: { html: 'web/embed.html' },\n  keys:"), null],

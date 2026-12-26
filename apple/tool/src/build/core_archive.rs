@@ -215,7 +215,10 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     flags.extend(host_cfgs(plan, links));
     flags.extend_from_slice(release_size_flags(target, plan.development));
     push_rustflags(&mut args, &flags);
-    push_own_std(&mut args, target, plan.development);
+    // Cargo compiles the app's own library apart, and rustc refuses two builds of `std` in one link.
+    if plan.mac_store_package.is_none() {
+        push_own_std(&mut args, target, plan.development);
+    }
     args
 }
 
@@ -250,6 +253,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_text_popover"),
         (true, "exact_popover_anchor"),
         (true, "exact_background_layers"),
+        (true, "exact_pane_choice"),
         (true, "exact_wall_clock"),
         (true, "exact_page"),
         (true, "exact_localized"),
@@ -411,6 +415,8 @@ pub struct CoreArchivePlan {
     pub popover_anchor: bool,
     pub background_layers: bool,
     pub mac_split_resize: bool,
+    /// The app shows and hides the first column of a split.
+    pub pane_choice: bool,
     pub mac_replacements: bool,
     pub mac_focus: bool,
     pub mac_characters: bool,
@@ -621,6 +627,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_swipes, "exact_mac_swipes"),
         (mac && plan.font_smoothing, "exact_font_smoothing"),
         (plan.list_selection, "exact_list_selection"),
+        (plan.pane_choice, "exact_pane_choice"),
         (plan.range_frames, "exact_range_frames"),
         (plan.scroll_metrics, "exact_scroll_metrics"),
     ])

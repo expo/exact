@@ -450,6 +450,7 @@ pub(crate) fn resolve_expectations(options: &HybridVerifyOptions) -> Result<Hybr
             Some(WorldSpec {
                 package: package.to_owned(),
                 stem: stem.clone(),
+                multi_touch: false,
             })
         }
         _ => app_world,

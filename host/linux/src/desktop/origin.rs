@@ -578,7 +578,7 @@ impl Display {
                 }
                 self.scene.apply(&delta)?;
                 if let Some(media) = self.media.as_deref_mut() {
-                    *media = engine.engine().image_and_vector_rows()?;
+                    media.read(engine.engine())?;
                 }
                 let core = engine.engine();
                 let nav = Navigation::read(&self.scene, &companion, Default::default());
@@ -635,6 +635,7 @@ impl Display {
                     self.companion.open_modals = open;
                     self.dirty = true;
                 }
+                self.dirty |= crate::host::Media::follow(&mut self.media, engine.engine())?;
             }
             let open = self.menus.hint.is_some();
             #[cfg(feature = "context-menus")]

@@ -44,6 +44,11 @@ pub fn is_option_node(node_type: NodeType, props: &PropList) -> bool {
     node_type == NodeType::Text && props.str(PropId::SemanticTag) == Some("option")
 }
 
+/// Whether `node_type` + `props` is an `optgroup`, which holds options under a heading.
+pub fn is_option_group(node_type: NodeType, props: &PropList) -> bool {
+    node_type == NodeType::View && props.str(PropId::SemanticTag) == Some("optgroup")
+}
+
 /// Collapse HTML's ASCII whitespace in an option's text.
 pub fn option_label(text: &str) -> String {
     let mut label = String::with_capacity(text.trim_ascii().len());

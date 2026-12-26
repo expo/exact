@@ -40,8 +40,8 @@ export function createMediaSession(context = {}) {
       return audio.stopAudioRecording();
     },
 
-    async takePhoto(opts) {
-      return camera.takePhoto(opts);
+    async takePhoto(opts, signal) {
+      return camera.takePhoto(opts, signal);
     },
 
     destroy() {

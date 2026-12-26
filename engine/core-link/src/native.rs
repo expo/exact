@@ -636,7 +636,7 @@ pub(super) fn admit_product(
         }
     })?;
     if host == AdmissionHost::UIKit && admission.missing.contains_key("table.profiles") {
-        super::check_uikit_decorations(plan)?;
+        super::check_decorations(plan, host)?;
         super::check_atoms(plan)?;
     }
     reported.retain(|key, _| admission.missing.contains_key(key));

@@ -52,6 +52,7 @@ mod control;
 #[path = "control/emission.rs"]
 mod control_emission;
 pub(crate) mod css_sheet;
+mod decorations;
 mod delivery;
 pub(crate) mod derive;
 pub(crate) mod diagnostic;

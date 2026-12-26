@@ -2,11 +2,14 @@
 use super::*;
 use exact_core_engine::VectorNodeRow;
 use exact_scene::{Kind, Snapshot};
-use exact_vector::record::{self, Align, Cap, Dynamic, Join, Paint, Record, Seg};
+use exact_vector::{
+    record::{self, Align, Cap, Dynamic, Join, Paint, Record, Seg},
+    shapes::Drawing,
+};
 use gtk4::cairo;
 use std::sync::Arc;
 
-pub(super) type Catalogue = HashMap<u32, Arc<Record>>;
+pub(super) type Catalogue = HashMap<u32, Arc<Drawing>>;
 type Ink = (u32, u32, u32);
 
 pub(super) fn symbols(images: &api::Images) -> Result<HashMap<String, Arc<Record>>, String> {
@@ -21,7 +24,7 @@ pub(super) fn symbols(images: &api::Images) -> Result<HashMap<String, Arc<Record
 pub(super) fn decode(app: &api::App) -> Result<Catalogue, String> {
     app.vectors
         .iter()
-        .map(|(&site, bytes)| Ok((site, Arc::new(record::decode_runtime(bytes)?))))
+        .map(|(&site, bytes)| Ok((site, Arc::new(Drawing::read(bytes)?))))
         .collect()
 }
 
@@ -34,7 +37,7 @@ pub(super) struct Graphic {
 }
 
 // Site numbers identify the drawing. Node numbers distinguish repeated
-// instances of that drawing, each with its own dynamic paint.
+// instances of that drawing, each with its own paint and shapes.
 pub(super) fn resolve(
     scene: &Snapshot,
     catalogue: &Catalogue,
@@ -66,26 +69,17 @@ pub(super) fn resolve(
             let record = catalogue
                 .get(&site)
                 .ok_or("vector has no compiled geometry")?
-                .clone();
+                .now(|site| Some(&sites.get(&(id, site))?.shape));
             let mut paint = Vec::with_capacity(record.rows.len());
             for key in &record.rows {
                 let value = sites
                     .get(&(id, key.site))
                     .ok_or("missing dynamic vector paint")?;
                 paint.push(match key.what {
-                    Dynamic::Color => value.current,
                     Dynamic::Fill => value.fill,
                     Dynamic::Stroke => value.stroke,
-                    Dynamic::Path(_)
-                    | Dynamic::Radius(_)
-                    | Dynamic::StrokeWidth(_)
-                    | Dynamic::StrokeOpacity(_)
-                    | Dynamic::DashOffset(_)
-                    | Dynamic::Dashes(_) => {
-                        return Err(
-                            "Linux vector records require fixed geometry and stroke metrics".into(),
-                        )
-                    }
+                    // A row of a shape keeps its place, because a paint names its row by number.
+                    _ => value.current,
                 });
             }
             Ok((
@@ -286,35 +280,6 @@ impl Graphic {
     }
 }
 
-#[test]
-fn seeded_submission_vector_paint_belongs_to_the_applied_scene() {
-    let plan = contract::compile(
-        r#"component App:
-  state active = false
-  action toggle:
-    active = !active
-  view:
-    column:
-      button "Change" press=toggle testId="change"
-      if active:
-        svg width=24 height=24 viewBox="0 0 24 24" fill="red":
-          circle cx=12 cy=12 r=8
-"#,
-    )
-    .unwrap();
-    let mut host: crate::Host = crate::Host::boot(plan, "/", (), (), (300, 400)).unwrap();
-    host.frame().unwrap();
-    let change = host.find("change").unwrap();
-    host.press(change).unwrap();
-    let staged = host.stage();
-    host.hold_presentation();
-    host.press(change).unwrap();
-    let (_, vectors) = host.media.as_deref().unwrap();
-    assert_eq!(vectors.len(), 2);
-    assert!(vectors
-        .iter()
-        .all(|row| host.snapshot().item(row.node).is_some()));
-    assert!(host.engine().image_and_vector_rows().unwrap().1.is_empty());
-    host.present(staged).unwrap();
-    assert!(host.media.as_deref().unwrap().1.is_empty());
-}
+#[cfg(test)]
+#[path = "vector_tests.rs"]
+mod tests;

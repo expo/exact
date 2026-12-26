@@ -199,44 +199,70 @@ pub fn check_plan_target(
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
-/// What only the UIKit and AppKit hosts draw.
+/// What the UIKit and AppKit hosts do, some of it also in a browser.
 pub(crate) struct AppleOnly {
+    web: bool,
     used: fn(&Plan) -> bool,
     pub(crate) site: fn(&contract_lower::Sites) -> Option<Span>,
     /// What another target does, and the remedy.
     message: &'static str,
 }
 
-pub(crate) const APPLE_ONLY: [AppleOnly; 4] = [
+pub(crate) const APPLE_ONLY: [AppleOnly; 7] = [
     AppleOnly {
+        web: false,
         used: exact_core_plan::button_role,
         site: |sites| sites.button_role,
-        message: "has no system toolbar buttons. Remove `-exact-button-role` and give the button a title",
+        message: "has no system toolbar buttons. Name the words to show there, such as `-exact-fallback-title=\"Done\"`",
     },
     AppleOnly {
+        web: false,
+        used: exact_core_plan::button_spinner,
+        site: |sites| sites.button_spinner,
+        message: "cannot show a `progress` in a native button. Put it beside the button",
+    },
+    AppleOnly {
+        web: false,
         used: exact_core_plan::default_focus,
         site: |sites| sites.default_focus,
         message: "cannot suggest where a screen reader starts. Remove `-exact-accessibility-default-focus`",
     },
     AppleOnly {
+        web: false,
         used: exact_core_plan::slider_neutral,
         site: |sites| sites.neutral_value,
         message: "fills a slider from `min`. Remove `-exact-neutral-value`",
     },
     AppleOnly {
+        web: false,
         used: exact_core_plan::needs_stepper,
         site: |sites| sites.stepper,
         message: "has no native stepper. Remove `appearance=\"-exact-stepper\"` to show a slider",
+    },
+    AppleOnly {
+        web: true,
+        used: exact_core_plan::speak_as,
+        site: |sites| sites.speak_as,
+        message: "cannot say how a screen reader reads a text. Remove `speak-as`",
+    },
+    AppleOnly {
+        web: true,
+        used: exact_core_plan::access_details,
+        site: |sites| sites.access_details,
+        message: "cannot offer a list as the details of an element. Remove `aria-details`, and keep the list where a screen reader reaches it",
     },
 ];
 
 impl AppleOnly {
     pub(crate) fn refusal(&self, target: &str, span: Span) -> Option<CompileError> {
-        (!matches!(target, "ios" | "macos")).then(|| {
-            let message = format!(
-                "`{target}` {}, or use it in an iOS or macOS entry.",
-                self.message
-            );
+        let supported = matches!(target, "ios" | "macos") || self.web && target == "web";
+        (!supported).then(|| {
+            let entries = if self.web {
+                "an iOS, macOS or web"
+            } else {
+                "an iOS or macOS"
+            };
+            let message = format!("`{target}` {}, or use it in {entries} entry.", self.message);
             contract_lower::LowerError {
                 id: "lower-attr-tag",
                 span,
@@ -319,6 +345,20 @@ pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
         message: format!("List `bind` is unavailable on `{target}`. Remove `bind`, keep selected IDs in app state and use a button to toggle each row."),
         span,
     }.into()
+}
+
+/// Only the Apple hosts hide a split's pane and hear the system hide it.
+pub(crate) fn pane_choice_refusal(target: &str, name: &str, span: Span) -> Option<CompileError> {
+    let read = if can_read_split(target) {
+        " `splitCollapsed` tells whether the split shows one column."
+    } else {
+        ""
+    };
+    (!matches!(target, "ios" | "macos")).then(|| {
+        let message =
+            format!("`{target}` cannot hide a split's pane. Keep {name} for iOS and macOS.{read}");
+        name_error("route-split-target", message, span)
+    })
 }
 
 /// Whether the plan holds a dialog bound to an item.
@@ -414,6 +454,12 @@ fn check_target_with(
     }
     if !can_select_rows(target) && exact_core_plan::lists::uses_selection(plan) {
         return Err(vec![list_selection_refusal(target, Span::default())]);
+    }
+    if plan.pane_slots().next().is_some() {
+        let names = "`showPane`, `hidePane` and `paneHidden`";
+        if let Some(error) = pane_choice_refusal(target, names, Span::default()) {
+            return Err(vec![error]);
+        }
     }
     if target == "web" && picks_map_type(plan) {
         let message = "`mapType` picks a MapKit look and needs iOS or macOS. On the web, the style file of `styleUrl` sets the look.";

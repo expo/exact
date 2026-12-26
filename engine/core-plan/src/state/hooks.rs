@@ -115,7 +115,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Install what actions can measure in one publication.
     pub fn set_action_geometry(&mut self, geometry: Geometry) {
         if let Some(state) = self.state.as_mut() {
-            state.action_geometry = geometry;
+            state.action_geometry = Some(Box::new(geometry));
         }
     }
 

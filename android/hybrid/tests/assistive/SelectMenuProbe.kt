@@ -44,7 +44,7 @@ internal fun CanvasProbe.checkSelectMenu() {
                     height = 44f
                 }
                 val options = listOf(
-                    Choice("Small", "s", true), Choice("Any", "", true), Choice("Sold out", "x", false),
+                    Choice(11, "Small", "s", true), Choice(12, "Any", "", true), Choice(13, "Sold out", "x", false),
                 )
                 scene.selects[2] = Choices(options, 1)
                 view = probeCanvas(activity, scene)
@@ -90,7 +90,7 @@ internal fun CanvasProbe.checkSelectMenu() {
             check(taken.isEmpty() && dialog?.isShowing != false) { "Back took $taken, dialog=$inDialog" }
             check(open().performAction(AccessibilityNodeInfo.ACTION_CLICK))
             closed("A choice")
-            check(taken == listOf("Small\u0000s")) { "Chose $taken" }
+            check(taken == listOf("11\u0000Small\u0000s")) { "Chose $taken" }
             open()
             onMain { scene.dismissMenu() }
             closed("The host")

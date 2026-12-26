@@ -304,6 +304,7 @@ fn dependencies<'a, const INPUTS: bool>(
 /// Assemble the canonical page identity or name the invalid input field (LLP 1262).
 /// Lowered bodies resolve shadowing and inline calls. Each reactive read contributes
 /// its value once, in first-use order, including a derive read as a single value.
+/// A gate that closes clears the pages itself, so its reads are checked and not kept.
 pub fn page_query_key(
     plan: &Plan,
     resource: crate::ResourcesId,
@@ -373,7 +374,7 @@ pub(crate) fn page_query_key_in(
                     | FailedMoreResource | FailureMoreResource => {}
                     _ => continue,
                 }
-                if direct && seen.insert((step.op as u8, index)) {
+                if direct && field != "gate" && seen.insert((step.op as u8, index)) {
                     seen_total += 1;
                     key.op(step.op, &[Arg::Idx(index)]);
                 }

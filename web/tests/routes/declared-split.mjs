@@ -290,11 +290,18 @@ export function declaredSplitTests({ test, afterAll }) {
   regressionTest('split-live-bounded', 1024, 'bounds the width a pane asks for', async (page, url, errors) => {
     await page.goto(url.href);
     await page.getByRole('button', { name: 'Open' }).click();
-    for (const [value, width] of [['0', 320], ['50', 200], ['900', 400], ['280', 280], ['0', 320]]) {
+    for (const [value, width] of [['0', 320], ['50', 200], ['900', 400], ['280', 280], ['1', 320]]) {
       await page.getByRole('slider').fill(value);
       await frames(page);
       assert.deepEqual(await lefts(page), [[0, width], [width, 1024 - width]], value);
-      assert.equal(await page.getByRole('separator').count(), value === '0' ? 1 : 0, 'the app holds this width');
+      assert.equal(await page.getByRole('separator').count(), width === 320 ? 1 : 0, 'the app holds this width');
+    }
+    // `splitCollapsed` tells whether the window has room for the split, whatever the app shows.
+    await page.getByRole('button', { name: 'Sidebar' }).click();
+    for (const [width, room] of [[1024, 'wide'], [500, 'narrow'], [1024, 'wide']]) {
+      await resizeAndPaint(page, width);
+      assert.deepEqual(await lefts(page), [null, [0, width]]);
+      assert.equal(await page.getByTestId('room').textContent(), room);
     }
     assert.deepEqual(errors, []);
   });
@@ -322,6 +329,21 @@ export function declaredSplitTests({ test, afterAll }) {
     await frames(page);
     assert.deepEqual(await lefts(page), [null, [200, 824]]);
     assert.equal(await page.getByTestId('middle').evaluate(pane => pane.getBoundingClientRect().width), 200);
+    assert.deepEqual(errors, []);
+  });
+
+  regressionTest('split-crowded', 900, 'fits declared columns that are wider than the window', async (page, url, errors) => {
+    for (const path of ['/book?cold', '/book']) {
+      await page.goto(new URL(path, url).href);
+      for (const [width, middle] of [[900, 400], [700, 299]]) {
+        await resizeAndPaint(page, width);
+        const boxes = await page.locator('[data-exact-visit]').evaluateAll(panes => panes.map(pane => {
+          const box = pane.getBoundingClientRect();
+          return [box.left, box.width];
+        }));
+        assert.deepEqual(boxes, [[0, 400], [400, middle], [400 + middle, width - 400 - middle]], path);
+      }
+    }
     assert.deepEqual(errors, []);
   });
 

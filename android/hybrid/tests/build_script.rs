@@ -147,6 +147,8 @@ fn hybrid_link_keeps_the_version_script_path_in_one_argument() {
     let flags = &script[script
         .find("rustflags=\"--cfg exact_android_canvas")
         .unwrap()..script.find("\nlink_extra_flags=").unwrap()];
+    let cfgs = script.find("world_cfgs=").unwrap();
+    let cfgs = &script[cfgs..cfgs + script[cfgs..].find('\n').unwrap()];
     let builds = script
         .split("\n    (\n")
         .filter_map(|block| block.split_once("\n    )"))
@@ -164,6 +166,8 @@ stage=$PWD
 root="$stage/Project SDK, copy"
 storage="$root/target/android"
 mkdir -p "$storage" unstripped
+echo world_multi_touch=1 > world-table.meta
+{cfgs}
 has_native_views=0
 has_local_calls=0
 has_app_http=0
@@ -196,6 +200,8 @@ if "--profile" in sys.argv:
         sys.exit(f"incorrect Android flags: {{flags!r}}")
 elif maps or "exact_baked_shaders" not in flags or "link-arg=-Wl,-z,max-page-size=16384" not in flags:
     sys.exit(f"incorrect surface flags: {{flags!r}}")
+elif [f for f in flags if f.startswith("exact_game")] != ["exact_game_two_contacts", "exact_game_multi_touch"]:
+    sys.exit(f"incorrect multi-touch flags: {{flags!r}}")
 Path("library.so").touch()
 print(json.dumps(dict(reason="compiler-artifact", target=dict(crate_types=["cdylib"]), filenames=["library.so"])))
 PY
@@ -378,7 +384,7 @@ printf '%s' "$out_apk"
                 .join("\n");
             let exports = |body: &str| {
                 let probe = format!(
-                    "set -eu\nroot=/tmp\npkg=org.exact.app\nclang=fake-clang\nar_bin=fake-ar\nrustflags='-C link-arg=-Wl,--gc-sections'\nrun_locked_cdylib_build() {{ :; }}\n{body}\nprintf '%s' \"${{RUSTFLAGS:-}}\"\n"
+                    "set -eu\nroot=/tmp\npkg=org.exact.app\nclang=fake-clang\nar_bin=fake-ar\nrustflags='-C link-arg=-Wl,--gc-sections'\nworld_cfgs=\nrun_locked_cdylib_build() {{ :; }}\n{body}\nprintf '%s' \"${{RUSTFLAGS:-}}\"\n"
                 );
                 let out = Command::new("/bin/sh")
                     .env_remove("RUSTFLAGS")
@@ -772,6 +778,7 @@ has_text_decoration=0
 has_text_language=0
 has_atoms=0
 has_atom_press=0
+has_field_decorations=0
 has_scene_admission=0
 material_sp=0
 has_tier2=0
@@ -1150,6 +1157,7 @@ printf '%s' "$rustflags""#
     let built = [
         "--has-sizing-titles",
         "--has-select",
+        "--has-live-options",
         "--has-toggles",
         "--has-slider",
         "--has-pull-refresh",
@@ -1165,6 +1173,7 @@ printf '%s' "$rustflags""#
         [
             "--cfg exact_sizing_titles ",
             "--cfg exact_select_control ",
+            "--cfg exact_live_options ",
             "--cfg exact_android_toggles --cfg exact_control_label ",
             "--cfg exact_android_slider --cfg exact_slider_text ",
             "--cfg exact_pull_refresh ",

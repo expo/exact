@@ -145,7 +145,7 @@ An iOS app can bind haptic cues to custom AHAP files under `apple.haptics` in
 ## Two-finger game input
 
 A world surface can read two independent contacts in one UIKit view. See
-[Two-finger input on iOS](../game/guide/TWO-FINGER.md).
+[Two-finger and multi-touch input](../game/guide/TWO-FINGER.md).
 
 ## Build and checks
 

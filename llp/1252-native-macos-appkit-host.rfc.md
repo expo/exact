@@ -682,8 +682,12 @@ name. When a draft turns Close into Cancel, put one button in each arm
 of an `if`. In a header that is not the navigation bar, the buttons are
 drawn on the page, and one without a title would be empty. So the role
 needs the same proof as `requires="navigation-bar"`, in an app that
-declares `routes`. Other hosts have no system words for a toolbar button
-and refuse the role by name.
+declares `routes`. Other hosts have no system words for a toolbar button.
+There the button is an ordinary one with its own title, or with the
+words of `-exact-fallback-title`. A role with neither is refused by
+name. The fallback is an attribute of its own because a title would
+replace UIKit’s symbol. It never reaches the Apple plan, and an
+`aria-label` never becomes a visible title.
 
 #### Search in a native header
 
