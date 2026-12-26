@@ -1043,6 +1043,44 @@ fn press_style_carries_the_effective_scheme() {
     assert_eq!(frames.map(|n| n.press), [dark, light, dark]);
 }
 
+/// The canvas learns which control moves a child, however many boxes lie between them.
+#[test]
+#[cfg(all(exact_native, exact_scene_admission))]
+fn a_named_childs_press_arrives_with_its_control() {
+    let plan = compile_plan(
+        r##"component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    button press=toggle aria-label="Pick" testId="pick":
+      :active:
+        #dot:
+          scale=1
+          background-color="light-dark(#112233, #445566)"
+      view:
+        if open:
+          view#dot testId="dot" scale=0
+        else:
+          view:
+            view#dot testId="dot" scale=0.5
+"##,
+    );
+    let viewport = exact_engine_api::DEFAULT_VIEWPORT;
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut scene = wire::Mirror::default();
+    for step in 0..3 {
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        let pick = scene.by_test_id("pick").unwrap();
+        let dot = &scene.nodes[&scene.by_test_id("dot").unwrap()];
+        assert_eq!(dot.press, Some((0b1100, [1., 1.], 0xff112233)));
+        assert_eq!(dot.press_control, pick);
+        assert_eq!(scene.nodes[&pick].press, None);
+        assert!(session.press(scene.revision, pick, scene.nodes[&pick].generation, step));
+    }
+}
+
 #[test]
 #[cfg(all(exact_native, exact_scene_admission))]
 fn local_scheme_updates_auto_icons_and_shadow_ink() {

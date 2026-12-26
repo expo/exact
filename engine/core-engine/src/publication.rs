@@ -544,6 +544,15 @@ impl<const SELECT: u32> Sites<SELECT> {
             presentation,
         )?;
         #[cfg(exact_native)]
+        if let Some(owner) = paint.as_ref().and_then(|p| p.press_owner) {
+            self.place_press(
+                core,
+                row.id,
+                owner,
+                sides.press_feedback.get_mut(&node.into()),
+            );
+        }
+        #[cfg(exact_native)]
         crate::input::input_scroll::placement_row::<SELECT>(sides, node, kind, core, row.id);
         #[cfg(all(exact_native, exact_scene_admission))]
         crate::native::record_colour_scope(sides, node, paint.as_ref());

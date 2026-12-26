@@ -12,7 +12,8 @@
     "has_opacity": 1,
     "opacity_absolute": 2,
     "has_scale": 4,
-    "has_bg": 8
+    "has_bg": 8,
+    "up_shift": 4
   },
   "anim_flags": {
     "has_enter": 1,

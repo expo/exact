@@ -217,6 +217,9 @@ pub struct PaintInputs<'a> {
     pub press_opacity_to: Option<f32>,
     pub press_scale: Option<f32>,
     pub press_background_color: Option<[u32; 2]>,
+    /// The declaration of the control around the node whose press these rows show, where that is
+    /// not the node itself. `press_scale` then replaces the node's scale.
+    pub press_owner: Option<u32>,
     /// Enter and exit tracks borrow the selected operation, including dynamic choices.
     pub animations: [&'a [AnimEntry]; 2],
     pub timeline: TimelineInputs<'a>,
@@ -826,6 +829,8 @@ pub const FIXED: PaintUnit = fixed_with::<0>();
 pub const BOUND: PaintUnit = bound_with::<0>();
 /// Local to the paint selection. Only a product with this match reads its arms at mount.
 pub const OPTIONAL_SCHEME: u32 = 1;
+/// Local to the paint selection. Only a product with a [`crate::pressed_look`] reads one at mount.
+pub const PRESSED_CHILDREN: u32 = 2;
 /// [`FIXED`] for a plan that declares the rows with no unit `ROWS` names
 /// ([`crate::unread_rows`]): the walk passes each by.
 pub const fn fixed_with<const ROWS: u32>() -> PaintUnit {
@@ -1086,11 +1091,19 @@ fn prepare_node<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
     i: u32,
 ) -> u64 {
     let node = p.node(NodesId(i));
-    if node.bindings.is_empty() {
+    let linked = cfg!(any(not(exact_core_product), exact_core_dynamic));
+    let pressed = (linked || ROWS & PRESSED_CHILDREN != 0)
+        .then(|| crate::pressed_look(p, NodesId(i)))
+        .flatten()
+        .and_then(|look| Some((look, p.look_owner()(look)?)));
+    if node.bindings.is_empty() && pressed.is_none() {
         return 1;
     }
+    let look = pressed.iter().flat_map(|(look, _)| look.bindings.iter());
+    let look = look.filter_map(|id| crate::pressed_row(p.binding(id)));
+    let rows_of_node = node_bindings(p, &node).chain(look);
     let winners = &mut cache.winners;
-    for b in node_bindings(p, &node).filter(|&b| is_paint_style::<ROWS>(b)) {
+    for b in rows_of_node.filter(|&b| is_paint_style::<ROWS>(b)) {
         let key = binding_key(&b);
         // A fixed transition list supersedes earlier choices in the declaration's policy.
         if b.id == crate::vocab::StyleId::Transition as u16
@@ -1135,6 +1148,14 @@ fn prepare_node<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
                 Err(at) => winners.insert(at, (b.id, source)),
             }
         }
+    }
+    if let Some((_, owner)) = pressed {
+        let op = Op::Scalar(Scalar {
+            apply: |out, [owner, _], _, _| out.press_owner = Some(owner),
+            value: [owner.0, 0],
+            detail: [0; 2],
+        });
+        winners.extend(rows.ops.push(op).map(|at| (u16::MAX, Source::Fixed(at))));
     }
     winners.retain(|(_, s)| match s {
         Source::Fixed(i) => !matches!(rows.ops.get(*i), Some(Op::Empty | Op::ClearAnims(_))),

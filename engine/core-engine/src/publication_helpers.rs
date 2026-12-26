@@ -85,6 +85,26 @@ impl<const SELECT: u32> Sites<SELECT> {
             .is_some_and(|declaration| self.bound_list(declaration))
     }
 
+    /// Say how far above the box `id` the control is whose press its row shows.
+    #[cfg(exact_native)]
+    pub(super) fn place_press(
+        &self,
+        core: &exact_core::CoreSession,
+        id: SlotId,
+        owner: u32,
+        press: Option<&mut (exact_scene::PressFeedback, String)>,
+    ) {
+        let above = |&id: &SlotId| core.layout_output(id)?.parent;
+        let mut boxes = core::iter::successors(Some(id), above);
+        let owns = |id| {
+            let site = self.site(core, id);
+            site.is_some_and(|(_, site)| site.declaration == owner)
+        };
+        if let Some((press, up)) = press.zip(boxes.position(owns)) {
+            press.0.flags |= (up as u32) << exact_scene::motion::press_flag::UP_SHIFT;
+        }
+    }
+
     #[cfg(exact_native)]
     pub(super) fn publish_controls(
         &self,
