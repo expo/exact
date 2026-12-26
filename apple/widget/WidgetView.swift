@@ -8,6 +8,7 @@ struct WidgetContent: View {
   @Environment(\.widgetContentMargins) private var margins
   @Environment(\.dynamicTypeSize) private var textSize
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.displayScale) private var scale
 
   var body: some View {
     if family == .accessoryInline {
@@ -38,10 +39,15 @@ struct WidgetContent: View {
     }
     if let items = drawn {
       if family == .accessoryInline {
-        // The system draws this family as one line of its own text.
-        items.compactMap(\.paragraph).reduce(Text(verbatim: "")) { line, paragraph in
-          line + paragraph.spoken(from: entry.date)
+        // The system draws this family as one line of its own text, with one picture before it.
+        Label {
+          items.compactMap(\.paragraph).reduce(Text(verbatim: "")) { line, paragraph in
+            line + paragraph.spoken(from: entry.date)
+          }
+        } icon: {
+          items.lazy.compactMap { $0.picture?.image($0.frame.size, scale) }.first
         }
+        .widgetURL(items.lazy.compactMap(\.link).first)
       } else {
         ZStack(alignment: .topLeading) {
           ForEach(items) { WidgetItemView(item: $0, date: entry.date) }
@@ -100,6 +106,7 @@ struct WidgetItemView: View {
       if let paint = item.paint { WidgetPaint(paint: paint, ground: !item.root) }
       if let picture = item.picture {
         WidgetPictureView(picture: picture, size: item.frame.size)
+          .clipShape(WidgetOutline(radii: item.paint?.radii ?? []))
           .accessibilityLabel(Text(verbatim: item.name))
           .accessibilityHidden(item.hidden || item.name.isEmpty)
       }
@@ -149,36 +156,42 @@ private struct WidgetPictureView: View {
     Group {
       if picture.symbol {
         let font = WidgetFont(size: size.height, weight: picture.weight).resolved
-        Image(systemName: picture.source).resizable().scaledToFit()
+        picture.image(size, scale)?.resizable().scaledToFit()
           .font(Font(font as CTFont)).foregroundStyle(ink)
-      } else if let image = decoded {
+      } else if let image = picture.image(size, scale)?.resizable() {
         // The compiler admits `fill`, which is also the default, `contain` and `cover`.
         switch picture.style?.fit ?? 0 {
-        case 2: Image(uiImage: image).resizable().scaledToFit()
-        case 3: Image(uiImage: image).resizable().scaledToFill()
-        default: Image(uiImage: image).resizable()
+        case 2: image.scaledToFit()
+        case 3: image.scaledToFill()
+        default: image
         }
       }
     }
-    .frame(width: size.width, height: size.height).clipped()
+    .frame(width: size.width, height: size.height)
   }
 
   private var ink: Color {
     guard let style = picture.style, style.tint == 1 else { return .primary }
     return colour(style.light, style.dark, scheme)
   }
+}
 
+extension WidgetPicture {
   /// The picture at the size of its box: the system gives the extension little memory.
-  private var decoded: UIImage? {
+  fileprivate func image(_ size: CGSize, _ scale: CGFloat) -> Image? {
+    if symbol { return Image(systemName: source) }
     let app = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
-    let file = app.appendingPathComponent(picture.source)
+    let file = app.appendingPathComponent(source)
     guard file.standardizedFileURL.path.hasPrefix(app.standardizedFileURL.path + "/assets/"),
       let source = CGImageSourceCreateWithURL(file as CFURL, nil),
       let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
       let width = facts[kCGImagePropertyPixelWidth] as? CGFloat,
       let height = facts[kCGImagePropertyPixelHeight] as? CGFloat, width > 0, height > 0
     else { return nil }
-    let box = max(size.width / width, size.height / height) * scale
+    // From the fifth on, an orientation turns the picture on its side.
+    let turned = facts[kCGImagePropertyOrientation] as? Int ?? 1 > 4
+    let (across, down) = turned ? (height, width) : (width, height)
+    let box = max(size.width / across, size.height / down) * scale
     let options =
       [
         kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -186,7 +199,7 @@ private struct WidgetPictureView: View {
         kCGImageSourceThumbnailMaxPixelSize: max(1, max(width, height) * min(1, box)),
       ] as CFDictionary
     return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
-      .map { UIImage(cgImage: $0, scale: scale, orientation: .up) }
+      .map { Image(uiImage: UIImage(cgImage: $0, scale: scale, orientation: .up)) }
   }
 }
 
@@ -272,6 +285,17 @@ private struct WidgetParagraphView: View {
   }
 }
 
+extension ExactScenePaint {
+  fileprivate var radii: [CGSize] {
+    [
+      CGSize(width: Double(top_left_x), height: Double(top_left_y)),
+      CGSize(width: Double(top_right_x), height: Double(top_right_y)),
+      CGSize(width: Double(bottom_right_x), height: Double(bottom_right_y)),
+      CGSize(width: Double(bottom_left_x), height: Double(bottom_left_y)),
+    ]
+  }
+}
+
 /// The background and the border of a box.
 private struct WidgetPaint: View {
   let paint: ExactScenePaint
@@ -279,12 +303,7 @@ private struct WidgetPaint: View {
   @Environment(\.colorScheme) private var scheme
 
   var body: some View {
-    let radii = [
-      CGSize(width: Double(paint.top_left_x), height: Double(paint.top_left_y)),
-      CGSize(width: Double(paint.top_right_x), height: Double(paint.top_right_y)),
-      CGSize(width: Double(paint.bottom_right_x), height: Double(paint.bottom_right_y)),
-      CGSize(width: Double(paint.bottom_left_x), height: Double(paint.bottom_left_y)),
-    ]
+    let radii = paint.radii
     WidgetOutline(radii: radii)
       .fill(ground ? colour(paint.background_light, paint.background_dark, scheme) : .clear)
       .overlay {
@@ -303,6 +322,7 @@ private struct WidgetOutline: Shape {
   var border: CGFloat = 0
 
   func path(in rect: CGRect) -> Path {
+    guard !radii.isEmpty else { return Path(rect) }
     let across = max(radii[0].width + radii[1].width, radii[3].width + radii[2].width)
     let down = max(radii[0].height + radii[3].height, radii[1].height + radii[2].height)
     let scale = min(1, across > 0 ? rect.width / across : 1, down > 0 ? rect.height / down : 1)

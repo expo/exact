@@ -28,12 +28,21 @@ fn element(tag: &str) -> Option<&'static str> {
 /// own files or draw SVG.
 fn bundled(source: &Expr) -> bool {
     let start = |s: &str| s.starts_with("assets/") || s.starts_with("symbol:");
+    let svg = |s: &str| s.to_ascii_lowercase().ends_with(".svg");
     values::choices(source, &|e| match e {
-        Expr::Str(s, _) => start(s) && !s.to_ascii_lowercase().ends_with(".svg"),
+        Expr::Str(s, _) => start(s) && !svg(s),
         Expr::Template(parts, _) => {
             matches!(parts.first(), Some(TemplatePart::Text(s)) if start(s))
+                && !matches!(parts.last(), Some(TemplatePart::Text(s)) if svg(s))
         }
         _ => false,
+    })
+}
+
+/// Whether a length is given, and not left to the picture.
+fn sized(length: &Expr) -> bool {
+    values::choices(length, &|e| {
+        !matches!(e, Expr::None(_)) && !matches!(e, Expr::Str(s, _) if s == "auto")
     })
 }
 
@@ -60,7 +69,11 @@ fn content<'a>(tag: &str, attrs: &[&'a Attr], first: Option<&'a Expr>) -> Option
         "image" if !value("src").or(first).is_some_and(bundled) => Some(
             "the iPhone widget draws pictures of `assets/`, other than SVG, and `symbol:` names",
         ),
-        "image" if value("width").is_none() || value("height").is_none() => {
+        "image"
+            if !["width", "height"]
+                .iter()
+                .all(|name| value(name).is_some_and(sized)) =>
+        {
             Some("give the image a `width` and a `height`")
         }
         "progress" if value("value").is_none() => {
@@ -77,6 +90,12 @@ fn style(tag: &str, row: StyleId, value: &Expr) -> Option<&'static str> {
     match name {
         _ if text && (name.starts_with("padding_") || name.starts_with("border_")) => {
             Some("put it on a `column` around the text")
+        }
+        _ if tag == "image"
+            && (name.starts_with("padding_") || name.starts_with("border_"))
+            && !name.contains("radius") =>
+        {
+            Some("put it on a `view` around the image")
         }
         "accent_color" => Some("the iPhone widget draws `progress` in the system's colour; a `view` with a width and a `background-color` takes your own"),
         "symbol_rendering" | "symbol_palette" => Some("the iPhone widget draws a symbol in one colour; remove it"),
@@ -280,6 +299,7 @@ mod tests {
             "time datetime=at format=\"countdown\" font-variant-numeric=\"tabular-nums\"",
             "link title href=path(\"train\", title)",
             "link href=`/trains/${title}` aria-label=\"Train\"\n  image \"symbol:sf/train\" width=20 height=20 color=\"red\"\n  image (at > 0 ? \"assets/a.png\" : `assets/${title}.png`) width=20 height=20",
+            "image \"assets/a.png\" width=20 height=20 border-radius=\"50%\"",
             "progress value=at max=2",
             "text title font-family=(at > 0 ? \"system-ui\" : \"ui-rounded\")",
         ] {
@@ -305,6 +325,21 @@ mod tests {
                 "image \"assets/a.svg\" width=20 height=20",
                 6,
                 "other than SVG",
+            ),
+            (
+                "image `assets/${title}.svg` width=20 height=20",
+                6,
+                "other than SVG",
+            ),
+            (
+                "image \"assets/a.png\" width=20 height=20 border=\"1px solid red\"",
+                6,
+                "put it on a `view` around the image",
+            ),
+            (
+                "image \"symbol:sf/train\" width=\"auto\" height=20",
+                6,
+                "a `width` and a `height`",
             ),
             (
                 "image \"app:/a.png\" width=20 height=20",

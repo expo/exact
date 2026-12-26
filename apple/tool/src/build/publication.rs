@@ -347,7 +347,7 @@ pub(super) fn worlds(
     manifest: &serde_json::Value,
 ) -> Result<std::collections::BTreeMap<String, String>> {
     let mut rows = world_packages(manifest)?;
-    surface::declared(manifest, &mut rows)?;
+    contract::surfaces::declare(manifest, &mut rows)?;
     Ok(rows)
 }
 
@@ -512,6 +512,12 @@ pub(super) fn extension_info(
         "UIDeviceFamily": opts.device_family,
         "NSExtension": extension
     })
+}
+
+pub(super) fn write_pretty(path: impl AsRef<Path>, value: &impl Serialize) -> Result<()> {
+    let json = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
+    fs::write(path, json).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 pub(super) fn prepare_extension(bundle: &Path, info: &serde_json::Value) -> Result<()> {
