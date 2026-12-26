@@ -916,9 +916,13 @@ pub fn scroll_drags(p: &Plan) -> bool {
         .any(|h| matches!(h.event, Scrolldragstart | Scrolldragend))
 }
 
-/// The canvases and boxes that take keys: each has `tabindex` and `keydown`.
-pub fn key_surfaces(p: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
-    crate::native_tables::listeners(p, EventKind::Key)
+/// The canvases and boxes that take keys: each has `tabindex` and hears one of these events.
+pub fn key_surfaces<'a>(
+    p: &'a Plan,
+    events: &'a [EventKind],
+) -> impl Iterator<Item = NodesRow> + 'a {
+    (events.iter())
+        .flat_map(move |&event| crate::native_tables::listeners(p, event))
         .map(|(_, node)| node)
         .filter(|node| {
             [NodeType::View as u8, NodeType::Canvas as u8].contains(&node.node_type)
@@ -927,8 +931,8 @@ pub fn key_surfaces(p: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
 }
 
 /// Whether a canvas that takes keys can open the software keyboard.
-pub fn canvas_keyboard(p: &Plan) -> bool {
-    key_surfaces(p).any(|node| {
+pub fn canvas_keyboard(p: &Plan, events: &[EventKind]) -> bool {
+    key_surfaces(p, events).any(|node| {
         node.node_type == NodeType::Canvas as u8
             && node_bindings(p, &node).any(|b| b.is_prop(PropId::InputMode))
     })

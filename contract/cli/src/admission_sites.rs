@@ -88,7 +88,7 @@ fn heard_keys(plan: &Plan) -> BTreeSet<HandlersId> {
     let mounts = exact_core_plan::Mounts::new(plan, &mut index);
     let bubbling = exact_core_plan::bubbling_keys(plan);
     let mut heard = BTreeSet::new();
-    for surface in exact_core_plan::key_surfaces(plan) {
+    for surface in exact_core_plan::key_surfaces(plan, &[EventKind::Key]) {
         let around = mounts.ancestors(&surface);
         let mut bubbles = true;
         for node in [surface]
