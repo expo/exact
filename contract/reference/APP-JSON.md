@@ -222,7 +222,8 @@ An iOS background handler can await an `async` operation from a `local/*` packag
 
 In `app.json`, set `"watch": {"source": "watch.contract", "component": "Workout"}`. Put
 `watch.contract` beside `app.contract` and declare `Workout` first. The watch app runs this
-Contract alone, also with the iPhone out of reach. `app.ts` stays on the phone.
+Contract alone, also with the iPhone out of reach. `app.ts`, the app's Rust crates and its
+network requests stay on the phone, so `exact check ios` refuses a `resource` that asks them.
 
 ```contract
 component Workout:
