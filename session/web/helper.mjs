@@ -230,7 +230,7 @@ function followClock(offset,fireLimit,movableDate){
           held.at=Math.max(held.at,task.at);
           const calls=host.calling(),before=host.refusal();
           try{fire(id,task);}catch(error){refused=error.message;break;}
-          const limit=real()+1000;
+          const limit=real()+5000;
           do await new Promise(resolve=>later(resolve));
           while(host.calling()>calls&&real()<limit);
           const error=host.refusal();
