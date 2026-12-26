@@ -1,3 +1,5 @@
+import AppKit
+
 // The Mac measurers give each line the height that its fonts have in CSS. Arial has a line gap.
 func mixedLineFaults() -> [String] {
   func font(_ family: UInt32, _ size: Float) -> NSFont {
