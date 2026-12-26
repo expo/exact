@@ -65,11 +65,30 @@ same action as `refresh last` or closing the resource gate. To send on the
 new connection, use `on_open`.
 More than 1 MiB waiting to leave fails the send with `QuotaExceededError`.
 
-Each message renews the idle deadline. Silence for 60 seconds, a binary
-message, invalid data or a message over 64 KiB ends this stream with a
-failure. `refresh last` opens a new connection. Each new connection runs
+A binary message, invalid data, a message over 64 KiB or
+[60 seconds without a sign of life](#notice-a-dead-connection) ends this stream
+with a failure. `refresh last` opens a new connection. Each new connection runs
 `opened` again. Closing the resource gate or leaving the page also closes
 the connection.
+
+## Notice a dead connection
+
+`idle_ms` is the longest time without a sign of life from the server.
+
+| Host | Signs of life |
+|---|---|
+| Web | The connection opens, or a message arrives |
+| iOS and macOS | The same, or the server answers a ping from the app |
+
+WebSocket has its own ping, which the other side answers without telling its
+program. On iOS and macOS, the app sends one when half of `idle_ms` has passed
+without a sign of life. A quiet feed stays open while its server answers. A
+server that stops answering ends the stream within `idle_ms`.
+
+A browser cannot send a ping. On the web, set `idle_ms` above the longest
+quiet time of the feed, or have the service send a message in between. A ping
+from the server counts on no host, because the browser or the system answers it
+without telling the app.
 
 ## Reconnect after a drop
 

@@ -171,4 +171,17 @@ mod reader {
         let (text, _) = read("retired", ("owner = nil", ""));
         assert_eq!(text, "retired: open 101, message 1, closed 0\n");
     }
+
+    #[test]
+    fn a_server_that_answers_pings_keeps_a_quiet_socket_open() {
+        let (text, _) = read("quiet,mute", ("", ""));
+        assert_eq!(text, "quiet: open 101\nmute: open 101, idle 0\n");
+        for change in [
+            ("if error == nil { self?.heard = .now }", ""),
+            ("{ ping() }", "{}"),
+        ] {
+            let (text, _) = read("quiet", change);
+            assert_eq!(text, "quiet: open 101, idle 0\n", "{change:?}");
+        }
+    }
 }

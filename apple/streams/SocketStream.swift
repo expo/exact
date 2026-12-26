@@ -11,7 +11,9 @@ private final class SocketStream: NSObject, StreamConnection, URLSessionWebSocke
   private let id: UInt64, idle: Duration
   private var task: URLSessionWebSocketTask?
   private var heard = ContinuousClock.now
-  private var reading = false
+  private var reading = false, opened = false
+  /// The sign of life after which the last ping left.
+  private var asked: ContinuousClock.Instant?
 
   init(_ owner: EventStreams, _ id: UInt64, _ idle: Duration) {
     (self.owner, self.id, self.idle) = (owner, id, idle)
@@ -62,6 +64,7 @@ private final class SocketStream: NSObject, StreamConnection, URLSessionWebSocke
   }
 
   /// One timer follows the last sign of life. The clocks also count while the device sleeps.
+  /// Half the limit without one asks the server for a pong.
   private func watch() {
     guard owner != nil else { return }
     let quiet = .now - heard
@@ -69,8 +72,17 @@ private final class SocketStream: NSObject, StreamConnection, URLSessionWebSocke
       owner?.end(id, .idle)
       return
     }
-    let seconds = max(idle - quiet, .milliseconds(20)) / .seconds(1)
+    if opened, asked != heard, quiet >= idle / 2 { ping() }
+    let next = quiet < idle / 2 ? idle / 2 : idle
+    let seconds = max(next - quiet, .milliseconds(20)) / .seconds(1)
     DispatchQueue.main.asyncAfter(wallDeadline: .now() + seconds) { [weak self] in self?.watch() }
+  }
+
+  private func ping() {
+    asked = heard
+    task?.sendPing { [weak self] error in
+      if error == nil { self?.heard = .now }
+    }
   }
 
   func urlSession(
@@ -83,7 +95,7 @@ private final class SocketStream: NSObject, StreamConnection, URLSessionWebSocke
       owner?.end(id, .failed, "The server did not accept the WebSocket subprotocol")
       return
     }
-    heard = .now
+    (heard, opened) = (.now, true)
     owner?.send(id, .open, 101, Data())
     receive()
   }
