@@ -79,15 +79,17 @@ internal class SharedElements {
             if (scene.isPresented(node)) now[name] = if (name in now) null else Holder(id, node.generation)
         }
         holders = now
+        // Read each start first, while the flights that end here still show how their element looks.
+        val starts = ArrayList<Pair<Int, Look>>()
         if (!whole && (held != null || view?.predictiveBack?.isActive != true)) {
             for ((name, holder) in now) {
                 val old = before[name] ?: continue
                 if (holder == null || holder.id == old.id && holder.generation == old.generation) continue
-                val from = leaving[name] ?: look(scene, old.id) ?: continue
-                fly(scene, checkNotNull(scene.nodeById(holder.id)), from)
+                starts.add(holder.id to (leaving[name] ?: look(scene, old.id) ?: continue))
             }
         }
         prune(scene)
+        for ((id, from) in starts) fly(scene, checkNotNull(scene.nodeById(id)), from)
         if (held != null && flying) view?.letGoOfPage()
         held = null
         leaving.clear()
