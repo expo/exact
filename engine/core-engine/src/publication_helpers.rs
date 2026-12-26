@@ -89,10 +89,11 @@ impl<const SELECT: u32> Sites<SELECT> {
     #[cfg(exact_native)]
     pub(super) fn place_press(
         &self,
+        sides: &mut exact_scene::Sides,
+        node: u32,
         core: &exact_core::CoreSession,
         id: SlotId,
         owner: u32,
-        press: Option<&mut (exact_scene::PressFeedback, String)>,
     ) {
         let above = |&id: &SlotId| core.layout_output(id)?.parent;
         let mut boxes = core::iter::successors(Some(id), above);
@@ -100,8 +101,9 @@ impl<const SELECT: u32> Sites<SELECT> {
             let site = self.site(core, id);
             site.is_some_and(|(_, site)| site.declaration == owner)
         };
-        if let Some((press, up)) = press.zip(boxes.position(owns)) {
-            press.0.flags |= (up as u32) << exact_scene::motion::press_flag::UP_SHIFT;
+        let row = sides.press_feedback.get_mut(&node.into());
+        if let Some(((press, _), up)) = row.zip(boxes.position(owns)) {
+            press.flags |= (up as u32) << exact_scene::motion::press_flag::UP_SHIFT;
         }
     }
 
