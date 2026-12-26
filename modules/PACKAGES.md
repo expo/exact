@@ -374,6 +374,10 @@ stopped, or it can read none of the `formats`). The camera is then off. Change
 person can allow the camera in Settings. Offer a text field for the code in
 these cases.
 
+| Operation | Options | Result | Grants |
+|---|---|---|---|
+| `getSupportedFormats` | none | `BarcodeFormat[]` | none |
+
 `getSupportedFormats` lists the formats that the device can read, with the
 names above. Read it with a resource. It needs no grant, does not start the
 camera and works without the view. iOS and the web read all 13 today.
@@ -756,7 +760,7 @@ only when `status` is `"located"`.
 | `"located"` | `coords` holds the position. |
 | `"prompt"` | Android needs a press before it can ask. Call again from a button. |
 | `"denied"` | The person or a device setting refused. |
-| `"unavailable"` | The device cannot find its position, or the person left an Android app before it could. |
+| `"unavailable"` | The device cannot find its position, or the Android app is no longer on the screen. |
 | `"timeout"` | No position arrived within 15 seconds. |
 
 These outcomes are replies, so the mutation succeeds. iOS and the web can

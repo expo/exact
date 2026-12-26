@@ -8430,6 +8430,36 @@ component A:
 9:40 [lower-route-scroll] this route's `navigationScroll="list"` names no element: nothing in the route has `id="list"`, so no host finds its content scroller (on iOS the large title stays still and nothing scrolls under the bar). Give the route's scroller, a `scroll` or `list` right after its `header`, `id="list"`, or remove `navigationScroll` (docs/contract-for-agents.md, "Routes and web documents")
 ```
 
+### `lower-row-above-tabs`
+
+```contract
+routes nav:
+  tab home "/"
+  tab more "/more"
+component App:
+  state offline = true
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main height="100%" navigationKey=`${top(nav).id}`:
+      column flex=1 navigationKey=`${top(nav).id}`:
+        text "Page"
+      if offline:
+        row padding=8:
+          text "No connection"
+      row role="tablist":
+        button role="tab" press=pick("home"):
+          image "symbol:home"
+          text "Home"
+        button role="tab" press=pick("more"):
+          image "symbol:list"
+          text "More"
+```
+
+```text
+13:9 warning [lower-row-above-tabs] iOS does not show this between the pages and the tab bar: its space stays empty, because the system's tab bar covers it. Add `navigationTabAccessory=true` here, and iOS 26 and later show it in a capsule above the tabs; or put it inside each page, or write `appearance="none"` on the tablist to draw your own bar
+```
+
 ### `lower-row-delete-button`
 
 ```contract

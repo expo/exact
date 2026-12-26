@@ -267,7 +267,12 @@ final class SceneImageView: UIImageView {
           "Exact refused image: unknown system symbol %@; choose an installed system symbol",
           source)
       }
-      let size = displayedImage?.size ?? .zero
+      var size = displayedImage?.size ?? .zero
+      // Symbols of one font share its line height, so labels below a row of them line up.
+      if let image = displayedImage, image.isSymbolImage {
+        let line = (symbolFont ?? .systemFont(ofSize: UIFont.labelFontSize)).lineHeight
+        size.height = max(size.height, ceil(line * image.scale) / image.scale)
+      }
       if changed || size != natural {
         natural = size
         onNatural?(displayedImage == nil ? nil : natural)
@@ -305,7 +310,7 @@ final class SceneImageView: UIImageView {
     case 5:
       mode =
         natural.width <= bounds.width && natural.height <= bounds.height ? .center : .scaleAspectFit
-    default: mode = .scaleToFill
+    default: mode = displayedImage?.isSymbolImage == true ? .scaleAspectFit : .scaleToFill
     }
     let changed = contentMode != mode
     if changed { contentMode = mode }

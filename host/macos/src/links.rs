@@ -466,7 +466,7 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
 "#);
         if captured.shown && selected.native_hints {
             let key = optional(
-                (selected.editor_keys || selected.keyboard_navigation) && !selected.worker_engine,
+                selected.held_keys && !selected.worker_engine,
                 " || kind == 6",
             );
             let accept = optional(
