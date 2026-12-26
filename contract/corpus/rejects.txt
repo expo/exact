@@ -2377,7 +2377,7 @@ component A
     iframe "https://example.com" partition="persist:work" sandbox="allow-scripts"
 ---
 == lower-iframe-partition-message
-# LLP 1020.002 D1: a partitioned guest has no message bridge.
+# LLP 1020.002 D4: a partitioned guest reaches the app only from an origin it trusts.
 component A
   action got(data: string)
     let x = data

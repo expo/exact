@@ -800,3 +800,133 @@ fn outer_shadows_follow_a_box_in_transition() -> Result<()> {
     }
     device.delete()
 }
+
+/// Each box is held halfway through a transition, above a still box of the size it has then. The
+/// fourth one closes, and its transition is the only one that also changes the width. The last two
+/// change their opacity on the way, so the paint of one leaves the view and that of the other joins.
+#[test]
+#[ignore = "measures gradients and inset shadows in moving boxes on an iOS simulator"]
+fn gradients_and_inset_shadows_follow_a_box_in_transition() -> Result<()> {
+    let _lease = super::super::appearance_lease()?;
+    let lines = "linear-gradient(45deg, rgba(255,0,0,0.6), rgba(0,0,255,0.6)), radial-gradient(circle, #ffff00, #0000ff)";
+    let ring = "box-shadow=\"inset 0 0 0 8px #00ff00\"";
+    let height = "transition=\"height 2000s linear -1000s\"";
+    // The first and the last size of each box, its paint and its transition.
+    let boxes = [
+        (
+            [40, 60],
+            [40, 240],
+            format!("background-image=\"{lines}\""),
+            height,
+        ),
+        (
+            [40, 240],
+            [40, 60],
+            format!("background-color=\"#404040\" border-radius=12 {ring}"),
+            height,
+        ),
+        // A see-through box with a child nests its paint.
+        (
+            [40, 60],
+            [40, 240],
+            format!("border-width=2 border-style=\"solid\" border-color=\"#ffffff\" opacity=0.5 background-image=\"{lines}\""),
+            height,
+        ),
+        (
+            [60, 240],
+            [20, 0],
+            "background-image=\"linear-gradient(#ff0000, #0000ff)\"".to_owned(),
+            "-exact-layout-transition=\"2000s linear -1000s\"",
+        ),
+        (
+            [40, 60],
+            [40, 240],
+            "border-width=2 border-style=\"solid\" border-color=\"#ffffff\" opacity=(later ? 1 : 0.5) background-color=\"#0000ff\"".to_owned(),
+            height,
+        ),
+        (
+            [40, 60],
+            [40, 240],
+            "border-width=2 border-style=\"solid\" border-color=\"#ffffff\" opacity=(later ? 0.5 : 1) background-color=\"#0000ff\"".to_owned(),
+            height,
+        ),
+    ];
+    let row = |moves: bool| {
+        let mut lanes = String::from("      row height=250:\n");
+        for (from, to, paint, motion) in &boxes {
+            let size = [0, 1].map(|axis| match (from[axis], to[axis]) {
+                (from, to) if moves && from != to => format!("(moved ? {to} : {from})"),
+                (from, to) => ((from + to) / 2).to_string(),
+            });
+            let motion = if moves { motion } else { "" };
+            lanes += &format!("        column width=\"16.6%\" height=250 align-items=\"center\" justify-content=\"{}\":\n          view width={} height={} box-sizing=\"border-box\" {paint} {motion}:\n            box width=1 height=1\n", if paint.contains("later") { "center" } else { "flex-start" }, size[0], size[1]);
+        }
+        lanes
+    };
+    let source = super::paint_source(&format!(
+        "component App:\n  state moved = false\n  state later = false\n  task start mount:\n    after(300, move)\n  task next mount:\n    after(900, change)\n  action move:\n    moved = true\n  action change:\n    later = true\n  view:\n    column height=\"100%\" background-color=\"#000000\" padding-top=100:\n{}{}",
+        row(true),
+        row(false),
+    ))?;
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "moving-gradients",
+        &source,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("moving-gradients-{}", std::process::id()))?;
+    device.install(&product)?;
+    let pid = device.start(&product, &[])?;
+    let path = source.with_extension("png");
+    let mut differs = [0; 6];
+    for _ in 0..SCREENSHOT_ATTEMPTS {
+        simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
+        let image = Pixels::read(&path)?;
+        let lit = |x, y| image.rgb(x, y).iter().any(|&channel| channel > 40);
+        // The app fades in at launch, and the opacity changes after the resize starts. The fourth
+        // box then has pure red, and the fifth one is opaque blue.
+        let full = |lane: usize, channel: usize| {
+            let x = image.width * (2 * lane + 1) / 12;
+            (0..image.height).any(|y| image.rgb(x, y)[channel] > 240)
+        };
+        if !full(3, 0) || !full(4, 2) {
+            std::thread::sleep(Duration::from_millis(250));
+            continue;
+        }
+        // The still boxes stand in the lower half, below the first black row above them.
+        let x = image.width / 12;
+        let Some(low) = (0..image.height * 3 / 4).rev().find(|&y| lit(x, y)) else {
+            continue;
+        };
+        let Some(gap) = (0..low).rev().find(|&y| !lit(x, y)) else {
+            continue;
+        };
+        let (still, tall) = (gap + 1, low - gap);
+        // A row is 250 points high, and the first box 150.
+        let Some(live) = still.checked_sub((tall * 250 + 75) / 150) else {
+            continue;
+        };
+        differs = [0, 1, 2, 3, 4, 5].map(|lane| {
+            let xs = lane * image.width / 6..(lane + 1) * image.width / 6;
+            (0..tall * 240 / 150)
+                .flat_map(|y| xs.clone().map(move |x| (x, y)))
+                .filter(|&(x, y)| {
+                    let (a, b) = (image.rgb(x, live + y), image.rgb(x, still + y));
+                    a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 40)
+                })
+                .count()
+        });
+        // Halfway is a moment, so an edge can be a pixel off. The smallest box has 43,200 pixels.
+        if differs.iter().all(|&count| count < 1500) {
+            eprintln!("Pixels of each moving box that differ from the still one: {differs:?}");
+            device.stop(pid)?;
+            return device.delete();
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    Err(format!("a gradient or an inset shadow left its box, wrong pixels: {differs:?}").into())
+}

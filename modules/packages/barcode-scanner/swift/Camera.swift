@@ -1,22 +1,16 @@
 @preconcurrency import AVFoundation
 import QuartzCore
 
-/// The back camera. Only `queue` starts, stops or configures the session.
+/// The cameras of the device, by their unique IDs. Only `queue` starts, stops or configures the
+/// session.
 final class ScannerCamera: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unchecked Sendable {
-  private static let formats: [AVMetadataObject.ObjectType: BarcodeFormat] = [
-    .aztec: .aztec, .codabar: .codabar, .code39: .code39, .code93: .code93, .code128: .code128,
-    .dataMatrix: .dataMatrix, .ean8: .ean8, .ean13: .ean13, .interleaved2of5: .itf, .itf14: .itf,
-    .pdf417: .pdf417, .qr: .qrCode, .upce: .upcE,
-  ]
-
-  @MainActor var found: (([Sighting]) -> Void)?
-  @MainActor var failed: ((String) -> Void)?
+  @MainActor var report: ((String, CameraEvent) -> Void)?
   private let preview: AVCaptureVideoPreviewLayer
   private let queue = DispatchQueue(label: "exact.barcode-scanner")
   private let session = AVCaptureSession()
   private let output = AVCaptureMetadataOutput()
   private var device: AVCaptureDevice?
-  private var types: [AVMetadataObject.ObjectType] = []
+  private var formats: Set<BarcodeFormat> = []
   private var torch = false
   private var wanted = false
   @MainActor private var rotation: NSObject?
@@ -35,31 +29,32 @@ final class ScannerCamera: NSObject, AVCaptureMetadataOutputObjectsDelegate, @un
   static func allowed() async -> Bool { await AVCaptureDevice.requestAccess(for: .video) }
 
   func set(formats: Set<BarcodeFormat>, torch: Bool) {
-    // UPC-A arrives as EAN-13.
-    let types = Self.formats.filter {
-      formats.contains($0.value) || $0.key == .ean13 && formats.contains(.upcA)
-    }.map(\.key)
     queue.async { [self] in
-      self.types = types
+      let changed = formats != self.formats
+      self.formats = formats
       self.torch = torch
-      if session.isRunning { apply() }
+      guard session.isRunning else { return }
+      if changed { search() }
+      light()
     }
   }
 
-  /// Returns false on a device without a back camera.
-  @MainActor func start() -> Bool {
-    guard
-      let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
-    else { return false }
+  static func id(_ facing: FacingMode) -> String? {
+    let position: AVCaptureDevice.Position = facing == .user ? .front : .back
+    return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)?
+      .uniqueID
+  }
+
+  /// Takes the place of the camera that runs.
+  func start(_ id: String, formats: Set<BarcodeFormat>, torch: Bool) {
     queue.async { [self] in
-      wanted = true
+      (self.formats, self.torch, wanted) = (formats, torch, true)
       do {
-        try configure(camera)
+        try configure(id)
         run()
-        DispatchQueue.main.async { self.follow(camera) }
-      } catch { report(error) }
+        DispatchQueue.main.async { self.report?(id, .started) }
+      } catch { fail(id, error.localizedDescription) }
     }
-    return true
   }
 
   func stop() {
@@ -69,28 +64,40 @@ final class ScannerCamera: NSObject, AVCaptureMetadataOutputObjectsDelegate, @un
     }
   }
 
-  private func configure(_ camera: AVCaptureDevice) throws {
-    guard device == nil else { return }
+  private func configure(_ id: String) throws {
+    guard device?.uniqueID != id else { return }
+    guard let camera = AVCaptureDevice(uniqueID: id) else { throw AVError(.deviceNotConnected) }
     let input = try AVCaptureDeviceInput(device: camera)
-    guard session.canAddInput(input), session.canAddOutput(output) else {
-      throw AVError(.sessionNotRunning)
-    }
     session.beginConfiguration()
+    defer { session.commitConfiguration() }
+    session.inputs.forEach(session.removeInput)
+    device = nil
+    guard session.canAddInput(input) else { throw AVError(.sessionNotRunning) }
     session.addInput(input)
-    session.addOutput(output)
-    session.commitConfiguration()
-    output.setMetadataObjectsDelegate(self, queue: .main)
+    if session.outputs.isEmpty {
+      guard session.canAddOutput(output) else { throw AVError(.sessionNotRunning) }
+      session.addOutput(output)
+      output.setMetadataObjectsDelegate(self, queue: .main)
+    }
     device = camera
   }
 
   private func run() {
     session.startRunning()
-    apply()
+    search()
+    light()
+  }
+
+  /// Each camera has kinds of its own, so a change of camera sets them again.
+  private func search() {
+    let types = ScannerFormats.types(of: formats, among: output.availableMetadataObjectTypes)
+    output.metadataObjectTypes = types
+    guard types.isEmpty, !formats.isEmpty, let device else { return }
+    fail(device.uniqueID, "This camera cannot read this kind of code.")
   }
 
   /// The torch goes out when the session stops, so each start sets it again.
-  private func apply() {
-    output.metadataObjectTypes = types.filter(output.availableMetadataObjectTypes.contains)
+  private func light() {
     guard let device, device.hasTorch, device.isTorchAvailable, device.isTorchActive != torch,
       (try? device.lockForConfiguration()) != nil
     else { return }
@@ -98,24 +105,28 @@ final class ScannerCamera: NSObject, AVCaptureMetadataOutputObjectsDelegate, @un
     device.unlockForConfiguration()
   }
 
-  private func report(_ error: Error) {
-    let message = error.localizedDescription
-    DispatchQueue.main.async { self.failed?(message) }
+  private func fail(_ id: String, _ message: String) {
+    DispatchQueue.main.async { self.report?(id, .failed(message)) }
   }
 
   @objc private func stopped(_ note: Notification) {
     let error = note.userInfo?[AVCaptureSessionErrorKey] as? AVError ?? AVError(.unknown)
     queue.async { [self] in
-      guard wanted else { return }
+      guard wanted, let device else { return }
       // After the media services restart, the session keeps its configuration.
-      if error.code == .mediaServicesWereReset { run() } else { report(error) }
+      if error.code == .mediaServicesWereReset {
+        run()
+      } else {
+        fail(device.uniqueID, error.localizedDescription)
+      }
     }
   }
 
   /// Keeps the picture upright, also when the device turns by 180 degrees without a layout.
   /// The view does it on iOS 16.
-  @MainActor private func follow(_ camera: AVCaptureDevice) {
-    guard #available(iOS 17, *), level == nil else { return preview.setNeedsLayout() }
+  @MainActor func follow(_ id: String) {
+    guard #available(iOS 17, *) else { return preview.setNeedsLayout() }
+    guard let camera = AVCaptureDevice(uniqueID: id) else { return }
     let coordinator = AVCaptureDevice.RotationCoordinator(device: camera, previewLayer: preview)
     level = coordinator.observe(
       \.videoRotationAngleForHorizonLevelPreview, options: .initial
@@ -133,8 +144,10 @@ final class ScannerCamera: NSObject, AVCaptureMetadataOutputObjectsDelegate, @un
     _ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject],
     from connection: AVCaptureConnection
   ) {
+    let input = connection.inputPorts.first?.input as? AVCaptureDeviceInput
+    guard let id = input?.device.uniqueID else { return }
     let codes = objects.compactMap { object -> Sighting? in
-      guard let format = Self.formats[object.type],
+      guard let format = ScannerFormats.names[object.type],
         let code = preview.transformedMetadataObject(for: object)
           as? AVMetadataMachineReadableCodeObject,
         let value = code.stringValue
@@ -142,6 +155,6 @@ final class ScannerCamera: NSObject, AVCaptureMetadataOutputObjectsDelegate, @un
       return Sighting(format: format, value: value, box: code.bounds, corners: code.corners)
     }
     // The delegate queue is the main queue.
-    MainActor.assumeIsolated { found?(codes) }
+    MainActor.assumeIsolated { report?(id, .found(codes)) }
   }
 }

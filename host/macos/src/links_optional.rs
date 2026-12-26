@@ -299,6 +299,16 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
 @inline(__always) func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? { nil }
 @inline(__always) func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool { false }
 "#);
+    swift_sources!(swift; selected.archive_plan.list_selection => [include_str!("../swift/ListKeys.swift")]
+        else r#"@inline(__always) func focusMacList(_ row: SceneControlView) {}
+@inline(__always) func macListKeyView(_ view: NSView) -> NSView? { nil }
+@inline(__always) func macListKeyNode(_ focused: NSResponder?) -> UInt32? { nil }
+"#);
+    if selected.archive_plan.list_selection {
+        use exact_scene::state::{BOUNDLIST, SELECTIONMODE};
+        writeln!(swift, "let macBoundListMask: UInt32 = {BOUNDLIST}").unwrap();
+        writeln!(swift, "let macBoundRowMask: UInt32 = {SELECTIONMODE}").unwrap();
+    }
     swift_sources!(swift; selected.retain_focus => [r#"func macRetainsFocus(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   var node: UInt32? = id
   while let at = node {
@@ -518,7 +528,10 @@ struct MacSectionHeaders {
         &reading_order(selected, "ExactWindow", "sessionView")
     ]
         else "@inline(__always) func macReadingOrder(_: SessionView?, _ sorted: [NSAccessibilityElementProtocol]?) -> [NSAccessibilityElementProtocol]? { sorted }\n");
-    swift_sources!(swift; selected.scroll && selected.reveal => [include_str!("../swift/Reveal.swift")]
+    swift_sources!(swift; selected.scroll && selected.reveal => [
+        include_str!("../../../apple/reveal/RevealOffset.swift"),
+        include_str!("../swift/Reveal.swift")
+    ]
         else "struct MacReveal { @inline(__always) func apply(_ host: SessionView, _ id: UInt32, _ kind: UInt32) {} }
 @inline(__always) func carryMacReveal(_: NSView, by _: CGFloat, _ move: () -> Void) { move() }
 ");

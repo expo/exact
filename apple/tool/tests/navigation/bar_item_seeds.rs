@@ -91,8 +91,8 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "a toolbar must hide when only spacers are left",
         ),
         (
-            "nav.setNavigationBarHidden(hidden, animated: animated)",
-            "nav.setNavigationBarHidden(hidden, animated: false)",
+            "setBarHidden(nav, hidden, animated: animated)",
+            "setBarHidden(nav, hidden)",
             "pop left the Back button over the root",
         ),
         (

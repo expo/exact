@@ -81,7 +81,7 @@ fn text_px_width_leaves_fixed_fonts_and_unknown_values_alone() {
         "text \"Mon\" width=\"50%\" font-size=\"-exact-body\"",
         "text \"Mon\" width=0 font-size=\"-exact-body\"",
         "column width=48 display=\"none\"\n  text \"Mon\" font-size=\"-exact-body\"",
-        "column width=48\n  image \"symbol:heart\" font-size=\"-exact-body\"",
+        "column width=48\n  image \"symbol:heart\" alt=\"\" font-size=\"-exact-body\"",
     ] {
         let src = format!(
             "component App\n  view\n    column\n{}",

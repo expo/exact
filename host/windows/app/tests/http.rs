@@ -1,6 +1,8 @@
 //! `exact:http` in app.ts, through the packaged page, to a server of the test (LLP 1209.001 D1).
 //! Linux and Windows share the sender and the worker that waits for it.
 #![cfg(feature = "script")]
+#[path = "http/download.rs"]
+mod download;
 mod support;
 #[path = "http/upload.rs"]
 mod upload;
@@ -58,7 +60,11 @@ fn module(source: &str, origin: &str, other: &str) -> Vec<u8> {
     let names = [("ask".to_owned(), "ask".to_owned())];
     let input = BundleInput::admit(&source, range.clone(), &names).unwrap();
     let compiled = compile_bundle("app.bundle.mjs", &input.with_http(), Some(range)).unwrap();
-    let grants = [format!("net.fetch {origin}"), "fs.read app:/data".into()];
+    let grants = [
+        format!("net.fetch {origin}"),
+        "fs.read app:/data".into(),
+        "fs.write app:/data".into(),
+    ];
     compiled.with_fetch_grants(&grants).bytes
 }
 

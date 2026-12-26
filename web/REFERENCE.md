@@ -198,7 +198,14 @@ Set `host.web.offline` in `app.json` for an app that people open where there is 
 
 The build then writes a [service worker](https://www.w3.org/TR/service-workers/), `exact-offline.js`, with a list of every file it published. On the first visit, once the page has loaded, the browser stores all of them. After that every route opens and reloads without a connection, and a view from `modules/web` works on its first use.
 
-- **What it needs.** Serve the site over HTTPS from the root of its origin. `http://localhost` works for a trial. The host must send each file as the build wrote it: if it adds to the HTML, that version is not stored. The first visit downloads the whole site, so leave this out for a site with large media.
+- **What it needs.** Serve the site over HTTPS from the root of its origin. `http://localhost` works for a trial. The host must send each file as the build wrote it: if it adds to the HTML, that version is not stored. The first visit downloads the whole site.
+- **Large files.** Leave out what a person may never need, such as a model or a dictionary. Name files and folders under `modules/web` or `assets`:
+
+  ```json
+  {"host": {"web": {"offline": {"except": ["modules/web/handwriting", "assets/words.bin"]}}}}
+  ```
+
+  Such a file comes from the network when a page asks for it. The browser then checks that it is the file the build wrote and keeps it, so from the next time it also opens without a connection. A new version fetches it again only if it changed. Until the browser has it, a `fetch` without a connection fails, so let the app say that the file is not available yet. A file that a page asks for before the site is stored is kept at its next use. A sound or a film that the browser fetches in parts is never kept. The build refuses a name that it does not publish, a font, style sheet or script of the pages, and `modules/web/index.js` with the scripts that it imports with `import … from`.
 - **A new version.** The next visit fetches only the files that changed. The new version is used once every tab and window of the site has been closed. Until then all of them stay on the version they opened with, also after a reload.
 - **A failed download.** It is tried four times. Then the console says that this version is not stored and names the file, and the next visit fetches what is missing. The site itself works as before.
 - **Turning it off.** Remove the setting and publish, so that `/exact-offline.js` answers 404. The next visit still opens the stored site and finds that out. The page load after it comes from the server, and the browser drops the worker and its files.
@@ -254,7 +261,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.credential-in-address` | Give password, payment card and one-time-code fields their own actions and slots. Send them in request bodies and keep them out of route addresses, request URLs and URL-valued node properties. The refusal points to both the address and the credential field. |
 | `web.input-invalid` | Give every declared snapshot URL a matching route pattern besides notfound. Repair malformed JSON, a missing name, invalid lang, Contract source, unresolved source graph, an input outside the app tree or duplicate route output. Restore source text needed for development provenance. |
 | `web.input-invalid` (local image) | An `image` element’s local `assets/` URL in the initial HTML must reach a published asset, directly or through a redirect. [Choose among complete literal paths](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) so the publisher can include every file. |
-| `web.input-invalid` (image alternative) | Describe the image with `alt` or `aria-label`. Both can read state. Whitespace alone does not count. To use a caption, set `aria-labelledby` to its fixed `id`. The caption text can change. For decoration, use `alt=""` or `aria-hidden=true`. A named control hides a bare symbol such as `image "symbol:add"` from assistive technology. An empty `alt` or `aria-label` conflicts with `role="img"`, `aria-hidden=false` or `tabindex`. |
+| `web.input-invalid` (image alternative) | Describe the image with `alt` or `aria-label`. Both can read state. Whitespace alone does not count. To use a caption, set `aria-labelledby` to its fixed `id`. The caption text can change. For decoration, use `alt=""` or `aria-hidden=true`. An image in a named control needs none, unless it has a `role`, `tabindex`, `aria-hidden` or `title` of its own. An empty `alt` or `aria-label` conflicts with `role="img"`, `aria-hidden=false` or `tabindex`. |
 | `web.input-invalid` (unnamed dialog) | Give each `dialog` element and each element with a literal `dialog` or `alertdialog` role a nonblank `aria-labelledby`, `aria-label` or `title`. You can bind `aria-label` or `title` to state. To use a heading, reference its fixed `id` with `aria-labelledby`. A `dialog role="alertdialog"` with just `text "Discard changes?"` followed by `button "Cancel"` takes its name from the literal title. A blank `aria-label`, a `gap` on the dialog or a message after the button disables that fallback. |
 | `web.url-continuity` | Restore the removed page, or declare `redirect "<url>" -> <route>` for it in `routes`. A build with `--previous DIRECTORY` refuses a `pages=` URL the earlier build published unless this build publishes it, a literal route matches it or a declared redirect covers it. |
 | `web.environment`: inputs | Supply an existing readable app, manifest and source inputs. |
@@ -489,6 +496,10 @@ It uses uppercase hex for every byte except `/`. If that spelling differs from
 the canonical path, the static host redirects to the canonical path with HTTP
 308. For example, `/%61%20%62/%78` redirects to `/a%20b/x`. A route declared
 as `/%2B` needs no redirect.
+
+If all pages are children of one route and have fixed addresses, `routes.json`
+lists only the declared redirects. The static host finds the pages by their
+files. A page comes before a redirect with a parameter.
 
 The static host preserves the query when it matches a redirect in `routes.json`.
 Whether it decodes the path first depends on the redirect source.

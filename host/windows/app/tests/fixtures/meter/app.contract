@@ -84,4 +84,4 @@ component App:
       button "Save" press=keep testId="save"
       text (failed(saved) ? "Not saved" : `${stills} shown`) testId="stills"
       if shot != "":
-        image shot load=loaded testId="shot"
+        image shot alt="Camera still" load=loaded testId="shot"

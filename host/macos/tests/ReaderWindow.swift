@@ -270,7 +270,9 @@ extension ExactMacAppDelegate {
     precondition(
       !fresh.websiteDataStore.isPersistent
         && !fresh.preferences.javaScriptCanOpenWindowsAutomatically)
-    precondition(fresh.userContentController.userScripts.isEmpty)
+    // Only the script that every reader with scripts has. The earlier document left none.
+    let scripts = fresh.userContentController.userScripts.map(\.source)
+    precondition(scripts.count == 1 && scripts[0].contains("RTCPeerConnection"))
     precondition(fresh.defaultWebpagePreferences.allowsContentJavaScript)
     // A second request can still be loading when the first one's refill comes due.
     let held = HeldReaderNavigation()
@@ -288,7 +290,8 @@ extension ExactMacAppDelegate {
     precondition(blank.configuration.websiteDataStore !== fresh.websiteDataStore)
     precondition(blank.configuration.userContentController !== fresh.userContentController)
     precondition(blank.superview == nil && !blank.isLoading && blank.uiDelegate == nil)
-    precondition(blank.configuration.userContentController.userScripts.isEmpty)
+    precondition(
+      blank.configuration.userContentController.userScripts.map(\.source) == scripts)
     precondition(!blank.configuration.websiteDataStore.isPersistent)
     precondition(!blank.canGoBack)
     press("start")

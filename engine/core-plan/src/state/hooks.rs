@@ -478,6 +478,33 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some((id, None))
     }
 
+    fn evaluate_mounted(
+        &self,
+        ctx: Option<&Context<Value>>,
+        expr: exact_plan::Code,
+    ) -> Option<Value> {
+        let p = &*self.plan;
+        let Some(state) = self.state.as_ref() else {
+            return crate::computed::scalar_value(p, expr);
+        };
+        let steps = exact_core_eval::lower(&p.code_at(expr)).ok()?;
+        let changes = BTreeMap::new();
+        let mut image = Image::<DATA>::new(state, &changes);
+        if let Some(ctx) = ctx {
+            image.context = ctx.clone();
+        }
+        exact_core_eval::run(&steps, p, &mut image).ok()
+    }
+
+    /// The value now of the declaration that wins `style` on a mounted node.
+    pub fn mounted_style(&self, slot: SlotId, style: crate::vocab::StyleId) -> Option<Value> {
+        let (id, ctx) = self.mounted_context(slot)?;
+        let binding = node_bindings(&self.plan, &self.plan.node(id))
+            .filter(|b| b.is_style(style))
+            .last()?;
+        self.evaluate_mounted(ctx, binding.expr)
+    }
+
     /// Evaluate all currently mounted `Canvas` nodes whose declared surface is in `drawers`,
     /// returning `(slot_id, surface_name, arg_names, arg_values)` in document preorder.
     pub fn evaluate_canvas_surfaces(
@@ -489,7 +516,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if p.surfaces.is_empty() || drawers.is_empty() {
             return Vec::new();
         }
-        let changes = BTreeMap::new();
         let reader = self.core.reader();
         preorder(&reader, roots)
             .filter_map(|(_, slot)| {
@@ -507,18 +533,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 let mut values = Vec::with_capacity(surface.args.len as usize);
                 for arg_id in surface.args.iter() {
                     let arg = p.surface_arg(arg_id);
-                    let value = if let Some(state) = self.state.as_ref() {
-                        let steps = exact_core_eval::lower(&p.code_at(arg.expr)).ok()?;
-                        let mut image = Image::<DATA>::new(state, &changes);
-                        if let Some(ctx) = ctx {
-                            image.context = ctx.clone();
-                        }
-                        exact_core_eval::run(&steps, p, &mut image).ok()?
-                    } else {
-                        crate::computed::scalar_value(p, arg.expr)?
-                    };
                     names.push(p.str(arg.name).to_owned());
-                    values.push(value);
+                    values.push(self.evaluate_mounted(ctx, arg.expr)?);
                 }
                 Some((slot, name.to_owned(), names, values))
             })

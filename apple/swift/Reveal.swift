@@ -120,14 +120,13 @@ extension SessionView {
         }
         let next = moveScroll(scroll, id: key, kind: kind, measure: measure, aim: aim) {
           current, port, inset in
+          let (left, top) = (inset.left + credit.left, inset.top + credit.top)
           let x = revealOffset(
-            current.x, port.width,
-            inset.left, inset.right, credit.left, credit.right, padding.left, padding.right,
-            local.minX, local.maxX, (kind >> 2) & 3)
+            current.x, max(0, port.width - left - inset.right - credit.right), after: left,
+            padding.left, padding.right, local.minX, local.maxX, (kind >> 2) & 3)
           let y = revealOffset(
-            current.y, port.height,
-            inset.top, inset.bottom, credit.top, credit.bottom, padding.top, padding.bottom,
-            local.minY, local.maxY, kind & 3)
+            current.y, max(0, port.height - top - inset.bottom - credit.bottom), after: top,
+            padding.top, padding.bottom, local.minY, local.maxY, kind & 3)
           return (x, y)
         }
         rect = rect.offsetBy(dx: -next.x, dy: -next.y)
@@ -139,25 +138,3 @@ extension SessionView {
 }
 
 private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
-private func revealOffset(
-  _ current: CGFloat, _ size: CGFloat, _ low: CGFloat, _ high: CGFloat,
-  _ leadingCredit: CGFloat, _ trailingCredit: CGFloat, _ start: CGFloat, _ end: CGFloat,
-  _ minEdge: CGFloat, _ maxEdge: CGFloat, _ alignment: UInt32
-) -> CGFloat? {
-  let inset = low + leadingCredit
-  let port = max(0, size - inset - high - trailingCredit)
-  let spare = max(0, port - (maxEdge - minEdge))
-  let scale = start + end > spare ? spare / (start + end) : 1
-  let lo = minEdge - start * scale - inset
-  let hi = maxEdge + end * scale - inset
-  switch alignment {
-  case 0: return lo
-  case 1: return (lo + hi - port) / 2
-  case 2: return hi - port
-  default:
-    let before = lo < current
-    let after = hi > current + port
-    if before == after { return nil }
-    return before == (hi - lo <= port) ? lo : hi - port
-  }
-}

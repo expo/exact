@@ -107,7 +107,7 @@ export const sections: NavSection[] = [
           'highlight-the-spoken-text': 'Use the UTF-16 range reported by the voice to highlight the text being read aloud and clear the highlight when speech stops.',
           'port-a-label-scanner': 'Read the text in a label photo on an iPhone, iPad or Mac with the scanner module, and tune recognition for serial numbers or prose.',
           'keep-files-between-launches': "Write durable and cached files from app.ts, separate each account's files on iOS and import the files an Exact 2 app left behind.",
-          'send-a-batch-to-supabase-on-android': 'Use a guest login across app launches without passing either Supabase token to TypeScript.',
+          'send-a-batch-to-supabase-on-android': 'Keep a guest login, notes and photos in Supabase without passing either token to TypeScript.',
           'tell-a-refresh-from-a-relaunch': 'Compare a process identifier with a saved marker, so a reload of the app runtime does not look like a crash.',
           'choose-the-public-interface': 'Declare operations, records, events and views in module.contract, share a type between packages and carry 64-bit IDs as strings.',
           'read-a-page-from-a-local-module': 'Call a local module from a Contract resource, page through search results and refresh the current query.',

@@ -1239,7 +1239,7 @@ impl Loader<'_, '_> {
                 let linked = local::links_call(reader.name, slice, name, host);
                 let refused = reader.metadata.is_some_and(|m| m.refuses(slice, host));
                 if m.kind == ModuleKind::Surface
-                    || !crate::answers_in_tests(reader.name, &m.request)
+                    || !crate::answers_in_tests(reader.name, name, &m.request)
                     || !reader.operations.contains_key(name)
                     || refused
                     || linked && host == "linux"
@@ -1254,7 +1254,7 @@ impl Loader<'_, '_> {
                     "contract-module-target-unsupported",
                     "/packages",
                     reader.name,
-                    format!("Remove {name} from {} for `{host}` or choose a supported target. No app on {host} can call it.", reader.name),
+                    format!("Remove {name} from {} for `{host}` or choose a supported target. Contract cannot call it on {host}.", reader.name),
                 );
             }
         }

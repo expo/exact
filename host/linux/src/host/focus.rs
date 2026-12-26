@@ -1,6 +1,7 @@
 //! The control that the keys act on, the stops that the focus moves between, and what a
 //! control answers to.
 use super::*;
+use exact_scene::{state, Authored};
 
 impl<
         C: Calls,
@@ -77,6 +78,33 @@ impl<
     pub(super) fn inside(&self, node: u32, ancestor: u32) -> bool {
         std::iter::successors(self.snapshot.parent(node), |&id| self.snapshot.parent(id))
             .any(|id| id == ancestor)
+    }
+
+    /// Whether neither `node` nor a container around it is `display: none`.
+    pub fn displayed(&self, node: u32) -> bool {
+        let scene = &self.snapshot;
+        !std::iter::successors(Some(node), |&id| scene.parent(id)).any(|id| scene.display_none(id))
+    }
+
+    /// A section that closes over the focus gives it to its summary, or to nothing while the
+    /// summary is disabled.
+    pub fn leave_closed(&mut self) {
+        if let Some(button) = self.focus.and_then(|node| self.opener(node)) {
+            self.set_focus(Some(button).filter(|&button| self.enabled(button)));
+        }
+    }
+
+    /// The button that opens the closed section `node` is in: the one right before the content.
+    /// Of sections inside each other, the outermost closed one still shows its button.
+    pub fn opener(&self, node: u32) -> Option<u32> {
+        let scene = &self.snapshot;
+        let path = std::iter::successors(Some(node), |&id| scene.parent(id));
+        let content = path.filter(|&id| scene.display_none(id)).last()?;
+        let rows = &scene.item(scene.parent(content)?)?.children;
+        let at = rows.iter().position(|&id| id == content)?;
+        let button = *rows.get(at.checked_sub(1)?)?;
+        let (row, _) = scene.row::<Authored>(button)?;
+        (row.state & state::COLLAPSED != 0).then_some(button)
     }
 
     /// A control a keypad reaches by a key of its own: its `aria-keyshortcuts` names a

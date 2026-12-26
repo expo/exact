@@ -2,9 +2,9 @@
 
 use exact_fs::{
     open_data_file, resolve_sqlite, run, run_document, run_with_context, run_with_documents,
-    run_with_limits, AppDirectories, DocumentAccess, DocumentError, DocumentErrorKind,
-    DocumentLease, FsContext, FsError, FsOp, FsResult, FsRoots, LockTable, ResultLimits,
-    RESULT_LIMIT,
+    run_with_limits, stage_data_file, AppDirectories, DocumentAccess, DocumentError,
+    DocumentErrorKind, DocumentLease, FsContext, FsError, FsOp, FsResult, FsRoots, LockTable,
+    ResultLimits, RESULT_LIMIT,
 };
 use exact_grants::GrantSet;
 use std::fs::File;
@@ -101,6 +101,48 @@ fn seeded_a_data_file_is_a_regular_file_below_its_folder() {
         let moved = dir.path().join("moved");
         symlink(&folder, &moved).unwrap();
         assert!(open_data_file(&moved, "app:/data/clips/one").is_ok());
+    }
+}
+
+#[test]
+fn seeded_a_staged_data_file_replaces_its_target_only_when_published() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("app");
+    let stage = |name: &str| stage_data_file(&folder, name);
+    let clip = folder.join("clips/new/one");
+    // The folders above the file, and the app's own, are made on the way.
+    let mut staged = stage("app:/data/clips/new/one").unwrap();
+    staged.write_all(b"one").unwrap();
+    assert!(!clip.exists());
+    staged.publish().unwrap();
+    let mut dropped = stage("app:/data/clips/new/one").unwrap();
+    dropped.write_all(b"two").unwrap();
+    drop(dropped);
+    assert_eq!(std::fs::read(&clip).unwrap(), b"one");
+    assert_eq!(
+        std::fs::read_dir(clip.parent().unwrap()).unwrap().count(),
+        1
+    );
+    for name in [
+        "app:/data",
+        "app:/data/",
+        "app:/data/clips",
+        "app:/data/clips/new/one/two",
+        "app:/data/../secret",
+        "app:/data/a%2Fb",
+        "app:/cache/one",
+        "/one",
+    ] {
+        assert!(stage(name).is_err(), "{name}");
+    }
+    #[cfg(unix)]
+    {
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        std::os::unix::fs::symlink(&out, folder.join("link")).unwrap();
+        assert!(stage("app:/data/link/one").is_err());
+        assert!(stage("app:/data/link/new/one").is_err());
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
     }
 }
 

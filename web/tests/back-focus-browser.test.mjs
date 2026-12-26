@@ -161,6 +161,20 @@ component Page:
         expect(state.scope).not.toBe('other');
         expect([state.mine, state.at, state.left]).toEqual([1, undefined, undefined]);
       });
+      // A reload can bring the next publication, whose elements the saved places do not describe.
+      // It rewrites its own entry, and the one between still holds the places of A.
+      const served = {...sites[0]};
+      await visit(served, async page => {
+        await scroll(page);
+        await follow(page, 'Home from a', 'home');
+        await follow(page, 'B from home', 'b');
+        served.out = sites[1].out;
+        await page.reload();
+        await page.evaluate(() => history.go(-2));
+        await shown(page, 'a');
+        await focused(page, 'Page a');
+        expect(await page.getByTestId('box-a').evaluate(node => node.scrollTop)).toBe(0);
+      });
       await visit(sites[1], async page => {
         await follow(page, 'confidential', 'home');
         expect(await page.evaluate(() => navigation.currentEntry.getState().left.focus)).toEqual([]);
