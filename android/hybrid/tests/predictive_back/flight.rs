@@ -9,6 +9,7 @@ routes nav:
   photo "/photo/:id"
   box "/box"
   still "/still"
+  again "/again"
 
 component App:
   state large = false
@@ -18,7 +19,7 @@ component App:
   action show(id: number):
     nav = push(nav, path("photo", `${id}`))
   action again:
-    nav = push(nav, path("photo", "2"))
+    nav = push(nav, "/again")
   action open:
     nav = push(nav, "/box")
   action rest:
@@ -42,6 +43,8 @@ component App:
             column testId="photo" width="100%" height=200 sharedElement=`photo-${e.params.id}` background-color="#0000ff"
             button press=again testId="again":
               text `Photo ${e.params.id}`
+          elif e.name == "again":
+            column testId="photo" width="100%" height=200 sharedElement="photo-2" background-color="#0000ff"
           elif e.name == "still":
             button press=flip testId="flip" height=50:
               text "Flip"
