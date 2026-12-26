@@ -591,6 +591,27 @@ pub fn shared_elements(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::SharedElement)
 }
 
+/// Whether a `:hover` block writes something that a native host draws. It draws no
+/// `box-shadow` and no `outline`.
+pub fn hover_looks(plan: &Plan) -> bool {
+    use crate::vocab::StyleId as S;
+    let looks = plan.looks.iter().filter(|look| look.held() == 1);
+    let rows = looks.flat_map(|look| look.bindings.iter());
+    rows.filter_map(|id| plan.binding(id).style_id()).any(|id| {
+        matches!(
+            id,
+            S::BackgroundColor
+                | S::TextColor
+                | S::Opacity
+                | S::Scale
+                | S::BorderColorTop
+                | S::BorderColorRight
+                | S::BorderColorBottom
+                | S::BorderColorLeft
+        )
+    })
+}
+
 /// Whether an element declares the language of the texts in it.
 pub fn text_language(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Lang)

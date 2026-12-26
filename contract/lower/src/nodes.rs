@@ -9,8 +9,6 @@ use crate::state_looks::StateLooks;
 /// [`ElementStep::rows`] of a grouped list: its sections stand between it and its rows.
 const GROUPED: u8 = 3;
 
-const NO_CHILDREN: &Vec<Node> = &Vec::new();
-
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
     pub(super) group: Option<Box<fieldset::Group>>,
@@ -70,18 +68,18 @@ impl Lowerer<'_> {
                 *span,
             );
         }
-        let one_file = media::sources(
+        let (player_attrs, player_children) = media::sources(
             (tag, parent_tag),
             !positional.is_empty() || attrs.iter().any(|a| a.name == "src"),
             attrs,
             children,
             self.cx.shortcut_platform,
             *span,
-        )?;
-        let (attrs, children) = match &one_file {
-            Some(attrs) => (attrs, NO_CHILDREN),
-            None => (attrs, children),
-        };
+        )?
+        .unzip();
+        let attrs = player_attrs.as_ref().unwrap_or(attrs);
+        let written_children = children;
+        let children = player_children.as_ref().unwrap_or(children);
         let capture_omissions = self
             .sites
             .as_ref()
@@ -111,7 +109,6 @@ impl Lowerer<'_> {
             )?
             .unzip();
         let attrs = bar_attrs.as_ref().unwrap_or(attrs);
-        let written_children = children;
         let children = bar_children.as_ref().unwrap_or(children);
         // Two layout refusals the compiler can make without measuring
         // (LLP 1017 P1c; the measured ones are bake's). Conservative:
@@ -1355,6 +1352,8 @@ impl Lowerer<'_> {
             std::borrow::Cow::Owned(children)
         } else if option_text.is_some() {
             std::borrow::Cow::Borrowed(&[][..])
+        } else if let Some(children) = player_children {
+            std::borrow::Cow::Owned(children)
         } else {
             std::borrow::Cow::Borrowed(written_children.as_slice())
         };
