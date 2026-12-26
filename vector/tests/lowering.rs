@@ -355,6 +355,18 @@ fn a_bound_shape_draws_on_each_host_that_reads_it_from_the_scene() {
 }
 
 #[test]
+fn a_stroke_outside_a_drawing_binds_no_shape() {
+    for element in ["box stroke-width=n stroke-opacity=n", "text \"hi\" stroke-width=n"] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state n = 1\n  view:\n    column:\n      {element}\n      svg width=9 height=9:\n        circle r=2 stroke-width=1 fill=\"red\"\n"
+        ))
+        .unwrap();
+        assert!(plan.bindings.iter().any(|b| b.id == exact_svg_parse::StyleId::StrokeWidth as u16), "{element}");
+        assert!(!exact_vector::lower::binds_shapes(&plan), "{element}");
+    }
+}
+
+#[test]
 fn wire_limits_are_refused_before_encoding_and_boundaries_round_trip() {
     use exact_vector::record::{try_encode, Align, Cap, Join, Node, Record, Row, Shape};
 
