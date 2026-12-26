@@ -150,6 +150,33 @@ fn declared_tasks_deduplicate_physical_slots_and_emit_pre_scene_hook() {
     assert!(!out_mod.contains("invoke: exact_ibex_carrier_call"));
 }
 
+#[test]
+fn a_task_of_kind_module_reaches_its_handler_without_a_slot() {
+    let plan = sample_plan();
+    let mut manifest = contract::Manifest::default();
+    manifest.json = serde_json::json!({"background_tasks": [
+        { "id": "vehicle", "kind": "refresh", "handler": "refreshVehicle" },
+        { "id": "nights", "kind": "module", "handler": "drainOutbox" }
+    ]});
+    let ibc = valid_sample_ibc();
+    let tasks = prepare("com.example.dash", &manifest, &plan, Some(&ibc), false).unwrap();
+    let serves = "exactServeModuleTasks(self, [\"nights\": \"drainOutbox\", ]) { name, context in exactInvokeBundledBackgroundHandler(name, context) }";
+    let mut out = String::new();
+    emit_hooks(&mut out, &tasks, true);
+    assert!(out.contains(serves), "{out}");
+    assert!(!out.contains("(id: \"nights\""), "{out}");
+    let mut plain = String::new();
+    emit_hooks(&mut plain, &tasks[1..], true);
+    assert!(!plain.contains("exactServeModuleTasks"), "{plain}");
+
+    assert!(needs_launch(&tasks, true).is_ok() && needs_launch(&tasks[1..], false).is_ok());
+    let error = needs_launch(&tasks, false).unwrap_err().to_string();
+    assert!(
+        error.contains("\"nights\"") && error.contains("requires app.launch"),
+        "{error}"
+    );
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_separate() {
@@ -169,13 +196,15 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
     });
     let ibc = valid_sample_ibc();
     let tasks = prepare("com.example.dash", &manifest, &plan, Some(&ibc), false).unwrap();
+    manifest.json["background_tasks"][1]["kind"] = "module".into();
+    let own = prepare("com.example.dash", &manifest, &plan, Some(&ibc), false).unwrap();
 
     std::thread::scope(|scope| {
         let handles: Vec<_> = [false, true]
             .into_iter()
             .map(|separate| {
                 let sdk = &sdk;
-                let tasks = &tasks;
+                let (tasks, own) = (&tasks, &own);
                 scope.spawn(move || {
                     let dir = std::env::temp_dir().join(format!(
                         "exact-bg-hook-tc-{}-{}",
@@ -231,7 +260,8 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
                                  @MainActor func invokeAppModule(_ host: AppModuleHost, _ target: String, _ context: CallContext, _ bytes: Data, _ publish: @MainActor (Data) -> Bool = { _ in false }) async throws -> Data { Data() }\n",
                             );
                         }
-                        emit_hooks(&mut swift, tasks, app_modules);
+                        // Only an app with modules can have a task of kind `module`.
+                        emit_hooks(&mut swift, if app_modules { own } else { tasks }, app_modules);
                         let file = dir.join(format!("Links_{app_modules}.swift"));
                         fs::write(&file, &swift).unwrap();
                         let mut cmd = std::process::Command::new("xcrun");
@@ -261,7 +291,8 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
                             cmd.arg(root().join("modules/apple-runtime/ExactAppModules.swift"))
                                 .arg(root().join("modules/apple-runtime/ExactSDK.swift"))
                                 .arg(root().join("apple/native-views/NativeProviders.swift"))
-                                .arg(root().join("apple/background/BackgroundModules.swift"));
+                                .arg(root().join("apple/background/BackgroundModules.swift"))
+                                .arg(root().join("apple/background/ModuleTasks.swift"));
                         }
                         let out = cmd.arg(&file).output().expect("invoke xcrun swiftc");
                         let stderr = String::from_utf8_lossy(&out.stderr);

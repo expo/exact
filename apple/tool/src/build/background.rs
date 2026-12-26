@@ -23,6 +23,7 @@ impl SwiftHooks {
         manifest: &contract::Manifest,
         plan: &exact_plan::Plan,
         ibex_bytes: Option<&[u8]>,
+        launches: bool,
     ) -> Result<()> {
         self.background_tasks = prepare(
             bundle_id,
@@ -31,7 +32,7 @@ impl SwiftHooks {
             ibex_bytes,
             !matches!(self.delivery, DeliveryHooks::None),
         )?;
-        Ok(())
+        needs_launch(&self.background_tasks, launches)
     }
 }
 
@@ -81,10 +82,24 @@ pub(in crate::build) fn prepare(
     Ok(tasks)
 }
 
+/// Only a module that ran at launch can run a task of kind `module`.
+fn needs_launch(tasks: &[BackgroundTaskSpec], launches: bool) -> Result<()> {
+    let own = tasks.iter().find(|task| task.slot_identifier.is_none());
+    match own.filter(|_| !launches) {
+        Some(task) => Err(format!(
+            "background_tasks[{:?}] has kind \"module\", but no module that the app uses requires app.launch. Declare `requires app.launch` in the module that runs the task, and approve app.launch in the app's grants.",
+            task.id
+        )
+        .into()),
+        None => Ok(()),
+    }
+}
+
 /// Format the Swift tuple entries for `exactDeclaredBackgroundTasks`.
 pub(super) fn format_task_entries(tasks: &[BackgroundTaskSpec]) -> String {
     tasks
         .iter()
+        .filter(|t| t.slot_identifier.is_some())
         .map(|t| {
             let suffix =
                 physical_slot_suffix(t.processing, t.requires_network, t.requires_external_power);
@@ -117,6 +132,13 @@ pub(super) fn emit_hooks(out: &mut String, tasks: &[BackgroundTaskSpec], app_mod
             "  return exactRunBundledCarrier(handlerName, plan: plan, ibc: ibc, invoke: exact_ibex_carrier_call)\n",
         )
     };
+    let mut own = String::new();
+    for task in tasks.iter().filter(|t| t.slot_identifier.is_none()) {
+        let _ = write!(own, "{:?}: {:?}, ", task.id, task.handler);
+    }
+    if !own.is_empty() {
+        own = format!("    exactServeModuleTasks(self, [{own}]) {{ {invoke_args} }}\n");
+    }
     let _ = write!(
         out,
         "import BackgroundTasks\n\
@@ -141,6 +163,7 @@ pub(super) fn emit_hooks(out: &mut String, tasks: &[BackgroundTaskSpec], app_mod
          \x20     tasks: exactDeclaredBackgroundTasks,\n\
          \x20     invokeHandler: {{ {invoke_args} }}\n\
          \x20   )\n\
+         {own}\
          \x20   return true\n\
          \x20 }}\n\
          }}\n"
