@@ -1,10 +1,10 @@
 # LLP 1009: The GPU canvas
 
 **Type:** RFC
-**Status:** Partly built: the trait, its test stage and the iOS and macOS hosts
-**Systems:** a canvas's drawer (`gpu/surface`); its adapter to the frame thread (`game/surface`); the build's shader bake (`gpu/bake`); the Apple world table (`apple/world`)
+**Status:** Partly built: the trait, its test stage, the grid of text cells and the iOS and macOS hosts
+**Systems:** a canvas's drawer (`gpu/surface`); a grid of text cells for one (`gpu/cells`); its adapter to the frame thread (`game/surface`); the build's shader bake (`gpu/bake`); the Apple world table (`apple/world`)
 **Related:** LLP 1172 (P9, P11, P12); LLP 1183 D0 to D2; LLP 1187.000 A14; LLP 1221.000 D6
-**Governs:** `gpu/surface/`, `game/surface/`, `gpu/bake/src/surface.rs`, `apple/world/src/surface.rs`, `apple/tool/src/build/surface.rs`, `apps/surface-meter/`
+**Governs:** `gpu/surface/`, `gpu/cells/`, `game/surface/`, `gpu/bake/src/surface.rs`, `apple/world/src/surface.rs`, `apple/tool/src/build/surface.rs`, `apps/surface-meter/`
 
 ## Properties
 
@@ -13,6 +13,8 @@
 | `1009/rest-draws-nothing` | A surface that returned `Next::Rest` draws nothing until an input, a resize or a wake (D3). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-surface --test stage` | holds |
 | `1009/one-wake-one-draw` | Wakes before a draw ask for one draw together, and a wake during a draw asks for one more (D4). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-surface --test stage` | holds |
 | `1009/loss-redraws` | After a device loss `device` runs again and the picture is the same (D3). | `cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test metal_surface` | holds |
+| `1009/cells-upload-changes` | A grid uploads its changed rows and no others (D12). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
+| `1009/cells-keep-their-glyphs` | No cell shows the glyph of another, however many characters pass (D13). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
 
 ## Summary
 
@@ -85,7 +87,32 @@ is a shader that `draw` makes from WGSL.
 
 **D10. Render pipelines only.** Compute waits for a user.
 
-## 4. Hosts
+## 4. Text
+
+**D11. A surface draws text through the trait `Glyphs`.** It measures a monospaced font and draws one
+cluster in a family, weight, slant and pixel size, as coverage or in colour. `gpu/surface` declares it,
+and no host supplies one yet, so an app brings its own.
+
+**D12. `gpu/cells` is a grid of text cells for any `Surface`.** The 2D canvas is no short cut to one: a
+text operation for each cell would be about 2 MB a frame. The surface lists the grid's two pipelines
+beside its own and paints the grid in its pass.
+
+- A cell has 16 bytes: glyph, foreground, background and flags. The flags that LLP 1211.002's packed cell
+  has too are the same bits.
+- One instanced draw covers the backgrounds and one the glyphs. Both read the same buffer.
+- The rows are a ring in that buffer. At 200 by 60 cells a full screen uploads 192,000 bytes and a uniform
+  of 128, a changed row 3,200, a new line one row and the uniform, and a scroll by pixels the uniform alone.
+- A steady cursor asks for no draw. A blinking one asks for two a second, and for none without focus.
+- U+2500 to U+259F are drawn as shapes of the cell's exact size, so that they meet at its edges.
+
+**D13. The atlas has places of one size, and a place on the screen is never reused.** One texture holds
+coverage and grows to 2048 by 2048 pixels; one holds colour and grows to 1024 by 1024. A place counts the
+cells that show it. When a texture is full, the place that has been off the screen longest is reused. When
+the screen shows every place, a further glyph stays blank until one leaves. A wide character takes two
+cells and two places, so every place has the same size. The shader reads whole pixels, so the places need
+no gap between them.
+
+## 5. Hosts
 
 | Host | State |
 |---|---|

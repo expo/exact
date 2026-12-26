@@ -1192,4 +1192,5 @@ mod link_drag_tests;
 mod link_press_tests;
 mod local_drag_tests;
 mod pending_tests;
+mod requests_tests;
 mod split_tests;

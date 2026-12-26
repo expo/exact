@@ -381,6 +381,9 @@ pub struct Host<
     /// Whether the app last asked to show its window or to hide it.
     #[cfg(feature = "kept-window")]
     asked_window: Option<bool>,
+    /// Whether the app last asked to fill the display or to leave it.
+    #[cfg(feature = "full-screen")]
+    asked_screen: Option<bool>,
     /// What is presented no longer shows the session: a new frame is due.
     stale: bool,
     pub(crate) deliveries: u64,
@@ -1284,6 +1287,25 @@ impl<
     pub fn follow_kept(&mut self, focused: bool, kept: bool, restores: u16) -> Result<(), String> {
         let changed = self.engine.keep_window(focused, false, kept, restores);
         self.follow_page(changed)
+    }
+
+    /// Tell the app whether its window fills the display.
+    #[cfg(feature = "full-screen")]
+    pub fn follow_screen(&mut self, full: bool) -> Result<(), String> {
+        use exact_engine_api::{InsetViewport, WindowInsets};
+        let now = self.engine.viewport_sample();
+        let told = WindowInsets {
+            fullscreen: Some(full),
+            ..Default::default()
+        };
+        let told = self
+            .engine
+            .resize_with_window_insets(now.viewport(), now.safe_area, told);
+        match told {
+            Verdict::Idle => Ok(()),
+            Verdict::Accepted => self.settle(),
+            refused => Err(format!("full screen: {refused:?}")),
+        }
     }
 
     #[cfg(any(feature = "place", feature = "kept-window"))]

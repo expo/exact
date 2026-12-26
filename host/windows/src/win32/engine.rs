@@ -164,6 +164,8 @@ pub(super) fn engine<C: crate::Sources>(
         let mut input = targets.capture(Input::Tick);
         let mut pending = None;
         let mut minimized = false;
+        #[cfg(feature = "resident")]
+        let mut page = size;
         #[cfg(feature = "post-attention")]
         let mut minimized_at = 0;
         #[cfg(feature = "tray")]
@@ -208,6 +210,15 @@ pub(super) fn engine<C: crate::Sources>(
             targets.look.apply(&mut display, minimized)?;
             if app.animation.is_none() {
                 input = display.sample(input, &mut pending, || rx.try_recv().ok())?;
+            }
+            // `sample` can have taken a later size.
+            #[cfg(feature = "resident")]
+            {
+                match input.input {
+                    Input::Resize((w, h), _) if w != 0 && h != 0 => page = (w, h),
+                    _ => (),
+                }
+                display.host.follow_screen(targets.look.fills(page))?;
             }
             #[cfg(feature = "text-drag")]
             let down = outgoing::receive(handle, &mut display, &mut input);
@@ -274,6 +285,10 @@ pub(super) fn engine<C: crate::Sources>(
             #[cfg(feature = "resident")]
             if let Some(show) = display.host.take_window() {
                 resident::ask(handle, show);
+            }
+            #[cfg(feature = "resident")]
+            if let Some(full) = display.host.take_screen() {
+                resident::fill(handle, full);
             }
             #[cfg(feature = "post-attention")]
             if let Some(slot) = &targets.attention {

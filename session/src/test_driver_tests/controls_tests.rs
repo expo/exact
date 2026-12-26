@@ -51,7 +51,7 @@ component App:
     nav = push(nav, "detail")
 
   view:
-    main:
+    main navigationBack="back":
       for e in stack(nav) key=e.id:
         if e.name == "home":
           column navigationKey=`${e.id}`:

@@ -483,13 +483,24 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         admit(&plan(&page), &App::default()).unwrap()
     };
     assert_eq!(runner("focus(\"a\")"), Runner::Plain);
-    for call in ["blur()", "focus()", "close()"] {
+    for call in [
+        "blur()",
+        "focus()",
+        "close()",
+        "requestFullscreen()",
+        "exitFullscreen()",
+    ] {
         assert_eq!(runner(call), Runner::Standard, "{call}");
     }
     let row = using("scrollIntoView(\"rows\", 4, block=\"nearest\")");
     assert_eq!(
         row,
         "Windows does not run `scrollIntoView` with these arguments yet."
+    );
+    let element = using("requestFullscreen(\"rows\")");
+    assert_eq!(
+        element,
+        "Windows does not run `requestFullscreen` with these arguments yet."
     );
     // Nobody could bring back the window of an app that does not keep running.
     let hidden = using("hideWindow()");

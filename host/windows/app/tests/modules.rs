@@ -180,12 +180,15 @@ fn seeded_a_stream_that_never_pauses_leaves_the_page_in_use_until_its_gate_close
     appears(&ended.join("1"));
     page.says("at step 2");
     assert!(!ended.join("2").exists());
+    // Two resources that ask the same question show each value together.
+    page.says("at step 2, parted 0 times");
     click(&mut page.display, "spin");
     appears(&ended.join("2"));
     click(&mut page.display, "more");
     click(&mut page.display, "spin");
     // The value stays after the stream has ended, and the page acts on it once.
     page.says("Stopped of 3, 1 stops");
+    page.says("Stopped, parted 0 times");
     click(&mut page.display, "more");
     page.says("No turns of 4");
     appears(&ended.join("4"));

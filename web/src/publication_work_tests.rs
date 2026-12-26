@@ -411,7 +411,7 @@ component App:
   resource status = exactActivities() as shape Status
   view:
     column:
-      image "assets/icon.svg"
+      image "assets/icon.svg" alt="Status"
       text `${status.ready}`
 "#;
     let (_temp, request) = crate::regressions_tests::fixture(source);

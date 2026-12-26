@@ -195,7 +195,7 @@ pub(super) struct VectorPaintData {
     pub fill: (u32, u32, u32),
     pub stroke: (u32, u32, u32),
     #[cfg(exact_vectors)]
-    pub metrics: [f32; 3],
+    pub metrics: [f32; 4],
 }
 
 #[cfg(not(exact_core_no_std))]
@@ -269,7 +269,7 @@ pub(super) fn resolve_vector_paint(
     Ok(VectorPaintData {
         site: site.declaration,
         #[cfg(exact_vectors)]
-        metrics: paint.map_or([0.; 3], |p| core::array::from_fn(|i| p.vector_metrics[i])),
+        metrics: paint.map_or([0.; 4], |p| [0, 1, 2, 9].map(|i| p.vector_metrics[i])),
         current,
         fill,
         stroke,
@@ -344,6 +344,7 @@ pub(super) fn project_vector_paint(
             data.metrics[0],
             data.metrics[1],
             data.metrics[2],
+            data.metrics[3],
         ),
         path,
     );

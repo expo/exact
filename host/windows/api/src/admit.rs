@@ -383,6 +383,8 @@ const COMMANDS: &[(&str, u64)] = &[
     ("close", 0),
     ("close", 1),
     ("hideWindow", 0),
+    ("requestFullscreen", 0),
+    ("exitFullscreen", 0),
     ("blur", 0),
     ("copyText", 1),
     ("openURL", 1),
