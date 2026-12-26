@@ -1102,6 +1102,10 @@ use Count from "exact:content"
 
 type Page = { platform: string }
 
+routes nav:
+  home "/" render=build
+  notes "/notes" render=build
+
 component App:
   resource page = exactPage() as shape Page
   state unread = 128
