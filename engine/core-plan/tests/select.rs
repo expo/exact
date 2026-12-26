@@ -157,9 +157,9 @@ fn a_host_shows_headings_and_second_lines_or_refuses_them_by_name() {
     for host in [UIKit, AppKit] {
         assert!(refused(host).is_empty(), "{:?}", refused(host));
     }
-    for host in [AndroidCanvas, Gtk] {
-        assert_eq!(refused(host), ["select.optgroup", "select.option.subtitle"]);
-    }
+    let names = ["select.optgroup", "select.option.subtitle"];
+    assert_eq!(refused(AndroidCanvas), names);
+    assert_eq!(refused(Gtk), [&names[..], &["select.options"]].concat());
     // The iOS and Android builds admit their plans here.
     let fixed = compile(
         r#"component App:
@@ -173,7 +173,5 @@ fn a_host_shows_headings_and_second_lines_or_refuses_them_by_name() {
     );
     exact_core_link::admit_ios(&fixed, false).unwrap();
     let error = exact_core_link::emit_android(&fixed).unwrap_err();
-    for key in ["select.optgroup", "select.option.subtitle"] {
-        assert!(error.contains(key), "{error}");
-    }
+    assert!(names.iter().all(|key| error.contains(key)), "{error}");
 }
