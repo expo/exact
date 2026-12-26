@@ -24,16 +24,18 @@ function readerPart(text,limit){
   const {read}=new TextEncoder().encodeInto(text,new Uint8Array(limit));
   if(read===text.length)return text;
   let end=text.lastIndexOf('\n',read);
-  while(text[end-1]==='\n')end--;
-  if(end>=0)return text.slice(0,end);
+  for(let at;(at=end-(text[end-1]==='\r'))>0&&text[at-1]==='\n';)end=at-1;
+  if(end>0)return text.slice(0,end);
 }
 // The rest of a text over the limit, as its source. The line break before it ends the last
-// line above, so a selection across both has it.
+// line above, so a selection across both has it. A table ends without one.
 function pushRest(rows,text,end,key){
+  const table=rows.at(-1)?.tag==='div';
   let last=rows;
-  while(last.at(-1)?.children)last=last.at(-1).children;
+  // An item without text has only its marker, a `span`.
+  while(last.at(-1)?.children&&last.at(-1).tag!=='span')last=last.at(-1).children;
   const attrs={style:'white-space:pre-wrap;'};
-  last.push({tag:'span',key:'break-'+key,attrs,text:'\n',range:[end,end+1]});
+  if(!table)last.push({tag:'span',key:'break-'+key,attrs,text:'\n',range:[end,end+1]});
   rows.push({tag:'div',key:'rest-'+key,attrs,text:text.slice(end+1),range:[end+1,text.length]});
 }
 // The keyed element owns its current source and rendered result. Removing
@@ -58,15 +60,20 @@ function patchMarkdown(node,{text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*at
   if(liveReader&&node._markdown!==undefined&&range)
     queueMicrotask(()=>clearSource(preview,range));/*}else{*//*}preview*/
   const part=liveReader?readerPart(text,/*editor{*/links||tables?65536:/*}else{*//*}editor*/16384):undefined;
-  const children=part!==undefined&&liveMarkdown(part,key/*mapped{*/,mapped/*}else{*//*}mapped*//*editor{*/,links,tables/*}else{*//*}editor*//*atoms{*/,node._atoms/*}else{*//*}atoms*/);
+  let children=part!==undefined&&liveMarkdown(part,key/*mapped{*/,mapped/*}else{*//*}mapped*//*editor{*/,links,tables/*}else{*//*}editor*//*atoms{*/,node._atoms/*}else{*//*}atoms*/);
   node._markdown=liveReader?text:undefined;
   node._text=null;
   if(children&&part.length<text.length/*editor{*/&&links!==1/*}else{*//*}editor*/)pushRest(children,text,part.length,key);
   /*editor{*/if(children&&links===1){
     const caption=readerCaption(children).trim().split('\n',1)[0];
-    node._rows=node._ranges=null;
-    node.title=caption;node.textContent=caption;
-    return;
+    node.title=caption;
+    if(caption||part===text){
+      node._rows=node._ranges=null;
+      node.textContent=caption;
+      return;
+    }
+    // No line within the limit has words.
+    children=undefined;
   }/*}else{*//*}editor*//*ranges{*/
   /*mapped{*/if(mapped)/*}else{*//*}mapped*/node._ranges=children&&leaves(children).map(({text,range})=>[text.length,...range]);/*}else{*//*}ranges*/
   if(children){

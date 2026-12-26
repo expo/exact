@@ -785,16 +785,21 @@ test.each(engines)('%s: changing Markdown and its field keep the lists, quotes a
 
 test.each(engines)('%s: Markdown is formatted up to its limit in bytes, and the rest stays source',async engine=>{
   const app=mkdtempSync(join(tmpdir(),'exact-long-markdown-')),out=join(app,'site');
+  // Fills `limit` bytes, with `end` as the last of them.
+  const fill=(limit,end)=>'p'.repeat(limit-end.length-1)+'\n'+end;
+  const windows=fill(16384,'a\r\n\r\n\r\n')+'z';
   let browser,server;
   try{
     writeFileSync(join(app,'app.json'),JSON.stringify({name:'Notes',app:{name:'Notes',id:'dev.exact.notes'},
-      data:['markdown-tables'],web_live_markdown:true,web_styled_markdown:true}));
+      data:['markdown-tables','markdown-preview'],web_live_markdown:true,web_styled_markdown:true}));
     writeFileSync(join(app,'app.contract'),`component App:
   state open = false
   state body = ""
   state selected = ""
   action show:
     open = true
+  action windows:
+    body = ${JSON.stringify(windows).replaceAll('\\r','\\u000d')}
   action pick(s: Selection):
     selected = s.start.toString() + "/" + s.end.toString() + " " + s.text
   view:
@@ -804,6 +809,8 @@ test.each(engines)('%s: Markdown is formatted up to its limit in bytes, and the 
         textarea aria-label="Draft" markup="markdown" bind=body
       text body testId="live" markup="markdown" user-select="text" selectionchange=pick
       text body testId="table" markup="markdown" data-markdown-tables="true"
+      text body testId="preview" markup="markdown" data-markdown-preview="true"
+      button "Windows" press=windows
       text selected testId="selected"
 `);
     const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
@@ -867,6 +874,21 @@ test.each(engines)('%s: Markdown is formatted up to its limit in bytes, and the 
     expect(await cells()).toEqual([401,800]);
     await put('|'+'a|'.repeat(300)+'\n|'+'-|'.repeat(300)+'\n'+'|x|\n'.repeat(300));
     expect(await cells()).toEqual([301,300]);
+
+    // The break before the rest is outside a table and the marker of an item.
+    const tail=node=>node.evaluate(n=>[n.querySelector('table')?.textContent,n.lastElementChild.textContent]);
+    await put(fill(65536,'| a | b |\n|---|---|\n')+'| 1 | 2 |');
+    expect(await tail(table)).toEqual(['ab','| 1 | 2 |']);
+    await put(fill(16384,'- a\n- \n')+'- b');
+    expect(await live.locator('li').last().evaluate(n=>[n.firstElementChild.textContent,n.textContent])).toEqual(['','\n']);
+    // Blank lines at the limit belong to the rest, also with CRLF.
+    await page.getByRole('button',{name:'Windows'}).click();
+    expect((await tail(live))[1]).toBe('\r\n\r\nz');
+    // A preview without words before the limit shows the source.
+    for(const start of ['\n','```\n']){
+      await put(start+'b'.repeat(65536));
+      expect((await text(page.getByTestId('preview'))).slice(0,start.length+1)).toBe(start+'b');
+    }
     expect(errors).toEqual([]);
   }finally{
     server?.close();
