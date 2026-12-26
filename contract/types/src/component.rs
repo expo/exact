@@ -915,6 +915,9 @@ fn refine_element_handlers(
     let file = control == Some("file");
     let range = control == Some("range");
     let choice = match control {
+        Some("select") if contract_syntax::select_multiple(tag, attrs) => {
+            Ty::List(Box::new(Ty::String))
+        }
         Some("select") => crate::ids::choice_ty(attrs, scope, shapes),
         _ => Ty::String,
     };
@@ -1018,7 +1021,16 @@ fn refine_element_handlers(
                     | "resize" => vec![Ty::Number, Ty::Number],
                     "transformgeometry" => vec![Ty::Number; 4],
                     "transformrelease" => vec![Ty::Number; 6],
-                    "reorderdrop" => vec![Ty::String, Ty::Option(Box::new(Ty::String))],
+                    "reorderdrop" => {
+                        let taken = ct.actions[ai].get(args.len()..).unwrap_or_default();
+                        let keys = matches!(taken.first(), Some(Ty::List(_)));
+                        let item = if keys {
+                            Ty::List(Box::new(Ty::String))
+                        } else {
+                            Ty::String
+                        };
+                        vec![item, Ty::Option(Box::new(Ty::String))]
+                    }
                     _ => vec![],
                 };
                 if matches!(event, "press" | "delete")

@@ -208,7 +208,8 @@ pub(super) fn open(
         && !(page.disabled_fieldset && matches!(tag, "input" | "textarea" | "select" | "button"));
     let kind = crate::control::row_kind(plan, site.0 as usize, &authored);
     let handles = |event| plan.events(&authored).any(|kind| kind == event);
-    page.media.hear(plan, &authored, node.props, census);
+    page.media
+        .hear(plan, (site.0 as usize, &authored), node.props, census);
     let reader = handles(exact_plan::EventKind::Input) || handles(exact_plan::EventKind::Change);
     let text_reader = kind == 2 && matches!(tag, "input" | "textarea") && reader;
     if plan.router.is_some()
@@ -421,7 +422,7 @@ pub(super) fn open(
         (NodeType::TextInput, _) => Some("textbox"),
         (NodeType::Pressable, _) => Some(if pressable { "button" } else { "link" }),
         (NodeType::Control, "progress") => Some("progressbar"),
-        (NodeType::Control, "select") => Some(nodes::SELECT_ROLE),
+        (NodeType::Control, "select") => Some(nodes::select_role(plan, site.0 as usize)),
         (NodeType::Control, _) => Some("button"),
         _ => None,
     };
@@ -785,7 +786,7 @@ pub(super) fn open(
             *live,
         ));
     }
-    if tag == "select" {
+    if tag == "select" && !nodes::several(plan, site.0 as usize) {
         let chosen = runner.select_chosen(node.id).map(|choice| choice.view);
         page.selected_options.extend(chosen);
         page.html.push_str(&format!(

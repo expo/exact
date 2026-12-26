@@ -39,6 +39,39 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
             }
         }
     }
+    let reader = match target {
+        "ios" => "iOS",
+        "macos" => "macOS",
+        "android" => "Android",
+        "linux" => "Linux",
+        _ => return uses,
+    };
+    let silent = |prop| match target {
+        // Android has no field for it.
+        "android" => prop == PropId::AccessibilityReadOnly,
+        // Neither GTK nor AccessKit passes these numbers to AT-SPI.
+        "linux" => matches!(
+            prop,
+            PropId::AccessibilityRowCount
+                | PropId::AccessibilityColCount
+                | PropId::AccessibilityRowIndex
+                | PropId::AccessibilityColIndex
+        ),
+        _ => true,
+    };
+    for (index, node) in plan.nodes.iter().enumerate() {
+        for id in node.bindings.iter() {
+            let binding = plan.binding(id);
+            let Some(prop) = PropId::from_wire(binding.id).filter(|&prop| binding.is_prop(prop))
+            else {
+                continue;
+            };
+            if let Some(attr) = prop.widget_aria().filter(|_| silent(prop)) {
+                let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
+                uses.push((site, format!("{reader} does not tell its screen reader about `{}`. What people need to know there belongs in the `aria-label` of the element.", attr.name)));
+            }
+        }
+    }
     if target != "android" {
         return uses;
     }
@@ -503,6 +536,7 @@ pub(crate) fn check_saved_host_support(
     errors.extend(crate::share::refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
     errors.extend(value_refusals(plan, target, None));
+    errors.extend(group_drop_refusals(plan, target, None));
     errors.extend(status_place_refusals(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
@@ -553,6 +587,30 @@ fn route_result_refusal(
         message: format!("`{target}` cannot deliver `result=` on push or back. Open a visit-local `dialog` and pass the action directly."),
         span: sites.and_then(|s| s.actions.get(row.action.0 as usize)).map_or(Span::default(), |a| a.span),
     }.into())
+}
+
+/// Only the lists of iOS and macOS lift their selected rows together.
+fn group_drop_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    let refusal = |(index, node): (usize, exact_plan::NodesRow)| {
+        let drops = |id: &_| plan.handler(*id).event == exact_plan::EventKind::Reorderdrop;
+        let id = node.handlers.iter().find(drops)?;
+        if !exact_core_plan::lists::drops_several(plan, &node) {
+            return None;
+        }
+        let name = plan.str(plan.action(plan.handler(id).action).name);
+        let site = exact_core_plan::AdmissionSite::Handler(NodesId(index as u32), id);
+        let source = map.and_then(|m| m.admission_source(plan, site));
+        let refusal = contract_lower::LowerError {
+            id: "lower-handler-type",
+            span: source.map_or(Span::default(), |(_, span)| span),
+            message: format!("`{target}` moves one row at a time, so `reorderdrop={name}` cannot take `string[]`. Take the key of the row, `action {name}(key: string, before: string?)`, or target iOS or macOS."),
+        };
+        Some(refusal.into())
+    };
+    if matches!(target, "ios" | "macos") {
+        return Vec::new();
+    }
+    plan.nodes.iter().enumerate().filter_map(refusal).collect()
 }
 
 fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
@@ -644,6 +702,7 @@ impl SourceMap {
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         errors.extend(crate::share::refusals(full, target, Some(map)));
         errors.extend(value_refusals(full, target, Some(map)));
+        errors.extend(group_drop_refusals(full, target, Some(map)));
         errors.extend(status_place_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })

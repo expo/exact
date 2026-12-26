@@ -238,6 +238,14 @@ impl Ty {
     pub fn list_action(params: &[Self]) -> bool {
         matches!(params, [Self::Record(name)] if name == "ListActionEvent")
     }
+
+    /// What `reorderdrop` supplies: the key of one row, or those of all the rows that move, and
+    /// the key of the row in front of which they land.
+    pub fn reorder_drop(params: &[Self]) -> bool {
+        let string = |ty: &Self| *ty == Self::String;
+        matches!(params, [item, Self::Option(before)] if string(before)
+            && (string(item) || matches!(item, Self::List(key) if string(key))))
+    }
 }
 
 /// Whether an action whose parameters are `params` (its bound arguments
@@ -278,6 +286,9 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
         ("change" | "input", Some("range")) => one("value", "number", "the range's new `value`"),
         ("change" | "input", Some("file")) => one("files", "Picked[]", "the picked `files`"),
         ("change" | "input", Some("select")) => one("value", "string", "the select's new `value`"),
+        ("change", Some("select multiple")) => {
+            one("values", "string[]", "the chosen options' values")
+        }
         ("compositionstart", _) => one(
             "value",
             "string",

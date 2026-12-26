@@ -167,6 +167,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     {
         "aria-actions requires --cfg exact_native --cfg exact_access_actions"
     } else if cfg!(target_os = "android")
+        && !(native && cfg!(exact_access_sets))
+        && exact_core_plan::access_sets(plan)
+    {
+        "An app's own list box, tree or grid requires --cfg exact_native --cfg exact_access_sets"
+    } else if cfg!(target_os = "android")
         && !(native && cfg!(exact_android_shortcuts))
         && exact_core_plan::key_shortcuts(plan)
     {
@@ -205,7 +210,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     } else if !(native && cfg!(exact_hrefs)) && link::plan_uses_hrefs(plan) {
         "Android external links require --cfg exact_native --cfg exact_hrefs"
     } else if !(native && cfg!(exact_composition)) && link::plan_uses_composition(plan) {
-        "Rebuild the Android host with compositionstart and compositionend."
+        "Rebuild the Android host with compositionstart, compositionend and isComposing."
     } else if !(native && cfg!(exact_geometry_observers)) && link::plan_uses_resize(plan) {
         "Android resize requires --cfg exact_native --cfg exact_geometry_observers"
     } else if !(native && cfg!(exact_field_sizing)) && link::plan_uses_growing_textarea(plan) {

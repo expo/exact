@@ -197,8 +197,10 @@ copy-output = []
 text-export = ["exact-core-plan/text-export"]
 range-text = ["exact-core-plan/range-text"]
 clipboard = ["providers", "dep:exact-pkg-clipboard"]
-# `readText` from the clipboard package, for an app that calls it.
-clipboard-read = ["providers"]
+# The clipboard package, for an app that calls more of it than `writeText`.
+clipboard-read = ["providers", "exact-core-engine/clipboard-order"]
+# `writeHtml` and `writeUrl`, with the sanitizer.
+clipboard-rich = ["clipboard-read", "dep:exact-pkg-clipboard"]
 notifications = ["providers"]
 camera = ["providers", "dep:gstreamer", "dep:gstreamer-app"]
 providers = ["desktop", "services", "dep:qrcodegen", "exact-linux-api/providers"]
@@ -217,6 +219,9 @@ glass-trial = ["desktop"]
 transfers = ["rustix/process", "dep:tempfile", "dep:scraper", "commands", "exact-linux-api/transfers", "drag-source"]
 # Pages in an `iframe`. WebKitGTK opens with the first one (LLP 1231.000 D20).
 reader = ["desktop", "exact-linux-api/reader", "exact-core-engine/document-reader", "dep:tempfile", "dep:libloading"]
+# Canvases that the app's own Rust types draw, from the library that the build puts beside the
+# app (LLP 1009).
+surfaces = ["desktop", "exact-linux-api/surfaces", "dep:libloading"]
 guest-trial = ["reader", "dep:getrandom", "exact-linux-api/bundled-page"]
 page-activities = ["vulkan-canvas", "guest-trial", "exact-linux-api/page-activities"]
 world-trial = ["desktop"]
