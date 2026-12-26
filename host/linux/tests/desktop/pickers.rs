@@ -400,7 +400,7 @@ fn new_file_options_leave_an_open_dialog_alone() {
     assert_eq!(field.button.label().as_deref(), Some("Cancel selection"));
     field.button.emit_clicked();
     assert_eq!(field.button.label().as_deref(), Some("Attach"));
-    parent.close();
+    glib::MainContext::default().block_on(native::destroy(&parent));
 }
 
 #[test]

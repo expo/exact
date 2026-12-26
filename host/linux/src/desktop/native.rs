@@ -368,6 +368,10 @@ pub(super) async fn destroy(window: &Window) {
         let timeout = glib::timeout_future(std::time::Duration::from_millis(limit));
         let _ = select(unmapped, timeout).await;
         surface.disconnect(handler);
+        // A file dialog or a link asks the display for the window's handle. GTK does not keep the
+        // window for the answer, and reads its surface then. Take the answer before both go.
+        surface.display().sync();
+        glib::timeout_future_with_priority(glib::Priority::LOW, std::time::Duration::ZERO).await;
     }
     window.destroy();
 }

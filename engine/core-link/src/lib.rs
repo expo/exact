@@ -27,7 +27,7 @@ mod development;
 #[cfg(feature = "desktop")]
 mod dynamic_desktop;
 #[cfg(feature = "desktop")]
-pub use dynamic_desktop::dynamic_desktop;
+pub use dynamic_desktop::{dynamic_desktop, STATUS_COLUMNS};
 mod fonts;
 mod grid;
 mod layout;
