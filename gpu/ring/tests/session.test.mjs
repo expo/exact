@@ -308,6 +308,13 @@ const checks = {
       assert.equal(c.width, 4); assert.equal(c.height, 4); await drain(d); d.free();
     }
   },
+  async alphaMode() {
+    const old = gpu(), next = gpu(), modes = [], d = new RingDevice(old.raw, { request: async () => next.raw });
+    const c = { width: 4, height: 4, getContext: () => ({ configure: ({ alphaMode }) => modes.push(alphaMode), unconfigure() {} }) };
+    await d.attach(0, c, 'premultiplied'); await d.resize(0, 8, 8); old.raw.destroy(); await d.lost(); await d.recover();
+    await d.attach(1, c); d.free();
+    assert.deepEqual(modes, ['premultiplied', 'premultiplied', 'premultiplied', 'opaque'], 'a surface keeps its alpha mode, and is opaque without one');
+  },
   async recoveryFree() {
     const old = gpu(), next = gpu(), request = deferred(), d = new RingDevice(old.raw, { request: () => request.promise });
     old.raw.destroy(); await d.lost(); const recovery = d.recover(); d.free(); request.resolve(next.raw);
