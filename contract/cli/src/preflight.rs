@@ -824,10 +824,10 @@ impl ModuleRequirements {
                                 file: issues.path.into(),
                                 pointer: pointer.into(),
                                 remedy: if browser && slice_name == local::webview::BROWSER {
-                                    crate::module_targets::browser_refusal(target)
+                                    crate::module_targets::browser_refusal(target) + &kept
                                 } else {
-                                    format!("`{name}` does not support the `{slice_name}` slice on `{target}`. {reason}")
-                                } + &kept,
+                                    format!("`{name}` does not support the `{slice_name}` slice on `{target}`. {reason}{kept}")
+                                },
                                 name: Some(name.into()),
                                 call: call.map(|(file, span)| Box::new((file.into(), span))),
                             });
