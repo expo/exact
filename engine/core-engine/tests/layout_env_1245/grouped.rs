@@ -1056,6 +1056,8 @@ component App:
 
 #[path = "grouped/card_inset.rs"]
 mod card_inset;
+#[path = "grouped/footers.rs"]
+mod footers;
 #[path = "grouped/labels.rs"]
 mod labels;
 #[path = "grouped/route_scroll.rs"]

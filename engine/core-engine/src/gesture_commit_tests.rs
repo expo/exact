@@ -236,6 +236,70 @@ fn a_positionless_double_tap_runs_only_a_fully_bound_action() {
 }
 
 #[test]
+fn a_hover_hands_its_box_only_to_an_action_that_takes_it() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state result = 0
+  action enter(inside: bool):
+    result = inside ? 1 : 2
+  action show(id: number, inside: bool, e: HoverEvent):
+    result = inside && e.pointerType == "pen" ? id + e.x + e.width : e.width
+  view:
+    column:
+      view testId="plain" height=80 hover=enter
+      view testId="photo" height=80 hover=show(1000)
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    for (name, kind, value, verdict, result) in [
+        ("plain", NativeEvent::HoverEnter, "", Verdict::Accepted, 1.),
+        ("plain", NativeEvent::HoverLeave, "", Verdict::Accepted, 2.),
+        (
+            "photo",
+            NativeEvent::HoverEnter,
+            "4,5,30,20,1",
+            Verdict::Accepted,
+            1034.,
+        ),
+        (
+            "photo",
+            NativeEvent::HoverEnter,
+            "4,5,30",
+            Verdict::AppRefused,
+            1034.,
+        ),
+        (
+            "photo",
+            NativeEvent::HoverEnter,
+            "4,5,30,20,0",
+            Verdict::Accepted,
+            30.,
+        ),
+        ("photo", NativeEvent::HoverLeave, "", Verdict::Accepted, 0.),
+    ] {
+        let node = host.node(name);
+        let generation = host.scene.item(node).unwrap().node.generation;
+        let event = Event::Native {
+            target: Target::new(host.scene.header.revision, node, generation),
+            kind,
+            request: 0,
+            value: value.into(),
+        };
+        assert_eq!(host.engine.post(event), Verdict::Queued);
+        assert_eq!(host.engine.run(), verdict, "{name} {value}");
+        assert_eq!(
+            host.engine.slot_by_name("result"),
+            Some(&Value::Number(result)),
+            "{name} {value}"
+        );
+    }
+}
+
+#[test]
 fn a_pan_release_hands_its_event_only_to_an_action_that_takes_it() {
     use crate::failure_tests::{Host, Op};
     let plan = contract::compile(

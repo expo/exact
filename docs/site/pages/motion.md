@@ -397,7 +397,7 @@ To keep the tapped point under the finger when zooming from 1× to 2.6×, add 1.
 
 | Clause, with its defaults (times in seconds) | Handler | The action receives |
 | --- | --- | --- |
-| `swipe(right\|left\|both, knee=64, resistance=0.2, commit=…, scroll=directional)` | `swiperight`, `swipeleft` | Nothing |
+| `swipe(right\|left\|both, knee=64, resistance=0.2, commit=…, cancel-press=…, scroll=directional)` | `swiperight`, `swipeleft` | Nothing |
 | `detents(translate, d0, d1, ..., resistance=0.2, scroll=directional)` | `detentrelease` | Target, velocity |
 | `detents(height, d0, d1, ...)`, `height-drag(min=0, max=600, detents=a b c, scroll=block)` | `heightrelease` | Height, velocity |
 | `photo-transform(min-scale=1, max-scale=4, cx=0, cy=0, scroll=block)` | `transformrelease` | x, y, scale, and their three velocities |
@@ -417,6 +417,24 @@ To let the distance follow the width of the element, write it as a percentage: w
 Omit `commit` to return to the starting position. On iOS, macOS, Android and the web, the element follows your finger or the mouse. With reduced motion on, it jumps directly to its target on release or cancellation. Turning on reduced motion during a return finishes it immediately. The threshold stays the same. A 40-point swipe calls neither handler and a 90-point swipe calls one. Linux restores the starting position on release regardless of `commit`.
 
 A drag that starts on a button moves the element without pressing the button. The button can be inside the element or around it. On iOS and the web, a finger or mouse that moves less than 10 pixels can still press the button, and the release action also runs once the drag has begun (after 4 pixels, or the clause's `slop`). On iOS, a short flick that sends the element 10 points or more away does not press it, and a `swipe(...)` that does not commit does. On Android, a finger that moves past the system's touch slop presses nothing. On macOS, neither does a mouse that moves more than 4 pixels. On Linux, a drag or a swipe takes the press as soon as it begins.
+
+On the web, `cancel-press=knee` in a `swipe(...)` lets the press of a button last until the drag reaches the knee. With this flashcard, a mouse that turns back after 40 pixels still shows the answer. One that goes past 64 and returns does nothing, and a release past 64 only grades:
+
+```contract
+component Card:
+  state result = "Question"
+  action show:
+    result = "Answer"
+  action grade(value: string):
+    result = value
+  view:
+    column:
+      box width="100%" height=160 gesture="swipe(both, knee=64, cancel-press=knee)" swipeleft=grade("Again") swiperight=grade("Good"):
+        button "Show answer" press=show width="100%" height=160
+      text result
+```
+
+A finger that drags 40 pixels presses nothing on the web, with or without the option, because the browser sends no click after it. `cancel-press` has no default. iOS, macOS, Android and Linux refuse it with `prop.gesture.cancel-press`: leave it out there. Write it in the app's source, not in text that arrives with data.
 
 On macOS, hold the button of the mouse or trackpad to swipe. A two-finger swipe scrolls instead, or shows the actions of a list row.
 

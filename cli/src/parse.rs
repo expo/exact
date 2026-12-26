@@ -301,6 +301,7 @@ fn declared(grammar: &Grammar, op: Option<&OpSpec>, word: &str) -> bool {
 /// A value read as its declared type; a path must name a file under `cwd`.
 fn read_arg(spec: &ArgSpec, value: &str, cwd: &Path) -> Result<Arg, String> {
     match (spec.kind, spec.range) {
+        (ArgKind::String, _) if spec.many => Ok(Arg::Strings(vec![value.to_string()])),
         (ArgKind::String, _) => Ok(Arg::String(value.to_string())),
         (ArgKind::Integer, Some((min, max))) => match value.parse() {
             Ok(n) if (min..=max).contains(&n) => Ok(Arg::Integer(n)),
@@ -332,17 +333,21 @@ fn read_args<'a>(
                 .actual(format!("`{}`", line.argv[first + 1..=last + 1].join(" ")))
                 .fix(help_fix(Some(op.verb)))
         };
-        let Entry::Vacant(entry) = args.entry(name) else {
-            let msg = format!("`--{name}` is given twice");
-            errors.push(refuse(ids::CLI_UNEXPECTED_ARGUMENT, msg, expected()));
-            continue;
+        let slot = match args.entry(name) {
+            // A malformed or missing value still counts as an occurrence.
+            Entry::Vacant(entry) => entry.insert(None),
+            Entry::Occupied(entry) if spec.many => entry.into_mut(),
+            Entry::Occupied(_) => {
+                let msg = format!("`--{name}` is given twice");
+                errors.push(refuse(ids::CLI_UNEXPECTED_ARGUMENT, msg, expected()));
+                continue;
+            }
         };
-        // A malformed or missing value still counts as an occurrence.
-        let slot = entry.insert(None);
         if let Some(value) = value {
-            match read_arg(spec, value, cwd) {
-                Ok(arg) => *slot = Some(arg),
-                Err(want) => {
+            match (read_arg(spec, value, cwd), &mut *slot) {
+                (Ok(Arg::Strings(mut more)), Some(Arg::Strings(all))) => all.append(&mut more),
+                (Ok(arg), slot) => *slot = Some(arg),
+                (Err(want), _) => {
                     let value = if first == last {
                         value
                     } else {
@@ -641,16 +646,28 @@ mod tests {
                     help: "h",
                 }),
             ),
-            op(
-                "test",
-                &["web"],
-                Some(TargetSpec {
-                    name: "file",
-                    required: false,
+            OpSpec {
+                args: &[ArgSpec {
+                    name: "on",
+                    kind: ArgKind::String,
+                    positional: false,
                     many: true,
+                    omit_if_absent: true,
+                    required: false,
                     help: "h",
-                }),
-            ),
+                    range: None,
+                }],
+                ..op(
+                    "test",
+                    &["web"],
+                    Some(TargetSpec {
+                        name: "file",
+                        required: false,
+                        many: true,
+                        help: "h",
+                    }),
+                )
+            },
         ]));
         Grammar {
             ops,
@@ -688,6 +705,23 @@ mod tests {
             parse_line("exact run ios a b").unwrap_err(),
             ["cli.unexpected-argument"]
         );
+    }
+
+    #[test]
+    fn an_argument_that_may_repeat_keeps_every_value() {
+        let r = parse_line("exact test web --on a file --on=b").unwrap();
+        assert_eq!(
+            (r.strings("on"), r.target.as_deref()),
+            (&["a".into(), "b".into()][..], Some("file"))
+        );
+        assert_eq!(r.input()["args"]["on"], serde_json::json!(["a", "b"]));
+        assert!(parse_line("exact test web")
+            .unwrap()
+            .strings("on")
+            .is_empty());
+        for line in ["exact test web --on a --on", "exact test web --on --on a"] {
+            assert_eq!(parse_line(line).unwrap_err(), ["cli.missing-argument"]);
+        }
     }
 
     #[test]

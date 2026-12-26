@@ -1,7 +1,7 @@
 //! `exact test`: the files that a command names, each reported by itself. Files of one app
 //! share its build, or its published page.
 use super::*;
-use crate::test_driver::{self, messages, SuitePlan, TestResult};
+use crate::test_driver::{self, messages, CompileMode, SuitePlan, TestResult};
 use crate::Carrying;
 use contract_syntax::TestDecl;
 use std::collections::{BTreeMap, BTreeSet};
@@ -118,16 +118,14 @@ impl TestFile {
         })
     }
 
-    fn admit(&self, plan: Option<&exact_plan::Plan>) -> Result<(), Diagnostic> {
+    fn admit(&self, mode: CompileMode, plan: Option<&exact_plan::Plan>) -> Result<(), Diagnostic> {
         if let (Some(component), Some(plan)) = (&self.component, plan) {
             test_driver::standalone(component, plan).map_err(|why| refused(&self.name, &why))?;
         }
-        test_driver::check_calls(&self.tests, &self.app, MODE, plan)
+        test_driver::check_calls(&self.tests, &self.app, mode, plan)
             .map_err(|why| refused(&self.name, &why))
     }
 }
-
-const MODE: test_driver::CompileMode = test_driver::CompileMode::Authored;
 
 fn refused(file: &Path, why: &str) -> Diagnostic {
     explained(ids::SESSION_REFUSED, format!("{}: {why}", file.display()))
@@ -136,6 +134,8 @@ fn refused(file: &Path, why: &str) -> Diagnostic {
 /// The builds of the apps under test. `None` for an app that does not compile.
 struct Builds {
     builder: Option<AppBuilder>,
+    /// What `--target` names. Without it the tests run as the web.
+    platform: Option<&'static str>,
     /// Whether more than one session may open a build.
     shared: bool,
     apps: BTreeMap<PathBuf, Option<(Carrying, SuitePlan<'static>)>>,
@@ -148,13 +148,23 @@ impl Builds {
         file: &TestFile,
         findings: &mut Vec<Diagnostic>,
     ) -> Result<Option<&(Carrying, SuitePlan<'static>)>, Diagnostic> {
+        let mode = CompileMode::authored(self.platform);
         if let Some(built) = self.apps.get(&file.app) {
             if let Some((_, suite)) = built {
-                file.admit(suite.shared_plan())?;
+                file.admit(mode, suite.shared_plan())?;
             }
         } else {
+            if let Some(platform) = self.platform {
+                let root = test_driver::entry(&file.app);
+                let left_out = contract::undeclared_host(root.parent().unwrap_or(&root), platform);
+                findings.extend(left_out.map(|why| Diagnostic {
+                    severity: exact_diag::Severity::Warning,
+                    lost: None,
+                    ..explained(ids::SESSION_REFUSED, why)
+                }));
+            }
             let mut admitted = Ok(());
-            let built = match crate::startup::suite_source(&file.app, MODE) {
+            let built = match crate::startup::suite_source(&file.app, mode) {
                 Err(error) if file.component.is_some() => {
                     return Err(refused(&file.name, &error.to_string()))
                 }
@@ -163,7 +173,7 @@ impl Builds {
                     None
                 }
                 Ok(compiled) => {
-                    admitted = file.admit(Some(test_driver::test_plan(&compiled)));
+                    admitted = file.admit(mode, Some(test_driver::test_plan(&compiled)));
                     let suite = SuitePlan::new(compiled, self.shared, self.builder)
                         .with_offline_images(offline_images());
                     Some((crate::built_carrier(), suite))
@@ -243,11 +253,84 @@ fn browsed(publish: &web_test::Publish, files: &[&TestFile]) -> Vec<Vec<Ran>> {
     ran
 }
 
+/// The platforms that `--target` names, each once.
+fn platforms(request: &Request) -> Result<Vec<&'static str>, Diagnostic> {
+    let named = request.strings("target");
+    let refuse = |message: String, fix: Fix| record(ids::CLI_ARGUMENT_MALFORMED, message, fix);
+    let help = || {
+        let argv = ["exact", "help", "test"];
+        Fix::command(
+            "See what `test` takes",
+            Applicability::MachineApplicable,
+            argv,
+        )
+    };
+    if let (Some(host), [_, ..]) = (request.host, named) {
+        let message = format!("`exact test {host}` runs the tests on {host} itself: leave out `--target`, or leave out `{host}` to run them without a host");
+        return Err(refuse(message, help()));
+    }
+    let mut platforms = Vec::new();
+    for name in named {
+        let known = contract::MODULE_TARGETS.iter().find(|known| *known == name);
+        let Some(platform) = known else {
+            let names = contract::MODULE_TARGETS.join(", ");
+            return Err(refuse(
+                format!("`--target` takes one of {names}, not `{name}`"),
+                help(),
+            ));
+        };
+        if !platforms.contains(platform) {
+            platforms.push(platform);
+        }
+    }
+    Ok(platforms)
+}
+
+/// Runs the files once, or once for each platform that `--target` names.
 pub(super) fn run_tests(
     request: &Request,
     build: Option<AppBuilder>,
     web: Option<&web_test::Publish>,
 ) -> Outcome {
+    let platforms = match platforms(request) {
+        Ok(platforms) => platforms,
+        Err(refusal) => return Outcome::refused(vec![refusal]),
+    };
+    if platforms.is_empty() {
+        let (rows, text, findings) = run_on(request, build, web, None);
+        return outcome(rows, text, findings);
+    }
+    let (mut rows, mut lines, mut findings) = (Vec::new(), Vec::new(), Vec::new());
+    for platform in platforms {
+        let (mut ran, text, found) = run_on(request, build, web, Some(platform));
+        for row in &mut ran {
+            row["platform"] = json!(platform);
+        }
+        rows.append(&mut ran);
+        lines.extend(text.lines().map(|line| format!("{platform}: {line}")));
+        findings.extend(found.into_iter().map(|mut finding| {
+            finding.message = format!("{platform}: {}", finding.message);
+            finding
+        }));
+    }
+    outcome(rows, lines.join("\n"), findings)
+}
+
+fn outcome(rows: Vec<Value>, text: String, findings: Vec<Diagnostic>) -> Outcome {
+    if rows.is_empty() {
+        return Outcome::refused(findings);
+    }
+    let mut result = Outcome::new(json!({ "tests": rows }), text);
+    result.findings = findings;
+    result
+}
+
+fn run_on(
+    request: &Request,
+    build: Option<AppBuilder>,
+    web: Option<&web_test::Publish>,
+    platform: Option<&'static str>,
+) -> (Vec<Value>, String, Vec<Diagnostic>) {
     let read = |(name, listed): (PathBuf, Result<(), Diagnostic>)| {
         let file = listed.and_then(|()| TestFile::read(request, name.clone()));
         (name, file)
@@ -258,6 +341,7 @@ pub(super) fn run_tests(
     let mut tests = read.iter().flat_map(|file| &file.tests);
     let mut builds = Builds {
         builder: build,
+        platform,
         shared: tests.clone().count() > 1 || tests.any(test_driver::reloads),
         apps: BTreeMap::new(),
     };
@@ -273,24 +357,26 @@ pub(super) fn run_tests(
                 true => None,
                 false => builds.of(&request.cwd, &file, &mut findings)?,
             };
-            Ok(report(&file, build, ran, &mut rows, &mut findings))
+            Ok(report(
+                &file,
+                platform,
+                build,
+                ran,
+                &mut rows,
+                &mut findings,
+            ))
         });
         let count = ran.map_err(|refusal| findings.push(refusal)).ok();
         count.iter().for_each(|count| all.add(count));
         lines.push((name, count));
     }
-    if rows.is_empty() {
-        return Outcome::refused(findings);
-    }
-    let mut result = Outcome::new(json!({ "tests": rows }), summary(&lines, &all));
-    if lines.len() > 1 {
+    if lines.len() > 1 && !rows.is_empty() {
         let nothing = |finding: &&mut Diagnostic| finding.lost.as_deref() == Some("Nothing ran.");
         for finding in findings.iter_mut().filter(nothing) {
             finding.lost = Some("Its tests did not run.".into());
         }
     }
-    result.findings = findings;
-    result
+    (rows, summary(&lines, &all), findings)
 }
 
 /// The sum, after one line for each file when there are several.
@@ -314,6 +400,7 @@ fn summary(lines: &[(PathBuf, Option<Count>)], all: &Count) -> String {
 
 fn report(
     file: &TestFile,
+    platform: Option<&'static str>,
     hostless: Option<&(Carrying, SuitePlan<'static>)>,
     browser: Option<Vec<Ran>>,
     rows: &mut Vec<Value>,
@@ -341,6 +428,7 @@ fn report(
                 fixtures: &file.fixtures,
                 carrying,
                 suite: Some(suite),
+                platform,
             };
             match cases.authored(test) {
                 Ok(ran) => (result, said) = ran,
@@ -446,7 +534,7 @@ mod tests {
             target: targets.next(),
             more: targets.collect(),
             flags: Default::default(),
-            args: Default::default(),
+            args: [("target", None)].into(),
             argv: vec![],
             cwd: cwd.into(),
         }
@@ -520,6 +608,7 @@ mod tests {
         ]);
         let mut builds = Builds {
             builder: None,
+            platform: None,
             shared: true,
             apps: BTreeMap::new(),
         };

@@ -175,6 +175,7 @@
     "omit-replacement",
     "omits-released-status",
     "overlaps-opposite-border",
+    "pager-takes-sides",
     "pops-before-back-guard",
     "presents-dialog-before-apply",
     "presents-dialog-twice",
@@ -223,6 +224,7 @@
     "skips-native-sheet-focus",
     "skips-order",
     "skips-sibling-outlet-order",
+    "snap-ignores-flick",
     "sorts-dialog-stack",
     "stack-in-own-entry",
     "stages-retained-pop",
@@ -2313,8 +2315,17 @@
         "css-snap"
       ],
       "infrastructure": false,
-      "find": "    target.pointee = s.snapAreas.target(\n      id, port, target.pointee, range: range, visible: visible, dragOrigin: view?.snapDragOrigin)\n",
-      "replace": "    target.pointee = s.snapAreas.target(\n      id, port, target.pointee, range: range, visible: visible, dragOrigin: view?.snapDragOrigin)\n    if view?.snapDragOrigin == nil, seeded(\"css-snap\") { target.pointee.x += 17 }\n"
+      "find": "    target.pointee = s.snapAreas.target(\n      id, port, target.pointee, range: range, visible: visible, dragOrigin: origin, flick: flick)\n",
+      "replace": "    target.pointee = s.snapAreas.target(\n      id, port, target.pointee, range: range, visible: visible, dragOrigin: origin, flick: flick)\n    if view?.snapDragOrigin == nil, seeded(\"css-snap\") { target.pointee.x += 17 }\n"
+    },
+    {
+      "file": "Snap.swift",
+      "seeds": [
+        "snap-ignores-flick"
+      ],
+      "infrastructure": false,
+      "find": "    if let view, var from = origin {\n",
+      "replace": "    if let view, var from = origin, !seeded(\"snap-ignores-flick\") {\n"
     },
     {
       "file": "Style.swift",
@@ -2606,6 +2617,15 @@
       "infrastructure": false,
       "find": "    guard let result = response else { return nil }\n    guard result >= 0 else { return sessionError() }\n",
       "replace": "    guard let result = response else { return nil }\n    #if DEVELOPMENT\n      if seeded(\"safe-area-duplicate\") && result > 0 {\n        if changed { operationWork[\"viewport-updates\", default: 0] += 1 }\n        _ = sendViewportSample(self, session, size, font, sample, changed)\n      }\n    #endif\n    guard result >= 0 else { return sessionError() }\n"
+    },
+    {
+      "file": "Viewport.swift",
+      "seeds": [
+        "pager-takes-sides"
+      ],
+      "infrastructure": false,
+      "find": "      (scroll as? ViewportScroll)?.stripInsets == .zero && snapPagesFill(self, id)\n",
+      "replace": "      !seeded(\"pager-takes-sides\") && (scroll as? ViewportScroll)?.stripInsets == .zero && snapPagesFill(self, id)\n"
     },
     {
       "file": "Wake.swift",

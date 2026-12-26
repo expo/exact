@@ -57,7 +57,9 @@ final class SurfaceKeys: NSObject, UIGestureRecognizerDelegate {
     guard enabled, let session, let view, let id = UInt32(exactly: view.tag),
       session.views[id] === view, let target = session.snapshot?.nativeTarget(id)
     else { return }
-    session.nativeInput(target, .key, value: "\(key)\n\nfalse\nfalse")
+    let record = "\(key)\n\nfalse\nfalse"
+    guard session.nativeInput(target, .key, value: record) else { return }
+    session.releaseKey(id, target.target.generation, record)
   }
 
   // UIKit repeats a key only for text that it inserts itself.
@@ -85,7 +87,8 @@ final class SurfaceKeys: NSObject, UIGestureRecognizerDelegate {
 
   private func repeatKey(_ key: UIKey) {
     guard enabled, let session, let view, view.isFirstResponder, view.window?.isKeyWindow == true,
-      let scene = session.snapshot, let id = UInt32(exactly: view.tag), session.views[id] === view
+      let scene = session.snapshot, let id = UInt32(exactly: view.tag), session.views[id] === view,
+      session.heldKeys[key.keyCode]?.node == id
     else { return release() }
     session.receiveKey(key, id, scene, composing: false)
   }

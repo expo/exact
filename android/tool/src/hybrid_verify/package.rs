@@ -241,7 +241,7 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
         StatusBarStubKt BorderPatternStubKt BoxShadowStubKt ImageBlurStubKt HitSlopStubKt PressFeedbackStubKt ElementActionsStubKt TapPositionsStubKt
         PressDetailStubKt ContextPressStubKt ExactExternalLinkStubKt ExactProtocolStubKt
         SettingsStubKt WheelScrollStubKt ScrollSnapStubKt LayoutPanStubKt PopoverAnchorStubKt PopoverStubKt RouteSheetsStubKt RouteZoomStubKt TextBoxStubKt TextSelectionStubKt TextDecorationStubKt TextDecorationKt
-        ExactDocumentActivityStubKt orientation/ScreenActivityStubKt power/WakeActivityStubKt ShareStubKt HapticsStubKt SoundsStubKt OpenUrlStubKt ExactGradientsStubKt AppSchemeStubKt
+        ExactDocumentActivityStubKt orientation/ScreenActivityStubKt power/WakeActivityStubKt ShareStubKt HapticsStubKt SoundsStubKt OpenUrlStubKt ExactGradientsStubKt AtomsStubKt AppSchemeStubKt
          SelectMenuStubKt ExactBackdropBlurStubKt CanvasEffectsKt
          ExactPickerHostStubKt CaretStubKt CompositionStubKt FieldLengthStubKt FieldCommandsStubKt ProgressStubKt TogglesStubKt SliderStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
         FieldSchemeStubKt ExactDynamicPaletteStubKt

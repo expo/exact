@@ -12,12 +12,15 @@ import CoreText
 /// leaves (CSS 2.2 §8.6). `run` tells equal neighbours apart.
 struct RunRoom: Hashable {
   fileprivate var run: UInt32 = 0
-  fileprivate var before: Float = 0, after: Float = 0
+  fileprivate(set) var before: Float = 0, after: Float = 0
+  /// The size of an image that stands in the room before the run, next to it.
+  fileprivate(set) var width: Float = 0, height: Float = 0
 }
 
 func readRoom(_ snapshot: Snapshot, _ id: UInt32) -> RunRoom {
   guard let row: ExactSceneFieldInsets = snapshot.row(id, .fieldinsets) else { return RunRoom() }
-  return RunRoom(run: id, before: row.left, after: row.right)
+  return RunRoom(
+    run: id, before: row.left, after: row.right, width: row.bottom, height: row.top)
 }
 
 /// Marks the characters of a run with its room.
@@ -69,11 +72,15 @@ func placeRooms(_ text: NSAttributedString) -> NSAttributedString {
   guard !marks.isEmpty else { return text }
   let result = NSMutableAttributedString(attributedString: text)
   result.removeAttribute(roomMark, range: all)
-  func hold(_ points: Float, _ sign: String, at place: Int, beside character: Int) {
+  func hold(
+    _ room: RunRoom, _ side: KeyPath<RunRoom, Float>, _ sign: String, at place: Int,
+    beside character: Int
+  ) {
+    let points = room[keyPath: side]
     guard points > 0 else { return }
     var attributes = result.attributes(at: character, effectiveRange: nil)
     for key in unshared { attributes[key] = nil }
-    attributes[runRoomKey] = true
+    attributes[runRoomKey] = room
     attributes[.foregroundColor] = InkColor.clear
     let held = NSMutableAttributedString(string: sign, attributes: attributes)
     let own = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(held), nil, nil, nil)
@@ -86,8 +93,8 @@ func placeRooms(_ text: NSAttributedString) -> NSAttributedString {
     var end = NSMaxRange(range)
     // A line can end at these spaces, and the room stays with the word before them.
     while end > range.location + 1, result.mutableString.character(at: end - 1) == 32 { end -= 1 }
-    hold(room.after, "\u{2060}=", at: end, beside: end - 1)
-    hold(room.before, "=\u{2060}", at: range.location, beside: range.location)
+    hold(room, \.after, "\u{2060}=", at: end, beside: end - 1)
+    hold(room, \.before, "=\u{2060}", at: range.location, beside: range.location)
   }
   return result
 }

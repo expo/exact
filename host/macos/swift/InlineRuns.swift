@@ -14,6 +14,7 @@ struct MacInlineRuns: Hashable {
     let light, dark, link: UInt32?
     let pill: MacRunPill
     let room: RunRoom
+    let hover, symbol: UInt32?
   }
 
   private var runs: [Run] = []
@@ -37,9 +38,10 @@ struct MacInlineRuns: Hashable {
     var atStart = true
     var stack: [(UInt32, UInt32?, MacRunPill)] = children.reversed().map { ($0, nil, .none) }
     while let (child, parentLink, parentPill) = stack.popLast() {
-      guard let node = snapshot.node(child), node.kind == SceneKind.text.rawValue,
-        standalone || !snapshot.displayNone(child)
+      guard let node = snapshot.node(child), standalone || !snapshot.displayNone(child)
       else { continue }
+      let symbol = isRunSymbol(node)
+      guard symbol || node.kind == SceneKind.text.rawValue else { continue }
       let pressed = node.flags & SceneFlag.pressable != 0 || snapshot.role(child) == .link
       let link = pressed ? child : parentLink
       // The paragraph paints its own background as a box.
@@ -49,15 +51,18 @@ struct MacInlineRuns: Hashable {
         for key in nested.reversed() { stack.append((key, link, pill)) }
         continue
       }
-      let source = standalone ? text : snapshot.text(child)
+      let source = symbol ? symbolText(child) : standalone ? text : snapshot.text(child)
       guard !source.isEmpty else { continue }
-      let row: ExactSceneTextStyle? = snapshot.row(child, .textstyle)
+      // An image has no text style. Its sign takes that of the text around it, but no underline.
+      let styled = symbol ? UInt32(exactly: snapshot.parent(child)) ?? child : child
+      let row: ExactSceneTextStyle? = snapshot.row(styled, .textstyle)
       let style = row.map(snapshotTextStyleExtra)
       let own: ExactSceneTextColour? = snapshot.row(child, .textcolour)
       let ink = own.map { ($0.light, $0.dark) } ?? (link == nil ? nil : snapshot.textInk(child))
       let spacing = style?.spacing ?? 0
       let markdown = standalone ? direct : macMarkdownRuns(host, snapshot, child, source, &fonts)
       let room = standalone ? RunRoom() : readRoom(snapshot, child)
+      let hover = standalone ? nil : hoveredElement(snapshot, child, in: id)
       var spans = markdown.makeIterator()
       openAtoms(&atoms, host, snapshot, child, source, content)
       var remaining = 0
@@ -72,12 +77,14 @@ struct MacInlineRuns: Hashable {
           let span = spans.next()
           remaining = span?.length ?? Int.max
           current = runs.count
-          let font = span?.font ?? fonts.textFont(host, snapshot, child, row, style)
+          let font = span?.font ?? fonts.textFont(host, snapshot, styled, row, style)
           nextAtom(&atoms, remaining, current)
           runs.append(
             Run(
-              font: font, spacing: spacing, decoration: span?.decoration ?? style?.decoration ?? 0,
-              light: ink?.0, dark: ink?.1, link: link, pill: pill, room: room))
+              font: font, spacing: spacing,
+              decoration: symbol ? 0 : span?.decoration ?? style?.decoration ?? 0,
+              light: ink?.0, dark: ink?.1, link: link, pill: pill, room: room,
+              hover: hover, symbol: symbol ? child : nil))
         }
         remaining -= scalar.utf16.count
         let byte = scalar.value
@@ -122,6 +129,8 @@ struct MacInlineRuns: Hashable {
       if macosHasLinks, let link = run.link { attrs[Self.linkKey] = link }
       if let pill = macPillRun(run.pill, run.font) { attrs[MacPillRun.key] = pill }
       markRoom(&attrs, run.room)
+      markHover(&attrs, run.hover)
+      markSymbol(&attrs, run.symbol)
       result.setAttributes(attrs, range: NSRange(location: start, length: run.length))
       start += run.length
     }
@@ -134,6 +143,12 @@ struct MacInlineRuns: Hashable {
   static let linkKey = NSAttributedString.Key("MacInlineLink")
 }
 
+// A paragraph with an element that hears the pointer links the concrete overloads.
+@MainActor @inline(__always) private func hoveredElement<T>(_: T, _: UInt32, in _: UInt32)
+  -> UInt32?
+{ nil }
+@inline(__always) private func markHover<T>(_: inout T, _: UInt32?) {}
+
 // A paragraph with inline atoms links the concrete overloads.
 @inline(__always) private func openAtoms<T>(
   _: inout T, _: SessionView, _: Snapshot, _: UInt32, _: String, _: String
@@ -143,6 +158,11 @@ struct MacInlineRuns: Hashable {
 @inline(__always) private func joinAtoms<T, U>(_ text: T, _: U, _: () -> [Int]) -> T { text }
 @inline(__always) private func shownText<T>(_ text: T) -> T { text }
 @inline(__always) private func markAtoms<T>(_: NSMutableAttributedString, _: T) {}
+
+// A paragraph with a symbol inside it links the concrete overloads.
+@inline(__always) private func isRunSymbol<T>(_: T) -> Bool { false }
+@inline(__always) private func markSymbol<T>(_: inout T, _: UInt32?) {}
+@inline(__always) private func symbolText<T>(_: T) -> String { "" }
 
 // A paragraph with padding inside it links the concrete overloads.
 @inline(__always) private func markRoom<T>(_: inout T, _: RunRoom) {}

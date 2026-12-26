@@ -404,6 +404,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
         || exact_core_link::plan_uses_gradient(plan)
         || window_keys(plan)
         || fields::content_insets(plan, NodeType::Text)
+        || exact_core_plan::symbol_runs(plan)
         || exact_core_link::plan_uses_foreground_blur(plan)
         || plan
             .bindings
@@ -1264,6 +1265,18 @@ pub fn appkit_viewport(plan: &Plan) -> bool {
 
 pub fn keyboard_geometry(plan: &Plan) -> bool {
     listens(plan, EventKind::Keyboardgeometrychange)
+}
+
+/// Whether a scroller can move the docked keyboard with the finger (`keyboardDismissMode`).
+pub(crate) fn keyboard_drag(plan: &Plan) -> bool {
+    let mode = PropId::KeyboardDismissMode;
+    plan.nodes.iter().any(|node| {
+        has_prop(plan, &node, mode)
+            && !matches!(
+                exact_core_plan::literal_text(plan, &node, mode),
+                Some("none" | "on-drag" | "on-drag-with-accessory")
+            )
+    })
 }
 
 fn reads_viewport(plan: &Plan, names: &[&str]) -> bool {

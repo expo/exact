@@ -42,6 +42,8 @@ public class AccessibilityNodeInfo {
         private final int id;
         private final CharSequence label;
         public AccessibilityAction(int id, CharSequence label) {
+            // As on Android 10.
+            if ((id & 0xFF000000) == 0 && Integer.bitCount(id) != 1) throw new IllegalArgumentException("Invalid standard action id");
             this.id = id;
             this.label = label;
         }
