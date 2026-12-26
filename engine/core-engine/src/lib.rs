@@ -106,6 +106,8 @@ pub use host_commands::{
 mod feeds;
 mod input;
 mod journal;
+#[cfg(exact_later_rows)]
+mod later;
 #[cfg(not(exact_core_no_std))]
 mod lifecycle;
 #[cfg(not(exact_core_no_std))]
@@ -1300,6 +1302,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Some(session) = &mut self.session {
             session.forget_outcomes();
         }
+    }
+
+    #[cfg(any(test, exact_ios_development, exact_android_diagnostics))]
+    fn next_limit(&mut self) -> Option<String> {
+        self.log.refused.iter().find_map(|(_, reason)| {
+            let refusal::Reason::Action(action) = reason else {
+                return None;
+            };
+            let why = action.message(&self.plan);
+            (why.contains("IterationLimit") && self.log.limits.insert(why.clone())).then_some(why)
+        })
     }
 
     fn retire_step(&mut self) -> bool {

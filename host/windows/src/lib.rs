@@ -121,6 +121,8 @@ mod reads;
 mod sources;
 pub use reads::Host;
 pub use sources::Sources;
+#[cfg(feature = "web-pictures")]
+mod detail;
 #[cfg(all(test, feature = "web-pictures"))]
 mod tests;
 mod viewport;
@@ -844,7 +846,8 @@ impl<C: Sources> Display<C> {
         Self::start(&program, calls, pixels, dpi, targets, wake)
     }
 
-    fn start(
+    /// Open a program with the painter that it names.
+    pub fn start(
         program: &Program,
         calls: C,
         pixels: (u32, u32),
@@ -1256,11 +1259,15 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
                 effects,
                 Some(Viewport {
                     labels: Some(labels),
+                    #[cfg(feature = "forms")]
+                    forms,
                     ..
                 }),
             ) => {
                 commands.clear();
                 labels.begin(display::frame::Grid::new(host.size(), dest));
+                #[cfg(feature = "forms")]
+                forms.tops(&mut labels.tops);
                 let painted = host.stage_native_layers::<HARDWARE>(
                     pixels,
                     labels,
