@@ -145,14 +145,98 @@ extension ExactMacAppDelegate {
     else { fatalError("a pill that goes on in a hidden line has a round end: \(cut)") }
     guard pills("hidden").isEmpty else { fatalError("a hidden pill shows \(pills("hidden"))") }
 
-    let turn = host.testIds.first { $0.value == "turn" }!.key
-    for count in [0, 1, 0] {
+    // Room at both ends of an element belongs to its pill, and a wrap leaves none at the cut:
+    // "Run exact check and" / "then exact build macos" / "--release now"
+    let macos = width("exact build macos", mono)
+    for name in ["padded", "padded-reader"] {
+      let shown = pills(name)
+      guard shown.count == 3 else { fatalError("\(name) has pills \(shown)") }
+      for (line, wanted) in [check + 16, macos + 6, width("--release", mono) + 10].enumerated() {
+        guard near(shown[line].box.width, wanted)
+        else { fatalError("\(name) paints \(shown[line]) in line \(line), wanted \(wanted)") }
+      }
+      guard near(shown[0].box.minX, width("Run ", body)), shown[0].left, shown[0].right,
+        shown[1].left, !shown[1].right, !shown[2].left, shown[2].right
+      else { fatalError("\(name) starts or ends at \(shown)") }
+      // The room of an element is no character, and the text after it keeps its place.
+      let (view, box) = (paragraph(name), shown[0].box)
+      for (x, wanted) in [
+        (box.minX + 3, ",-1,-1"), (box.minX + 8, ",4,5"),
+        (box.maxX + width(" ", body) + 2, ",16,17"),
+      ] {
+        let point = view.convert(NSPoint(x: x, y: box.midY), to: nil)
+        let range = macCharacterRange(view, point)
+        guard range == wanted
+        else { fatalError("\(name) has the character \(range) at \(x), wanted \(wanted)") }
+      }
+    }
+    let shortened = pills("padded-short")
+    guard shortened.count == 2, near(shortened[0].box.width, check + 16), shortened[1].left,
+      near(shortened[1].box.width, macos + 6),
+      shortened[1].box.maxX < 190 - width("\u{2026}", mono) + 1
+    else { fatalError("a shortened pill loses its room: \(shortened)") }
+    for (name, room, after) in [
+      ("padded-alone", 16.0, 0), ("padded-outer", 14, width("x", body)),
+    ] {
+      let gap = name == "padded-outer" ? width(" ", body) - width(" ", mono) : 0
+      let space = name == "padded-outer" ? width(" ", mono) : 0
+      let (shown, wanted) = (pills(name), check + space + gap + CGFloat(room))
+      guard shown.count == 1, near(shown[0].box.width, wanted), shown[0].left, shown[0].right,
+        near(paragraph(name).bounds.width, wanted + after)
+      else { fatalError("\(name) is \(paragraph(name).bounds) with \(shown), wanted \(wanted)") }
+    }
+    let words = "Run exact check and then exact build macos --release now"
+    guard
+      paragraph("padded").accessibilityValue() as? String == words
+        || paragraph("padded").accessibilityLabel() == words
+    else { fatalError("a padded paragraph says something else") }
+    guard let padded = MacParagraph.reader(paragraph("padded-reader")),
+      padded.accessibilityValue() == words
+    else { fatalError("a padded reader says something else") }
+    padded.setSelectedRange(NSRange(location: 0, length: padded.string.utf16.count))
+    let board = NSPasteboard(name: NSPasteboard.Name("exact-padded"))
+    guard padded.writeSelection(to: board, types: [.string]),
+      board.string(forType: .string) == words
+    else { fatalError("a padded reader copies \(board.string(forType: .string) ?? "nothing")") }
+    board.releaseGlobally()
+
+    var count = 0
+    func press(_ name: String) {
+      let id = host.testIds.first { $0.value == name }!.key
+      guard host.performAccessiblePress(id) else { fatalError("\(name) takes no press") }
+      count = 1 - count
       let limit = Date().addingTimeInterval(8)
       while pills("turned").count != count {
-        guard Date() < limit else { fatalError("a changed background shows \(pills("turned"))") }
+        guard Date() < limit else { fatalError("\(name) turns nothing: \(pills("turned"))") }
         _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
-      precondition(host.performAccessiblePress(turn))
+    }
+    guard pills("turned").isEmpty else { fatalError("a clear background shows") }
+    for _ in 0..<2 { press("turn") }
+    // The paragraph draws the element, which has no box of its own.
+    for (name, owner, wanted) in [
+      ("run", "pressed", width("turn", body) + 20),
+      ("reader-run", "pressed-reader", width("turn", body)),
+    ] {
+      let view = paragraph(owner)
+      guard let id = host.testIds.first(where: { $0.value == name })?.key,
+        let run = host.views[id] as? SceneLinkTextView, let (_, box) = run.inlineBox
+      else { fatalError("\(name) has no box") }
+      guard near(box.minX, width("Now ", body)), near(box.width, wanted)
+      else { fatalError("\(name) has the box \(box), wanted \(wanted)") }
+      for (x, hit) in [(box.midX, true), (box.minX - 4, false), (box.maxX + 4, false)] {
+        let point = view.convert(NSPoint(x: x, y: box.midY), to: nil)
+        guard (host.contentHit(at: point) === run) == hit
+        else { fatalError("\(name) at \(x) of \(box) hits \(host.contentHit(at: point) as Any)") }
+      }
+      guard run.accessibilityRole() == .button else { fatalError("\(name) is no button") }
+      let text = view.readerText(view.label!)
+      let inks = ["turn", "Now"].map { word in
+        let at = (text.string as NSString).range(of: word).location
+        return text.attribute(.foregroundColor, at: at, effectiveRange: nil) as? NSColor
+      }
+      guard inks[0] == inks[1] else { fatalError("\(name) has the ink of a link") }
+      press(name)
     }
   }
 }

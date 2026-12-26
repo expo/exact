@@ -985,14 +985,15 @@ export class RingDevice {
       }
     },e=>{if(live())this.#reply(id,{name:'Fault',command_index:null,reason:`${e}; fix: retry readback`});}).finally(()=>{try{buffer.unmap();}catch{}try{buffer.destroy();}catch{}}));
   }
-  #configure(raw,canvas,width=canvas.width,height=canvas.height) {
+  #configure(raw,canvas,width=canvas.width,height=canvas.height,alphaMode='opaque') {
     if(!Number.isInteger(width)||!Number.isInteger(height)||width<=0||height<=0||width>raw.limits.maxTextureDimension2D||height>raw.limits.maxTextureDimension2D)fail('canvas dimensions must be positive integers within device limits');
     const context=canvas.getContext('webgpu');if(!context)fail('canvas context');
-    canvas.width=width;canvas.height=height;context.configure({device:raw,format:'rgba8unorm',usage:18,alphaMode:'opaque'});return {canvas,context};
+    canvas.width=width;canvas.height=height;context.configure({device:raw,format:'rgba8unorm',usage:18,alphaMode});return {canvas,context,alphaMode};
   }
   #surfaceEdit(){this.#live();if(this.#staged||this.#waiting.length)throw Error('surface busy; fix: poll staged submissions before changing attachments');this.#plan=this.#previous=null;}
-  async attach(id,canvas) {this.#surfaceEdit();if(this.#dead)fail('device lost');if(this.#surfaces.has(id))fail('surface already attached');const s=this.#configure(this.#raw,canvas);this.#surfaces.set(id,s);this.#validator?.surface(id,true);}
-  async resize(id,width,height) {this.#surfaceEdit();const s=this.#surfaces.get(id);if(!s)fail(`surface ${id} missing; attach it`);this.#configure(this.#raw,s.canvas,width,height);}
+  /** `alphaMode` is the canvas's `GPUCanvasAlphaMode`, kept across a resize and a recovery. */
+  async attach(id,canvas,alphaMode) {this.#surfaceEdit();if(this.#dead)fail('device lost');if(this.#surfaces.has(id))fail('surface already attached');const s=this.#configure(this.#raw,canvas,canvas.width,canvas.height,alphaMode);this.#surfaces.set(id,s);this.#validator?.surface(id,true);}
+  async resize(id,width,height) {this.#surfaceEdit();const s=this.#surfaces.get(id);if(!s)fail(`surface ${id} missing; attach it`);this.#configure(this.#raw,s.canvas,width,height,s.alphaMode);}
   detach(id) {this.#surfaceEdit();const s=this.#surfaces.get(id);if(!s)fail(`surface ${id} missing; attach it`);s.context.unconfigure();this.#surfaces.delete(id);this.#validator?.surface(id,false);}
   async recover() {
     this.#live();
@@ -1005,7 +1006,7 @@ export class RingDevice {
       raw=await this.#request();
       this.#live();if(this.#recovery!==attempt)throw Error('recovery cancelled; fix: recover the live session');
       if((capabilitiesOf(raw)&this.#caps)!==this.#caps)throw Error('recovered device lacks granted capabilities; fix: open a new session');
-      for(const s of this.#surfaces.values())this.#configure(raw,s.canvas);
+      for(const s of this.#surfaces.values())this.#configure(raw,s.canvas,s.canvas.width,s.canvas.height,s.alphaMode);
       this.#validator?.reset(this.#epoch+1,[...this.#surfaces.keys()]);
       this.#validator?.capabilities?.(this.#caps);
       if(gpuTimestamps)tsDrop(this);

@@ -42,6 +42,8 @@ paths = [
     "apple/fonts/FieldPress.swift",
     "apple/fonts/LineRoom.swift",
     "apple/fonts/NoAtomPress.swift",
+    "apple/fonts/RunRoom.swift",
+    "apple/fonts/ShownWords.swift",
     "apple/worker/LineRoom.swift",
     "apple/selection/TextReplacement.swift",
     "apple/native-views/AppWorker.swift",

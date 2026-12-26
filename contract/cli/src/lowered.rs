@@ -6,6 +6,7 @@
 use super::*;
 use crate::cx::CompileCx;
 use contract_lower::{ComponentTier, DeclaredView, LowerOptions, LoweredPlan};
+use contract_syntax::ModuleKind;
 use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
 use std::collections::BTreeMap;
 
@@ -155,7 +156,7 @@ fn compile_path_lowered(
             // Unit commands need a private mutation to receive a test reply.
             for m in &mut file.modules {
                 if answers_in_tests(&m.package, &m.request)
-                    && m.kind != contract_syntax::ModuleKind::Event
+                    && !matches!(m.kind, ModuleKind::Event | ModuleKind::Surface)
                 {
                     m.package.insert_str(0, "local/");
                 }
@@ -1188,10 +1189,11 @@ fn compile_file_as_shared<'a>(
     }
     let analysis = contract_analyze::check_all(&checked);
     let mut lower_warnings = Vec::new();
+    let platform = exact_plan::page::PLATFORMS
+        .into_iter()
+        .find(|&p| Some(p) == host);
     let lower_options = LowerOptions {
-        shortcut_platform: exact_plan::page::PLATFORMS
-            .into_iter()
-            .find(|&p| Some(p) == host),
+        shortcut_platform: platform,
         android_target: host == Some("android"),
         ios_target: host == Some("ios"),
         web_target,
@@ -1278,7 +1280,7 @@ fn compile_file_as_shared<'a>(
         }
         Err(all) => {
             if warned.is_some() {
-                lower_warnings = contract_lower::warnings(&checked);
+                lower_warnings = contract_lower::warnings(&checked, platform);
             }
             Err(with_lint(symbols::authored_action_hints(file, all)))
         }

@@ -58,7 +58,7 @@ function routeURL(raw,external=false){
     }
     if(ok){
       const target=routeRows.find(r=>!r.notfound&&r.name===toRoute);
-      segments=target.parts.map(tp=>tp.startsWith(':')?bound[pMap.find(([d])=>d===tp.slice(1))[1]]:tp);
+      segments=target.parts.map(/*escaped{*/(tp,i)/*}else{*/tp/*}escaped*/=>tp.startsWith(':')?bound[pMap.find(([d])=>d===tp.slice(1))[1]]:/*escaped{*/(target.literals||target.parts)[i]/*}else{*/tp/*}escaped*/);
       redirected=true;status=rStatus;break;
     }
   }/*}else{*//*}redirects*/

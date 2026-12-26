@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 20 standard packages, named `@exact/<name>`. Their
+Exact includes 21 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -89,13 +89,15 @@ Check each package's entry for browser requirements.
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported` |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
+| [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
 | [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
 Contract imports operations, result shapes, the `Map` view from
 `@exact/maps`, the iOS and web `barcode-scanner` view from
-`@exact/barcode-scanner`, the macOS `Browser` view from `@exact/webview`, the
+`@exact/barcode-scanner`, the web `shader` surface from `@exact/shader`, the macOS
+`Browser` view from `@exact/webview`, the
 `audioLevel` stream from `@exact/media`, the `networkChanges` stream from
 `@exact/device` and, on the web, the `pushEvents` stream from
 `@exact/notifications`.
@@ -1514,6 +1516,27 @@ The document picker passes the selected files to
 `action picked(files: Picked[])`. To respond when a person cancels the
 picker, add `cancel=stop` to the input and declare `action stop` without
 parameters. The Photos library needs a separate picker.
+
+### `@exact/shader`
+
+Web only. `shader` draws one WGSL fragment shader in a `canvas`. Other targets
+refuse the package by name. It needs no grant. The
+[shader recipe](../contract/reference/docs/recipes/gpu-shader.md) has a complete
+app, the uniforms and what each argument accepts.
+
+```contract
+use shader, ShaderState from "@exact/shader"
+
+component App:
+  resource fx = exactSurface("fog") as shape ShaderState
+  view:
+    column:
+      canvas id="fog" surface=shader(src="assets/fog.wgsl", renderScale=0.5) width="100%" height=240 aria-hidden=true
+      text fx.error
+```
+
+`ShaderState` is `{ ready: bool, error: string }`. `ready` is true once the canvas
+has drawn, and `error` says why it cannot.
 
 ### `@exact/sign-in`
 
