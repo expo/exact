@@ -3551,7 +3551,7 @@ path = "editors"
 check = "cargo test -p contract-lower --test editor_grammars"
 seeded = "cargo test -p contract-lower --test editor_grammars seeded_"
 interface = "editors/vscode/package.json"
-ceiling = 334
+ceiling = 400
 
 [[piece]]
 path = "editors/tree-sitter"
