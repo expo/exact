@@ -1397,13 +1397,16 @@ fn a_package_of_another_platform_leaves_the_template_unchanged() {
     write("app.contract", source);
     let shared = "component Copy:\n  view:\n    text \"Hello world\"\n";
     write("copy.contract", shared);
-    let web = "use dismiss from \"@exact/keyboard\"\ncomponent Copy:\n  action close:\n    dismiss()\n  view:\n    button \"Close\" press=close\n";
+    let package = ["@exact", "keyboard"].join("/");
+    let web = &format!(
+        "use dismiss from \"{package}\"\ncomponent Copy:\n  action close:\n    dismiss()\n  view:\n    button \"Close\" press=close\n"
+    );
     write("copy.web.contract", web);
     let manifest = HostPackManifest::default_for(SdkTarget::Device);
     let inspect = || classify_template(app.path(), SdkTarget::Device, &manifest);
     let list = |meta: &serde_json::Value| write("app.json", &meta.to_string());
     let before = inspect();
-    meta["packages"] = serde_json::json!(["@exact/keyboard"]);
+    meta["packages"] = serde_json::json!([package]);
     list(&meta);
     assert_eq!(inspect().native_reasons, before.native_reasons);
     write("copy.ios.contract", web);
