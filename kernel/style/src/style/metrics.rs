@@ -330,7 +330,6 @@ mod tests {
                 "grouped-section-margin-inline" => Text("auto"),
                 "grouped-section-top" => Number(24.0),
                 "grouped-section-top-first" | "grouped-section-bottom" => Number(16.0),
-                "grouped-compact-section-bottom" => Number(8.0),
                 "grouped-compact-list-top" => Number(12.0),
                 "header-ground" => Text("-exact-background"),
                 "header-color" => Text("-exact-label"),

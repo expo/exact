@@ -42,7 +42,7 @@ fn rows(column: Column, list: &str, names: &[&str]) -> Vec<(f32, f32)> {
 fn spaces(column: Column) -> ([f32; 2], [f32; 2]) {
     match column {
         Column::Mac => ([10.; 2], [10.; 2]),
-        Column::Neutral => ([24., 12.], [16., 8.]),
+        Column::Neutral => ([24., 12.], [16., 6.]),
         // UIKit's, measured. Android's look and the terminal's read the same row.
         _ => ([35., 12.], [17.33, 6.]),
     }
@@ -152,6 +152,42 @@ fn compact_days_from_a_loop_keep_the_first_card_in_place() {
                         "{case}: {compact:?}"
                     );
                 }
+            }
+        }
+    }
+}
+
+/// A class or a media query that sets no `padding-top` leaves the list its own.
+#[test]
+fn a_choice_without_a_padding_keeps_the_first_card_in_place() {
+    let first = |column, style: &str, attrs: &str, wide: &str| {
+        let source = format!(
+            "style Padded:\n  background-color=\"white\"\n  padding-top=50\nstyle Plain:\n  background-color=\"white\"\nstyle Look:\n  listStyle=\"{style}\"\nstyle LookPadded:\n  listStyle=\"{style}\"\n  padding-top=50\ncomponent App:\n  state padded = false\n  view:\n    column width=390 height=700:\n      list {attrs} height=600 testId=\"list\":\n{wide}        for day in range(3) key=day:\n         section:\n          row testId=`row-${{day}}`:\n            text \"Word\"\n"
+        );
+        let mut inputs = host(sample_at(390., 700.).viewport());
+        inputs.column = column;
+        let mut engine = CoreEngine::new(&compile(&source), 1, inputs).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let mut top = |name| scene.window_frame(node_id(&mut engine, name)).unwrap().1;
+        top("row-0") - top("list")
+    };
+    for column in COLUMNS {
+        for style in ["inset-grouped", "inset-grouped compact"] {
+            let direct = format!("listStyle=\"{style}\"");
+            let plain = first(column, style, &direct, "");
+            let wide = "        @media (min-width: 5000px):\n          padding-top=50\n";
+            for (attrs, wide) in [
+                (format!("{direct} class=(padded ? Padded : Plain)"), ""),
+                ("class=(padded ? LookPadded : Look)".into(), ""),
+                (direct.clone(), wide),
+            ] {
+                let chosen = first(column, style, &attrs, wide);
+                assert!(
+                    (chosen - plain).abs() < 0.05,
+                    "{column:?} {attrs}{wide}: {chosen}, not {plain}"
+                );
             }
         }
     }

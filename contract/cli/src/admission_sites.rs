@@ -433,12 +433,19 @@ pub(crate) fn check_saved_host_support(
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
-    // `readable` leaves nothing in a plan that draws ordinary margins for it.
+    // Only the rows that Contract writes name a look: an app's own text can hold any words. A list
+    // that takes no row from its word, as `readable` never does, leaves no trace.
+    let sheet: BTreeSet<_> = (plan.bindings.iter())
+        .filter(|b| b.kind == BindingKind::Style && !b.written)
+        .flat_map(|b| exact_plan::bytecode::instructions_of(plan.read_code_at(b.expr).0).flatten())
+        .filter(|op| op.op == Opcode::Str)
+        .map(|op| plan.str(StrId(op.args[0] as u32)))
+        .collect();
     for (word, metric) in [
         ("compact", "-exact-grouped-compact-"),
         ("strong", "-exact-grouped-heading-"),
     ] {
-        if plan.strings.iter().any(|s| s.starts_with(metric)) {
+        if sheet.iter().any(|s| s.starts_with(metric)) {
             errors.extend(list_look_error(target, word, Span::default()));
         }
     }

@@ -140,12 +140,17 @@ impl Lowerer<'_> {
                     self.link_colour(tag, parent_tag, attrs, children)
                         .map(|e| (exact_kernel_style::StyleId::TextColor, e)),
                 )
+                .chain(
+                    (grouped::looks(tag, attrs).ok().flatten().into_iter())
+                        .flat_map(|look| grouped::list_space(look, children, *span)),
+                )
                 .collect()
         };
         let (class_label, mut expanded) = if attrs.iter().any(|a| a.name == "class") {
             let unwritten = unwritten();
             crate::class::rows_mapped(
                 attrs,
+                children,
                 &styles,
                 &unwritten,
                 &optional,

@@ -445,6 +445,22 @@ fn a_host_that_lacks_a_list_look_refuses_it_by_name() {
     }
 }
 
+/// A plan without its sources tells an app's own words from the metrics of a list's look.
+#[test]
+fn a_saved_plan_with_a_metrics_name_in_its_text_is_admitted() {
+    let words = "text (on ? \"-exact-grouped-compact-list-top\" : \"-exact-grouped-heading-font\")";
+    for (source, admitted) in [
+        (history("grouped", words), true),
+        (history("grouped compact", words), false),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let saved = exact_plan::Plan::decode(&plan.encode()).unwrap();
+        let path = std::path::Path::new("app.contract");
+        let checked = contract::check_plan_target(&saved, "ios", None, path);
+        assert_eq!(checked.is_ok(), admitted, "{checked:?}");
+    }
+}
+
 #[test]
 fn a_prominent_heading_is_one_strong_in_a_header() {
     contract::compile(&history("grouped", "strong (on ? \"Today\" : \"Now\")")).unwrap();
@@ -460,4 +476,23 @@ fn a_prominent_heading_is_one_strong_in_a_header() {
         assert_eq!(error.id, "lower-grouped-list", "{title}: {error}");
         assert!(footer || error.message.contains("one `strong`"), "{error}");
     }
+}
+
+#[test]
+fn a_condition_chooses_between_strong_headings_as_between_texts() {
+    let chosen = |tags: [&str; 2]| {
+        let title = format!(
+            "if on\n        {} \"Today\"\n      else\n        {} \"Now\"",
+            tags[0], tags[1]
+        );
+        history("grouped", &title)
+    };
+    let folded = contract::compile(&chosen(["strong", "strong"])).unwrap();
+    let by_hand =
+        contract::compile(&history("grouped", "strong (on ? \"Today\" : \"Now\")")).unwrap();
+    assert_eq!(folded.encode(), by_hand.encode());
+    let mixed = contract::compile(&chosen(["strong", "text"])).unwrap_err();
+    assert!(mixed.message.contains("write one `strong (cond"), "{mixed}");
+    let footer = chosen(["strong", "strong"]).replacen("header\n", "footer\n", 1);
+    contract::compile(&footer).unwrap_err();
 }

@@ -6,7 +6,7 @@ use super::{err, is, looks, m, metric, mv, n, s, Attr, Expr, LowerError, Node, S
 const STYLES: [&str; 3] = ["inset-grouped", "grouped", "plain"];
 
 /// What `listStyle` asks for: a style and the words after it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Look {
     pub style: &'static str,
     /// Less space between the sections, with the space beside a label as it is.
@@ -58,11 +58,22 @@ pub(super) fn look(written: &str, span: Span) -> Result<Look, LowerError> {
     Ok(look)
 }
 
-// UIKit leaves space after the final footer, outside the section margins.
-// An omitted class value takes the same metric as a list without a class.
-pub(crate) fn list_bottom(style: Option<&str>, span: Span) -> Option<(StyleId, Expr)> {
-    matches!(style, Some("grouped" | "inset-grouped"))
-        .then(|| (StyleId::PaddingBottom, mv("list-bottom", span)))
+/// The space that a list itself leaves around its sections. A class or a media query that sets
+/// none leaves it as it is.
+pub(crate) fn list_space(look: Look, children: &[Node], span: Span) -> Vec<(StyleId, Expr)> {
+    let mut space = Vec::new();
+    if look.style == "plain" {
+        return space;
+    }
+    // UIKit leaves space after the final footer, outside the section margins.
+    space.push((StyleId::PaddingBottom, mv("list-bottom", span)));
+    // No section made by a loop or a condition is known to be the first, so each has the compact
+    // margin. The list then holds the rest of the space above the first card.
+    let made = !matches!(children.first(), None | Some(Node::Element { .. }));
+    if look.compact && made && !Node::walk(children).any(|n| is(n, "header")) {
+        space.push((StyleId::PaddingTop, mv("compact-list-top", span)));
+    }
+    space
 }
 
 pub(crate) const CARD_INSET: &str = "cardInset";
@@ -163,7 +174,7 @@ impl Sheet {
 
     /// Whether a label is a prominent heading. A plain list has none.
     pub(super) fn heads(self, label: &[Node]) -> bool {
-        self.look.style != "plain" && matches!(label, [only] if is(only, "strong"))
+        self.look.style != "plain" && super::messages::prominent(label)
     }
 
     pub(super) fn margin(self, side: &str, edge: &str, span: Span) -> Attr {

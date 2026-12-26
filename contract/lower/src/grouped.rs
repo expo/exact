@@ -9,7 +9,7 @@ mod cell;
 pub(crate) use cell::value_row;
 mod inputs;
 mod inset;
-pub(crate) use inset::{list_bottom, sheet, CARD_INSET};
+pub(crate) use inset::{list_space, sheet, CARD_INSET};
 use inset::{look, Look};
 mod lines;
 mod messages;
@@ -85,7 +85,7 @@ pub(crate) fn style(tag: &str, attrs: &[Attr]) -> Result<Option<&'static str>, L
 }
 
 /// [`style`] with the words after it.
-fn looks(tag: &str, attrs: &[Attr]) -> Result<Option<Look>, LowerError> {
+pub(crate) fn looks(tag: &str, attrs: &[Attr]) -> Result<Option<Look>, LowerError> {
     if tag == "list" {
         if let Some(a) = attrs.iter().rev().find(|a| a.name == "appearance") {
             let written = match &a.value {
@@ -255,14 +255,9 @@ pub(crate) fn list_rows(
         m("background-color", ground, span),
         s("listStyle", style, span),
     ];
-    if let Some((_, value)) = list_bottom(Some(style), span) {
-        sheet.push(attr("padding-bottom", value, span));
-    }
-    // No section made by a loop or a condition is known to be the first, so each has the compact
-    // margin. The list then holds the rest of the space above the first card.
-    let made = !matches!(children.first(), None | Some(Node::Element { .. }));
-    if list.look.compact && made && !Node::walk(children).any(|n| is(n, "header")) {
-        sheet.push(m("padding-top", "compact-list-top", span));
+    for (row, value) in list_space(list.look, children, span) {
+        let name = crate::vocab::style_longhand(row).expect("a padding has a name");
+        sheet.push(attr(name, value, span));
     }
     // Start with one section in the list's 512-point bootstrap window.
     // A single-row estimate could build the entire feed before measurement.
@@ -287,10 +282,10 @@ pub(crate) fn list_rows(
 /// literal projection only when the two arms agree.
 pub(crate) fn grouped_choice(attrs: &[Attr], a: &[Attr], b: &[Attr]) -> Result<bool, LowerError> {
     if attrs.iter().any(|attr| attr.name == "listStyle") {
-        return Ok(style("list", attrs)?.is_some());
+        return Ok(looks("list", attrs)?.is_some());
     }
-    let first = style("list", a)?;
-    Ok(first.is_some() && first == style("list", b)?)
+    let first = looks("list", a)?;
+    Ok(first.is_some() && first == looks("list", b)?)
 }
 
 pub(crate) fn side_rows(attrs: &[Attr], class: &[Attr], span: Span) -> Vec<Attr> {

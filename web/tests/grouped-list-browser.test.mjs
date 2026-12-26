@@ -1012,7 +1012,7 @@ test('compact spacing keeps the first card and closes the gaps, whole and window
     expect(compact.map(([, height]) => height)).toEqual(ordinary.map(([, height]) => height));
     // A footer above, no label, a heading below.
     const saved = gaps(ordinary).map((gap, i) => gap - gaps(compact)[i]);
-    [12, 12, 8].forEach((less, i) => expect(saved[i]).toBeCloseTo(less, 1));
+    [12, 12, 10].forEach((less, i) => expect(saved[i]).toBeCloseTo(less, 1));
     for (const kind of ['whole', 'window']) {
       const cards = (await read(`look-${kind}`, '[data-testid^=loop-]')).slice(0, 4);
       const closer = (await read(`look-${kind}compact`, '[data-testid^=loop-]')).slice(0, 4);

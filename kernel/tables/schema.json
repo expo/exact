@@ -7065,7 +7065,7 @@
     ["grouped-section-bottom", "style length", 17.33, 10, 17.33, 16],
     ["grouped-section-bottom-footer", "style length", 0, 30, 0, 0],
     ["grouped-compact-section-top", "style length", 12, 10, 12, 12],
-    ["grouped-compact-section-bottom", "style length", 6, 10, 6, 8],
+    ["grouped-compact-section-bottom", "style length", 6, 10, 6, 6],
     ["grouped-compact-list-top", "style length", 23, 0, 23, 12],
     ["grouped-label-inset", "style length", 32, 30, 32, 16],
     ["grouped-label-inset-edge", "style length", 16, 30, 16, 16],
