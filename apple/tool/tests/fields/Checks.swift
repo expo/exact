@@ -645,8 +645,8 @@ final class FieldChecks {
     guard let first = word(), first.becomeFirstResponder() else {
       return failures.append("missing word")
     }
-    select(first, second)
-    await expect("selected") { shows("2:3") }
+    select(first, NSRange(location: 0, length: 2))
+    await expect("selected") { shows("0:2") }
     press("Turn")
     await expect("another record") { word() != nil && word() !== first }
     check(word()?.text == "生と生", "record \(word()?.text ?? "")")
@@ -654,10 +654,10 @@ final class FieldChecks {
     guard let line = word(), line.becomeFirstResponder() else {
       return failures.append("missing second word")
     }
-    select(line, second)
-    await expect("selected again") { shows("2:3") }
+    select(line, NSRange(location: 1, length: 2))
+    await expect("selected again") { shows("1:3") }
     line.resignFirstResponder()
-    await put("a line takes no newline", "applied 2:4")
+    await put("a line takes no newline", "applied 1:4")
   }
 
   private func finish() {

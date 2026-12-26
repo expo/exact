@@ -115,8 +115,8 @@ extension ExactMacAppDelegate {
     check(window.makeFirstResponder(first), "focus the line")
     until("the shared editor") { first.activeEditor != nil }
     let editor = first.activeEditor!
-    editor.setSelectedRange(second)
-    until("selected") { text("said") == "2:3" }
+    editor.setSelectedRange(NSRange(location: 0, length: 2))
+    until("selected") { text("said") == "0:2" }
     press("turn")
     until("another record") { word() !== first }
     check(word().stringValue == "生と生", "record \(word().stringValue)")
@@ -125,11 +125,11 @@ extension ExactMacAppDelegate {
     guard window.makeFirstResponder(line), line.activeEditor === editor else {
       fatalError("the second field has another editor")
     }
-    editor.setSelectedRange(second)
-    until("selected again") { text("said") == "2:3" }
+    editor.setSelectedRange(NSRange(location: 1, length: 2))
+    until("selected again") { text("said") == "1:3" }
     // The other field takes the shared editor. The range still belongs to the line.
     check(window.makeFirstResponder(note), "take the editor")
-    put("a line takes no newline", "applied 2:4")
+    put("a line takes no newline", "applied 1:4")
     check(line.draftText == "生とせい", "line \(line.draftText)")
     check(line.activeEditor?.selectedRange() == NSRange(location: 4, length: 0), "caret")
     line.activeEditor?.undoManager?.undo()
