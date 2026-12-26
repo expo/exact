@@ -158,15 +158,17 @@ private final class MacOuterShadowView: SceneIdentifiedView {
         shape.fillColor = packedCGColor(sharp ? rgba : rgba | 255)
         shape.shadowColor = sharp ? nil : shape.fillColor
         shape.shadowOpacity = sharp ? 0 : Float(rgba & 255) / 255
-        shape.shadowOffset = sharp ? .zero : offset
         shape.shadowRadius = blur / 2
-        // The inverse path casts into the rounded cutout.
+        // The inverse path casts into the translated, rounded cutout. A hard edge is its own fill.
         let pad = max(blur * 2 + abs(spread) + max(abs(dx), abs(dy)) + 16, 32)
+        // Cast from beside the box, so the opaque caster stays outside. Core Animation and
+        // cacheDisplay disagree on the sign of a shadow's height, so only the width is used.
+        let away = sharp ? 0 : ceil(bounds.width + 2 * pad)
+        shape.shadowOffset = CGSize(width: away, height: 0)
         let path = CGMutablePath()
-        path.addRect(bounds.insetBy(dx: -pad, dy: -pad))
-        var hole = bounds.insetBy(dx: spread, dy: spread)
-        // A hard edge needs only the translated cutout and the authored fill alpha.
-        if sharp { hole = hole.offsetBy(dx: offset.width, dy: offset.height) }
+        path.addRect(bounds.insetBy(dx: -pad, dy: -pad).offsetBy(dx: -away, dy: 0))
+        let hole = bounds.insetBy(dx: spread, dy: spread)
+          .offsetBy(dx: offset.width - away, dy: offset.height)
         if !hole.isEmpty {
           let r = max(0, min(radius - spread, min(hole.width, hole.height) / 2))
           path.addRoundedRect(in: hole, cornerWidth: r, cornerHeight: r)
