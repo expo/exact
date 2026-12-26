@@ -9,6 +9,7 @@ pub fn ts_driver() -> Result<PathBuf, CompileError> {
         .map(PathBuf::from)
         .or_else(|| {
             let cache = std::env::var_os("XDG_CACHE_HOME")
+                .filter(|dir| !dir.is_empty())
                 .map(PathBuf::from)
                 .or_else(|| {
                     std::env::var_os("HOME")

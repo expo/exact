@@ -131,7 +131,7 @@ component App:
             if photo != "":
               button "Upload the photo" press=upload disabled=busy testId="upload"
             button "Sign out" press=leave disabled=busy testId="leave"
-          scroll flex=1 min-height=0:
+          scroll flex=1 min-height=0 testId="list":
             column gap=12:
               if failed(notes):
                 text "Could not load the notes" testId="notes-failed"
