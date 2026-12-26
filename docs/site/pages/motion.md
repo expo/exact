@@ -72,7 +72,7 @@ component Ring:
 ```
 
 - Only iOS draws a computed `stroke-dashoffset`, on a shape whose dash list, `stroke-width` and geometry are literal. The web takes a choice between literal offsets, such as `stroke-dashoffset=(done ? 0 : 251.3)`.
-- On other hosts `exact check` names the property and the element, as in `a transition of r on <circle>`. Android and Linux accept `fill` and `stroke` in the list of the `svg` itself and show the change at once.
+- On other hosts `exact check` names the property and the element, as in `a transition of r on <circle>`. Android and Linux accept these names in the list of the `svg` itself and show the change at once.
 - A `fill` or `stroke` that several shapes inherit moves as the nearest element says that has a transition for it, up to the element that binds it.
 - On iOS a list on an SVG element is one literal that names its properties. `all` and `color` are refused, and a change of `currentColor` or of the theme shows at once. Reduce Motion shows every change at once.
 - On iOS the bound geometry of one shape moves as one outline, so its properties share one duration, easing and delay. A bound `width` cannot move, so it is refused beside geometry that does. A height or radius of 0 hides the shape, and a transition can start or end there.

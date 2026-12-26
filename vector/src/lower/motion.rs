@@ -42,6 +42,11 @@ fn is_known(p: TransitionProperty) -> bool {
     matches!(p, TransitionProperty::Property(p) if p.is_svg() || p == Property::Height)
 }
 
+/// A value that a shape has and the `svg` around it does not.
+fn is_part_value(p: TransitionProperty) -> bool {
+    matches!(p, TransitionProperty::Property(p) if p.is_svg()) && !is_paint_property(p)
+}
+
 pub(super) fn timing(list: &Transitions, property: Property) -> Option<NativeTiming> {
     list.matching(property).filter(|t| t.starts())?.native()
 }
@@ -70,8 +75,10 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let (mut names, mut easings) = (Vec::new(), Vec::new());
         for t in &list.0 {
             let ok = match (root, plays) {
-                (true, true) => true,
-                (true, false) => self.catalogue != Catalogue::Appkit || !is_paint_property(t.property),
+                (true, true) => !is_part_value(t.property),
+                (true, false) => {
+                    self.catalogue != Catalogue::Appkit || !is_paint_property(t.property) && !is_part_value(t.property)
+                }
                 (false, true) => is_known(t.property),
                 (false, false) => false,
             };
@@ -87,6 +94,8 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 easings,
                 "Use a keyword such as ease-out, cubic-bezier() or -exact-spring()",
             )
+        } else if plays && root {
+            ("a transition", names, "Write it on the shape that changes")
         } else if plays {
             let fix = "Name each property that changes. Bind `fill` or `stroke` itself, not `color`";
             ("a transition", names, fix)
