@@ -93,6 +93,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_material_type)',
   'cfg(exact_typography)',
   'cfg(exact_text_decoration)',
+  'cfg(exact_hover_look)',
   'cfg(exact_text_language)',
   'cfg(exact_scroll_clip)',
   'cfg(exact_text_box)',
