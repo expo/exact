@@ -183,6 +183,7 @@ const SECTIONS: &[Section] = &[
             "character-range-",
             "event-stream-",
             "focus-",
+            "image-load-",
             "ios-",
             "mouse-",
             "ndjson-",

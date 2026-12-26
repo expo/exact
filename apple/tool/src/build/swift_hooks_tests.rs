@@ -746,6 +746,28 @@ fn keyboard_host_hooks_are_absent_by_default_and_emitted_only_by_use() {
 }
 
 #[test]
+fn a_page_without_keyup_gets_the_release_stubs_with_or_without_a_field() {
+    for (field, field_keys, key_releases, stubs) in [
+        (false, true, false, 1),
+        (true, true, false, 1),
+        (false, true, true, 0),
+        (true, false, false, 0),
+    ] {
+        let hooks = SwiftHooks {
+            field,
+            field_keys,
+            key_releases,
+            ..SwiftHooks::default()
+        };
+        let mut swift = String::new();
+        hooks.emit(&mut swift);
+        for name in ["func releaseKey(", "func releaseKeysWhenInactive("] {
+            assert_eq!(swift.matches(name).count(), stubs, "{name}");
+        }
+    }
+}
+
+#[test]
 fn image_load_hooks_ignore_iframes_and_unbound_images() {
     // An iframe load handler must not pull in image callbacks.
     let plain_image = contract::compile(

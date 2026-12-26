@@ -303,8 +303,9 @@ final class AccessibilityChecks {
       failures.append("actions \(offered) at step \(step)")
     }
     if step == 0, listen == nil, let action = owners.first?.accessibilityCustomActions?.first {
+      checkSpinbutton(objects, offering: expected)
       listen = action
-      waitingFor = snapshot.header.revision
+      waitingFor = host.snapshot?.header.revision ?? snapshot.header.revision
       if player != "Paused" || action.actionHandler?(action) != true {
         failures.append("Listen refused while \(player ?? "-")")
       }
@@ -315,6 +316,21 @@ final class AccessibilityChecks {
       failures.append("a stale action pressed at step \(step)")
     }
     return true
+  }
+  /// VoiceOver reads the value again as soon as an adjustment returns.
+  private func checkSpinbutton(_ objects: [NSObject], offering actions: [String]) {
+    guard let boxes = objects.first(where: { $0.accessibilityLabel == "Boxes" }),
+      boxes.isAccessibilityElement, boxes.accessibilityTraits.contains(.adjustable)
+    else { return failures.append("Boxes is not adjustable") }
+    var values = [boxes.accessibilityValue]
+    boxes.accessibilityIncrement()
+    values.append(boxes.accessibilityValue)
+    let named = (boxes.accessibilityCustomActions ?? []).map(\.name)
+    if values != ["2 boxes", "3"] || named != actions
+      || objects.contains(where: { $0.accessibilityLabel == "Quantity" })
+    {
+      failures.append("Boxes reads \(values) and offers \(named)")
+    }
   }
   private func checkInline(_ host: SessionView, _ snapshot: Snapshot) {
     guard let window = host.window else { return poll() }

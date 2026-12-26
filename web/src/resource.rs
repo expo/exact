@@ -884,7 +884,7 @@ impl<'a> NodeContext<'a> {
             if node.handlers.len > 1 {
                 handlers.push(format!(
                     "{{press:{press}{}{}}}",
-                    events::event_field(h.event),
+                    events::node_field(plan, node_id, h.event),
                     std::mem::take(&mut within)
                 ));
             }
@@ -1046,7 +1046,7 @@ impl<'a> NodeContext<'a> {
                             && (!(census.development || transactional(plan))
                                 || crate::modules::is_file_input(plan, id, &node)))
                 })
-                .map(crate::active::events::event_field)
+                .map(|kind| events::node_field(plan, node_id, kind))
                 .unwrap_or_default();
             let mut fields = range_rows::fields(census, scope, id, level, &attrs);
             fields.push_str(&plan.facts.motion.exit_row(

@@ -691,7 +691,8 @@ component App
 ```
 
 - Put `delete=` on a row in a list that runs down the page, including a grouped list's
-  `section` (warning `lower-delete-row` elsewhere). Use `listStyle` to choose their style
+  `section`, or on a card in a `column` or `scroll` (warning `lower-delete-row` in a `row`
+  or a grid). Use `listStyle` to choose their style
   (`"inset-grouped"`, `"grouped"`, or `"plain"`), as in the example; `listStyle="none"` keeps
   rows of your own drawing, which are no cells.
 - `swipeleft=action` and `swiperight=action` are not swipe actions: the node follows the
@@ -1264,7 +1265,8 @@ component App
   write it inside as `text "Your presets" id="mine"` and name it with `aria-labelledby="mine"`
   in place of `aria-label`: the native menus take that text as the title, not as a row.
 - A button that acts on a tap and shows a menu on a hold keeps its `press` and names the menu
-  in `contextPopover`, without `contextmenu`. iOS takes it in a `header` and in the page.
+  in `contextPopover`, without `contextmenu`. iOS takes it in a `header` and in the page, and
+  Android anywhere.
 - iOS puts the first row nearest the finger, so a menu opening upward from near the bottom
   of the screen shows its rows last first. `menuOrder="fixed"` on the trigger keeps them as
   written; `"priority"` always puts the first row nearest the finger.
@@ -2386,4 +2388,4 @@ component App:
 
 - The value is one or more literal ids, separated by spaces. Each belongs to a `button` with `press` in the same component and, in a `for`, in the same row.
 - Use it on a `text`, a `button`, a `link` or an element with a widget role.
-- VoiceOver on iOS and macOS offers the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it. Android, Linux and Windows refuse it.
+- VoiceOver on iOS and macOS and TalkBack on Android offer the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it. Linux and Windows refuse it.

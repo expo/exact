@@ -86,6 +86,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (verdict, writes) = self.land_reply(cap, Some(reply), None, false);
         self.record(Cause::Deliver(cap.record.ticket()), verdict, writes)
     }
+
+    /// Whether `body` gives the declared value to a request that is out. Nothing is kept of it.
+    #[cfg(feature = "ssr")]
+    pub fn reads_body(&self, cap: &Capability, body: &[u8]) -> bool {
+        let session = self.session.as_ref();
+        self.http_owner(cap).is_some() && session.is_some_and(|s| s.reads_http(cap.record, body))
+    }
+
     pub fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict> {
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
         let stream = if DATA { self.stream_state(cap) } else { None };
@@ -409,6 +417,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
         }
+    }
+
+    /// Whether an action has called `preventDefault()` since the last call.
+    #[cfg(any(exact_context_events, not(exact_core_no_std)))]
+    pub fn take_prevented(&mut self) -> bool {
+        let session = self.session.as_mut();
+        session.is_some_and(|session| !session.drain_named_commands("preventDefault").is_empty())
     }
 
     /// Deliver committed cues in action order as indices into [`exact_plan::HAPTIC_KINDS`].
@@ -1097,6 +1112,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Err(WorkFailure::new("error", &why, ""))
             }
         };
+        #[cfg(feature = "ssr")]
+        {
+            self.reply_failure = answer.as_ref().err().cloned();
+        }
         #[cfg(exact_live_reads)]
         if let Some(reading) = &mut reading {
             let answer = answer.as_ref().ok();

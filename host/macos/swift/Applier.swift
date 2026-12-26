@@ -591,8 +591,10 @@ extension SessionView {
         fitRouteContent(self, targetParent, id)
       }
       if node.kind == SceneKind.field.rawValue { fieldMaterials.place(view, node, snapshot) }
-      if let box = view as? SceneBoxView, attachedOrMoved || whole || touched.contains(id) {
-        applyAppBoxShadow(box, id, snapshot, self)
+      if view is SceneBoxView || view is SceneScrollView,
+        attachedOrMoved || whole || touched.contains(id)
+      {
+        applyAppBoxShadow(view, id, snapshot, self)
         if !appOuterShadowCarriers(self, id).isEmpty {
           inOrder = false
           if !whole && attachedOrMoved { markDirtyParent(targetParent) }
@@ -883,7 +885,9 @@ extension SessionView {
       wantedType = AppSceneControl.self
     default:
       wantedType =
-        (node.flags & SceneFlag.pressable != 0) ? AppSceneControl.self : SceneBoxView.self
+        (node.flags & SceneFlag.pressable != 0)
+        ? AppSceneControl.self
+        : isMacSpinbutton(snapshot, id) ? MacSpinbuttonBox.self : SceneBoxView.self
     }
 
     if let existing, type(of: existing) == wantedType { return (existing, false) }
@@ -892,6 +896,7 @@ extension SessionView {
     if wantedType == AppSceneControl.self {
       return reusePooled(1) ?? install(AppSceneControl(nodeId: id))
     }
+    if isMacSpinbutton(snapshot, id) { return install(MacSpinbuttonBox(nodeId: id)) }
     let fixedFrame =
       !isClosedAppDialog(self, id, snapshot) && !isExternallyHostedAppDialog(self, id)
     if fixedFrame {
@@ -1119,6 +1124,7 @@ extension SessionView {
       box.syncAccessibility(
         role: role, subrole: subrole, label: label, identifier: identifier ?? "",
         enabled: !disabled && !inert, hidden: axHidden)
+      syncMacSpinbutton(box, snapshot)
 
       if let control = box as? SceneControlView {
         // AppKit keeps the focus ring's shape until the view moves or resizes.
@@ -1182,6 +1188,7 @@ extension SessionView {
           } catch { presentRefusal(String(describing: error)) }
           (view as? SceneLinkTextView)?.textView.needsDisplay = true
           view.needsDisplay = true
+          if view is SceneScrollView { applyAppBoxShadow(view, id, snapshot, self) }
         }
       }
     }

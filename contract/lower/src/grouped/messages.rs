@@ -5,8 +5,8 @@ use contract_syntax::{Attr, Expr, Node, Span};
 use std::collections::HashSet;
 
 /// LLP 1116.014 D1: the edit that puts a `header` or `footer` where UIKit
-/// draws one. Its words may change (`text (on ? "A" : "B")`); what comes and
-/// goes is the whole section.
+/// draws one. Its words may change (`text (on ? "A" : "B")`), and a `footer`
+/// may hold a text only while a condition does ([`conditional_footer`]).
 pub(super) fn stray_message(stray: &Stray) -> String {
     let (tag, place) = (
         &stray.tag,
@@ -23,11 +23,18 @@ pub(super) fn stray_message(stray: &Stray) -> String {
         Some("for") => format!(
             "move `{tag}` to the section's {place} line, outside `for`: a section has one `{tag}`"
         ),
+        Some(flow @ ("if" | "match")) if tag == "footer" => format!(
+            "move `footer` to the section's last line and put the `{flow}` inside it, around its `text`: without a text the section has no footer and no space for one, and its rows stay as they are"
+        ),
         Some(flow) => format!(
-            "move `{tag}` to the section's {place} line, outside `{flow}`: a {tag} that changes is `text (cond ? \"A\" : \"B\")` in it, and one that comes and goes means two `section`s under `{flow}`"
+            "move `{tag}` to the section's {place} line, outside `{flow}`: a {tag} that changes is `text (cond ? \"A\" : \"B\")` in it{}",
+            if tag == "header" { HEADER_STAYS } else { "" }
         ),
     }
 }
+
+/// A `header` has no condition of its own: only a whole section comes and goes.
+const HEADER_STAYS: &str = "; one that comes and goes means two `section`s under the condition, where a field in the rows loses its focus as they change";
 
 /// The edit for a chain of texts that `attr` keeps from being one.
 fn differs(tag: &str, attr: &Attr, how: &How) -> String {
@@ -87,9 +94,10 @@ fn shape(tag: &str, children: &[Node]) -> String {
             Some(n) => format!(
                 "write this `{tag}`'s {n} texts as one `text` whose words the same conditions choose, in order: `text (first ? \"A\" : second ? \"B\" : \"C\")` for `if first` / `else if second` / `else`. UIKit draws a section's `{tag}` as one string"
             ),
-            None if matches!(chain, Node::When { otherwise, .. } if otherwise.is_empty()) => format!(
-                "a `{tag}` shown only while a condition holds is two `section`s under that `if`, the same rows in each and the `{tag}` in one: UIKit draws a section's `{tag}` as one string, and a section with one is spaced differently"
+            None if tag == "header" && partial(children) => format!(
+                "give this `header` a `text` for every case, as an `else` or in one `text (cond ? \"A\" : \"B\")`{HEADER_STAYS}"
             ),
+            None if partial(children) => "a `footer` that comes and goes holds one `text` in each case that shows it; with more than one such case, their components have no `state`, `resource` or `mutation`".into(),
             None => format!("a section's `{tag}` holds one `text`, the words UIKit draws there"),
         },
         _ => format!(
@@ -124,14 +132,127 @@ pub(super) fn text_label(tag: &str, children: &[Node]) -> bool {
                     .all(|label| is(label, "text") || pictured(label));
         }
     }
-    matches!(children, [only] if is(only, "text") || fold(only).is_ok())
+    matches!(children, [only] if is(only, "text") || !partial(children) && fold(only).is_ok())
 }
 
-/// Whether `c` is a `header` or `footer` lowering folds into one text
-/// ([`fold_label`]) when it labels a grouped list's section: the design
-/// server's write check leaves its rows to the build (`theme::scan`).
+/// The two arms of an `if` or a `match`.
+fn arms(node: &Node) -> Option<(&[Node], &[Node])> {
+    match node {
+        Node::When {
+            then, otherwise, ..
+        } => Some((then, otherwise)),
+        Node::Match { some, none, .. } => Some((&some.1, none)),
+        _ => None,
+    }
+}
+
+/// Whether a condition can leave `nodes`, a label's children or an arm of
+/// its chain, without a text.
+fn partial(nodes: &[Node]) -> bool {
+    match nodes {
+        [] => true,
+        [Node::When {
+            cond: Expr::Bool(true, _),
+            then,
+            otherwise,
+            ..
+        }] if otherwise.is_empty() => partial(then),
+        [only] => arms(only).is_some_and(|(a, b)| partial(a) || partial(b)),
+        _ => false,
+    }
+}
+
+/// Whether `nodes` show a text, by the chain's own conditions.
+fn shown(nodes: &[Node], span: Span) -> Expr {
+    match nodes {
+        [chain] if partial(nodes) => {
+            let (first, second) = arms(chain).expect("only a chain is partial");
+            choose(chain, shown(first, span), shown(second, span))
+        }
+        _ => Expr::Bool(!nodes.is_empty(), span),
+    }
+}
+
+/// LLP 1116.017 D3: a `footer` whose chain leaves some case without a text is
+/// in the section only while there is one. The rows stay outside the
+/// condition, so a field among them keeps its node. `spaces` are the boxes
+/// below the footer, and in its place while there is none.
+pub(super) fn conditional_footer(
+    label: &Node,
+    spaces: Option<&[Node; 2]>,
+    declaration_arms: &HashSet<(u32, u8)>,
+) -> Option<Node> {
+    let Node::Element {
+        tag,
+        children,
+        span,
+        ..
+    } = label
+    else {
+        return None;
+    };
+    let [chain] = children.as_slice() else {
+        return None;
+    };
+    if tag != "footer" || !partial(children) {
+        return None;
+    }
+    let [below, bare] = [0, 1].map(|at| spaces.map(|boxes| boxes[at].clone()));
+    let mut out = chain.clone();
+    let (first, second) = match &mut out {
+        Node::When {
+            then, otherwise, ..
+        } => (then, otherwise),
+        Node::Match { some, none, .. } => (&mut some.1, none),
+        _ => return None,
+    };
+    // One arm has the text: the footer goes into it, where the arm's names
+    // and declarations stay in reach.
+    if first.is_empty() != second.is_empty() {
+        let (arm, empty) = if first.is_empty() {
+            (second, first)
+        } else {
+            (first, second)
+        };
+        empty.extend(bare);
+        let mut inner = label.clone();
+        if let Node::Element { children, .. } = &mut inner {
+            *children = std::mem::take(arm);
+        }
+        *arm = match conditional_footer(&inner, spaces, declaration_arms) {
+            Some(chain) => vec![chain],
+            None => {
+                let footer = fold_label(&inner, declaration_arms).or_else(|| {
+                    let Node::Element { children, .. } = &inner else {
+                        return None;
+                    };
+                    text_label(tag, children).then(|| inner.clone())
+                })?;
+                std::iter::once(footer).chain(below).collect()
+            }
+        };
+        return Some(out);
+    }
+    let (Node::When { tag: region, .. } | Node::Match { tag: region, .. }) = chain else {
+        return None;
+    };
+    let footer = folded(label, declaration_arms)?;
+    Some(Node::When {
+        tag: *region,
+        cond: shown(children, *span),
+        then: std::iter::once(footer).chain(below).collect(),
+        otherwise: bare.into_iter().collect(),
+        span: chain.span(),
+    })
+}
+
+/// Whether `c` is a `header` or `footer` that lowering writes anew
+/// ([`fold_label`], [`conditional_footer`]) when it labels a grouped list's
+/// section: the design server's write check leaves its rows to the build
+/// (`theme::scan`).
 pub(crate) fn folds(c: &Node, declaration_arms: &HashSet<(u32, u8)>) -> bool {
     fold_label(c, declaration_arms).is_some()
+        || conditional_footer(c, None, declaration_arms).is_some()
 }
 
 /// LLP 1116.017 D3: a `header` or `footer` whose one child is an `if` /
@@ -143,6 +264,14 @@ pub(crate) fn folds(c: &Node, declaration_arms: &HashSet<(u32, u8)>) -> bool {
 /// away when one of its arms owns a declaration (`declaration_arms`): what
 /// the arm owns would go with it.
 pub(super) fn fold_label(label: &Node, declaration_arms: &HashSet<(u32, u8)>) -> Option<Node> {
+    match label {
+        Node::Element { children, .. } if !partial(children) => folded(label, declaration_arms),
+        _ => None,
+    }
+}
+
+/// [`fold_label`] of any chain: a case without a text has the empty string.
+fn folded(label: &Node, declaration_arms: &HashSet<(u32, u8)>) -> Option<Node> {
     let Node::Element {
         tag,
         positional,
@@ -238,15 +367,20 @@ fn fold(node: &Node) -> Result<Folded, Unfolded> {
             return arm(live);
         }
     }
-    let (first, second) = match node {
-        Node::When {
-            then, otherwise, ..
-        } => (then, otherwise),
-        Node::Match { some, none, .. } => (&some.1, none),
-        _ => return Err(Unfolded::Shape),
+    let (first, second) = arms(node).ok_or(Unfolded::Shape)?;
+    let empty = |(_, attrs, at): &Folded| (Expr::Str(String::new(), *at), attrs.clone(), *at);
+    let ((yes, mut attrs, at), (no, mut others, _)) = match (first, second) {
+        (first, []) => {
+            let shown = arm(first)?;
+            let hidden = empty(&shown);
+            (shown, hidden)
+        }
+        ([], second) => {
+            let shown = arm(second)?;
+            (empty(&shown), shown)
+        }
+        _ => (arm(first)?, arm(second)?),
     };
-    let (yes, mut attrs, at) = arm(first)?;
-    let (no, mut others, _) = arm(second)?;
     let test_ids = [&mut attrs, &mut others].map(|attrs| {
         let at = attrs.iter().position(|a| a.name == "testId")?;
         Some((at, attrs.remove(at)))

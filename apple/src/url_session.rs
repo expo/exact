@@ -78,17 +78,22 @@ unsafe extern "C" fn event(
                 return false;
             };
             let mut lines = fields.split('\n');
-            if !reserve(3 + lines.clone().map(str::len).sum::<usize>()) {
-                return false;
-            }
             let mut pairs = Vec::new();
             while let Some(name) = lines.next() {
                 let Some(value) = lines.next() else {
                     return false;
                 };
-                pairs.push((name.to_owned(), value.to_owned()));
+                if name.eq_ignore_ascii_case("set-cookie") {
+                    pairs.extend(split_cookies(value).map(|cookie| (name, cookie)));
+                } else {
+                    pairs.push((name, value));
+                }
             }
-            Message::Head(status, pairs)
+            if !reserve(3 + pairs.iter().map(|(n, v)| n.len() + v.len()).sum::<usize>()) {
+                return false;
+            }
+            let owned = |(name, value): (&str, &str)| (name.to_owned(), value.to_owned());
+            Message::Head(status, pairs.into_iter().map(owned).collect())
         }
         // Foundation chooses the callback size. Bound the bytes in each of the four slots.
         1 => {
@@ -104,6 +109,58 @@ unsafe extern "C" fn event(
         drop(Box::from_raw(events.cast_mut()));
     }
     sent
+}
+
+/// `HTTPURLResponse` joins repeated `Set-Cookie` fields with commas. A comma separates two
+/// cookies when a name and `=` follow it. The comma of an `Expires` date has a day after it.
+fn split_cookies(joined: &str) -> impl Iterator<Item = &str> {
+    let starts_cookie = |text: &str| {
+        let text = text.trim_start();
+        text.find([',', ';', '=']).is_some_and(|end| {
+            end > 0 && text[end..].starts_with('=') && !text[..end].contains(char::is_whitespace)
+        })
+    };
+    let mut rest = Some(joined);
+    std::iter::from_fn(move || {
+        let text = rest?;
+        let comma = text
+            .match_indices(',')
+            .find(|(at, _)| starts_cookie(&text[at + 1..]));
+        rest = comma.map(|(at, _)| text[at + 1..].trim_start());
+        Some(comma.map_or(text, |(at, _)| &text[..at]))
+    })
+}
+
+#[test]
+fn joined_cookies_arrive_as_the_fields_the_server_sent() {
+    let sent = [
+        "session=abc; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Secure; HttpOnly",
+        "last=1; Expires=Thu, 22 Oct 2026 07:28:00 GMT",
+        "cart[one]=a,b; SameSite=Lax",
+        "empty=",
+    ];
+    let head = format!("Set-Cookie\n{}\nX-List\na=1, b=2", sent.join(", "));
+    let (events, received) = sync_channel::<Message>(4);
+    let sender = std::thread::spawn(move || unsafe {
+        let out = (&raw const events).cast::<c_void>();
+        event(out, 0, 200, head.as_ptr(), head.len())
+    });
+    let Ok(Message::Reserve(bytes, allow)) = received.recv() else {
+        panic!("the head was not reserved")
+    };
+    allow.send(()).unwrap();
+    let Ok(Message::Head(200, headers)) = received.recv() else {
+        panic!("no head")
+    };
+    assert!(sender.join().unwrap());
+    let expected = sent.map(|cookie| ("Set-Cookie", cookie));
+    let expected = expected.into_iter().chain([("X-List", "a=1, b=2")]);
+    assert!(headers
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .eq(expected));
+    let size = headers.iter().map(|(n, v)| n.len() + v.len());
+    assert_eq!(bytes, 3 + size.sum::<usize>());
 }
 
 struct Task(*mut c_void, Control);

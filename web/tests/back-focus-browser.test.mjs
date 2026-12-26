@@ -202,3 +202,136 @@ component Page:
     } finally { await browser.close(); }
   }, 60000);
 });
+
+describe('A focus request of the app comes before the return to the opener', () => {
+  let dir, site;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'exact-asked-focus-'));
+    site = publishLiteral(dir, 'pad', `routes nav:
+  home "/":
+    picker "/picker" modal:
+      tone "/tone" modal
+    setup "/setup"
+component App:
+  state draft = "ABC"
+  state search = "DEF"
+  action leave:
+    nav = back(nav)
+  action write:
+    nav = back(nav)
+    focus("draft")
+    setSelectionRange("draft", 1, 2)
+  action mark:
+    nav = back(nav)
+    selectText("draft")
+  action find:
+    nav = back(nav)
+    focus("search")
+    setSelectionRange("search", 1, 2)
+  action ask:
+    focus("draft")
+  action seek:
+    nav = push(nav, "/picker")
+    focus("search")
+  view:
+    main navigationKey=\`\${top(nav).id}\`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=\`\${e.id}\`:
+          if e.name == "home":
+            textarea id="draft" bind=draft aria-label="Draft"
+            input aria-label="Other"
+            button "Ask" press=ask
+            button "Seek" press=seek
+            link "Emoji" href="/picker"
+            link "Setup" href="/setup"
+          elif e.name == "picker":
+            button "Leave picker" press=leave
+            button "Write from picker" press=write
+            button "Mark from picker" press=mark
+            input id="search" bind=search aria-label="Search"
+            link "Tone" href="/tone"
+          else:
+            button \`Leave \${e.name}\` press=leave
+            button \`Write from \${e.name}\` press=write
+            button \`Mark from \${e.name}\` press=mark
+            button \`Find from \${e.name}\` press=find
+`, webPublisher(process.env.EXACT_WEB_PUBLISHER));
+    expect(site.ok, JSON.stringify(site.findings)).toBe(true);
+  }, 120000);
+  afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
+
+  // Holds each traversal that the router asks for until the test lets it go.
+  const hold = () => {
+    const traverse = navigation.traverseTo;
+    navigation.traverseTo = key => {
+      self.arrive = () => traverse.call(navigation, key).finished;
+      return {committed: new Promise(() => {}), finished: new Promise(() => {})};
+    };
+  };
+  for (const engine of ['chromium', 'firefox', 'webkit']) test(engine, async () => {
+    const browser = await suiteBrowser(engine);
+    try {
+      await inBrowser(browser, site, 'precommit', async ({page, open, errors}) => {
+        const click = (role, name) => page.getByRole(role, {name, exact: true}).click();
+        const focused = () => page.evaluate(() => {
+          const {ariaLabel, textContent} = document.activeElement;
+          return ariaLabel ?? textContent;
+        });
+        // Safari gives a link no focus when it is clicked, so the opener is opened with a key.
+        const visit = async (link, path) => {
+          await page.getByRole('link', {name: link, exact: true}).press('Enter');
+          await page.waitForFunction(path => location.pathname === path, path);
+        };
+        const leave = async (button, {before = async () => {}, at} = {}) => {
+          await click('button', button);
+          if (at) expect(await focused(), `${button}, at once`).toBe(at);
+          await before();
+          await page.evaluate(() => self.arrive());
+          return focused();
+        };
+        await open('/');
+        for (const [link, name] of [['Emoji', 'picker'], ['Setup', 'setup']]) for (const trip of [1, 2]) {
+          await visit(link, `/${name}`);
+          expect(await leave(`Write from ${name}`, {at: 'Draft'}), `${name}, trip ${trip}`).toBe('Draft');
+          await page.keyboard.type('X');
+          const draft = page.getByRole('textbox', {name: 'Draft'});
+          expect(await draft.inputValue()).toBe('AXC');
+          await draft.fill('ABC');
+        }
+        // `selectText` alone focuses its field too, and what is typed replaces the whole text.
+        for (const [link, name] of [['Emoji', 'picker'], ['Setup', 'setup']]) {
+          await visit(link, `/${name}`);
+          expect(await leave(`Mark from ${name}`, {at: 'Draft'}), name).toBe('Draft');
+          await page.keyboard.type('X');
+          const draft = page.getByRole('textbox', {name: 'Draft'});
+          expect(await draft.inputValue()).toBe('X');
+          await draft.fill('ABC');
+        }
+        // An earlier request does not count for a later return.
+        await click('button', 'Ask');
+        await visit('Emoji', '/picker');
+        expect(await leave('Leave picker')).toBe('Emoji');
+        // A later turn can ask while the traversal is pending.
+        await visit('Emoji', '/picker');
+        expect(await leave('Leave picker', {before: () => click('button', 'Ask')})).toBe('Draft');
+        // The person moves on while the traversal is pending.
+        await visit('Emoji', '/picker');
+        expect(await leave('Write from picker', {at: 'Draft', before: () => click('textbox', 'Other')})).toBe('Other');
+        // The page that returns is a sheet, which opens again.
+        await visit('Emoji', '/picker');
+        await visit('Tone', '/tone');
+        expect(await leave('Find from tone')).toBe('Search');
+        await page.keyboard.type('X');
+        expect(await page.getByRole('textbox', {name: 'Search'}).inputValue()).toBe('DXF');
+        await visit('Tone', '/tone');
+        expect(await leave('Leave tone')).toBe('Tone');
+        // The first opening of a sheet honors a request too.
+        await leave('Leave picker');
+        await click('button', 'Seek');
+        await page.waitForFunction(() => document.querySelector('dialog[open]'));
+        expect(await focused()).toBe('Search');
+        expect(errors).toEqual([]);
+      }, {init: hold});
+    } finally { await browser.close(); }
+  }, 60000);
+});

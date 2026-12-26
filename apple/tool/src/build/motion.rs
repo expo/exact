@@ -60,6 +60,8 @@ pub(super) fn emit_effect_hooks(out: &mut String, hooks: &SwiftHooks) {
 "#];
         hooks.keyframe_shadows => ["@MainActor func keyframeShadows(_ view: SessionView, _ id: UInt32) -> [CALayer] { outerShadowLayers(view, id) }\n"];
         hooks.box_shadow => ["@MainActor @inline(__always) func outerShadowLayers(_ view: SessionView, _ id: UInt32) -> [CALayer] { BoxShadowHost.attached(to: view)?.outerLayers(for: id) ?? [] }\n"];
+        hooks.box_shadow && hooks.transform => ["@MainActor @inline(__always) func resizeOuterShadows(_ view: SessionView, _ id: UInt32, with face: CALayer) { BoxShadowHost.attached(to: view)?.resize(id, on: view, with: face) }\n\
+             @MainActor func stopShadowPaths(_ shadows: [CALayer]) { BoxShadowHost.stopPaths(shadows) }\n"];
         hooks.motion && hooks.gestures => [include_str!("../../../motion/GestureMotion.swift")];
         hooks.motion && !hooks.gestures => [
             "@inline(__always) func gestureMotionTarget(_: SessionView, _: UInt32) -> MotionRestTransform? { nil }\n",

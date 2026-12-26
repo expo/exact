@@ -470,6 +470,7 @@ fn window_commands_link_without_a_field_or_a_sibling() {
         ("focus()", true),
         ("hideWindow()", true),
         ("exitFullscreen()", true),
+        ("requestFullscreen()", true),
         ("setWindowOpacity(0.25)", true),
         (r#"focus("editor")"#, false),
         ("blur()", false),
@@ -1179,13 +1180,14 @@ fn worker_opens_only_a_literal_cover_root_before_the_first_frame() {
 }
 
 #[test]
-fn only_controlled_content_editors_link_mac_growth() {
+fn only_controlled_content_and_named_font_editors_link_mac_growth() {
     let config = MacosAppConfig::defaults_for("Compose");
     for (style, growing) in [
         ("", false),
         (r#"field-sizing="fixed""#, false),
         (r#"resize="none""#, false),
         (r#"markup="markdown""#, false),
+        (r#"font-family="Georgia, serif""#, true),
         (r#"field-sizing="content""#, true),
         (r#"field-sizing="content" markup="markdown""#, true),
         (r#"field-sizing="content" resize="none""#, true),

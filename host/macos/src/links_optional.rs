@@ -144,13 +144,28 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
 "#] else r#"@inline(__always) func macSuppressesFocusRing(_ flags: UInt32) -> Bool { false }
 @inline(__always) func syncMacFocusRing(_ view: NSView, _ flags: UInt32) {}
 "#);
+    swift_sources!(swift; selected.key_releases => [
+        include_str!("../swift/KeyRelease.swift"),
+        r#"let macInputEvents: NSEvent.EventTypeMask = [.keyDown, .keyUp, .leftMouseDown, .rightMouseDown]
+let macKeyFlags = SceneFlag.fieldKey | SceneFlag.keyCapture
+func macHearsOnlyRelease(_ flags: UInt32) -> Bool { flags & macKeyFlags == SceneFlag.keyCapture }
+"#
+    ] else r#"struct MacHeldKeys {
+  @inline(__always) func press(_ event: NSEvent, _ owner: ExactSceneTarget, _ host: SessionView) {}
+  @inline(__always) func release(_ event: NSEvent, _ host: SessionView) {}
+  @inline(__always) func queueMoved(_ host: SessionView) {}
+}
+let macInputEvents: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown]
+let macKeyFlags = SceneFlag.fieldKey
+@inline(__always) func macHearsOnlyRelease(_ flags: UInt32) -> Bool { false }
+"#);
     swift_sources!(swift; selected.field_keys => [r#"typealias MacKeyListeners = MacProjectionIndex<UInt32>
 @MainActor func syncMacKeyListeners(
   _ host: SessionView, _ snapshot: Snapshot, _ revision: Revision,
   _ changed: Set<UInt32>, _ removed: [UInt32], _ reordered: Bool
 ) {
   var candidates = Set<UInt32>()
-  for row in revision.nodes where row.flags & SceneFlag.fieldKey != 0 {
+  for row in revision.nodes where row.flags & macKeyFlags != 0 {
     candidates.insert(row.node)
   }
   if candidates.isEmpty && host.keyListeners.order.isEmpty { return }
@@ -160,7 +175,7 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
     reordered: reordered, refreshAll: false, roots: revision.children.prefix(Int(revision.header.roots)),
     inherits: false, parent: { snapshot.parent($0) }, children: snapshot.children
   ) { id in
-    guard let node = snapshot.node(id), node.flags & SceneFlag.fieldKey != 0 else { return nil }
+    guard let node = snapshot.node(id), node.flags & macKeyFlags != 0 else { return nil }
     return id
   }
 }
@@ -179,7 +194,7 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
         if selected.system_scheme || selected.window_content_insets || selected.screen_insets {
             let prefix = selected.session_prefix();
             let scheme = optional(selected.system_scheme, "_and_preferences");
-            let flags = optional(selected.system_scheme, ", bool, bool, bool, bool");
+            let flags = optional(selected.system_scheme, ", bool, bool, bool, bool, bool");
             header.push_str(
                 "typedef struct { float x, y, width, height; } ExactWindowRect;\n\
                  typedef struct { ExactWindowRect session, content, display; ExactSafeAreaInsets content_safe; double page_zoom; ExactWindowRect auxiliary[2]; bool reads_auxiliary; } ExactWindowFrames;\n"
@@ -192,6 +207,7 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
                 ("readsWindowContent", selected.window_content_insets),
                 ("readsScreen", selected.screen_insets),
                 ("readsNativeChain", selected.native_chain),
+                ("readsFullscreen", selected.fullscreen),
                 ("readsAuxiliary", selected.auxiliary_areas),
             ] {
                 writeln!(swift, "private let {name} = {enabled}").unwrap();
@@ -255,6 +271,7 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
     crate::links_desktop::emit_default_focus(selected, swift);
     crate::links_desktop::emit_access_actions(selected, swift);
     crate::links_desktop::emit_disclosures(selected, swift);
+    crate::links_desktop::emit_spinbuttons(selected, swift);
     if selected.choice_states || selected.collects_menu_rows() {
         use exact_scene::state::{CHECKED, PRESSED, SELECTED};
         let mask = CHECKED | PRESSED | SELECTED;

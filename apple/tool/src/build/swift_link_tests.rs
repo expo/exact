@@ -284,8 +284,6 @@ fn emitted(hooks: SwiftHooks) -> String {
 
 #[test]
 fn video_retirement_forwards_the_departure_only_when_video_is_linked() {
-    let applier = include_str!("../../../swift/ApplierApply.swift");
-    assert!(applier.contains("retireVideo(self, view, keepingDisplay: departing)"));
     for video in [false, true] {
         let out = emitted(SwiftHooks {
             video,
@@ -295,6 +293,8 @@ fn video_retirement_forwards_the_departure_only_when_video_is_linked() {
         assert_eq!(hook.is_some(), video);
         if let Some(hook) = hook {
             assert!(hook.contains("view.retireVideoView(child, keepingDisplay: keepingDisplay)"));
+            let moments = crate::build::moments::moments([hook]);
+            assert!(moments.contains("retireVideo(host, view, keepingDisplay: departing)"));
         }
     }
 }
