@@ -506,6 +506,7 @@ pub(crate) fn script(
         misfit: crate::resource::sources::misfit(plan),
         account: crate::admission::auth::declared(plan),
         modules: !plan.modules.is_empty(),
+        command_answers: crate::modules::command_answers(plan),
         shares: crate::commands::sends_share(plan),
         timeouts: plan.has_timeouts(),
     };
@@ -790,7 +791,8 @@ pub(crate) fn script(
     js.push_str(&crate::motion::runtime(plan));
     js.push_str(&crate::media::runtime(plan, page.cold));
     js.push_str(crate::wall_time::elements(plan));
-    crate::live_replies::emit(plan, page.cold.picks.is_some(), &callbacks, &mut js);
+    let picks = page.cold.picks.is_some();
+    crate::live_replies::emit(plan, picks, &callbacks, development, &mut js);
     crate::decorations::emit(plan, &mut js);
     // Timers and stream callbacks can be the only callers of a field command.
     let commands = crate::commands::selected(plan);

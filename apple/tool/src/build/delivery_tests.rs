@@ -828,6 +828,10 @@ fn an_ios_update_names_the_parts_of_the_drawing_code_that_it_needs() {
             &["gradients"],
         ),
         (
+            "for x in [4, 9] key=x:\n          circle cx=x r=4",
+            &["loops"],
+        ),
+        (
             "circle r=4 fill=\"-exact-system-red\"",
             &["color:system-red"],
         ),

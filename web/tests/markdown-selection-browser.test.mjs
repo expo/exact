@@ -328,6 +328,95 @@ component App:
   }
 },30000);
 
+// A page with a Markdown field ships the editor's reader in place of the preview's.
+test.each(engines.flatMap(engine=>[[engine,'preview'],[engine,'editor']]))
+('%s: a selection across character references keeps their source in the %s reader',async(engine,reader)=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-references-')),out=join(app,'site');
+  const editor=reader==='editor';
+  const source='Use &lt;b&gt;&nbsp;and\n&#x1F30A; [Q&amp;A](https://e.org/?a&amp;b) end';
+  const live=source.replace(/\[(.*)\]\(.*\)/,'**$1**');
+  let browser;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Review',app:{name:'Review',id:'dev.exact.review'},
+      data:['markdown-source','markdown-links'],web_live_markdown:true}));
+    writeFileSync(join(app,'app.contract'),`
+component App:
+  state body = "loading"
+  state quote = ""
+  action pick(s: Selection):
+    quote = s.start.toString() + "/" + s.end.toString() + " " + s.text
+  action show:
+    body = ${JSON.stringify(live)}
+  view:
+    column:
+      column data-markdown-source=body selectionchange=pick testId="live":
+        text body markup="markdown"
+      column data-markdown-source=${JSON.stringify(source)} selectionchange=pick testId="fixed":
+        text ${JSON.stringify(source)} markup="markdown"
+      text ${JSON.stringify(source)} markup="markdown" testId="page"
+${editor?`      textarea aria-label="Draft" markup="markdown" bind=body
+      text body + " [Q&amp;A](https://e.org/?a&amp;b)" markup="markdown" data-markdown-links="true" testId="links"
+`:''}      text quote testId="quote"
+      button "Show" press=show
+`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,1200)).toBe(0);
+    browser=await suiteBrowser(engine);
+    const page=await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto('file://'+join(out,'index.html'));
+    await page.getByRole('button',{name:'Show'}).click();
+    await page.getByTestId('live').getByText('Use').waitFor();
+    // Selects characters `a` to `b` of what the reader shows.
+    const select=(id,a,b)=>page.getByTestId(id).evaluate(async(node,[a,b])=>{
+      const runs=document.createTreeWalker(node,NodeFilter.SHOW_TEXT),range=document.createRange();
+      const quote=document.querySelector('[data-testid=quote]');
+      let at=0,from;
+      for(let run;(run=runs.nextNode());at+=run.length){
+        if(!from&&a<at+run.length)range.setStart(run,a-at),from=run;
+        if(b<=at+run.length){range.setEnd(run,b-at);break;}
+      }
+      getSelection().removeAllRanges();
+      await new Promise(requestAnimationFrame);
+      const changed=new Promise(resolve=>document.addEventListener('selectionchange',()=>resolve(),{once:true}));
+      getSelection().addRange(range);
+      await changed;
+      return [quote.textContent,getSelection().toString().replace('\n','')];
+    },[a,b]);
+    for(const [id,text] of [['live',live],['fixed',source]]){
+      const shown=(await page.getByTestId(id).evaluate(n=>n.textContent)).replace('\n','');
+      expect(shown).toBe('Use <b>\u00a0and🌊 Q&A end');
+      // A live reader keeps the line break in its text.
+      const lf=id==='live'?1:0;
+      for(const [part,written] of [['<','&lt;'],['<b>','&lt;b&gt;'],['b>\u00a0an','b&gt;&nbsp;an'],
+        ['🌊','&#x1F30A;'],['&','&amp;'],['end','end'],['Use <b>\u00a0and🌊','Use &lt;b&gt;&nbsp;and\n&#x1F30A;']]){
+        const i=shown.indexOf(part),a=i+(i>10?lf:0),b=i+part.length+(i+part.length>11?lf:0);
+        const from=text.indexOf(written),to=from+written.length;
+        const [quote,copied]=await select(id,a,b);
+        expect(quote,id+' '+part).toBe(from+'/'+to+' '+written);
+        expect(copied.replace('\u00a0',' ')).toBe(part.replace('\u00a0',' '));
+      }
+      // Half of the character that a reference draws has no source.
+      const wave=shown.indexOf('🌊')+lf;
+      expect((await select(id,wave+1,wave+2))[0],id).toBe('0/0 ');
+    }
+    // A reader without source ranges makes one link of a label.
+    const link=page.getByTestId('page').locator('a');
+    expect(await link.count()).toBe(1);
+    expect(await link.textContent()).toBe('Q&A');
+    for(const id of editor?['page','links']:['page']){
+      const target=page.getByTestId(id).locator('a').last();
+      await page.context().route('https://e.org/**',route=>route.fulfill({body:'opened'}));
+      const [opened]=await Promise.all([page.context().waitForEvent('page'),target.click()]);
+      await opened.waitForURL('https://e.org/?a&b');
+      await opened.close();
+    }
+  }finally{
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+},60000);
+
 test.each(engines)('%s: Markdown block handle moves whole source ranges with one Undo',async engine=>{
   const app=mkdtempSync(join(tmpdir(),'exact-handles-')),out=join(app,'site');
   const title='# Weekly review',note='Two runs failed on Tuesday.',plan='Onboarding plan';

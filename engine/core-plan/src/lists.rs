@@ -783,9 +783,19 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
     const REPAIRS: &[(&str, &str)] = &[
         ("list.section-reorder", "Use a flat virtualized list, or remove reorderdrop and reorderFor"),
         #[cfg(not(exact_core_product))]
+        ("resources.repeated-stream", "Only the web can open a module stream for each row, or for each visit to a screen in an `outlet`. Declare this resource in the root component, without `pages`. `provide` its value there and `inject` it in the screen, or pass it to the row as a prop"),
+        #[cfg(not(exact_core_product))]
         ("prop.typeSelect", "Remove `-exact-type-select` and use visible search text outside macOS workspace tables"),
         #[cfg(not(exact_core_product))]
         ("prop.writingSuggestions", "Only the web reads `writingsuggestions` so far. Omit it from this entry. `spellcheck` and `autocorrect` work here."),
+        #[cfg(not(exact_core_product))]
+        ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. Only Linux reports a failed import to the app so far. iOS and macOS tell the person that the files could not be copied"),
+        #[cfg(not(exact_core_product))]
+        ("prop.textAxis", "Only Android wraps the text of an `input` so far. Omit `-exact-text-axis` and `field-sizing` from this entry. To show the whole value, put a `text` with the same value, `width=\"100%\"` and `overflow-wrap=\"break-word\"` below the input."),
+        #[cfg(not(exact_core_product))]
+        ("handlers.event.pointercancel", "Only the web reports `pointercancel` on any element, and Linux on an `input` with `type=\"range\"`. On macOS a cancelled press ends with `pointerup`. To show a preview while a person drags a range on this host, compare the value from its `input` with the value from its last `change`"),
+        #[cfg(not(exact_core_product))]
+        ("handlers.pointer-target", "Linux reports `pointerdown`, `pointerup` and `pointercancel` only on an `input` with `type=\"range\"`. For a tap on another element use `press`, and for a hold use `longpress`"),
         #[cfg(not(exact_core_product))]
         (crate::support::LIST_SELECTION, "Remove `bind` and toggle selected IDs in app state, or build a virtualized list for iOS or macOS"),
         ("list.window-unlinked", "Regenerate the product links with the virtual-window entry"),

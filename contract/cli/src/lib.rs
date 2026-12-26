@@ -26,6 +26,7 @@ pub use collection::{
     has_mounted_reorder, CompiledCollection, PortCompiled,
 };
 mod activities;
+pub use exact_plan_kernel_helpers::drags;
 /// Build-time agent capability manifest and platform projections (LLP 1213.001).
 pub mod agent_manifest;
 mod assert_scenarios;
@@ -98,10 +99,13 @@ mod resolve;
 pub mod resolved_use;
 mod retained;
 pub mod root;
+mod ts_driver;
+pub use ts_driver::ts_driver;
 mod route_pages;
 mod shape_schema;
 mod shortcuts;
 pub mod stack;
+pub mod surfaces;
 pub use retained::{check_path_reusing, retention_build, Check, Kept, Retained, Stop};
 pub use shortcuts::shortcut_findings;
 use shortcuts::shortcut_warnings_with_manifest;
@@ -1430,6 +1434,14 @@ pub fn check_plan_target(
         }
     }
     if let Some(map) = map {
+        let password =
+            (map.admitted_manifest()).and_then(|(manifest, _)| manifest.password_refusal(target));
+        if let Some(refusal) = password {
+            return Err(vec![CompileError {
+                file: Some(input.into()),
+                ..refusal
+            }]);
+        }
         map.check_host_support(target, plan)?;
         module_targets::check_plan_target(plan, target, Some(map), input)?;
     } else {

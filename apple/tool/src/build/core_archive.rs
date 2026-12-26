@@ -147,6 +147,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.uikit.section_reorder, "exact_section_reorder"),
         (plan.root_settings, "exact_root_settings"),
         (plan.uikit.watch_state, "exact_watch_state"),
+        (plan.uikit.widget_values, "exact_widget_values"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.uikit.page, "exact_page"),
         (plan.uikit.activities, "exact_activities"),
@@ -278,10 +279,13 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_text_ranges"),
         (true, "exact_range_frames"),
         (true, "exact_scroll_metrics"),
+        (true, "exact_swipe_toggles"),
+        (true, "exact_text_language"),
         (true, "exact_key_routes"),
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
         (true, "exact_advisory"),
+        (true, "exact_access_options"),
         (true, "exact_file_input"),
         (true, "exact_file_cancel"),
         (true, "exact_slider_neutral"),
@@ -379,6 +383,7 @@ pub struct UIKitFeatures {
     pub(super) sheet_return: bool,
     pub(super) modal_blur: bool,
     pub(super) watch_state: bool,
+    pub(super) widget_values: bool,
 }
 
 /// Shared single-archive Apple Core-product recipe plan (`LLP 1252` D1.2, `P11`).
@@ -408,6 +413,7 @@ pub struct CoreArchivePlan {
     /// A virtualized AppKit list presents a local WebKit document on the worker.
     pub mac_reader: bool,
     pub reader_links: bool,
+    pub reader_place: bool,
     pub mac_table: bool,
     pub mac_type_select: bool,
     /// An AppKit box moves under a drag and sends `swipeleft` or `swiperight`.
@@ -476,6 +482,7 @@ pub struct CoreArchivePlan {
     pub sizing_titles: bool,
     pub button_subtitles: bool,
     pub button_hints: bool,
+    pub access_options: bool,
     pub date_picker: bool,
     pub color_well: bool,
     pub control_label: bool,
@@ -494,6 +501,8 @@ pub struct CoreArchivePlan {
     pub text_ranges: bool,
     pub range_frames: bool,
     pub scroll_metrics: bool,
+    pub swipe_toggles: bool,
+    pub text_language: bool,
     pub root_settings: bool,
     /// A plan that opens a second window or scene and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
@@ -580,6 +589,7 @@ impl CoreArchivePlan {
             && !self.bundle_version
             && !self.root_settings
             && !self.uikit.button_metrics
+            && !self.uikit.widget_values
             && !self.images
             && !self.worlds
             && !self.tier2
@@ -624,6 +634,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
     cfgs([
         (plan.select_control, "exact_select_control"),
         (plan.button_hints, "exact_advisory"),
+        (plan.access_options, "exact_access_options"),
         (plan.uikit.press_detail, "exact_press_detail"),
         (plan.localized, "exact_localized"),
         (plan.bundle_version, "exact_bundle_version"),
@@ -646,6 +657,8 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.pane_choice, "exact_pane_choice"),
         (plan.range_frames, "exact_range_frames"),
         (plan.scroll_metrics, "exact_scroll_metrics"),
+        (plan.swipe_toggles, "exact_swipe_toggles"),
+        (plan.text_language, "exact_text_language"),
     ])
 }
 
@@ -689,6 +702,7 @@ fn host_cfgs(
         (mac && plan.mac_export_check, "exact_mac_export_check"),
         (mac && plan.mac_reader, "exact_mac_reader"),
         (mac && plan.reader_links, "exact_reader_links"),
+        (mac && plan.reader_place, "exact_reader_place"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (
             mac && calls && plan.data_actor.is_empty(),
@@ -708,7 +722,39 @@ pub fn build_target_core_archive(
     let (_, library) = admit(plan.development, &plan.catalogue, &plan.piece)?;
     fs::create_dir_all(out)?;
     let (cargo, args) = archive_command(out, plan, links_source)?;
-    run_archive(cargo, &args, library)
+    let recipe = out.join("host-recipe");
+    let inputs = args.join(" ") + "\n" + links_source.unwrap_or_default();
+    if plan.appkit_host {
+        if let Some(why) = host_again(fs::read_to_string(&recipe).ok().as_deref(), &inputs) {
+            eprintln!("{why}");
+        }
+    }
+    let archive = run_archive(cargo, &args, library)?;
+    if plan.appkit_host {
+        fs::write(recipe, inputs)?;
+    }
+    Ok(archive)
+}
+
+/// What to say before a macOS host is compiled again for another recipe than the last time.
+/// The links of a release hold the app's expressions, literal values among them.
+pub(super) fn host_again(last: Option<&str>, inputs: &str) -> Option<String> {
+    let last = last.filter(|last| *last != inputs)?;
+    let names = |text: &str| -> std::collections::BTreeSet<_> {
+        let recipe = text.lines().next().unwrap_or_default();
+        let words = recipe.split(|c: char| !c.is_alphanumeric() && !"_-".contains(c));
+        let flags = words.filter_map(|word| word.strip_prefix("exact_"));
+        flags.map(|flag| flag.replace('_', " ")).collect()
+    };
+    let (old, new) = (names(last), names(inputs));
+    let changed: Vec<_> = old.symmetric_difference(&new).map(String::as_str).collect();
+    let why = match changed.is_empty() {
+        true => "the app's expressions changed".to_owned(),
+        false => format!("the app uses other features ({})", changed.join(", ")),
+    };
+    Some(format!(
+        "exact: compiling the macOS host again, because {why}. This can take a few minutes"
+    ))
 }
 
 /// What to say before the first compile of a macOS host, which is silent for minutes.

@@ -853,11 +853,17 @@ case "$3" in
     routed) has_route_sheets=1 ;;
     image-events) has_images=1; has_image_events=1 ;;
 esac
+case "$3" in
+    chart) bound="bound_shapes=1 bound_outlines=1" ;;
+    gauge) bound="bound_shapes=1 bound_outlines=0" ;;
+    *) bound="bound_shapes=0 bound_outlines=0" ;;
+esac
 has_fonts=0
 has_font_typography=0
 has_text_box=0
 has_text_decoration=0
 has_text_language=0
+has_scroll_clip=0
 has_atoms=0
 has_atom_press=0
 has_field_decorations=0
@@ -870,7 +876,7 @@ has_atom_press=0
 has_markdown=0
 host_tool() {{ :; }}
 delivery_assets() {{ :; }}
-printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 image_data=0 tap_positions=0 field_length=0 viewport_scheme=0 shared_streams=0 "$1" "$2" "$4" > "$stage/providers.meta"
+printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 image_data=0 tap_positions=0 field_length=0 viewport_scheme=0 shared_streams=0 "$1" "$2" "$4" $bound > "$stage/providers.meta"
 {metadata}
 if [ "$3" = font ]; then
     mkdir -p "$stage/assets/fonts"
@@ -1011,6 +1017,21 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data rou
             "{assets}"
         );
     }
+    for (assets, shapes, outlines) in [
+        ("chart", true, true),
+        ("gauge", true, false),
+        ("", false, false),
+    ] {
+        let out = select("release", "text_root=0", "gestures=0", assets, plain);
+        assert!(out.status.success(), "{out:?}");
+        let flags = String::from_utf8(out.stdout).unwrap();
+        let linked = |flag: &str| flags.contains(&format!("--cfg {flag} "));
+        assert_eq!(
+            (linked("exact_bound_shapes"), linked("exact_bound_path")),
+            (shapes, outlines),
+            "{assets}"
+        );
+    }
     for assets in ["field", "scheme", "scoped"] {
         let out = select("release", "text_root=1", "gestures=0", assets, plain);
         assert!(out.status.success());
@@ -1064,9 +1085,19 @@ echo "$f"
             "keyboard/KeyboardDismissal.kt",
         ),
         (
+            "ScrollClipStub.kt",
+            "has_scroll_clip",
+            "scroll/ScrollClip.kt",
+        ),
+        (
             "ScrollDragsStub.kt",
             "has_scroll_drags",
             "scroll/ScrollDrags.kt",
+        ),
+        (
+            "SnapChangesStub.kt",
+            "has_snap_changes",
+            "scroll/SnapChanges.kt",
         ),
         (
             "PullRefreshStub.kt",
@@ -1222,7 +1253,7 @@ plan_answers() {{
     done
     echo
 }}
-rustflags= app_dir=app
+rustflags= app_dir=app has_audio_level=0
 {questions}
 {flags}
 done

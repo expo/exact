@@ -71,3 +71,31 @@ impl SolverRegistry {
         }
     }
 }
+
+/// Notes whether `solver`'s frames are the built-in ones, whose fast path answers for them.
+#[cold]
+#[inline(never)]
+pub(super) fn probe_builtin(
+    registry: &SolverRegistry,
+    state: &mut JobState,
+    solver: Solver,
+    slot: usize,
+) -> bool {
+    let q = Question {
+        solver,
+        node: NodeKey::default(),
+        kind: QuestionKind::Layout(ConstraintSpace::default()),
+    };
+    let ok = match registry.frame_non_leaf(&q) {
+        Ok(mut f) => {
+            let allowed = f.allows_cold_inline_dispatch();
+            if f.prepare_for_pool() {
+                state.cold_dispatch[slot] = Some(Rc::from(f));
+            }
+            allowed && state.cold_dispatch[slot].is_some()
+        }
+        Err(_) => false,
+    };
+    state.builtin_solvers[slot] = if ok { 2 } else { 1 };
+    ok
+}

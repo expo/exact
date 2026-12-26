@@ -52,6 +52,73 @@ fn a_page_measures_its_elements_or_keeps_the_rules_of_a_swipe_only_when_it_says_
 }
 
 #[test]
+fn only_a_page_with_a_drag_timeline_pays_for_one() {
+    let source = r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    column timeline-scope="--grade":
+      box gesture="swipe(right)"@drag:
+        text "Good" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
+"#;
+    let publish = |drag: &str| {
+        let source = source.replace("@drag", drag);
+        let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let files = crate::prepare(&request).unwrap().files.into_values();
+        files
+            .map(|file| String::from_utf8_lossy(&file).into_owned())
+            .collect::<String>()
+    };
+    let named = publish(r#" -exact-drag-timeline="--grade x""#);
+    let plain = publish("");
+    for part in [
+        "--exact-at",
+        "--exact-progress",
+        "--exact-scope",
+        "resolveDrags",
+        "exact-scope",
+    ] {
+        assert!(named.contains(part), "{part}");
+        assert!(!plain.contains(part), "{part}");
+    }
+    assert!(plain.contains("animation-timeline:--grade"));
+}
+
+#[test]
+fn a_drag_timeline_on_the_web_needs_a_drag_and_a_range_in_pixels() {
+    let source = r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    box gesture="swipe(right)" -exact-drag-timeline="--grade x":
+      text "Good" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
+"#;
+    let (_dir, request) = crate::regressions_tests::fixture(source);
+    let check = |from: &str, to: &str| {
+        assert!(source.contains(from));
+        crate::check_source(&request.app.join("app.contract"), &source.replace(from, to))
+    };
+    assert!(check("", "").is_empty(), "{:?}", check("", ""));
+    for same in ["--grade inline", "--grade X", "NONE"] {
+        let found = check("--grade x", same);
+        assert!(found.is_empty(), "{same}: {found:?}");
+    }
+    for (from, to, message) in [
+        ("swipe(right)", "tap(taps=2)", "would stand still"),
+        ("--grade x", "--grade y", "would stand still"),
+        ("0px 64px", "0% 50%", "two lengths"),
+        ("box gesture", "box animation=\"fade 1s\" animation-timeline=\"--grade\" animation-range=\"0px 9px\" gesture", "on its own drag"),
+    ] {
+        let found = check(from, to);
+        let said = found.iter().any(|d| d.message.contains(message));
+        assert!(said && found[0].range.is_some(), "{to}: {found:?}");
+    }
+}
+
+#[test]
 fn apple_gestures_builds_on_static_web_with_motion_runtime() {
     let temp = tempfile::tempdir().unwrap();
     let output = temp.path().join("apple-gestures");

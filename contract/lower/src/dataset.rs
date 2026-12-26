@@ -423,6 +423,25 @@ pub const BLOCK_HANDLES_KEY: &str = "exact-block-handles";
 pub const PAN_START: &str = "-exact-pan-start";
 /// Reserved dataset key for the start of a layout pan.
 pub const PAN_START_KEY: &str = "exact-pan-start";
+/// Reserved dataset key of a `pan` with a condition. It is `none` while the pan is off and
+/// absent while it is on.
+pub const PAN_KEY: &str = "exact-pan";
+
+/// The value of [`PAN_KEY`] for `pan=(drawing ? none : move)`.
+fn pan_switch(a: &Attr) -> Option<Attr> {
+    let switch = contract_syntax::switched_handler(&a.name, &a.value).1?;
+    let (off, on) = (Expr::Str("none".into(), a.span), Expr::None(a.span));
+    let (yes, no) = if switch.off { (off, on) } else { (on, off) };
+    Some(Attr {
+        value: Expr::Ternary(
+            Box::new(switch.condition.clone()),
+            yes.into(),
+            no.into(),
+            a.span,
+        ),
+        ..a.clone()
+    })
+}
 
 /// Reserved dataset keys carry literal browser declarations without adding layout nodes.
 pub const PAINT_PARTS: &[(&str, &str, &str)] = &[
@@ -655,6 +674,13 @@ impl Lowerer<'_> {
             }
         }
         let mut words: Vec<&Attr> = attrs.iter().filter(|a| word(&a.name).is_some()).collect();
+        let pan = attrs.iter().find(|a| a.name == "pan").and_then(pan_switch);
+        if let Some(a) = &pan {
+            if let Some(sites) = &mut self.sites {
+                sites.pan_switch.get_or_insert(a.span);
+            }
+            words.push(a);
+        }
         for a in attrs.iter().filter(|a| custom(tag, &a.name)) {
             match self.check_custom(a, scope) {
                 Err(error) => self.errors.push(error),
@@ -823,6 +849,10 @@ impl Lowerer<'_> {
         for a in attrs {
             if a.name == "gesture" {
                 keyed.insert("exact-gesture", a);
+                continue;
+            }
+            if a.name == "pan" {
+                keyed.insert(PAN_KEY, a);
                 continue;
             }
             if let Some(key) = part_key(&a.name) {

@@ -7,7 +7,7 @@ pub(super) fn swift(
     sdk: &str,
     triple: &str,
     development: bool,
-    [clips, gradients, motion]: [bool; 3],
+    [clips, gradients, motion, loops]: [bool; 4],
     colours: &BTreeSet<u8>,
     cache: &Path,
     host: Option<&mut Vec<String>>,
@@ -38,6 +38,10 @@ pub(super) fn swift(
     if motion {
         args.extend(strings(&["-D", "VECTOR_MOTION", "-D", "VECTOR_DASHES"]));
         args.extend(["VectorMotion", "VectorDashes"].map(source));
+    }
+    if loops {
+        args.extend(strings(&["-D", "VECTOR_LOOPS"]));
+        args.push(source("VectorLoops"));
     }
     if !colours.is_empty() {
         let path = out.join("VectorSystemColours.swift");

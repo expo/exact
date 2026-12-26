@@ -224,6 +224,12 @@ Build the application as the stock `ios` worker does, with
 `core` the application links every part of the engine: Notes is then
 6.7 MB instead of 4.5 MB.
 
+The command names its output folder after the folder that holds
+`app.contract`, not after `app.json`. A copy of the app in another folder
+therefore goes to another place. Two apps in folders of the same name share
+one place. Take the path of the app from `result.bundle` in the JSON that
+the command prints.
+
 ```sh
 python3 -B toolchain/mobile_worker.py ios-archive "$app" \
   --archive "$archive" --compiler "$revision" --plan-sha256 "$plan_sha" \

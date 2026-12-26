@@ -1,5 +1,5 @@
 use crate::wire::{Request, Response};
-use crate::{FaultConfig, IdpConfig, Served};
+use crate::{FaultConfig, IdpConfig, Served, PASSWORD};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::Serialize;
 use serde_json::json;
@@ -254,6 +254,13 @@ impl Provider {
         }
         let Some((client, subject)) = (match grant {
             "authorization_code" => self.redeem(&params),
+            "password" => {
+                let (client, user) = (value(&params, "client_id"), value(&params, "username"));
+                (!client.is_empty()
+                    && self.accounts.contains(user)
+                    && value(&params, "password") == PASSWORD)
+                    .then(|| (client.into(), user.into()))
+            }
             "refresh_token" => self
                 .refresh
                 .get(value(&params, "refresh_token"))

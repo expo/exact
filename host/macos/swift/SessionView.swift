@@ -536,7 +536,7 @@ final class SessionView: SessionViewBase {
           liveRegions.applied(self, revision)
           accessActions.applied(self, revision)
           accessDetails.applied(self, revision)
-          spokenText.applied(self)
+          spokenText.applied(self, revision)
           defaultFocus.offer(self)
           scrollGeometry.schedule(self)
           drainAppHostCommands(self, session, ack)
@@ -631,7 +631,7 @@ final class SessionView: SessionViewBase {
     case 60: selectMacFieldText(self, arg)
     case 66: clearMacDocumentSelection(self)
     case 80...85: videoSeek.apply(self, kind, arg)
-    case 86...89: frameCommands.apply(self, kind, arg)
+    case 86...89, 103: frameCommands.apply(self, kind, arg)
     case 3: blurMacNode(activeFocusedMacNodeId())
     default: applyMacWindowCommand(self, kind, arg)
     }
@@ -644,6 +644,7 @@ final class SessionView: SessionViewBase {
       if let cid = macFormControlNodeId(v) { return cid }
       if let tab = macTabFocusNode(v) { return tab }
       if let box = v as? SceneBoxView { return box.nodeId }
+      if macNativeKeyView(v) != nil { return views.first { $0.value === v }?.key }
       cur = v.superview
     }
     return nil
@@ -660,7 +661,8 @@ final class SessionView: SessionViewBase {
     guard let snapshot, let node = snapshot.node(nodeId),
       acceptsMacEditor(node, snapshot), let v = views[nodeId]
     else { return false }
-    let responderView = macTabKeyView(v.superview) ?? macFocusTargetView(v)
+    let responderView =
+      macTabKeyView(v.superview) ?? macNativeKeyView(v) ?? macFocusTargetView(v)
     guard responderView.acceptsFirstResponder, !responderView.isHiddenOrHasHiddenAncestor,
       let owner = responderView.window, owner === macInputWindow(self)
     else { return false }

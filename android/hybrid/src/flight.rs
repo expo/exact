@@ -82,6 +82,7 @@ impl Session {
             exact_field_commands,
             all(exact_native, exact_android_frames),
             exact_media_seek,
+            exact_motion_transaction,
             exact_app_scheme,
             not(exact_core_product)
         )) {
@@ -155,7 +156,8 @@ impl Session {
             exact_list_reveals,
             exact_field_commands,
             exact_android_frames,
-            exact_media_seek
+            exact_media_seek,
+            exact_motion_transaction
         ))]
         if !self.host_commands.is_empty() {
             return true;
@@ -341,12 +343,18 @@ impl Session {
                         && !self.need_whole_delta
                         && !self.sent_nodes.is_empty()
                         && self.rev_has_pure_position_move(&rev);
+                    #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
+                    let leaving = crate::exit_motion::leaving(&self.snapshot, &rev);
                     if let Err(err) = self.snapshot.apply(&rev) {
                         self.error = err;
                         let _ = self.engine.refuse(ack);
                         self.invalidate_encoder_caches();
                         self.need_whole_delta = true;
                         continue;
+                    }
+                    #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
+                    {
+                        self.leaving = leaving;
                     }
                     #[cfg(any(exact_back_fence, not(target_os = "android")))]
                     if !self.snapshot.entries().is_empty() {
@@ -421,10 +429,18 @@ impl Session {
             exact_list_reveals,
             exact_field_commands,
             exact_android_frames,
-            exact_media_seek
+            exact_media_seek,
+            exact_motion_transaction
         ))]
         self.engine
             .take_scene_commands(ack, &mut self.host_commands);
+        // Take it before a dialog can hold the other commands: it belongs to this scene alone.
+        #[cfg(exact_motion_transaction)]
+        self.host_commands.retain(|command| {
+            let other = *command != exact_core_engine::HostCommand::StillTransitions;
+            self.still |= !other;
+            other
+        });
         let renewed = self.engine_mut().take_renewed_views();
         #[cfg(all(exact_native, exact_dialogs))]
         {

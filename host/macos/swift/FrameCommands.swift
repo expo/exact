@@ -15,7 +15,8 @@ struct MacFrameCommands {
       let post = String(decoding: text.prefix(Int(word)), as: UTF8.self)
       (host.views[target] as? ExactWebViewReader)?.post(post)
       text.removeAll()
-    default: (host.views[word] as? ExactWebViewReader)?.reload()
+    case 89: (host.views[word] as? ExactWebViewReader)?.reload()
+    default: (host.views[word] as? ExactWebViewReader)?.openFind()
     }
   }
 }

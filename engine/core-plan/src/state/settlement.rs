@@ -55,10 +55,14 @@ impl StyleTarget {
 
 impl MountedRegion {
     pub(super) fn reads_any(&self, changed: &BTreeSet<usize>) -> bool {
-        match &self.rows {
-            Some((k, rows)) => (k.fns.reads_any)(rows.as_ref(), changed),
-            None => self.reads.reads_any(changed),
-        }
+        (self.rows.as_ref()).is_some_and(|(k, rows)| (k.fns.reads_any)(rows.as_ref(), changed))
+            || self.has_sites() && self.reads.reads_any(changed)
+    }
+
+    /// Whether the region renders through its root's sites, whose reads it holds: all of
+    /// it, or the content around the lists it keeps.
+    pub(super) fn has_sites(&self) -> bool {
+        self.rows.as_ref().is_none_or(|(k, _)| k.fns.around)
     }
 }
 
@@ -208,6 +212,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         #[cfg(exact_route_results)]
         let mut opening = None;
         let mut turn_did_reset = false;
+        let mut turn_asked = Vec::new();
         let mut pane_styles_before = None;
         let mut settled_view = state.settled.clone();
         let mut refuse = |error, fault| {
@@ -452,7 +457,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
             }
             if did_reset && !self.plan.route_guards.is_empty() {
-                settled_view = Default::default();
+                settled_view.clean = None;
+                settled_view.end_answers(&self.plan);
             }
             if let (true, Some(mutations)) = (DATA, &mutation_changes) {
                 staging.mutations::<SELECT>(turn, mutations, &observing, context, &mut locals)?;
@@ -472,7 +478,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     });
                 let live = reply.map(|(resource, value)| (resource, value, true));
                 for (resource, answer, is_live) in owed.chain(live) {
-                    if !state.route_guards.is_empty() {
+                    if !state.route_guards.is_empty() && !state.guards_ask {
                         settled_view.resources.insert(resource);
                     }
                     if SELECT & crate::PAGINATED != 0
@@ -773,7 +779,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
                 if writes.reset {
                     did_reset = true;
-                    settled_view.resources.clear();
+                    settled_view.end_answers(&self.plan);
                 }
             }
             let data::Staging {
@@ -785,6 +791,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 commands.retain(|(cmd, _)| cmd != "openWindow");
             }
             turn_did_reset = did_reset;
+            if did_reset {
+                turn_asked.extend(questions.keys().copied());
+            }
 
             turn.table_work().count(|c| c.bindings_run += runs as u64);
             let mut region_reads = None;
@@ -822,7 +831,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     image.questions = Some(&questions);
                     // A family aggregate and each page projection read the
                     // value cell of the resource whose draft they consult.
-                    if DATA && region.rows.is_none() {
+                    if DATA && region.has_sites() {
                         for &resource in questions.keys() {
                             changed.insert(cell(&self.plan, resource, ResourcePart::Value));
                         }
@@ -857,7 +866,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         if !reads_changed && outer.is_empty() {
                             return Ok(false);
                         }
-                        if region.rows.is_none() {
+                        if region.has_sites() {
                             image.siblings = Some(region.reads.candidate(&changed, &locals));
                         }
                         let kept = match (&region.rows, &program) {
@@ -1280,7 +1289,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if turn_did_reset && !self.plan.route_guards.is_empty() {
             self.discard_launches();
         }
-        Ok(self.rested(written))
+        let written = self.rested(written);
+        if DATA {
+            self.ask_guards(turn_did_reset, &turn_asked);
+        }
+        Ok(written)
     }
 }
 

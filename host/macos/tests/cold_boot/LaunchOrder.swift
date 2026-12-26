@@ -88,6 +88,7 @@ struct ExactSceneMeasureParagraph {
     field: UInt32 = 0
 }
 struct MacSmoothing: Hashable { func apply(to _: CGContext?) {} }
+struct TextLanguage: Hashable {}
 struct MacInlineRuns: Hashable {
   static let enabled = false
   var joined: String? { nil }
