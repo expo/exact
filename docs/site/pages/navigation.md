@@ -435,7 +435,15 @@ On iOS, a solid `background-color` on the route's outer element fills the whole 
 
 In a browser narrower than 840 pixels, `medium` opens halfway up the window. `large` leaves a gap at the top. `fit-content` fits the contents up to that same limit. With two stops, press Resize or drag the handle to switch heights. From 840 pixels on, the sheet is a centered card.
 
-The browser names the dialog after its heading and moves focus inside. Escape and a press on the dimmed page use the sheet's Back control, if present. Going back returns focus to the opener. In a browser, a modal route is a sheet only over a page that was already on the screen.
+The browser names the dialog after its heading and moves focus inside. Escape and a press on the dimmed page use the sheet's Back control, if present. Going back in a browser returns focus to the opener, unless the action also calls `focus` or `selectText`:
+
+```text
+action choose:
+  nav = back(nav)
+  focus("draft")
+```
+
+The focus then goes to `draft` at once, and it stays there or where the person moves it next. This also holds for a pushed page and for an action that opens a sheet. In a browser, a modal route is a sheet only over a page that was already on the screen.
 
 Otherwise it shows as a full page, so include a way back such as Cancel. For example, this happens when:
 

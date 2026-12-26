@@ -16,15 +16,21 @@ extension ExactMacAppDelegate {
       return view
     }
     /// In points from the top left corner of the line, and which upper corners are round.
-    func pills(_ name: String) -> [(box: CGRect, left: Bool, right: Bool)] {
+    func pills(
+      _ name: String, blue: Bool = false
+    ) -> [(box: CGRect, left: Bool, right: Bool)] {
       let view = paragraph(name)
       guard let image = (view.trimInk ?? view.layer)?.contents
       else { fatalError("\(name) drew nothing") }
+      // The picture has the color space of the display, where red is not pure on a wide one.
       let bitmap = NSBitmapImageRep(cgImage: image as! CGImage)
+        .converting(to: .sRGB, renderingIntent: .default)!
       let scale = CGFloat(bitmap.pixelsHigh) / view.bitmapHeight
       func red(_ x: Int, _ y: Int) -> Bool {
         guard let color = bitmap.colorAt(x: x, y: y) else { return false }
-        return color.alphaComponent > 0.9 && color.redComponent > 0.9 && color.greenComponent < 0.2
+        let (ink, other) = (color.redComponent, color.blueComponent)
+        return color.alphaComponent > 0.9 && (blue ? other : ink) > 0.9
+          && (blue ? ink : other) < 0.2 && color.greenComponent < 0.2
       }
       return (0..<max(1, Int(view.bounds.height / 22))).compactMap { line in
         var box = CGRect.null
@@ -145,6 +151,53 @@ extension ExactMacAppDelegate {
     else { fatalError("a pill that goes on in a hidden line has a round end: \(cut)") }
     guard pills("hidden").isEmpty else { fatalError("a hidden pill shows \(pills("hidden"))") }
 
+    func over() -> [String] {
+      let id = host.testIds.first { $0.value == "over" }!.key
+      return (host.snapshot?.text(id) ?? "").components(separatedBy: ",")
+    }
+    func same(_ a: CGRect, _ b: CGRect, _ by: CGFloat) -> Bool {
+      let gaps: [CGFloat] = [a.minX - b.minX, a.maxX - b.maxX, a.minY - b.minY, a.maxY - b.maxY]
+      return gaps.allSatisfy { abs($0) <= by }
+    }
+    if !window.isKeyWindow { window.becomeKey() }
+    for name in ["edged", "edged-reader"] {
+      // The border of an element stands around its room, and a wrap leaves it open.
+      let (fills, edges) = (pills(name), pills(name, blue: true))
+      guard fills.count == 2, edges.count == 2,
+        near(fills[0].box.width, width("exact check and", mono) + 6),
+        near(fills[1].box.width, width("then build", mono) + 10)
+      else { fatalError("\(name) paints \(fills) and \(edges)") }
+      for line in 0..<2 {
+        let (fill, edge) = (fills[line].box, edges[line].box)
+        let around = CGRect(
+          x: line == 0 ? fill.minX - 2 : fill.minX, y: fill.minY - 2, width: fill.width + 2,
+          height: fill.height + 4)
+        guard same(edge, around, 0.5)
+        else { fatalError("line \(line) of \(name) has the border \(edge) around \(fill)") }
+      }
+      // A pointer over an element hands over its box in that line.
+      func point(_ x: CGFloat, _ y: CGFloat) {
+        host.updatePointerTarget(
+          windowPoint: paragraph(name).convert(NSPoint(x: x, y: y), to: nil))
+        let limit = Date().addingTimeInterval(8)
+        let inside = over().first
+        while over().first == inside, Date() < limit {
+          _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+      }
+      let last = edges[1].box
+      point(last.midX, 22 + last.midY)
+      let shown = paragraph(name).convert(last.offsetBy(dx: 0, dy: 22), to: host.pointerRoot)
+      let found = over()
+      let numbers = found.dropFirst().dropLast().compactMap { Double($0).map { CGFloat($0) } }
+      guard found.first == "true", found.last == "mouse", numbers.count == 4,
+        same(CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]), shown, 1)
+      else { fatalError("a pointer over \(shown) of \(name) says \(found)") }
+      point(2, 11)
+      guard over() == ["false", "0", "0", "0", "0", "mouse"]
+      else { fatalError("a pointer leaves \(name) with \(over())") }
+    }
+
     // Room at both ends of an element belongs to its pill, and a wrap leaves none at the cut:
     // "Run exact check and" / "then exact build macos" / "--release now"
     let macos = width("exact build macos", mono)
@@ -185,6 +238,23 @@ extension ExactMacAppDelegate {
         near(paragraph(name).bounds.width, wanted + after)
       else { fatalError("\(name) is \(paragraph(name).bounds) with \(shown), wanted \(wanted)") }
     }
+    // A symbol stands on the baseline of its line, in the pill of its element. The pointer above
+    // changed its color, and it keeps its place.
+    func symbol(_ name: String, in owner: String) -> CGRect {
+      let view = host.testIds.first { $0.value == name }.flatMap { host.views[$0.key] }!
+      return view.convert(view.bounds, to: paragraph(owner))
+    }
+    let place = symbol("star", in: "icon")
+    let baseline = (22 - (body.ascender - body.descender)) / 2 + body.ascender
+    guard near(place.minX, width("Uses ", body) + 4), near(place.width, 12),
+      near(place.maxY, baseline), near(place.height, 10)
+    else { fatalError("a symbol stands at \(place), not on \(baseline)") }
+    guard case let pill = pills("icon"), pill.count == 1,
+      near(pill[0].box.width, 4 + 12 + width("chip", body) + 4)
+    else { fatalError("the pill of a symbol is \(pills("icon"))") }
+    guard case let lost = symbol("lost", in: "hidden"), !lost.isEmpty,
+      !lost.intersects(paragraph("hidden").bounds)
+    else { fatalError("a symbol in a hidden line stands at \(symbol("lost", in: "hidden"))") }
     let words = "Run exact check and then exact build macos --release now"
     guard
       paragraph("padded").accessibilityValue() as? String == words
@@ -237,6 +307,14 @@ extension ExactMacAppDelegate {
       }
       guard inks[0] == inks[1] else { fatalError("\(name) has the ink of a link") }
       press(name)
+    }
+    // The symbol follows the text before it, also when the paragraph keeps its size.
+    for (words, count) in [("It uses ", 1), ("Uses ", 0)] {
+      press("turn")
+      window.layoutIfNeeded()
+      guard pills("turned").count == count,
+        near(symbol("star", in: "icon").minX, width(words, body) + 4)
+      else { fatalError("a symbol behind \(words) stands at \(symbol("star", in: "icon"))") }
     }
   }
 }

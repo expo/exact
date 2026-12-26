@@ -5,6 +5,8 @@ plan_answers \
     --has-accent-color \
     --has-access-actions \
     --has-app-sources \
+    --has-atom-faces \
+    --has-atom-press \
     --has-audio \
     --has-backdrop-blur \
     "--has-background-playback=$app_dir/app.json" \
@@ -87,6 +89,8 @@ read -r \
     has_accent_color \
     has_access_actions \
     has_ibc \
+    has_atoms \
+    has_atom_press \
     has_audio \
     has_backdrop_blur \
     has_background_playback \

@@ -170,6 +170,7 @@ row_hooks! {
     paste_outside: bool = false,
     paste_html: bool = false,
     drag_record: bool = false,
+    hover_record: bool = false,
     /// Delivers the document's early media events, where no log of early presses does.
     early_media: String = String::new(),
     layout_pan: bool = false,

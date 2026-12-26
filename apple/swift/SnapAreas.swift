@@ -51,11 +51,20 @@ struct SnapAreas {
     return true
   }
 
+  /// Whether the view always rests at a horizontal stop, and each is at least as wide as the view.
+  func fillWidth(_ id: UInt32, _ port: ExactSceneSnapPort, _ width: CGFloat) -> Bool {
+    port.axes == 1 && port.mandatory != 0
+      && groups[id]?.values.allSatisfy {
+        $0.x_align != 0 && CGFloat($0.width) > width - 0.5
+      } == true
+  }
+
   // Visible edges and proposed position use the same coordinates as the host range.
   // The host supplies all three together when scrolling settles.
+  // `flick` holds the sign of the speed at release on each axis, and 0 for a slow release.
   func target(
     _ id: UInt32, _ port: ExactSceneSnapPort, _ proposed: CGPoint,
-    range: CGRect, visible: CGRect, dragOrigin: CGPoint? = nil
+    range: CGRect, visible: CGRect, dragOrigin: CGPoint? = nil, flick: CGPoint = .zero
   ) -> CGPoint {
     guard let areas = groups[id] else { return proposed }
     func axis(_ vertical: Bool, _ projected: CGFloat) -> CGFloat {
@@ -68,6 +77,8 @@ struct SnapAreas {
       let low = vertical ? range.minY : range.minX
       let high = vertical ? range.maxY : range.maxX
       let origin = dragOrigin.map { vertical ? $0.y : $0.x }
+      let way = port.mandatory != 0 ? (vertical ? flick.y : flick.x) : 0
+      var ahead: CGFloat?
       var barrier: CGFloat?
       var nearest = projected
       var distance = CGFloat.infinity
@@ -89,22 +100,30 @@ struct SnapAreas {
           }
         }
         let candidate = max(low, min(high, target))
-        // Momentum cannot pass the first mandatory stop from the touch-down page.
+        // Momentum cannot pass the first mandatory stop from the touch-down page. Quick flicks can
+        // project behind that page, but a flick only stops on its own side.
         // Iterate all areas even after an exact hit: scene rows are unordered.
         if area.stop_always != 0, let origin {
-          if candidate > origin + 0.5 && candidate <= projected {
+          if way >= 0 && candidate > origin + 0.5 && candidate <= projected {
             barrier = min(barrier ?? high, candidate)
-          } else if candidate < origin - 0.5 && candidate >= projected {
+          } else if way <= 0 && candidate < origin - 0.5 && candidate >= projected {
             barrier = max(barrier ?? low, candidate)
           }
         }
         let delta = abs(candidate - projected)
+        if way != 0, let origin, way * (candidate - origin) > 0.5,
+          ahead.map({ (delta, way * candidate) < (abs($0 - projected), way * $0) }) ?? true
+        {
+          ahead = candidate
+        }
         if delta < distance || (delta == distance && candidate < nearest) {
           nearest = candidate
           distance = delta
         }
       }
       if let barrier { return barrier }
+      // A flick turns to the next stop even if its projection falls short of halfway.
+      if let ahead { return ahead }
       return port.mandatory != 0 || distance <= length / 3 ? nearest : projected
     }
     return CGPoint(x: axis(false, proposed.x), y: axis(true, proposed.y))

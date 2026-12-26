@@ -278,6 +278,12 @@ fn a_smooth_reveal_ends_at_its_row() -> Result<()> {
     observes("reveal", "testReveal", include_str!("list/Reveal.swift"))
 }
 
+#[test]
+#[ignore = "drives the linked release app on the iOS simulator"]
+fn pages_at_the_start_leave_the_reader_on_their_row() -> Result<()> {
+    observes("pages", "testPages", include_str!("list/Pages.swift"))
+}
+
 fn observes(app: &str, test: &str, source: &str) -> Result<()> {
     let product = build::build_app_core_from(
         Options {
