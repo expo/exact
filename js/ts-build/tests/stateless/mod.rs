@@ -2,11 +2,21 @@
 
 use super::{driver_output, resolve_tools_or_skip, run_driver};
 use exact_js_ts_build::{BuildMode, BuildRequest};
+use serde_json::{json, Value};
+use std::{fs, path::Path};
+
+const STRING_SOURCE: &str = "export interface TypeScriptSources { run(): string }";
+
+fn request(app: &Path, dts: &str, stateless: bool) -> Value {
+    json!({
+        "app_dir": app, "sources": ["run"], "contract_dts": dts,
+        "dev": false, "skip_typecheck": false, "stateless_native": stateless
+    })
+}
 
 #[test]
 fn seeded_only_stateless_bytecode_admits_computed_keys() {
     use exact_js_ts_build::{app_bytecode, native_product, PublicEnv};
-    use std::fs;
     if resolve_tools_or_skip("stateless keys").is_none() {
         return;
     }
@@ -94,21 +104,15 @@ fn seeded_only_stateless_bytecode_admits_computed_keys() {
     )
     .unwrap();
     assert!(ibc.starts_with(b"XSC1"));
-    let [esm, manifest, hex] = driver_output(serde_json::json!({
-        "app_dir": req.app_dir, "contract_dts": req.contract_dts,
-        "sources": req.expected_sources, "dev": false,
-        "skip_typecheck": false, "stateless_native": true
-    }))
-    .unwrap();
+    let [esm, manifest, hex] = driver_output(request(req.app_dir, req.contract_dts, true)).unwrap();
     assert!(esm.is_none());
     assert!(hex.unwrap().starts_with("58534331"));
-    let manifest: serde_json::Value = serde_json::from_str(&manifest.unwrap()).unwrap();
+    let manifest: Value = serde_json::from_str(&manifest.unwrap()).unwrap();
     assert_eq!(manifest["runtime_keys"]["node_modules/lookup"], 3);
 }
 
 #[test]
 fn seeded_a_package_random_call_stays_in_the_stateless_artifact() {
-    use std::fs;
     if resolve_tools_or_skip("package random call").is_none() {
         return;
     }
@@ -126,11 +130,11 @@ fn seeded_a_package_random_call_stays_in_the_stateless_artifact() {
             format!("import {{roll}} from './node_modules/dice/index';\n{grants}\nexport function run() {{ return roll(); }}"),
         )
         .unwrap();
-        driver_output(serde_json::json!({
-            "app_dir": app.path(), "sources": ["run"],
-            "contract_dts": "export interface TypeScriptSources { run(): number }",
-            "dev": false, "skip_typecheck": false, "stateless_native": stateless
-        }))
+        driver_output(request(
+            app.path(),
+            "export interface TypeScriptSources { run(): number }",
+            stateless,
+        ))
         .unwrap()
     };
     let granted = "export const grants = 'crypto.random';";
@@ -138,7 +142,7 @@ fn seeded_a_package_random_call_stays_in_the_stateless_artifact() {
     // Other hosts read the ESM and raw bytecode, and their admission refuses the call.
     assert!(esm.is_none(), "{esm:?}");
     assert!(hex.unwrap().starts_with("58534331"));
-    let manifest: serde_json::Value = serde_json::from_str(&manifest.unwrap()).unwrap();
+    let manifest: Value = serde_json::from_str(&manifest.unwrap()).unwrap();
     assert_eq!(manifest["runtime_keys"]["node_modules/dice"], 1);
     for (grants, stateless) in [(granted, false), ("", true)] {
         let [esm, _, hex] = build(grants, stateless).map(Option::unwrap);
@@ -153,14 +157,14 @@ fn seeded_view_comparison_keeps_shared_output() {
         return;
     }
     let app = tempfile::tempdir().unwrap();
-    std::fs::write(
+    fs::write(
         app.path().join("app.ts"),
         r#"export function run(a: unknown) {
             return ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array";
         }"#,
     )
     .unwrap();
-    let mut request = serde_json::json!({
+    let mut request = json!({
         "app_dir": app.path(), "sources": ["run"],
         "contract_dts": "export type TypeScriptSources = {run: typeof import('./app').run};",
         "dev": false, "skip_typecheck": false
@@ -175,7 +179,6 @@ fn seeded_view_comparison_keeps_shared_output() {
 
 #[test]
 fn spread_resolves_a_browser_name_across_package_boundaries() {
-    use std::fs;
     if resolve_tools_or_skip("spread across origins").is_none() {
         return;
     }
@@ -195,11 +198,7 @@ fn spread_resolves_a_browser_name_across_package_boundaries() {
             ),
         )
         .unwrap();
-        run_driver(serde_json::json!({
-            "app_dir": app.path(), "sources": ["run"],
-            "contract_dts": "export interface TypeScriptSources { run(): string }",
-            "dev": false, "skip_typecheck": false, "stateless_native": stateless
-        }))
+        run_driver(request(app.path(), STRING_SOURCE, stateless))
     };
     for stateless in [false, true] {
         let error = run("declare const frames: string[];", stateless).unwrap_err();
@@ -219,31 +218,21 @@ fn spread_resolves_a_browser_name_across_package_boundaries() {
 
 #[test]
 fn browser_exports_replace_only_an_unbundled_default() {
-    use std::fs;
     if resolve_tools_or_skip("package conditions").is_none() {
         return;
     }
     let app = tempfile::tempdir().unwrap();
     let pkg = app.path().join("node_modules/choice");
     fs::create_dir_all(&pkg).unwrap();
-    fs::write(
-        pkg.join("package.json"),
-        r#"{"exports":{"browser":"./browser.ts","default":"./default.ts"}}"#,
-    )
-    .unwrap();
-    fs::write(
-        app.path().join("app.ts"),
-        "import {value} from 'choice'; export function run(): string {return value}",
-    )
-    .unwrap();
+    let write = |name, text: &str| fs::write(pkg.join(name), text).unwrap();
+    let exports = r#"{"exports":{"browser":"./browser.ts","default":"./default.ts"}}"#;
+    write("package.json", exports);
+    let main = "import {value} from 'choice'; export function run(): string {return value}";
+    fs::write(app.path().join("app.ts"), main).unwrap();
     let build = |browser: &str, default: &str, stateless| {
-        fs::write(pkg.join("browser.ts"), browser).unwrap();
-        fs::write(pkg.join("default.ts"), default).unwrap();
-        run_driver(serde_json::json!({
-            "app_dir": app.path(), "sources": ["run"],
-            "contract_dts": "export interface TypeScriptSources { run(): string }",
-            "dev": false, "skip_typecheck": false, "stateless_native": stateless
-        }))
+        write("browser.ts", browser);
+        write("default.ts", default);
+        run_driver(request(app.path(), STRING_SOURCE, stateless))
     };
     let portable = "export const value = 'portable'";
     let node = "// @ts-ignore\nimport {sep} from 'node:path'; export const value: string = sep";
@@ -253,21 +242,27 @@ fn browser_exports_replace_only_an_unbundled_default() {
     assert!(build(dom, portable, true).unwrap()[0].contains("portable"));
 
     assert!(build(portable, node, true).unwrap()[0].contains("portable"));
-    assert_eq!(
-        build(portable, node, false).unwrap_err()["code"],
-        "contract-ts-bundle"
-    );
+    let first = build(portable, node, false).unwrap_err();
+    assert_eq!(first["code"], "contract-ts-bundle");
+    let before = first["message"].as_str().unwrap();
+    assert!(before.contains("node:path"));
 
-    // The checker reads the browser types. A refused retry reports the
-    // default's error.
-    for browser in ["export const value = 42", dom] {
+    let prefix = format!("{before}\nThe build with browser exports also failed.\n");
+    for (browser, cause) in [
+        ("export const value = 42", "TS2322"),
+        (dom, "globalThis.window"),
+    ] {
         let err = build(browser, node, true).unwrap_err();
-        assert_eq!(err["code"], "contract-ts-bundle", "{err}");
-        assert!(
-            err["message"].as_str().unwrap().contains("node:path"),
-            "{err}"
-        );
+        let message = err["message"].as_str().unwrap();
+        assert_eq!(err["code"], first["code"]);
+        let Some(retry) = message.strip_prefix(&prefix) else {
+            panic!("{message:?} should start with {prefix:?}");
+        };
+        assert!(retry.contains(cause), "{retry}");
     }
+    // Two failed bundles need only one list of missing imports.
+    let missing = node.replace("node:path", "node:os");
+    assert_eq!(build(&missing, node, true), Err(first));
 }
 
 /// The file grant selects the host's file sender, so it travels only with a bundle that can

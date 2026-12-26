@@ -452,14 +452,18 @@ fn build_staged(
             tools, snapshot, req, public_env, grants, checker, output, confined,
         )
     };
-    // A browser export may need a DOM, so it only replaces a default that
-    // cannot be bundled.
-    let mut built = attempt(None).or_else(|default| {
-        if !confined || default.code != "contract-ts-bundle" || !stage.join("node_modules").is_dir()
-        {
-            return Err(default);
+    // Use the default export if it bundles. A browser export may need a DOM.
+    let mut built = attempt(None).or_else(|mut first| {
+        if !confined || first.code != "contract-ts-bundle" || !stage.join("node_modules").is_dir() {
+            return Err(first);
         }
-        attempt(Some("browser")).map_err(|_| default)
+        attempt(Some("browser")).map_err(|browser| {
+            if browser.code != first.code {
+                first.message += "\nThe build with browser exports also failed.\n";
+                first.message += &browser.message;
+            }
+            first
+        })
     })?;
     if built.fetch.is_some() || built.secrets.is_some() {
         if let Some(export) = exact_js_admit::check_app_grants(&original)
