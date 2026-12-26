@@ -355,6 +355,60 @@ component Show(due: number):
 }
 
 #[test]
+fn a_members_file_and_an_image_follow_the_same_conditions() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        r#"use setAppBadge from "@exact/notifications"
+type Page = { platform: string }
+component App:
+  members "./more.contract"
+  state due = 3
+  action review:
+    let left = due - 1
+    due = left
+    if page.platform == "ios":
+      setAppBadge(count=left)
+    skip()
+  view:
+    column:
+      if page.platform == "ios":
+        image "assets/cover.svg" alt="Cover"
+      button "Review" press=review
+"#,
+    );
+    app.write(
+        "more.contract",
+        r#"use clearAppBadge from "@exact/notifications"
+type Page = { platform: string }
+members App
+  resource page = exactPage() as shape Page
+  action skip:
+    if page.platform == "ios" || page.platform == "macos":
+      clearAppBadge()
+"#,
+    );
+    let mut manifest = listed(&["@exact/notifications"]);
+    manifest["grants"] = json!(["notifications.deliver"]);
+    manifest["host"]["android"] = json!({});
+    app.manifest(&manifest);
+    assert_eq!(refusals(&app, None), []);
+    let packaged = |call: &str| format!("local/@exact/notifications {call}");
+    let clear = packaged("clearAppBadge");
+    for (host, calls) in [
+        ("ios", vec![clear.clone(), packaged("setAppBadge")]),
+        ("macos", vec![clear]),
+        ("web", vec![]),
+        ("android", vec![]),
+    ] {
+        assert_eq!(refusals(&app, Some(host)), [], "{host}");
+        let mut found = called(&app, host);
+        found.sort();
+        assert_eq!(found, calls, "{host}");
+    }
+}
+
+#[test]
 fn a_saved_web_plan_passes_without_the_package_of_another_arm() {
     let app = counted(
         "    if page.platform == \"ios\":\n      setAppBadge(count=left)",
