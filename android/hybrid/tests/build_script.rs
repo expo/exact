@@ -754,6 +754,17 @@ host_product classes load
 printf changed > World.java
 miss java-source
 : > World.java
+for home in kotlin brew/libexec; do
+    mkdir -p "$home/bin" "$home/lib" brew/bin
+    touch "$home/bin/kotlinc" "$home/lib/kotlin-compiler.jar" brew/bin/kotlinc
+    kotlin_compiler_cp="" kotlinc="$root/${{home%/libexec}}/bin/kotlinc"
+    miss "$home"
+    host_product classes save
+    host_product classes load
+    printf changed > "$home/lib/kotlin-compiler.jar"
+    miss "compiler in $home"
+done
+host_product classes save
 printf damaged >> target/android/host.classes
 miss damaged
 printf changed > Host.kt

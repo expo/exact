@@ -29,10 +29,13 @@ if compiler_cp:
     inputs.extend(map(Path, compiler_cp.split(os.pathsep)))
 else:
     kotlin = Path(runner).resolve()
-    libs = kotlin.parent.parent / "lib"
-    if not (libs / "kotlin-compiler.jar").is_file():
+    home = kotlin.parent.parent
+    # Homebrew installs a launcher that starts the compiler in libexec.
+    if not (home / "lib/kotlin-compiler.jar").is_file():
+        home /= "libexec"
+    if not (home / "lib/kotlin-compiler.jar").is_file():
         sys.exit(1)
-    inputs.extend([kotlin, *sorted(libs.glob("*.jar"))])
+    inputs.extend([kotlin, home / "bin" / kotlin.name, *sorted((home / "lib").glob("*.jar"))])
 if kind == "dex":
     inputs.extend([Path(r8), recipe / "app/proguard-rules.pro", recipe / "app/proguard-ibex.pro",
                    recipe / "app/proguard-hrefs.pro", recipe / "app/proguard-delivery.pro"])
