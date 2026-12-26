@@ -121,6 +121,48 @@ fn a_linked_checkout_keeps_the_path_that_the_surface_crate_uses() {
     );
 }
 
+/// Bakes a surface whose crate asks a registry for a package that only the app's patch has.
+#[test]
+#[ignore = "builds the shader baker"]
+fn a_bake_uses_the_patches_of_the_app() {
+    let scratch = scratch("surface-patch");
+    let app = scratch.path().canonicalize().unwrap();
+    let write = |file: &str, text: &str| {
+        let file = app.join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    };
+    write("src/lib.rs", "");
+    write("Cargo.toml", "[package]\nname = \"terminal\"\n[dependencies]\nterminal-view = { path = \"view\" }\n[patch.crates-io]\nexact-only-patched = { path = \"patched\" }\n");
+    write(
+        "patched/Cargo.toml",
+        "[package]\nname = \"exact-only-patched\"\nversion = \"0.1.0\"\n",
+    );
+    write("patched/src/lib.rs", "");
+    let surface = root().join("gpu/surface");
+    write("view/Cargo.toml", &format!("[package]\nname = \"terminal-view\"\nedition = \"2024\"\n[dependencies]\nexact-only-patched = \"0.1\"\nexact-gpu-surface = {{ path = {surface:?} }}\n"));
+    write(
+        "view/src/lib.rs",
+        "use exact_gpu_surface::*;
+use exact_only_patched as _;
+pub struct Terminal;
+impl Surface for Terminal {
+    const PIPELINES: &'static [Pipeline] = &[];
+    fn new(_cx: &mut Cx) -> Result<Self, Refusal> { Ok(Self) }
+    fn device(&mut self, _gpu: &mut Gpu<'_>) -> Result<(), Refusal> { Ok(()) }
+    fn draw(&mut self, _view: &View, _gpu: &mut Gpu<'_>) -> Result<Next, Refusal> { Ok(Next::Rest) }
+}
+",
+    );
+    let rows = BTreeMap::from([("terminal".into(), "terminal_view::Terminal".into())]);
+    let dirs = BTreeMap::from([("terminal".into(), app.join("view"))]);
+    let manifest = super::world::table_crate(&root(), &app, &rows, &app).unwrap();
+    let lock = manifest.with_file_name("Cargo.lock");
+    let out = manifest.parent().unwrap();
+    let bundles = bake(&root(), &rows, &dirs, Some(&lock), "macos", out).unwrap();
+    assert_eq!(bundles.len(), 1);
+}
+
 /// Runs Cargo on a crate that uses a name only a device has.
 #[test]
 #[ignore = "builds the shader baker"]
@@ -133,9 +175,9 @@ fn a_crate_that_does_not_build_here_is_refused_by_name() {
     fs::write(app.path().join("src/lib.rs"), "use uikit_only::View;\n").unwrap();
     let rows = BTreeMap::from([("terminal".into(), "terminal_view::Terminal".into())]);
     let dirs = BTreeMap::from([("terminal".into(), app.path().to_path_buf())]);
-    let lock = root().join("game/Cargo.lock");
-    let out = app.path().join("out");
-    fs::create_dir(&out).unwrap();
-    let why = bake(&root(), &rows, &dirs, Some(&lock), "macos", &out).unwrap_err();
+    let manifest = super::world::table_crate(&root(), app.path(), &rows, app.path()).unwrap();
+    let lock = manifest.with_file_name("Cargo.lock");
+    let out = manifest.parent().unwrap();
+    let why = bake(&root(), &rows, &dirs, Some(&lock), "macos", out).unwrap_err();
     assert_eq!(why.to_string(), "terminal_view must also build on this machine, which bakes its shaders. Move device-only dependencies under [target.…dependencies].");
 }

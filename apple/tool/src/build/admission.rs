@@ -114,7 +114,7 @@ pub(super) fn admit(
         }
         let has_world = !app_worlds.is_empty();
         reject_if!(has_world && resident.is_some() =>
-            "resident iOS sessions cannot mount declared worlds; build a standalone iOS app instead".into());
+            "resident iOS sessions cannot mount declared worlds or surfaces; build a standalone iOS app instead".into());
         own.set_worlds(has_world);
         if let Some(why) = canvas_refusals(&compiled.0, app_worlds).into_iter().next() {
             return Err(Failure::check(why));

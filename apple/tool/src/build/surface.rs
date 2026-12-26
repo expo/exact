@@ -97,7 +97,7 @@ pub(super) fn shader_file(index: usize) -> String {
 
 /// Compiles the pipelines that each surface declares, and answers their bundles. The program
 /// that does it links the surface's crate, so the crate must build here. `target` is the
-/// name that a world's `bake_shaders` takes.
+/// name that a world's `bake_shaders` takes, and `crate_dir` holds the world table.
 pub(super) fn bake(
     root: &Path,
     rows: &Rows,
@@ -117,6 +117,8 @@ pub(super) fn bake(
             crates.entry(krate).or_default().push((index, name, path));
         }
     }
+    let table = fs::read_to_string(crate_dir.join("Cargo.toml"))?;
+    let table: toml::Value = toml::from_str(&table).map_err(|e| e.to_string())?;
     let mut bundles = Vec::new();
     for (krate, surfaces) in crates {
         let dir = &dirs[surfaces[0].1];
@@ -148,6 +150,9 @@ pub(super) fn bake(
             path = "main.rs"
         };
         manifest.insert("dependencies".into(), dependencies.into());
+        if let Some(patches) = table.get("patch") {
+            manifest.insert("patch".into(), patches.clone());
+        }
         let mut source = String::from(
             "fn main() -> std::process::ExitCode {\n    exact_gpu_bake::write_surfaces([\n",
         );

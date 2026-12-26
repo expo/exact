@@ -139,6 +139,8 @@ impl<S: Surface, E: HostEvent> World<E> for Hosted<S> {
         if let Some(record) = new {
             self.record = record;
         }
+        // Set before the refusal, so that a record which is too long is refused once.
+        self.published = self.origin;
         let record = self.origin.mark(&self.record);
         if record.len() > MAX_RECORD_BYTES {
             return Err(Refusal(format!(
@@ -146,7 +148,6 @@ impl<S: Surface, E: HostEvent> World<E> for Hosted<S> {
             )));
         }
         out.push_str(&record);
-        self.published = self.origin;
         self.sequence += 1;
         Ok(RecordAnswer {
             sequence: Some(self.sequence),

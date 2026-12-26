@@ -34,6 +34,10 @@ impl Surface for Counter {
     fn input(&mut self, input: surface::Input<'_>, cx: &mut Cx) {
         match input {
             surface::Input::Message("wake") => self.waker.wake(),
+            surface::Input::Message("fill") => {
+                let pad = "x".repeat(surface::MAX_RECORD_BYTES - 8);
+                cx.publish(format!("{{\"a\":\"{pad}\"}}")).unwrap();
+            }
             _ => cx.publish(format!("{{\"draws\":{}}}", self.draws)).unwrap(),
         }
     }
@@ -160,6 +164,20 @@ fn a_record_carries_the_least_privileged_post() {
     let marked = "{\"_origin\":\"tool\",\"draws\":0}";
     assert_eq!(host.record().unwrap(), marked);
     assert_eq!(host.record(), None);
+}
+
+#[test]
+fn a_record_that_is_too_long_with_its_mark_is_refused_once() {
+    let mut host = Host::new();
+    host.post("fill");
+    assert_eq!(host.record().unwrap().len(), surface::MAX_RECORD_BYTES);
+    host.post("\u{1}origin:tool\u{1}wake");
+    let why = host.world.record(&mut String::new()).unwrap_err();
+    assert!(why.0.contains("with its mark"), "{why:?}");
+    assert_eq!(host.record(), None);
+    host.post("");
+    let marked = "{\"_origin\":\"tool\",\"draws\":0}";
+    assert_eq!(host.record().unwrap(), marked);
 }
 
 #[test]

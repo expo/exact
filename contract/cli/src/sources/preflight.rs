@@ -600,7 +600,14 @@ impl Loader<'_, '_> {
                 let world = host != "android" && manifest.draws_in_rust();
                 let collection = self.units.iter().any(|u| !u.file.collections().is_empty());
                 if (world || collection) && reader.operations.contains_key(browser::OPEN) {
-                    let feature = if collection { "collections" } else { "worlds" };
+                    let worlds = manifest.json["worlds"].as_object();
+                    let feature = if collection {
+                        "collections"
+                    } else if worlds.is_some_and(|rows| !rows.is_empty()) {
+                        "worlds"
+                    } else {
+                        "surfaces"
+                    };
                     issues.named(
                         "contract-module-target-unsupported", "/packages", reader.name,
                         format!("Use openBrowser from {} on {host} in a standalone app without {feature}.", reader.name),

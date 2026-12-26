@@ -7,7 +7,26 @@ const FILL: &str = "@vertex fn corner() -> @builtin(position) vec4f { return vec
 @fragment fn fill() -> @location(0) vec4f { return vec4f(); }
 @group(0) @binding(2) var<uniform> tint: vec4f;
 @fragment fn tinted() -> @location(0) vec4f { return tint; }
+@group(0) @binding(1) var picture: texture_2d<f32>;
+@fragment fn copied(@builtin(position) at: vec4f) -> @location(0) vec4f {
+    return textureLoad(picture, vec2i(at.xy), 0);
+}
 ";
+const fn bound(binding: u32, visibility: Stages, kind: BindingKind) -> BindingLayout {
+    BindingLayout {
+        binding,
+        visibility,
+        kind,
+    }
+}
+const COPIED: Pipeline = Pipeline {
+    bindings: &[bound(1, Stages::VertexFragment, BindingKind::Texture)],
+    ..pipeline(FILL, "copied")
+};
+const WRONG_STAGE: Pipeline = Pipeline {
+    bindings: &[bound(2, Stages::Vertex, BindingKind::Uniform)],
+    ..pipeline(FILL, "tinted")
+};
 
 const fn pipeline(text: &'static str, fragment: &'static str) -> Pipeline {
     let file = "cells.wgsl";
@@ -48,6 +67,8 @@ surface!(
 );
 surface!(NoEntry, &[], pipeline(FILL, "missing"));
 surface!(Unbound, &[], pipeline(FILL, "tinted"));
+surface!(Copied, &[], COPIED);
+surface!(WrongStage, &[], WRONG_STAGE);
 surface!(Settings, &[Arg::number("size")], pipeline(FILL, "fill"));
 
 fn refusal<S: Surface>() -> String {
@@ -70,9 +91,16 @@ fn a_pipeline_names_the_entries_and_bindings_of_its_shader() {
     let why = refusal::<Unbound>();
     assert!(why.starts_with(place), "{why}");
     assert!(
-        why.contains("bindings lacks @group(0) @binding(2), a Uniform."),
+        why.contains("bindings lacks @group(0) @binding(2), a Uniform for Fragment."),
         "{why}"
     );
+    assert_eq!(refusal::<WrongStage>(), why);
+}
+
+/// `textureLoad` does not filter, and a device takes either kind of texture for it.
+#[test]
+fn a_texture_that_is_read_without_a_filter_can_be_declared_as_either_kind() {
+    bake_surface::<Copied>("terminal", "terminal_view", MetalTarget::MacOs).unwrap();
 }
 
 #[test]

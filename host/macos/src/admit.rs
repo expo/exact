@@ -66,7 +66,7 @@ pub(crate) fn collection_product(
         || dir.join("app.ts").exists()
         || config.store
         || crate::build::app_has_worlds(dir)? =>
-        "Remove delivery.json, app.ts, worlds and host.macos.store from the macOS account collection `{name}`.");
+        "Remove delivery.json, app.ts, worlds, surfaces and host.macos.store from the macOS account collection `{name}`.");
     reject_if!(selected.native_events
         || selected.host_commands
         || selected.custom_fonts

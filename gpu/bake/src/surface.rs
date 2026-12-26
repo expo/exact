@@ -1,7 +1,7 @@
 //! The shaders of an app's surfaces, for the program that the build generates (LLP 1009).
 use crate::{GameTarget, ShaderRequest, bake_game, reflect_wgsl, rewrite::check_entry};
 use exact_gpu_device::Stages;
-use exact_gpu_manifest::{MetalMathMode, MetalTarget, sha256};
+use exact_gpu_manifest::{MetalMathMode, MetalTarget, binding_kind_compatible, sha256};
 use exact_gpu_surface::{Bundle, Pipeline, Surface};
 use std::process::ExitCode;
 
@@ -49,14 +49,16 @@ pub fn bake_surface<S: Surface>(
             .iter()
             .filter(|e| [pipeline.vertex, pipeline.fragment].contains(&e.name.as_str()));
         for used in used.flat_map(|entry| &entry.bindings) {
-            let declared = pipeline
-                .bindings
-                .iter()
-                .any(|b| (0, b.binding, &b.kind) == (used.group, used.binding, &used.kind));
+            let (group, binding, kind) = (used.group, used.binding, used.kind);
+            let stage = used.visibility;
+            let declared = pipeline.bindings.iter().any(|b| {
+                (0, b.binding) == (group, binding)
+                    && binding_kind_compatible(b.kind, kind)
+                    && [stage, Stages::VertexFragment].contains(&b.visibility)
+            });
             if !declared {
-                let (group, binding, kind) = (used.group, used.binding, &used.kind);
                 let why = format!(
-                    "bindings lacks @group({group}) @binding({binding}), a {kind:?}. Declare it, in group 0."
+                    "bindings lacks @group({group}) @binding({binding}), a {kind:?} for {stage:?}. Declare it, in group 0."
                 );
                 return Err(refuse("", &why));
             }

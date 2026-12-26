@@ -34,7 +34,7 @@ impl Surface for Meter {
     fn input(&mut self, input: Input<'_>, cx: &mut Cx) {
         match input {
             Input::Message(level) => {
-                if let Ok(level) = level.parse::<f32>() {
+                if let Some(level) = level.parse::<f32>().ok().filter(|l| l.is_finite()) {
                     self.level = level.clamp(0.0, 1.0);
                 }
             }
@@ -83,6 +83,7 @@ mod tests {
     fn a_tap_publishes_the_level() {
         let mut stage = Stage::<Meter>::new().unwrap();
         stage.input(Input::Message("0.25"));
+        stage.input(Input::Message("NaN"));
         let (phase, at) = (Phase::Down, [1.0; 2]);
         stage.input(Input::Pointer(Pointer { phase, at }));
         assert_eq!(stage.record().unwrap(), "{\"tapped\":0.25}");

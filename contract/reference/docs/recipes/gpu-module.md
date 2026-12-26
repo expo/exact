@@ -4,9 +4,9 @@ An app can draw a `canvas` in Rust with its own WGSL shaders: a meter, a wavefor
 terminal. You write a type that implements `Surface` and name it in `app.json`. The build
 compiles the shaders and links the type into the app.
 
-iOS and macOS have this today. `exact check` refuses `surfaces` for Android, the web and
-Linux, and the Windows build refuses it. The trait may still change until the text-grid
-library and an example terminal are built on it.
+iOS and macOS have this today. `exact check` refuses `surfaces` for Android, the web,
+Linux and Windows. The trait may still change until the text-grid library and an example
+terminal are built on it.
 
 For a game with a simulation, use `worlds` and the [game guide](../../../../game/GUIDE.md).
 
@@ -89,7 +89,7 @@ impl Surface for Meter {
     fn input(&mut self, input: Input<'_>, cx: &mut Cx) {
         match input {
             Input::Message(level) => {
-                if let Ok(level) = level.parse::<f32>() {
+                if let Some(level) = level.parse::<f32>().ok().filter(|l| l.is_finite()) {
                     self.level = level.clamp(0.0, 1.0);
                 }
             }

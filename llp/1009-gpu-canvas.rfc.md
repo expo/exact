@@ -90,8 +90,7 @@ is a shader that `draw` makes from WGSL.
 | Host | State |
 |---|---|
 | iOS, macOS | Built. A view in the canvas's node, one pointer, keys, focus, `postMessage` and `exactSurface` |
-| Android, web, Linux | `exact check` refuses `surfaces` by name |
-| Windows | The build refuses `surfaces` by name |
+| Android, web, Linux, Windows | `exact check` refuses `surfaces` by name |
 
 Each mounted surface has its own device and thread; sharing a device is deferred (LLP 1221.000 D6). One
 at a time is supported, since two have not been measured.
