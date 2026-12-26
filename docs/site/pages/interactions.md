@@ -560,7 +560,7 @@ To show the action in that menu alone, write `selection only`, as in `button "Lo
 
 With `-exact-menu="selection"`, a button that `display="none"` hides is not in the menu either.
 
-The web, Android, Linux and Windows refuse both values. For an app that also runs there, put the field and its button under `if page.platform == "ios" || page.platform == "macos":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md), and a field with an ordinary button in the `else`. A build for each platform has only its own branch.
+The web, Android, Linux and Windows refuse both values. For an app that also runs there, put the field and its button under `if page.platform == "ios" || page.platform == "macos":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md), and a field with an ordinary button in the `else`. A build for each platform has only its own branch. An action that takes a `TextRange` goes with the branch if nothing else in the app starts it.
 
 ### External links on macOS
 

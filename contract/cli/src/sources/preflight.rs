@@ -474,6 +474,7 @@ impl Loader<'_, '_> {
         let mut roster_complete = self.complete();
         let mut by_platform = self.chooses_by_platform();
         let mut used_elsewhere = self.packages_elsewhere(&calls);
+        let mut leaves_out_calls = calls.leaves_out();
         let mut other_entries = Vec::new();
         let mut entry_paths = BTreeSet::new();
         if src.is_some() && watch_key.as_deref() == Some(key) {
@@ -521,6 +522,7 @@ impl Loader<'_, '_> {
                         let complete = loader.complete();
                         let platform_files = loader.chooses_by_platform();
                         let elsewhere = loader.packages_elsewhere(&calls);
+                        leaves_out_calls |= calls.leaves_out();
                         let borrowed_pkgs = loader.packages(&calls);
                         let providers = crate::module_targets::source_web_providers(
                             app_root,
@@ -652,6 +654,7 @@ impl Loader<'_, '_> {
             used_elsewhere.extend(&listed - &unused);
         }
         self.sources.used_elsewhere = used_elsewhere;
+        self.leaves_out_calls = leaves_out_calls;
         let own = self.packages(&calls);
         if let Some(host) = target.filter(|host| *host != "web") {
             if self.units.iter().any(|u| !u.file.collections().is_empty()) {
@@ -750,6 +753,13 @@ impl Loader<'_, '_> {
                 }
             }
         }
+        // app.json lists a package for every host.
+        let elsewhere = self.sources.used_elsewhere.iter();
+        selected.extend(elsewhere.map(|name| PackageUse {
+            name,
+            metadata: None,
+            operations: BTreeMap::new(),
+        }));
         check_packages(
             app_root,
             &mut issues,
@@ -839,7 +849,7 @@ impl Loader<'_, '_> {
         let selected = target.and_then(|target| {
             // The builds of a widget, a live activity and a watch app keep both arms.
             let whole = self.reached(imports.as_ref(), false, &names).1;
-            self.selected_components(target, &whole)
+            self.selected_components(target, &whole, &manifest.started_actions())
         });
         // The whole program needs the declarations of every arm.
         let judged = target.filter(|_| selected.is_none());

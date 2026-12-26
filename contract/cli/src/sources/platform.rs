@@ -47,6 +47,14 @@ pub(super) struct EntryCalls {
     pub(super) run: Option<Calls>,
 }
 
+impl EntryCalls {
+    /// Whether the target never runs a call that is written.
+    pub(super) fn leaves_out(&self) -> bool {
+        let left = |run: &Calls| self.written.keys().any(|call| !run.contains_key(call));
+        self.run.as_ref().is_some_and(left)
+    }
+}
+
 impl Loader<'_, '_> {
     pub(super) fn chooses_by_platform(&self) -> bool {
         let mut uses = self.units.iter().flat_map(|unit| &unit.file.uses);
@@ -104,8 +112,9 @@ impl Loader<'_, '_> {
     }
 
     /// Without a target, the packages are judged for each host that app.json lists, with every arm
-    /// of a condition on the platform. Keep such a refusal only if the check of one of these hosts
-    /// has it too (LLP 1258.003 D4). If none has it and one still refuses the app, keep all.
+    /// of a condition on the platform. If one of these hosts never runs a call, give the refusals as
+    /// the hosts have them (LLP 1258.003 D4). A host that refuses a call for another reason first
+    /// can be silent about what the call needs, so the others stay as they are.
     pub(super) fn keep_refusals_of_hosts(
         &mut self,
         entry: &Entry<'_>,
@@ -119,14 +128,14 @@ impl Loader<'_, '_> {
         if hosts.is_empty() || !diagnostics.iter().any(of_manifest) {
             return;
         }
-        let mut refused = Vec::new();
+        let (mut refused, mut leaves_out_calls) = (Vec::new(), false);
         for host in hosts {
             self.cx.page_target = Some(host.to_owned());
             let file = entry.path.to_path_buf();
             let mut loader =
                 Loader::new(self.cx, entry.root, entry.path, file, entry.src, entry.key);
             loader.manifest_root = self.manifest_root;
-            refused.extend(loader.admit_document(
+            let found = loader.admit_document(
                 app,
                 entry.key,
                 Some(entry.src),
@@ -136,29 +145,34 @@ impl Loader<'_, '_> {
                 &[],
                 false,
                 check_watch,
-            ));
+            );
+            leaves_out_calls |= loader.leaves_out_calls;
             loader.observe_paths();
+            refused.extend(found);
         }
         self.cx.page_target = None;
-        let stays = |issue: &PreflightDiagnostic| {
+        if !leaves_out_calls {
+            return;
+        }
+        refused.retain(|issue| {
             let same = |other: &PreflightDiagnostic| {
                 (&issue.code, &issue.pointer, &issue.name)
                     == (&other.code, &other.pointer, &other.name)
             };
-            !of_manifest(issue) || refused.iter().any(same)
-        };
-        if refused.is_empty() || diagnostics.iter().any(stays) {
-            diagnostics.retain(stays);
-        }
+            of_manifest(issue) && diagnostics.iter().any(same)
+        });
+        diagnostics.retain(|issue| !of_manifest(issue));
+        diagnostics.append(&mut refused);
     }
 
     /// The components and the members blocks of each file with only what `target` shows and runs, if
     /// a condition on its platform leaves out something (LLP 1258.003 D4). Those in `whole` stay as
-    /// they are.
+    /// they are, and app.json runs the `started` actions.
     pub(super) fn selected_components(
         &self,
         target: &str,
         whole: &BTreeSet<(usize, usize)>,
+        started: &[&str],
     ) -> Option<Vec<Declared>> {
         let known = &exact_plan::page::PLATFORMS;
         let files: Vec<_> = self.units.iter().map(|unit| &unit.file).collect();
@@ -175,7 +189,7 @@ impl Loader<'_, '_> {
                 splice(owner, Splice::after(owner), block);
             }
         }
-        if !contract_syntax::select_platform_files(&mut files, target, known) {
+        if !contract_syntax::select_platform_files(&mut files, target, known, started) {
             return None;
         }
         // Each block calls by the names of its own file.
@@ -191,8 +205,11 @@ impl Loader<'_, '_> {
             }
         }
         for &(unit, index) in whole {
-            let written = &self.units[unit].file.components[index];
-            files[unit].components[index] = written.clone();
+            let written = &self.units[unit];
+            files[unit].components[index] = written.file.components[index].clone();
+            for part in written.parts.iter().filter(|p| p.component == index) {
+                files[part.unit].members = self.units[part.unit].file.members.clone();
+            }
         }
         let declared = files
             .into_iter()
@@ -207,7 +224,7 @@ impl Loader<'_, '_> {
         }
     }
 
-    /// The packages that the target runs. One that only arms of other platforms use is none.
+    /// The packages of the target's program, without those that only arms of other platforms call.
     pub(super) fn packages<'a>(&'a self, calls: &EntryCalls) -> Vec<(usize, PackageUse<'a>)> {
         let written = self.called_packages(&calls.written);
         let Some(run) = &calls.run else {
@@ -215,7 +232,7 @@ impl Loader<'_, '_> {
         };
         let run = self.called_packages(run).into_iter().zip(written);
         let run = run.filter(|((_, run), (_, written))| {
-            run.operations.is_empty() == written.operations.is_empty()
+            !run.operations.is_empty() || written.operations.is_empty()
         });
         run.map(|(run, _)| run).collect()
     }

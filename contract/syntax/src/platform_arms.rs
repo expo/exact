@@ -37,13 +37,19 @@ struct Platform<'a> {
 /// the device's platform with none of the `known` names, so nothing can be left out.
 ///
 /// An `@section` guard stays: normalization turns it into an `if` later. So does a condition that
-/// can change or that another source answers.
-pub fn select_platform(file: &File, platform: &str, known: &[&str]) -> Option<File> {
+/// can change or that another source answers. `started` are actions that something outside the
+/// program starts.
+pub fn select_platform(
+    file: &File,
+    platform: &str,
+    known: &[&str],
+    started: &[&str],
+) -> Option<File> {
     if !compares_platform(&[file], platform, known) {
         return None;
     }
     let mut selected = [file.clone()];
-    let changed = select_platform_files(&mut selected, platform, known);
+    let changed = select_platform_files(&mut selected, platform, known, started);
     let [selected] = selected;
     changed.then_some(selected)
 }
@@ -60,7 +66,12 @@ pub fn compares_platform(files: &[&File], platform: &str, known: &[&str]) -> boo
 
 /// Leave out what `platform` never shows or runs of a program that is not merged. The first file
 /// with a component has the root. Whether there was something.
-pub fn select_platform_files(files: &mut [File], platform: &str, known: &[&str]) -> bool {
+pub fn select_platform_files(
+    files: &mut [File],
+    platform: &str,
+    known: &[&str],
+    started: &[&str],
+) -> bool {
     let target = Platform {
         name: platform,
         known,
@@ -68,7 +79,7 @@ pub fn select_platform_files(files: &mut [File], platform: &str, known: &[&str])
     // The whole program is normalized too, and reports a fragment that cannot expand.
     let mut expanded = files.iter_mut();
     expanded.all(|file| crate::normalize_vnext::expand_local_fragments(file).is_ok())
-        && target.select_files(files)
+        && target.select_files(files, started)
 }
 
 /// The view of `root`, an expanded root of `file`, with only what `platform` shows.
@@ -90,7 +101,9 @@ pub fn platform_view(file: &File, root: &Component, platform: &str, known: &[&st
 
 /// Whether a module or an app source of [`PAGE`]'s name answers instead of the device.
 fn answered(file: &File) -> bool {
-    file.modules.iter().any(|module| module.name == PAGE)
+    let mut used = file.uses.iter().flat_map(|line| &line.names);
+    used.any(|name| name.local() == PAGE)
+        || file.modules.iter().any(|module| module.name == PAGE)
         || file.sources.iter().any(|source| source.name == PAGE)
 }
 
@@ -103,12 +116,14 @@ fn visible<'a>(outer: &'a Facts, bound: Binds<'_>) -> Cow<'a, Facts> {
     facts
 }
 
-/// The root component of a program whose components are `all`.
+/// The root component of a program whose components are `all`, unless another file declares it.
 fn root<'a>(all: &[(&'a File, &'a Component)]) -> Option<&'a Component> {
     let &(file, first) = all.first()?;
     let app = file.names.vnext().and_then(|vnext| vnext.app.as_ref());
-    let named = |app: &str| file.components.iter().find(|c| c.name == app);
-    Some(app.and_then(|app| named(&app.root)).unwrap_or(first))
+    match app {
+        Some(app) => file.components.iter().find(|c| c.name == app.root),
+        None => Some(first),
+    }
 }
 
 /// The names that `exprs` read or call.
@@ -120,9 +135,9 @@ fn named<'a>(exprs: impl Iterator<Item = &'a Expr>, names: &mut Vec<&'a str>) {
 }
 
 /// The actions of `component` that something starts: its view, a value that it gives to another
-/// component, a schedule, a tool, an `asserted` step, or an action that one of these starts, by a
+/// component, a schedule, a tool, something `outside` of it, or an action that one of these starts, by a
 /// call or by the continuation of a mutation that it sends.
-fn started<'a>(component: &'a Component, asserted: &[&'a str]) -> BTreeSet<&'a str> {
+fn started<'a>(component: &'a Component, outside: &[&'a str]) -> BTreeSet<&'a str> {
     fn run<'a>(body: &'a [Stmt], component: &'a Component, names: &mut Vec<&'a str>) {
         for stmt in body {
             match stmt {
@@ -140,7 +155,7 @@ fn started<'a>(component: &'a Component, asserted: &[&'a str]) -> BTreeSet<&'a s
             }
         }
     }
-    let mut names = asserted.to_vec();
+    let mut names = outside.to_vec();
     named(
         Node::walk(&component.view).flat_map(Node::exprs),
         &mut names,
@@ -218,49 +233,39 @@ impl Platform<'_> {
     }
 
     /// Whether `platform` leaves out something of the program that `files` hold.
-    fn select_files(&self, files: &mut [File]) -> bool {
+    fn select_files(&self, files: &mut [File], started: &[&str]) -> bool {
         let components: Vec<_> = (files.iter())
             .flat_map(|file| file.components.iter().map(move |c| (file, c)))
             .collect();
         let mut facts = self.facts(&components).into_iter();
+        // A file can assert the component of another one, under its own name for it.
+        let vnext = files.iter().filter_map(|file| file.names.vnext());
+        let steps = vnext.flat_map(|vnext| &vnext.assert_scenarios);
+        let steps = steps.flat_map(|scenario| &scenario.steps);
+        let asserted: Vec<_> = steps
+            .filter_map(|step| match step {
+                AssertStep::Do { action, .. } => Some(action.clone()),
+                AssertStep::Expect { .. } => None,
+            })
+            .collect();
+        let started: Vec<_> = (started.iter().copied())
+            .chain(asserted.iter().map(String::as_str))
+            .collect();
         let mut changed = false;
-        for file in files {
-            let vnext = file.names.vnext();
-            let scenarios = vnext.into_iter().flat_map(|vnext| &vnext.assert_scenarios);
-            let asserted: Vec<_> = scenarios
-                .flat_map(|scenario| {
-                    scenario
-                        .steps
-                        .iter()
-                        .map(|step| (&scenario.component, step))
-                })
-                .filter_map(|(component, step)| match step {
-                    AssertStep::Do { action, .. } => Some((component.clone(), action.clone())),
-                    AssertStep::Expect { .. } => None,
-                })
-                .collect();
-            for component in &mut file.components {
-                let facts = facts.next().unwrap_or_default();
-                let asserted = asserted.iter().filter(|(of, _)| *of == component.name);
-                let asserted: Vec<_> = asserted.map(|(_, action)| action.as_str()).collect();
-                changed |= !facts.is_empty() && self.select_component(component, &facts, &asserted);
-            }
+        for component in files.iter_mut().flat_map(|file| &mut file.components) {
+            let facts = facts.next().unwrap_or_default();
+            changed |= !facts.is_empty() && self.select_component(component, &facts, &started);
         }
         changed
     }
 
     /// Leave out of `component` what the platform never shows or runs. An action that nothing
     /// starts in the whole component either stays.
-    fn select_component(
-        &self,
-        component: &mut Component,
-        facts: &Facts,
-        asserted: &[&str],
-    ) -> bool {
+    fn select_component(&self, component: &mut Component, facts: &Facts, outside: &[&str]) -> bool {
         let owned = |names: BTreeSet<&str>| -> BTreeSet<String> {
             names.into_iter().map(str::to_owned).collect()
         };
-        let whole = owned(started(component, asserted));
+        let whole = owned(started(component, outside));
         let mut changed = false;
         let derives = component.derives.iter_mut();
         let provided = component.provides.iter_mut().chain(&mut component.exposes);
@@ -276,7 +281,7 @@ impl Platform<'_> {
             changed |= self.run(&mut action.body, &facts);
         }
         if changed {
-            let left = owned(started(component, asserted));
+            let left = owned(started(component, outside));
             let actions = &mut component.actions;
             actions.retain(|a| left.contains(&a.name) || !whole.contains(&a.name));
         }
@@ -608,7 +613,7 @@ mod tests {
 
     /// The texts and the undecided `if`s of the app for `platform`.
     fn shown(file: &File, platform: &str) -> Option<String> {
-        let selected = select_platform(file, platform, &KNOWN)?;
+        let selected = select_platform(file, platform, &KNOWN, &[])?;
         let view = &selected.components[0].view;
         let words = Node::walk(view).filter_map(|node| match node {
             Node::Element { positional, .. } => match positional.first() {
@@ -640,7 +645,7 @@ mod tests {
 
     /// Each action of the app for `platform` with its calls.
     fn actions(file: &File, platform: &str) -> Option<String> {
-        let selected = select_platform(file, platform, &KNOWN)?;
+        let selected = select_platform(file, platform, &KNOWN, &[])?;
         let actions = selected.components[0].actions.iter().map(|action| {
             let mut words = vec![format!("{}:", action.name)];
             calls(&action.body, &mut words);
@@ -845,7 +850,7 @@ component Count:
         let words = |platform: &str| {
             let mut files = [app.clone(), review.clone()];
             if !compares_platform(&[&app, &review], platform, &KNOWN)
-                || !select_platform_files(&mut files, platform, &KNOWN)
+                || !select_platform_files(&mut files, platform, &KNOWN, &[])
             {
                 return None;
             }
@@ -859,6 +864,25 @@ component Count:
         assert_eq!(words("web"), Some((String::new(), 0)));
         assert_eq!(words("watch"), None);
         assert!(!compares_platform(&[&review], "web", &KNOWN));
+        // A file that calls something else by the source's name is not selected.
+        let alias = "use facts as exactPage from \"local/device\"\n\ncomponent Other:\n  view:\n    text \"\"\n";
+        let alias = crate::parse(alias).expect("parses");
+        assert!(!compares_platform(&[&app, &review, &alias], "web", &KNOWN));
+    }
+
+    #[test]
+    fn an_action_that_starts_outside_the_program_stays() {
+        let file = parse(&format!(
+            "{DEVICE}  action heard:
+    a()
+  view:
+    if page.platform == \"web\":
+      button \"Hear\" press=heard
+"
+        ));
+        assert_eq!(actions(&file, "ios").as_deref(), Some(""));
+        let ios = select_platform(&file, "ios", &KNOWN, &["heard"]).unwrap();
+        assert_eq!(ios.components[0].actions.len(), 1);
     }
 
     #[test]
@@ -988,7 +1012,7 @@ component Count:
         ));
         assert_eq!(shown(&file, "web").as_deref(), Some("not ios"));
         assert_eq!(shown(&file, "ios").as_deref(), Some("ios native"));
-        let web = select_platform(&file, "web", &KNOWN).unwrap();
+        let web = select_platform(&file, "web", &KNOWN, &[]).unwrap();
         let app = &web.components[0];
         assert!(matches!(&app.derives[0].expr, Expr::Str(word, _) if word == "web"));
         let undecided = |file: &File| {
@@ -997,7 +1021,7 @@ component Count:
         };
         // Only the other alternative of `none` gives it a type.
         assert_eq!(undecided(&web), 2);
-        let ios = select_platform(&file, "ios", &KNOWN).unwrap();
+        let ios = select_platform(&file, "ios", &KNOWN, &[]).unwrap();
         assert_eq!(undecided(&ios), 1);
         let gap = app.view[0].exprs().next();
         assert!(matches!(gap, Some(Expr::Number(4.0, _))));
@@ -1033,7 +1057,7 @@ style Big:
   font-size=20
 "
             ));
-            let ios = select_platform(&file, "ios", &KNOWN).unwrap();
+            let ios = select_platform(&file, "ios", &KNOWN, &[]).unwrap();
             let values = ios.components[0].view[0].exprs().flat_map(Expr::walk);
             let open = values.filter(|e| matches!(e, Expr::Ternary(..)));
             assert_eq!(open.count(), undecided, "{view}");
@@ -1066,7 +1090,7 @@ component Outer:
                     "page.platform == \"web\""
                 }
             ));
-            let selected = select_platform(&file, "web", &KNOWN)?;
+            let selected = select_platform(&file, "web", &KNOWN, &[])?;
             let nodes = Node::walk(&selected.components[1].view);
             let texts = nodes.filter_map(|node| match node.exprs().next() {
                 Some(Expr::Str(text, _)) => Some(text.clone()),

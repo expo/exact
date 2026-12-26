@@ -420,3 +420,131 @@ fn a_saved_web_plan_passes_without_the_package_of_another_arm() {
     let plan = exact_plan::Plan::decode(&bytes).unwrap();
     contract::admit_saved_web_plan(&plan, &bytes, &path, &app.0, None, &[]).unwrap();
 }
+
+const UNLISTED: &str = "manifest-package-unlisted";
+const NO_GRANT: &str = "manifest-grant-missing";
+
+/// Change the app's manifest.
+fn rewrite(app: &App, change: impl FnOnce(&mut Value)) {
+    let text = std::fs::read_to_string(app.0.join("app.json")).unwrap();
+    let mut manifest = serde_json::from_str(&text).unwrap();
+    change(&mut manifest);
+    app.manifest(&manifest);
+}
+
+/// app.json lists packages for every host, so each check names one that is missing.
+#[test]
+fn the_package_of_another_arm_is_still_listed() {
+    let body = "    if page.platform == \"ios\":\n      setAppBadge(count=left)";
+    let app = counted(body, "");
+    rewrite(&app, |manifest| {
+        manifest["packages"] = json!([]);
+        manifest["host"] = json!({"android": {}});
+    });
+    let missing = [(UNLISTED.to_owned(), "@exact/notifications".to_owned())];
+    for target in [None, Some("android"), Some("ios")] {
+        assert_eq!(refusals(&app, target), missing, "{target:?}");
+    }
+}
+
+/// A check without a host gives each refusal of a call as the host that runs it has it.
+#[test]
+fn a_check_without_a_host_blames_only_the_hosts_that_run_the_call() {
+    let ios = "    if page.platform == \"ios\":\n      setAppBadge(count=left)";
+    let app = counted(ios, "");
+    // Another host refuses these icons for a reason of their own.
+    rewrite(&app, |manifest| {
+        manifest["alternate_icons"] = json!(["assets/night"]);
+    });
+    assert!(!refusals(&app, Some("android")).is_empty());
+    assert_eq!(refusals(&app, None), []);
+
+    let body = "    if page.platform == \"ios\" || page.platform == \"windows\":\n      setAppBadge(count=left)";
+    let app = counted(body, "");
+    let errors = contract::preflight(&app.0, None).unwrap_err();
+    let hosts: Vec<_> = HOSTS
+        .iter()
+        .filter(|host| {
+            errors
+                .iter()
+                .any(|e| e.remedy.contains(&format!("`{host}`")))
+        })
+        .collect();
+    assert_eq!((errors.len(), hosts), (1, vec![&"windows"]), "{errors:?}");
+}
+
+/// A fragment mounts a component whose call the first pass over the files does not see.
+#[test]
+fn a_call_behind_a_fragment_is_judged_where_its_arm_runs() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        r#"use setAppBadge from "@exact/notifications"
+type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  fragment badge():
+    if page.platform == "ios":
+      Show()
+  view:
+    column:
+      badge()
+component Show:
+  action show:
+    setAppBadge(count=1)
+  view:
+    button "Show" press=show
+"#,
+    );
+    app.manifest(&listed(&["@exact/notifications"]));
+    let missing = [(NO_GRANT.to_owned(), "notifications.deliver".to_owned())];
+    assert_eq!(refusals(&app, Some("ios")), missing);
+    assert_eq!(refusals(&app, Some("web")), []);
+}
+
+/// The build of a watch app keeps both arms, and so does its members file.
+#[test]
+fn a_watch_apps_members_file_keeps_both_arms() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        "component App:\n  view:\n    text \"Hello\"\n",
+    );
+    app.write(
+        "watch.contract",
+        r#"type Page = { platform: string }
+component Wrist:
+  members "./more.contract"
+  resource page = exactPage() as shape Page
+  view:
+    button "Go" press=go
+"#,
+    );
+    app.write(
+        "more.contract",
+        r#"use setAppBadge from "@exact/notifications"
+members Wrist
+  action go:
+    if page.platform == "web":
+      setAppBadge(count=1)
+"#,
+    );
+    let mut manifest = listed(&["@exact/notifications"]);
+    manifest["watch"] = json!({"source": "watch.contract", "component": "Wrist"});
+    app.manifest(&manifest);
+    let missing = (NO_GRANT.to_owned(), "notifications.deliver".to_owned());
+    assert!(refusals(&app, Some("ios")).contains(&missing));
+}
+
+/// app.json starts the action too, on every host.
+#[test]
+fn the_action_of_an_event_stream_is_judged() {
+    let app = counted("    if page.platform == \"web\":\n      show()", "");
+    let missing = (NO_GRANT.to_owned(), "notifications.deliver".to_owned());
+    rewrite(&app, |manifest| manifest["grants"] = json!([]));
+    assert!(!refusals(&app, Some("ios")).contains(&missing));
+    rewrite(&app, |manifest| {
+        manifest["event_streams"] = json!({"page": {"on_event": "show"}});
+    });
+    assert!(refusals(&app, Some("ios")).contains(&missing));
+}
