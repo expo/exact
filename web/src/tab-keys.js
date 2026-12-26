@@ -1,12 +1,13 @@
 /*fragment{*/r/*}else{*/document/*}fragment*/.addEventListener("keydown",e=>{
 /*fragment{*/const document=r.getRootNode();/*}else{*//*}fragment*/
-let i=["ArrowUp","ArrowLeft","ArrowDown","ArrowRight"/*ends{*/,"Home",0,"End"/*}else{*//*}ends*/].indexOf(e.key);
+let i=["ArrowUp","ArrowLeft","ArrowDown","ArrowRight"/*ends{*/,"Home","PageUp","End","PageDown"/*}else{*//*}ends*/].indexOf(e.key);
 if(i<0||e.defaultPrevented||e.exactTabs||e.shiftKey||e.altKey||e.metaKey||e.ctrlKey||e.isComposing||e.keyCode==229)return;
 let n=e.target,p=/*roving{*/group(n)/*}else{*/n.closest?.("[role=tablist]")/*}roving*/;
+/*ends{*/const edge=i>3;/*}else{*//*}ends*/
 /*menus{*/const menu=opens(n);
-const enters=/*ends{*/i<4&&/*}else{*//*}ends*/!(i%2)&&!(p&&takes(p,i))&&automatic(menu)&&!n.closest('[data-exact-key],[data-exact-keyup],[aria-disabled=true]');
+const enters=/*ends{*/!edge&&/*}else{*//*}ends*/!(i%2)&&!(p&&takes(p,i))&&automatic(menu)&&!n.closest('[data-exact-key],[data-exact-keyup],[aria-disabled=true]');
 if(enters)p=menu;/*}else{*//*}menus*/
-if(!p||/*ends{*/i>3&&p.role!="menu"||/*}else{*//*}ends*//*roving{*/!takes(p,i)/*}else{*/!(i%2)!=(p.ariaOrientation=="vertical")/*}roving*/||n!=document.activeElement||n.isContentEditable)return;
+if(!p||!(/*roving{*//*ends{*/edge?p.role=="menu":/*}else{*//*}ends*/takes(p,i)/*}else{*/!(i%2)==(p.ariaOrientation=="vertical")/*}roving*/)||n!=document.activeElement||n.isContentEditable)return;
 /*fragment{*/
 if(!r.isConnected||!r.contains(p)||(n.closest('[data-exact-tabs]')??r.host)!==h)return;
 e.exactTabs=1;
@@ -33,21 +34,15 @@ e.exactTabs=1;
 /*roving{*/let m=members(p);/*}else{*/
 let m=[...p.querySelectorAll("[role=tab]:is(button:enabled,a[href]):not(:scope [role=tablist] *,dialog:not([open]) *)")];
 /*}roving*/
-/*ends{*/if(i>3){
-    if(!m.includes(n))return;
-    const item=i<5?m.find(eligible):m.findLast(eligible);
-    if(!item)return;
-    if(item===n)item.scrollIntoView({block:"nearest"});
-    else item.focus();
-    if(item===document.activeElement)e.preventDefault();
-    return;
-}/*}else{*//*}ends*/
-if(i<2!=(i%2&&getComputedStyle(p).direction=="rtl"))m.reverse();
-for(let j=m.indexOf(n);j>=0;){
+if(/*ends{*/edge?i>=6:/*}else{*//*}ends*/i<2!=(i%2&&getComputedStyle(p).direction=="rtl"))m.reverse();
+let j=m.indexOf(n),remaining=m.length-1;
+if(j<0)return;
+/*ends{*/if(edge){j=-1;remaining++}/*}else{*//*}ends*/
+while(remaining--){
     let l=m[++j%m.length];
-    if(l==n)return;
     if(/*roving{*/eligible(l)/*}else{*/!p.contains(l.closest("[aria-disabled=true],[inert]"))&&l.checkVisibility({visibilityProperty:1})&&[...l.getClientRects()].some(r=>r.width*r.height)/*}roving*/){
-        l.focus();
+        /*ends{*/if(l===n)l.scrollIntoView({block:"nearest"});
+        else /*}else{*//*}ends*/l.focus();
         if(l==document.activeElement)/*roving{*/{
             e.preventDefault();
             if(rules[p.role].press)l.click();
