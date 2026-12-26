@@ -74,18 +74,32 @@ class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   ) {
     guard let http = response as? HTTPURLResponse else { return completionHandler(.cancel) }
     var bytes = 3
-    let fields = http.allHeaderFields
-    for (key, field) in fields {
+    var pairs: [(String, String)] = []
+    for (key, field) in http.allHeaderFields {
       guard let name = key as? String, let value = field as? String,
         !name.utf8.contains(10), !value.utf8.contains(10)
       else {
         return completionHandler(.cancel)
       }
+      if name.lowercased() == "set-cookie", let url = http.url {
+        let cookies = HTTPCookie.cookies(
+          withResponseHeaderFields: ["Set-Cookie": value], for: url)
+        if !cookies.isEmpty {
+          for cookie in cookies {
+            let line = "\(cookie.name)=\(cookie.value); Path=\(cookie.path)"
+            guard !line.utf8.contains(10) else { return completionHandler(.cancel) }
+            bytes += "set-cookie".utf8.count + line.utf8.count
+            pairs.append(("set-cookie", line))
+          }
+          continue
+        }
+      }
       bytes += name.utf8.count + value.utf8.count
+      pairs.append((name, value))
     }
     guard event(out, 4, 0, nil, bytes) else { return completionHandler(.cancel) }
-    var text = Data(capacity: bytes + fields.count * 2)
-    for case (let name as String, let value as String) in fields {
+    var text = Data(capacity: bytes + pairs.count * 2)
+    for (name, value) in pairs {
       if !text.isEmpty { text.append(10) }
       text.append(contentsOf: name.utf8)
       text.append(10)

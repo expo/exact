@@ -2214,6 +2214,7 @@ grow = [
   [38, "Open a dialog from a menu item on every host. An item of an iOS menu can carry `commandfor` and `command=\"show-modal\"`."],
   [129, "An iOS or macOS app with signed updates draws each svg in the shape of the plan that runs, and it refuses an update whose drawings or font table it cannot take, by name."],
   [2, "A package view on iOS and macOS receives a prop that is one of several names."],
+  [14, "Split URLSession joined Set-Cookie response headers into individual set-cookie entries in HttpSender.swift so exact:http exposes response.setCookies."],
 ]
 
 [[piece]]
