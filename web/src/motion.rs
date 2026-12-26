@@ -328,6 +328,7 @@ impl Motion {
         for (choice, selected) in [
             ("windows", crate::list_window::enabled(plan)),
             ("still", crate::commands::selected(plan).still),
+            ("ends", crate::commands::selected(plan).motion_end),
             ("embed", embed),
             ("page", root == crate::embed_build::script_root(None)),
         ] {
@@ -396,6 +397,7 @@ impl Motion {
             || matches!(plan.facts.ink_boundaries.get(), Some(Ok(ink)) if ink.iter().any(|i| i.reads));
         let mut script = include_str!("exit.js").to_owned();
         for (key, selected) in [
+            ("ends", crate::commands::selected(plan).motion_end),
             ("fields", self.exit_fields),
             ("windows", crate::list_window::enabled(plan)),
             ("groups", crate::viewport_list::enabled(plan)),
