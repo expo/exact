@@ -137,12 +137,10 @@ pub(super) fn package_for<const MOTION: bool>(
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (entry, args) = LaunchUrl::split(&args)?;
     if args.len() == 1 && args[0] == "--protocol" {
-        let tray = if cfg!(feature = "tray") {
-            api::TRAY
-        } else {
-            ""
-        };
-        println!("{}{tray}", provider.protocol());
+        let tray = cfg!(feature = "tray").then_some(api::TRAY);
+        let reader = cfg!(feature = "reader").then_some(api::READER);
+        let linked: String = tray.into_iter().chain(reader).collect();
+        println!("{}{linked}", provider.protocol());
         return Ok(None);
     }
     let dev = args.len() == 1 && args[0] == "--dev";

@@ -185,7 +185,7 @@ pub(super) struct Native {
     picker: Option<forms::picker::Field>,
     #[cfg(feature = "commands")]
     markdown: Option<markdown::Editor>,
-    #[cfg(feature = "reader-trial")]
+    #[cfg(feature = "reader")]
     reader: Option<reader::Mount>,
     #[cfg(feature = "showcase")]
     pub(super) region: Option<Box<regions::Mount>>,
@@ -506,6 +506,13 @@ impl Native {
                 || self.widget.is::<ProgressBar>() == (c.state & state::VALUED != 0))
     }
 
+    #[cfg(feature = "reader")]
+    pub fn ask(&mut self, ask: crate::host::asks::Ask) {
+        if let Some(reader) = &mut self.reader {
+            reader.ask(ask);
+        }
+    }
+
     pub(super) fn bind(
         c: &Control,
         tx: Sender<Action>,
@@ -527,8 +534,9 @@ impl Native {
             .as_ref()
             .map(|_| scroll::Scroll::new(target, tx.clone()));
         let mut content = None;
-        #[cfg(feature = "reader-trial")]
-        let reader = (c.kind == Kind::WebView).then(|| reader::Mount::new(tx.clone()));
+        #[cfg(feature = "reader")]
+        let reader =
+            (c.kind == Kind::WebView).then(|| reader::Mount::new(tx.clone(), mounts.pages.clone()));
         #[cfg(feature = "commands")]
         let picker = c
             .picker
@@ -573,7 +581,7 @@ impl Native {
             Kind::Checkbox | Kind::Switch | Kind::Range => {
                 forms::input(c.kind, target, tx.clone(), applying.clone())
             }
-            #[cfg(feature = "reader-trial")]
+            #[cfg(feature = "reader")]
             Kind::WebView => reader.as_ref().unwrap().widget(),
             _ if standalone_image(c) => DrawingArea::new().upcast(),
             Kind::Scroll => scroll.as_ref().unwrap().window.clone().upcast(),
@@ -728,7 +736,7 @@ impl Native {
         Ok(Self {
             #[cfg(feature = "providers")]
             child,
-            #[cfg(feature = "reader-trial")]
+            #[cfg(feature = "reader")]
             reader,
             #[cfg(feature = "commands")]
             select,
@@ -877,7 +885,7 @@ impl Native {
         };
         class("background", c.sticky.is_some());
         w.set_size_request(c.rect.w, c.rect.h);
-        #[cfg(feature = "reader-trial")]
+        #[cfg(feature = "reader")]
         if let Some(reader) = &mut self.reader {
             reader.present(c.document.as_deref());
         }

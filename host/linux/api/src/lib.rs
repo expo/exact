@@ -8,6 +8,7 @@ mod artwork;
 pub mod delivery;
 #[cfg(feature = "script")]
 pub mod documents;
+mod frames;
 mod heif;
 pub mod hints;
 mod images;
@@ -35,8 +36,9 @@ mod world;
 pub use world::{Descriptor, World};
 pub mod origin;
 pub use artwork::illustration;
-use exact_plan::{BindingKind, EventKind, Plan};
+use exact_plan::{BindingKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
+pub use frames::iframe;
 pub use heif::{heif, heif_fits, heif_size, scaled, PACKAGED_EDGE};
 pub use images::{
     large_jpeg, open_window, origin as http_origin, own_dimensions, own_raster, own_still, png,
@@ -205,8 +207,8 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
 }
 
 pub use presenter::{
-    context_menus, field_groups, unsupported, DataWindow, MotionWindow, HIDE_REPAIR, TRAY,
-    TRAY_REPAIR, VIDEO_REFUSAL,
+    context_menus, field_groups, unsupported, DataWindow, MotionWindow, HIDE_REPAIR, READER,
+    READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
 };
 use presenter::{package_protocol, viewport_only};
 mod presenter;
@@ -232,18 +234,9 @@ fn describe_inner(
     dev: bool,
     payload: Option<Payload>,
 ) -> Result<App, String> {
-    if exact_core_link::reader::selected(plan) && !metadata::has_page(payload.as_ref()) {
-        exact_core_link::reader::documents(
-            plan,
-            root,
-            payload.is_some(),
-            "Linux",
-            &[EventKind::Load],
-            false,
-        )?;
-        return Err(
-            "The Linux local HTML reader is unqualified. Use native content for this build.".into(),
-        );
+    let mut documents = std::collections::BTreeMap::new();
+    if iframe(plan) && !metadata::has_page(payload.as_ref()) {
+        documents = frames::documents(plan, root)?;
     }
     let json = manifest(root)?;
     #[cfg(feature = "script")]
@@ -303,6 +296,7 @@ fn describe_inner(
     if declared.is_none() && (app.provider(plan).submits() || plan.root_settings_required()) {
         return Err("set app.id in app.json so that what this Linux app saves is its own".into());
     }
+    app.images.documents = documents;
     if let Some(profile) = app.regions {
         profile.validate(&app, plan)?;
     }
@@ -842,7 +836,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             checked_bindings.extend(n.bindings.iter().map(|id| id.0));
             continue;
         }
-        if page && kind == NodeType::WebView {
+        if kind == NodeType::WebView {
+            if !page && !frames::shows(app) {
+                return Err(frames::REFUSAL.into());
+            }
             checked_bindings.extend(metadata::page_bindings(p, n));
             continue;
         }
