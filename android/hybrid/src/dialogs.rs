@@ -87,6 +87,9 @@ pub struct DialogHostState {
     /// Modal route groups shown in a sheet, lowest first, and every page of theirs.
     pub(crate) routes: Vec<crate::route_sheets::RouteSheet>,
     pub(crate) route_pages: BTreeSet<u32>,
+    /// The group that the last revision moved from its sheet to the main window.
+    #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+    pub(crate) outgrown: Option<u32>,
 }
 
 /// Decoded dialog action row carried inside an `EXDG` tail (for hostless tests and wire checks).
@@ -120,6 +123,10 @@ pub struct DialogTailRow {
     /// The first page of a modal route's group, or zero for a dialog.
     #[cfg(any(exact_route_sheets, not(exact_core_product)))]
     pub root: u32,
+    /// The height that the first page asks for and the number of the request. Zeros for a dialog,
+    /// whose row leaves them out.
+    #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+    pub asked: [u32; 2],
     pub title: String,
     pub detents: String,
     pub message: String,
@@ -555,6 +562,8 @@ fn build_dialog_tail(
             grabber: dlg.grabber.min(2) as u8,
             #[cfg(any(exact_route_sheets, not(exact_core_product)))]
             root: 0,
+            #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+            asked: [0; 2],
             title,
             detents,
             message,
@@ -626,7 +635,12 @@ pub(crate) fn encode_dialog_tail(
         buf.push(presentation);
         buf.push(row.grabber);
         #[cfg(any(exact_route_sheets, not(exact_core_product)))]
-        buf.extend_from_slice(&row.root.to_le_bytes());
+        {
+            buf.extend_from_slice(&row.root.to_le_bytes());
+            for word in row.asked.iter().filter(|_| row.root != 0) {
+                buf.extend_from_slice(&word.to_le_bytes());
+            }
+        }
         #[cfg(exact_popover_anchor)]
         for word in row.place.iter().flatten() {
             buf.extend_from_slice(&word.to_le_bytes());
@@ -676,6 +690,9 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
         let commanded = row.u8().ok()? != 0;
         let closedby = row.u8().ok()?;
         let presentation = row.u8().ok().filter(|&value| value <= PRESENTATIONS)?;
+        let grabber = row.u8().ok().filter(|&value| value <= 2)?;
+        #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+        let root = row.u32().ok()?;
         Some(DialogTailRow {
             node,
             generation,
@@ -685,9 +702,14 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
             open: presentation != 0,
             #[cfg(any(exact_popovers, not(exact_core_product)))]
             popover: presentation >= 2,
-            grabber: row.u8().ok().filter(|&value| value <= 2)?,
+            grabber,
             #[cfg(any(exact_route_sheets, not(exact_core_product)))]
-            root: row.u32().ok()?,
+            root,
+            #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+            asked: match root {
+                0 => [0; 2],
+                _ => [row.u32().ok()?, row.u32().ok()?],
+            },
             #[cfg(exact_popover_anchor)]
             place: match presentation {
                 3 => Some([row.u32().ok()?, row.u32().ok()?, row.u32().ok()?]),
