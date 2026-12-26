@@ -377,7 +377,20 @@ function styledEditor(){
     e.clipboardData.setData('text/plain',value.slice(start,end));
     if(type==='cut'&&/*beforeinput{*/propose('deleteByCut')&&/*}else{*//*}beforeinput*/splice(start,end,'','deleteByCut'))input('deleteByCut');
   });
-/*}else{*//*}atoms*//*task{*/  let pressed;
+/*}else{*//*}atoms*//*task{*/  let pressed,touch;
+  // In a focused field iOS moves the caret for a tap whatever becomes of its mousedown.
+  n.addEventListener('touchstart',e=>{
+    touch=document.activeElement===n&&e.cancelable&&!e.defaultPrevented&&!e.touches[1]&&boxAt(e.touches[0])&&e.touches[0];
+    if(touch)e.preventDefault();
+  },{passive:false});
+  n.addEventListener('touchend',e=>{
+    const [{target,clientX,clientY}]=e.changedTouches;
+    // A swipe is no press.
+    pressed=touch&&Math.hypot(clientX-touch.clientX,clientY-touch.clientY)<10;
+    touch=null;
+    // No click follows a canceled touch.
+    if(pressed)target.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1,clientX,clientY}));
+  });
   n.addEventListener('mousedown',e=>{
     pressed=!e.button&&!e.defaultPrevented&&boxAt(e);
     // The focus and the caret stay where they are.

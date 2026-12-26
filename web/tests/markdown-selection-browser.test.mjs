@@ -1017,6 +1017,24 @@ test.each(engines)('%s: a press on the box of a task ticks it and moves nothing'
       }
       expect(await nodes.evaluate(([a,b])=>getSelection().anchorNode===a&&getSelection().focusNode===b)).toBe(true);
       expect(await count()).toBe('10/4');
+      if(touch){
+        // Without the cancel iOS moves the caret of a focused field. Elsewhere a touch may scroll the page.
+        const canceled=page.evaluate(()=>new Promise(done=>{
+          const all=[];
+          addEventListener('touchstart',e=>{if(all.push(e.defaultPrevented)===3)done(all)});
+        }));
+        await box('Quoted');
+        await box('Milk');
+        await other.focus();
+        await box('Quoted');
+        expect(await canceled).toEqual([true,false,false]);
+        expect(await count()).toBe('12/6');
+        await field.focus();
+        await field.evaluate((n,at)=>n.setSelectionRange(at,at+5,'backward'),at);
+        for(let i=0;i<2;i++)await page.keyboard.press('ControlOrMeta+z');
+        expect(await model()).toBe(text);
+        await field.evaluate((n,at)=>n.setSelectionRange(at,at+5,'backward'),at);
+      }
       // Each press is one step.
       for(const back of [text.replace('[x] Quoted','[ ] Quoted'),text.replace('[x] Quoted','[X] Quoted')]){
         await page.keyboard.press('ControlOrMeta+z');
@@ -1122,6 +1140,12 @@ test.each(engines)('%s: a press on the box of a task ticks it and moves nothing'
       if(engine==='chromium'){
         // A tap leaves the keyboard's composition as it is. A mouse press ends it in some browsers.
         const cdp=await page.context().newCDPSession(page);
+        // A swipe up from the box is no press.
+        const mark=await line('Book').locator('[data-exact-marker]').boundingBox();
+        await field.focus();
+        for(const [type,x,y] of [['touchStart',mark.x+4,mark.y+8],['touchMove',mark.x+4,mark.y-30],['touchEnd']])
+          await cdp.send('Input.dispatchTouchEvent',{type,touchPoints:x?[{x,y}]:[]});
+        expect(await model()).toBe(text);
         const word=text.indexOf('Book');
         for(const [name,from,to] of [['Send','[x] Send','[ ] Send'],['Book','[ ] に','[x] に'],['Ask','[ ] Ask','[x] Ask']]){
           await field.focus();
