@@ -1,5 +1,9 @@
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
+    // An optimized `precondition` stops without its message.
+    func check(_ step: String, _ holds: Bool, _ found: Any) {
+      if !holds { fatalError("\(step): \(found)") }
+    }
     func until(_ step: String, _ ready: () -> Bool) {
       let limit = Date(timeIntervalSinceNow: 10)
       while !ready() {
@@ -14,40 +18,49 @@ extension ExactMacAppDelegate {
     let popup = control.popup
     func press(_ name: String) {
       let scene = host.snapshot!
-      precondition(host.performAccessiblePress(scene.order.first { scene.name($0) == name }!))
+      let button = scene.order.first { scene.name($0) == name }!
+      check("press \(name)", host.performAccessiblePress(button), button)
     }
     func choose(_ row: Int) {
       popup.selectItem(at: row)
-      precondition(popup.sendAction(popup.action, to: popup.target))
+      check("choose \(row)", popup.sendAction(popup.action, to: popup.target), popup.itemTitles)
     }
     func expect(_ step: String, _ titles: [String], _ selected: Int, _ state: String) {
-      until(step) {
-        host.snapshot!.text(log) == state && popup.itemTitles == titles
-          && popup.indexOfSelectedItem == selected
+      let wanted = "\(titles) \(selected) \(state)"
+      func found() -> String {
+        "\(popup.itemTitles) \(popup.indexOfSelectedItem) \(host.snapshot!.text(log))"
       }
+      let limit = Date(timeIntervalSinceNow: 10)
+      while found() != wanted, Date() < limit {
+        _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
+      }
+      check(step, found() == wanted, found())
     }
 
     let opened = ["Installed", "Basic", "Cloze", "", "Any", "Suggested", "Listening", "Listening"]
     expect("a value that matches nothing", opened, -1, "nothing 0")
-    precondition(popup.titleOfSelectedItem == nil, "a heading shows in the closed control")
+    let title = popup.titleOfSelectedItem
+    check("no heading in the closed control", title == nil, title ?? "")
     let items = popup.itemArray
-    precondition(items[3].isSeparatorItem && !items[0].isEnabled && !items[5].isEnabled)
+    check("the separator", items[3].isSeparatorItem, items)
+    let off = items.map(\.isEnabled)
+    check("headings nobody can choose", !off[0] && !off[5] && off[6] && off[7], off)
     if #available(macOS 14, *) {
-      precondition(items[0].isSectionHeader && items[5].isSectionHeader)
+      check("native headings", items[0].isSectionHeader && items[5].isSectionHeader, items)
     }
     if #available(macOS 14.4, *) {
-      precondition(items[1].subtitle == nil && items[7].subtitle == "A transcript on the front")
+      let lines = [items[1].subtitle, items[7].subtitle]
+      check("the second lines", lines == [nil, "A transcript on the front"], lines)
     }
     let names = items[6...].map { $0.accessibilityLabel() ?? "" }
-    precondition(names[1] == "Listening, A transcript on the front", "\(names)")
-    precondition(names[0] != names[1])
+    check("spoken names", names[1] == "Listening, A transcript on the front", names)
+    check("two spoken names", names[0] != names[1], names)
 
     choose(6)
     expect("the first option of the second group", opened, 6, "listening 1")
-    precondition(popup.titleOfSelectedItem == "Listening")
-    let width = popup.intrinsicContentSize.width
-    precondition(
-      abs(control.frame.width - width) < 12, "\(control.frame.width) points for \(width)")
+    check("the closed title", popup.titleOfSelectedItem == "Listening", popup.itemTitles)
+    let widths = [control.frame.width, popup.intrinsicContentSize.width]
+    check("the width of the first lines", abs(widths[0] - widths[1]) < 12, widths)
     choose(7)
     expect("an option with the same title", opened, 7, "reading 2")
 
@@ -62,7 +75,7 @@ extension ExactMacAppDelegate {
     press("Turn")
     until("a disabled group") { !popup.itemArray[2].isEnabled }
     choose(2)
-    precondition(!host.selectPicks.contains(id), "a disabled group sent a choice")
+    check("no choice in a disabled group", !host.selectPicks.contains(id), popup.itemTitles)
     press("Turn")
     until("an enabled group") { popup.itemArray[2].isEnabled }
     choose(2)
