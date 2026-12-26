@@ -35,7 +35,13 @@ pub(crate) const PUSH_WORKER: &str = "exact-pkg/notifications/push-worker.js";
 const PICTURES: [&str; 8] = ["avif", "gif", "ico", "jpeg", "jpg", "png", "svg", "webp"];
 const BROWSER: &str = "in-app-browser";
 /// The standard packages whose calls wait for a person.
-const WAITS: [&str; 4] = ["auth-session", "contacts", "location", "passkeys"];
+const WAITS: [&str; 5] = [
+    "auth-session",
+    "contacts",
+    "location",
+    "passkeys",
+    "sign-in",
+];
 const BETA: &[(&str, &[Adapter])] = &[
     package!("auth-session"),
     package!("background"),

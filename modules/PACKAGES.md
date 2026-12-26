@@ -1746,7 +1746,10 @@ On the web, load Sign in with Apple JS (`AppleID.auth`) or Google Identity
 Services (`google.accounts.id`) before calling the corresponding operation.
 The page includes the client ID for each provider the app uses. A sign-in
 call fails with `Unavailable` if its SDK is missing, and with `Cancelled`
-when the person closes the provider's prompt.
+when the person closes the provider's prompt. Set the mutation to `none` to
+cancel a call that is still open, or send it again to begin anew. This closes
+Google's prompt; Apple's window stays open until the person closes it. A call
+without an answer fails with `Timeout` after five minutes.
 `getAppleCredentialState` reports `"authorized"` for a user who signed in
 with Apple in this session and `"not-found"` for an unknown user.
 

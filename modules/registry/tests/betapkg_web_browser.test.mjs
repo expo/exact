@@ -222,7 +222,7 @@ const SEEDS = [
   { tag: "photos-revoke", file: "photos/web/photos.mjs", edits: [["    for (const url of objectUrls) {\n      revokeObjectURL(url);\n    }\n", ""]], fails: "photos: destroy revokes the staged object URLs" },
   { tag: "local-server-refusal", file: "local-server/web/local-server.mjs", edits: [['throw new DeclaredRefusalError("bindLoopback");', "return { listenerId: 1 };"]], fails: "local-server: bindLoopback is the declared Web refusal" },
   { tag: "notifications-permission", file: "notifications/web/notifications.mjs", edits: [["    requireGranted();\n    clearTimer(reminder.id);", "    clearTimer(reminder.id);"]], fails: "notifications: a reminder without the permission is refused and leaves no record" },
-  { tag: "sign-in-apple-destroy", file: "sign-in/web/apple.mjs", edits: [["      endActive?.();\n", ""]], fails: "sign-in: destroy ends an Apple sign-in the provider never answers" },
+  { tag: "sign-in-apple-destroy", file: "sign-in/web/apple.mjs", edits: [['      attempt?.abort(makeError("SESSION_DESTROYED"', '      void (makeError("SESSION_DESTROYED"']], fails: "sign-in: destroy ends an Apple sign-in the provider never answers" },
   { tag: "media-fragmented-by-type", file: "media/web/audio.mjs", edits: [["fragmentedMp4 = await hasMovieFragment(blob);", 'fragmentedMp4 = /mp4/i.test(String(rec?.mimeType ?? ""));']], fails: "media: an MP4 recording with one moov and no moof is not fragmented MP4" },
   { tag: "media-moof", file: "media/web/audio.mjs", edits: [['if (type === "moof") return true;', 'if (type === "moof") return false;']], fails: "media: an MP4 recording with a moof box is fragmented MP4" },
   { tag: "media-camera-revoke", file: "media/web/camera.mjs", edits: [["          URLObj.revokeObjectURL(url);\n", ""]], fails: "media: destroy revokes the photo's object URL" },
@@ -675,20 +675,29 @@ test("published sign-in passes each configured client ID to its browser SDK", as
   try {
     writeFileSync(join(app, "app.json"), JSON.stringify({
       app: {id: "dev.exact.notes", name: "Notes"},
-      packages: ["@exact/sign-in"],
+      packages: ["@exact/sign-in", "@exact/device"],
       grants: ["signin.apple", "signin.google"],
       config: {"@exact/sign-in": {"apple.clientId": apple, "google.serverClientId": google}},
     }));
     writeFileSync(join(app, "app.contract"), `use signInWithApple, signInWithGoogle, SignInCredential from "@exact/sign-in"
+use getInfo, DeviceInfo from "@exact/device"
 component App:
+  mutation info as shape DeviceInfo
   mutation apple as shape SignInCredential
   mutation google as shape SignInCredential
   action openApple:
     send apple = signInWithApple(nonce="apple-test-12345678")
   action openGoogle:
     send google = signInWithGoogle(nonce="google-test-12345678")
+  action stop:
+    google = none
+  action read:
+    send info = getInfo()
   view:
     column:
+      button "Stop" press=stop
+      button "Read" press=read
+      text (match info { case some(_) => "read", case none => "" }) testId="info"
       button "Apple" press=openApple
       text (match apple { case some(x) => x.userId, case none => match failure(apple) { case some(e) => e.code, case none => "" } }) testId="Apple"
       button "Google" press=openGoogle
@@ -708,7 +717,8 @@ component App:
         let request;
         window.google = {accounts: {id: {
           initialize(options) { request = options; },
-          prompt() { request.callback({credential: token(request.client_id, request.nonce)}); },
+          prompt() { if (window.held) window.shown = true; else request.callback({credential: token(request.client_id, request.nonce)}); },
+          cancel() { window.held = false; },
         }}};
       });
       await page.goto(origin);
@@ -717,8 +727,23 @@ component App:
         await page.getByRole("button", {name: provider}).click();
         replies.push(await page.getByTestId(provider).filter({hasText: /\S/}).textContent());
       }
-      await page.close();
       expect(replies).toEqual([apple, google]);
+      // A prompt that nobody answers holds no other package, and a cancelled one makes room.
+      const hold = async () => {
+        await page.evaluate(() => { window.held = true; window.shown = false; });
+        await page.getByRole("button", {name: "Google"}).click();
+        await page.waitForFunction(() => window.shown, null, {timeout: 5000});
+      };
+      await hold();
+      await page.getByRole("button", {name: "Read"}).click();
+      await page.getByTestId("info").filter({hasText: "read"}).waitFor({timeout: 5000});
+      await page.getByRole("button", {name: "Stop"}).click();
+      await page.waitForFunction(() => !window.held, null, {timeout: 5000});
+      await page.getByTestId("Google").filter({hasNotText: /\S/}).waitFor({state: "attached", timeout: 5000});
+      await hold();
+      await page.getByRole("button", {name: "Google"}).click();
+      await page.getByTestId("Google").filter({hasText: google}).waitFor({timeout: 5000});
+      await page.close();
     });
   } finally {
     await browser.close();
