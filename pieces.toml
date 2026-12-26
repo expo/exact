@@ -1098,6 +1098,7 @@ grow = [
   [6, "Name the app.json setting that keeps an app with a module from running."],
   [38, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
   [6, "Divide the check of an app for the prebuilt iOS host by topic. `apple/stamp/src/classify.rs` held 1,481 of the 1,500 lines that a file may have."],
+  [122, "Write the iOS preview archive on Linux as on macOS. `exact build ios --profile app-drop --unsigned` was refused on Linux, because `ditto` made the IPA."],
 ]
 
 [[piece]]
@@ -2195,6 +2196,10 @@ grow = [
   [31, "The build of an iOS app finds out whether one of its pages can be long and links the waiting rows only then."],
   [191, "Lets VoiceOver offer the presses of other buttons as actions on an element, and read a merged group as one named item."],
   [8, "When a reply takes a derived value or a list past the step limit, the log of the iOS development host names it."],
+  [1, "Log the id of a reveal that finds no element in a development host."],
+  [10, "Open an app at its start_url when the iOS development host launches it."],
+  [15, "Sliders, steppers, switches and date inputs report what the person chose in iOS apps with an account."],
+  [15, "Give the Apple host hooks and the last link step their own files. The files that most changes to the Apple build touch, `swift_hooks.rs` (1,413 lines) and `swift_link.rs` (1,431), were close to the 1,500 lines that a file may have."],
 ]
 
 [[piece]]
@@ -2319,6 +2324,8 @@ grow = [
   [6, "Give the socket and the loop of a session their own files. `session/src/lib.rs` held 1,471 of the 1,500 lines that a file may have."],
   [47, "A declared stream opens a dropped connection again after a growing delay, and a test of the app plays the same delays on its clock."],
   [626, "Browser tests send an app's pointer, key, clipboard, file and drag steps as real browser input, so a test can fail on a covered control, a broken hover or a drop that never arrives."],
+  [5, "`exact test` warns of an answer that does not fit its declared type and names the place, also after a step that cannot run."],
+  [44, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
 ]
 
 [[piece]]
@@ -3419,6 +3426,12 @@ grow = [
   [36, "An Android panel, menu or hint opens beside the box that position-anchor names, follows it and moves to its button when the box is gone."],
   [14, "Link no navigation bar into an app that has none. The native engine asked while running whether a plan has a bar."],
   [3, "Give the facts of a terminal node their own file. `engine/core-engine/src/terminal_companion.rs` held 1,488 of the 1,500 lines that a file may have."],
+  [804, "An app with a virtualized grouped list builds only the rows near the screen in a section of any length. The engine keeps the keys and heights of each section's rows, renders the nearby ones between two spacers in the section's own card, and holds the rows that the reader sees in place."],
+  [10, "Send a command to the element on the open screen when covered screens repeat its id, and name a reveal that finds none."],
+  [50, "A declared sound repeats without a gap until it is stopped or its page is left, on the web, iOS, macOS and Android."],
+  [10, "A call whose answer does not fit its declared type names the place and the lengths, and no text from the answer."],
+  [776, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
+  [1, "Keep the box of a refused layout behind one pointer in the session. Every session held 72 bytes for the box that a solver refused last, and every host outside a product 24 more for the id that a reveal did not find."],
 ]
 
 [[piece]]
@@ -3452,6 +3465,7 @@ grow = [
   [1, "Repair daily checks that fail on a sound tree. Five daily rows failed for reasons of their own:"],
   [23, "Read the manifests of a revision with one Git process. The queue looks up package directories in both revisions when a change touches a unit file."],
   [2, "Let the hourly row of the Apple archive keys pass on a sound tree. Its fixtures name a lockfile of their own to Cargo."],
+  [2, "Admit the example canvas app to the game workspace. The queue checks each change with the checker of `main`, and that checker refuses a member of the game workspace outside the folders it knows."],
 ]
 
 [[piece]]
@@ -4809,6 +4823,7 @@ grow = [
   [193, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
   [504, "An Android app can play, schedule and change its own short sounds."],
   [4, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
+  [12, "A declared sound repeats without a gap until it is stopped or its page is left, on the web, iOS, macOS and Android."],
 ]
 
 [[piece]]
@@ -4956,6 +4971,7 @@ grow = [
   [2, "The failure of a resource that layout refused names the box and the solver's reason."],
   [1, "When a reply takes a derived value or a list past the step limit, the Android log names it."],
   [67, "An Android panel, menu or hint opens beside the box that position-anchor names, follows it and moves to its button when the box is gone."],
+  [3, "A declared sound repeats without a gap until it is stopped or its page is left, on the web, iOS, macOS and Android."],
 ]
 
 [[piece]]
