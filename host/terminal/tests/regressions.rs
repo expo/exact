@@ -1008,3 +1008,38 @@ component App
         assert_eq!(ran(bytes, true), 0, "{bytes:?} in the field");
     }
 }
+
+#[test]
+fn a_field_draws_its_hint_in_the_colour_of_its_placeholder() {
+    use exact_terminal::{image::Protocol, ColorDepth, Rgb};
+    let plan = compile_terminal(
+        r##"
+component App
+  state name = ""
+  action write(next: string)
+    name = next
+  view
+    column width="100%"
+      input value=name input=write placeholder="Name" aria-label="Name"
+        ::placeholder
+          color = "#c01000"
+      input value=name input=write placeholder="Plain" aria-label="Plain"
+"##,
+    );
+    let mut host = Host::boot(plan, "/", (), (), Mode::Fullscreen, 20, 4).expect("boot");
+    // The second cell, because the first can hold the caret.
+    let mut hints = |colors| {
+        host.set_capabilities(colors, Protocol::Blocks, (8, 16), false);
+        let grid = &host.frame().grid;
+        [0, 1].map(|row| {
+            let style = grid.cell(1, row).style;
+            (style.fg, style.faint)
+        })
+    };
+    let [coloured, plain] = hints(ColorDepth::TrueColor);
+    assert_eq!(coloured, (Some(Rgb(0xc0, 0x10, 0)), false));
+    assert!(plain.1);
+    assert_eq!(hints(ColorDepth::Ansi16)[0], (Some(Rgb(255, 0, 0)), false));
+    // Without colours only faint text tells the hint from a value.
+    assert_eq!(hints(ColorDepth::Monochrome)[0], (None, true));
+}
