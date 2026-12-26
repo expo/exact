@@ -132,3 +132,30 @@ component Panel:
         assert!(result.missing.is_empty(), "{:?}", result.missing);
     }
 }
+
+#[test]
+fn native_hosts_refuse_a_heading_by_name() {
+    use exact_core_plan::AdmissionHost::Portable;
+    let plan = compile(
+        r#"component App:
+  state names = ["basic"]
+  view:
+    select aria-label="Type":
+      option "None" value=""
+      optgroup label="Installed":
+        for name in names key=name:
+          option name value=name
+"#,
+    );
+    let refused = |host| {
+        let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+        report.missing.keys().cloned().collect::<Vec<_>>()
+    };
+    assert!(refused(Portable).is_empty());
+    if FIXED_ONLY {
+        return;
+    }
+    for host in [AndroidCanvas, Gtk, UIKit, AppKit] {
+        assert_eq!(refused(host), ["select.optgroup"]);
+    }
+}

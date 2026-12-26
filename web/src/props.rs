@@ -438,6 +438,9 @@ fn row(id: PropId, tag: &str, namespace: &str) -> Result<(&'static str, Printer)
             _ => {}
         }
     }
+    if (id, tag) == (PropId::AccessibilityLabel, "optgroup") {
+        return Ok(("label", Printer::String));
+    }
     if let Some(row) = crate::disclosure::attribute(id, tag) {
         return Ok(row);
     }

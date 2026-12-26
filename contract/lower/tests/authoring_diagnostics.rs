@@ -191,3 +191,56 @@ component App:
         contract_lower::lower(&checked, &analysis, None).unwrap();
     }
 }
+
+#[test]
+fn an_option_group_stands_in_a_select_with_a_label_and_options() {
+    let app = |view: &str| format!("component App:\n  view:\n    {view}\n");
+    let select = |body: &str| app(&format!("select aria-label=\"Type\":\n      {body}"));
+    let option = "option \"Basic\" value=\"basic\"";
+    for (source, id, text) in [
+        (
+            select(&format!("optgroup label=\"A\":\n        optgroup label=\"B\":\n          {option}")),
+            "lower-option-parent",
+            "holds no other `optgroup`",
+        ),
+        (
+            select(&format!("optgroup label=\"A\":\n        if true:\n          optgroup label=\"B\":\n            {option}")),
+            "lower-option-parent",
+            "holds no other `optgroup`",
+        ),
+        (
+            app(&format!("column:\n      optgroup label=\"A\":\n        {option}")),
+            "lower-option-parent",
+            "`optgroup` belongs in a `select`",
+        ),
+        (
+            select("optgroup label=\"A\":\n        text \"Basic\""),
+            "lower-option-parent",
+            "holds `option`s, not `text`",
+        ),
+        (
+            select(&format!("optgroup:\n        {option}")),
+            "lower-attr-value",
+            "needs a `label`",
+        ),
+        (
+            select(&format!("optgroup \"A\":\n        {option}")),
+            "lower-attr-value",
+            "needs a `label`",
+        ),
+        (
+            select(&format!("optgroup label=\"A\" color=\"red\":\n        {option}")),
+            "lower-attr-tag",
+            "takes no `color`",
+        ),
+        (
+            app("button \"Go\" label=\"A\""),
+            "lower-unknown-attr",
+            "`aria-label`",
+        ),
+    ] {
+        let (found, message) = compile_err(&source);
+        assert_eq!(found, id, "{source}{message}");
+        assert!(message.contains(text), "{source}{message}");
+    }
+}
