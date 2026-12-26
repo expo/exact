@@ -15,16 +15,14 @@ private func drawnAlpha<T>(_: T, _ effect: ExactSceneEffect?) -> CGFloat {
   if drawnAlpha(node, snapshot.row(id, .effect)) < 1 { return true }
   if paint.background_light & paint.background_dark & 255 != 255 { return true }
   if snapshot.row(id, .keyframeanim) as ExactSceneKeyframeAnim? != nil { return true }
-  let press: ExactScenePressFeedback? = snapshot.row(id, .pressfeedback)
   // Flag 1 is a pressed opacity and 8 a pressed background.
-  if let press {
-    let opaque = press.flags & 8 == 0 || press.bg_light & press.bg_dark & 255 == 255
-    if press.flags & 1 != 0 || !opaque { return true }
-  }
+  let press: ExactScenePressFeedback? = snapshot.row(id, .pressfeedback)
+  if let press, press.flags & 1 != 0 { return true }
+  if let press, press.flags & 8 != 0, press.bg_light & press.bg_dark & 255 != 255 { return true }
   // Style 8 is an opacity that a gesture drives.
   let gesture: ExactSceneGesture? = snapshot.row(id, .gesture)
   if let gesture, gesture.style_mask & 8 != 0 { return true }
-  // A transition of opacity (2) or background (64) starts from what the box showed before.
+  // A transition of opacity (2) or background (64) keeps the mask while the box turns opaque.
   let motion: ExactSceneTransform? = snapshot.row(id, .transform)
   return before && (motion?.transitions ?? 0) & 66 != 0
 }

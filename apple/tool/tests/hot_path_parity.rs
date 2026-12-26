@@ -558,7 +558,6 @@ final class TrackCompletion: NSObject, CAAnimationDelegate {}
   let host = SessionView()
   let snap = host.snapshot!
   var node = ExactSceneNode()
-  node.node = 7
   (node.node, node.width, node.height) = (7, 80, 40)
   snap.nodes[7] = node
   let wire = makeShadowWire([
@@ -686,7 +685,6 @@ final class TrackCompletion: NSObject, CAAnimationDelegate {}
     host.syncBoxShadow(7)
     return outer0.mask != nil
   }
-  snap.paints[7]?.background_dark = 0x0000_00ff
   var press = ExactScenePressFeedback()
   press.flags = 4
   require(!masked(.pressfeedback, press), "a pressed scale leaves an opaque box opaque")

@@ -620,7 +620,7 @@ fn outer_shadows_stop_at_the_border_of_their_box() -> Result<()> {
     let _lease = super::super::appearance_lease()?;
     let source = super::paint_source(
         r##"keyframes dim:
-  from opacity=1
+  from opacity=0.5
   to opacity=0.5
 
 component App:
