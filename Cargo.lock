@@ -3113,6 +3113,7 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-carrier",
  "exact-engine-origin",
+ "exact-fs",
  "exact-gpu-bake",
  "exact-gpu-device",
  "exact-gpu-manifest",
@@ -4626,6 +4627,8 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-core-plan",
+ "exact-grants",
+ "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-linux",
  "exact-linux-api",
