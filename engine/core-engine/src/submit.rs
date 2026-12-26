@@ -38,6 +38,9 @@ pub(super) struct Receiver {
     pub dispatched: Verdict,
     #[cfg(all(exact_native, exact_canvas_pans))]
     pub pan: Option<(Target, exact_core::SlotId)>,
+    /// The node and generation of the scroller that a finger drags.
+    #[cfg(all(exact_native, exact_scroll_drags))]
+    pub scroll_drag: Option<(u32, u32)>,
     #[cfg(exact_native)]
     pub refused: Vec<u64>,
     #[cfg(all(test, debug_assertions, exact_native))]
@@ -60,6 +63,8 @@ impl Receiver {
             dispatched: Verdict::Idle,
             #[cfg(all(exact_native, exact_canvas_pans))]
             pan: None,
+            #[cfg(all(exact_native, exact_scroll_drags))]
+            scroll_drag: None,
             #[cfg(exact_native)]
             refused: Vec::new(),
             #[cfg(all(test, debug_assertions, exact_native))]
@@ -769,10 +774,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .sites
                 .site(s.core(), id)
                 .is_some_and(|(k, _)| k == Kind::Scroll)
-                && s.handler(id, event).is_some()
+                && (s.handler(id, event).is_some()
+                    || cfg!(exact_scroll_drags)
+                        && event == EventKind::Scrolldragstart
+                        && s.handler(id, EventKind::Scrolldragend).is_some())
         });
         if !accepts {
             return Verdict::Dropped;
+        }
+        #[cfg(exact_scroll_drags)]
+        if event == EventKind::Scrolldragstart {
+            self.receiver.scroll_drag = Some((target.node, target.generation));
+            if self.session.as_ref().unwrap().handler(id, event).is_none() {
+                return Verdict::Accepted;
+            }
         }
         self.deliver_action(id, event, None, writes)
     }

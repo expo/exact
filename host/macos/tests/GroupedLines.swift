@@ -7,12 +7,41 @@ struct ExactSceneSite {
 enum SceneTable { case site }
 enum MacBoxBorder {
   static func suppress(_ layer: CALayer) {}
+  static func paintUniform(
+    _ target: CALayer, radius: CGFloat, width: CGFloat, border: CGColor
+  ) {
+    (target.cornerRadius, target.borderWidth, target.borderColor) = (radius, width, border)
+  }
+}
+
+@MainActor final class BorderSetting: NSObject {
+  static let shared = BorderSetting()
+  var on = false
+  let observers = NSHashTable<BorderObserver>.weakObjects()
+  func set(_ next: Bool) {
+    on = next
+    autoreleasepool {
+      for observer in observers.allObjects { observer.changed() }
+    }
+  }
+}
+final class BorderObserver: NSObject {
+  let changed: @MainActor () -> Void
+  init(_ changed: @escaping @MainActor () -> Void) { self.changed = changed }
+}
+@MainActor func macShowsBorders() -> Bool { BorderSetting.shared.on }
+@MainActor func observeMacBorders(_ changed: @escaping @MainActor () -> Void) -> NSObject? {
+  let observer = BorderObserver(changed)
+  BorderSetting.shared.observers.add(observer)
+  return observer
 }
 
 func packedNSColor(_ value: UInt32) -> NSColor {
   switch value {
   case 0x0000_000c: return .black
   case 0xffff_ff0c: return .white
+  case 0x0000_0080: return .darkGray
+  case 0xffff_ff8c: return .lightGray
   default: fatalError("unexpected separator colour")
   }
 }
@@ -24,6 +53,11 @@ struct PixelGrid {
 
 final class SceneBoxView: NSView {
   var groupedLines = MacGroupedLines()
+  var requests = 0
+  override var needsDisplay: Bool {
+    get { requests > 0 }
+    set { requests = newValue ? requests + 1 : 0 }
+  }
 }
 
 @MainActor final class SessionView {
@@ -92,8 +126,73 @@ MainActor.assumeIsolated {
   scene.children = [2]
   paint([1], false)
   precondition(card.groupedLines.shape == nil && lines.superlayer == nil)
+
+  // Show Borders gives the card of one row an edge. Nothing else about the card changes.
+  let setting = BorderSetting.shared
+  let frames = scene.children.map { scene.node($0)!.frame }
+  @MainActor func turn(_ on: Bool, _ dark: Bool) {
+    card.needsDisplay = false
+    setting.set(on)
+    precondition(card.needsDisplay, "the card must paint again")
+    card.groupedLines.paint(layer, nil, dark)
+    precondition(scene.children.map { scene.node($0)!.frame } == frames)
+  }
+  precondition(card.groupedLines.outline == nil && !card.groupedLines.active)
+  layer.cornerRadius = 12
+  layer.backgroundColor = NSColor.white.cgColor
+  turn(true, false)
+  let edge = card.groupedLines.outline!
+  precondition(card.groupedLines.active && card.groupedLines.shape == nil)
+  precondition(edge.superlayer === layer && edge.frame == layer.bounds && edge.fillColor == nil)
+  precondition(edge.borderWidth == 1 && edge.cornerRadius == 12 && edge.path == nil)
+  precondition(edge.borderColor == NSColor.darkGray.cgColor)
+  let row = CALayer()
+  layer.addSublayer(row)
+  card.groupedLines.paint(layer, nil, false)
+  precondition(
+    edge.zPosition > 0 && layer.sublayers?.last === edge && !edge.isHidden,
+    "an opaque row must not cover the edge")
+  row.removeFromSuperlayer()
+  layer.backgroundColor = nil
+  card.groupedLines.paint(layer, nil, false)
+  precondition(edge.isHidden, "a section without a card has no edge")
+  layer.backgroundColor = NSColor.white.cgColor
+  card.groupedLines.paint(layer, nil, true)
+  precondition(edge.borderColor == NSColor.lightGray.cgColor)
+  turn(false, false)
+  precondition(card.groupedLines.outline == nil && layer.sublayers == nil)
+
+  // With several rows the separators keep their path and their number.
+  scene.hidden = nil
+  scene.children = [2, 3, 4, 5]
+  scene.policies[3] = 1
+  paint([1], false)
+  let separators = card.groupedLines.shape!
+  let path = separators.path!
+  setting.set(true)
+  card.groupedLines.paint(layer, nil, false)
+  precondition(card.groupedLines.shape === separators && separators.path == path)
+  precondition(layer.sublayers?.count == 2)
+  // A card with uneven corners is a path, and its edge follows it.
+  let fill = CAShapeLayer()
+  fill.path = CGPath(ellipseIn: layer.bounds, transform: nil)
+  card.groupedLines.paint(layer, fill, false)
+  precondition(card.groupedLines.outline?.path == fill.path)
+  precondition(card.groupedLines.outline?.borderWidth == 0)
+  precondition(card.groupedLines.outline?.isHidden == false)
+  setting.set(false)
+  precondition(layer.sublayers == [separators] && separators.path == path)
+
+  // A card opened under the setting has its edge at once. Without grouped rows it has none.
+  setting.on = true
+  paint([1], false)
+  precondition(card.groupedLines.outline != nil)
+  let late = autoreleasepool { setting.observers.allObjects.first!.changed }
   scene.children = [2, 4]
   scene.policies = [:]
   paint([1, 2, 4], false)
-  precondition(card.groupedLines.shape == nil)
+  precondition(card.groupedLines.shape == nil && !card.groupedLines.active)
+  precondition(layer.sublayers == nil && setting.observers.allObjects.isEmpty)
+  late()
+  precondition(!card.groupedLines.active, "a change under way reached a card without lines")
 }

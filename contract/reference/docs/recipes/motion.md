@@ -67,7 +67,10 @@ component App:
   transitions. The exit must end. Unsupported in a screen being popped, and on Linux.
 - **Layout:** moves/resizes the surface; children take their final layout and ride with it, unscaled.
   Give the style to each neighbour that moves too.
-  Matching `sharedElement` names pass validation on iOS, macOS and Android, but the hosts do not animate the handoff.
+- **Shared element:** one `sharedElement` name on an element of each screen, or of each `if` arm.
+  Android flies it from the old box to the new one. iOS and macOS show the new box at once, and check warns.
+  The web, Linux and Windows refuse it.
+  Put the row id in the name: a name that two visible elements share does not fly.
 - **Expand/collapse:** keep content mounted in a clipped wrapper; toggle `height` between `"0px"` and `"auto"`. An `if` row appears at full size; siblings slide over it.
 - **JS target:** bound exit/layout values must be binding literals.
 - **Stagger:** use delays. After motion, use gated `after(ms, action)`.

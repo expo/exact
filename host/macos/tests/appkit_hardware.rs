@@ -286,6 +286,29 @@ fn appkit_reports_the_system_scheme_under_window_overrides() {
     ]);
 }
 
+#[test]
+fn appkit_reports_each_display_setting_that_the_app_reads() {
+    check_viewport(&[
+        include_str!("../swift/WindowInsets.swift"),
+        include_str!("../swift/SystemScheme.swift"),
+        include_str!("../swift/DisplayPreferences.swift"),
+        include_str!("DisplayPreferences.swift"),
+    ]);
+}
+
+#[test]
+fn show_borders_calls_back_while_somebody_observes_it() {
+    let source = [
+        include_str!("../swift/ShowBorders.swift"),
+        include_str!("ShowBorders.swift"),
+    ]
+    .join("\n");
+    let status = Command::new("xcrun")
+        .args(["swift", "-e", &source])
+        .status();
+    assert!(status.unwrap().success());
+}
+
 fn check_viewport(parts: &[&str]) -> String {
     let shared = concat!(
         include_str!("../swift/PageZoom.swift"),

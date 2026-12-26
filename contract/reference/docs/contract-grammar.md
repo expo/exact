@@ -77,6 +77,10 @@ others are called as functions.
 | `escapeHtml(text)` | String for HTML text or a quoted attribute. Escapes `&`, `<`, `>`, `"` and `'` as `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&#39;`. Other characters pass through. The result must fit the expression string limit in UTF-8 bytes. | `escapeHtml("A&B")` is `"A&amp;B"` |
 | `text.toLowerCase()` | String; Unicode's default lowercase, final sigma kept, no locale (the web core links the case tables by use) | `"Milk".toLowerCase()` is `"milk"` |
 | `text.toUpperCase()` | String; Unicode's default uppercase through the same tables, its full mappings included (`"ß"` is `"SS"`), no locale. Text on screen is uppercased by `text-transform="uppercase"`, which each platform applies as it draws; `toUpperCase` is for a string handed elsewhere: a native view's argument, `share`, a value stored or sent | `"Straße".toUpperCase()` is `"STRASSE"` |
+| `text.normalize(form?)` | String; the web's `String.prototype.normalize`: `"NFC"` (also when omitted), `"NFD"`, `"NFKC"` or `"NFKD"`, written as a literal. `"NFKC"` makes half-width kana, full-width letters and ligatures ordinary letters and joins a separate voicing mark or accent to its letter | `"ｶﾞ".normalize("NFKC")` is `"ガ"` |
+| `foldAccents(text)` | String; Exact's own, not the web's: `text` without its accents, a key to match on and not text to show. It is canonical decomposition (NFD) with every nonspacing mark (`Mn`) removed and Hangul syllables as written, with no locale and no change of case. Letters without a decomposition (`ß`, `ø`, `ł`, `æ`) and compatibility forms (`ﬁ`) stay. Every nonspacing mark goes: `が` folds to `か`, and Arabic and Hebrew points and some Thai and Devanagari vowel signs are removed too | `foldAccents("Café".toLowerCase())` is `"cafe"` |
+| `graphemes(text)` | List of `Grapheme { segment: string, index: number }`: the characters of `text` as people see them, in order. The fields have the names of the web's `Intl.Segmenter`: `segment` is the character in the text's own spelling and `index` is where it starts in UTF-16 units, as `slice` counts. `g.segment.length` is its length in the same units. One list step for each character, so bound a long text as for `split` | `graphemes("か\u{3099}𠮷")` has the indexes 0 and 2 |
+| `isIdeographic(text)` | `true` when a character of `text` has Unicode's `Ideographic` property: Han characters, `〇` and `〆`, and not kana or `々` | `isIdeographic("葛")` is `true` |
 | `first(T[])` | `option<T>` | `first([4, 5])` is `some(4)` |
 | `xs.at(index)` | `option<T>`; truncates index toward zero, negative from end | `[4, 5, 6].at(-1)` is `some(6)` |
 | `xs.map(callback)` | `U[]`; callback returns one value | `[1, 2].map(x => x * 10)` is `[10, 20]` |
@@ -101,9 +105,9 @@ others are called as functions.
 | `sharedFiles(entry, name)` | `SharedFiles`: `{files: Picked[], dropped, pending}`, the files a received share carried, by the token in the entry's `name` parameter; `pending` counts those still being copied, and a token the host did not set this launch answers no files | `sharedFiles(top(nav), "files").files.length` is the count of shared files that have landed |
 | `t("key", name=value, …)` | Looks up text in the selected table. A web page opens with the base text and changes it once the table has loaded. An entry can give one text for each plural form (`contract vocab plural`). In native apps and live standalone web pages, an action can select another table with [`setLocale`](#formatting-by-locale). | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
 | `frame(id)` | `Geometry`, actions only; last layout where the viewer sees it, as `getBoundingClientRect`: in the viewport, every scroll offset and transform applied | `frame("card").height`, in an action, is the card's height as drawn |
-| `rangeFrame(id, start, end)` | `Geometry` (actions only). The web host reads `start` and `end` as UTF-16 offsets in a text control such as a `textarea` and returns the range's bounding rectangle. Equal offsets give the caret's rectangle. A missing control or a range past the text sets `unavailable`. Browsers without `createValueRange` measure a temporary text node and set `provisional`. | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
+| `rangeFrame(id, start, end)` | `Geometry` (actions only). `start` and `end` are UTF-16 offsets in a text control such as a `textarea`, and the answer is the range's bounding rectangle. Equal offsets give the caret's rectangle. A missing control, a password field or a range past the text sets `unavailable`. Browsers without `createValueRange` measure a temporary text node and set `provisional`. | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
 | `measure("id")` | `Geometry`, actions only; literal id, the border box as if `height` were `auto`, other styles kept (padding, border, `min-height`, `max-height`, insets): 0 for a bare box whose children are all absolutely positioned (a navigation root). The web measures this natural height. The other hosts and `exact test` give the height the element has now, as `frame` does | `measure("note").height`, in an action, is the note's natural height on the web |
-| `scrollMetrics(id)` | `option<ScrollMetrics>`, actions only: `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` of the scroller with this `id`, as its `scroll` event reports them. A virtualized list answers its whole extent and mounts no row to answer. `none` when no shown element with this `id` scrolls | `scrollMetrics("feed")`, in an action, is `some(m)`; there is more below while `m.scrollTop + m.clientHeight < m.scrollHeight` |
+| `scrollMetrics(id)` | `option<ScrollMetrics>`, actions only: `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` of the scroller with this `id`. On iOS and macOS the part behind a bar or the keyboard counts as neither content nor client size; the `scroll` event counts it in both. A virtualized list answers its whole extent and mounts no row to answer. `none` when no shown element with this `id` scrolls | `scrollMetrics("feed")`, in an action, is `some(m)`; there is more below while `m.scrollTop + m.clientHeight < m.scrollHeight` |
 | `langOf(id)` | String, actions only: the `lang` of the element with this `id`, or of the nearest element around it that has one, at the last layout. The element may be hidden or `inert`. Give each row an `id` of its own: which of several elements with one `id` answers depends on the host. `""` where that `lang` is empty, which says that the language is unknown. Where there is none, and when no element has the `id`, the page's language: the tag of the strings table that `t` reads, with `lang` in `app.json` in place of the base table's, and `en` in an app with neither | `langOf("quote")`, in an action, is `"ja"` inside `column lang="ja"` |
 | `elementFromPoint(x, y)` | `option<string>`, actions only; the `id` of the front-most of `frame`'s boxes at the viewport point, or of its nearest ancestor with one (DOM's `elementFromPoint(x, y)?.closest("[id]")?.id`): a box reaches as far as its `-exact-hit-slop`, ancestors' overflow clips apply, `pointer-events: none` and hidden boxes are passed over. The front modal's host-reported backdrop also hits where it accepts input, beneath later top-layer content | `elementFromPoint(x, y)`, in a pointer action, is `some("card-3")` over that card |
 | `elementsFromPoint(x, y)` | `string[]`, actions only; own ids of every hit box, including hit ancestors, front to back; id-less boxes skipped, with `elementFromPoint`'s clips, transforms and skips. The front modal's host-reported backdrop includes its own id once where it accepts input, beneath later top-layer content | `elementsFromPoint(e.clientX, e.clientY)` sees through an Inspect overlay |
@@ -164,6 +168,13 @@ takes one UTF-16 code unit. The compiler and the native hosts use Unicode 18's
 boundary rules and the web uses the browser's `Intl.Segmenter`. For a character
 or a joined emoji newer than the browser's Unicode version, the page can end
 the prefix at another place.
+
+`normalize`, `===` and `includes` never change the text they are given, so an app can
+compare `reading.normalize("NFKC")` and still show `reading` as it was typed. The
+compiler and the native hosts use Unicode 18's data, and the web uses the
+browser's. They can differ only for a character newer than the browser's Unicode
+version. A native app carries the data only when it calls one of the functions that
+read it: `normalize`, `foldAccents` or `isIdeographic`.
 
 `<`, `<=`, `>` and `>=` take two numbers or two strings. Two strings compare as
 JavaScript's do, by UTF-16 code units in order with a proper prefix first, no
@@ -476,10 +487,10 @@ The Contract compiler accepts every function in the table above, while individua
 Exact 3 runtimes do not yet execute all of them:
 
 - **Native core evaluator (`engine/core-eval/` and `engine/core-plan/`):**
-  `elementFromPoint`, `elementsFromPoint`, `querySelectorAll`, `scrollMetrics` and
-  `sharedFiles` are not yet wired into the core evaluator. `rangeFrame` answers on macOS only,
-  for the current selection. `frame`, `measure` and `langOf` answer on every host. Linux
-  and Windows have no `lang` attribute yet, so `langOf` gives the page's language there.
+  `elementFromPoint`, `elementsFromPoint`, `querySelectorAll` and `sharedFiles` are not yet
+  wired into the core evaluator. `rangeFrame` and `scrollMetrics` answer on iOS and macOS.
+  `frame`, `measure` and `langOf` answer on every host. Linux and Windows have no `lang`
+  attribute yet, so `langOf` gives the page's language there.
   `formatTime`, `formatDate`, `formatDateRange`, `formatDuration`, `formatNumber`, `formatDay`
   and `relativeTime` use the selected table on every host.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,

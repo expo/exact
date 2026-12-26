@@ -69,6 +69,7 @@ public final class VectorView: UIView {
     public var animation: VectorAnimation?
     /// The last valid outline of each shape that moves. A flat one is not in the model.
     private var outlines: [Int: CGPath] = [:]
+    private var dashLists: [Int: String] = [:]
   #endif
   #if VECTOR_SEEDS
     public private(set) var geometryWrites = 0
@@ -124,6 +125,7 @@ public final class VectorView: UIView {
     metricValues.removeAll()
     #if VECTOR_MOTION
       outlines.removeAll()
+      dashLists.removeAll()
     #endif
     self.record = newRecord
     if canReuse {
@@ -294,8 +296,28 @@ public final class VectorView: UIView {
     }
   }
 
+  #if VECTOR_MOTION
+    /// Set the dash list after the outline in the text of a scene row.
+    public func setDashes(_ node: Int, _ text: String) {
+      let list = outlineAndDashes(text).1
+      guard dashLists[node] != list, let layer = layers[node] as? CAShapeLayer,
+        var shape = record.nodes[node].shape
+      else { return }
+      dashLists[node] = list
+      shape.setDashes(list)
+      record.nodes[node].shape = shape
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      layer.setDashes(shape)
+      CATransaction.commit()
+    }
+  #endif
+
   /// A missing or invalid outline must not leave the previous chart visible.
   public func setPath(_ node: Int, wire: String) {
+    #if VECTOR_MOTION
+      let wire = dashLists[node] == nil ? wire : outlineAndDashes(wire).0
+    #endif
     guard layers.indices.contains(node), let layer = layers[node] as? CAShapeLayer,
       pathWires[node] != wire
     else { return }

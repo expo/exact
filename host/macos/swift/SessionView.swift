@@ -337,6 +337,7 @@ final class SessionView: SessionViewBase {
       }
     guard let raw else { return presentRefusal("exact_session_create returned null") }
     session = raw
+    attachRangeReader(self, raw)
     updateWindowTextScale()
     enableAppListPlacement(self, raw)
     guard startMacCalls(self, planData) else { return }
@@ -362,6 +363,7 @@ final class SessionView: SessionViewBase {
 
   func mountPreparedOriginSession(_ raw: UnsafeMutableRawPointer) {
     session = raw
+    attachRangeReader(self, raw)
     updateWindowTextScale()
     viewport.start(self, raw)
     installAppClock(self, raw)
@@ -522,7 +524,6 @@ final class SessionView: SessionViewBase {
           defaultFocus.offer(self)
           scrollGeometry.schedule(self)
           drainAppHostCommands(self, session, ack)
-          refreshAppSelection(self)
           pendingContextMenu?.retry?()
           // Apply the first measured split in this transaction. Nested takes cannot repeat it.
           if fit { take() }

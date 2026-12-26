@@ -165,6 +165,7 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
         let host = SessionView(frame: area, identity: 1, openAtCreation: false)
         transferOriginDelivery(self, to: host)
         host.session = session
+        attachRangeReader(host, session)
         let changed = area.size != openingViewport.size || font != openingViewport.font
         if changed
           && !exact_origin_view_resize(session, Float(area.width), Float(area.height), font)

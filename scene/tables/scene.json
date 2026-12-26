@@ -6564,6 +6564,10 @@
     [
       "composition-start",
       64
+    ],
+    [
+      "scroll-drag-end",
+      65
     ]
   ],
   "geometry_events": [

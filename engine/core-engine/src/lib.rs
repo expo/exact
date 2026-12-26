@@ -1382,6 +1382,8 @@ mod kept_tests;
 #[cfg(all(test, exact_live_reads))]
 mod live_read_tests;
 #[cfg(test)]
+mod measured_tests;
+#[cfg(test)]
 mod routing_tests;
 #[cfg(all(test, exact_native))]
 mod scene_wide_tests;

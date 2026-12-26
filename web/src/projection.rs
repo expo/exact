@@ -54,6 +54,8 @@ pub(crate) struct Page {
     pub html: String,
     pub root_mode: String,
     pub host_head: String,
+    /// The script `past-page.js`, before anything that the document requests.
+    pub(crate) past_page: String,
     pub app_head: String,
     pub activation: String,
     pub activation_view: Option<std::ops::Range<usize>>,
