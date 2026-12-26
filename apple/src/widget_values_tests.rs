@@ -29,10 +29,11 @@ type Entry = { date: number, props: Props }
 component App:
   state title = "Tea \"1\"\nand 2"
   resource feed = exactFetch("https://example.com/entries.json") as shape Entry[]
+  resource clock = exactTime()
   derive next = [Entry(date=2, props=Props(title=title, at=none)), Entry(date=1, props=Props(title="", at=some(3)))]
   derive long = [LONG]
   view:
-    text "{feed.length} {next.length} {long.length}"
+    text "{feed.length} {clock.firstDayOfWeek} {next.length} {long.length}"
 "#;
     let plan = contract::compile(&source.replace("LONG", &long))
         .unwrap()
@@ -42,7 +43,7 @@ component App:
     assert!(session.open("/"), "{}", session.error);
     let shape = r#"["{title:s,at:?n,}","#;
     let expected = format!("1 {shape}[\"\",3]]\n2 {shape}[\"Tea \\\"1\\\"\\nand 2\",null]]\n");
-    assert_eq!(read(&mut session, "next"), Ok(expected));
+    assert_eq!(read(&mut session, "next\0clock"), Ok(expected));
     assert_eq!(read(&mut session, "next\0feed"), Err(0));
     assert_eq!(read(&mut session, "feed\0feed"), Err(0));
     assert_eq!(read(&mut session, "long"), Err(-1));
