@@ -245,6 +245,8 @@ impl AnimEntry {
             Keyframe {
                 offset: decimal(stop.offset),
                 easing: stop.easing.as_ref().map(easing),
+                // An entry with a `transform` list is refused when it is read.
+                transform: None,
                 values: (values.into_iter())
                     .filter_map(|(property, value)| Some((property, value?)))
                     .collect(),
