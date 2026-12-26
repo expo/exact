@@ -4,6 +4,7 @@ use std::{env, path::PathBuf, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=../markdown/src");
     println!("cargo:rerun-if-changed=src/live_reader.rs");
+    println!("cargo:rerun-if-changed=src/markup_tree.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output"));
     let compile = || {
         let mut cmd = Command::new(env::var_os("RUSTC").expect("Cargo compiler"));
@@ -11,6 +12,7 @@ fn main() {
             "--edition=2021",
             "--target=wasm32-unknown-unknown",
             "-Copt-level=z",
+            "-Ccodegen-units=1",
             "-Cstrip=symbols",
             "-Cpanic=abort",
         ]);
@@ -47,7 +49,8 @@ fn main() {
             host.args(["--cfg", part]);
         }
         assert!(host
-            .args(["--crate-type=cdylib", "src/live_reader.rs", "--extern"])
+            .args(["-Clto=fat", "--crate-type=cdylib", "src/live_reader.rs"])
+            .arg("--extern")
             .arg(format!("exact_markdown={}", library.display()))
             .arg("-o")
             .arg(out.join(format!("{name}.wasm")))

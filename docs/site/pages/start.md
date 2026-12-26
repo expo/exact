@@ -166,7 +166,7 @@ component Hello:
 
 Then add `app.test.contract` beside it.
 
-```contract
+```contract-test
 test "Hello greets the world":
   expect text "greeting" == "Hello world"
 ```
