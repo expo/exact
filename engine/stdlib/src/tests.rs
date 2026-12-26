@@ -140,6 +140,47 @@ fn normalize_gives_the_forms_of_uax_15_within_a_bound() {
 }
 
 #[test]
+fn fold_accents_removes_nonspacing_marks_and_nothing_else() {
+    for (text, want) in [
+        ("é", "e"),
+        ("e\u{301}", "e"),
+        ("Việt", "Viet"),
+        ("ά", "α"),
+        ("ё", "е"),
+        ("が", "か"),
+        ("か\u{3099}", "か"),
+        (
+            "\u{645}\u{64e}\u{631}\u{652}\u{62d}\u{64e}\u{628}\u{64b}\u{627}",
+            "\u{645}\u{631}\u{62d}\u{628}\u{627}",
+        ),
+        ("한\u{301}", "한"),
+        ("\u{301}한é", "한e"),
+        ("\u{9cb}", "\u{9c7}\u{9be}"),
+        ("\u{301}", ""),
+        // A removed starter (U+034F) still ends the run that NFD orders.
+        ("\u{302e}\u{34f}\u{1b44}", "\u{302e}\u{1b44}"),
+        ("\u{302e}\u{301}\u{1b44}", "\u{1b44}\u{302e}"),
+        ("", ""),
+        ("Calendar 123!", "Calendar 123!"),
+        ("ßøłæı", "ßøłæı"),
+        ("ﬁＡ", "ﬁＡ"),
+        ("한가힣", "한가힣"),
+        // Spacing marks (Mc) since Unicode 14 and 16.
+        ("a\u{1734}", "a\u{1734}"),
+        ("a\u{1171e}", "a\u{1171e}"),
+    ] {
+        assert_eq!(
+            fold_accents(text, want.len()).as_deref(),
+            Some(want),
+            "{text:?}"
+        );
+        if let Some(less) = want.len().checked_sub(1) {
+            assert_eq!(fold_accents(text, less), None, "{text:?}");
+        }
+    }
+}
+
+#[test]
 fn a_calendar_count_completes_when_the_later_day_reaches_the_earlier() {
     use CalendarUnit::*;
     for (from, to, unit, expected) in [

@@ -76,6 +76,7 @@ others are called as functions.
 | `text.toLowerCase()` | String; Unicode's default lowercase, final sigma kept, no locale (the web core links the case tables by use) | `"Milk".toLowerCase()` is `"milk"` |
 | `text.toUpperCase()` | String; Unicode's default uppercase through the same tables, its full mappings included (`"ß"` is `"SS"`), no locale. Text on screen is uppercased by `text-transform="uppercase"`, which each platform applies as it draws; `toUpperCase` is for a string handed elsewhere: a native view's argument, `share`, a value stored or sent | `"Straße".toUpperCase()` is `"STRASSE"` |
 | `text.normalize(form?)` | String; the web's `String.prototype.normalize`: `"NFC"` (also when omitted), `"NFD"`, `"NFKC"` or `"NFKD"`, written as a literal. `"NFKC"` makes half-width kana, full-width letters and ligatures ordinary letters and joins a separate voicing mark or accent to its letter | `"ｶﾞ".normalize("NFKC")` is `"ガ"` |
+| `foldAccents(text)` | String; Exact's own, not the web's: `text` without its accents, a key to match on and not text to show. It is canonical decomposition (NFD) with every nonspacing mark (`Mn`) removed and Hangul syllables as written, with no locale and no change of case. Letters without a decomposition (`ß`, `ø`, `ł`, `æ`) and compatibility forms (`ﬁ`) stay. Every nonspacing mark goes: `が` folds to `か`, and Arabic and Hebrew points and some Thai and Devanagari vowel signs are removed too | `foldAccents("Café".toLowerCase())` is `"cafe"` |
 | `first(T[])` | `option<T>` | `first([4, 5])` is `some(4)` |
 | `xs.at(index)` | `option<T>`; truncates index toward zero, negative from end | `[4, 5, 6].at(-1)` is `some(6)` |
 | `xs.map(callback)` | `U[]`; callback returns one value | `[1, 2].map(x => x * 10)` is `[10, 20]` |
@@ -167,7 +168,8 @@ the prefix at another place.
 compare `reading.normalize("NFKC")` and still show `reading` as it was typed. The
 compiler and the native hosts use Unicode 18's data, and the web uses the
 browser's. They can differ only for a character newer than the browser's Unicode
-version. A native app carries the data only when it calls `normalize`.
+version. A native app carries the data only when it calls one of the functions that
+read it: `normalize` or `foldAccents`.
 
 `<`, `<=`, `>` and `>=` take two numbers or two strings. Two strings compare as
 JavaScript's do, by UTF-16 code units in order with a proper prefix first, no

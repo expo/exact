@@ -429,6 +429,7 @@ fn callable(f: Stdlib) -> bool {
                 | Slice
                 | FirstGraphemes
                 | Normalize
+                | FoldAccents
                 | Includes
         );
     (scalar || f.localized()) && matches!(expr::function(f), Disposition::Lowered(_))

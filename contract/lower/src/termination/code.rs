@@ -834,7 +834,8 @@ impl Pass<'_> {
             Sin | Cos => Value::measured(ONE, Form::Number, input),
             Trim | FirstGraphemes => Value::measured(first.size, Form::Text, input),
             // One UTF-16 unit becomes at most three, as `ΐ` does in uppercase.
-            ToLowerCase | ToUpperCase => {
+            // The accent fold keeps at most three for each of U+1D160's two.
+            ToLowerCase | ToUpperCase | FoldAccents => {
                 let three = self.graph.number(3);
                 let size = self.graph.pair(Op::Product, first.size, three);
                 Value::measured(size, Form::Text, input)

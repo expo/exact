@@ -180,6 +180,7 @@ roster! {
         ToUpperCase => to_upper_case,
         FirstGraphemes => first_graphemes,
         Normalize => normalize,
+        FoldAccents => fold_accents,
         Sin => sin,
         Cos => cos,
         Sqrt => sqrt,
@@ -620,6 +621,12 @@ impl Args<'_> {
         use exact_stdlib::unicode::{normalize, Form};
         let form = Form::from_name(self.text(1)?).ok_or_else(|| self.mismatch())?;
         self.same_or(normalize(self.text(0)?, form, MAX_STRING))
+    }
+    fn fold_accents(&mut self) -> Result<Value, Trap> {
+        self.same_or(exact_stdlib::unicode::fold_accents(
+            self.text(0)?,
+            MAX_STRING,
+        ))
     }
     /// Text made from the first argument within `MAX_STRING`. An equal text keeps its storage.
     fn same_or(&self, made: Option<alloc::borrow::Cow<'_, str>>) -> Result<Value, Trap> {

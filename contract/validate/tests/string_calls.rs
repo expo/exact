@@ -56,6 +56,7 @@ fn example(f: Stdlib) -> Option<&'static str> {
         "formatShortcut" => r#"formatShortcut("Mod+S")"#,
         "firstGraphemes" => "firstGraphemes(body, 1)",
         "normalize" => r#"body.normalize("NFKC")"#,
+        "foldAccents" => "foldAccents(body)",
         "searchParam" | "fragment" | "t" | "encodeRouteSegment" => return None,
         name => panic!("give `{name}`, which returns a string, an example here"),
     })

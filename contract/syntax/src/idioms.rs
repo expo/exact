@@ -79,6 +79,7 @@ pub fn method_fix(name: &str) -> String {
         // @ref LLP 1116.016 §5 — Exact's function, as `sum` is.
         "sortBy" => "write `sortBy(xs, x => key)`: Exact's own function, not a method of the list (a method is TypeScript's, and TypeScript has no `sortBy`)".into(),
         "firstGraphemes" => "write `firstGraphemes(text, n)`: Exact's own function, not a method of the text".into(),
+        "foldAccents" => "write `foldAccents(text)`: Exact's own function, not a method of the text".into(),
         _ => match refusal(name) {
             Some(why) => why,
             None => match nearest_method(name) {

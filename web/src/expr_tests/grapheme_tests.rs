@@ -18,14 +18,15 @@ pub(super) fn source() -> String {
         "      text firstGraphemes(word, (shown - 2) * 1.9) testId=\"fraction\"\n      \
          text firstGraphemes(word, (shown - 1) / (shown - 1) * -1) testId=\"none\"\n      \
          text word.normalize() testId=\"nfc\"\n      \
-         text word.normalize(\"NFKD\") testId=\"nfkd\"\n      button",
+         text word.normalize(\"NFKD\") testId=\"nfkd\"\n      \
+         text foldAccents(word) testId=\"fold\"\n      button",
     )
 }
 
 /// The engine's texts after each edit, for the page to show after the same edit.
 pub(super) fn cases() -> Value {
     use exact_engine_api::{Event, Verdict};
-    let ids = ["hint", "fraction", "none", "nfc", "nfkd"].map(String::from);
+    let ids = ["hint", "fraction", "none", "nfc", "nfkd", "fold"].map(String::from);
     let source = source();
     let mut engine = open_engine(&source);
     let [input, more] = ["word", "more"].map(|id| {

@@ -2,6 +2,7 @@
 //! only when its plan calls that function.
 use alloc::{borrow::Cow, string::String};
 use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed};
+use icu_properties::{props::GeneralCategory, CodePointMapData};
 
 /// A normalization form of UAX #15.
 #[derive(Clone, Copy)]
@@ -43,6 +44,26 @@ pub fn normalize(text: &str, form: Form, max_bytes: usize) -> Option<Cow<'_, str
         Form::Nfkd => decomposed(DecomposingNormalizerBorrowed::new_nfkd()),
     }
     .map(Cow::Owned)
+}
+
+/// `foldAccents(text)`: `text` in NFD with every nonspacing mark (`Mn`) removed and Hangul
+/// syllables left as written, or `None` when that would pass `max_bytes` of UTF-8 (LLP 1088).
+pub fn fold_accents(text: &str, max_bytes: usize) -> Option<Cow<'_, str>> {
+    if text.is_ascii() {
+        return (text.len() <= max_bytes).then_some(Cow::Borrowed(text));
+    }
+    let nfd = DecomposingNormalizerBorrowed::new_nfd();
+    let category = CodePointMapData::<GeneralCategory>::new();
+    let hangul = |c: char| ('\u{ac00}'..='\u{d7a3}').contains(&c);
+    // A syllable neither decomposes nor reorders, so each run between syllables folds alone.
+    let folded = text.split_inclusive(hangul).flat_map(|piece| {
+        let syllable = piece.chars().next_back().filter(|&c| hangul(c));
+        let run = &piece[..piece.len() - syllable.map_or(0, char::len_utf8)];
+        nfd.normalize_iter(run.chars())
+            .filter(|&c| category.get(c) != GeneralCategory::NonspacingMark)
+            .chain(syllable)
+    });
+    collect_bounded(folded, max_bytes).map(Cow::Owned)
 }
 
 fn collect_bounded(chars: impl Iterator<Item = char>, max_bytes: usize) -> Option<String> {

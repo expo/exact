@@ -9,4 +9,6 @@ It makes strings compare in UTF-16 code-unit order, adds `slice`, `replaceAll`, 
 
 `text.normalize(form?)` is JavaScript's method: `"NFC"`, `"NFD"`, `"NFKC"` or `"NFKD"` of [UAX #15](https://www.unicode.org/reports/tr15/), `"NFC"` when omitted. The form is a literal, so a misspelled one is refused when the app compiles. The evaluator and constant folding use ICU4X's compiled Unicode 18 data, which a native app links only when its plan calls the function. The web calls the browser's method.
 
+`foldAccents(text)` gives a key to match on: canonical decomposition with every nonspacing mark (`Mn`) removed and Hangul syllables as written. It has no locale and changes no case. Letters without a decomposition (`ß`, `ø`, `ł`) and compatibility forms stay. It is a function, because JavaScript's strings have no such method. It folds `が` to `か`, so an app names it only for the fields where that is wanted.
+
 Its public text has not been written. Cite it by number, and do not rely on content it does not yet have.
