@@ -758,6 +758,9 @@ fn placed(style: StyleId) -> bool {
             | Width
             | MinWidth
             | MaxWidth
+            | Height
+            | MinHeight
+            | MaxHeight
             | AlignSelf
             | FlexGrow
             | FlexShrink

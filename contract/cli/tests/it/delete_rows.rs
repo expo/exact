@@ -301,6 +301,9 @@ fn a_cards_delete_leaves_the_card_in_its_place() {
         "position=\"relative\" top=6 box-shadow=\"0px 2px 8px black\"",
         "position=\"absolute\" left=20 top=90 width=200 box-sizing=\"border-box\"",
         "flex-direction=\"row\" margin-top=8",
+        "height=\"40%\" margin-top=8 box-sizing=\"border-box\"",
+        "min-height=\"30%\" margin-top=8 box-sizing=\"border-box\"",
+        "max-height=\"5%\" margin-top=8 box-sizing=\"border-box\"",
     ];
     let boxes = [
         "column gap=16 padding=16 height=700",
