@@ -24,8 +24,6 @@ component App:
   state said = "nothing"
   state failure = ""
   state step = 1
-  resource greeting = hello() as shape string else empty()
-  mutation reply as shape number
 
   action heard(text: string):
     said = text
@@ -37,19 +35,15 @@ component App:
     postMessage("fail", "probe")
   action grow:
     step = step + 1
-  action call:
-    send reply = status()
 
   view:
     main height="100%" padding=40 box-sizing="border-box" gap=8 display="flex" flex-direction="column":
       canvas surface=probe(step=step) message=heard error=failed width=WIDE height=HIGH aria-label="Cells"
-      text greeting
       text `Said ${said}`
       text `Failed ${failure}`
       button "Ask" press=ask
       button "Grow" press=grow
       button "End" press=end
-      button "Call" press=call
 """
 SCRIPT = """import { fetch } from "exact:http"
 export const grants = "net.fetch https://example.invalid"
@@ -57,6 +51,12 @@ export function hello(): string { return "Hello from app.ts" }
 export async function status(): Promise<number> {
   return (await fetch("https://example.invalid/", { method: "POST" })).status
 }
+"""
+SCRIPT_STATE = """
+  resource greeting = hello() as shape string else empty()
+  mutation reply as shape number
+  action call:
+    send reply = status()
 """
 MANIFEST = """[workspace]
 [package]
@@ -160,7 +160,6 @@ def probe(cli, folder, columns, rows, size, pace):
     (folder / "src").mkdir()
     (folder / "app.contract").write_text(
         CONTRACT.replace("WIDE", str(size[0])).replace("HIGH", str(size[1])))
-    (folder / "app.ts").write_text(SCRIPT)
     (folder / "app.json").write_text(json.dumps({
         "app": {"id": "org.exact3.probe", "name": "Probe"},
         "host": {"linux": {}}, "surfaces": {"probe": "probe_view::Probe"}}))
@@ -262,14 +261,7 @@ def meter(cli):
 def heard(cli):
     with tempfile.TemporaryDirectory() as folder:
         program = probe(cli, folder, 20, 4, (300, 120), False)
-        library = Path(program).with_name("surface.so")
-        whole = library.read_bytes()
-        library.write_bytes(whole + b"x")
-        refused = subprocess.run([program, "--verify"], text=True, stderr=subprocess.PIPE)
-        assert "of another build" in refused.stderr, refused
-        library.write_bytes(whole)
         with Shown(program, "Probe", (560, 420)) as shown:
-            shown.get("Hello from app.ts")
             shown.until("the canvas laid out",
                         lambda: tuple(shown.bounds("Cells"))[2:] == (300, 120))
             x, y, w, h = shown.bounds("Cells")
@@ -307,7 +299,28 @@ def heard(cli):
             shown.click(shown.get("End"))
             shown.get("Failed The surface panicked: told to end")
             shown.click(shown.get("Grow"))
+        scripted(cli, Path(folder))
     print("Probe passed")
+
+
+def scripted(cli, folder):
+    """The same surface in an app whose `app.ts` can send requests, which another program shows."""
+    (folder / "app.ts").write_text(SCRIPT)
+    contract = (folder / "app.contract").read_text()
+    contract = contract.replace("component App:\n", "component App:" + SCRIPT_STATE, 1)
+    contract = contract.replace("text `Failed", "text greeting\n      text `Failed")
+    (folder / "app.contract").write_text(contract)
+    program = built(cli, folder)
+    library = Path(program).with_name("surface.so")
+    whole = library.read_bytes()
+    library.write_bytes(whole + b"x")
+    refused = subprocess.run([program, "--verify"], text=True, stderr=subprocess.PIPE)
+    assert "of another build" in refused.stderr, refused
+    library.write_bytes(whole)
+    with Shown(program, "Probe", (560, 420)) as shown:
+        shown.get("Hello from app.ts")
+        shown.click(shown.get("Ask"))
+        shown.until("the draws", lambda: shown.says("Said draws"))
 
 
 def pace(cli):
