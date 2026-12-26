@@ -299,6 +299,7 @@ pub(super) struct SwiftHooks {
     pub spaced_fields: bool,
     pub field_input: bool,
     pub field_keys: bool,
+    pub key_releases: bool,
     /// A canvas opens the software keyboard.
     pub canvas_keyboard: bool,
     pub shortcuts: bool,
@@ -843,6 +844,8 @@ struct HistoryPop {
             self.scroll && self.viewport, "rememberFloatingSearch(_ field: UITextField)";
             self.scene_admission_acceptance && self.viewport, "captureViewportFrame(_ revision: UInt64)";
         }
+        // A page can hear keys without a field.
+        out.when(self.field_keys && !self.key_releases, "  @inline(__always) func releaseKey(_ node: UInt32, _ generation: UInt32, _ record: @autoclosure () -> String) {}\n  @inline(__always) static func releaseKeysWhenInactive(_ window: KeyWindow) -> NSObjectProtocol? { nil }\n");
         if self.field {
             out.when(!self.spaced_fields, "  @inline(__always) func applyFieldSpacing(_ field: UITextField, _ id: UInt32) {}\n");
             let _ = writeln!(
@@ -869,7 +872,8 @@ struct HistoryPop {
     runPosted(activation: true)
   "#);
             }
-            out.when(self.field_keys, "  func clearTextInputHeldKeys(_ id: UInt32) { heldKeys = heldKeys.filter { $0.value != id } }\n");
+            // The release still belongs to a field that loses its focus while the key is down.
+            out.when(self.field_keys && !self.key_releases, "  func clearTextInputHeldKeys(_ id: UInt32) { heldKeys = heldKeys.filter { $0.value.node != id } }\n");
             if self.development {
                 out.push_str("  func clearTextInputPrivateCapture(_ id: UInt32) { privateFieldCaptures.remove(id) }\n");
                 swift_sources! { out;

@@ -44,14 +44,22 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     );
     let autofocus = include_str!("../../swift/FieldAutofocus.swift");
     let search = include_str!("../../search/HeaderSearch.swift");
-    let start = search
-        .find("@MainActor\nfunc floatingSearchEditor(")
-        .unwrap();
-    let end = search.find("@MainActor\nfunc applySearchGate(").unwrap();
     let field = include_str!("../../swift/Field.swift");
     let offsets = &field[field.find("extension TextInputView {").unwrap()
         ..field.find("extension Snapshot {").unwrap()];
-    let owners = &search[start..end];
+    // The small scene of this test cannot compile the rest of the file.
+    let owners = [
+        "floatingSearchEditor",
+        "nativeSearchField",
+        "searchFieldOwner",
+        "preserveSidebarEdit",
+    ]
+    .map(|name| {
+        let head = format!("@MainActor\nfunc {name}(");
+        let function = &search[search.find(&head).expect(name)..];
+        &function[..function.find("\n}\n").unwrap() + 3]
+    })
+    .concat();
     let kb_src = format!("{kb_src}\n{field_src}\n{focus}\n{autofocus}\n{offsets}\n{owners}");
     let fold_src = include_str!("../../fold/FoldHost.swift");
 

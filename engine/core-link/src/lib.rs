@@ -20,7 +20,7 @@ mod appkit;
 pub use appkit::appkit_workspace_refusal;
 pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale_pairs};
 mod atoms;
-pub use atoms::check_atoms;
+pub use atoms::{check_atoms, check_canvas_atoms};
 mod decorations;
 pub use decorations::check_uikit_decorations;
 mod development;
@@ -617,7 +617,13 @@ fn link_product<const EMIT: bool>(
     if host == AdmissionHost::UIKit && plan::field_decorations(p) {
         own += &decorations::field(p)?;
     }
-    if matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) && plan::atom_faces(p) {
+    let canvas = host == AdmissionHost::AndroidCanvas;
+    if (canvas || matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit))
+        && plan::atom_faces(p)
+    {
+        if canvas {
+            atoms::check_canvas_atoms(p, tier2)?;
+        }
         own += &atoms::field(p)?;
     }
     if !own.is_empty() {

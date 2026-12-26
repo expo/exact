@@ -296,7 +296,8 @@ impl Server {
                 .ok_or_else(|| Answer::error(502, "The view did not handle a failed resource"))?;
             let document = match (shell, answers) {
                 (Some(shell), Some(answers)) => {
-                    shell.document(&self.recipe, &settled, &self.documents, &canonical, answers)?
+                    let address = (url, canonical.as_str());
+                    shell.document(&self.recipe, &settled, &self.documents, address, answers)?
                 }
                 _ => self.document(&settled, self.opened.contains(&route))?,
             };
@@ -512,11 +513,13 @@ fn settle<R: Read>(
             }
             // The page shows the value that the browser starts with. A guard cannot wait for it.
             if let Some(answers) = answers.as_mut().filter(|_| !held) {
-                if answers.leaves_out(request, &reply) {
+                if answers.leaves_out(engine, request, &reply) {
                     continue;
                 }
             }
-            let sent = answers.is_some().then(|| interactive::sent(&reply));
+            let sent = answers
+                .is_some()
+                .then(|| interactive::sent(engine.plan(), request, &reply));
             deliver(engine, request, reply)?;
             if let (Some(answers), Some(sent)) = (answers.as_mut(), sent) {
                 answers.keep(engine, request, sent);

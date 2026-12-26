@@ -81,7 +81,7 @@ fn non_ibc_boot_and_stub_isolation_contracts_hold() {
     assert!(build_sh.contains("ibex/ExactIbexBoot.kt"));
     assert!(build_sh.contains("Java_exact_android_IbexNative_*"));
     assert!(build_sh.contains("ibex-carrier"));
-    assert!(build_sh.contains("-0 .ibc"));
+    assert!(include_str!("../package-apk.sh").contains("-0 .ibc"));
 }
 
 #[cfg(not(feature = "ibex-carrier"))]

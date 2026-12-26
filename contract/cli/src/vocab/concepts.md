@@ -691,7 +691,8 @@ component App
 ```
 
 - Put `delete=` on a row in a list that runs down the page, including a grouped list's
-  `section` (warning `lower-delete-row` elsewhere). Use `listStyle` to choose their style
+  `section`, or on a card in a `column` or `scroll` (warning `lower-delete-row` in a `row`
+  or a grid). Use `listStyle` to choose their style
   (`"inset-grouped"`, `"grouped"`, or `"plain"`), as in the example; `listStyle="none"` keeps
   rows of your own drawing, which are no cells.
 - `swipeleft=action` and `swiperight=action` are not swipe actions: the node follows the

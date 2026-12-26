@@ -843,6 +843,7 @@ internal class CanvasAccessibility(
         if (node.label.isNotEmpty()) {
             info.contentDescription = node.label
         }
+        if (INLINE_ATOMS && !node.isDisabled && !node.isPointerNone) node.describeAtoms(info)
         if (info.isClickable) {
             info.addAction(AccessibilityAction.ACTION_CLICK)
             when (expandCollapseActionOf(node)) {
@@ -989,6 +990,11 @@ internal class CanvasAccessibility(
             sendVirtual(node.id, AccessibilityEvent.TYPE_VIEW_CLICKED)
             return true
         }
+        val atom = if (INLINE_ATOMS) node.atomNamed(action) else null
+        if (INLINE_ATOMS && atom != null) {
+            view.pressAtom(node.id, atom, 0)
+            return true
+        }
         if (!node.isReorderHandle || node.reorderHandleDisabled) return false
         if (action == AX_REORDER_UP && gestures.performReorderAction(virtualViewId, 0, 0L)) {
             view.announceForAccessibility("Moved up")
@@ -1022,9 +1028,10 @@ internal class CanvasAccessibility(
 
     internal companion object {
         const val EVENT_INTERVAL_MS = 100L
-        const val AX_REORDER_UP = 0x1001
-        const val AX_REORDER_DOWN = 0x1002
-        const val AX_REORDER_LIST_BASE = 0x1100
+        // Android 10 refuses an action of ours with a number below 0x01000000. The platform's are there.
+        const val AX_REORDER_UP = 0x02010000
+        const val AX_REORDER_DOWN = 0x02020000
+        const val AX_REORDER_LIST_BASE = 0x02030000
         internal const val SCOPED_LIVE_ID_BASE = -1_000_000
 
         internal fun scopedLiveVirtualId(nodeId: Int): Int = SCOPED_LIVE_ID_BASE - nodeId

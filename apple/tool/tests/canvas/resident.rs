@@ -1192,7 +1192,10 @@ fn canvas_field_delivers_focus_and_blur() -> Result<(), String> {
     let expected = serde_json::json!({
         "focus": {"text": "focused", "firstResponder": true},
         "blur": {"text": "blurred", "firstResponder": false},
+        // A callback for another node in the field's slot runs no turn. One that an earlier
+        // publication issued for this field runs once.
         "stale": {"text": "blurred", "firstResponder": false, "turns": 0, "publications": 0},
+        "held": {"text": "blurred", "firstResponder": false, "turns": 1, "publications": 0},
         "press": {"text": "pressed"},
         "edit": {"text": "Palo"},
     });
@@ -1206,7 +1209,7 @@ fn canvas_field_delivers_focus_and_blur() -> Result<(), String> {
             ))
         }
     };
-    for phase in ["focus", "blur", "stale", "press", "edit"] {
+    for phase in ["focus", "blur", "stale", "held", "press", "edit"] {
         check(phase, &development[phase])?;
     }
     assert_eq!(
@@ -1214,7 +1217,7 @@ fn canvas_field_delivers_focus_and_blur() -> Result<(), String> {
         serde_json::json!({"text": "blurred", "firstResponder": true})
     );
     eprintln!("field seed refused: {}", check("focus", &seed).unwrap_err());
-    for phase in ["focus", "blur", "stale", "press", "edit"] {
+    for phase in ["focus", "blur", "stale", "held", "press", "edit"] {
         check(phase, &published[phase])?;
     }
     canvas_field_reverted_before_blur_is_quiet()?;

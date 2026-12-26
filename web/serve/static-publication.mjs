@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {lstatSync, readFileSync, realpathSync} from 'node:fs';
 import {readFile, realpath} from 'node:fs/promises';
-import {isAbsolute, normalize, resolve, sep} from 'node:path';
+import {resolve} from 'node:path';
 import {validSiteMap} from '../../tools/browser/web-head.mjs';
 import {sha256, webRequestURL} from '../../tools/browser/origin.mjs';
 import {canonical, decodedPath, enc, escapePath, matchesShape, patternShape} from './route-pattern.js';
@@ -67,13 +67,6 @@ function* pageScripts(html) {
   }
 }
 
-function recordedOutput(dist, out) {
-  if (typeof out !== 'string' || !out.length) return false;
-  if (isAbsolute(out)) return resolve(out) === dist;
-  const suffix = normalize(out).split(sep).filter(part => part && part !== '.' && part !== '..');
-  return suffix.length > 0 && dist.endsWith(sep + suffix.join(sep));
-}
-
 function selectRow(shapes, parts) {
   return shapes.find(([pattern]) => matchesShape(pattern, parts))?.[1];
 }
@@ -135,7 +128,8 @@ function openedContinuation(source, module) {
   return path;
 }
 
-/** The adjacent build envelope records the served files and the policy of each split document. */
+/** The adjacent build envelope records the served files and the policy of each split document.
+ *  The two can move together: the digests tie them, not the folder that the build wrote. */
 export function staticPublication(dist) {
   const record = dist + '.json';
   let envelope;
@@ -147,8 +141,8 @@ export function staticPublication(dist) {
   }
   const {exit_code: status, artifacts, result, receipt, verb} = envelope ?? {};
   const out = receipt?.input?.out;
-  if (receipt?.tool !== 'exact-static-web' || verb !== 'build' || !recordedOutput(dist, out)) {
-    throw Error('The build envelope must describe this static web publication');
+  if (receipt?.tool !== 'exact-static-web' || verb !== 'build' || typeof out !== 'string' || !out) {
+    throw Error('The build envelope must describe a static web build');
   }
   if (status !== 0 || !Array.isArray(artifacts) || !Array.isArray(result?.files)) {
     throw Error('A successful static web build envelope is required');

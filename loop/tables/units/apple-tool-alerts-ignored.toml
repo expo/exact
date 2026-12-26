@@ -4,7 +4,7 @@ tool_build = "cargo build -p exact-cli --bins"
 
 builds = "The platform oracle builds native products and release archives."
 
-exclusive = ["build-directory", "simulator", "build:apple-catalogue"]
+exclusive = ["build-directory", "simulator", "cache:apple-session", "build:apple-catalogue"]
 
 prebuilt = ["cache:apple-device", "cache:apple-simulator", "cache:apple-resident"]
 

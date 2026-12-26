@@ -404,6 +404,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
         || exact_core_link::plan_uses_gradient(plan)
         || window_keys(plan)
         || fields::content_insets(plan, NodeType::Text)
+        || exact_core_plan::symbol_runs(plan)
         || exact_core_link::plan_uses_foreground_blur(plan)
         || plan
             .bindings

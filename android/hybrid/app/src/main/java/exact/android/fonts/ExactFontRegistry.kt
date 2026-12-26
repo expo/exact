@@ -5,6 +5,7 @@ import android.graphics.Typeface
 import android.graphics.fonts.Font
 import android.os.Build
 import android.text.TextPaint
+import android.widget.TextView
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
@@ -17,12 +18,43 @@ class LabelPaint(flags: Int) : TextPaint(flags) {
     // Android leaves a font's line gap out of its lines. Labels in such a font
     // use this height in place of an authored one. Other fonts have no value (0).
     internal fun normalLine(density: Float): Float {
-        if (line >= 0f) return line
-        val metrics = fontMetrics
-        fun dp(px: Float) = (px / density).roundToInt()
-        line = if (metrics.leading > 0f) (dp(-metrics.ascent) + dp(metrics.descent) + dp(metrics.leading)).toFloat() else 0f
+        if (line < 0f) line = if (hasLineGap) lineBox(density).run { above + below }.toFloat() else 0f
         return line
     }
+}
+
+/** The dp above and below the baseline that a line needs without a `line-height` (CSS Inline 3 §4.1). */
+internal class LineBox(val above: Int, val below: Int)
+
+internal val TextPaint.hasLineGap: Boolean get() = fontMetrics.leading > 0f
+
+/** The rounded ascent and descent, and half of the rounded line gap on each side, the smaller half above. */
+internal fun TextPaint.lineBox(density: Float): LineBox {
+    val metrics = fontMetrics
+    fun dp(px: Float) = (px / density).roundToInt()
+    val gap = dp(metrics.leading)
+    return LineBox(dp(-metrics.ascent) + gap / 2, dp(metrics.descent) + (gap + 1) / 2)
+}
+
+/** The px between the baselines of an editor's lines, without the gap that `lineHeight` counts. */
+internal val TextView.linePitchPx: Int get() = lineHeight - paint.fontMetricsInt.leading
+
+/**
+ * Gives the lines of a multiline editor the normal height of its font, and returns the px to add
+ * above them. Room between the lines leaves the caret and the selection the editor's own. A glyph
+ * from another font leaves its line as high as the others.
+ */
+internal fun syncFontLines(node: SceneNode, edit: TextView, density: Float): Int {
+    val grows = node.growsWithContent
+    if (!node.isFieldMultiline || (grows && node.lineHeight > 0f)) return 0
+    val paint = edit.paint
+    val natural = paint.fontMetricsInt
+    val box = if (node.lineHeight == 0f && paint.hasLineGap) paint.lineBox(density) else null
+    val pitch = if (box == null) 0 else ((box.above + box.below) * density).roundToInt()
+    val add = (pitch - (natural.descent - natural.ascent)).coerceAtLeast(0).toFloat()
+    if (edit.lineSpacingExtra != add) edit.setLineSpacing(add, 1f)
+    if (!grows && edit.isFallbackLineSpacing != (box == null)) edit.isFallbackLineSpacing = box == null
+    return if (box == null) 0 else ((box.above * density).roundToInt() + natural.ascent).coerceIn(0, add.toInt())
 }
 
 /**

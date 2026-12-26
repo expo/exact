@@ -147,6 +147,9 @@ pub struct Mirror {
     pub glyph_lines: HashMap<u32, String>,
     #[cfg(all(exact_native, exact_gradients))]
     pub gradients: Option<gradients::GradientTail>,
+    /// The removals and the rows of the last `ATOM` tail: node, dark scheme and runs with pills.
+    #[cfg(all(exact_native, exact_inline_atoms))]
+    pub atoms: Option<(Vec<u32>, Vec<(u32, bool, String)>)>,
     #[cfg(all(exact_native, exact_android_placement))]
     pub placements: HashMap<u32, [u32; 5]>,
     #[cfg(all(exact_native, exact_dialogs))]
@@ -715,6 +718,18 @@ impl Mirror {
                     .expect("valid EXGR gradient tail");
                 self.gradients = Some(tail);
                 r.at += consumed;
+            }
+        }
+        #[cfg(all(exact_native, exact_inline_atoms))]
+        {
+            self.atoms = None;
+            if bytes[r.at..].starts_with(b"ATOM") {
+                r.u32();
+                let removals = (0..r.u32()).map(|_| r.u32()).collect();
+                let rows = (0..r.u32())
+                    .map(|_| (r.u32(), r.u8() != 0, r.string()))
+                    .collect();
+                self.atoms = Some((removals, rows));
             }
         }
         #[cfg(all(exact_native, exact_dialogs))]

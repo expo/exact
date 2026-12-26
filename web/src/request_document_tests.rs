@@ -11,6 +11,9 @@ const LIMITS: Limits = Limits {
     render_timeout: Duration::from_secs(30),
 };
 
+/// The longest answer that a document holds.
+const LONG: usize = 512 * 1024;
+
 fn server(source: &str) -> Server {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("app.contract"), source).unwrap();
@@ -127,6 +130,7 @@ fn failed_stock(source: &str, reply: (u16, &str), shown: &str) -> serde_json::Va
             found(url)
         }
     });
+    assert_eq!((page.status, &page.left_out), (200, &BTreeSet::new()));
     assert!(page.html.contains(&format!(">{shown}</div>")), "{page:?}");
     assert!(!page.html.contains("internal detail"), "{page:?}");
     data(&page.html).1["1"]["https://shop.example/api/stock/7"].clone()
@@ -140,8 +144,10 @@ fn a_reply_that_does_not_decode_stays_out_of_the_document() {
         r#"{"right":3,"why":"internal detail"}"#,
         "\u{feff}{\"left\":3,\"why\":\"internal detail\"}",
     ] {
-        let sent = failed_stock(FIXTURE, (200, body), "Ask in the shop");
-        assert_eq!(sent, json!({"kind": "Decode"}), "{body}");
+        for body in [body.to_owned(), body.repeat(LONG / body.len() + 1)] {
+            let sent = failed_stock(FIXTURE, (200, &body), "Ask in the shop");
+            assert_eq!(sent, json!({"kind": "Decode"}), "{}", body.len());
+        }
     }
 }
 
@@ -173,11 +179,17 @@ fn a_document_gives_the_reason_of_a_failure_that_the_app_reads() {
     }
     let sent = failed_stock(FIXTURE, (503, body), "Ask in the shop");
     assert_eq!(sent, json!({"status": 503}), "no view reads the reason");
+    let long = "internal detail".repeat(LONG / 15 + 1);
+    let stock = json!({"left": 3, "why": long}).to_string();
+    for body in [long, stock] {
+        let sent = failed_stock(&told, (503, &body), "error:");
+        assert_eq!(sent, json!({"status": 503, "code": "error", "reason": ""}));
+    }
 }
 
-#[test]
-fn an_answer_that_a_guard_waits_for_is_in_the_document_at_any_length() {
-    let guarded = replaced(&[
+/// A guard that waits for an answer.
+fn guarded() -> String {
+    replaced(&[
         (
             "render=request\n",
             "render=request:\n      when access.open else redirect shop\n",
@@ -194,9 +206,59 @@ fn an_answer_that_a_guard_waits_for_is_in_the_document_at_any_length() {
             "  action again",
             "  resource access = gate() as shape Access else empty()\n  action again",
         ),
-    ]);
-    let note = json!({"open": true, "note": "x".repeat(512 * 1024)});
-    let page = render(&server(&guarded), "/products/7", LIMITS, |url| {
+    ])
+}
+
+/// The published page hides itself until its guard has decided. The server's page shows what the
+/// guard allowed, but only at the address that the server decided for.
+#[test]
+fn a_guarded_document_hides_itself_at_another_address() {
+    let open = |url: &str| match url.contains("/access/") {
+        true => (200, json!({"open": true, "note": ""}).to_string()),
+        false => found(url),
+    };
+    let server = server(&guarded());
+    // The page that a parameter of somebody else comes with is the same one.
+    for (url, at) in [
+        ("/products/7", "/products/7"),
+        ("/products/7?", "/products/7"),
+        (
+            "/products/7?utm_source=a&b=%22c%22",
+            "/products/7?utm_source=a&amp;b=%22c%22",
+        ),
+    ] {
+        let page = render(&server, url, LIMITS, open);
+        let (head, body) = page.html.split_once("</head>").unwrap();
+        let (_, hides) = head.split_once("<script data-exact-at=\"").expect(head);
+        assert!(hides.starts_with(&format!("{at}\">")), "{hides}");
+        assert!(!body.contains("s.opacity=0"));
+        assert!(data(&page.html)
+            .0
+            .contains("data-exact-url=\"/products/7\""));
+    }
+    let open = render(&self::server(FIXTURE), "/products/7", LIMITS, found);
+    assert!(!open.html.contains("data-exact-at"));
+}
+
+/// The published page of a large app leaves the keys of repeated buttons out only when its script
+/// stays in the page. The script of a page with HTTP data moves to a file.
+#[test]
+fn a_page_with_many_equal_buttons_renders_for_a_request() {
+    let row = "        SaveButton()\n";
+    let many = replaced(&[(
+        row,
+        "        for i in range(80) key=i:\n          SaveButton()\n",
+    )]);
+    let page = render(&server(&many), "/products/7", LIMITS, found);
+    assert_eq!((page.status, &page.refusal), (200, &None));
+    assert_eq!(page.html.matches(">Save<").count(), 80);
+    assert!(page.html.matches("<button data-k=\"n").count() >= 80);
+}
+
+#[test]
+fn an_answer_that_a_guard_waits_for_is_in_the_document_at_any_length() {
+    let note = json!({"open": true, "note": "x".repeat(LONG)});
+    let page = render(&server(&guarded()), "/products/7", LIMITS, |url| {
         if url.contains("/access/") {
             (200, note.to_string())
         } else {
@@ -211,6 +273,38 @@ fn an_answer_that_a_guard_waits_for_is_in_the_document_at_any_length() {
         answers["2"]["https://shop.example/api/access/now"]["body"],
         note.to_string()
     );
+}
+
+/// The browser stores the answer of a `keep` resource, unless a header forbids it.
+#[test]
+fn a_document_gives_the_headers_that_decide_whether_an_answer_is_stored() {
+    let kept = replaced(&[(
+        "as shape Stock else empty()",
+        "as shape Stock else empty() keep",
+    )]);
+    let page = render_interactive(&server(&kept), "/products/7", LIMITS, |get| {
+        let header = |(name, value): (&str, &str)| (name.to_owned(), value.to_owned());
+        let headers = [
+            ("Cache-Control", "private"),
+            ("cache-control", "no-store"),
+            ("Vary", "Cookie"),
+            ("X-Trace", "internal detail"),
+        ];
+        Ok(Upstream {
+            status: 200,
+            headers: headers.map(header).to_vec(),
+            body: Cursor::new(answer(get.url).into_bytes()),
+        })
+    });
+    let page = page.expect("a request route");
+    let (_, answers) = data(&page.html);
+    assert_eq!(
+        answers["1"]["https://shop.example/api/stock/7"],
+        json!({"status": 200, "body": "{\"left\":3}", "cc": "private,no-store", "vary": "Cookie"})
+    );
+    let item = &answers["0"]["https://shop.example/api/product/7"];
+    assert!(item.get("cc").is_none() && item.get("vary").is_none());
+    assert!(!page.html.contains("internal detail"));
 }
 
 /// The metadata of the settled view stands where the published page has its own.
@@ -294,8 +388,8 @@ fn an_answer_over_the_limit_is_named_and_left_to_the_browser() {
             }
         })
     };
-    assert!(sized(512 * 1024).left_out.is_empty());
-    let page = sized(512 * 1024 + 1);
+    assert!(sized(LONG).left_out.is_empty());
+    let page = sized(LONG + 1);
     assert_eq!(page.left_out, BTreeSet::from(["item".to_owned()]));
     let (attributes, answers) = data(&page.html);
     assert!(

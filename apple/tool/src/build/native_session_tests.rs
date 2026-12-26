@@ -79,6 +79,11 @@ fn letter_spacing_links_only_the_editor_that_draws_it() {
             r#"textarea aria-label="Note" letter-spacing=2"#,
             (false, true),
         ),
+        // A named font can have a line gap, which the control's own lines leave out.
+        (
+            r#"textarea aria-label="Note" font-family="Georgia, serif""#,
+            (false, true),
+        ),
         // A control takes no spacing from its parents.
         (
             "column letter-spacing=2:\n      input aria-label=\"Code\"",

@@ -593,7 +593,7 @@ impl Report<'_> {
                 None => self.refuse("Windows does not know this style.".into(), Some(site)),
             },
             BindingKind::Prop => match PropId::from_wire(b.id) {
-                Some(_) if exact_core_plan::presentation::swipe_group(self.plan, b).is_some() => {
+                Some(_) if exact_core_plan::presentation::authored_swipe_group(self.plan, b) => {
                     self.refuse(
                         "Windows does not support SwipeActions. Use explicit action buttons."
                             .into(),

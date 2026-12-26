@@ -146,15 +146,16 @@ fn a_video_with_a_ratio_does_not_collapse_in_a_row() {
 /// (CSS Sizing 4 §5.1).
 #[test]
 fn a_ratio_does_not_make_a_control_narrower_than_its_content() {
+    let mark = if cfg!(exact_host_appkit) { 16. } else { 13. };
     let ratio = |ratio| (P::ASPECT_RATIO, ratio);
     let low = [(P::HEIGHT, "9px"), ratio("1 / 1")];
-    assert_eq!(size(300, &[&[]], (Checkbox, &low), ""), [13., 9.]);
+    assert_eq!(size(300, &[&[]], (Checkbox, &low), ""), [mark, 9.]);
     assert_eq!(
         size(300, &[&[(P::DISPLAY, "grid")]], (Checkbox, &low), ""),
-        [13., 9.]
+        [mark, 9.]
     );
     let narrow = [(P::WIDTH, "10px"), ratio("2 / 1")];
-    assert_eq!(size(300, &[&[]], (Checkbox, &narrow), ""), [10., 13.]);
+    assert_eq!(size(300, &[&[]], (Checkbox, &narrow), ""), [10., mark]);
     let column = [ROW, (P::FLEX_DIRECTION, "column")];
     let narrow = [(P::MAX_WIDTH, "10px"), ratio("2 / 1")];
     assert_eq!(size(300, &[&column], (Checkbox, &narrow), ""), [10., 5.]);

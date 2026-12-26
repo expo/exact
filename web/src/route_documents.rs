@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::control_emission::pick;
+use exact_plan::RenderPolicy;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -492,7 +493,13 @@ pub(crate) fn project(
                     && options.fragment.is_none()
                     && regions::guarded_page(plan, &runner)
                 {
-                    page.host_head.push_str(routes::requests::GUARDED_HEAD);
+                    let requested = crate::request_answers::enabled(plan, census)
+                        && (plan.route_pattern(url))
+                            .is_some_and(|i| plan.routes[i].render == RenderPolicy::Request);
+                    page.host_head.push_str(match requested {
+                        true => routes::requests::GUARDED_REQUEST_HEAD,
+                        false => routes::requests::GUARDED_HEAD,
+                    });
                 }
                 if census.shared_region_url && pattern_shell && page.activation_view.is_some() {
                     page.region_draft = Some(

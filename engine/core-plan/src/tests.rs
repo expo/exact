@@ -756,10 +756,8 @@ component App:
         if host == AdmissionHost::UIKit {
             assert!(expected.insert("prop.decorations".into()));
         }
-        if apple {
-            assert!(expected.insert("prop.atomFaces".into()));
-        }
         if apple || host == AdmissionHost::AndroidCanvas {
+            assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
         }
         if host != AdmissionHost::AppKit {

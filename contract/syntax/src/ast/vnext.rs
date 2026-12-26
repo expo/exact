@@ -268,6 +268,9 @@ pub struct VNextSyntax {
     pub unsized_app: Option<Box<Unsized>>,
     /// Default shape field literals keyed by `(shape_name, field_name)`.
     pub field_defaults: FieldDefaults,
+    /// The most UTF-8 bytes that the server takes for a field, keyed like `field_defaults`:
+    /// a generated client writes it after the field, as `// 1 to 120 bytes.`
+    pub byte_bounds: BTreeMap<(String, String), u32>,
     /// Shorthand string-vocabulary enums (`enum Sort = *"featured" | "price-asc"`).
     pub enum_vocabs: BTreeMap<String, EnumVocab>,
     /// Inline bounded scalar refinements (`number where lo..hi`, `string where !isEmpty`).
@@ -352,6 +355,7 @@ impl VNextSyntax {
         self.element_media |= other.element_media;
         self.prop_defaults.extend(other.prop_defaults);
         self.field_defaults.extend(other.field_defaults);
+        self.byte_bounds.extend(other.byte_bounds);
         self.enum_vocabs.extend(other.enum_vocabs);
         self.refinements.extend(other.refinements);
         self.fragments.extend(other.fragments);

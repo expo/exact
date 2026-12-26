@@ -586,7 +586,7 @@ pub(super) fn check_command(
                 "`{name}` is not a built-in host command; Exact's `@exact/notifications` package provides `scheduleLocal`, `subscribePush`, and `unsubscribePush` (`modules/registry/declarations/notifications.json`)"
             ),
             _ => format!(
-                "`{name}` is not a host command; the hosts answer {}",
+                "`{name}` is not a host command; the hosts answer {}; add a module's operation to its `use` line",
                 HOST_COMMANDS.join(", ")
             ),
         };

@@ -829,6 +829,9 @@ impl Native {
             properties.push_str("padding: 0; border: 0;");
         }
         if c.kind == Kind::Field {
+            if let Some(size) = c.font.filter(|&size| size > 0.) {
+                write!(properties, "font-size: {size}px;").unwrap();
+            }
             if let Some(pair) = c.palette.caret {
                 write!(properties, "caret-color: #{:08x};", c.palette.pick(pair)).unwrap();
             }

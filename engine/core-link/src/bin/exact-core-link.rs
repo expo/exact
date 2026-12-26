@@ -7,6 +7,8 @@ const QUERIES: &[&str] = &[
     "--has-accent-color",
     "--has-access-actions",
     "--has-app-sources",
+    "--has-atom-faces",
+    "--has-atom-press",
     "--has-audio",
     "--has-backdrop-blur",
     "--has-background-playback=<app.json>",
@@ -130,6 +132,8 @@ fn main() {
                         .unwrap_or_else(|e| fail(e))
                 }
                 "--has-media-artwork" => exact_core_link::plan_uses_media_artwork(&plan),
+                "--has-atom-faces" => exact_core_plan::atom_faces(&plan),
+                "--has-atom-press" => exact_core_plan::atom_press(&plan),
                 "--has-audio" => native_tables::uses_audio(&plan),
                 "--has-transforms" => exact_core_link::plan_uses_android_transforms(&plan),
                 "--has-gradients" => exact_core_link::plan_uses_gradient(&plan),

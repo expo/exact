@@ -167,6 +167,36 @@ fn a_choice_starts_a_presenting_call_on_a_worker() {
     exercise_activation("target/macos-worker-activation", true);
 }
 
+#[test]
+#[ignore = "measures native controls beside text in an offscreen window"]
+fn a_control_keeps_clear_of_the_text_beside_it() {
+    exercise_beside("target/macos-beside-window", false, "");
+}
+
+#[test]
+#[ignore = "measures native controls beside text, with Core on a worker"]
+fn a_control_keeps_clear_of_the_text_beside_it_on_a_worker() {
+    exercise_beside("target/macos-worker-beside", true, ROWS);
+}
+
+fn exercise_beside(out: &str, worker: bool, rows: &str) {
+    let app = tempfile::tempdir().unwrap();
+    let manifest = serde_json::json!({
+        "app": {"name": "Beside", "id": "org.example.beside"},
+        "host": {"macos": {"workerEngine": worker}},
+    });
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    let source = [include_str!("beside.contract"), rows].concat();
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join(out),
+        "Beside",
+        include_str!("BesideWindow.swift"),
+        false,
+    );
+}
+
 fn exercise_activation(out: &str, worker: bool) {
     let ws = workspace_root();
     let app = tempfile::tempdir().unwrap();

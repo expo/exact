@@ -244,7 +244,10 @@ pub fn listeners(plan: &Plan, event: EventKind) -> impl Iterator<Item = (NodesId
 
 pub fn key_listeners(plan: &Plan) -> KeyListeners {
     let mut keys = KeyListeners::default();
-    for (_, node) in listeners(plan, EventKind::Key) {
+    let hears = |node: &NodesRow| {
+        crate::handles(plan, node, EventKind::Key) || crate::handles(plan, node, EventKind::Keyup)
+    };
+    for node in plan.nodes.iter().filter(hears) {
         keys.editor |= node.node_type == NodeType::TextInput as u8;
         // Even one listener under a repeated template can have several instances.
         keys.multiple = keys.any

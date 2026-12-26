@@ -29,6 +29,7 @@ internal fun syncSceneImageDemands(
             if (n.isCovered || (n.isDialogRoot && !isDialogOpen(id))) continue
             val measure = IMAGE_SIZES && n.flags and FLAG_IMAGE_SIZE != 0 && n.kind == KIND_IMAGE
             if (!IMAGE_EVENTS && !measure && (n.width <= 0f || n.height <= 0f)) continue
+            val icon = if (INLINE_ATOMS) n.atomPicture(url, density) else 0
             var absX = if (n.isDialogRoot) 0f else n.x + (scene.columnOf(id)?.colX ?: 0f)
             var absY = if (n.isDialogRoot) 0f else n.y
             var hidden = false
@@ -75,13 +76,13 @@ internal fun syncSceneImageDemands(
             specs.add(
                 ImageDemandSpec(
                     url = url,
-                    widthPx = ceil((scene.keyboardMotion.imageWidth(n) ?: n.width) * density).toInt(),
-                    heightPx = ceil((scene.keyboardMotion.imageHeight(n) ?: n.height) * density).toInt(),
-                    fit = if (IMAGE_BLUR) scene.imageFit(n, density) else n.objectFit,
+                    widthPx = if (INLINE_ATOMS && icon > 0) icon else ceil((scene.keyboardMotion.imageWidth(n) ?: n.width) * density).toInt(),
+                    heightPx = if (INLINE_ATOMS && icon > 0) icon else ceil((scene.keyboardMotion.imageHeight(n) ?: n.height) * density).toInt(),
+                    fit = if (INLINE_ATOMS && icon > 0) FIT_CONTAIN else if (IMAGE_BLUR) scene.imageFit(n, density) else n.objectFit,
                     priority = if (visible) HTTP_PRIORITY_HIGH else HTTP_PRIORITY_NORMAL,
                 ),
             )
-            if (IMAGE_EVENTS) specs.last().captureImageNode(id)
+            if (IMAGE_EVENTS && icon == 0) specs.last().captureImageNode(id)
             if (IMAGE_SIZES && measure) specs.last().measureId = id
         }
     }

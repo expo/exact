@@ -1,5 +1,6 @@
 //! The reader of the answers that a document rendered for a request carries (LLP 1153.004 §8).
-use crate::{census::Census, control_emission::pick, plan::Plan};
+use crate::control_emission::{choose, pick};
+use crate::{census::Census, plan::Plan};
 use exact_plan::RenderPolicy;
 use std::collections::BTreeSet;
 
@@ -66,6 +67,14 @@ pub(crate) fn reader(plan: &Plan, js: &str) -> String {
             ),
         )
         .replace("/*gates*/", crate::resource::sources::gate_call(js))
+        .replace(
+            "row.value=answer.value;",
+            choose(
+                js.contains("function keptPersist("),
+                "{row.value=answer.value;keptPersist(id,entry.request,reply);}",
+                "row.value=answer.value;",
+            ),
+        )
         .replace(
             "/*guards*/",
             // A guard waits until its source has answered, which only a turn would note.

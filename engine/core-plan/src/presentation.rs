@@ -669,14 +669,23 @@ pub fn grouped_row(b: &BindingsRow) -> bool {
     !b.written && b.is_prop(PropId::GroupedRowSeparator)
 }
 
+/// The policy word of the Delete that `delete=` gives a card.
+const CARD_DELETE: &str = "delete";
+
+/// Whether `b` is a group that its author wrote with `SwipeActions`.
+pub fn authored_swipe_group(plan: &Plan, b: &BindingsRow) -> bool {
+    let policy = |b| Some(BindingsRow::direct_text(b, plan)?.split_once(' ')?.0);
+    swipe_group(plan, b).is_some() && policy(b) != Some(CARD_DELETE)
+}
+
 pub fn swipe_group(plan: &Plan, b: &BindingsRow) -> Option<u32> {
     if b.written || !(b.is_prop(PropId::SwipeLeading) || b.is_prop(PropId::SwipeTrailing)) {
         return None;
     }
-    // Lowering orders the buttons around the content. A generated Delete
+    // Lowering orders the buttons around the content. A list row's generated Delete
     // has a single id without a policy and keeps its own release rule.
     let (policy, ids) = b.direct_text(plan)?.split_once(' ')?;
-    let full = policy == "full";
+    let full = matches!(policy, "full" | CARD_DELETE);
     let edge = if b.is_prop(PropId::SwipeLeading) {
         ((ids.split_whitespace().count() as u32) << 11) | (u32::from(full) << 9)
     } else {
@@ -949,6 +958,71 @@ pub fn percent_knees(plan: &Plan) -> bool {
             })
         })
     })
+}
+
+/// The admission key of `cancel-press` in a gesture.
+pub const CANCEL_PRESS: &str = "prop.gesture.cancel-press";
+
+/// Whether `text` is a gesture, or a piece of one, with `cancel-press=`.
+pub fn cancels_presses(text: &str) -> bool {
+    text.split("cancel-press")
+        .skip(1)
+        .any(|rest| rest.trim_start().starts_with('='))
+}
+
+/// Report the site of each gesture with `cancel-press`, or `None` when a gesture that reads a
+/// value can take the option from text elsewhere in the plan.
+#[cfg(not(exact_core_product))]
+pub(crate) fn cancel_press_sites(p: &Plan, mut report: impl FnMut(Option<crate::AdmissionSite>)) {
+    use exact_plan::bytecode::{instructions_of, Instruction};
+    if !p.strings.iter().any(cancels_presses) {
+        return;
+    }
+    let (mut named, mut reads) = (false, false);
+    for (i, node) in p.nodes.iter().enumerate() {
+        if !may_have_gesture(p, &node) {
+            continue;
+        }
+        let held = node.bindings.iter().find(|&id| {
+            let b = p.binding(id);
+            if !b.is_prop(PropId::Dataset) {
+                return false;
+            }
+            if let Some(json) = crate::native_tables::literal_string(p, b.expr) {
+                return gesture_spec(json).is_some_and(|spec| cancels_presses(&spec));
+            }
+            let text = |i: &Instruction| p.str(StrId(i.args[0] as u32));
+            let mut value = instructions_of(p.read_code_at(b.expr).0)
+                .flatten()
+                .skip_while(|i| i.op != Opcode::Str || text(i) != GESTURE)
+                .skip(1)
+                .peekable();
+            // One string, before the next key or the end of the record, is the whole gesture.
+            if let Some(first) = value.next_if(|i| i.op == Opcode::Str) {
+                if cancels_presses(text(&first)) {
+                    return true;
+                }
+                if value
+                    .peek()
+                    .is_some_and(|i| matches!(i.op, Opcode::Str | Opcode::NativeProps))
+                {
+                    return false;
+                }
+            }
+            reads = true;
+            value.any(|i| i.op == Opcode::Str && cancels_presses(text(&i)))
+        });
+        if let Some(id) = held {
+            named = true;
+            report(Some(crate::AdmissionSite::NodeBinding(
+                NodesId(i as u32),
+                id,
+            )));
+        }
+    }
+    if reads && !named {
+        report(None);
+    }
 }
 
 /// Whether a clause of a checked gesture is a swipe.

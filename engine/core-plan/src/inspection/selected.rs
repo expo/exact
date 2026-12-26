@@ -134,6 +134,8 @@ pub(super) fn needs_node_check<const SELECT: u32>(
             | TransformOrigin | SymbolRendering | SymbolPalette | Rotate | RotateAxis
             | LayoutTransition,
         ) => true,
+        #[cfg(not(exact_core_product))]
+        Some(BorderStyleTop | BorderStyleRight | BorderStyleBottom | BorderStyleLeft) => true,
         #[cfg(exact_text_fit)]
         Some(Fit) => true,
         Some(OverflowX) => SELECT & BOUND_STYLE != 0 && computed,

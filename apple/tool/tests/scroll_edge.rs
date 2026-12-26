@@ -790,7 +790,7 @@ fn compile_real_session_probe(dir: &Path, name: &str, host_swift: &Path) -> Path
         );
     }
 
-    let sources = [
+    let mut sources = vec![
         scene_swift,
         links_swift,
         app_no_main,
@@ -806,6 +806,7 @@ fn compile_real_session_probe(dir: &Path, name: &str, host_swift: &Path) -> Path
         host_swift.to_path_buf(),
         harness_swift,
     ];
+    build::link_moments(dir, &mut sources).unwrap();
     let out = Command::new("xcrun")
         .args([
             "--sdk",

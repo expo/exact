@@ -17,6 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "fuzz_tests/actions.rs"]
 mod actions;
+#[path = "fuzz_tests/beside.rs"]
+mod beside;
 #[path = "fuzz_tests/calls.rs"]
 mod calls;
 mod image;
@@ -137,6 +139,9 @@ pub(crate) enum Variant {
     /// The rows in groups by `id % 4`, each group's rows a keyed region nested in the
     /// group's occurrence.
     Nested,
+    /// The rows in a condition inside the one occurrence of an outer region, between two
+    /// texts. A relabel shows and hides the texts, and at times the rows.
+    Beside,
     /// The rows in a column its insets size, beside an item of declared height: a list
     /// that overflows the column is refused at layout, after the turn's writes.
     Shrink,
@@ -149,7 +154,7 @@ pub(crate) enum Variant {
     /// the rows' titles.
     Carried,
 }
-pub(crate) const VARIANTS: [Variant; 12] = [
+pub(crate) const VARIANTS: [Variant; 13] = [
     Variant::Rows,
     Variant::Keyed,
     Variant::Parent,
@@ -158,6 +163,7 @@ pub(crate) const VARIANTS: [Variant; 12] = [
     Variant::Trap,
     Variant::Wide,
     Variant::Nested,
+    Variant::Beside,
     Variant::Shrink,
     Variant::Calls,
     Variant::Routed,
@@ -242,6 +248,7 @@ pub(crate) fn source(v: Variant) -> String {
             ],
         ),
         Variant::Carried => carried::source(rows),
+        Variant::Beside => beside::source(),
         Variant::Nested => replaced(
             rows,
             &[
@@ -325,8 +332,10 @@ pub(crate) fn response(body: Vec<u8>) -> Reply {
 /// What the host and the session hold: the committed state a fresh session is brought to.
 #[derive(Clone, Debug, Default)]
 struct Model {
-    /// The list the region shows, `None` before the first reply.
+    /// The last accepted list, `None` before the first reply.
     list: Option<Vec<Row>>,
+    /// Whether the region that shows the list is out of the scene.
+    hidden: bool,
     /// Each shown row's presses, by id.
     counts: BTreeMap<i64, u32>,
     labels: u32,
@@ -339,7 +348,9 @@ struct Model {
 
 impl Model {
     fn shown(&self) -> &[Row] {
-        self.list.as_deref().unwrap_or(&[])
+        (self.list.as_deref())
+            .filter(|_| !self.hidden)
+            .unwrap_or(&[])
     }
     fn replace(&mut self, rows: Vec<Row>) {
         let ids: BTreeSet<i64> = rows.iter().map(|r| r.0).collect();
@@ -632,7 +643,7 @@ impl<'p> Live<'p> {
             Step::Relabel => {
                 let v = self.press("relabel".into());
                 if v == Some(Verdict::Accepted) {
-                    self.model.labels += 1;
+                    self.model.relabel(self.variant);
                 }
                 v
             }
@@ -908,6 +919,11 @@ impl<'p> Live<'p> {
             (Step::Press(_), _) => (1, 1, 4),
             // A navigation renders and reconciles no row.
             (Step::Open(_) | Step::Back | Step::Follow(_), _) => (0, 0, 4),
+            // The outer occurrence shows or hides its content, and renders its rows again.
+            (Step::Relabel, _) if self.variant == Variant::Beside => {
+                let n = self.model.list.as_ref().map_or(0, Vec::len) as u64;
+                (n + 1, n + 1, 6 * n + 16)
+            }
             (Step::Relabel | Step::Refresh | Step::Patched(_), _) => (0, 0, 4),
             (_, Some(new)) if self.variant == Variant::Nested => {
                 // Each group whose rows differ may render its node, and a nested region
@@ -1032,8 +1048,8 @@ fn kept_projection(e: &CoreEngine) -> Option<String> {
 }
 
 /// A fresh session brought to the model's state from nothing: opened, the shown list
-/// delivered as its first reply, each row pressed as often as the model says, the label
-/// changed as often, and only then settled, so that its one publication is a whole
+/// delivered as its first reply, the label changed and each row pressed as often as the
+/// model says, and only then settled, so that its one publication is a whole
 /// projection and shares no step with the structural builder. A seeded defect is seeded in
 /// it too, as a defect in the engine is in every session.
 fn cold(
@@ -1061,20 +1077,6 @@ fn cold(
             return Err(format!("the list reply: {v:?}"));
         }
     }
-    for (id, n) in &model.counts {
-        for _ in 0..*n {
-            let found = h.engine.sync(Question::Find {
-                test_id: format!("row-{id}"),
-            });
-            let Ok(Answered::Node(Some(node))) = found else {
-                return Err(format!("row-{id} is not shown"));
-            };
-            h.engine.post(Event::Press { node });
-            if h.engine.run() != Verdict::Accepted {
-                return Err(format!("pressing row-{id}"));
-            }
-        }
-    }
     for _ in 0..if variant == Variant::Styled {
         0
     } else {
@@ -1088,6 +1090,20 @@ fn cold(
         };
         h.engine.post(Event::Press { node });
         h.engine.run();
+    }
+    for (id, n) in &model.counts {
+        for _ in 0..*n {
+            let found = h.engine.sync(Question::Find {
+                test_id: format!("row-{id}"),
+            });
+            let Ok(Answered::Node(Some(node))) = found else {
+                return Err(format!("row-{id} is not shown"));
+            };
+            h.engine.post(Event::Press { node });
+            if h.engine.run() != Verdict::Accepted {
+                return Err(format!("pressing row-{id}"));
+            }
+        }
     }
     if h.engine.view.scene.based() {
         return Err("it was presented before its first publication".into());
@@ -1247,7 +1263,7 @@ fn propose(rng: &mut Rng, live: &Live<'_>, basis: &mut Vec<Row>, ids: &mut i64) 
             27..=28
                 if matches!(
                     live.variant,
-                    Variant::Parent | Variant::Styled | Variant::Carried
+                    Variant::Parent | Variant::Beside | Variant::Styled | Variant::Carried
                 ) =>
             {
                 Step::Relabel

@@ -117,6 +117,12 @@ fn told() -> String {
     replace(FIXTURE, &[(left, why), ("      if open:\n", head)])
 }
 
+/// The browser stores the answer for its next visit.
+fn kept() -> String {
+    let item = "as shape Product else empty()";
+    replace(FIXTURE, &[(item, &format!("{item} keep"))])
+}
+
 /// Enough view on the other route for a page to load that view by itself.
 fn split() -> String {
     let rows: String = (0..90)
@@ -176,6 +182,7 @@ fn publish_request_adoption() {
         ("shared", mutation(FIXTURE)),
         ("split", split()),
         ("told", told()),
+        ("kept", kept()),
     ] {
         let app = temp.path().join(name);
         fs::create_dir(&app).unwrap();
@@ -204,8 +211,16 @@ fn publish_request_adoption() {
             ("failed", "Lamp 7", 0),
             ("broken", "Lamp 7", 0),
             ("wide", "Lamp 7", 0),
+            ("private", "Lamp 7", 0),
+            ("linked", "Lamp 7", 0),
+            ("bare", "Lamp 7", 0),
         ] {
-            let answer = request::render_interactive(&server, "/products/7", LIMITS, |get| {
+            let url = match page {
+                "linked" => "/products/7?utm_source=mail",
+                "bare" => "/products/7?",
+                _ => "/products/7",
+            };
+            let answer = request::render_interactive(&server, url, LIMITS, |get| {
                 let (status, body) = match page {
                     "failed" if get.url.contains("/stock/") => {
                         (503, json!({"reason": "Sold out"}).to_string())
@@ -218,9 +233,13 @@ fn publish_request_adoption() {
                     }
                     _ => (200, body(get.url, value)),
                 };
+                let headers = match page {
+                    "private" => vec![("cache-control".into(), "no-store".into())],
+                    _ => vec![],
+                };
                 Ok(request::Upstream {
                     status,
-                    headers: vec![],
+                    headers,
                     body: Cursor::new(body.into_bytes()),
                 })
             })

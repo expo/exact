@@ -40,29 +40,32 @@ enum SceneFlag {
   static let fieldKey: UInt32 = 2
   static let focusable: UInt32 = 4
   static let fieldEditable: UInt32 = 8
+  static let keyCapture: UInt32 = 16
 }
 enum SceneKind: UInt32 { case box, field, canvas }
 struct ExactSceneNode {
   var node: UInt32 = 1
+  var generation: UInt32 = 1
   var flags = SceneFlag.fieldKey | SceneFlag.focusable
   var kind = SceneKind.box.rawValue
 }
+struct NativeTarget { let target = ExactSceneNode() }
 final class Snapshot {
   let hasModal = false
   func node(_: UInt32) -> ExactSceneNode? { ExactSceneNode() }
   func inert(_: UInt32) -> Bool { false }
   func displayNone(_: UInt32) -> Bool { false }
   func parent(_: UInt32) -> Int64 { -1 }
-  func nativeTarget(_ id: UInt32) -> UInt32? { id }
+  func nativeTarget(_ id: UInt32) -> NativeTarget? { NativeTarget() }
 }
 enum Input { case key }
 final class SessionView: UIView {
   var views: [UInt32: UIView] = [:]
   var snapshot: Snapshot? = Snapshot()
-  var heldKeys: [UIKeyboardHIDUsage: UInt32] = [:]
+  var heldKeys: [UIKeyboardHIDUsage: HeldKey] = [:]
   var mountedRoots: [UInt32] = []
   var heard: [String] = []
-  @discardableResult func nativeInput(_: UInt32, _: Input, value: String) -> Bool {
+  @discardableResult func nativeInput(_: NativeTarget, _: Input, value: String) -> Bool {
     heard.append(value.replacingOccurrences(of: "\n", with: " "))
     return true
   }
@@ -147,6 +150,29 @@ struct Repeat {
     _ = holding(box)
     _ = box.resignFirstResponder()
     check(clock.timers.isEmpty, "blur kept the held key")
+
+    let away = Surface()
+    let (left, _) = holding(away)
+    let screen = ScreenController()
+    screen.sessions = [left]
+    let front = KeyWindow()
+    front.rootViewController = screen
+    let observer = SessionView.releaseKeysWhenInactive(front)
+    let leaves = UIScene.willDeactivateNotification
+    NotificationCenter.default.post(name: leaves, object: nil)
+    check(left.heard == [first], "another scene released the key")
+    NotificationCenter.default.post(name: leaves, object: front.windowScene)
+    clock.move(by: 2)
+    check(
+      left.heard == [first, "\(first) up"], "an inactive scene kept its held key: \(left.heard)")
+    check(clock.timers.isEmpty, "an inactive scene kept a timer")
+    observer.map(NotificationCenter.default.removeObserver)
+
+    left.heard = []
+    away.keys.type("b")
+    check(
+      left.heard == ["b  false false", "b  false false up"],
+      "a software key did not go up: \(left.heard)")
     print("KEY_REPEAT_PASSED")
   }
 }

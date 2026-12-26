@@ -168,6 +168,12 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android transforms require --cfg exact_native --cfg exact_transforms"
     } else if !(native && cfg!(exact_gradients)) && link::plan_uses_gradient(plan) {
         "Android linear backgrounds require --cfg exact_native --cfg exact_gradients"
+    } else if !(native && cfg!(exact_inline_atoms)) && exact_core_plan::atom_faces(plan) {
+        "Android atomFaces require --cfg exact_native --cfg exact_inline_atoms"
+    } else if !(native && cfg!(exact_atom_press)) && exact_core_plan::atom_press(plan) {
+        "Android atompress requires --cfg exact_native --cfg exact_atom_press"
+    } else if let Err(error) = link::check_canvas_atoms(plan, cfg!(exact_tier2_text)) {
+        error
     } else if !(native && cfg!(exact_backdrop_blur)) && link::plan_uses_progressive_blur(plan) {
         "Android progressive-blur requires --cfg exact_native --cfg exact_backdrop_blur"
     } else if !(native && cfg!(exact_hrefs)) && link::plan_uses_hrefs(plan) {

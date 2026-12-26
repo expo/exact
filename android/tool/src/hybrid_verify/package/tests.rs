@@ -245,6 +245,28 @@ fn only_translucent_glass_selects_the_backdrop_renderer() {
 }
 
 #[test]
+fn only_a_text_with_faces_selects_the_pills() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let text = r#"text "Ask [Sam](who:1)" markup="markdown" atoms="who""#;
+    for (body, faces) in [
+        (text.to_owned(), false),
+        (format!("{text} atomFaces=[]"), true),
+    ] {
+        let source = format!("atom who link=\"who:\"\ncomponent Hello:\n  view:\n    {body}\n");
+        let plan = contract::compile(&source).unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("atoms/Atoms.kt"), faces, "{body}");
+        assert_eq!(has("AtomsStub.kt"), !faces, "{body}");
+        for name in ["images/ImageStore.kt", "paragraph/Paragraph.kt"] {
+            assert_eq!(has(name), faces, "{body}: {name}");
+        }
+    }
+}
+
+#[test]
 fn seeded_source_selects_visuals_independently() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);

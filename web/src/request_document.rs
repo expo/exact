@@ -1,6 +1,7 @@
 //! The interactive document of a request: the published page of its route, with the markup and
 //! the answers of the settled view (LLP 1153.004 §8).
 use super::*;
+use crate::routes::requests::GUARDED_REQUEST_HEAD;
 use crate::{plan::Facts, projection::Page, request_answers, route_documents};
 use exact_core_engine::DevStyleSnapshot;
 use exact_core_plan::WorkFailure;
@@ -28,6 +29,18 @@ pub(super) struct Shell {
     pub parts: [String; 4],
     classes: Vec<crate::css_sheet::Class>,
     pattern: bool,
+    guarded: bool,
+}
+
+/// `GUARDED_REQUEST_HEAD` with the address that the server decided for, as the browser spells it:
+/// `location.search` leaves out a lone `?`.
+fn hides_elsewhere(url: &str) -> String {
+    let at = match url.split_once('?') {
+        Some((path, "")) => path,
+        _ => url,
+    };
+    let tag = format!("<script data-exact-at=\"{}\">", projection::escape(at));
+    GUARDED_REQUEST_HEAD.replacen("<script>", &tag, 1)
 }
 
 impl Recipe {
@@ -103,7 +116,8 @@ impl Shell {
         if !recipe.reads {
             return Err(whole());
         }
-        let html = html.replacen(crate::routes::requests::GUARDED_HEAD, "", 1);
+        let guarded = html.contains(GUARDED_REQUEST_HEAD);
+        let html = html.replacen(GUARDED_REQUEST_HEAD, "", 1);
         let (before, rest) = html.split_once("<title>").ok_or_else(whole)?;
         let (title, rest) = rest.split_once("</title>").ok_or_else(whole)?;
         let (head, body) = rest.split_once("</head><body").ok_or_else(whole)?;
@@ -117,6 +131,7 @@ impl Shell {
             classes: census.css_sheet.classes_in(head),
             pattern: shared.shells.contains(file)
                 || !plan.query_params.is_empty() && !url.contains('?'),
+            guarded,
         };
         let view = plan.boot(url).map_err(|d| d.message)?;
         let page = recipe.page(&view, shared.routes, &shell)?;
@@ -142,18 +157,20 @@ impl Shell {
         recipe: &Recipe,
         settled: &DevStyleSnapshot,
         documents: &[(String, String)],
-        url: &str,
+        (requested, url): (&str, &str),
         answers: Answers,
     ) -> Result<Answer, Answer> {
         let page = recipe
             .page(settled, documents, self)
             .map_err(Answer::refused)?;
         let [title, metadata, markup, scripts] = &self.parts;
-        let html: [&str; 8] = [
+        let hides = self.guarded.then(|| hides_elsewhere(requested));
+        let html: [&str; 9] = [
             title,
             &recipe.title(&page),
             metadata,
             &crate::head::tags(&page.head),
+            hides.as_deref().unwrap_or_default(),
             markup,
             &page.html,
             &answers.script(&recipe.digest, url),
@@ -175,14 +192,28 @@ pub(super) struct Answers {
     failure_reads: BTreeSet<usize>,
 }
 
-/// What the document says of `reply` if it gives a value ([`Answers::keep`]).
-pub(super) fn sent(reply: &Reply) -> serde_json::Value {
+/// What the document says of `reply` if it gives a value ([`Answers::keep`]). For a `keep`
+/// resource it adds the headers that decide whether the browser may store the answer.
+pub(super) fn sent(plan: &exact_plan::Plan, request: &Request, reply: &Reply) -> serde_json::Value {
     match reply {
         Reply::Response {
             status: status @ 200..=299,
             body,
-            ..
-        } => json!({"status": status, "body": String::from_utf8_lossy(body)}),
+            headers,
+        } => {
+            let mut sent = json!({"status": status, "body": String::from_utf8_lossy(body)});
+            let mut rows = plan.resources.iter();
+            if rows.any(|row| row.keep && plan.str(row.name) == request.target) {
+                for (key, header) in [("cc", "cache-control"), ("vary", "vary")] {
+                    let named = headers
+                        .iter()
+                        .filter(|(name, _)| name.eq_ignore_ascii_case(header));
+                    let values: Vec<_> = named.map(|(_, value)| value.as_str()).collect();
+                    sent[key] = json!(values.join(","));
+                }
+            }
+            sent
+        }
         Reply::Response { status, .. } => json!({"status": status}),
         Reply::Failed { kind, .. } => json!({"kind": format!("{kind:?}")}),
         Reply::Called(_) | Reply::Durable(_) => unreachable!("a request reads over HTTP"),
@@ -197,9 +228,16 @@ impl Answers {
         }
     }
 
-    /// Whether a reply is too long to send twice. The browser asks for it.
-    pub(super) fn leaves_out(&mut self, request: &Request, reply: &Reply) -> bool {
-        let long = matches!(reply, Reply::Response { body, .. } if body.len() > ANSWER_BYTES);
+    /// Whether an answer is too long to send twice. The browser asks for it. The document holds no
+    /// body of a failure, so one of any length stays.
+    pub(super) fn leaves_out(
+        &mut self,
+        engine: &mut CoreEngine,
+        request: &Request,
+        reply: &Reply,
+    ) -> bool {
+        let long = matches!(reply, Reply::Response { status: 200..=299, body, .. }
+            if body.len() > ANSWER_BYTES && engine.reads_body(&request.capability, body));
         if long {
             self.left_out.insert(request.target.clone());
         }

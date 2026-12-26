@@ -107,5 +107,5 @@ function commandTargets({nodes,rows},key){
     if(/*control.check-aria*/parent.getAttribute('aria-hidden')==='true'){/*control.focus-hidden*/}
     if(parent===r)break;
   }
-  /*control.target-action*/node.focus?.();
+  /*control.target-action*//*focus-claim{*/r._claim=true;/*}else{*//*}focus-claim*/node.focus?.();
 }

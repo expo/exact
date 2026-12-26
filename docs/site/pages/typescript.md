@@ -216,7 +216,7 @@ export function session(): Promise<number> {
 }
 ```
 
-The sources of an actor share one request at a time. Join its promise or await it before starting another. Use `await fetch(url, {})` for a GET. The options also accept string headers and a text or binary body. The reply contains `status`, lowercase `headers` and the complete `body` as an `ArrayBuffer`. The client can answer other calls while it waits. Resetting navigation, closing the session or replacing the code cancels the request. Losing one caller leaves a shared refresh running. A cancelled write may already have reached the server.
+Together, the sources of an actor can have eight requests out. A ninth `fetch` throws until one of them ends. Each promise settles when its own reply comes, so a later request can finish first. Every body is in memory as a whole, and one that does not fit beside the others is rejected with a `RangeError`, so load large files one after another. Use `await fetch(url, {})` for a GET. The options also accept string headers and a text or binary body. The reply contains `status`, lowercase `headers` and the complete `body` as an `ArrayBuffer`. The client can answer other calls while it waits. Resetting navigation, closing the session or replacing the code cancels its requests. Losing one caller leaves a shared refresh running. A cancelled write may already have reached the server.
 
 The actor returns one answer per call. It has no sockets or timers. Save anything you need after a restart separately.
 
@@ -473,7 +473,7 @@ export function sendPart(url: string, path: string, start: number, end: number):
 
 While an ordinary function sends a file, the other functions in `app.ts` wait for it. Send a large file in parts of a few megabytes, each from its own `send`. Show progress by counting the finished parts, and send only the failed part again.
 
-In an app with `dataActor`, the other functions keep running. While `await fetch(…)` sends a file, `uploadProgress()` from `exact:http` returns `{ loaded, total }` in bytes of the part. Return it from another source of the actor, and refresh that resource from an [`every` task](contract.md#timers).
+In an app with `dataActor`, the other functions keep running. While `await fetch(…)` sends a file, `uploadProgress()` from `exact:http` returns `{ loaded, total }` in bytes of the part. When several files are on their way, it adds them up. Return it from another source of the actor, and refresh that resource from an [`every` task](contract.md#timers).
 
 `exact open` and `exact test` have no app files to send. On the web, slice the `File` in a page module.
 

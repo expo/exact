@@ -86,6 +86,7 @@ library! {
     webkit_response_policy_decision_is_main_frame_main_resource(Obj) -> gboolean;
     webkit_response_policy_decision_is_mime_type_supported(Obj) -> gboolean;
     webkit_uri_request_get_uri(Obj) -> Text;
+    webkit_uri_request_get_http_method(Obj) -> Text;
     #[cfg(feature = "guest-trial")]
     webkit_web_context_new() -> Obj;
     #[cfg(feature = "guest-trial")]
@@ -126,6 +127,7 @@ library! {
 
 /// `WebKitPolicyDecisionType`
 pub const NAVIGATION: i32 = 0;
+pub const NEW_WINDOW: i32 = 1;
 pub const RESPONSE: i32 = 2;
 
 /// `WebKitLoadEvent`
@@ -138,6 +140,7 @@ pub struct Step {
     pub gesture: bool,
     pub link: bool,
     pub redirect: bool,
+    pub get: bool,
 }
 
 /// What a server has answered with, and whether it is the page itself.
@@ -387,19 +390,27 @@ impl WebKit {
 
     /// What a decision about a navigation or a new window asks.
     pub fn step(&self, decision: &Object) -> Step {
-        unsafe {
-            let action =
-                (self.webkit_navigation_policy_decision_get_navigation_action)(raw(decision));
-            let request = (self.webkit_navigation_action_get_request)(action);
-            const LINK_CLICKED: i32 = 0;
-            let address: Option<String> =
-                from_glib_none((self.webkit_uri_request_get_uri)(request));
-            Step {
-                address: address.unwrap_or_default(),
-                gesture: from_glib((self.webkit_navigation_action_is_user_gesture)(action)),
-                link: (self.webkit_navigation_action_get_navigation_type)(action) == LINK_CLICKED,
-                redirect: from_glib((self.webkit_navigation_action_is_redirect)(action)),
-            }
+        let action = self.webkit_navigation_policy_decision_get_navigation_action;
+        unsafe { self.read(action(raw(decision))) }
+    }
+
+    /// What a page asks that calls `window.open`.
+    pub fn action(&self, value: &Value) -> Step {
+        unsafe { self.read(g_value_get_boxed(value.to_glib_none().0)) }
+    }
+
+    unsafe fn read(&self, action: gpointer) -> Step {
+        const LINK_CLICKED: i32 = 0;
+        let request = (self.webkit_navigation_action_get_request)(action);
+        let address: Option<String> = from_glib_none((self.webkit_uri_request_get_uri)(request));
+        let method: Option<String> =
+            from_glib_none((self.webkit_uri_request_get_http_method)(request));
+        Step {
+            address: address.unwrap_or_default(),
+            gesture: from_glib((self.webkit_navigation_action_is_user_gesture)(action)),
+            link: (self.webkit_navigation_action_get_navigation_type)(action) == LINK_CLICKED,
+            redirect: from_glib((self.webkit_navigation_action_is_redirect)(action)),
+            get: method.is_none_or(|method| method == "GET"),
         }
     }
 

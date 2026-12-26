@@ -1,5 +1,5 @@
-# Exports the module inputs that a Play worker needs to $play_input. `build.sh` sources this file.
-# The export gets its name once it has passed the check.
+# Exports the module inputs that a Play worker needs to $play_input. `package-apk.sh` sources this
+# file. The export gets its name once it has passed the check.
 play_output=$play_input
 play_input=$stage/play
 

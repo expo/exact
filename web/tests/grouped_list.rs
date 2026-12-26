@@ -505,6 +505,47 @@ component App:
             .into(),
         );
         emit(
+            format!("footer-role-{development}"),
+            r#"component App:
+  state listed = true
+  state hint = false
+  action toggle:
+    listed = !listed
+  action help:
+    hint = !hint
+  view:
+    main:
+      button "Toggle" press=toggle testId="toggle"
+      button "Help" press=help testId="help"
+      list listStyle="inset-grouped" role=(listed ? "list" : "group"):
+        section:
+          row:
+            text "Name"
+          footer:
+            if hint:
+              text "Enter a name"
+"#
+            .into(),
+        );
+        emit(
+            format!("footer-{development}"),
+            r#"component App:
+  state name = ""
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row testId="named":
+          input bind=name aria-label="Deck name" testId="field"
+        footer:
+          if name == "":
+            text "Enter a deck name"
+      section:
+        row testId="next":
+          text "Review settings"
+"#
+            .into(),
+        );
+        emit(
             format!("symbols-{development}"),
             r#"component App:
   state presses = 0

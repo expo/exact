@@ -257,3 +257,14 @@ fn a_paragraph_that_owns_its_selection_takes_touches() {
         assert!(out.contains(&expected), "{source}");
     }
 }
+
+#[test]
+fn a_symbol_in_a_paragraph_selects_its_room() {
+    let hints = |parent: &str| {
+        let source = format!(
+            "component App:\n  view:\n    {parent}:\n      text \"Uses \"\n      image \"symbol:star\" width=12 height=10 aria-hidden=true\n"
+        );
+        crate::selection::native_hints(&contract::compile(&source).unwrap())
+    };
+    assert!(hints("text") && !hints("row"));
+}
