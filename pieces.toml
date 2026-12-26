@@ -934,6 +934,12 @@ grow = [
   [46, "A command's target can be several files, in the parser, the help text and the schema"],
   [12, "An iOS or macOS app with signed updates draws each svg in the shape of the plan that runs, and it refuses an update whose drawings or font table it cannot take, by name."],
   [1, "Compare a box in a test with where another one was. A test can keep a box under a name with `remember layout \"guide\" as safe` and read it later in `expect layout`, on either side:"],
+  [5, "Report what is under a point, and what is in view, on the web."],
+  [11, "Follow the scene in `exactPage()`, and run a granted module at launch."],
+  [4, "Allow status items with Rust packages, collections and accounts on Linux."],
+  [22, "Let signed updates use any expression, by a setting."],
+  [9, "Show a page in an `iframe` on the Linux desktop."],
+  [7, "Blur images on Android and keep detail in thumbnails."],
 ]
 
 [[piece]]
@@ -1001,6 +1007,7 @@ grow = [
   [45, "Read accessible names by paragraph and let a descendant label replace its subtree in the shared walk (LLP 1172.023.000 R8)."],
   [83, "Resolve navigation history and document titles with shared scope and tie rules, including nested visit and removal checks (LLP 1172.023.000 R8)."],
   [141, "When an app opens a long page on iOS, the scene holds back the rows far below the screen and hands them out in parts that a frame can take, so the page starts to move at once."],
+  [4, "Replace a text range only while its text is unchanged."],
 ]
 
 [[piece]]
@@ -1105,6 +1112,9 @@ grow = [
   [38, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
   [6, "Divide the check of an app for the prebuilt iOS host by topic. `apple/stamp/src/classify.rs` held 1,481 of the 1,500 lines that a file may have."],
   [122, "Write the iOS preview archive on Linux as on macOS. `exact build ios --profile app-drop --unsigned` was refused on Linux, because `ditto` made the IPA."],
+  [2, "Follow the scene in `exactPage()`, and run a granted module at launch."],
+  [1, "Accept a package that only the file of another platform uses."],
+  [3, "Sign CloudKit for an iOS module that requires it."],
 ]
 
 [[piece]]
@@ -2218,6 +2228,23 @@ grow = [
   [129, "An iOS or macOS app with signed updates draws each svg in the shape of the plan that runs, and it refuses an update whose drawings or font table it cannot take, by name."],
   [2, "A package view on iOS and macOS receives a prop that is one of several names."],
   [290, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
+  [418, "Send hardware keys to a focused canvas or box on iOS."],
+  [16, "Show each route header and bottom toolbar in the bars of every iOS app."],
+  [75, "Give each visit its own list selection."],
+  [104, "Fill an iOS sheet with the colour of its page."],
+  [206, "Follow the scene in `exactPage()`, and run a granted module at launch."],
+  [223, "Make room beside inline elements, and press and select them."],
+  [1, "Accept a package that only the file of another platform uses."],
+  [82, "Build the iOS canvas product from an app's own data crate."],
+  [56, "Hear a second tap on a segment, and follow the iPad pointer."],
+  [74, "Let signed updates use any expression, by a setting."],
+  [255, "Replace a text range only while its text is unchanged."],
+  [3, "Sign CloudKit for an iOS module that requires it."],
+  [19, "Keep an iOS app responsive when it pushes a page with a large title."],
+  [118, "Complete the controls of the search field in an iOS header."],
+  [47, "Place a focused field again when its sheet grows."],
+  [2, "Show a page or a Mac window full screen from a press."],
+  [30, "Match the corners and footers of UIKit's inset-grouped lists."],
 ]
 
 [[piece]]
@@ -2347,6 +2374,12 @@ grow = [
   [195, "A test signs in a named person on its server, and that person's later requests in the test carry the cookies the server set."],
   [375, "One test command runs many files and folders, builds or publishes each app once and reports each file by itself"],
   [104, "Compare a box in a test with where another one was. A test can keep a box under a name with `remember layout \"guide\" as safe` and read it later in `expect layout`, on either side:"],
+  [1, "Open an app that imports a package with a development build."],
+  [102, "Inspect and edit the file that a platform selects."],
+  [15, "Play the events of a stream that opens during a test step."],
+  [130, "Move the clock of an open web page."],
+  [1, "End a test step in which two streams open each other."],
+  [73, "Answer the requests of app.ts in a session of `exact open`."],
 ]
 
 [[piece]]
@@ -3464,6 +3497,24 @@ grow = [
   [4, "Give the reading of a site its own file in the engine. `engine/core-engine/src/publication.rs` stood at 1,405 lines and changes often."],
   [5, "The Mac shows the root tabs of an app in the sidebar of its window, with keyboard and accessibility selection."],
   [51, "A column with system spacing sees through the stacks in it."],
+  [21, "Send hardware keys to a focused canvas or box on iOS."],
+  [150, "Give each visit its own list selection."],
+  [32, "Let the button of a grouped list turn destructive while the app runs."],
+  [42, "Report every pointer, hover, the direction and the visual viewport."],
+  [56, "Give one stream value to all its readers in one turn."],
+  [52, "Make room beside inline elements, and press and select them."],
+  [23, "Pass the answer of any mutation to `then`, and compute an interval."],
+  [78, "Build the iOS canvas product from an app's own data crate."],
+  [42, "Allow status items with Rust packages, collections and accounts on Linux."],
+  [132, "Let signed updates use any expression, by a setting."],
+  [24, "Bring Android popovers and sheets in line with the browser."],
+  [210, "Replace a text range only while its text is unchanged."],
+  [16, "Link route reads with the routes that need them."],
+  [24, "Show a page in an `iframe` on the Linux desktop."],
+  [44, "Blur images on Android and keep detail in thumbnails."],
+  [54, "Complete the controls of the search field in an iOS header."],
+  [17, "Show a page or a Mac window full screen from a press."],
+  [3, "Match the corners and footers of UIKit's inset-grouped lists."],
 ]
 
 [[piece]]
@@ -3709,6 +3760,9 @@ check = "cargo test -p exact-svg-parse"
 seeded = "cargo test -p exact-svg-parse seeded_"
 interface = "svg-parse/src/lib.rs"
 ceiling = 1269
+grow = [
+  [78, "Take CSS transform lists on a box."],
+]
 
 [[piece]]
 path = "tools"
@@ -3887,6 +3941,7 @@ grow = [
     [202, "Reuse bounded CPU stroke coverage and test invalidation and eviction (LLP 1187 D5)."],
     [31, "Retain a single overlay replay through completion (LLP 1231.000 D11)."],
   [949, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
+  [217, "Draw a WGSL fragment shader in a canvas on the web."],
 ]
 
 [[piece]]
@@ -4059,6 +4114,7 @@ grow = [
   [1, "An Android app can play, schedule and change its own short sounds."],
   [27, "Allow the loader of an app's own provider in the reload policy. The provider that an author writes in Rust for a desktop app is a library in the program's folder, which the program loads."],
   [199, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
+  [17, "Check the one system library that the Linux host's web view opens."],
 ]
 
 [[piece]]
@@ -4514,6 +4570,7 @@ grow = [
   [119, "A flex line, a dropped grid and a paragraph with many spans or a directional override are laid out in parts, so that no call grows with their size."],
   [2, "Lay out one text of a long column, not all of them. A text that wraps onto another line in a column had every row of the column asked again: 10,002 questions at 10,000 rows instead of 3."],
   [4, "A refused turn also undoes the edits of a new box whose parent was removed in the same turn."],
+  [360, "Lay out containers with an order in one pass, and ask less after an edit."],
 ]
 
 [[piece]]
@@ -4659,6 +4716,8 @@ grow = [
   [3, "A button with a subtitle is measured again when its size, or the text size of the second line, changes."],
   [96, "Read no list row to find the pages of a stack. Every page change looked for the mounted pages, outlets, split placeholders and their presentations by reading each mounted node."],
   [62, "Make the sets of pages and names only where a scene has them. Every session paid about 8 KB for the sets that name a scene's pages and its nodes with an `id`, also an app that has neither."],
+  [112, "Make room beside inline elements, and press and select them."],
+  [1, "Match the corners and footers of UIKit's inset-grouped lists."],
 ]
 
 [[piece]]
@@ -4810,6 +4869,11 @@ grow = [
   [195, "Map markers can be pictures of the app, stand beside their place and give way to more important ones, on MapKit and on the web map."],
   [275, "The scanner's web view reads codes from the camera and carries its own decoder worker, which an app without the view does not load."],
   [6, "Say that a type or use written below module: belongs above it."],
+  [78, "Keep module ids distinct in Kotlin, Rust and TypeScript."],
+  [278, "Draw a WGSL fragment shader in a canvas on the web."],
+  [7, "Follow the scene in `exactPage()`, and run a granted module at launch."],
+  [2, "Build the iOS canvas product from an app's own data crate."],
+  [55, "Sign CloudKit for an iOS module that requires it."],
 ]
 
 [[piece]]
@@ -5015,6 +5079,7 @@ grow = [
   [3, "A declared sound repeats without a gap until it is stopped or its page is left, on the web, iOS, macOS and Android."],
   [67, "Send an app file or a range of it from exact:http on Android. `exactBodyFrom` of `fetch` was refused on Android."],
   [34, "Open a dialog from a menu item on every host. An item of an iOS menu can carry `commandfor` and `command=\"show-modal\"`."],
+  [36, "Blur images on Android and keep detail in thumbnails."],
 ]
 
 [[piece]]
@@ -5098,6 +5163,7 @@ grow = [
   [6, "An Android app sends requests from app.ts through `exact:http`: a worker thread with its own VM keeps the page answering, and each hop is one connection to the address that the grants allowed. The Android build learns from the app's bytecode whether app.ts sends requests, so that only such an app gets the HTTP client."],
   [8, "An app can let a person choose contacts in the system's picker on iOS, Android and the web, and receives only the names, numbers and addresses that the person chose."],
   [2, "Send an app file or a range of it from exact:http on Android. `exactBodyFrom` of `fetch` was refused on Android."],
+  [12, "Keep module ids distinct in Kotlin, Rust and TypeScript."],
 ]
 
 [[piece]]
@@ -5404,6 +5470,10 @@ check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
 ceiling = 1384
+grow = [
+  [4, "Show a page in an `iframe` on the Linux desktop."],
+  [1, "Match the corners and footers of UIKit's inset-grouped lists."],
+]
 
 [[piece]]
 path = "host/windows/app"
@@ -5623,6 +5693,7 @@ grow = [
   [211, "Decoding a JPEG in strips at the size of its box, so a 48 megapixel phone photo opens within the memory limit on Windows and Linux; asked for in an issue."],
   [132, "The host keeps the shape of a page at WM_SIZING for an app that installs a module."],
   [3, "Put the Windows engine thread and the frame turn where they belong. `host/windows/src/win32.rs` (1,451 lines) and `host/windows/src/lib.rs` (1,405) had little room left."],
+  [137, "Let assistive tools scroll one pane of an app."],
 ]
 
 [[piece]]
@@ -5987,6 +6058,10 @@ grow = [
   [32, "Apply maxlength in the fields of the Linux desktop and the terminal. `exact check linux` refused `maxlength`, and a terminal app ignored it, so an app had to check the length of a field itself on both."],
   [183, "An app sends an app file, or a range of it, as a request body on Linux and Windows without holding it in memory: host/linux opens the files that the app can name, those in its folder and those a person picked, and streams them, and host/windows/app names its folder."],
   [30, "Give the gestures and the menus of the Linux host their own files. `host/linux/src/host.rs` held 1,461 of the 1,500 lines that a file may have."],
+  [7, "Let assistive tools scroll one pane of an app."],
+  [184, "Open and close a section with `details` and `summary` on Linux."],
+  [254, "Allow status items with Rust packages, collections and accounts on Linux."],
+  [827, "Show a page in an `iframe` on the Linux desktop."],
 ]
 
 [[piece]]
@@ -6101,6 +6176,10 @@ grow = [
   [1, "Apply maxlength in the fields of the Linux desktop and the terminal. `exact check linux` refused `maxlength`, and a terminal app ignored it, so an app had to check the length of a field itself on both."],
   [4, "Give the installed file of a Linux app its own source file. `host/linux/api/src/lib.rs` stood at 1,433 lines and changes often."],
   [3, "Linux admits a tab placement that can only ask for a sidebar or for nothing, and draws the row."],
+  [2, "Open and close a section with `details` and `summary` on Linux."],
+  [28, "Allow status items with Rust packages, collections and accounts on Linux."],
+  [45, "Show a page in an `iframe` on the Linux desktop."],
+  [4, "Match the corners and footers of UIKit's inset-grouped lists."],
 ]
 
 [[piece]]
@@ -6695,6 +6774,13 @@ grow = [
   [29, "An iOS or macOS app with signed updates draws each svg in the shape of the plan that runs, and it refuses an update whose drawings or font table it cannot take, by name."],
   [284, "The Mac shows the root tabs of an app in the sidebar of its window, with keyboard and accessibility selection."],
   [3, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
+  [6, "Keep the macOS dialog and menu links in their own file."],
+  [1, "Follow the scene in `exactPage()`, and run a granted module at launch."],
+  [35, "Make room beside inline elements, and press and select them."],
+  [7, "Let signed updates use any expression, by a setting."],
+  [146, "Replace a text range only while its text is unchanged."],
+  [2, "Complete the controls of the search field in an iOS header."],
+  [32, "Show a page or a Mac window full screen from a press."],
 ]
 
 [[piece]]
@@ -6773,7 +6859,10 @@ check = "cargo test -p exact-origin-state"
 seeded = "cargo test -p exact-origin-state seeded_"
 interface = "engine/origin-state/src/lib.rs"
 ceiling = 3270
-grow = [[12, "Every native host draws a seed for `exactTime()` at launch, as the web does."]]
+grow = [
+  [12, "Every native host draws a seed for `exactTime()` at launch, as the web does."],
+  [1, "Report every pointer, hover, the direction and the visual viewport."],
+]
 
 [[piece]]
 path = "game/fixtures/vector-swarm"
