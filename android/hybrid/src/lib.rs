@@ -1046,9 +1046,10 @@ impl Session {
             // The movement's last report can have published a revision the canvas has not shown.
             let h = self.snapshot.header;
             let at = Target::new(h.revision, node, generation);
-            let (record, _) =
+            let (mut record, _) =
                 exact_engine_api::scroll_observation(h.session, h.generation, at, 0., 0., true);
             let value = value.into_bytes();
+            record.value_count = value.len() as u32;
             return self.post_one(Event::Observed { record, value }, now_ms);
         }
         #[cfg(exact_native)]

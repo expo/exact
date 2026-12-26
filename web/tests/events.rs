@@ -236,6 +236,31 @@ fn event_payloads_only_require_a_picker_for_a_drop_that_takes_files() {
 }
 
 #[test]
+fn a_rows_toggle_is_refused_where_it_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.rows","name":"Rows"}}"#,
+    )
+    .unwrap();
+    let source = r#"component App:
+  state shown = false
+  action remove:
+    shown = false
+  action swiped(event: ToggleEvent):
+    shown = event.newState == "open"
+  view:
+    column:
+      row delete=remove toggle=swiped:
+        text `${shown}`
+"#;
+    let findings = exact_static_web::check_source(&dir.path().join("app.contract"), source);
+    let refused =
+        |d: &exact_diag::Diagnostic| d.message.contains("reports no `toggle`") && d.range.is_some();
+    assert!(findings.iter().any(refused), "{findings:?}");
+}
+
+#[test]
 fn event_payloads_of_a_drag_need_a_drop_action() {
     let entry = root().join("apps/web-fixture/events/app.contract");
     let source = |events: &str| {

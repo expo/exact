@@ -473,7 +473,7 @@ internal class ScrollOwner(node: SceneNode, val throughFade: Boolean = false, va
 // A distant write can leave all mounted rows outside the viewport. Queue
 // the owner so a reveal in this publication can still change its offset.
 internal fun SceneState.queueScrollWrites(
-    pending: LinkedHashMap<Int, ScrollOwner>?, root: Int,
+    pending: LinkedHashMap<Int, ScrollOwner>?, root: Int, onWrite: (SceneNode) -> Unit = {},
 ): LinkedHashMap<Int, ScrollOwner>? {
     var reports = pending
     for ((id, request) in scrollRequests ?: return reports) {
@@ -485,6 +485,7 @@ internal fun SceneState.queueScrollWrites(
         if (LIST_PLACEMENT && !node.reportsScrollX && placements.owns(node)) continue
         if (reports == null) reports = LinkedHashMap()
         reports[id] = ScrollOwner(node, settled = true)
+        onWrite(node)
     }
     return reports
 }

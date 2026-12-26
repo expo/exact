@@ -694,10 +694,13 @@ internal class CanvasScrollReports(
         pendingScrolls?.values?.removeAll { scene.replaceDeferredScroll(it.id, it.generation, it.across) }
     }
 
-    fun queueWrites(root: Int) {
-        pendingScrolls = scene.queueScrollWrites(pendingScrolls, root)
+    /** Whether an offset that the app wrote is the first to owe a `scrollend`. */
+    fun queueWrites(root: Int): Boolean {
+        var owes = false
+        pendingScrolls = scene.queueScrollWrites(pendingScrolls, root) { owes = moved(it) || owes }
         deferred = deferred?.takeUnless { pendingScrolls?.containsKey(it.id) == true }
         writesQueuedAt = scene.applyStamp
+        return owes
     }
 
     fun discardDeferred(id: Int) {

@@ -702,6 +702,36 @@ fn android_takes_a_cards_delete_and_no_authored_swipe_group() {
     }
 }
 
+/// LLP 1263.004 D14: only Android reports a row's swipe, and it reports nothing else as `toggle`.
+#[test]
+fn a_swipes_toggle_is_named_on_each_host_that_does_not_report_it() {
+    use AdmissionHost::*;
+    let row = "column delete=go toggle=changed:\n        text \"Card\"";
+    let popover = "column id=\"menu\" popover=\"auto\" toggle=changed:\n        text \"Menu\"";
+    for (view, host, refused) in [
+        (row, AndroidCanvas, None),
+        (row, UIKit, Some("handlers.swipe-toggle")),
+        (row, AppKit, Some("handlers.swipe-toggle")),
+        (row, Gtk, Some("handlers.event.toggle")),
+        (popover, AndroidCanvas, Some("handlers.toggle-target")),
+        (popover, UIKit, Some("handlers.toggle-target")),
+        (popover, Gtk, Some("handlers.event.toggle")),
+    ] {
+        let source = format!(
+            "component App:\n  state shown = false\n  action go:\n    shown = false\n  action changed(e: ToggleEvent):\n    shown = e.newState == \"open\"\n  view:\n    column width=390 height=600:\n      {view}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(presentation::has_swipe_toggles(&plan), view == row);
+        let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+        let named = report.missing.keys().filter(|k| k.contains("toggle"));
+        assert_eq!(
+            named.map(String::as_str).collect::<Vec<_>>(),
+            refused.into_iter().collect::<Vec<_>>(),
+            "{view}"
+        );
+    }
+}
+
 #[test]
 fn android_open_url_and_share_need_the_command_drain() {
     let compile = |command: &str| {

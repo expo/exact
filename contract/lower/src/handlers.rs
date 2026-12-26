@@ -6,12 +6,13 @@ use contract_syntax::{Attr, Expr};
 use contract_types::{Scope, Ty};
 use exact_plan::{ActionsId, Code, EventKind};
 
-/// `toggle` written on an element with no `popover`. HTML fires `toggle` at
-/// a popover as it opens or closes, never at the button that opens it, and
-/// every host dispatches it only to an element with `popover`, so here the
-/// handler would never run. On a `button` it would also cost the button
-/// its native face: a native button takes no `toggle` (LLP 1069.011 D5).
-/// The search of a route's header opens and closes too (LLP 1263.002 D1).
+/// `toggle` written on an element that neither opens nor closes. HTML fires
+/// `toggle` at a popover as it opens or closes, never at the button that
+/// opens it, so on another element the handler would never run. On a `button`
+/// it would also cost the button its native face: a native button takes no
+/// `toggle` (LLP 1069.011 D5). The search of a route's header opens and
+/// closes too (LLP 1263.002 D1), and so do a row's swipe actions
+/// (LLP 1263.004 D14).
 pub(crate) fn unheard_toggle(
     tag: &str,
     attrs: &[Attr],
@@ -20,6 +21,7 @@ pub(crate) fn unheard_toggle(
 ) -> Option<LowerError> {
     if a.name != "toggle"
         || attrs.iter().any(|a| a.name == "popover")
+        || crate::swipe_rows::opens(attrs)
         || in_header && crate::search::is_search(tag, attrs)
     {
         return None;
@@ -30,12 +32,14 @@ pub(crate) fn unheard_toggle(
         "a `summary` runs the `toggle` of its `details`"
     } else if tag == "dialog" {
         "a `dialog` says it closed with `close`"
+    } else if attrs.iter().any(|a| a.name.starts_with("swipe")) {
+        "a `scroll` says that its swipe actions opened when it names them with `SwipeActions(ids=[…])`"
     } else {
         "to act when it is pressed, use `press`"
     };
     Some(LowerError {
         id: "lower-handler-tag",
-        message: format!("`toggle` fires at a popover or a `details` as it opens or closes (HTML's `ToggleEvent`), never at the button that opens it, and this `{tag}` has no `popover`, so its `toggle` would never run. Write `toggle=` on the element with `popover` or on the `details` (its `newState` says which way it went); {instead}"),
+        message: format!("`toggle` fires at a popover, a `details` or a row's swipe actions as they open or close (HTML's `ToggleEvent`), never at the button that opens them, and this `{tag}` is none of these, so its `toggle` would never run. Write `toggle=` on the element with `popover`, on the `details`, or on the row with `delete=` (its `newState` says which way it went); {instead}"),
         span: a.span,
     })
 }

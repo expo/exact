@@ -698,6 +698,29 @@ pub fn optional_sidebar(plan: &Plan, b: &BindingsRow) -> bool {
         })
 }
 
+/// Whether `node` is the scroll of a row's swipe actions.
+pub fn has_swipe(plan: &Plan, node: &NodesRow) -> bool {
+    node_bindings(plan, node).any(|b| b.is_prop(PropId::SwipeContent))
+}
+
+/// The place of the content among the children of a row's swipe, whose leading buttons come first.
+pub fn swipe_content(plan: &Plan, id: exact_plan::NodesId) -> Option<usize> {
+    let node = plan.node(id);
+    has_swipe(plan, &node).then(|| {
+        let groups = node_bindings(plan, &node).filter_map(|b| swipe_group(plan, &b));
+        groups.map(|group| group as usize >> 11).sum()
+    })
+}
+
+/// Whether a row hears its swipe actions open and close.
+pub fn has_swipe_toggles(plan: &Plan) -> bool {
+    let hears = |n: &NodesRow| {
+        let toggle = exact_plan::EventKind::Toggle;
+        n.handlers.iter().any(|h| plan.handler(h).event == toggle)
+    };
+    plan.nodes.iter().any(|n| hears(&n) && has_swipe(plan, &n))
+}
+
 pub fn has_swipe_groups(plan: &Plan) -> bool {
     plan.bindings
         .iter()

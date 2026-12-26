@@ -325,7 +325,7 @@ class ExactCanvasView(
         if (flinging || wheeling) scene.interruptScroll(
             activeScrollId, activeScrollAxis == SCROLL_AXIS_X, LIST_REVEALS && downHit?.landing != null, ::stopScroll,
         )
-        reports.queueWrites(renderRootOverride)
+        if (reports.queueWrites(renderRootOverride)) post { if (!isScrolling) reports.end() }
     }
 
     internal fun revealRows(buf: java.nio.ByteBuffer, finalBatch: Boolean) {

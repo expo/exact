@@ -729,6 +729,10 @@ also waits for a choice. A string such as `swipeTrailing="reset delete"`
 keeps its reveal-only behavior. VoiceOver offers each enabled button as a
 custom action on the content.
 
+On Android, `toggle=` on a row with `delete=` says when Delete opens and closes:
+`toggle=swiped(item)` with `action swiped(item: string, event: ToggleEvent)`, where
+`event.newState` is `"open"` or `"closed"`. The other hosts refuse it there.
+
 More: docs/recipes/list-rows.md (search, filter, the long-press menu)
 
 ## task: a timer, once or repeating (every, after)
