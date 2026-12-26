@@ -1,7 +1,8 @@
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 import {tool} from '../../../tools/browser/paths.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -31,6 +32,36 @@ export async function publishedPage(app, site, browser, {env = process.env, flag
   if (init) await page.addInitScript(init);
   await page.goto('https://app.test/');
   return page;
+}
+
+/** Gives the check a temporary app directory and a browser to run it in. */
+export async function withBrowserApp(name, check) {
+  const app = mkdtempSync(join(tmpdir(), 'exact-' + name + '-'));
+  try {
+    const browser = await suiteBrowser();
+    try { await check(app, browser); }
+    finally { await browser.close(); }
+  } finally {
+    rmSync(app, {recursive: true, force: true});
+  }
+}
+
+/** Publishes a fresh app with one Web module for the duration of the check. */
+export function withWebModule(name, implementation, contract, check) {
+  return withBrowserApp(name.toLowerCase(), async (app, browser) => {
+    const manifest = {app: {id: 'dev.example.' + name.toLowerCase(), name}, modules: ['app-sources']};
+    mkdirSync(join(app, 'modules/web'), {recursive: true});
+    writeFileSync(join(app, 'app.json'), JSON.stringify(manifest));
+    writeFileSync(join(app, 'modules/web/index.mjs'), implementation);
+    writeFileSync(join(app, 'app.contract'), contract);
+    await check(await publishedPage(app, join(app, 'site'), browser), app);
+  });
+}
+
+/** Lets the test choose exactly when the provider loads. */
+export function withDelayedWebModule(name, implementation, contract, check) {
+  const wait = 'await new Promise(resolve => window.loadProvider = resolve);\n';
+  return withWebModule(name, wait + implementation, contract, check);
 }
 
 /** Waits up to four seconds until `predicate` holds. */

@@ -1,32 +1,11 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { publishedPage } from './support/browser.mjs';
-import { suiteBrowser } from '../../tools/browser/launch.mjs';
-
-async function withPicker(implementation, contract, check) {
-  const app = mkdtempSync(join(tmpdir(), 'exact-files-'));
-  const site = join(app, 'site');
-  let browser;
-  try {
-    mkdirSync(join(app, 'modules/web'), { recursive: true });
-    writeFileSync(join(app, 'app.json'), JSON.stringify({ app: { id: 'dev.example.files', name: 'Files' }, modules: ['app-sources'] }));
-    writeFileSync(join(app, 'modules/web/index.mjs'), `await new Promise(resolve => window.enablePicker = resolve);
-${implementation}`);
-    writeFileSync(join(app, 'app.contract'), contract);
-    browser = await suiteBrowser();
-    const page = await publishedPage(app, site, browser);
-    await check(page, app, readFileSync(join(site, 'index.html'), 'utf8'));
-  } finally {
-    await browser?.close();
-    rmSync(app, { recursive: true, force: true });
-  }
-}
+import { readFileSync, writeFileSync } from 'node:fs';
+import { withDelayedWebModule, withWebModule } from './support/browser.mjs';
 
 test.each(['input', 'change', 'input change'])('a hidden file picker reports %s when the same file is chosen twice', async events => {
   const kinds = events.split(' ');
-  await withPicker(`export const implementation = () => ({
+  await withDelayedWebModule('Files', `export const implementation = () => ({
     pickFiles: files => Array.from(files, f => ({ path: 'picked', name: f.name, type: f.type, size: f.size })),
     saveFile: (path, name) => (window.saved ??= []).push([path, name]),
   });`, `component App:
@@ -49,7 +28,8 @@ test.each(['input', 'change', 'input change'])('a hidden file picker reports %s 
       if shown:
         input id="files" aria-label="Files" type="file" multiple=true display="none" ${kinds.map(k => `${k}=receive("${k}")`).join(' ')}
       text result
-`, async (page, app, html) => {
+`, async (page, app) => {
+    const html = readFileSync(join(app, 'site/index.html'), 'utf8');
     // A file path lets the browser compare choices. A buffer always fires both events.
     writeFileSync(join(app, 'memo.txt'), 'memo');
     async function pick(name) {
@@ -70,8 +50,8 @@ test.each(['input', 'change', 'input change'])('a hidden file picker reports %s 
     expect(await page.locator('#files').inputValue()).toBe('');
     await pick('memo.txt');
     await page.clock.resume();
-    await page.waitForFunction(() => typeof window.enablePicker === 'function');
-    await page.evaluate(() => window.enablePicker());
+    await page.waitForFunction(() => typeof window.loadProvider === 'function');
+    await page.evaluate(() => window.loadProvider());
     await page.getByText('memo.txt text/plain').waitFor();
     const choice = kinds.map(kind => ['picked', `${kind} memo.txt`]);
     await page.waitForFunction(n => window.saved?.length === n, 2 * choice.length);
@@ -80,20 +60,14 @@ test.each(['input', 'change', 'input change'])('a hidden file picker reports %s 
 }, 30000);
 
 test('a web module can show a MediaSource and picked files through object URLs', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-preview-'));
-  let browser;
-  try {
-    mkdirSync(join(app, 'modules/web'), { recursive: true });
-    writeFileSync(join(app, 'modules/web/index.mjs'), `export const implementation = () => ({
+  await withWebModule('Preview', `export const implementation = () => ({
       stream() {
         const source = new MediaSource();
         source.addEventListener('sourceopen', () => window.streamOpened = true);
         return URL.createObjectURL(source);
       },
       pickFiles: files => Array.from(files, f => ({ path: URL.createObjectURL(f), name: f.name, type: f.type, size: f.size })),
-    });`);
-    writeFileSync(join(app, 'app.json'), JSON.stringify({ app: { id: 'dev.example.preview', name: 'Preview' }, modules: ['app-sources'] }));
-    writeFileSync(join(app, 'app.contract'), `component App:
+    });`, `component App:
   resource clip = stream() as shape string
   state photo = ""
   state sound = ""
@@ -115,9 +89,7 @@ test('a web module can show a MediaSource and picked files through object URLs',
         audio src=sound controls=true
       elif current(clip):
         video src=clip
-`);
-    browser = await suiteBrowser();
-    const page = await publishedPage(app, join(app, 'site'), browser);
+`, async page => {
     await page.waitForFunction(() => window.streamOpened);
     const pick = (name, mimeType, buffer) => page.getByLabel('Files').setInputFiles({ name, mimeType, buffer });
     await pick('photo.svg', 'image/svg+xml', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>'));
@@ -139,14 +111,11 @@ test('a web module can show a MediaSource and picked files through object URLs',
     await pick('sound.wav', 'audio/wav', wave);
     await page.waitForFunction(() => document.querySelector('video')?.duration === 1 && document.querySelector('audio')?.duration === 1);
     expect(await page.locator('img,video,audio').evaluateAll(nodes => nodes.map(node => new URL(node.src).protocol))).toEqual(['blob:', 'blob:', 'blob:']);
-  } finally {
-    await browser?.close();
-    rmSync(app, { recursive: true, force: true });
-  }
+  });
 }, 30000);
 
 test('a file drop reaches only the nearest mounted receiver when the picker loads', async () => {
-  await withPicker(`export function implementation() {
+  await withDelayedWebModule('Files', `export function implementation() {
     const files = new Map();
     window.picked = [];
     return {
@@ -178,7 +147,8 @@ test('a file drop reaches only the nearest mounted receiver when the picker load
           column width=200 height=200 testId="zone" drop=got("inner")
       input type="file" aria-label="Upload"
       text result testId="result"
-`, async (page, app, html) => {
+`, async (page, app) => {
+    const html = readFileSync(join(app, 'site/index.html'), 'utf8');
     expect(html.includes('target.files')).toBe(false);
     const zone = page.getByTestId('zone');
     const client = await page.context().newCDPSession(page);
@@ -206,8 +176,8 @@ test('a file drop reaches only the nearest mounted receiver when the picker load
     });
     const point = await drop(['memo.txt', 'second.txt']);
     expect(await page.evaluate(() => [window.dragover, window.drop])).toEqual([true, true]);
-    await page.waitForFunction(() => typeof window.enablePicker === 'function');
-    await page.evaluate(() => window.enablePicker());
+    await page.waitForFunction(() => typeof window.loadProvider === 'function');
+    await page.evaluate(() => window.loadProvider());
     await page.waitForFunction(() => window.saved);
     expect(await page.evaluate(() => [window.picked, window.saved])).toEqual([
       ['memo.txt', 'second.txt'], [['memo.txt', 4, 'copy.txt']],
