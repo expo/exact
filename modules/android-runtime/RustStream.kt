@@ -5,10 +5,13 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.resume
 import kotlin.coroutines.startCoroutine
 import kotlin.coroutines.suspendCoroutine
 
@@ -21,8 +24,10 @@ private const val STREAM = 0xff.toByte()
  */
 internal abstract class RustStream(private val capacity: Int, private val lossless: Boolean) {
     private var line = 0L
-    private var refusal: Throwable? = null
-    private val started = CountDownLatch(1)
+    @Volatile private var refusal: Throwable? = null
+
+    /** The provider has answered the call that starts the stream, or the page no longer waits for it. */
+    private val answered = CountDownLatch(1)
 
     // The call that starts the stream and the page each hold the line, and so does a wait for a
     // value. The last to let go frees it. A session that closes can leave a value without a reply,
@@ -46,20 +51,26 @@ internal abstract class RustStream(private val capacity: Int, private val lossle
         line = open(capacity, lossless)
         context.onStop(::stop)
         val start = suspend {
+            check(!stopped.get()) { "Subscription retired" }
             val call = ByteBuffer.allocate(9 + arguments.size).order(ByteOrder.LITTLE_ENDIAN)
             call.put(STREAM).putLong(line).put(arguments)
             module.call(context, operation, call.array())
         }
         start.startCoroutine(Continuation(EmptyCoroutineContext) { answer ->
             answer.onFailure { refusal = it; close(line) }
-            started.countDown()
+            answered.countDown()
             release()
         })
         try {
             var last: ByteArray? = null
             while (true) {
                 val value = suspendCoroutine<ByteArray?> { taken ->
-                    reader.execute { taken.resumeWith(runCatching(::take)) }
+                    try {
+                        reader.execute { taken.resumeWith(runCatching(::take)) }
+                    } catch (_: RejectedExecutionException) {
+                        // The page left after it took the last value.
+                        taken.resume(null)
+                    }
                 } ?: break
                 check(value.isNotEmpty()) { "A number is infinite or NaN" }
                 emit(value)
@@ -76,7 +87,7 @@ internal abstract class RustStream(private val capacity: Int, private val lossle
         if (holders.getAndUpdate { if (it == 0) 0 else it + 1 } == 0) return null
         try {
             // A provider that refuses can have sent values, and its refusal arrives after the end.
-            return next(line) ?: null.also { started.await() }
+            return next(line) ?: null.also { answered.await() }
         } finally {
             release()
         }
@@ -85,8 +96,12 @@ internal abstract class RustStream(private val capacity: Int, private val lossle
     private fun stop() {
         if (stopped.getAndSet(true)) return
         reader.shutdown()
-        close(line)
-        release()
+        answered.countDown()
+        // This can be the app's main thread, and a provider's `on_close` can take long.
+        thread(name = "module stream") {
+            close(line)
+            release()
+        }
     }
 
     private fun release() {
