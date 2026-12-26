@@ -467,6 +467,19 @@ fn search_fixture(mark: &str) -> String {
 }
 
 #[test]
+#[ignore = "chooses the title segments of a page in a toolbar"]
+fn title_segments() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "TitleSegments",
+            include_str!("title-segments.contract"),
+            include_str!("TitleSegmentsWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "moves an inspector between the detail split and a sheet"]
 fn inspector_on_main() {
     exercise_inspector(false);
@@ -1009,7 +1022,10 @@ pub(super) fn exercise_list_fixture(
         &name,
         &format!("private let expectsWorker = {worker}\n{fixture}"),
         // A background window draws its dialogs inside itself.
-        matches!(case, "Protocol" | "VideoPicture" | "DoubleClick"),
+        matches!(
+            case,
+            "Protocol" | "VideoPicture" | "DoubleClick" | "TitleSegments"
+        ),
     )
 }
 

@@ -108,7 +108,7 @@ Put a `header` first in the route's component, after an optional `head`. Give it
 | `role="status"` text | An item on the corresponding side on iOS. The Mac toolbar skips it. |
 | The first other text after the heading | The subtitle, on macOS and on iOS 26 and later |
 | The first `input type="search"` | The search field |
-| The first `role="tablist"` | A segmented control in place of the title |
+| The first `role="tablist"` | A segmented control, one segment for each tab: in place of the title on iOS, in the middle of the toolbar on macOS. Keep the heading. It still names the page for the Back button’s history and for screen readers. |
 
 The web, Android and Linux draw the header in the page as you wrote it. Before a [`scroll document`](#going-back), the web also keeps it at the top of the window. None of them adds a Back button, so write one in each pushed screen, as `Message` does above. Without it, a person on Android has only the system gesture. Beside the inbox in a wide window, the same control closes the message.
 
@@ -373,7 +373,7 @@ A tab bar is native on iOS and on macOS, but each asks for different content:
 | Host | When it draws its own control |
 | --- | --- |
 | iOS | A horizontal bar with at least two visible tabs becomes a `UITabBarController` when each tab has a symbol or bundled image and a name. For an icon alone, supply the name with `aria-label`. |
-| macOS | A row of at least two text-only tabs becomes an `NSSegmentedControl` when the row and its buttons have no background, border, key action or hover action. |
+| macOS | A row of at least two text-only tabs, one of them selected and with no gap between them, can become an `NSSegmentedControl`. [Tabs and segmented choices](controls.md#tabs-and-segmented-choices) lists what else keeps it a drawn row. |
 | Web, Android, Linux | Never. The row is drawn as you wrote it. |
 
 So the example has a native tab bar on iOS and a drawn row on the Mac. Without the images it is the other way around.

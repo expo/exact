@@ -75,6 +75,8 @@ pub struct Controls {
     pub action: bool,
     /// A search field.
     pub search: bool,
+    /// A tab list.
+    pub segments: bool,
 }
 
 /// The controls that the engine can take out of a page with its header, by the rule of
@@ -150,6 +152,12 @@ pub fn controls(plan: &Plan) -> Controls {
             !held.is_empty() && bar_action(plan, &node, titles.contains(&id))
         }),
         search: search_fields(plan).any(|node| !never(&node) && !held(&node).is_empty()),
+        segments: plan.nodes.iter().any(|node| {
+            last_prop(plan, &node, PropId::AccessibilityRole)
+                .is_some_and(|b| names_role(plan, b.expr, &["tablist"]))
+                && !never(&node)
+                && !held(&node).is_empty()
+        }),
     }
 }
 
