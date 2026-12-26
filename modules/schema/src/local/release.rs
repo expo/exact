@@ -474,11 +474,7 @@ fn selected_release(
         swift_pins,
         protocol_routes,
         background_audio,
-        info_keys: if target.is_apple() {
-            info_keys(&manifest, target)?
-        } else {
-            BTreeMap::new()
-        },
+        info_keys: info_keys(&manifest, target)?,
     })
 }
 

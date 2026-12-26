@@ -523,6 +523,10 @@ fn build_admitted(request: &Request) -> Outcome {
                     .unwrap_or_else(|err| err.outcome_of(request.argv.clone()))
             };
             result.findings.extend(checked.findings);
+            if let (true, Some(m)) = (result.result.is_object(), packages) {
+                let keys = info_keys(&m.json, plist::Target::Ios).unwrap_or_default();
+                result.result["info_plist"] = serde_json::json!(keys);
+            }
             return result;
         }
     }

@@ -5,10 +5,10 @@ use exact_plan_analysis::device::DEVICES;
 /// The keys in `host.ios.infoPlist` or `host.macos.infoPlist`. A key that a setting or
 /// a grant of Exact decides is refused with its name.
 pub fn info_keys(manifest: &Value, target: Target) -> Result<BTreeMap<String, Value>, String> {
-    let host = if target == Target::Ios {
-        "ios"
-    } else {
-        "macos"
+    let host = match target {
+        Target::Ios => "ios",
+        Target::Macos => "macos",
+        _ => return Ok(BTreeMap::new()),
     };
     let field = format!("host.{host}.infoPlist");
     let keys = match &manifest["host"][host]["infoPlist"] {
@@ -81,9 +81,11 @@ fn owner(key: &str, target: Target) -> Option<String> {
         }
     }
     if let Some(grant) = apple::usage_grant(key, target) {
-        return Some(format!(
-            "Grant {grant} and write the text in apple.permissions.{key}."
-        ));
+        let mut route = format!("Grant {grant} and write the text in apple.permissions.{key}.");
+        if ios && key == "NSLocalNetworkUsageDescription" {
+            route.push_str(" Without a module, set host.ios.localNetworking.");
+        }
+        return Some(route);
     }
     // Location grants write no flag for a module.
     let mut flagged = DEVICES
@@ -134,7 +136,7 @@ NSAppTransportSecurity macos host.macos.appTransportSecurity
 NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac macos
 NSExtension both -
 NSHighResolutionCapable macos
-NSLocationAlways* ios apple.permissions.NSLocationWhenInUseUsageDescription
+NSLocationAlways* ios geolocation in grants and apple.permissions.NSLocationWhenInUseUsageDescription
 NSPrincipalClass macos
 UIAppFonts ios
 UIApplicationSceneManifest ios

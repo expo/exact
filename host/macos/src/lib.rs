@@ -112,6 +112,14 @@ impl WindowConfig {
     }
 }
 
+/// The exceptions in `host.macos.appTransportSecurity`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct TransportSecurity {
+    pub allows_local_networking: bool,
+    pub allows_arbitrary_loads: bool,
+}
+
 /// Resolved macOS app metadata read from `app.json` (or synthesized cleanly when `app.json`
 /// or its `host.macos` section is absent).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -146,11 +154,8 @@ pub struct MacosAppConfig {
     /// In a mixed app only these calls run in the native store.
     #[serde(default)]
     pub store_sources: Vec<String>,
-    /// The exceptions in `host.macos.appTransportSecurity`.
     #[serde(default)]
-    pub allows_local_networking: bool,
-    #[serde(default)]
-    pub allows_arbitrary_loads: bool,
+    pub transport_security: TransportSecurity,
     /// Literal keys from `host.macos.infoPlist`.
     #[serde(default)]
     pub info_keys: BTreeMap<String, serde_json::Value>,
@@ -279,14 +284,6 @@ impl MacosAppConfig {
             ("/workerEngine", &mut config.worker_engine),
             ("/store", &mut config.store),
             ("/mcpRelay", &mut config.mcp_relay),
-            (
-                "/appTransportSecurity/allowsLocalNetworking",
-                &mut config.allows_local_networking,
-            ),
-            (
-                "/appTransportSecurity/allowsArbitraryLoads",
-                &mut config.allows_arbitrary_loads,
-            ),
             ("/window/hiddenTitle", &mut config.window.hidden_title),
             ("/window/keepRunning", &mut config.window.keep_running),
             ("/window/compactToolbar", &mut config.window.compact_toolbar),
@@ -296,6 +293,10 @@ impl MacosAppConfig {
                     format!("host.macos{} must be a boolean", path.replace('/', "."))
                 })?;
             }
+        }
+        if let Some(exceptions) = macos.get("appTransportSecurity") {
+            config.transport_security = TransportSecurity::deserialize(exceptions)
+                .map_err(|e| format!("invalid host.macos.appTransportSecurity: {e}"))?;
         }
         config.info_keys = info_keys(&value, Target::Macos)?;
         if let Some(store) = macos.get("storeSources") {
@@ -342,8 +343,7 @@ impl MacosAppConfig {
             mcp_relay: false,
             rust_package: None,
             store_sources: Vec::new(),
-            allows_local_networking: false,
-            allows_arbitrary_loads: false,
+            transport_security: TransportSecurity::default(),
             info_keys: BTreeMap::new(),
             launch: Vec::new(),
             tooltip_delays: [None; 2],

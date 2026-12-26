@@ -3070,12 +3070,12 @@ For a protected device, use the bare grant in both `module.contract` and
 | `device.calendar-write-only` | `NSCalendarsWriteOnlyAccessUsageDescription` | iOS, macOS |
 | `device.local-network` | `NSLocalNetworkUsageDescription` | iOS, macOS |
 | `device.photos` | `NSPhotoLibraryUsageDescription` | iOS, macOS |
-| `device.photos-add` | `NSPhotoLibraryAddUsageDescription` | iOS, macOS (optional) |
+| `device.photos-add` | `NSPhotoLibraryAddUsageDescription`, on macOS also `NSPhotoLibraryUsageDescription` | iOS, macOS (optional) |
 | `device.health-read` | `NSHealthShareUsageDescription` | iOS, macOS (optional) |
 | `device.health-write` | `NSHealthUpdateUsageDescription` | iOS, macOS (optional) |
 | `device.motion` | [`NSMotionUsageDescription`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsmotionusagedescription) (optional) | iOS, macOS |
 | `device.tracking` | `NSUserTrackingUsageDescription`, and [`NSUserTrackingMarkdownUsageDescription`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsusertrackingmarkdownusagedescription) (optional) | iOS |
-| `geolocation` | `NSLocationUsageDescription` (optional) | macOS |
+| `geolocation` | `NSLocationUsageDescription` or `NSLocationWhenInUseUsageDescription` (optional) | macOS |
 | `local-auth` | [`NSFaceIDUsageDescription`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsfaceidusagedescription) | iOS |
 
 The builder writes the text to `Info.plist`. It refuses to build without one,

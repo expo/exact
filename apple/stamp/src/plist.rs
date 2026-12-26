@@ -625,7 +625,6 @@ impl XmlPlist {
     }
 }
 
-/// Append the literal keys of app.json to a property list dictionary.
 /// Write the exceptions of `appTransportSecurity`, if the app sets any.
 pub fn write_transport_security(xml: &mut String, local: bool, arbitrary: bool) {
     // The system ignores NSAllowsArbitraryLoads when NSAllowsLocalNetworking is present.
@@ -640,6 +639,7 @@ pub fn write_transport_security(xml: &mut String, local: bool, arbitrary: bool) 
     );
 }
 
+/// Append the literal keys of app.json to a property list dictionary.
 pub fn write_info_keys(xml: &mut String, keys: &BTreeMap<String, Value>) {
     fn write_value(xml: &mut String, value: &Value) {
         let _ = match value {

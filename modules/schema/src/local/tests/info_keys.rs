@@ -71,7 +71,7 @@ fn an_app_sets_the_keys_that_the_build_does_not_write() {
     let always = serde_json::json!({"NSLocationAlwaysAndWhenInUseUsageDescription":"Maps."});
     let error = keys("ios", always).unwrap_err();
     assert!(
-        error.contains("Set apple.permissions.NSLocationWhenInUseUsageDescription"),
+        error.contains("Set geolocation in grants and apple.permissions.NSLocationWhenInUse"),
         "{error}"
     );
     let live = serde_json::json!({"NSSupportsLiveActivities":true});

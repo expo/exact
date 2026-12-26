@@ -155,8 +155,8 @@ fn render(config: &MacosAppConfig, has_bundled_fonts: bool, menus: &str) -> Resu
     xml.push_str(menus);
     write_transport_security(
         &mut xml,
-        config.allows_local_networking,
-        config.allows_arbitrary_loads,
+        config.transport_security.allows_local_networking,
+        config.transport_security.allows_arbitrary_loads,
     );
     write_info_keys(&mut xml, &config.info_keys);
     string_entry(&mut xml, "ExactStartURL", &config.start_url);

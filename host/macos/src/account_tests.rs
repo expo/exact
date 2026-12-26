@@ -327,6 +327,11 @@ fn seeded_an_app_sets_only_the_keys_that_the_mac_build_does_not_write() {
     for (key, value) in keys.as_object().unwrap() {
         assert_eq!(written.get(key), Some(value));
     }
+    for wrong in ["true", r#"{"allowsLocalNetwork":true}"#] {
+        let doc = format!(r#"{{"host":{{"macos":{{"appTransportSecurity":{wrong}}}}}}}"#);
+        let error = MacosAppConfig::parse_json(&doc, "shop").unwrap_err();
+        assert!(error.contains("host.macos.appTransportSecurity"), "{error}");
+    }
     let local = serde_json::json!({"NSAllowsLocalNetworking": true});
     assert_eq!(written["NSAppTransportSecurity"], local);
     assert!(written.len() > 18, "{written:?}");
