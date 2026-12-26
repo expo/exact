@@ -350,7 +350,7 @@ component App:
       button "Answer" press=answer padding=12 border-radius=8 border="1px solid CanvasText" border-width=(media.showBorders ? 1 : 0)
 ```
 
-On macOS, the cards of a list with `listStyle="inset-grouped"` get an outline by themselves while Show Borders is on. No row moves.
+On macOS, the cards of a list with `listStyle="inset-grouped"` or `"grouped"` get an outline by themselves while Show Borders is on. No row moves, and a section with a transparent background gets none.
 
 **Text size.** Text set in `rem` or in a named font, such as `font="-exact-body"`, follows the reader's text size on iOS, Android and the web. A plain number does not. macOS and Linux keep one size. [Font sizes](styles.md#font-sizes) says how large `1rem` is on each host.
 

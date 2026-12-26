@@ -139,12 +139,18 @@ MainActor.assumeIsolated {
   }
   precondition(card.groupedLines.outline == nil && !card.groupedLines.active)
   layer.cornerRadius = 12
+  layer.backgroundColor = NSColor.white.cgColor
   turn(true, false)
   let edge = card.groupedLines.outline!
   precondition(card.groupedLines.active && card.groupedLines.shape == nil)
   precondition(edge.superlayer === layer && edge.frame == layer.bounds && edge.fillColor == nil)
   precondition(edge.borderWidth == 1 && edge.cornerRadius == 12 && edge.path == nil)
   precondition(edge.borderColor == NSColor.darkGray.cgColor)
+  precondition(edge.zPosition > 0 && !edge.isHidden, "an opaque row must not cover the edge")
+  layer.backgroundColor = nil
+  card.groupedLines.paint(layer, nil, false)
+  precondition(edge.isHidden, "a section without a card has no edge")
+  layer.backgroundColor = NSColor.white.cgColor
   card.groupedLines.paint(layer, nil, true)
   precondition(edge.borderColor == NSColor.lightGray.cgColor)
   turn(false, false)
@@ -167,6 +173,7 @@ MainActor.assumeIsolated {
   card.groupedLines.paint(layer, fill, false)
   precondition(card.groupedLines.outline?.path == fill.path)
   precondition(card.groupedLines.outline?.borderWidth == 0)
+  precondition(card.groupedLines.outline?.isHidden == false)
   setting.set(false)
   precondition(layer.sublayers == [separators] && separators.path == path)
 

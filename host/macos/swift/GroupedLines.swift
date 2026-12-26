@@ -37,6 +37,9 @@ import QuartzCore
     if let outline {
       attach(outline)
       outline.contentsScale = layer.contentsScale
+      // A section with a transparent background has no card to outline.
+      outline.isHidden =
+        (fill ?? layer).backgroundColor == nil && (fill as? CAShapeLayer)?.fillColor == nil
       let ink = packedNSColor(dark ? 0xffff_ff8c : 0x0000_0080).cgColor
       // A card with uneven corners is filled as a path.
       outline.path = (fill as? CAShapeLayer)?.path
@@ -63,6 +66,8 @@ import QuartzCore
     let line = CAShapeLayer()
     MacBoxBorder.suppress(line)
     line.fillColor = nil
+    // An opaque row has a layer of its own, which would cover the edge.
+    line.zPosition = 1
     outline = line
   }
 
