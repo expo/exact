@@ -12,12 +12,11 @@ final class Observe: XCTestCase {
     default: config = .plain()
     }
     config.title = title
-    if id == "prominent" {
-      config.titleTextAttributesTransformer = .init {
-        var out = $0
-        out.font = .systemFont(ofSize: 15)
-        return out
-      }
+    // A font with a text style would hyphenate a word that is wider than the button.
+    config.titleTextAttributesTransformer = .init {
+      var out = $0
+      out.uiKit.font = .systemFont(ofSize: id == "prominent" ? 15 : $0.uiKit.font!.pointSize)
+      return out
     }
     let button = UIButton()
     button.traitOverrides.preferredContentSizeCategory = .init(

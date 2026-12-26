@@ -285,6 +285,23 @@ func applyButtonTitleAttributes(
   }
 }
 
+/// Layout measures a title in the system font of its size. UIKit's text styles have the same
+/// glyphs, but at large sizes UIKit hyphenates a word that is wider than the button, and the title
+/// would need more lines than layout counted.
+@MainActor
+func applyMeasuredTitleFont(_ config: inout UIButton.Configuration) {
+  config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+    var out = incoming
+    if let font = incoming.uiKit.font { out.uiKit.font = .systemFont(ofSize: font.pointSize) }
+    return out
+  }
+}
+
+func measuredTitleFont(_ font: UIFont) -> UIFont {
+  let style = font.fontDescriptor.object(forKey: .textStyle) as? String
+  return style == UIFont.TextStyle.body.rawValue ? .systemFont(ofSize: font.pointSize) : font
+}
+
 #if VISUAL_STYLE
   @MainActor
   func applyDisabledButtonStyle(
