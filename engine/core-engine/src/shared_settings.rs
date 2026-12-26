@@ -7,7 +7,7 @@ use exact_core_plan::{ActionError, RootSettings};
 use exact_engine_api::{Cause, Verdict};
 use exact_plan::{Plan, SlotsId, Value};
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The saves of one app's windows, in the order the store took them.
@@ -27,6 +27,8 @@ pub(crate) struct Shared {
     seen: AtomicU64,
     /// Slots this window is taking from the store. Their turn saves nothing.
     adopting: Mutex<Vec<SlotsId>>,
+    /// This window took a value, and its host has not heard of it yet.
+    pub(crate) adopted: AtomicBool,
 }
 
 impl RootSettings for Shared {
@@ -73,6 +75,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             app,
             session: self.view.scene.session(),
             adopting: Mutex::default(),
+            adopted: AtomicBool::default(),
         });
         self.admitted.set_root_settings(shared.clone());
         self.shared_settings = Some(shared);
@@ -125,7 +128,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_mut().expect("open session");
         let settled = session.write_slots(writes, Vec::new());
         shared.adopting.lock().unwrap().clear();
-        self.record_root_state(settled);
+        if self.record_root_state(settled) == Verdict::Accepted {
+            shared.adopted.store(true, Ordering::Relaxed);
+        }
     }
 
     /// Settle the `writes` that differ in one turn. A refused turn leaves every slot alone.

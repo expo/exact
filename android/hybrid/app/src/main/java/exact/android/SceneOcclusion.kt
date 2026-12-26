@@ -8,7 +8,7 @@ internal fun SceneState.hasOpaqueBackground(node: SceneNode, threshold: Int): Bo
 }
 
 internal fun GestureController.TransformState?.occlusionAlpha(node: SceneNode, forAccessibility: Boolean): Float =
-    if (forAccessibility) node.opacity * (this?.opacity ?: 1f) else drawnOpacity(node.opacity)
+    if (forAccessibility) node.foundOpacity(this) else drawnOpacity(node.opacity)
 
 /**
  * Whether a later opaque sibling of [id] or of one of its ancestors (or an opaque node

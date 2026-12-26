@@ -59,6 +59,10 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
                   @inline(__always) func syncMacSearchMenu(_: SessionView, _: Snapshot, _: NSToolbarItem?) {}\n");
     }
     if menus {
+        swift_sources!(swift; selected.pad_buttons => [include_str!("../../../apple/keyboard/PadKeys.swift"), include_str!("../swift/PadButtons.swift")]
+            else r#"@inline(__always) func macPadKey(_: Substring) -> String? { nil }
+@inline(__always) func macPadReaches(_: SessionView, _: UInt32, _: MacKeyChord, _: Snapshot) -> Bool { true }
+"#);
         swift_sources!(swift; selected.dock => [include_str!("../swift/Dock.swift")]
             else "@inline(__always) func activateMacDock(_ controller: MacMainMenuController, _ owner: MacMenuHost) {}\n");
     }
@@ -116,7 +120,9 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
       let label = title.isEmpty ? snapshot.name(id) : title
       item = MacProjectedMenuItem(
         menuTitle: destination.title, title: label.isEmpty ? "Command" : label, nodeId: id,
-        generation: node.generation, chord: chords.first, enabled: enabled,
+        generation: node.generation, chord: "#,
+        if selected.pad_buttons { r"chords.first(where: \.showsInMenu)" } else { "chords.first" },
+        r#", enabled: enabled,
         checked: (menu.flags & 2) != 0, startsSection: destination.startsSection,
         toolTip: macAdvisoryTitle(snapshot, id), inDock: destination.dock, inSearch: destination.search)
     } else if (spec?.0 ?? "").isEmpty && chords.contains(.settings) {
@@ -297,9 +303,16 @@ func snapshotDialogSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacDialogSpec? {
     kind: row.kind, closedBy: row.closedby, title: title,
     detents: detents,
     message: msgParts.joined(separator: "\n"),
-    size: node.frame.size, actions: actions)
-}
-"#
+    size: node.frame.size, actions: actions"#,
+        &if selected.critical_alerts {
+            format!(
+                ",\n    critical: (snapshot.row(id, .authored) as ExactSceneAuthored?).map {{ $0.state & {} != 0 }} == true",
+                exact_scene::state::CRITICAL
+            )
+        } else {
+            String::new()
+        },
+        ")\n}\n"
     ] else r#"@inline(__always) func trimMacDialogCaches(_ host: SessionView) {}
 @inline(__always) func applyAppDialogCommands<T>(_ host: SessionView, _ commands: [T]) {}
 "#);

@@ -376,6 +376,9 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                             &format!("split route `{}`", row.name),
                             field,
                         )?;
+                        if let contract_syntax::Expr::Ident(name, _) = &field.value {
+                            shapes.route_empties.insert(name.clone());
+                        }
                     }
                     _ => {}
                 }

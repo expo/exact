@@ -21,6 +21,33 @@ func macPaneSuccessor(
   return true
 }
 
+/// Keeps each split's choice while the worker's queue is full.
+@MainActor final class AppPaneChoice {
+  private var waiting: [UInt32: Bool] = [:]
+
+  /// The scene does not show a waiting choice yet. A second press takes it back.
+  func hides(_ pane: ExactSceneEntry) -> Bool { waiting[pane.route] ?? pane.paneHidden }
+
+  func toggle(_ host: SessionView, _ pane: ExactSceneEntry) {
+    waiting[pane.route] = !hides(pane)
+    if send(host) { host.take() }
+  }
+
+  func retry(_ host: SessionView) { _ = send(host) }
+
+  private func send(_ host: SessionView) -> Bool {
+    guard let session = host.session else { return false }
+    var taken = false
+    for (route, hidden) in waiting {
+      let result = macSetSplitWidth(session, route, hidden ? 0 : .max)
+      if result == -2 { break }
+      waiting[route] = nil
+      taken = taken || result > 0
+    }
+    return taken
+  }
+}
+
 // The person hides the first column of the split in the key window, and shows it again.
 extension SessionView: NSUserInterfaceValidations {
   // One column has no pane to hide.
@@ -50,13 +77,12 @@ extension SessionView: NSUserInterfaceValidations {
     if tabSidebar(item) != nil { return true }
     let pane = splitPane
     (item as? NSMenuItem)?.title = macMenuTitle(
-      pane?.paneHidden == true ? "Show Sidebar" : "Hide Sidebar")
+      pane.map(paneChoice.hides) == true ? "Show Sidebar" : "Hide Sidebar")
     return pane != nil
   }
 
   @objc func toggleSidebar(_ sender: Any?) {
     if let tabs = tabSidebar(sender) { return tabs.toggleSidebar(sender) }
-    guard let session, let pane = splitPane else { return }
-    if macSetSplitWidth(session, pane.route, pane.paneHidden ? .max : 0) > 0 { take() }
+    if let pane = splitPane { paneChoice.toggle(self, pane) }
   }
 }

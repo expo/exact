@@ -4,6 +4,7 @@
 plan_answers \
     --has-accent-color \
     --has-access-actions \
+    --has-access-sets \
     --has-app-sources \
     --has-atom-faces \
     --has-atom-press \
@@ -43,7 +44,9 @@ plan_answers \
     --has-inline-controls \
     --has-invokers \
     --has-key-routes \
+    --has-key-shortcuts \
     --has-keyboard-dismissal \
+    --has-keyframes \
     --has-layout-motion \
     --has-link-role \
     --has-list-placement \
@@ -77,6 +80,7 @@ plan_answers \
     --has-set-scheme \
     --has-share \
     --has-shared-elements \
+    --has-shared-settings \
     --has-sizing-titles \
     --has-slider \
     "--has-sounds=$app_dir/app.json" \
@@ -101,6 +105,7 @@ plan_answers \
 read -r \
     has_accent_color \
     has_access_actions \
+    has_access_sets \
     has_ibc \
     has_atoms \
     has_atom_press \
@@ -140,7 +145,9 @@ read -r \
     has_inline_controls \
     has_invokers \
     has_key_routes \
+    has_key_shortcuts \
     has_keyboard_dismissal \
+    has_keyframes \
     has_layout_motion \
     has_link_role \
     has_placement \
@@ -174,6 +181,7 @@ read -r \
     has_set_scheme \
     has_share \
     has_shared_elements \
+    has_shared_settings \
     has_sizing_titles \
     has_slider \
     sound_session \
