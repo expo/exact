@@ -4,7 +4,8 @@ function readSocket(entry,spec,signal,current,publish,arm){
     const protocol=new Headers(request.headers).get('Sec-WebSocket-Protocol');
     const socket=new WebSocket(request.url,protocol?[protocol]:[]);
     /*send{*/entry.connection=socket;
-    /*}else{*//*}send*/signal.addEventListener('abort',()=>{
+    /*}else{*//*}send*//*reconnect{*/entry.dropped=true;
+    /*}else{*//*}reconnect*/signal.addEventListener('abort',()=>{
       socket.onopen=socket.onmessage=socket.onerror=socket.onclose=null;
       socket.close(1000);
       reject(signal.reason);
@@ -14,7 +15,7 @@ function readSocket(entry,spec,signal,current,publish,arm){
       try{
         body();
         if(current())arm();
-      }catch(error){reject(error);}
+      }catch(error){/*reconnect{*/entry.dropped=false;/*}else{*//*}reconnect*/reject(error);}
     }
     socket.onopen=()=>receive(()=>{if(spec.open)publish(spec.open);});
     socket.onmessage=({data})=>receive(()=>{
@@ -27,7 +28,8 @@ function readSocket(entry,spec,signal,current,publish,arm){
         row.empty=false;/*}else{*//*}current*//*family{*/
         streamFamily(row);/*}else{*//*}family*/
         spec.event();
-      });
+      });/*reconnect{*/
+      entry.tries=0;/*}else{*//*}reconnect*/
     });
     socket.onerror=()=>reject(Error('WebSocket connection failed'));
     socket.onclose=event=>event.wasClean&&event.code===1000?resolve():reject(Error('WebSocket closed: '+event.code));
