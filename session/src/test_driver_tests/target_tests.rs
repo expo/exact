@@ -18,7 +18,7 @@ const SHARED: &str = r#"component ExtLink(url: string):
   view:
     text "shared" testId="impl"
 "#;
-const NATIVE: &str = r#"use { openBrowser, BrowserResult } from "@exact/in-app-browser"
+const NATIVE: &str = r#"use { openBrowser, BrowserResult } from "{scope}/in-app-browser"
 
 component ExtLink(url: string):
   mutation reply as shape BrowserResult
@@ -49,7 +49,7 @@ const WEB: &str = r#"test "web":
 
 fn app(tests: &str, more: &[(&str, &str)]) -> Dir {
     let dir = Dir::fresh().unwrap();
-    let manifest = r#"{"app":{"id":"example.testplat","name":"TestPlat"},"packages":["@exact/in-app-browser"]}"#;
+    let manifest = r#"{"app":{"id":"example.testplat","name":"TestPlat"},"packages":["{scope}/in-app-browser"]}"#;
     let files = [
         ("app.json", manifest),
         ("app.contract", APP),
@@ -58,7 +58,7 @@ fn app(tests: &str, more: &[(&str, &str)]) -> Dir {
         ("app.test.contract", tests),
     ];
     for (name, text) in files.iter().chain(more) {
-        std::fs::write(dir.0.join(name), text).unwrap();
+        std::fs::write(dir.0.join(name), text.replace("{scope}", "@exact")).unwrap();
     }
     dir
 }
@@ -217,7 +217,7 @@ fn a_target_that_cannot_run_is_refused() {
 
 #[test]
 fn a_target_that_the_app_leaves_out_of_host_is_named() {
-    let host = r#"{"app":{"id":"example.testplat","name":"TestPlat"},"packages":["@exact/in-app-browser"],"host":{"ios":{}}}"#;
+    let host = r#"{"app":{"id":"example.testplat","name":"TestPlat"},"packages":["{scope}/in-app-browser"],"host":{"ios":{}}}"#;
     let dir = app(MACOS, &[("app.json", host)]);
     let out = on(&dir, None, &["macos"]);
     assert_eq!(failed(&out), [""; 0]);
