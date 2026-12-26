@@ -1,5 +1,13 @@
 use super::*;
 
+/// A build that names its features keeps these tables without the colour roles.
+pub(super) fn named(row: &Value) -> bool {
+    ["text_language", "hover_look"].into_iter().any(|feature| {
+        let cfg = format!("CARGO_CFG_EXACT_{}", feature.to_uppercase());
+        row["feature"] == feature && env::var_os(cfg).is_some()
+    })
+}
+
 pub(super) fn optional_headers(source: &Value, out: &std::path::Path) {
     let mut arms = String::new();
     let pairs = [(true, false), (false, true), (true, true)];

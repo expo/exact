@@ -124,7 +124,7 @@ public class ViewGroup extends View implements ViewParent {
             return onTouchEvent(ev);
         }
         View target = firstTouchTarget;
-        if (target == null) return false;
+        if (target == null) return onTouchEvent(ev);
         boolean handled = dispatchToChild(target, ev);
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             firstTouchTarget = null;

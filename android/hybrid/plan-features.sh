@@ -36,6 +36,7 @@ plan_answers \
     --has-haptic-commands \
     --has-head \
     --has-hit-slop \
+    --has-hover-look \
     --has-hrefs \
     --has-image-blur \
     --has-image-events \
@@ -137,6 +138,7 @@ read -r \
     has_haptics \
     has_head \
     has_hit_slop \
+    has_hover_look \
     has_hrefs \
     has_image_blur \
     has_image_events \
