@@ -42,6 +42,57 @@ fn reader_policy_and_height_follow_the_shown_frame() {
     }
 }
 
+/// A document has a height. Its frame keeps the width of an `iframe` and has no natural ratio.
+#[test]
+fn a_document_height_leaves_the_width_of_its_frame_alone() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column width=600 flex-shrink=0 align-items="flex-start":
+      iframe "/message.html" sandbox="" max-height=240
+      iframe "/message.html" sandbox="" border-width=10 border-style="solid"
+      iframe "/message.html" sandbox="" width="100%" max-height=240
+      iframe "/message.html" sandbox="" width=300 box-sizing="border-box" border-width=10 border-style="solid"
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 12, host(VIEWPORT)).unwrap();
+    let mut scene = Snapshot::default();
+    engine.open("/").unwrap();
+    let shown = received(&mut engine, &mut scene);
+    assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+    let frames = scene
+        .item(scene.tables().roots[0])
+        .unwrap()
+        .children
+        .clone();
+    let size = |scene: &Snapshot, node| {
+        let row = scene.item(node).unwrap().node;
+        (row.width, row.height)
+    };
+    // The host measures again whenever the frame changes, so a second report has to change nothing.
+    for _ in 0..2 {
+        for (&node, expected) in
+            frames
+                .iter()
+                .zip([(300., 240.), (320., 500.), (600., 240.), (300., 500.)])
+        {
+            let row = scene.item(node).unwrap().node;
+            let target = exact_scene::Target::new(scene.header.revision, node, row.generation);
+            let resource = engine.webview_policy(12, target).unwrap();
+            assert!(engine.webview_size(12, target, resource, row.width, 480.));
+            if let Some(revision) = engine.take_revision().unwrap() {
+                scene.apply(&revision).unwrap();
+                assert_eq!(
+                    engine.acknowledge(receipt(revision.header)),
+                    Verdict::Accepted
+                );
+            }
+            assert_eq!(size(&scene, node), expected);
+        }
+    }
+}
+
 #[cfg(feature = "document-reader")]
 #[test]
 fn seeded_reader_size_cannot_follow_a_replaced_source_at_the_same_width() {

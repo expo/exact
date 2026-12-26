@@ -742,10 +742,21 @@ pub fn plan_uses_resize(p: &Plan) -> bool {
         .any(|h| h.event == exact_plan::EventKind::Resize)
 }
 
+pub fn plan_uses_composition_start(p: &Plan) -> bool {
+    p.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Compositionstart)
+}
+
 pub fn plan_uses_composition_end(p: &Plan) -> bool {
     p.handlers
         .iter()
         .any(|h| h.event == exact_plan::EventKind::Compositionend)
+}
+
+/// Whether `p` hears either end of a composition. One Android observer serves both.
+pub fn plan_uses_composition(p: &Plan) -> bool {
+    plan_uses_composition_start(p) || plan_uses_composition_end(p)
 }
 
 /// Whether `p` declares any `textarea` with literal `field-sizing="content"` (`LLP 1245.001`, `P9`).

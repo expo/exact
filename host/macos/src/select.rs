@@ -240,6 +240,8 @@ selection_flags! {
         atom_press: false [shown] from exact_core_plan::atom_press(plan),
         clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
         header_default: true [hint] from selection::header_default(plan),
+        title_segments: true from selection::headers::controls(plan).segments,
+        button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint]),
         invokers: true,
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
         file_picker: true from selection::native(plan, "File"),
@@ -361,6 +363,7 @@ selection_flags! {
         vectors: true from selection::native(plan, "Svg"),
         template_icons: true from exact_apple_stamp::vectors::has_templates(plan),
         vector_metrics: true derived(base.vectors && exact_core_plan::native_tables::bound_vector_metrics(plan)),
+        vector_dashes: true derived(base.vectors && exact_vector::has_live_dashes(plan)),
         transport: true from !plan.fetches.is_empty(),
         clock: true from selection::clock(plan),
         frame_timers: true from plan.timers.iter().any(|t| t.frame),
@@ -582,6 +585,19 @@ pub fn macos_target_triple() -> &'static str {
         .unwrap_or("aarch64-apple-darwin")
 }
 
+/// The conditions of the shared Swift sources that hold for a selection.
+pub fn swift_defines(selected: &SelectedPlan) -> Vec<String> {
+    let shown = selected.captured.is_some_and(|c| c.shown);
+    [
+        (shown, "CAPTURED_SHOWN"),
+        (selected.vector_dashes, "VECTOR_DASHES"),
+    ]
+    .into_iter()
+    .filter(|(holds, _)| *holds)
+    .flat_map(|(_, name)| ["-D".to_owned(), name.to_owned()])
+    .collect()
+}
+
 /// Swift target triple for `xcrun --sdk macosx swiftc`.
 pub fn swift_target_triple(minimum_os: &str) -> String {
     let arch = cfg!(target_arch = "x86_64")
@@ -719,9 +735,10 @@ pub(crate) fn select_with_modules(
     // The minimal engine leaves the header in the page. The other one takes it out, so its
     // controls need the toolbar.
     s.header_subtitle &= s.native_hints;
+    s.archive_plan.title_segments &= s.native_hints;
     if s.native_hints && !s.nav_chrome {
         let controls = selection::headers::controls(plan);
-        s.nav_chrome = controls.action || controls.search;
+        s.nav_chrome = controls.action || controls.search || controls.segments;
         s.header_search = s.field && controls.search;
     }
 

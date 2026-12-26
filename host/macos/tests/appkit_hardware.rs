@@ -422,10 +422,8 @@ fn build_window_fixture(
     fs::write(&entry, format!("{fixture}\n{exercise}")).unwrap();
     let mut compile = Command::new("xcrun");
     compile.args(["--sdk", "macosx", "swiftc"]);
-    if selected.captured.is_some_and(|c| c.shown) {
-        compile.args(["-D", "CAPTURED_SHOWN"]);
-    }
     compile
+        .args(exact_macos::select::swift_defines(&selected))
         .args([
             "-parse-as-library",
             "-swift-version",
@@ -662,6 +660,9 @@ fn build_window_fixture(
     }
     if selected.vectors || selected.template_icons {
         compile.arg(ws.join("apple/vectors/swift/VectorRecord.swift"));
+    }
+    if selected.vector_dashes {
+        compile.arg(ws.join("apple/vectors/swift/VectorDashes.swift"));
     }
     let core = if selected.tier2 {
         "rust-core-tier2"

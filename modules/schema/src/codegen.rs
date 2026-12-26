@@ -6,7 +6,7 @@
 
 use crate::{
     EnumDecl, ExecutionAffinity, FieldDecl, GrantSpec, ModuleSchema, OperationDecl, ShapeDecl,
-    StreamDecl, TypeRef,
+    StreamDecl, Target, TypeRef,
 };
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -996,8 +996,12 @@ mod service;
 /// Emit the worker and GTK bindings of a Linux package (LLP 1231.000 D29).
 pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
     let id = &schema.package_id;
-    if !schema.streams.is_empty() || !schema.published_values.is_empty() {
-        return Err(format!("Linux has no streams or published values for {id}"));
+    let stream = schema.streams.first().map(|s| ("stream", &s.name));
+    let value = schema.published_values.first().map(|v| ("value", &v.name));
+    if let Some((kind, name)) = stream.or(value) {
+        return Err(format!(
+            "Linux has no streams or published values, so it refuses `{kind} {name}` of {id}. Declare a `read`, and refresh its resource for a new value"
+        ));
     }
     if schema.operations.is_empty() && schema.views.is_empty() {
         return Err(format!("{id} needs an operation or view on Linux"));
@@ -1011,6 +1015,19 @@ pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
     Ok(out)
 }
 
+/// A stream's `Sender` stands beside the types of the module.
+fn refuse_sender(schema: &ModuleSchema) -> Result<(), String> {
+    let types = schema.shapes.iter().map(|shape| &shape.name);
+    let mut types = types.chain(schema.enums.iter().map(|e| &e.name));
+    if types.any(|name| name == "Sender") {
+        return Err(format!(
+            "Rename the type `Sender` of {}. A stream in Rust has a `Sender` of its own",
+            schema.package_id
+        ));
+    }
+    Ok(())
+}
+
 /// Emit the bindings of a Windows package (LLP 1271.008).
 pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
     const HOST: &str = "Windows";
@@ -1021,13 +1038,7 @@ pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
             value.name
         ));
     }
-    // A stream opens as an operation does, and then has a sender.
-    let mut linked = schema.clone();
-    let streams = std::mem::take(&mut linked.streams);
-    linked
-        .operations
-        .extend(streams.iter().map(StreamDecl::call));
-    let schema = &linked;
+    let (schema, streams) = &split_streams(schema);
     let operations = worker_operations(HOST, schema)?;
     for grant in schema.slices.iter().flat_map(|slice| &slice.grants) {
         if !matches!(grant, GrantSpec::Capability { name } if name == "clipboard.write" || name.starts_with("device."))
@@ -1037,28 +1048,64 @@ pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
             ));
         }
     }
+    refuse_sender(schema)?;
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str(
         "pub use exact_windows_app::modules::{app_window, hold_shape, shaped, windows_sys, Context, Sender};\n",
     );
     out.push_str("use exact_windows_app::modules::{Fields, Json, Service};\n");
     service::results(HOST, schema, &mut out)?;
-    service::operations(HOST, &operations, &streams, &mut out)?;
+    service::operations(HOST, &operations, streams, &mut out)?;
     Ok(out)
 }
 
-/// Emit the Rust interface of a provider that a phone's app links (LLP 1172.008.003 D3).
+/// A stream opens as an operation does, and then has a sender.
+fn split_streams(schema: &ModuleSchema) -> (ModuleSchema, Vec<StreamDecl>) {
+    let mut schema = schema.clone();
+    let streams = std::mem::take(&mut schema.streams);
+    schema
+        .operations
+        .extend(streams.iter().map(StreamDecl::call));
+    (schema, streams)
+}
+
+/// Emit the Rust interface of a provider in `rust/` for `target` (LLP 1172.008.003 D3).
 /// The build puts it beside the provider and the `module` that runs it.
-pub fn generate_rust_provider(schema: &ModuleSchema) -> Result<String, String> {
+pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<String, String> {
+    let (id, host) = (&schema.package_id, target.as_str());
+    if let Some(value) = schema.published_values.first() {
+        let remedy = match target {
+            Target::Android => ". Declare it as a `latest-value` stream",
+            _ => "",
+        };
+        return Err(format!(
+            "A provider in Rust has no published values yet, so {host} refuses `value {}` of {id}{remedy}",
+            value.name
+        ));
+    }
+    let (schema, streams) = &split_streams(schema);
+    let refused = streams.first().filter(|_| target != Target::Android);
+    if let Some(stream) = refused {
+        return Err(format!(
+            "A provider in Rust sends streams on Android alone, so {host} refuses `stream {}` of {id}",
+            stream.name
+        ));
+    }
     let operations = worker_operations("Rust", schema)?;
     if operations.is_empty() {
-        return Err(format!("{} needs an operation in Rust", schema.package_id));
+        return Err(format!("{id} needs an operation in Rust"));
+    }
+    if !streams.is_empty() {
+        refuse_sender(schema)?;
     }
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str("pub use super::module::Context;\n");
     out.push_str("use super::module::{Fields, Json, Service};\n");
     service::results("Rust", schema, &mut out)?;
-    service::operations("Rust", &operations, &[], &mut out)?;
+    if !streams.is_empty() {
+        out.push_str("pub use super::stream::Sender;\n");
+    }
+    service::operations("Rust", &operations, streams, &mut out)?;
     // The encoding of the plan has the values of a record in the order of their names.
     out.push_str("pub(super) fn arguments(operation: &str) -> &'static [&'static str] {\nmatch operation {\n");
     for op in operations {
@@ -1077,11 +1124,6 @@ fn worker_operations<'a>(
     let id = &schema.package_id;
     if !schema.views.is_empty() {
         return Err(format!("{host} cannot show the native views of {id} yet"));
-    }
-    if !schema.streams.is_empty() || !schema.published_values.is_empty() {
-        return Err(format!(
-            "{host} has no streams or published values for {id} yet"
-        ));
     }
     let operations: Vec<_> = schema.operations.iter().collect();
     match operations

@@ -312,8 +312,10 @@ component App
                     image "symbol:forward-chevron"
         if e.name == "recipe"
           column navigationKey=`${e.id}` position="absolute" inset=0
-            header padding="8px 16px"
-              text e.params.name role="heading" aria-level=2
+            header display="flex" align-items="center" gap=8 padding="8px 16px"
+              button id="back" press=back aria-label="Back"
+                image "symbol:back"
+              text e.params.name role="heading" aria-level=2 flex=1
             text "Two eggs, a cup of flour, a cup of milk." padding=16 testId="recipe-body"
 ```
 
@@ -348,6 +350,9 @@ component App
   is the root's `navigationBack` runs your action and titles the button. Android, Linux and
   the web add no Back button and draw that control in the `header`, so write one there:
   `button id="back" press=back aria-label="Back"` with `image "symbol:back"`.
+  They draw the `header` as an ordinary box: `display="flex" align-items="center"` on it and
+  `flex=1` on the heading, or on a `column` around the heading and its subtitle, put its
+  parts in one row.
 - The Back button's title: exact3 leaves UIKit's default back button, which on iOS 26 and
   later is a bare chevron. For "‹ Settings", put a
   `button id="back" press=back` with `text "Settings"` (no `‹`: iOS draws it) in the pushed
@@ -728,6 +733,10 @@ edge reveals both buttons and waits for a choice. Omitting `allowsFullSwipe`
 also waits for a choice. A string such as `swipeTrailing="reset delete"`
 keeps its reveal-only behavior. VoiceOver offers each enabled button as a
 custom action on the content.
+
+On Android, `toggle=` on a row with `delete=` says when Delete opens and closes:
+`toggle=swiped(item)` with `action swiped(item: string, event: ToggleEvent)`, where
+`event.newState` is `"open"` or `"closed"`. The other hosts refuse it there.
 
 More: docs/recipes/list-rows.md (search, filter, the long-press menu)
 

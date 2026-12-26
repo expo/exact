@@ -74,11 +74,11 @@ fn row_images(
     let load = expr.next()?.ok()?;
     let field = expr.next()?.ok()?;
     let ops = (load.op, field.op, expr.next()?.ok()?.op);
-    if ops != (LoadItem, Field, Return) || load.args[0] != 0 || expr.next().is_some() {
+    if ops != (LoadItem, Field, Return) || expr.next().is_some() {
         return None;
     }
-    let region = p.region(p.arm(node.arm?).region);
-    let subject = (region.kind == exact_plan::RegionKind::Each).then(|| p.code(region.subject))?;
+    let region = exact_core_plan::guard_source::<true>(p, node.arm, load.args[0], LoadItem)?;
+    let subject = p.code(region.subject);
     // Picked.path can name an import without authorizing any network or package source.
     #[cfg(feature = "commands")]
     if let Some(slot) = direct(subject, Opcode::LoadSlot) {

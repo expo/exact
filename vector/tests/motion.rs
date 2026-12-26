@@ -52,8 +52,6 @@ fn a_bound_dash_offset_leaves_the_dashes_to_uikit() {
         assert_eq!(lower(&app("", &split)).record.rows[0].what, Dynamic::DashOffset(node));
     }
     for (svg, shape, what) in [
-        ("", RING.replace("r=40", "r=n"), "dashes on a bound shape"),
-        ("", RING.replace("cx=50", "cx=n"), "dashes on a bound path"),
         ("stroke-dashoffset=n", RING.into(), "a dynamic stroke-dashoffset"),
         ("", format!("g stroke-dashoffset=n:\n        {RING}"), "a dynamic stroke-dashoffset"),
         ("", format!("{gradient}{} stroke-dashoffset=n", RING.replace("\"red\"", "\"url(#g)\"")), "a gradient on"),
@@ -61,7 +59,7 @@ fn a_bound_dash_offset_leaves_the_dashes_to_uikit() {
         let refusal = bake_uikit(&app(svg, &shape)).unwrap_err();
         assert!(refusal.contains(what), "{shape}: {refusal}");
     }
-    for bake in [exact_vector::bake, exact_vector::bake_android, exact_vector::bake_appkit] {
+    for bake in [exact_vector::bake, exact_vector::bake_android] {
         assert!(bake(&ring).unwrap_err().contains("a dynamic stroke-dashoffset"));
     }
 }
