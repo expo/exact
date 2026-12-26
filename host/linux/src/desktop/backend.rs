@@ -359,7 +359,7 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 },
                 entered,
             ),
-            Action::Edit(t, _, text) => self.edited(t.node, text),
+            Action::Edit(t, _, text) => self.enter(t.node, text),
             _ => unreachable!(),
         }
     }

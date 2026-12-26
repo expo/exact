@@ -212,22 +212,21 @@ fn seeded_text_commands_require_the_command_presenter() {
     }
 }
 
-/// The desktop admits `maxlength`, and text entered for a person keeps it.
+/// A native editor reads `maxlength` from the companion, applies it and supplies the result.
 #[test]
-fn seeded_maxlength_limits_an_entered_text() {
+fn seeded_maxlength_reaches_the_native_editor() {
     let plan = contract::compile(
         r#"component App
-  state draft = "ab"
-  action write(value: string)
-    draft = value
-  action assign
-    draft = "assigned"
+  state limit = 5
+  action widen
+    limit = 9
   view
     column
-      input value=draft input=write maxlength=5 aria-label="Title" testId="field"
+      input maxlength=limit aria-label="Title" testId="field"
       textarea maxlength=3 aria-label="Body" testId="area"
-      button press=assign testId="assign"
-        text "Assign"
+      input type="number" maxlength=3 aria-label="Count" testId="count"
+      button press=widen testId="widen"
+        text "Widen"
 "#,
     )
     .unwrap();
@@ -236,19 +235,14 @@ fn seeded_maxlength_limits_an_entered_text() {
     let links = exact_linux_api::desktop_links();
     let mut host: Host = Host::boot_product(plan, "/", (), (), (440, 520), links).unwrap();
     host.frame().unwrap();
-    let field = host.find("field").unwrap();
-    let enter = |host: &mut Host, text: &str, kept: &str| {
-        host.enter(field, text.into()).unwrap();
-        host.frame().unwrap();
-        assert_eq!(host.field_text(field), kept);
+    let limit = |host: &Host, id: &str| {
+        let node = host.find(id).unwrap();
+        host.companion().nodes[&node].maxlength()
     };
-    enter(&mut host, "abcd🙂", "abcd");
-    enter(&mut host, "axyzbcd", "axbcd");
-    host.press(host.find("assign").unwrap()).unwrap();
+    assert_eq!(limit(&host, "field"), Some(5));
+    assert_eq!(limit(&host, "area"), Some(3));
+    assert_eq!(limit(&host, "count"), None);
+    host.press(host.find("widen").unwrap()).unwrap();
     host.frame().unwrap();
-    enter(&mut host, "assigne", "assigne");
-    enter(&mut host, "assignez", "assigne");
-    let area = host.find("area").unwrap();
-    host.enter(area, "a\nbc".into()).unwrap();
-    assert_eq!(host.field_text(area), "a\nb");
+    assert_eq!(limit(&host, "field"), Some(9));
 }

@@ -1205,16 +1205,9 @@ impl<
         field_value(&self.snapshot, &self.companion, &self.typed, node)
     }
 
-    /// Give the field `node` the text `text`, as typing it would.
+    /// Give the field `node` the text `text`, as typing it would. A native editor calls this
+    /// after it has applied `maxlength`, so that Undo can restore a longer text.
     pub fn enter(&mut self, node: u32, text: String) -> Result<(), String> {
-        let old = self.field_text(node).to_string();
-        self.type_within_limit(node, &old, text);
-        self.settle()
-    }
-
-    /// Take the text of a native editor, which has applied `maxlength` to what a person inserted.
-    #[cfg(all(target_os = "linux", feature = "desktop"))]
-    pub(crate) fn edited(&mut self, node: u32, text: String) -> Result<(), String> {
         self.type_text(node, text);
         self.settle()
     }
