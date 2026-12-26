@@ -11,6 +11,8 @@ pub enum Op {
         gain: f64,
         rate: f64,
         pan: f64,
+        /// Repeat the clip without a gap until [`Op::End`].
+        looped: bool,
     },
     Set {
         id: u64,
@@ -42,6 +44,8 @@ struct Voice {
     from: f64,
     rate: f64,
     ramp: f64,
+    /// The visit whose end is also the end of this loop.
+    page: Option<u64>,
 }
 
 impl Voice {
@@ -70,10 +74,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn take_sounds(&mut self, voices: &mut Voices) -> Vec<Op> {
         let mut ops = Vec::new();
         if let Some(session) = self.session.as_mut() {
+            let now = session.now();
+            if ROUTES && voices.voices.iter().any(|v| v.page.is_some()) {
+                if let Some((routes, value)) = session.route() {
+                    voices.leave(now, &routes.shown_visits(value), &mut ops);
+                }
+            }
             for (name, args) in
                 session.drain_matching_commands(|name| exact_plan::SOUND_COMMANDS.contains(&name))
             {
-                voices.apply(&self.plan, session.now(), &name, &args, &mut ops);
+                let route = ROUTES.then(|| session.route()).flatten();
+                let page = route.and_then(|(routes, value)| routes.top_visit(value));
+                voices.apply(&self.plan, now, page, &name, &args, &mut ops);
             }
         }
         ops
@@ -87,6 +99,17 @@ impl Voices {
             .filter(|v| v.start > now || v.active(now))
             .map(|v| Op::End { id: v.id, at: now })
             .collect()
+    }
+
+    /// Ends the loops of the pages that a person has left.
+    fn leave(&mut self, now: f64, shown: &[u64], ops: &mut Vec<Op>) {
+        self.voices.retain(|v| {
+            let stays = v.page.is_none_or(|page| shown.contains(&page));
+            if !stays {
+                ops.push(Op::End { id: v.id, at: now });
+            }
+            stays
+        });
     }
 
     // Slowing a clip can fill a slot previously free at a scheduled start.
@@ -116,11 +139,20 @@ impl Voices {
         }
     }
 
-    fn apply(&mut self, plan: &Plan, now: f64, name: &str, args: &[Value], ops: &mut Vec<Op>) {
+    /// `page` is the visit in front.
+    fn apply(
+        &mut self,
+        plan: &Plan,
+        now: f64,
+        page: Option<u64>,
+        name: &str,
+        args: &[Value],
+        ops: &mut Vec<Op>,
+    ) {
         if let ("playSounds", [Value::List(hits)]) = (name, args) {
             for hit in hits.as_slice() {
                 if let Value::Record(fields) = hit {
-                    self.apply(plan, now, "playSound", fields.as_slice(), ops);
+                    self.apply(plan, now, page, "playSound", fields.as_slice(), ops);
                 }
             }
             return;
@@ -194,6 +226,7 @@ impl Voices {
             .filter(|w| same(w) && w.start > at)
             .map(|w| w.start)
             .fold(f64::INFINITY, f64::min);
+        let looped = matches!(args.get(6), Some(Value::Bool(true)));
         let id = self.next + 1;
         let rate = rate.unwrap_or(1.);
         let v = Voice {
@@ -202,10 +235,16 @@ impl Voices {
             start: at,
             cut,
             anchor: at,
-            left: 1000. * file.frames as f64 / file.rate as f64,
+            // A loop never runs out, so it keeps its place until it is ended.
+            left: if looped {
+                f64::INFINITY
+            } else {
+                1000. * file.frames as f64 / file.rate as f64
+            },
             from: rate,
             rate,
             ramp: 0.,
+            page: page.filter(|_| looped),
         };
         // Check every start the new clip spans before committing any group cuts.
         for t in core::iter::once(at).chain(self.voices.iter().map(|w| w.start)) {
@@ -237,6 +276,7 @@ impl Voices {
             gain: gain.unwrap_or(1.),
             rate,
             pan: pan.unwrap_or(0.),
+            looped,
         });
         if cut.is_finite() {
             ops.push(Op::End { id, at: cut });
@@ -257,7 +297,7 @@ mod tests {
         let mut voices = Voices::default();
         move |now, name, args| {
             let mut out = vec![];
-            voices.apply(b.plan(), now, name, args, &mut out);
+            voices.apply(b.plan(), now, None, name, args, &mut out);
             out
         }
     }
@@ -314,6 +354,70 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_ends_with_the_page_that_started_it() {
+        use crate::failure_tests::{Host, Op as Input};
+        const APP: &str = r#"sound "assets/tick.wav"
+routes nav:
+  home "/":
+    song "/song"
+    more "/more" modal
+component App:
+  action loop:
+    playSound("assets/tick.wav", loop=true)
+  action once:
+    playSound("assets/tick.wav")
+  action open(path: string):
+    nav = push(nav, path)
+  action leave:
+    nav = back(nav)
+  view:
+    main navigationBack="leave":
+      button "Loop" press=loop testId="loop"
+      button "Once" press=once testId="once"
+      button "Song" press=open("/song") testId="song"
+      button "More" press=open("/more") testId="more"
+      button "Back" press=leave testId="back"
+"#;
+        let dir = tempfile::tempdir().unwrap();
+        let tick = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../semantics/corpus/actions/assets/tick.wav");
+        std::fs::create_dir(dir.path().join("assets")).unwrap();
+        std::fs::copy(tick, dir.path().join("assets/tick.wav")).unwrap();
+        std::fs::write(dir.path().join("app.contract"), APP).unwrap();
+        let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
+        let mut h = Host::new(&plan);
+        let mut voices = Voices::default();
+        let mut run = |inputs: &[&'static str]| {
+            let mut ops = vec![];
+            for &input in inputs {
+                h.apply(&Input::Press(input));
+                h.apply(&Input::Present);
+                ops.extend(
+                    h.engine
+                        .take_sounds(&mut voices)
+                        .into_iter()
+                        .map(|op| match op {
+                            Play { id, looped, .. } => (id, Some(looped)),
+                            End { id, .. } => (id, None),
+                            op => panic!("{op:?}"),
+                        }),
+                );
+            }
+            ops
+        };
+        // A short sound goes on when its page is left.
+        assert_eq!(run(&["loop", "once"]), [(1, Some(true)), (2, Some(false))]);
+        assert_eq!(run(&["song"]), [(1, None)]);
+        // The page beneath a modal is still there. What the modal started ends with it.
+        assert_eq!(
+            run(&["loop", "more", "loop"]),
+            [(3, Some(true)), (4, Some(true))]
+        );
+        assert_eq!(run(&["back"]), [(4, None)]);
+        assert_eq!(run(&["back"]), [(3, None)]);
+    }
+
+    #[test]
     fn reloading_the_plan_keeps_voices_until_session_end() {
         let mut voices = Voices::default();
         let mut ops = vec![];
@@ -323,6 +427,7 @@ mod tests {
             voices.apply(
                 old.plan(),
                 0.,
+                None,
                 "playSound",
                 &[Value::str("a"), N(t)],
                 &mut ops,
@@ -333,6 +438,7 @@ mod tests {
         voices.apply(
             new.plan(),
             10.,
+            None,
             "setSounds",
             &[Value::NONE, N(0.)],
             &mut ops,
@@ -376,7 +482,8 @@ mod tests {
                 at: 30.,
                 gain: 1.,
                 rate: 4.,
-                pan: -1.
+                pan: -1.,
+                looped: false,
             }]
         );
         assert!(matches!(
@@ -445,6 +552,7 @@ mod tests {
         fn value(json: &serde_json::Value) -> Value {
             match json {
                 serde_json::Value::Null => Value::NONE,
+                serde_json::Value::Bool(b) => Value::Bool(*b),
                 serde_json::Value::String(s) if s == "NaN" => N(f64::NAN),
                 serde_json::Value::String(s) => Value::str(s),
                 serde_json::Value::Array(hits) => Value::list(

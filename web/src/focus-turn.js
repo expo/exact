@@ -22,7 +22,8 @@ turn=(...args)=>{
       }
     }/*}else{*//*covered{*/{/*}else{*//*}covered*/apply(target,key);/*covered{*/}/*}else{*//*}covered*//*}kept*//*covered{*/
       finally{commandVisit=null;}
-    }/*}else{*//*}covered*/
+    }/*}else{*//*}covered*//*loop{*/
+    soundCommand.leave();/*}else{*//*}loop*/
   }
   return result;
 };
