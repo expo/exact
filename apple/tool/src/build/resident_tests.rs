@@ -213,7 +213,8 @@ fn a_resident_app_copies_text_only_with_its_grant() {
     }
 }
 
-/// An app without Swift opens in the resident host and one with a Swift module in the module host.
+/// The prebuilt hosts keep no secrets, with or without the app's Swift, so a checkout links the
+/// whole app.
 #[test]
 fn a_development_host_cannot_keep_secrets() {
     let app = tempfile::tempdir().unwrap();
@@ -238,14 +239,27 @@ export async function load(): Promise<string> { return (await listFiles({cache: 
     for (manifest, load) in [(plain, load), (swift, files)] {
         write("app.json", manifest);
         write("app.ts", load);
-        let unkept = Resident::preflight_interactive("vault", dir);
-        let refused = |preview: &Result<InteractivePreview>| {
-            let why = preview.as_ref().err().map(ToString::to_string);
-            why.is_some_and(|why| why.contains("exact build ios --sdk simulator"))
+        // Why the prebuilt hosts do not run the app.
+        let reason = || match Resident::preflight_interactive("vault", dir) {
+            Ok(preview) => match preview.host {
+                InteractiveHost::Standalone(why) => why,
+                _ => String::new(),
+            },
+            Err(why) => why.to_string(),
         };
-        assert!(!refused(&unkept), "{manifest}: {unkept:?}");
+        assert!(!reason().contains("exact:secrets"), "{manifest}");
         write("app.ts", &format!("{keep}{load}\nvoid read;"));
-        let kept = Resident::preflight_interactive("vault", dir);
-        assert!(refused(&kept), "{manifest}: {kept:?}");
+        let why = reason();
+        assert!(
+            why.contains("cannot keep secrets for `exact:secrets`"),
+            "{manifest}: {why}"
+        );
     }
+    write("app.ts", &format!("{keep}{load}\nvoid read;"));
+    fs::remove_file(dir.join("app.json")).unwrap();
+    let nameless = Resident::preflight_interactive("vault", dir).unwrap_err();
+    assert!(
+        nameless.to_string().contains("\"app\": { \"id\""),
+        "{nameless}"
+    );
 }

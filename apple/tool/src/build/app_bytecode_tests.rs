@@ -198,6 +198,32 @@ export async function keep(): Promise<string> {{
         refused.contains("reserved by a request header"),
         "{refused}"
     );
+    // The grants of the compiled source are checked, whichever file imports the module.
+    let vault = |name: &str, policy: &str| {
+        write(
+            "vault.mts",
+            &format!(
+                "import {{ read }} from \"exact:secrets\"\nexport const kept = () => read(\"{name}\")"
+            ),
+        );
+        let app = format!(
+            r#"import {{ kept }} from "./vault.mjs"
+export const grants = "secret.keep {name}{policy}"
+export async function keep(): Promise<string> {{ return (await kept()) ?? "" }}"#
+        );
+        write("app.ts", &app);
+        resolve(dir, &plan, &map, false, false)
+    };
+    assert!(super::super::app_secrets(
+        vault("totp.entries", "").unwrap().as_deref()
+    ));
+    for (name, policy, reason) in [
+        ("totp.entries", " user-presence", "`user-presence` policy"),
+        ("api.token", "", "reserved by a request header"),
+    ] {
+        let refused = vault(name, policy).unwrap_err();
+        assert!(refused.contains(reason), "{refused}");
+    }
     write(
         "app.ts",
         "export async function keep(): Promise<string> { return \"\" }",

@@ -734,6 +734,19 @@ fn ios_refuses_a_presence_policy_until_the_keychain_applies_one() {
     assert!(session
         .check_target(&path, Some("ios"), &mut Default::default())
         .is_ok());
+    // A `.mjs` name stands for the `.mts` file that it is emitted from.
+    app.write(
+        "vault.mts",
+        "import { read } from \"exact:secrets\";\nexport const kept = () => read(\"totp.entries\");",
+    );
+    app.write(
+        "app.ts",
+        "import { kept } from \"./vault.mjs\";\nexport const grants = 'secret.keep totp.entries user-presence';\nexport async function probe() { return await kept() ?? \"\"; }",
+    );
+    let mut session = contract::CompileSession::default();
+    let errors = session.check_target(&path, Some("ios"), &mut Default::default());
+    let errors = errors.err().expect("a presence policy beside a .mts file");
+    assert!(errors[0].message.contains("user-presence"), "{errors:?}");
 }
 
 const SECRET_CONTRACT: &str = r#"source profile() -> string:

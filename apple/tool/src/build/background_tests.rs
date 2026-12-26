@@ -151,7 +151,7 @@ fn declared_tasks_deduplicate_physical_slots_and_emit_pre_scene_hook() {
 }
 
 #[test]
-fn a_handler_beside_a_module_that_keeps_secrets_or_sends_is_verified() {
+fn a_handler_is_verified_with_what_a_wake_supplies() {
     let plan = sample_plan();
     let mut manifest = contract::Manifest::default();
     manifest.json = serde_json::json!({
@@ -189,13 +189,16 @@ fn a_handler_beside_a_module_that_keeps_secrets_or_sends_is_verified() {
             }
         };
         let verify = |ibc: &[u8]| prepare("com.example.dash", &manifest, &plan, Some(ibc), false);
-        assert_eq!(
-            verify(&bytes("refreshVehicle")).unwrap().len(),
-            1,
-            "{import}"
-        );
+        let verified = verify(&bytes("refreshVehicle"));
+        if !keeps {
+            // A wake has no HTTP transport, so the module could not load.
+            let refused = verified.unwrap_err().to_string();
+            assert!(refused.contains("imports `exact:http`"), "{refused}");
+            continue;
+        }
+        assert_eq!(verified.unwrap().len(), 1);
         let missing = verify(&bytes("renamed")).unwrap_err().to_string();
-        assert!(missing.contains("refreshVehicle"), "{import}: {missing}");
+        assert!(missing.contains("refreshVehicle"), "{missing}");
     }
 }
 

@@ -50,20 +50,18 @@ fn check_standalone(
     let prebuilt = |name| {
         format!("{name} needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.")
     };
-    // An app needs no app.json to keep a secret.
-    if host == "ios"
-        && linked
-        && !release
-        && !source_ios
-        && exact_apple_tool::build::keeps_secrets(map.compiled_app_root())
-    {
-        return Err(prebuilt("exact:secrets"));
+    let root = map.compiled_app_root();
+    let keeps = host == "ios" && exact_apple_tool::build::keeps_secrets(root);
+    if keeps {
+        let named = map.admitted_manifest().map(|(manifest, _)| manifest);
+        exact_apple_tool::build::check_secret_owner(named.unwrap_or(&Default::default()))?;
     }
     let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
         m.json.get("controls").is_some()
             || !m.data_actor().is_empty()
             || m.frame_health_core()
             || m.json.get("share_target").is_some()
+            || keeps
             || (host == "ios"
                 && (m.json.get("watch").is_some()
                     || (linked
@@ -82,6 +80,7 @@ fn check_standalone(
     if host == "ios" && !release && !source_ios {
         // The prebuilt hosts link none of these features.
         let mut features = [
+            ("exact:secrets", keeps),
             ("auth", manifest.json.get("auth").is_some()),
             (
                 "event_streams",
@@ -121,12 +120,17 @@ fn check_standalone(
     }
     manifest.admit_data_actor(standalone, !release && direct)?;
     manifest.admit_frame_health_host(host == "ios" && source_ios)?;
-    if host == "ios" && !release {
+    if host == "ios" {
         let windows_build = cfg!(windows) && request.verb == "build";
-        if !windows_build {
+        if !windows_build && !release {
             exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
         }
-        if !manifest.data_actor().is_empty() && (!windows_build || flag("plan")) {
+        let actor = !release && !manifest.data_actor().is_empty();
+        // `app_module` compiles `app.ts` for a check, and the link does for a build.
+        let kept = keeps
+            && (!root.join("app.ts").is_file()
+                || flag("plan") && exact_js_ts_build::Tools::resolve().is_ok());
+        if kept || actor && (!windows_build || flag("plan")) {
             if let Err(why) = exact_apple_tool::build::actor::check(plan, map) {
                 if windows_build && why.starts_with("app.ts [contract-ts-tools-missing]:") {
                     return Ok(Some(Diagnostic::new(ids::CHECK_FINDING, why)));

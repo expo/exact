@@ -223,10 +223,10 @@ impl IbexAppCarrier {
         carrier.verify_exports(native)
     }
 
-    /// As [`Self::verify_sending`], for a host that also gives `exact:secrets` a store.
+    /// As [`Self::verify_partition`], for a host that gives `exact:secrets` a store and
+    /// `exact:http` no transport.
     pub fn verify_keeping(plan: &Plan, ibc_bytes: &[u8], native: &[String]) -> Result<(), String> {
         let carrier = Self::from_plan(plan.clone(), ibc_bytes.to_vec(), EngineConfig::default())?;
-        let carrier = carrier.with_http_transport(std::sync::Arc::new(Unsent))?;
         let carrier = carrier.with_secret_store(std::sync::Arc::new(Unkept))?;
         carrier.verify_exports(native)
     }

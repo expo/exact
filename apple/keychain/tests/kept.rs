@@ -250,7 +250,7 @@ fn a_refused_change_is_leased_keeps_the_item_and_names_nothing() {
             store(&items, dir.path()).write(name, None, Some(KEY)),
             Ok(true)
         );
-        let lease = dir.path().join(".com.exact.vault.exact.secrets.lease");
+        let lease = dir.path().join(LEASE);
         let leased = Arc::default();
         let refusing = Refusing {
             items: items.clone(),
@@ -269,6 +269,82 @@ fn a_refused_change_is_leased_keeps_the_item_and_names_nothing() {
         assert_eq!(*leased.lock().unwrap(), [true, true]);
         assert!(File::open(&lease).unwrap().try_lock().is_ok(), "released");
         assert_eq!(store(&items, dir.path()).read(name), Ok(Some(KEY.into())));
+    }
+}
+
+/// A Keychain whose next read moves the lease directory away and puts another in its place.
+struct Replacing(Double, PathBuf, AtomicBool);
+
+impl SecOps for Replacing {
+    fn copy(&self, item: Item) -> Result<Vec<u8>, i32> {
+        if self.2.swap(false, Ordering::SeqCst) {
+            std::fs::rename(&self.1, self.1.with_extension("moved")).unwrap();
+            std::fs::create_dir(&self.1).unwrap();
+        }
+        self.0.copy(item)
+    }
+    fn add(&self, item: Item, data: &[u8]) -> Result<(), i32> {
+        self.0.add(item, data)
+    }
+    fn update(&self, item: Item, data: &[u8]) -> Result<(), i32> {
+        self.0.update(item, data)
+    }
+    fn delete(&self, item: Item) -> Result<(), i32> {
+        self.0.delete(item)
+    }
+}
+
+const LEASE: &str = ".com.exact.vault.exact.secrets.lease";
+
+#[cfg(unix)]
+#[test]
+fn a_write_whose_lease_directory_was_replaced_changes_nothing() {
+    for value in [Some("later"), None] {
+        let (items, dir) = (Double::default(), tempfile::tempdir().unwrap());
+        let name = "totp.entries";
+        store(&items, dir.path())
+            .write(name, None, Some(KEY))
+            .unwrap();
+        let ops = Replacing(items.clone(), dir.path().join(LEASE), AtomicBool::new(true));
+        let replaced = KeptStore::in_directory(ops, "com.exact.vault", dir.path()).unwrap();
+        let refused = replaced.write(name, Some(Some(KEY)), value);
+        assert!(
+            matches!(refused, Err(ref why) if why.starts_with("secret EIO: ") && why.contains("replaced")),
+            "{value:?}: {refused:?}"
+        );
+        assert_eq!(replaced.read(name), Ok(Some(KEY.into())));
+        // The next write leases the directory that is there now.
+        assert_eq!(replaced.write(name, Some(Some(KEY)), value), Ok(true));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lease_that_cannot_be_opened_is_unavailable_only_before_first_unlock() {
+    use std::os::unix::fs::PermissionsExt;
+    for part in ["", "lease"] {
+        let (ops, dir) = (Double::default(), tempfile::tempdir().unwrap());
+        let store = store(&ops, dir.path());
+        let name = "totp.entries";
+        assert_eq!(store.write(name, None, Some(KEY)), Ok(true));
+        let path = dir.path().join(LEASE).join(part);
+        let allow = |mode| {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        allow(0);
+        for (locked, code) in [
+            (true, "secret EUNAVAILABLE_LOCKED: "),
+            (false, "secret EIO: "),
+        ] {
+            ops.locked.store(locked, Ordering::SeqCst);
+            let refused = store.write(name, None, Some("later"));
+            assert!(
+                matches!(refused, Err(ref why) if why.starts_with(code) && !why.contains(name)),
+                "{part:?} locked {locked}: {refused:?}"
+            );
+        }
+        allow(0o700);
+        assert_eq!(store.read(name), Ok(Some(KEY.into())));
     }
 }
 

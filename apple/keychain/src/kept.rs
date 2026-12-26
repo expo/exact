@@ -39,6 +39,7 @@ pub struct KeptStore<S> {
     service: String,
     marks: String,
     lease: PathBuf,
+    wait: Duration,
 }
 
 impl<S> fmt::Debug for KeptStore<S> {
@@ -83,6 +84,7 @@ impl<S: SecOps> KeptStore<S> {
             marks: format!("{service}/lease"),
             service,
             lease: directory.join(format!(".{app_id}.{SERVICE}.lease")),
+            wait: WAIT,
         })
     }
 
@@ -177,7 +179,7 @@ impl<S: SecOps> KeptStore<S> {
     }
 
     fn hold(&self) -> Result<Lease, String> {
-        let deadline = Instant::now() + WAIT;
+        let deadline = Instant::now() + self.wait;
         for _ in 0..REOPENS {
             let anchor = open_lease_directory(&self.lease)
                 .map_err(|e| self.refused(e, "open the kept-secret lease"))?;
@@ -237,3 +239,7 @@ impl Lease {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "kept_tests.rs"]
+mod tests;

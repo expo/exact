@@ -16,7 +16,7 @@ pub fn watch_inputs(dir: &Path) -> BTreeSet<PathBuf> {
 pub fn imports_secrets(dir: &Path) -> bool {
     dir.join("app.ts").is_file()
         && snapshot::stage(dir, "app.ts", None, Some(&mut Default::default()), None)
-            .is_ok_and(|staged| staged.work.secrets)
+            .is_ok_and(|staged| staged.work.keeps)
 }
 
 /// Remove each native source once. An omitted or repeated owner would

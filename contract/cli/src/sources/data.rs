@@ -805,7 +805,7 @@ fn imported(
 
 /// The file an import of `base` names, as the bake finds it: as written,
 /// with a TypeScript or JavaScript extension, as a directory's index, or a
-/// `.js` or `.mjs` name for the `.ts` or `.tsx` file it is emitted from.
+/// `.js` or `.mjs` name for the `.ts`, `.tsx` or `.mts` file it is emitted from.
 fn ts_file(base: &Path) -> Option<PathBuf> {
     let text = base.to_string_lossy();
     let mut candidates: Vec<String> = [
@@ -821,13 +821,14 @@ fn ts_file(base: &Path) -> Option<PathBuf> {
     .iter()
     .map(|e| format!("{text}{e}"))
     .collect();
-    let stem = text
-        .strip_suffix(".mjs")
-        .or_else(|| text.strip_suffix(".js"));
-    candidates.extend(
-        stem.into_iter()
-            .flat_map(|s| [format!("{s}.ts"), format!("{s}.tsx")]),
-    );
+    for (emitted, sources) in [
+        (".mjs", &[".mts", ".ts", ".tsx"][..]),
+        (".js", &[".ts", ".tsx"][..]),
+    ] {
+        if let Some(stem) = text.strip_suffix(emitted) {
+            candidates.extend(sources.iter().map(|end| format!("{stem}{end}")));
+        }
+    }
     candidates
         .into_iter()
         .map(PathBuf::from)

@@ -69,7 +69,11 @@ impl Resident {
     }
     pub fn preflight_interactive(session: &str, app: &Path) -> Result<InteractivePreview> {
         Self::validate(session, app)?;
-        let (manifest, plan, map) = Self::source_plan(app, read_manifest(app)?)?;
+        let manifest = read_manifest(app)?;
+        if super::keeps_secrets(app) {
+            super::check_secret_owner(&manifest).map_err(Failure::check)?;
+        }
+        let (manifest, plan, map) = Self::source_plan(app, manifest)?;
         let host = match Self::prebuilt_host(app, &manifest, &plan, &map) {
             Err(error) if links_whole_apps() && runs_standalone(&plan, &map, app) => {
                 InteractiveHost::Standalone(error.to_string())
@@ -391,20 +395,13 @@ pub(super) fn check_swift(
     check_link_fields(app, manifest)
 }
 
-/// Neither development host, with or without the app's Swift, links a secret store, so
-/// `exact:secrets` needs the app's own link.
+/// Neither prebuilt host, with or without the app's Swift, links a secret store.
 fn check_kept_secrets(app: &Path) -> Result<()> {
-    if !super::keeps_secrets(app) {
-        return Ok(());
-    }
-    let command = ["exact", "build", "ios", "--sdk", "simulator"];
-    Err(Failure::finding(
-        format!(
-            "The development host cannot keep secrets for `exact:secrets`. On macOS with Xcode, run `{}` from the app directory.",
-            command.join(" ")
-        ),
-        &command,
-    ))
+    return_if!(!super::keeps_secrets(app) => Ok(()));
+    Err(Failure::environment(format!(
+        "The prebuilt host of `exact dev ios` cannot keep secrets for `exact:secrets`. {}",
+        crate::admit::STANDALONE_BUILD
+    )))
 }
 
 /// An app without its own Swift opens in a template, which cannot gain entitlement sections.

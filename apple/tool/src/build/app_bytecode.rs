@@ -43,10 +43,12 @@ pub(super) fn admit_origin(plan: &Plan, map: &SourceMap) -> super::Result<()> {
     }
 }
 
-/// Hold the grants of a precompiled module to the rules that the build of `app.ts` applies. The
-/// module can be older than the names that `app.json` and the plan reserve now, and its grants
-/// alone select the store.
-fn admit_kept(kept: &[String], reserved: &Reservations, actor: &[String]) -> Result<(), String> {
+/// Hold the grants that the bytecode carries to the rules of `exact:secrets`, because they alone
+/// select the store. A precompiled module can be older than the names that `app.json` and the
+/// plan reserve now, and `app.ts` can import a file that the check of the Contract does not read.
+fn admit_kept(bytes: &[u8], reserved: &Reservations, actor: &[String]) -> Result<(), String> {
+    let kept = &exact_js_ibex::secret_grants(bytes).unwrap_or_default();
+    return_if!(kept.is_empty() => Ok(()));
     reject_if!(!actor.is_empty() => "A dataActor cannot load `exact:secrets`.");
     let names = kept
         .iter()
@@ -92,24 +94,23 @@ pub(super) fn resolve(
             env.include_reads(dir, "share.ts")
                 .map_err(|e| format!("share.ts: {e}"))?;
         }
-        return calls::compile_app_keeping_secrets(
+        let reserved = reserved()?;
+        let bytes = calls::compile_app_keeping_secrets(
             dir,
             &declarations.text,
             &expected,
             !development,
             &env,
             &actor,
-            &reserved()?,
-        )
-        .map(Some);
+            &reserved,
+        )?;
+        admit_kept(&bytes, &reserved, &actor).map_err(|why| format!("app.ts: {why}"))?;
+        return Ok(Some(bytes));
     }
     if !authored && sidecar.is_file() {
         let bytes = fs::read(&sidecar).map_err(|e| format!("read {}: {e}", sidecar.display()))?;
-        let kept = exact_js_ibex::secret_grants(&bytes).unwrap_or_default();
-        if !kept.is_empty() {
-            admit_kept(&kept, &reserved()?, &actor)
-                .map_err(|why| format!("app.ibc keeps a secret this app cannot give it. {why}"))?;
-        }
+        admit_kept(&bytes, &reserved()?, &actor)
+            .map_err(|why| format!("app.ibc keeps a secret this app cannot give it. {why}"))?;
         return Ok(Some(bytes));
     }
     if !sources.is_empty() && !(development && resident) {
