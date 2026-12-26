@@ -742,6 +742,9 @@ fn a_button_tells_its_host_the_direction_it_inherits() {
       view direction="rtl":
         button text-align="start":
           text "Inherits"
+      with style(direction="rtl"):
+        button text-align="start":
+          text "Styled"
       button text-align="start":
         text "Neither"
 "#,
@@ -764,7 +767,10 @@ fn a_button_tells_its_host_the_direction_it_inherits() {
         assert_eq!(button.node.kind, exact_scene::Kind::Button as u32);
         button.node.flags & exact_scene::flag::LAYOUTRTL != 0
     };
-    assert_eq!(["Inherits", "Neither"].map(mirrored), [true, false]);
+    assert_eq!(
+        ["Inherits", "Styled", "Neither"].map(mirrored),
+        [true, true, false]
+    );
 }
 
 /// The host's body font is the root's size; a change restyles what inherits it. A named

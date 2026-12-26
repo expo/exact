@@ -244,6 +244,21 @@ fn only_android_admits_a_native_button_under_any_direction() {
     };
     let (fixed, computed) = (r#""rtl""#, r#"(on ? "rtl" : "ltr")"#);
     let (button, field) = (r#"button "Next""#, r#"input value="" aria-label="Name""#);
+    // `with style` puts the direction on the button and on its caption.
+    let own = compile(
+        fixed,
+        &format!("with style(direction={computed}):\n        {button}"),
+    );
+    // Contract takes only a literal `appearance`, so make a computed one from that direction.
+    let mut own_appearance = own.clone();
+    let is_computed = |row: &exact_plan::BindingsRow| {
+        row.is_style(vocab::StyleId::Direction) && row.direct_text(&own).is_none()
+    };
+    for row in own_appearance.bindings.to_mut().iter_mut() {
+        if is_computed(row) {
+            row.id = vocab::StyleId::Appearance as u16;
+        }
+    }
     let caption = "layout.button-text-direction";
     let inheritance = "style-binding.control-inheritance";
     let refused = |host, plan: &Plan| {
@@ -255,10 +270,13 @@ fn only_android_admits_a_native_button_under_any_direction() {
             assert_eq!(refused(host, &compile(direction, button)), [false; 2]);
         }
         assert_eq!(refused(host, &compile(computed, field)), [false, true]);
+        assert_eq!(refused(host, &own), [false; 2]);
+        assert_eq!(refused(host, &own_appearance), [false, true]);
     }
     for host in [UIKit, AppKit, Portable] {
         assert_eq!(refused(host, &compile(fixed, button)), [true, false]);
         assert_eq!(refused(host, &compile(computed, button)), [true, true]);
+        assert!(refused(host, &own)[1]);
     }
 }
 

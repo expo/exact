@@ -659,6 +659,9 @@ fn a_button_carries_what_android_needs_to_place_its_caption() {
       view direction=(rtl ? "rtl" : "ltr"):
         button press=turn testId="start" text-align="start":
           text "Save"
+      with style(direction=(rtl ? "rtl" : "ltr")):
+        button testId="own" text-align="start":
+          text "Save"
 "#,
     )
     .unwrap();
@@ -688,7 +691,10 @@ fn a_button_carries_what_android_needs_to_place_its_caption() {
 
     for rtl in [true, false, true] {
         let button = node(&scene, "start");
-        assert_eq!(button.flags & exact_scene::flag::LAYOUTRTL != 0, rtl);
+        for name in ["start", "own"] {
+            let flags = node(&scene, name).flags;
+            assert_eq!(flags & exact_scene::flag::LAYOUTRTL != 0, rtl, "{name}");
+        }
         let id = scene.by_test_id("start").unwrap();
         assert!(session.press(scene.revision, id, button.generation, 1));
         while let Some(delta) = session.take_and_acknowledge_delta() {

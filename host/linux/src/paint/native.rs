@@ -1,6 +1,6 @@
 //! What a platform's painter supplies: labels, focus marks and faces drawn elsewhere.
 use super::{Palette, Quad, Run, View};
-#[cfg(feature = "dialogs")]
+#[cfg(any(feature = "dialogs", feature = "artwork"))]
 use crate::font;
 #[cfg(feature = "native-fields")]
 use crate::frame::inner;

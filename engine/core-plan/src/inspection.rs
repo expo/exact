@@ -674,7 +674,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 let b = binding(id);
                 b.computed
                     && match rules.by_index(b.rule_idx).1.and_then(Lower::style) {
-                        Some(P::DIRECTION) => true,
+                        Some(P::DIRECTION) => !(directed_buttons && sites::button(p, &n)),
                         Some(P::APPEARANCE) => matches!(
                             NodeType::from_wire(n.node_type),
                             Some(NodeType::Control | NodeType::Pressable | NodeType::TextInput)

@@ -645,7 +645,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         let directed = directed || site.node_type == NodeType::Image as u8;
         let rtl = directed
             && row.layout.is_some_and(|l| {
-                l.text.directed() && l.direction == exact_core_plan::Direction::Rtl
+                // `with style` gives a button a direction that does not count as written.
+                (kind == Kind::Button || l.text.directed())
+                    && l.direction == exact_core_plan::Direction::Rtl
             });
         #[cfg(all(exact_native, exact_list_selection))]
         let bound_list = kind == Kind::Scroll && self.bound_list(site.declaration);
