@@ -2195,6 +2195,7 @@ grow = [
   [31, "The build of an iOS app finds out whether one of its pages can be long and links the waiting rows only then."],
   [191, "Lets VoiceOver offer the presses of other buttons as actions on an element, and read a merged group as one named item."],
   [8, "When a reply takes a derived value or a list past the step limit, the log of the iOS development host names it."],
+  [45, "A symbol in a Mac app, such as the chevron of a disclosure, points along the text in a section that runs right to left."],
 ]
 
 [[piece]]
@@ -3419,6 +3420,7 @@ grow = [
   [36, "An Android panel, menu or hint opens beside the box that position-anchor names, follows it and moves to its button when the box is gone."],
   [14, "Link no navigation bar into an app that has none. The native engine asked while running whether a plan has a bar."],
   [3, "Give the facts of a terminal node their own file. `engine/core-engine/src/terminal_companion.rs` held 1,488 of the 1,500 lines that a file may have."],
+  [2, "A symbol in a Mac app, such as the chevron of a disclosure, points along the text in a section that runs right to left."],
 ]
 
 [[piece]]
