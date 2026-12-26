@@ -2,6 +2,7 @@ import UIKit
 
 class SnapScroll: SnapScrollBase {
   var snapDragOrigin: CGPoint?
+  var snapDragStart = CGPoint.zero
   var snapSettle: (release: CGPoint, target: CGPoint)?
 
   // A coasting scroller claims a touch before the finger shows a direction. A vertical scroller
@@ -18,10 +19,12 @@ class SnapScroll: SnapScrollBase {
 @MainActor func beginSnapDrag(_ host: SessionView, _ scroll: UIScrollView) {
   guard let view = scroll as? SnapScroll else { return }
   var origin = scroll.contentOffset
+  view.snapDragStart = origin
   if view.isDecelerating, let (release, target) = view.snapSettle {
-    // Count an interrupted stop once, only on axes still travelling toward it.
+    // Count an interrupted stop once, only on axes still travelling toward it. A touch in the frame
+    // of the release finds the scroller where it was released.
     func resume(_ start: CGFloat, _ now: CGFloat, _ end: CGFloat) -> CGFloat {
-      (start < now && now < end) || (end < now && now < start) ? end : now
+      (start <= now && now < end) || (end < now && now <= start) ? end : now
     }
     origin.x = resume(release.x, origin.x, target.x)
     origin.y = resume(release.y, origin.y, target.y)
@@ -45,6 +48,28 @@ class SnapScroll: SnapScrollBase {
     }
     if pages != scroll.isPagingEnabled { scroll.isPagingEnabled = pages }
   #endif
+}
+
+/// The side to which a release flicks, or 0. A finger that turned back flicks to the stop behind the
+/// place where it lifts.
+private func flickSide(
+  _ speed: CGFloat, from start: CGFloat, to now: CGFloat, origin: inout CGFloat
+) -> CGFloat {
+  guard abs(speed) > 0.25 else { return 0 }
+  if speed * (now - start) < 0 { origin = now }
+  return speed < 0 ? -1 : 1
+}
+
+func usesSnap(_: SessionView) -> Bool { true }
+
+/// Whether this is a pager: each stop is as wide as the view, and nothing scrolls vertically.
+@MainActor func snapPagesFill(_ host: SessionView, _ id: UInt32) -> Bool {
+  guard let scene = host.snapshot, let port: ExactSceneSnapPort = scene.row(id, .snapport),
+    let extent: ExactSceneScrollExtent = scene.row(id, .scrollextent), let node = scene.node(id)
+  else { return false }
+  let size = node.frame.size
+  return CGFloat(extent.height) < size.height + 0.5
+    && scene.snapAreas.fillWidth(id, port, size.width - 2 * scrollBorder(host.views[id]))
 }
 
 extension SessionView {
@@ -82,8 +107,21 @@ extension SessionView {
       x: inset.left + credit.left + border, y: inset.top + credit.top + border,
       width: max(0, size.width - inset.left - inset.right - credit.left - credit.right),
       height: max(0, size.height - inset.top - inset.bottom - credit.top - credit.bottom))
+    var origin = view?.snapDragOrigin
+    var flick = CGPoint.zero
+    if let view, var from = origin {
+      let (start, now) = (view.snapDragStart, scroll.contentOffset)
+      // The arc of a thumb is no flick on the other axis.
+      let upright = port.axes == 2 || port.axes == 3 && abs(velocity.x) < abs(velocity.y)
+      if upright {
+        flick.y = flickSide(velocity.y, from: start.y, to: now.y, origin: &from.y)
+      } else {
+        flick.x = flickSide(velocity.x, from: start.x, to: now.x, origin: &from.x)
+      }
+      origin = from
+    }
     target.pointee = s.snapAreas.target(
-      id, port, target.pointee, range: range, visible: visible, dragOrigin: view?.snapDragOrigin)
+      id, port, target.pointee, range: range, visible: visible, dragOrigin: origin, flick: flick)
   }
 }
 
