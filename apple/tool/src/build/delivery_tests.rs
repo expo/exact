@@ -801,6 +801,28 @@ fn an_ios_update_brings_the_drawings_of_its_own_plan() {
 }
 
 #[test]
+fn an_ios_update_that_moves_a_drawing_needs_an_app_that_can() {
+    let source = |transition: &str| {
+        format!("component App:\n  state r = 4\n  action go:\n    r = 9\n  view:\n    column:\n      button \"Go\" press=go\n      svg width=24 height=24:\n        circle cx=12 cy=12 r=(r){transition}\n")
+    };
+    let (still, installed) = drawing(&source(""));
+    let (plan, mut update) = drawing(&source(" transition=\"r 200ms\""));
+    let mut new = update
+        .linked_capabilities
+        .difference(&installed.linked_capabilities);
+    assert_eq!(new.next().unwrap(), "host.ios.v1.vectors-motion");
+    assert!(new.next().is_none());
+    check_ios_update(None, &plan, &update).unwrap();
+    update.linked_capabilities = installed.linked_capabilities;
+    check_ios_update(Some(&plan), &plan, &update).unwrap();
+    let error = check_ios_update(Some(&still), &plan, &update).unwrap_err();
+    assert!(
+        error.contains("lists no host.ios.v1.vectors-motion"),
+        "{error}"
+    );
+}
+
+#[test]
 fn an_ios_update_keeps_the_font_table_of_the_installed_app() {
     let plan = |families: &str| {
         let source = format!("component App:\n  view:\n    column:\n{families}");
