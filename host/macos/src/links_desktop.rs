@@ -401,7 +401,15 @@ struct MacLayoutViewport {
 }
 "#),
         include_str!("../../../apple/transform/TransitionTiming.swift"),
-        include_str!("../swift/Transitions.swift")
+        include_str!("../swift/Pose.swift"),
+        include_str!("../swift/Transitions.swift"),
+        if selected.height_transitions { include_str!("../swift/Heights.swift") } else { r#"
+struct MacHeights {
+  @inline(__always) mutating func placing(_ id: UInt32, _ view: NSView, _ row: ExactSceneTransform?) {}
+  @inline(__always) mutating func follow(_ box: NSView, _ timing: ExactSceneTransitionTiming, _ now: CFTimeInterval, _ host: SessionView, _ snapshot: Snapshot) {}
+  @inline(__always) func mirror(_ view: NSView, _ host: SessionView) {}
+}
+"# }
     ] else r#"
 struct MacBackground {
   @inline(__always) mutating func configure(_ snapshot: Snapshot, _ node: ExactSceneNode) {}
