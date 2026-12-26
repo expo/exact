@@ -686,11 +686,12 @@ fn an_app_that_hides_something_beside_a_list_ignores_nothing() {
     let app = compile(
         &dir,
         r#"component App:
+  state narrow = false
   derive ids = ["a"]
   view:
     column:
       text "x" visibility="hidden"
-      list virtualized=true height=200 estimated-item-height=20 scroll-start="end":
+      list virtualized=true width=(narrow ? 0 : 200) height=200 estimated-item-height=20 scroll-start="end":
         for id in ids key=id:
           text id
 "#,
@@ -699,4 +700,34 @@ fn an_app_that_hides_something_beside_a_list_ignores_nothing() {
     assert!(engine.admitted.links().authored());
     assert!(matches!(app.portable[3].get(), Some(Ok(_))));
     assert!(app.portable[4].get().is_none());
+}
+
+#[test]
+fn an_app_without_state_hides_what_it_hides() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = compile(
+        &dir,
+        r#"component App:
+  view:
+    column visibility="hidden":
+      text "hidden"
+      text "shown" visibility="visible"
+      text "unset" visibility="unset"
+"#,
+    );
+    let mut engine = CoreEngine::compiled_for_test(&app, 1, false).unwrap();
+    engine.open("/").unwrap();
+    let reader = engine.session.as_ref().unwrap().reader();
+    let texts = (0..reader.len()).filter_map(|i| reader.node_at(i));
+    let seen: Vec<_> = texts
+        .filter(|row| !row.text.with_str(str::is_empty))
+        .map(|row| {
+            (
+                row.text.with_str(str::to_owned),
+                !engine.unseen(&reader, row.id),
+            )
+        })
+        .collect();
+    let expected = [("hidden", false), ("shown", true), ("unset", false)];
+    assert_eq!(seen, expected.map(|(text, shows)| (text.to_owned(), shows)));
 }

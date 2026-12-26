@@ -85,21 +85,6 @@ fn an_app_without_state_starts_beside_a_style_that_only_a_host_applies() {
     passes(source, "test \"starts\":\n  expect no failures\n");
 }
 
-/// A word that is no value of `visibility` leaves it unset, so the element inherits.
-#[test]
-fn an_app_without_state_hides_what_it_hides() {
-    let source = "component App:\n  view:\n    column visibility=\"hidden\":\n      button \"Save\" testId=\"save\"\n      button \"Help\" visibility=\"visible\" testId=\"help\"\n";
-    passes(
-        source,
-        "test \"named\":\n  expect name \"help\" == \"Help\"\n",
-    );
-    let outcome = run_fixture(
-        source,
-        "test \"named\":\n  expect name \"save\" == \"Save\"\n",
-    );
-    assert_eq!(outcome.text, "1 tests, 1 failed", "{:#}", outcome.result);
-}
-
 /// The core reads the style but not this value of it.
 #[test]
 fn a_value_that_only_a_host_reads_leaves_the_style_at_its_initial_value() {
@@ -514,6 +499,25 @@ fn a_box_bounds_an_ignored_style_only_when_its_size_is_fixed() {
     assert!(said.contains("`field-sizing`"), "{said}");
 }
 
+/// A test runs a list that opens at its end, so the list is not among what it ignores.
+#[test]
+fn a_list_that_opens_at_its_end_leaves_the_layout_known() {
+    let source = r#"component App:
+  state narrow = false
+  derive ids = ["a"]
+  view:
+    column width=300 align-items="flex-start":
+      column width=200 height=100 overflow="hidden":
+        textarea value="long" aria-label="Note" field-sizing="content"
+      column width=50 height=20 testId="after"
+      list virtualized=true width=(narrow ? 0 : 200) height=200 estimated-item-height=20 scroll-start="end":
+        for id in ids key=id:
+          text id
+"#;
+    let tests = "test \"measures\":\n  expect layout \"after\" y == 100\n";
+    passes(source, tests);
+}
+
 /// A drag starts from a point of the box, so it needs the box's place.
 #[test]
 fn a_drag_on_a_box_that_an_ignored_style_can_move_is_unknown() {
@@ -542,7 +546,7 @@ fn a_refusal_gives_both_models_reasons_and_every_line() {
     column:
       list virtualized=true height=200 estimated-item-height=20:
         for id in ids key=id:
-          list virtualized=true height=100 estimated-item-height=20 scroll-start="end":
+          list virtualized=true height=100 estimated-item-height=20:
             for other in ids key=other:
               text other
 "#;
@@ -553,6 +557,4 @@ fn a_refusal_gives_both_models_reasons_and_every_line() {
     }
     let named = "`list.nested-window` (app.contract:7)";
     assert_eq!(rows.matches(named).count(), 2, "{rows}");
-    // A test runs this list, so it is no reason.
-    assert!(!rows.contains("window-policy"), "{rows}");
 }
