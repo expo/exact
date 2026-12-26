@@ -3,9 +3,16 @@ use super::*;
 
 pub const PACKAGE_ID: &str = "@exact/barcode-scanner";
 /// The view for the web. `@decoder` stands for the address of the published [`DECODER`].
-pub const WEB: &str = include_str!("../web/scanner.mjs");
+const WEB: &str = include_str!("../web/scanner.mjs");
 /// The worker for browsers that cannot read codes. It needs `zxing-wasm` in the app.
 pub const DECODER: &str = include_str!("../web/decoder.mjs");
+
+const VIEW: &str = "core";
+/// The slice of [`SUPPORTED`]. It needs no grant and links no camera.
+const NAMES: &str = "formats";
+const SUPPORTED: &str = "getSupportedFormats";
+/// Declares the Swift module of an app that places no view.
+const VIEWLESS: &str = "swift/Viewless.swift";
 
 /// The names of the Barcode Detection API (<https://wicg.github.io/shape-detection-api/>).
 const FORMATS: [&str; 13] = [
@@ -39,6 +46,11 @@ pub fn schema() -> ModuleSchema {
     schema.enums = vec![
         enumeration("BarcodeFormat", &FORMATS, "A kind of barcode."),
         enumeration(
+            "FacingMode",
+            &["environment", "user"],
+            "The camera that looks away from the person, or at the person.",
+        ),
+        enumeration(
             "ScannerReason",
             &["denied", "missing", "failed"],
             "No permission, no camera, or a camera that does not start.",
@@ -70,6 +82,20 @@ pub fn schema() -> ModuleSchema {
         .collect();
     let slice = &mut schema.slices[0];
     slice.link_unit = "exact_pkg_barcode_scanner_core".into();
+    let names = SliceDecl {
+        name: NAMES.into(),
+        link_unit: "exact_pkg_barcode_scanner_formats".into(),
+        grants: vec![],
+        contributions: vec![BundleContribution::AdapterSources {
+            target: Target::Ios,
+            paths: vec![
+                "swift/Formats.swift".into(),
+                "swift/SupportedFormats.swift".into(),
+                VIEWLESS.into(),
+            ],
+        }],
+        ..slice.clone()
+    };
     slice
         .contributions
         .push(BundleContribution::AdapterSources {
@@ -77,19 +103,76 @@ pub fn schema() -> ModuleSchema {
             paths: vec![
                 "swift/BarcodeScanner.swift".into(),
                 "swift/Camera.swift".into(),
+                "swift/Formats.swift".into(),
                 "swift/Sightings.swift".into(),
             ],
         });
+    schema.slices.push(names);
+    schema.operations[0].slice = NAMES.into();
     schema
 }
 
-pub(super) fn provider(plan: &exact_plan::Plan, target: Target) -> Result<ModuleSchema, String> {
+/// The parts that the plan uses: the view, the list of formats, or both.
+pub fn linked(plan: &exact_plan::Plan) -> Result<ModuleSchema, String> {
     let declaration = include_bytes!("../../../registry/declarations/barcode-scanner.json");
-    let placed = standard_view(PACKAGE_ID).is_some_and(|v| v.placed(plan, declaration));
-    if target != Target::Ios || !placed {
+    let digest = crate::digest::sha256_hex(declaration);
+    let request = |slice: &str| format!("schema:{slice}:{digest}");
+    let views: Vec<_> = plan
+        .views
+        .iter()
+        .filter(|v| plan.str(v.package) == SCANNER_PROVIDER)
+        .collect();
+    let calls: Vec<_> = plan
+        .modules
+        .iter()
+        .filter(|m| plan.str(m.package) == SCANNER_PROVIDER)
+        .collect();
+    let mut schema = schema();
+    let tag = view_tag(SCANNER_PROVIDER, &schema.views[0].name);
+    let current = views.len() + calls.len() > 0
+        && views.len() < 2
+        && views
+            .iter()
+            .all(|v| plan.str(v.extension) == request(VIEW) && plan.str(v.tag) == tag)
+        && calls
+            .iter()
+            .all(|m| plan.str(m.request) == request(NAMES) && plan.str(m.declared) == SUPPORTED);
+    if !current {
         return Err(format!(
-            "Recompile for iOS with the installed {PACKAGE_ID} schema."
+            "Recompile the app with the installed {PACKAGE_ID} schema."
         ));
     }
-    Ok(schema())
+    if calls.is_empty() {
+        schema.slices.retain(|s| s.name != NAMES);
+        schema.operations.clear();
+    }
+    if views.is_empty() {
+        schema.slices.retain(|s| s.name != VIEW);
+        schema.views.clear();
+    }
+    Ok(schema)
+}
+
+/// The Swift files of a [`linked`] schema.
+pub(super) fn sources(schema: &ModuleSchema) -> BTreeSet<&str> {
+    let slices = schema.slices.iter();
+    slices
+        .filter_map(|s| s.adapter_sources(Target::Ios))
+        .flatten()
+        .map(String::as_str)
+        .filter(|path| schema.views.is_empty() || *path != VIEWLESS)
+        .collect()
+}
+
+/// The page's module for a [`linked`] schema. Only the view needs the address of the [`DECODER`].
+pub fn web(schema: &ModuleSchema, decoder: &str) -> String {
+    let mut source = format!("const FORMATS = {FORMATS:?};\n");
+    if !schema.views.is_empty() {
+        source += &WEB.replace("@decoder", decoder);
+    }
+    if !schema.operations.is_empty() {
+        // The decoder reads every format where the browser cannot.
+        source += &format!("export const {SUPPORTED} = async () => FORMATS;\n");
+    }
+    source
 }

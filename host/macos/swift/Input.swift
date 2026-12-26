@@ -6,7 +6,8 @@ extension SessionView {
     guard let view = workspaceKeyView(self, id) ?? macTabKeyView(views[id]) ?? views[id]
     else { return nil }
     return isFormControlSceneKind(kind)
-      ? macFocusTargetView(view) : macVideoKeyView(view) ?? macNativeKeyView(view) ?? view
+      ? macFocusTargetView(view)
+      : macVideoKeyView(view) ?? macNativeKeyView(view) ?? macListKeyView(view) ?? view
   }
 
   private func eligibleKeyView(_ id: UInt32, in snapshot: Snapshot, owner: NSWindow) -> NSView? {
@@ -26,7 +27,8 @@ extension SessionView {
     let first = forward ? firstContentStop : lastContentStop
     let last = forward ? lastContentStop : firstContentStop
     let wrap = view === self || view === routeSheets.front?.contentView || view === last
-    if wrap || ((view is SceneControlView || isMacRouteDivider(view)) && view.nextKeyView != nil) {
+    let stop = view is SceneControlView || isMacRouteDivider(view) || macListKeyView(view) != nil
+    if wrap || (stop && view.nextKeyView != nil) {
       let neighbor = forward ? view.nextKeyView : view.previousKeyView
       guard let target = wrap ? first : neighbor, target.window === owner, target.canBecomeKeyView
       else { return false }
@@ -285,6 +287,7 @@ extension SessionView {
     }
     // Native superviews skip unpainted groups. Resolve focus once, then follow the scene.
     var current = activeFocusedMacNodeId()
+    if let list = macListKeyNode(macInputWindow(self)?.firstResponder) { current = list }
     var first: ExactSceneNode?
     while let id = current {
       if let listener = eligible(id) {
@@ -304,7 +307,7 @@ extension SessionView {
 
   @discardableResult
   func dispatchMacKeyEvent(
-    _ event: NSEvent, toWorld: Bool = true, tabOrigin: NSResponder? = nil
+    _ event: NSEvent, toWorld: Bool = true, defaultOf: NSResponder? = nil
   ) -> Bool {
     editorIdle.activity()
     // AppKit can forward a key the native editor did not consume.
@@ -327,11 +330,11 @@ extension SessionView {
         heldKeys.press(event, target, self)
       } else if shortcutInput.postKey(self, session, target, snapshot, event) {
         heldKeys.press(event, target, self)
-        if let tabOrigin {
+        if let defaultOf {
           editorData.delivered = event
-          let held = shortcutInput.holdDefaultAction(self, event, tabOrigin, target)
+          let held = shortcutInput.holdDefaultAction(self, event, defaultOf, target)
           take()
-          return held || macInputWindow(self)?.firstResponder !== tabOrigin
+          return held || macInputWindow(self)?.firstResponder !== defaultOf
         }
         take()
         return true
@@ -507,10 +510,10 @@ extension NSWindow {
       atRoot || selectionTabOrigin(origin) != nil || (origin as? NSControl)?.isMacTabStop == true
     guard
       offer || origin is SceneControlView || isMacRouteDivider(origin)
-        || macTabFocusNode(origin) != nil
+        || macListKeyView(origin) != nil || macTabFocusNode(origin) != nil
     else { return false }
     if offer, host.editorData.delivered !== event,
-      host.dispatchMacKeyEvent(event, tabOrigin: macKeyboardNavigation ? firstResponder : nil)
+      host.dispatchMacKeyEvent(event, defaultOf: macKeyboardNavigation ? firstResponder : nil)
     {
       return true
     }

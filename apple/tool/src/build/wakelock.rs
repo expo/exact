@@ -12,7 +12,7 @@ impl Selected {
         registry: &mut String,
         sources: &mut Vec<PathBuf>,
     ) -> Result<(), String> {
-        return_if!(!self.config.wakelock && !self.config.orientationlock => Ok(()));
+        return_if!(!self.config.wakelock && !self.config.uikit.orientationlock => Ok(()));
         reject_if!(prefix == "exact_worker_" =>
             "Screen requests need a main-thread UIKit session. Set apple.workerEngine to false in app.json.");
         if self.config.wakelock {
@@ -21,7 +21,7 @@ impl Selected {
             sources.push(dir.join("WakeCombiner.swift"));
             sources.push(dir.join("Wakelock.swift"));
         }
-        if self.config.orientationlock {
+        if self.config.uikit.orientationlock {
             writeln!(
                 header,
                 "typedef struct {{ uint8_t manifest, platform, natural, observed; }} ExactOrientationSample;\n\
@@ -38,7 +38,7 @@ impl Selected {
             if self.config.wakelock {
                 writeln!(registry, "  {wake}(view)").unwrap();
             }
-            if self.config.orientationlock {
+            if self.config.uikit.orientationlock {
                 writeln!(registry, "  {lock}(view)").unwrap();
             }
             registry.push_str("}\n");

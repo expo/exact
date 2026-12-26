@@ -17,6 +17,7 @@ paths = [
     "layout/corpus/data/flow-square.ttf",
     "apple",
     "modules/packages/clipboard",
+    "modules/packages/dictionary",
     "engine",
     "scene",
     "apps/hello",

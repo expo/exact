@@ -688,7 +688,9 @@ fn link_product<const EMIT: bool>(
                 .into_iter()
                 .any(has)
             || host == AdmissionHost::AppKit
-                && (has("command.saveFile.text") || plan::document_commands_required(p)),
+                && (has("command.saveFile.text")
+                    || plan::document_commands_required(p)
+                    || plan::lists::uses_selection(p)),
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));
     let decoder = native::decoder_link(p, property_mask, reach);

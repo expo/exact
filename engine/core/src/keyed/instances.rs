@@ -197,7 +197,7 @@ impl<V> Context<V> {
     }
 }
 
-/// Only frames with locals and sites that take input need an index. Each index is
+/// Only frames with locals and sites with a handler or a surface need an index. Each index is
 /// persistent: a clone shares it, and installing a render into a clone copies only the
 /// paths that render writes. A turn stages the next instances beside those that stand and
 /// commits them by a move, which allocates nothing.
