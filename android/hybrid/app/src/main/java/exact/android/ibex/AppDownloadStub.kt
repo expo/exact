@@ -5,5 +5,5 @@ import android.content.Context
 
 internal const val APP_DOWNLOAD = false
 
-internal inline fun appDownloadClient(context: Context, client: AppHttpClient): Nothing =
+internal inline fun appDownloadClient(context: Context, client: Any): Nothing =
     error("this app saves no reply in a file")
