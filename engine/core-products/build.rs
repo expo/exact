@@ -161,6 +161,10 @@ fn any_expression(output: &Path) {
             "padding",
             "text:\n        text \"a\"\n        text \"b\" padding-left=4",
         ),
+        (
+            "border",
+            "text:\n        text \"a\"\n        text \"b\" border-left-width=1",
+        ),
     ];
     let lone = "component App:\n  view:\n    text \"Hello\"\n";
     let app = r#"component App:

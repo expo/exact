@@ -111,7 +111,8 @@ actions. These changes still need a new binary:
   timer or `fetch`
 - an `input` with a `type` that the app uses nowhere yet, or its first
   switch, stepper, `textarea`, `label` or `dialog`
-- the first `text` inside another `text`, and the first one with padding
+- the first `text` inside another `text`, and the first `text` that holds an
+  image or an element with padding or a border
 - native parts, permissions and modules that the binary lacks
 - [values that the build writes into the app](#values-that-an-update-cannot-change)
 - a function that a later version of Exact adds

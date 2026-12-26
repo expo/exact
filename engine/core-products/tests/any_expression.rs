@@ -142,9 +142,10 @@ fn seeded_a_release_refuses_a_kind_that_its_own_plan_lacks() {
         ("switch", "control.switch"),
         ("run", "layout.run"),
         ("padding", "layout.run-padding"),
+        ("border", "layout.run-padding"),
         ("every", "layout.run-padding"),
     ];
-    let plans = kinds!("none" "field" "date" "switch" "run" "padding" "every");
+    let plans = kinds!("none" "field" "date" "switch" "run" "padding" "border" "every");
     for ((name, bytes), (expected, kind)) in plans.into_iter().zip(refusals) {
         assert_eq!(name, expected);
         let plan = Plan::decode(bytes).unwrap();
