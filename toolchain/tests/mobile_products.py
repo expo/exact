@@ -1085,6 +1085,28 @@ class Products(ActivityRepack, AppleSigning, ArchiveIcons, AndroidDebugMetadata,
                     with self.assertRaisesRegex(ValueError, name):
                         grants()
 
+            # App Store Connect refuses a CloudKit app that signs no Production environment (90046).
+            services, containers, environment = (f"com.apple.developer.icloud-{name}" for name in (
+                "services", "container-identifiers", "container-environment"))
+            record.write_bytes(release.encode({"grants": [{"kind": "capability", "name": "device.cloudkit"}]}))
+            shared = "device.cloudkit iCloud.org.example.shared"
+            for grant, container in (("device.cloudkit", "iCloud.dev.exact.shop"), (shared, shared.split()[1])):
+                config["grants"] = [grant]
+                allowed = {services: "*", containers: [container], environment: ["Production", "Development"]}
+                with patch.dict(profile["Entitlements"], allowed):
+                    signed = grants()
+                    self.assertEqual({key: signed[key] for key in allowed},
+                                     {services: ["CloudKit"], containers: [container], environment: "Production"})
+                    for key, value in ((services, ["CloudDocuments"]), (containers, ["iCloud.other"]),
+                                       (environment, ["Development"]), (environment, None)):
+                        with patch.dict(profile["Entitlements"], {key: value}), \
+                             self.assertRaisesRegex(ValueError, f"{container}.*{key}"):
+                            grants()
+            for wrong in ([], ["device.cloudkit", shared], ["device.cloudkit iCloud.a iCloud.b"]):
+                config["grants"] = wrong
+                with self.assertRaisesRegex(ValueError, "Approve device.cloudkit once"):
+                    grants()
+
     def test_store_checks_declared_apple_purposes_without_a_provider(self):
         root, meta, app, info = self.unsigned_archive()
         key = "NSMicrophoneUsageDescription"

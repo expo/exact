@@ -234,6 +234,7 @@ fn build_request_checks_the_plan_before_prebuilding() {
         .into(),
         args: Default::default(),
         argv: Vec::new(),
+        more: Vec::new(),
         cwd: root(),
     };
     let refusing = root().join("apps/caltrain/app.contract");

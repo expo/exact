@@ -311,6 +311,20 @@ component App:
                 with self.assertRaisesRegex(dev.Refusal, key):
                     dev.grants(dict(self.profile, Entitlements={**allowed, **replacement}),
                                REQUIRED, None, self.now)
+        icloud = {dev.ICLOUD + "services": ["CloudKit"], dev.CONTAINERS: ["iCloud.org.example.shared"],
+                  dev.ICLOUD + "container-environment": "Development"}
+        profile = {**self.profile["Entitlements"], dev.ICLOUD + "services": "*",
+                   dev.CONTAINERS: ["iCloud.org.example.other", "iCloud.org.example.shared"],
+                   dev.ICLOUD + "container-environment": ["Production", "Development"]}
+        required = {**REQUIRED, **icloud}
+        result = dev.grants(dict(self.profile, Entitlements=profile), required, None, self.now)
+        self.assertEqual({key: result[key] for key in icloud}, icloud)
+        for key, values in ((dev.ICLOUD + "services", ["CloudDocuments"]), (dev.CONTAINERS, ["iCloud.org.example"]),
+                            (dev.ICLOUD + "container-environment", "Production")):
+            for value in (values, None):
+                with self.assertRaisesRegex(dev.Refusal, key) as refused:
+                    dev.grants(dict(self.profile, Entitlements={**profile, key: value}), required, None, self.now)
+                self.assertIn("iCloud.org.example.shared", refused.exception.fix)
         push = "aps-environment"
         required = {**REQUIRED, push: "development"}
         self.assertEqual(dev.grants(self.profile, required, None, self.now)[push], "development")

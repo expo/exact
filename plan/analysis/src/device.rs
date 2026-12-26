@@ -545,6 +545,20 @@ pub const DEVICES: &[Device] = &[
         tvos: false,
         ..ROW
     },
+    // CloudKit, for an app's own module: nothing is asked. The line can name one
+    // container (`cloudkit_container`), and the signature decides the environment.
+    Device {
+        name: "cloudkit",
+        purpose: false,
+        ios_entitlements: &[
+            CLOUDKIT_CONTAINERS,
+            CLOUDKIT_ENVIRONMENT,
+            "com.apple.developer.icloud-services",
+        ],
+        ios_entitlement_values: &[("com.apple.developer.icloud-services", &["CloudKit"])],
+        tvos: false,
+        ..ROW
+    },
     // A Live Activity that the app's own Swift starts: ActivityKit asks the
     // person nothing here, and refuses an app without the key. Deviation: the
     // web has no name. iOS alone.
@@ -628,6 +642,47 @@ pub const DEVICES: &[Device] = &[
     },
 ];
 
+pub const CLOUDKIT_CONTAINERS: &str = "com.apple.developer.icloud-container-identifiers";
+pub const CLOUDKIT_ENVIRONMENT: &str = "com.apple.developer.icloud-container-environment";
+
+/// The container that grant lines name for CloudKit. `None` stands for `iCloud.<app.id>`.
+pub fn cloudkit_container<'a>(
+    lines: impl IntoIterator<Item = &'a str>,
+) -> Result<Option<&'a str>, String> {
+    let mut found = None;
+    for line in lines {
+        let mut words = line.split_whitespace();
+        if words.next() != Some("device.cloudkit") {
+            continue;
+        }
+        let container = words.next();
+        let valid = container.is_none_or(|name| {
+            name.strip_prefix("iCloud.").is_some_and(|id| {
+                id.split('.').all(|label| {
+                    !label.is_empty()
+                        && label
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+            })
+        });
+        if !valid || words.next().is_some() {
+            return Err(format!(
+                "`{line}`: write `device.cloudkit`, or `device.cloudkit iCloud.<name>` for a container other than `iCloud.<app.id>`"
+            ));
+        }
+        if let Some(first) = found.replace(container).filter(|first| *first != container) {
+            let name = |c: Option<&'a str>| c.unwrap_or("iCloud.<app.id>");
+            return Err(format!(
+                "`device.cloudkit` names two containers, `{}` and `{}`: keep one",
+                name(first),
+                name(container)
+            ));
+        }
+    }
+    Ok(found.flatten())
+}
+
 /// One `device.<name> <key>` line.
 #[derive(Debug, PartialEq, Eq)]
 pub struct DeviceGrant<'a> {
@@ -667,7 +722,13 @@ pub fn device_grants(spec: &str) -> Result<Vec<DeviceGrant<'_>>, Vec<String>> {
             continue;
         }
         if !device.purpose {
-            match words.next() {
+            let word = if name == "cloudkit" {
+                errors.extend(cloudkit_container(spec.lines()).err());
+                None
+            } else {
+                words.next()
+            };
+            match word {
                 Some(word) => errors.push(format!(
                     "`{line}`: nothing asks the person for `device.{name}`, so its line names no purpose: write `device.{name}` (not `{word}`)"
                 )),
@@ -895,6 +956,35 @@ mod tests {
         assert!(!row.tvos && row.ios.is_empty() && row.macos.is_empty() && row.web.is_none());
         let errors = device_grants("device.shareplay purpose.play").unwrap_err();
         assert!(errors[0].contains("names no purpose"), "{errors:?}");
+    }
+
+    #[test]
+    fn cloudkit_takes_one_container_and_no_purpose() {
+        for (spec, container) in [
+            ("device.cloudkit", None),
+            (
+                "device.cloudkit iCloud.org.example.shared",
+                Some("iCloud.org.example.shared"),
+            ),
+        ] {
+            assert_eq!(cloudkit_container(spec.lines()), Ok(container));
+            let row = device_grants(spec).unwrap()[0].device;
+            assert!(!row.tvos && row.ios.is_empty() && row.web.is_none());
+        }
+        for (spec, says) in [
+            ("device.cloudkit purpose.sync", "iCloud.<name>"),
+            ("device.cloudkit iCloud.", "iCloud.<name>"),
+            ("device.cloudkit iCloud.a..b", "iCloud.<name>"),
+            ("device.cloudkit iCloud.a iCloud.b", "iCloud.<name>"),
+            (
+                "device.cloudkit\ndevice.cloudkit iCloud.b",
+                "two containers",
+            ),
+        ] {
+            let error = cloudkit_container(spec.lines()).unwrap_err();
+            assert!(error.contains(says), "{error}");
+            assert!(device_grants(spec).is_err(), "{spec}");
+        }
     }
 
     #[test]
