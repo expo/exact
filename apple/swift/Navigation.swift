@@ -1157,7 +1157,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       }
     #endif
     guard let (outlet, entries) = stack else { return }
-    leaveChoices(self, nav, page, entries)
+    leaveChoices(nav, page)
     // A Back tap commits before the slide ends. A swipe can still cancel after lift.
     guard animated, let change, !isInteractiveTransition(change), !change.isCancelled,
       postedPops[id] == nil, interactiveDivergedNavs[id] == nil,
@@ -1280,9 +1280,7 @@ func searchDetailBase(_: (some UIViewController)?) -> UInt64? { nil }
 @MainActor func withChoices(_ stack: [UIViewController], on _: (some UINavigationController)?)
   -> [UIViewController]
 { stack }
-@MainActor private func leaveChoices(
-  _: some UIView, _: UINavigationController, _: UIViewController, _: [ExactSceneEntry]
-) {}
+@MainActor private func leaveChoices(_: some UINavigationController, _: UIViewController) {}
 @MainActor private func makeRoutePage(_: some UIView) -> UIViewController { UIViewController() }
 private func routeTransition(_: some UIView, _: ExactSceneEntry, _: UIViewController) {}
 @MainActor private func makeSystemBarStack<T: UIView>(_: T, _: UInt32) -> UINavigationController? {

@@ -199,28 +199,21 @@ extension SceneSelect {
 }
 
 /// Puts back the bar of the page below, and the list's own when the swipe is cancelled.
-@MainActor func leaveChoices(
-  _ host: SessionView, _ nav: UINavigationController, _ page: UIViewController,
-  _ entries: [ExactSceneEntry]
-) {
+@MainActor func leaveChoices(_ nav: UINavigationController, _ page: UIViewController) {
   guard let change = nav.transitionCoordinator,
     let picker = change.viewController(forKey: .from) as? NavigationPicker
   else { return }
   if page === picker.page, picker.hidesPageBar {
     nav.setNavigationBarHidden(true, animated: change.isAnimated)
   }
-  let guarded = page !== picker.page && entries.last?.backGuarded == true
-  change.animate(alongsideTransition: nil) { [weak host, weak nav, weak picker] context in
+  change.animate(alongsideTransition: nil) { [weak nav, weak picker] context in
     // The context is valid only during this callback.
-    let cancelled = context.isCancelled
+    guard context.isCancelled else { return }
     // UIKit finishes restoring its bar after the completion callbacks return.
     DispatchQueue.main.async {
-      if cancelled, let nav, let picker, nav.topViewController === picker {
-        nav.setNavigationBarHidden(false, animated: false)
-        nav.setToolbarHidden(true, animated: false)
-      } else if guarded {
-        host?.reconcileEntriesWithoutAnimation()
-      }
+      guard let nav, let picker, nav.topViewController === picker else { return }
+      nav.setNavigationBarHidden(false, animated: false)
+      nav.setToolbarHidden(true, animated: false)
     }
   }
 }
