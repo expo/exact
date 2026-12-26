@@ -86,8 +86,8 @@ pub(super) unsafe fn show(hwnd: HWND, targets: &Targets) -> Option<Message> {
     };
     // The menu runs its own message loop. Hold no lock during it.
     targets.options.lock().unwrap().open = Some(request.id);
-    // A mirrored menu starts at its right edge, so `TPM_LEFTALIGN`, the default, puts that edge
-    // at `x`. Microsoft's page does not say how the two flags act together.
+    // Not seen on a screen: this expects the default alignment to put the right edge of a mirrored
+    // menu at `x`. Microsoft's page does not say how the flags act together.
     let (x, layout) = match request.rtl {
         true => (keep.rcExclude.right, TPM_LAYOUTRTL),
         false => (keep.rcExclude.left, 0),
