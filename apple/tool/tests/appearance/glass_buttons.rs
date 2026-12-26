@@ -75,6 +75,20 @@ const SEEDS: &[Seed] = &[
         expected: "a disabled prominent-glass button kept its full colours",
     },
     Seed {
+        name: "undimmed_ink",
+        file: INK,
+        find: "button.tintAdjustmentMode != .dimmed,",
+        replace: "",
+        expected: "a prominent-glass button under a presentation kept its full colours",
+    },
+    Seed {
+        name: "unheard_dimming",
+        file: BUTTON,
+        find: "      refreshButtonInk(self)\n",
+        replace: "",
+        expected: "a prominent-glass button under a presentation kept its full colours",
+    },
+    Seed {
         name: "no_handler_refresh",
         file: CONFIGURATION,
         find: "if configurationUpdateHandler != nil { setNeedsUpdateConfiguration() }",

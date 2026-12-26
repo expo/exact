@@ -29,7 +29,10 @@ final class SceneButton: SceneButtonBase {
   var faceSignature: ButtonFaceSignature?
   override func tintColorDidChange() {
     super.tintColorDidChange()
-    if configuration != nil { setNeedsUpdateConfiguration() }
+    if configuration != nil {
+      setNeedsUpdateConfiguration()
+      refreshButtonInk(self)
+    }
   }
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
     bounds.inset(by: slop).contains(point)
@@ -95,7 +98,7 @@ extension SessionView {
     let ownInk =
       (ink != nil || subtitle?.sharesInk == false)
       && (disabledStyled || (node?.flags ?? 0) & SceneFlag.disabled == 0)
-    let keepInk = ownInk ? buttonInkKeeper(self, style) : nil
+    let keepInk = ownInk ? buttonInkKeeper(button, style) : nil
     #if IMAGES
       let rawImage = button.symbolImage ?? button.image(for: .normal)
       let imageKey =
@@ -207,6 +210,7 @@ extension SessionView {
 @MainActor @inline(__always) private func buttonInkKeeper<T: UIView>(
   _: T, _: UInt32
 ) -> ButtonInkKeep? { nil }
+@MainActor @inline(__always) private func refreshButtonInk<T: UIView>(_: T) {}
 @MainActor @inline(__always) private func invalidateHatchFace<T: UIView>(_: T, _: UInt32) {}
 #if IMAGES
   @MainActor @inline(__always) private func buttonSymbolIdentityHook<T: UIView>(

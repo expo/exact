@@ -74,6 +74,7 @@ extension SessionView {
       if button.image(for: .normal) != nil { button.setImage(nil, for: .normal) }
       button.symbolKey = nil
       button.symbolTint = nil
+      button.symbolPainted = false
       button.symbolConfig = nil
       return true
     }

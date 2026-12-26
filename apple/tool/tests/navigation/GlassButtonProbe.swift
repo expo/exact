@@ -290,6 +290,7 @@ private func checkProminentGlassInk(_ host: SessionView, _ snap: Snapshot) {
   button.frame = CGRect(x: 20, y: 200, width: 300, height: 80)
   host.addSubview(button)
   host.views[30] = button
+  (button.host, button.tag) = (host, 30)
   let star = UIImage(systemName: "star.fill")!
   button.symbolImage = star
   snap.subtrees[30] = [30, 31, 32]
@@ -329,6 +330,13 @@ private func checkProminentGlassInk(_ host: SessionView, _ snap: Snapshot) {
       !filtered(button.titleLabel) && !filtered(button.imageView),
       "UIKit recoloured a written title or its symbol")
   }
+
+  host.tintAdjustmentMode = .dimmed
+  check(
+    !keepsTitle() && button.configuration?.image === star,
+    "a prominent-glass button under a presentation kept its full colours")
+  host.tintAdjustmentMode = .automatic
+  check(keepsTitle() && keepsSymbol(), "a restored prominent-glass button lost its written colour")
 
   button.symbolPainted = true
   button.faceSignature = nil
