@@ -278,12 +278,16 @@ for (const engine of engines) {
     expect(await visit(engine, pages.deferred, [], ['add', 'add'], state))
       .toEqual([['0 0 none', false], ['2 0 none', false]]);
     expect((await visit(engine, pages.deferred, [], [], ended))[0]).toEqual(none);
-    // The start gives the element of Two to One.
+    // With this query Two stands one place lower. It keeps its element, so its press counts.
     const query = '?other=yes';
-    expect((await visit(engine, pages.asked, ['two'], [], count, {query}))[0]).toBe('0');
-    const reused = once(pages.asked, '&&at===site(k)', '');
+    for (const search of ['', query]) {
+      expect((await visit(engine, pages.asked, ['two'], [], count, {query: search}))[0]).toBe('10');
+    }
+    // A start that gives the element of Two to One drops the press.
+    const moved = once(pages.asked, 'adoptSite(node.dataset.k)!==adoptSite(row.key)', 'false');
+    expect((await visit(engine, moved, ['two'], [], count, {query}))[0], 'a moved element').toBe('0');
+    const reused = once(moved, '&&at===site(k)', '');
     expect((await visit(engine, reused, ['two'], [], count, {query}))[0], 'another button').toBe('1');
-    expect((await visit(engine, pages.asked, ['two'], [], count))[0]).toBe('10');
     // Tip has no action, so the press on the row is the first that runs. After it, a row can
     // stand for another item.
     expect((await visit(engine, pages.deferred, ['command', 'row'], [], state))[0][0]).toBe('1 0 none');
