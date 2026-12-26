@@ -34,13 +34,13 @@ const CARD: &str = r##"component Card
       column width="100%" height="100%" padding=8 gap=2 border="2px solid red" background-color="light-dark(white, black)" position="relative"
         view position="absolute" right=0 top=0 width=10 height=10 border-radius=5 background-color="#0000ff"
         text title role="heading" aria-level=2
-        text "Seen" font-size=20 font-weight=700 title="A tooltip"
+        text "Seen" font-size=20 font-weight=700 title="A tooltip" color="-exact-secondary-label"
         text "Gone" display="none"
         text "Decoration" aria-hidden=true font-size=10 line-height=12px
         text "One two three four five six" width=60 font-size=10 line-height=12px
         row width=0
           text "One two" font-size=10 line-height=12px
-        link "Open" href="/kettles/1?from=widget" font-size=10 line-height=12px color="-exact-secondary-label"
+        link "Open" href="/kettles/1?from=widget" font-size=10 line-height=12px
         row gap=4
           image "symbol:sf/train" width=20 height=10 color="#ff0000"
           image "assets/kettle.png" width=20 height=10 object-fit="cover" alt="A kettle"
@@ -96,7 +96,7 @@ import UIKit
         if let picture = item.picture {
           let light = String(picture.style?.light ?? 0, radix: 16)
           line += " \(picture.symbol ? "symbol" : "picture") \(picture.source) \(light)"
-          line += " fit \(picture.style?.fit ?? 0) \(item.name)"
+          line += " fit \(picture.style?.fit ?? 0) '\(item.name)'"
         }
         if let progress = item.progress { line += " done \(progress)" }
         print(line + (item.heading ? " heading" : "") + (item.hidden ? " hidden" : ""))
@@ -141,12 +141,18 @@ fn the_extension_lays_out_what_the_check_admits() {
     let expected = "\
 0,0 160x220 ground ffffffff border 2.0
 10,10 140x28 Kettle 22/400 112233ff heading
-10,40 140x23 Seen 20/700 112233ff
+10,40 140x23 Seen 20/700 3c3c4399
 10,65 140x12 Decoration 10/0 112233ff hidden
 10,79 60x36 One two three four five six 10/0 112233ff
 10,117 0x24
 10,117 20x24 One two 10/0 112233ff
+10,143 140x12 opens exact3:///kettles/1?from=widget
+10,143 140x12 Open 10/0 112233ff
 148,2 10x10 ground ffff border 0.0
+10,157 140x17
+34,157 20x10 picture assets/kettle.png 0 fit 3 'A kettle'
+58,157 40x17 done 0.75
+10,157 20x10 symbol train ff0000ff fit 0 ''
 ";
     assert_eq!(drawn, expected, "{output:?}");
 }

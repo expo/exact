@@ -115,11 +115,9 @@ private func items(
     var count = 0
     let children = Array(
       UnsafeBufferPointer(start: exact_snapshot_children(snapshot, id, &count), count: count))
-    // A positioned box is above the boxes beside it.
-    let above = children.filter {
-      (row(snapshot, $0, .paintorder) as ExactScenePaintOrder?)?.rank ?? 0 > 0
-    }
-    for child in children.filter({ !above.contains($0) }) + above {
+    // A positioned box or a coloured symbol is above the boxes beside it.
+    let rank = { (row(snapshot, $0, .paintorder) as ExactScenePaintOrder?)?.rank ?? 0 }
+    for child in children.sorted(by: { rank($0) < rank($1) }) {
       try visit(child, frame.origin, root: false, hidden: hidden)
     }
   }
