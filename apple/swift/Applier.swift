@@ -304,7 +304,7 @@ final class SessionView: UIView {
   #endif
   var applyingRevision = false, joinsLayout = false
   #if FIELD_KEYS
-    var heldKeys: [UIKeyboardHIDUsage: UInt32] = [:]
+    var heldKeys: [UIKeyboardHIDUsage: HeldKey] = [:]
   #endif
   #if REPORTS
     let reports = ScrollReports()

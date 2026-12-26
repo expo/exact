@@ -1268,7 +1268,7 @@ extension SessionView {
       }
       if framing { worked("framed", id) }
       if framing && !placed {
-        var backing = labelFrame(self, id, object, frame)
+        var backing = runFrame(object, labelFrame(self, id, object, frame))
         let scale = traitCollection.displayScale
         if object is UILabel, scale > 0 {
           // A fractional backing height resamples the glyph raster even
@@ -1378,6 +1378,7 @@ private func chromeReadoutRoute<T>(_: T, _: UInt32, _: Snapshot) -> UInt32? {
 private func chromeReadoutInert<T>(_: T, _: UInt32, _: Snapshot) -> Bool? { nil }
 private func textBoxType(_: some UIView, _: UInt32, _ type: UIView.Type) -> UIView.Type { type }
 private func labelFrame(_: some UIView, _: UInt32, _: UIView, _ f: CGRect) -> CGRect { f }
+private func runFrame<T: UIView>(_: T, _ box: CGRect) -> CGRect { box }
 private func addTextBoxFrames(_: some UIView, _: SceneRevision, _: inout [UInt32]) {}
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
 private func retireBoxShadowHook(_: some UIView, _: UInt32) {}

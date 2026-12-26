@@ -5,7 +5,6 @@ use super::*;
 /// Refuses a child that is no run of `tag`, and an image in a text with columns.
 pub(super) fn check(
     tag: &str,
-    in_text: bool,
     positional: &[Expr],
     expanded: &[Attr],
     vertical: Option<&Attr>,
@@ -13,8 +12,8 @@ pub(super) fn check(
 ) -> Result<(), LowerError> {
     // Regions have no node of their own: a `for`, `if` or `match`
     // among a paragraph's runs produces only its runs (LLP 1011.002
-    // D1). An image in the text is the paragraph's own child, never
-    // a run's: its box is placed in the paragraph.
+    // D1). An image in the text is a child of the paragraph or of a
+    // `text` in it.
     fn run(c: &Node, images: bool) -> bool {
         match c {
             Node::Element { tag, .. } => {
@@ -26,17 +25,15 @@ pub(super) fn check(
         }
     }
     // A `text` that holds runs, not a string or a `time` value.
-    let paragraph = !in_text
-        && tags::paragraph(tag)
-        && positional.is_empty()
-        && !expanded.iter().any(|a| a.name == "text");
+    let paragraph =
+        tags::paragraph(tag) && positional.is_empty() && !expanded.iter().any(|a| a.name == "text");
     // Columns lay a paragraph's lines out apart, which an image's
     // place is not read from (LLP 1011.002, "Not built").
     fn has_image(c: &Node) -> bool {
         match c {
-            Node::Element { tag, .. } => tag == "image",
+            Node::Element { tag, .. } if tag == "image" => true,
             Node::Use { .. } | Node::Children { .. } => false,
-            region => region.children().any(has_image),
+            node => node.children().any(has_image),
         }
     }
     let columns = vertical.or_else(|| {
@@ -67,7 +64,7 @@ pub(super) fn check(
             if paragraph {
                 "a text paragraph holds `text`, `strong`, `em` or `time` runs and `image`s"
             } else {
-                "this holds `text`, `strong`, `em` or `time` runs; an `image` is the child of a `text` paragraph that holds runs alone"
+                "this holds `text`, `strong`, `em` or `time` runs; an `image` is the child of a `text` that holds runs alone"
             },
             bad.span(),
         );

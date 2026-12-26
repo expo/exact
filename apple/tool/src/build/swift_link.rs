@@ -216,6 +216,7 @@ pub(super) fn text_sources(
     let mounts = Mounts::new(plan, &mut cache);
     let pressed = exact_core_plan::atom_press(plan);
     let rooms = reloadable || exact_core_plan::pads_runs(plan);
+    let symbols = reloadable || exact_core_plan::symbol_runs(plan);
     if typography {
         let markdown = reloadable || selection::markdown_labels(plan);
         let trim = reloadable || plan.bindings.iter().any(|b| b.is_style(TextBoxTrim));
@@ -227,6 +228,7 @@ pub(super) fn text_sources(
             sources.push(root().join(ATOM_PRESS[usize::from(pressed)]));
         }
         sources.swift(rooms, "fonts/RunRoom");
+        sources.swift(symbols, "fonts/RunSymbol");
         sources.swift(
             rooms || exact_core_plan::atom_faces(plan),
             "fonts/ShownWords",
@@ -238,7 +240,8 @@ pub(super) fn text_sources(
         sources.swift(trim, "swift/TextBox");
         sources.swift(reloadable || selection::line_room(plan), "fonts/LineRoom");
     }
-    let inline = reloadable || pressed || exact_core_link::plan_uses_inline_controls(plan);
+    let hovered = reloadable || selection::appkit::hovered_runs(plan);
+    let inline = hovered || symbols || pressed || exact_core_link::plan_uses_inline_controls(plan);
     let text = exact_schema::NodeType::Text as u8;
     let standalone = reloadable
         || plan.nodes.iter().any(|node| {
@@ -252,7 +255,9 @@ pub(super) fn text_sources(
     sources.swift(standalone, "controls/TextControl");
     let pills = reloadable || selection::appkit::inline_pills(plan);
     sources.swift(pills, "fonts/InlinePill");
+    sources.swift(pills, "fonts/PillShape");
     sources.swift(inline, "selection/InlineControls");
+    sources.swift(hovered, "hover/InlineHover");
     sources.swift(pressed, "selection/AtomControl");
     if inline || pills {
         link_label_layout(sources);

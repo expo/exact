@@ -8,6 +8,7 @@ let macosHasHrefs = false
 let macosHasLinks = false
 let macosHasRouter = false
 let macosHasDialogs = true
+let macKeyFlags = SceneFlag.fieldKey
 func appHasDialogSurfaces(_ host: SessionView) -> Bool { false }
 let macosHasTestIdentifiers = false
 let macosHasHeading = true
