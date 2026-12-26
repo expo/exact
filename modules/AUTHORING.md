@@ -2583,8 +2583,13 @@ class Viewer {
 export const roster = { "viewer-view": { view: Viewer } }
 ```
 
-`exact check` checks the declaration and its callers. Build each target to
-compile its provider. A mistake in a provider is listed by file, line and
+`exact check` checks the declaration and its callers. It also reads the scripts
+in `modules/` and warns about a name that nothing in scope declares. A window
+and a worker have globals such as `name`, `status` and `event`, so without the
+warning a helper that is out of scope reads the global and fails later. The
+check reads up to 512 KB of a script, also when a string holds it, as for a
+worker or JavaScriptCore. Keep that program inside `modules/`. Build each target
+to compile its provider. A mistake in a provider is listed by file, line and
 column. `exact dev macos --once` and `exact dev ios --once` compile Swift
 providers before the rest of the first build, so they find one in seconds. Exercise the widget in the built app to check mounting,
 event payloads, commands and cleanup. If a hostless walk reaches a call it cannot
