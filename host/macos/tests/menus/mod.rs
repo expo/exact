@@ -665,6 +665,19 @@ fn deferred_context_menus() {
     }
 }
 
+#[test]
+#[ignore = "clicks a toolbar button in offscreen AppKit windows"]
+fn a_toolbar_button_acts_on_a_click_and_opens_its_menu_on_a_right_click() {
+    for worker in [false, true] {
+        super::mail::exercise_list_fixture(
+            worker,
+            "ToolbarMenu",
+            include_str!("toolbar.contract"),
+            include_str!("ToolbarWindow.swift"),
+        );
+    }
+}
+
 /// An app whose module draws an empty view.
 fn exercise_module(contract: &str, target: &str, swift: &str, visible: bool) {
     let app = tempfile::tempdir().unwrap();

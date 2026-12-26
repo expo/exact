@@ -691,6 +691,10 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
 }"#], "false";
     }
 
+    hooks! { swift, selected.toolbar_menus();
+        "toolbarMenuButton(_ title: String, _ target: AnyObject, _ action: Selector) -> NSButton?" =>
+            "MacToolbarMenuButton(title: title, target: target, action: action)", "nil";
+    }
     hooks! { swift, selected.context_menus && selected.native_hints;
         "snapshotContextMenuTarget(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{
   let row: ExactSceneContextMenu? = snapshot.row(id, .contextmenu)

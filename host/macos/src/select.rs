@@ -538,6 +538,10 @@ impl SelectedPlan {
         self.nav_chrome || self.material || self.router || self.multi_window || self.workspace
     }
 
+    pub(crate) fn toolbar_menus(&self) -> bool {
+        self.context_menus && self.native_hints && self.has_window_registry()
+    }
+
     pub(crate) fn has_menu_host(&self) -> bool {
         self.dialogs || self.menus || self.shortcuts || self.context_menus
     }
