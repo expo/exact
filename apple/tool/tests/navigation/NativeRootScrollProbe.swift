@@ -72,6 +72,8 @@ func exact_snapshot_side_text(
   return nil
 }
 
+func exact_session_run(_ session: UnsafeMutableRawPointer) -> Bool { true }
+
 final class Snapshot {
   var raw: UnsafeMutableRawPointer? = nil
   var entries: [ExactSceneEntry] = []
@@ -94,6 +96,7 @@ final class ModalState {
 }
 
 final class SessionView: UIView {
+  var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]
   var controllers: [UInt64: UIViewController] = [:]
@@ -115,6 +118,10 @@ final class SessionView: UIView {
   func nativeInput(
     _ target: NativeTarget, _ kind: SceneNativeEvent, value: String, reportError: Bool = true
   ) -> Bool { true }
+  func postNativeInput(
+    _ target: NativeTarget, _ kind: SceneNativeEvent, value: String, reportError: Bool
+  ) -> Bool { true }
+  func take() {}
   func reportNativeIntrinsicSize(_ id: UInt32, _ size: CGSize) {}
   func scheduleDeferredNativeMount(_ id: UInt32, _ container: SceneNativeViewContainer) {}
   func refuse(_ message: String) {

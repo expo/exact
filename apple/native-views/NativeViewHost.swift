@@ -26,8 +26,9 @@ final class SceneNativeViewContainer: ExactNativeView {
     func setAccessoryAdopted(_ adopted: Bool) { mount.setAccessoryAdopted(adopted, on: self) }
   #endif
   private var measurementNonce: UInt64 = 0
-  private var pendingSize: CGSize?
-  private var lastIntrinsicSize = CGSize.zero
+  private typealias Measurement = (size: CGSize, firstBaseline: CGFloat?)
+  private var pendingMeasurement: Measurement?
+  private var lastMeasurement: Measurement = (.zero, nil)
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -107,9 +108,9 @@ final class SceneNativeViewContainer: ExactNativeView {
     try mount.configure(
       owner: sessionView, parent: self, node: nodeId, generation: generation, payload: payload,
       accepted: accepted, deferMount: deferMount,
-      measure: { [weak self, weak sessionView] size in
+      measure: { [weak self, weak sessionView] size, firstBaseline in
         guard let self, let sessionView else { return }
-        self.measure(size, nodeId, sessionView)
+        self.measure((size, firstBaseline), nodeId, sessionView)
       },
       deliver: { [weak self, weak sessionView] kind, value in
         guard let self, let sessionView, sessionView.views[nodeId] === self,
@@ -120,36 +121,48 @@ final class SceneNativeViewContainer: ExactNativeView {
   }
 
   // Factories and setProps can measure while a revision is being applied.
-  // Publish only the last size after its mount has been acknowledged.
-  private func measure(_ size: CGSize, _ id: UInt32, _ owner: SessionView) {
-    let w = Float(size.width)
-    let h = Float(size.height)
-    guard size == .zero || (w.isFinite && h.isFinite && w > 0 && h > 0),
-      let generation = owner.snapshot?.node(id)?.generation
+  // Publish only the last measurement after its mount has been acknowledged.
+  private func measure(_ reported: Measurement, _ id: UInt32, _ owner: SessionView) {
+    var measurement = reported
+    let w = Float(measurement.size.width)
+    let h = Float(measurement.size.height)
+    if measurement.size == .zero {
+      measurement.firstBaseline = nil
+    } else {
+      guard w.isFinite && h.isFinite && w > 0 && h > 0 else { return }
+      if let baseline = measurement.firstBaseline, !(0...measurement.size.height ~= baseline) {
+        NSLog(
+          "Exact ignored a native view's size: its first baseline %g must lie between 0 and its height %g",
+          baseline, measurement.size.height)
+        return
+      }
+    }
+    guard let generation = owner.snapshot?.node(id)?.generation
     else { return }
     if measurementNonce != nonce {
       measurementNonce = nonce
-      lastIntrinsicSize = .zero
-      pendingSize = nil
+      lastMeasurement = (.zero, nil)
+      pendingMeasurement = nil
     }
-    let scheduled = pendingSize != nil
-    pendingSize = size
+    let scheduled = pendingMeasurement != nil
+    pendingMeasurement = measurement
     guard !scheduled else { return }
     let mine = nonce
     queueNativeViewTurn(AppModuleHost.attached(to: owner)) { [weak self, weak owner] in
-      guard let self, self.nonce == mine, let latest = self.pendingSize else { return }
-      self.pendingSize = nil
-      guard latest != self.lastIntrinsicSize, let owner, owner.views[id] === self else { return }
-      let value = "\(Float(latest.width)),\(Float(latest.height))"
+      guard let self, self.nonce == mine, let latest = self.pendingMeasurement else { return }
+      self.pendingMeasurement = nil
+      guard latest != self.lastMeasurement, let owner, owner.views[id] === self else { return }
+      var value = "\(Float(latest.size.width)),\(Float(latest.size.height))"
+      if let baseline = latest.firstBaseline { value += ",\(Float(baseline))" }
       #if canImport(UIKit)
         guard let target = owner.snapshot?.nativeTarget(id), target.target.generation == generation
         else { return }
-        let accepted = owner.nativeInput(target, .intrinsicsize, value: value, reportError: false)
+        let accepted = owner.postNativeSize(target, value)
       #else
         let accepted = owner.postNativeViewInput(id, generation, .intrinsicsize, value)
       #endif
       if accepted, self.nonce == mine {
-        self.lastIntrinsicSize = latest
+        self.lastMeasurement = latest
       }
     }
   }
@@ -180,8 +193,8 @@ final class SceneNativeViewContainer: ExactNativeView {
 
   func teardown() {
     mount.teardown()
-    lastIntrinsicSize = .zero
-    pendingSize = nil
+    lastMeasurement = (.zero, nil)
+    pendingMeasurement = nil
   }
 
   #if canImport(UIKit)
@@ -228,6 +241,21 @@ extension SessionView {
   #endif
 
   #if canImport(UIKit)
+    /// The engine drops a size for an older revision. Run each one at once and take afterwards, so
+    /// that the sizes of several views count for the same revision.
+    fileprivate func postNativeSize(_ target: NativeTarget, _ value: String) -> Bool {
+      guard let session, postNativeInput(target, .intrinsicsize, value: value, reportError: false)
+      else { return false }
+      #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
+        var ran = false
+        let accepted = exact_session_run_shown(session, &ran)
+      #else
+        let accepted = exact_session_run(session)
+      #endif
+      DispatchQueue.main.async { [weak self] in self?.take() }
+      return accepted
+    }
+
     func deliverNativeViewEvent(nodeId: UInt32, kind: SceneNativeEvent, value: String) {
       guard let snapshot, let target = snapshot.nativeTarget(nodeId) else { return }
       nativeInput(target, kind, value: value)
