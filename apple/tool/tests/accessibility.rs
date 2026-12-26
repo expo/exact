@@ -183,6 +183,21 @@ fn a_plain_app_gives_its_switch_the_same_target() -> Result<()> {
 }
 
 #[test]
+#[ignore = "moves the controls of a signed-out account app through XCTest"]
+fn an_account_app_hears_its_native_controls() -> Result<()> {
+    let name = "account-controls";
+    let source = root().join("apple/tool/tests/accessibility/account-controls/app.contract");
+    let observer = include_str!("accessibility/AccountControls.swift");
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_from(options, name, &source)?;
+    observe_product(name, &product, observer, "AccountControls")
+}
+
+#[test]
 #[ignore = "scrolls from the title of a grouped control through XCTest"]
 fn scrolling_a_label_cancels_its_press() -> Result<()> {
     observe_controls(
@@ -191,6 +206,18 @@ fn scrolling_a_label_cancels_its_press() -> Result<()> {
         false,
         include_str!("accessibility/LabelScroll.swift"),
         "LabelScroll",
+    )
+}
+
+#[test]
+#[ignore = "opens the menu of a UIKit select through XCTest"]
+fn the_options_of_a_select_say_their_accessible_names() -> Result<()> {
+    observe_controls(
+        "select-options",
+        "apple/tool/tests/accessibility/select-options.contract",
+        false,
+        include_str!("accessibility/SelectOptions.swift"),
+        "SelectOptions",
     )
 }
 
@@ -222,6 +249,15 @@ fn observe_controls(
         name,
         &root().join(entry),
     )?;
+    observe_product(name, &product, observer, prefix)
+}
+
+fn observe_product(
+    name: &str,
+    product: &build::Product,
+    observer: &str,
+    prefix: &str,
+) -> Result<()> {
     let out = tempfile::tempdir().map_err(|error| error.to_string())?;
     let mut device = Simulator::named_for_automation(&format!("{name}-{}", std::process::id()))?;
     let result = (|| -> Result<()> {
@@ -316,6 +352,50 @@ fn inline_controls_follow_their_words_across_reflow() -> Result<()> {
         let observe = include_str!("accessibility/InlineSnapshot.swift")
             .replace("BUNDLE_ID", &product.identifier);
         inline_observer::observe(&device.id, out.path(), &observe, "Inline")?;
+        Ok(())
+    })();
+    let deleted = device.delete();
+    result?;
+    deleted
+}
+
+#[test]
+#[ignore = "opens a disclosure in UIKit and through XCTest's taps on a simulator"]
+fn a_disclosure_speaks_its_state_and_gives_up_the_keyboard() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "disclosure-access",
+        &root().join("apple/tool/tests/accessibility/disclosure.contract"),
+    )?;
+    let out = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let mut device =
+        Simulator::named_for_automation(&format!("disclosure-access-{}", std::process::id()))?;
+    let result = (|| -> Result<()> {
+        inline_observer::install(&device.id, &product.bundle)?;
+        let report = device.launch_once(
+            &product,
+            "accessibility.json",
+            &["--accessibility-suite", "--disclosure"],
+        )?;
+        eprintln!("{report}");
+        assert_eq!(report["failures"], serde_json::json!([]), "{report}");
+        let step = |label: i32| {
+            serde_json::json!({
+                "states": [label, 2, label, 0],
+                "traits": true,
+                "trails": [true, true],
+                "mirrored": [false, true],
+                "inset": true
+            })
+        };
+        assert_eq!(report["steps"], serde_json::json!([step(2), step(1)]));
+        let observe = include_str!("accessibility/Disclosure.swift")
+            .replace("BUNDLE_ID", &product.identifier);
+        inline_observer::observe(&device.id, out.path(), &observe, "Disclosure")?;
         Ok(())
     })();
     let deleted = device.delete();
