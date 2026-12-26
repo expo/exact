@@ -423,8 +423,8 @@ fn build_at(
     let hooks = if let Some(((plan, map), bytes, vector_data)) = compiled {
         let vectors = vector_data.is_some();
         let vector_acceptance = vectors && development && app.starts_with("apple-vectors");
-        if let Some(bytes) = vector_data {
-            fs::write(bundle.join("vectors.bin"), bytes).map_err(|e| e.to_string())?;
+        publication::stage_vectors(&bundle, vector_data.as_deref())?;
+        if vectors {
             sources.push(root().join("apple/vectors/Host.swift"));
             sources.swift(vector_acceptance, "tool/tests/vectors/Checks");
         }

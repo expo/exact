@@ -404,6 +404,8 @@ pub fn release_set(
             };
             let installed = blobs(&recovery)?;
             check(&initial, &installed)?;
+            // An app that keeps its own files keeps those of its embedded release, whatever it
+            // runs, so the published heads say nothing about them.
             let first: SignedUpdateMetadata = serde_json::from_slice(&initial)?;
             let first: BundleManifest = serde_json::from_str(&first.manifest)?;
             check_plan_needs(&app, (&installed, &first), (&src, &new), needs)?;

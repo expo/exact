@@ -236,7 +236,7 @@ pub(super) fn record_ios_needs(
 
 /// Refuses an iOS update that brings another plan's drawings, or that leaves out what its plan
 /// needs. It may leave a name out, for an app from before these names, if its drawings and fonts
-/// have the numbers of `prior`, the release before it.
+/// have the numbers of `prior`, the release inside that app.
 pub fn check_ios_update(
     prior: Option<&exact_plan::Plan>,
     plan: &exact_plan::Plan,
@@ -246,12 +246,17 @@ pub fn check_ios_update(
     use exact_delivery::{IOS_VECTORS, VECTORS};
     const COPY: &str = "Copy linked_capabilities from delivery.json and the assets from delivery-assets.json, both in the app that the candidate was built as.";
     let needs = ios_needs(plan);
+    let listed = &manifest.linked_capabilities;
     let vectors = needs
         .contains(IOS_VECTORS)
         .then(|| bake(plan))
         .transpose()?;
     if let Some(vectors) = &vectors {
-        if manifest.assets.get(VECTORS) != Some(&blob(vectors)) {
+        let own = match manifest.assets.get(VECTORS) {
+            Some(brought) => *brought == blob(vectors),
+            None => !listed.contains(IOS_VECTORS),
+        };
+        if !own {
             return Err(format!(
                 "The update brings no {VECTORS} of its own plan. {COPY}"
             ));
@@ -263,9 +268,9 @@ pub fn check_ios_update(
             false => ios_needs(prior).contains(name),
         })
     };
-    let mut missing = needs.difference(&manifest.linked_capabilities);
+    let mut missing = needs.difference(listed);
     match missing.find(|name| !kept(name)) {
-        Some(name) => Err(format!("The update lists no {name}, and the release before it has other drawings or fonts under the same numbers. An installed app that keeps its own would show the wrong ones. {COPY}")),
+        Some(name) => Err(format!("The update lists no {name}, and the recovery release has other drawings or fonts under the same numbers. An installed app that keeps its own would show the wrong ones. {COPY}")),
         None => Ok(()),
     }
 }

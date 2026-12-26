@@ -169,8 +169,10 @@ binary once to update them.
 file of its plan. It also refuses one that leaves out a name its plan needs,
 unless its drawings and font lists have the same numbers as in the
 `--recovery` release. You can leave a name out in that case to reach a
-binary without it. The check reads `hello.plan` only, so compare the parts
-of an app with an origin collection yourself.
+binary without it. Such a binary keeps the drawings it was built with, so
+pass the snapshot of its embedded generation as `--recovery`, also for a
+later update. The check reads `hello.plan` only, so compare the parts of an
+app with an origin collection yourself.
 
 ### Sign a Mac update
 

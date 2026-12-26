@@ -35,8 +35,8 @@ pub trait PlanCheck {
     fn verify(&self, bootstrap_sha256: &str, plan: &[u8]) -> std::result::Result<(), String>;
 }
 
-/// Checks that an iOS manifest brings and lists what its plan needs, given the plan of the
-/// release before it and its own. An installed app cannot tell that a publisher left either out.
+/// Checks that an iOS manifest brings and lists what its plan needs, given the recovery plan
+/// and its own. An installed app cannot tell that a publisher left either out.
 pub type PlanNeeds = fn(&BundleManifest, &[u8], &[u8]) -> std::result::Result<(), String>;
 
 fn check_plan_needs(

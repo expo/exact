@@ -348,11 +348,14 @@ fn bundle_records_the_plan_digest_only_for_delivery_apps() {
         assets.keys().collect::<Vec<_>>(),
         ["hello.plan", "vectors.bin"]
     );
-    // A binary with drawings asks every update for the file, also one that draws nothing.
-    assert_eq!(
-        fs::read(tmp.path().join("vectors.bin")).unwrap(),
-        NO_VECTORS
-    );
+    // A binary with drawings asks every update for the file, also one that draws nothing. A
+    // build into the bundle of an app that drew something leaves no old file.
+    let vectors = tmp.path().join("vectors.bin");
+    assert_eq!(fs::read(&vectors).unwrap(), NO_VECTORS);
+    publication::stage_vectors(tmp.path(), Some(b"shapes")).unwrap();
+    assert_eq!(fs::read(&vectors).unwrap(), b"shapes");
+    publication::stage_vectors(tmp.path(), None).unwrap();
+    assert!(!vectors.exists());
     let plan = assets["hello.plan"];
     assert_eq!(plan.bytes, 4);
     assert_eq!(plan.sha256, <[u8; 32]>::from(Sha256::digest(b"plan")));
@@ -665,6 +668,9 @@ fn an_ios_update_brings_the_drawings_of_its_own_plan() {
     unlisted.linked_capabilities.clear();
     // With the numbers of the installed drawings, an app that keeps its own file draws the same.
     check_ios_update(Some(&plan), &plan, &unlisted).unwrap();
+    unlisted.assets.clear();
+    check_ios_update(Some(&plan), &plan, &unlisted).unwrap();
+    unlisted.assets.clone_from(&update.assets);
     for prior in [None, Some(&old)] {
         let error = check_ios_update(prior, &plan, &unlisted).unwrap_err();
         assert!(error.contains("lists no host.ios.v1.vectors"), "{error}");

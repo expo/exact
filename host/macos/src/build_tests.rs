@@ -764,6 +764,28 @@ fn macos_keeps_the_raw_plan_when_framing_would_grow_it() {
     assert_eq!(crate::bundle_plan::compress(tight.clone()), tight);
 }
 
+/// The numbers of an update's plan point into the drawings of the same release.
+#[test]
+fn a_mac_app_with_updates_draws_from_the_release_it_runs() {
+    let source = "component App:\n  view:\n    svg width=24 height=24 viewBox=\"0 0 24 24\":\n      path d=\"M5 12h14\"\n";
+    let plan = contract::compile(source).unwrap();
+    let config = super::MacosAppConfig::defaults_for("drawn");
+    let selected = super::select_for_plan(&plan, &config, true);
+    for delivery in [false, true] {
+        let (_, swift) = crate::links::emit_with_updates(&selected, delivery, false, false);
+        assert!(swift.contains("MacVectorStore(data: macVectorData())"));
+        let (_, read) = swift.split_once("func macVectorData() -> Data {").unwrap();
+        let (read, _) = read.split_once("\n}\n").unwrap();
+        let release = read.find("DeliveryHost.planFile(\"vectors.bin\"");
+        let bundle = read.find("Bundle.main").unwrap();
+        assert_eq!(release.is_some_and(|at| at < bundle), delivery, "{read}");
+        // The host reads the file with the plan and drops a release that lacks it.
+        let pinned = swift
+            .contains("func deliveryPlanFiles(_: DeliveryHost) -> [String] { [\"vectors.bin\"] }");
+        assert_eq!(pinned, delivery);
+    }
+}
+
 #[test]
 fn source_apps_share_the_dynamic_template_only_when_writable() {
     let temp = tempfile::tempdir().unwrap();
