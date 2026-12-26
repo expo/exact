@@ -216,6 +216,7 @@ selection_flags! {
         popover_anchor: true from selection::mac_popover_anchor(plan),
         background_layers: true from exact_core_link::plan_uses_background_layers(plan),
         mac_split_resize: false,
+        pane_choice: true from plan.pane_slots().next().is_some(),
         mac_replacements: false,
         mac_focus: true derived(base.focus_events),
         mac_characters: true derived(base.character_ranges),
@@ -826,7 +827,8 @@ pub(crate) fn select_with_modules(
                 && exact_core_plan::any_command(plan, |name, _| {
                     matches!(name, "focus" | "blur" | "setRangeText" | "format")
                 })));
-    s.archive_plan.mac_split_resize = s.worker_engine && !s.route_dividers.is_empty();
+    s.archive_plan.mac_split_resize =
+        s.worker_engine && (!s.route_dividers.is_empty() || s.archive_plan.pane_choice);
     s.archive_plan.mac_replacements = s.worker_engine && s.replace_text;
     s.archive_plan.mac_reader = s.worker_engine && s.webview;
 

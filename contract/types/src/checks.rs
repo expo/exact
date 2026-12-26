@@ -638,6 +638,18 @@ pub(super) fn check_command(
     if name == "openWindow" {
         return super::routes::check_open_window(args, scope, shapes, span);
     }
+    if matches!(name, "showPane" | "hidePane") {
+        let [route] = args else {
+            return err(
+                "type-argument",
+                format!(
+                    "{name} takes the literal name of a declared split, as in {name}(\"home\")"
+                ),
+                span,
+            );
+        };
+        return super::calls::split_name(route, name, shapes);
+    }
     if name == "hideWindow" && !args.is_empty() {
         return err(
             "type-hide-window",

@@ -781,6 +781,7 @@ fn lower_body<'a>(
             None
         };
         l.local_write(a, ex.action_instances[i], &mut writes);
+        l.pane_writes(&a.body, &mut writes)?;
         writes.sort_unstable_by_key(|slot| slot.0);
         writes.dedup();
         let id = l.b.action(&a.name, &params_ref, &writes, placeholder);

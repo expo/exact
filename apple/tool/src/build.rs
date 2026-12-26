@@ -920,7 +920,7 @@ fn build_at(
                     worker: worker_engine,
                 },
             );
-            if hooks.resizable_split() {
+            if hooks.resizable_split() || hooks.hides_panes() {
                 let prefix = CapturedInputs::session_prefix(Some(selected), false);
                 header +=
                     &format!("int32_t {prefix}set_split_width(void *, uint32_t, uint32_t);\n");

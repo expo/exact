@@ -421,6 +421,32 @@ Below `minWidth`, the app shows one screen at a time, and the message opens on t
 - A split can hold one more split, for three columns.
 - Linux refuses `empty`.
 
+### Hide the list
+
+On an iPad and a Mac, a person can hide the list to read at the full width of the window. Give them a button, or let the system's own controls do it:
+
+```text
+component Article:
+  derive hidden = paneHidden(nav, "library")
+  action toggle:
+    if hidden:
+      showPane("library")
+    else:
+      hidePane("library")
+  view:
+    button (hidden ? "Show Library" : "Hide Library") press=toggle
+```
+
+`paneHidden(nav, "library")` is true while the person has the list hidden, whether they used your button, the system's button, a swipe or a menu. All three calls take the literal name of a route with `split`.
+
+- Hiding the list is no navigation. The address, Back, and the article's scroll position and state stay as they are. The hidden list keeps its own scroll position and state.
+- The choice does not depend on the width of the window. While the app shows one screen at a time, `splitCollapsed` is true, `paneHidden` keeps its value, and `showPane` and `hidePane` set what happens when there is room for both again.
+- On iPadOS 26 or later the bar has the system's sidebar button. An app that uses one of the three calls keeps the two side by side in portrait too. Where the system has no room for both, it shows the list over the article, and `paneHidden` is false while the list is on screen.
+- On macOS an app that uses one of the three calls also has **View > Hide Sidebar** and Control-Command-S. They act on the key window. A command of your own with the same shortcut takes its place.
+- Only the first column can hide. Each window has its own choice, and a new launch starts with the list shown.
+- The component in `empty` can call `showPane`, but it cannot read `nav` and so cannot ask `paneHidden`.
+- Android, Linux, Windows and the web refuse the three calls (`route-split-target`).
+
 `navigationSplit="split"` on the first pane of a hand-written stack means the same as the route line. `navigationSplit=320`, with a number, splits only the published web page, from 900 pixels. iOS, macOS and Android ignore it, and Linux refuses it.
 
 ## Sheets

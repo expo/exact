@@ -170,10 +170,18 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
     }
     let prefix = selected.session_prefix();
     swift_sources!(swift; selected.workspace || !selected.route_dividers.is_empty() => [include_str!("../swift/Dividers.swift")]);
-    if !selected.route_dividers.is_empty() {
+    let pane_choice = selected.archive_plan.pane_choice;
+    if pane_choice || !selected.route_dividers.is_empty() {
         bindings! { header, swift, prefix;
             true, "int32_t", "set_split_width", "void *, uint32_t, uint32_t" => "private let macSetSplitWidth";
         }
+    }
+    swift_sources!(swift; pane_choice => [include_str!("../swift/PaneChoice.swift")]
+        else "@inline(__always) func macPaneHidden(_: ExactSceneEntry) -> Bool { false }
+@inline(__always) func macPaneSuccessor(_: [ExactSceneEntry], _: Set<UInt32>, _: (UInt32) -> Bool) -> UInt32? { nil }
+@inline(__always) func enterMacPage(_ host: SessionView, _ page: UInt32, _ target: UInt32) -> Bool { false }
+");
+    if !selected.route_dividers.is_empty() {
         swift.push_str("private let macRouteDividers: [UInt32: (CGFloat, CGFloat, CGFloat)] = [\n");
         for (route, width, min, max) in &selected.route_dividers {
             writeln!(swift, "  {route}: ({width}, {min}, {max}),").unwrap();

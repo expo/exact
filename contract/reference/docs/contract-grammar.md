@@ -147,6 +147,12 @@ The function also works on macOS, Linux, standalone iOS builds and apps with
 their own Windows host. Android, tvOS, `exact check windows` and
 `exact build windows` refuse it.
 
+On iOS and macOS, `paneHidden(router, "split")` returns whether the person has
+hidden the first column of that split. The commands `showPane("split")` and
+`hidePane("split")` change the choice, and so do the system's own controls. The
+names and places are those of `splitCollapsed`. The other targets refuse all
+three.
+
 For a 500-scalar limit, write `Array.from(text).length <= 500`. It counts
 Unicode scalars without normalizing the string or building a list. `𠮷` counts
 as one, `か` followed by U+3099 as two and `が` as one. Both `text.length` and

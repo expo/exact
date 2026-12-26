@@ -288,6 +288,20 @@ pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
     }.into()
 }
 
+/// Only the Apple hosts hide a split's pane and hear the system hide it.
+pub(crate) fn pane_choice_refusal(target: &str, name: &str, span: Span) -> Option<CompileError> {
+    let read = if can_read_split(target) {
+        " `splitCollapsed` tells whether the split shows one column."
+    } else {
+        ""
+    };
+    (!matches!(target, "ios" | "macos")).then(|| {
+        let message =
+            format!("`{target}` cannot hide a split's pane. Keep {name} for iOS and macOS.{read}");
+        name_error("route-split-target", message, span)
+    })
+}
+
 /// Whether the plan holds a dialog bound to an item.
 pub fn binds_dialog(plan: &Plan) -> bool {
     plan.handlers.iter().any(|h| closes_bound_dialog(plan, h))
@@ -381,6 +395,12 @@ fn check_target_with(
     }
     if !can_select_rows(target) && exact_core_plan::lists::uses_selection(plan) {
         return Err(vec![list_selection_refusal(target, Span::default())]);
+    }
+    if plan.pane_slots().next().is_some() {
+        let names = "`showPane`, `hidePane` and `paneHidden`";
+        if let Some(error) = pane_choice_refusal(target, names, Span::default()) {
+            return Err(vec![error]);
+        }
     }
     if target == "web" && picks_map_type(plan) {
         let message = "`mapType` picks a MapKit look and needs iOS or macOS. On the web, the style file of `styleUrl` sets the look.";
