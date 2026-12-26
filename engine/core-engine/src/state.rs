@@ -453,6 +453,24 @@ impl ClockState {
     }
 }
 
+/// What a host reports for actions to measure, made by its first report.
+#[cfg(any(
+    exact_scroll_metrics,
+    not(exact_core_product),
+    all(exact_range_frames, not(exact_core_no_std))
+))]
+#[derive(Default)]
+pub(super) struct Measured {
+    /// How far the host's own bars reach over each scroller: top, right, bottom, left.
+    #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+    pub(super) insets: BTreeMap<SlotId, (u32, [f32; 4])>,
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(exact_range_frames, not(exact_core_product))
+    ))]
+    pub(super) ranges: Option<exact_core_plan::RangeReader>,
+}
+
 /// Scene publication, node numbering, projection cache, route entries, and native chrome state.
 pub(super) struct PublicationState<const SELECT: u32> {
     pub(super) scene: Scene,
@@ -466,14 +484,12 @@ pub(super) struct PublicationState<const SELECT: u32> {
     /// Live reader epoch used with the last publication and current scroll offsets.
     #[cfg(not(exact_core_no_std))]
     pub(super) frame_epoch: Option<u64>,
-    /// How far the host's own bars reach over each scroller: top, right, bottom, left.
-    #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
-    pub(super) scroll_insets: BTreeMap<SlotId, (u32, [f32; 4])>,
-    #[cfg(all(
-        not(exact_core_no_std),
-        any(exact_range_frames, not(exact_core_product))
+    #[cfg(any(
+        exact_scroll_metrics,
+        not(exact_core_product),
+        all(exact_range_frames, not(exact_core_no_std))
     ))]
-    pub(super) ranges: Option<exact_core_plan::RangeReader>,
+    pub(super) measured: Option<Box<Measured>>,
     pub(super) entries: routing::Entries,
     pub(super) covered: covered::Covered,
     #[cfg(exact_native)]
@@ -531,13 +547,12 @@ impl<const SELECT: u32> PublicationState<SELECT> {
             last: None,
             #[cfg(not(exact_core_no_std))]
             frame_epoch: None,
-            #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
-            scroll_insets: BTreeMap::new(),
-            #[cfg(all(
-                not(exact_core_no_std),
-                any(exact_range_frames, not(exact_core_product))
+            #[cfg(any(
+                exact_scroll_metrics,
+                not(exact_core_product),
+                all(exact_range_frames, not(exact_core_no_std))
             ))]
-            ranges: None,
+            measured: None,
             entries: Default::default(),
             covered: Default::default(),
             #[cfg(exact_native)]
