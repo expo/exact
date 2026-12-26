@@ -31,7 +31,7 @@ private object ExitNative {
 /** The picture of an element, and where its box was in its parent, in dp. */
 private class Leaving(
     val id: Int, val parent: Int, val generation: Int, val x: Float, val y: Float,
-    val picture: RenderNode, val margin: Float, val handle: Long,
+    val picture: RenderNode, val margin: Float, val handle: Long, val cut: Boolean,
 ) {
     val began = AnimationUtils.currentAnimationTimeMillis()
 }
@@ -48,7 +48,9 @@ internal class ExitMotion {
 
     /** Take the pictures while the elements are still in the scene. */
     fun read(scene: SceneState, buf: ByteBuffer) {
-        repeat(buf.int) {
+        val count = buf.int
+        check(count in 0..buf.remaining() / 8) { "invalid exit count $count (remaining=${buf.remaining()})" }
+        repeat(count) {
             val id = buf.int
             val length = buf.int
             check(length in 0..buf.remaining()) { "invalid exit length $length (remaining=${buf.remaining()})" }
@@ -58,6 +60,7 @@ internal class ExitMotion {
     }
 
     private fun leave(scene: SceneState, node: SceneNode, wire: ByteArray) {
+        if (!ValueAnimator.areAnimatorsEnabled()) return
         val view = sheet?.invoke(node) ?: view ?: return
         if (node.isDialogRoot || scene.anyAbove(node) { it.isCovered }) return
         // A row also leaves a list because it has scrolled away.
@@ -80,8 +83,13 @@ internal class ExitMotion {
             own.drawnOpacity(node.opacity).toDouble(),
         )
         if (handle == 0L) return
-        val generation = scene.nodeById(node.parentId)?.generation ?: 0
-        leaving.add(Leaving(node.id, node.parentId, generation, node.shownX, node.shownY, picture, margin, handle))
+        val parent = scene.nodeById(node.parentId)
+        leaving.add(
+            Leaving(
+                node.id, node.parentId, parent?.generation ?: 0, node.shownX, node.shownY, picture, margin, handle,
+                cut = parent?.clipEnabled == true,
+            ),
+        )
         changed = true
     }
 
@@ -121,6 +129,9 @@ internal class ExitMotion {
     }
 
     fun holds(parent: Int) = running && leaving.any { it.parent == parent }
+
+    /** The engine gives no clip to a box without children, so one that has lost its last child still cuts here. */
+    fun cuts(node: SceneNode) = running && !node.clipEnabled && leaving.any { it.parent == node.id && it.cut }
 
     fun forEachParent(visit: (Int) -> Unit) = leaving.forEach { if (it.parent != 0) visit(it.parent) }
 
