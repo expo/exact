@@ -47,6 +47,8 @@ pub(crate) struct Replies {
     pub handle_sites: BTreeSet<usize>,
     /// A field draws atoms.
     pub atoms: bool,
+    /// A field has `atompress`.
+    pub field_press: bool,
     /// The texts that draw atoms.
     pub atom_texts: BTreeSet<usize>,
     pub markdown_editor: bool,
@@ -58,6 +60,11 @@ pub(crate) struct Replies {
 }
 fn callbacks(stream: &contract::ResolvedStream) -> [Option<ActionsId>; 3] {
     [Some(stream.on_event), stream.on_open, stream.on_end]
+}
+
+/// Whether a source sends on the socket of a stream.
+fn sends(plan: &Plan) -> bool {
+    (plan.fetches.iter()).any(|f| plan.str(f.method) == contract_syntax::SourceForm::Socket.word())
 }
 
 impl Replies {
@@ -116,7 +123,11 @@ impl Replies {
 
     pub fn style(&self, css: &mut String) {
         // The label wraps with the words around it.
-        css.push_if(!self.atom_texts.is_empty(), "[data-exact-atom]{border-radius:1em;padding-inline:.35em;background:color-mix(in srgb,currentColor 14%,transparent);-webkit-box-decoration-break:clone;box-decoration-break:clone}[data-exact-atom-press]{cursor:pointer}");
+        css.push_if(!self.atom_texts.is_empty(), "[data-exact-atom]{border-radius:1em;padding-inline:.35em;background:color-mix(in srgb,currentColor 14%,transparent);-webkit-box-decoration-break:clone;box-decoration-break:clone}");
+        css.push_if(
+            !self.atom_texts.is_empty() || self.field_press,
+            "[data-exact-atom-press]{cursor:pointer}",
+        );
         css.push_if(self.atoms, "[data-exact-editor] [data-exact-atom]{display:inline-block;white-space:pre;border-radius:1em;padding-inline:.35em;background:color-mix(in srgb,currentColor 14%,transparent)}");
         css.push_if(self.handles(), "@media (any-hover:hover){:where([data-exact-block-handles][contenteditable=plaintext-only]){\
             box-sizing:border-box;padding-inline-start:28px;--exact-padding-inline-start:28px;\
@@ -147,6 +158,35 @@ impl Replies {
     // require a standalone entry with a single subscription lifetime.
     pub fn has_streams(&self) -> bool {
         !self.streams.is_empty()
+    }
+    /// The first resource that follows a stream.
+    pub fn stream(&self) -> Option<StrId> {
+        self.streams.keys().next().copied()
+    }
+    /// The actions that the stream of this resource runs.
+    pub fn stream_actions(&self, name: StrId) -> impl Iterator<Item = ActionsId> + '_ {
+        let stream = self.streams.get(&name);
+        stream.into_iter().flat_map(callbacks).flatten()
+    }
+    /// Keep what the nodes and the resources of one page use.
+    pub fn select(&mut self, page: &Plan) {
+        let areas = |prop| {
+            (page.nodes.iter().enumerate())
+                .any(|(i, node)| nodes::textarea(page, &node) && props::has_prop(page, i, prop))
+        };
+        let shown = |site: &usize| props::has_prop(page, *site, PropId::Markup);
+        self.sites.retain(shown);
+        if self.sites.is_empty() {
+            self.reader_inputs.clear();
+        }
+        self.handle_sites.retain(shown);
+        self.markdown_editor &= areas(PropId::Markup);
+        self.atoms &= areas(PropId::Atoms);
+        self.editor = self.markdown_editor || self.atoms;
+        self.styled &= self.editor;
+        self.streams
+            .retain(|name, _| page.resources.iter().any(|row| row.name == *name));
+        self.sends = sends(page);
     }
     pub fn actions(&self) -> impl Iterator<Item = ActionsId> + '_ {
         self.streams
@@ -203,13 +243,7 @@ impl Replies {
                 result.atom_texts.insert(i);
             }
         }
-        let refused = |&i: &usize| presses_atoms(plan, i) && !result.atom_texts.contains(&i);
-        if let Some(i) = (0..plan.nodes.len()).find(refused) {
-            if !nodes::textarea(plan, &plan.node(exact_plan::NodesId(i as u32))) {
-                return Err("`atompress` needs `atoms` on the same text.".into());
-            }
-            return Err("Web editors select a token on press. Replace `atompress` with `select` and read `MarkdownSelection.atom`.".into());
-        }
+        result.field_press = crate::events::presses_field(plan);
         result.editor = result.markdown_editor || result.atoms;
         if let Some(value) = manifest.get("web_styled_markdown") {
             result.styled = value
@@ -217,10 +251,7 @@ impl Replies {
                 .ok_or("web_styled_markdown must be a boolean")?
                 && result.editor;
         }
-        result.sends = plan
-            .fetches
-            .iter()
-            .any(|f| plan.str(f.method) == contract_syntax::SourceForm::Socket.word());
+        result.sends = sends(plan);
         for (name, spec) in map.event_streams()? {
             let stream = spec.resolve(plan, name)?;
             if let Some(url) = stream.socket_url {
@@ -290,12 +321,13 @@ pub fn editor(plan: &Plan, site: usize, tag: &str, attrs: &mut Vec<String>) -> S
         if markup && (replies.styled || replies.upgrades()) {
             plan.facts.part_rules.borrow_mut().insert(LINES.into());
         }
-        if plan.facts.replies.handle_sites.contains(&site) {
-            return ",handles:true".into();
-        }
-        if atoms && !markup {
-            return ",plain:true".into();
-        }
+        let row = if replies.handle_sites.contains(&site) {
+            ",handles:true"
+        } else {
+            crate::control_emission::pick(atoms && !markup, ",plain:true")
+        };
+        let press = crate::control_emission::pick(presses_atoms(plan, site), ",atompress:true");
+        return format!("{row}{press}");
     }
     String::new()
 }
@@ -354,8 +386,9 @@ pub fn stream_callbacks(plan: &Plan, census: &mut Census) -> String {
                 })
             });
             js.push_str(&format!(
-                "{index}:{{{}idle:{},event:{event},open:{open},end:{end}}},",
+                "{index}:{{{}{}idle:{},event:{event},open:{open},end:{end}}},",
                 crate::control_emission::pick(stream.socket_url.is_some(), "socket:true,"),
+                crate::control_emission::pick(stream.reconnect, "reconnect:true,"),
                 stream.idle
             ));
         }
@@ -450,7 +483,8 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             js.push_str("};\n");
         }
         // These sections lie inside the others, so they are chosen first.
-        let select = |script| sections(plan, script);
+        let reconnects = replies.streams.values().any(|s| s.reconnect);
+        let select = |script| select_template(&sections(plan, script), "reconnect", reconnects);
         if sockets {
             let socket = select(include_str!("socket.js"));
             js.push_str(&select_template(&socket, "send", replies.sends));
@@ -479,6 +513,7 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
                     .any(|h| h.event == exact_plan::EventKind::Beforeinput);
                 let editor =
                     select_template(include_str!("styled_editor.js"), "beforeinput", proposes);
+                let editor = select_template(&editor, "press", replies.field_press);
                 js.push_str(&select_template(
                     &select(&editor),
                     "upgrade",
@@ -551,7 +586,13 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             };
             js.push_str(&include_str!("upgrade-editor.js").replace("/*fields*/", selector));
         }
-        js.push_if(replies.atoms, include_str!("atoms.js"));
+        if replies.atoms {
+            js.push_str(&select_template(
+                include_str!("atoms.js"),
+                "press",
+                replies.field_press,
+            ));
+        }
     }
 }
 

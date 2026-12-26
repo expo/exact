@@ -1398,6 +1398,7 @@ mod playback;
 fn swipe_actions_follow_the_current_row() {
     let presenter = concat!(
         include_str!("../../list-placement/SwipeRow.swift"),
+        include_str!("../../accessibility/ElementActions.swift"),
         include_str!("../../swift/SwipeActions.swift"),
         include_str!("SwipeReuse.swift"),
     );
