@@ -166,18 +166,45 @@ component App:
   });
 
   for (const tag of ['input', 'textarea']) {
-    test(`${mode} ${tag} settles a rewrite when composition ends without compositionend`, async () => {
-      const source = app + `  state draft = "ab"
+    const field = (initial, update, control = tag) => app + `  state draft = "${initial}"
   state events = ""
   action edit(v: string):
     draft = v
     events = events + "edit;"
   action rewrite:
-    draft = "XY"
-${column}      ${tag} id="entry" value=draft input=edit aria-label="Draft"
+    draft = ${update}
+${column}      ${control} id="entry" value=draft input=edit aria-label="Draft"
       button "Rewrite" testId="rewrite" press=rewrite retainFocus=true
       text draft testId="draft"
 ` + readLog;
+
+    if (tag === 'input') test(`${mode} a field without a selection range still shows the new value`, async () => {
+      const source = field("2", '"3"', 'input type="number"');
+      await page(mode, source, async p => {
+        await key(p, "Tab", "Tab", 9);
+        await press(p, "[data-testid=rewrite]");
+        expect(await read(p)).toMatchObject({active:"entry",value:"3",draft:"3"});
+      });
+    });
+
+    test(`${mode} ${tag} keeps the selected word until a write replaces it`, async () => {
+      const source = field("👍", 'draft=="👍" ? "OK 👍" : "OK 👍🏽"');
+      await page(mode, source, async p => {
+        await key(p, "Tab", "Tab", 9);
+        await p.evaluate("entry.setSelectionRange(0,2,'backward')");
+        const range = () => p.evaluate("[entry.value,entry.selectionStart,entry.selectionEnd]");
+        await press(p, "[data-testid=rewrite]");
+        expect(await range()).toEqual(["OK 👍",3,5]);
+        expect(await p.evaluate("entry.selectionDirection")).toBe("backward");
+        await press(p, "[data-testid=rewrite]");
+        expect(await range()).toEqual(["OK 👍🏽",7,7]);
+        await p.send("Input.insertText", {text:"!"});
+        expect(await read(p)).toMatchObject({active:"entry",value:"OK 👍🏽!",draft:"OK 👍🏽!"});
+      });
+    });
+
+    test(`${mode} ${tag} settles a rewrite when composition ends without compositionend`, async () => {
+      const source = field("ab", '"XY"');
 
       for (const end of ['blur', 'input']) {
         const missing = end === 'blur'

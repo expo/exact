@@ -221,6 +221,8 @@ pub(crate) fn pointer_press(plan: &Plan, destructive: bool, args: &str) -> Optio
         };
         format!(
             "({})({args}{extra});",
+            // Tokens keep the pending gesture from retaining a detached button.
+            // Recheck the point in case capture or touch targeting hid what is on top.
             include_str!("control/pointer-press.js")
         )
     })

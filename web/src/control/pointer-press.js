@@ -1,6 +1,4 @@
 (root, signal, links) => {
-  // Identity tokens let an unfinished gesture outlive removal of its control
-  // without retaining the detached subtree.
   const tokens = new WeakMap();
   let press;
   const options = {capture: true, signal};
@@ -9,11 +7,8 @@
     const control = node?.closest?.(links ? 'button,[data-exact-inline-link]' : 'button');
     return control && root.contains(control) ? control : null;
   };
-  function hit(event, x = event.clientX, y = event.clientY) {
-    const control = controlAt(event.target);
+  function hit(event, control = controlAt(event.target), x = event.clientX, y = event.clientY) {
     if (!control || control.matches(':disabled') || control.closest('[inert],[aria-disabled=true]')) return;
-    // Touch targeting can snap to a nearby control. Pointer capture can
-    // deliver an up to a control even when another element covers it.
     const surface = root.getRootNode();
     if (controlAt(surface.elementFromPoint(x, y)) !== control) return;
     if (!tokens.has(control)) tokens.set(control, Symbol());
@@ -34,7 +29,7 @@
     if (!event.isTrusted || !event.detail) return;
     const control = controlAt(event.target);
     const accepted = press?.up && (event.pointerId == null || event.pointerId === press.id)
-      && hit(event, press.up.x, press.up.y) === press.target
+      && hit(event, control, press.up.x, press.up.y) === press.target
       && (!control.hasAttribute("data-exact-inline-link") || allowLink?.(event, control, press));
     press = null;
     if (!control) return;
