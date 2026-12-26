@@ -503,10 +503,33 @@ struct MacVideoSeek {{
 "#);
 
     swift_sources!(swift; selected.worlds => [&selected.world_selector]);
+    let surfaces = exact_apple_tool::build::surface_swift_hooks(
+        "MacWorldView",
+        selected.surface_events,
+        "!retired && snapshot != nil",
+        r#"
+    flushPendingFocusOut()
+    guard let session, let snapshot, let node = snapshot.node(id) else { return }
+    let target = ExactSceneTarget(
+      revision: snapshot.header.revision, node: id, generation: node.generation)
+    _ = postAppNativeEvent(session, target, kind.rawValue, value, snapshot)
+    take()
+  "#,
+    );
+    swift_sources!(swift; selected.surfaces => ["extension SessionView {\n", &surfaces, "}\n"]);
+    if selected.worlds {
+        hooks! { swift, selected.surfaces;
+            @MainActor "makeAppWorldView() -> MacWorldView" => ["{ SurfaceView(frame: .zero) }"], "MacWorldView(frame: .zero)";
+            @MainActor "attachMacSurface(_ view: MacWorldView, _ host: SessionView, _ id: UInt32)" =>
+                "(view as? SurfaceView)?.attach(to: host, id)";
+            @MainActor "turnMacSurfaces(_ host: SessionView)" =>
+                "for view in host.views.values { (view as? SurfaceView)?.turned() }";
+        }
+    }
     hooks! { swift, selected.worlds;
         @inline(__always) "isWorldSceneKind(_ kind: UInt32) -> Bool" => ["{ kind == SceneKind.canvas.rawValue }"], "false";
         @MainActor "makeMacWorldView() -> NSView" =>
-            ["{ MacWorldView(frame: .zero) }"], "SceneBoxView(nodeId: 0, frame: .zero)";
+            ["{ makeAppWorldView() }"], "SceneBoxView(nodeId: 0, frame: .zero)";
         @MainActor "isMacWorldView(_ view: NSView) -> Bool" => ["{ view is MacWorldView }"], "false";
         @MainActor "configureMacWorldView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?) -> Bool" => [r#"{
   guard let wv = view as? MacWorldView else { return false }
@@ -516,6 +539,7 @@ struct MacVideoSeek {{
       return true
     }
     wv.surfaceName = surface
+    attachMacSurface(wv, host, id)
     wv.onRecord = { [weak host] json in
       guard let host, let s = host.session else { return }
       let ok = Array(surface.utf8).withUnsafeBufferPointer { np in
@@ -533,6 +557,7 @@ struct MacVideoSeek {{
 }"#], "false";
         @MainActor "drainMacWorldCommands(_ host: SessionView)" => [r#"{
   guard let s = host.session else { return }
+  turnMacSurfaces(host)
   while true {
     var tPtr: UnsafePointer<UInt8>?
     var mPtr: UnsafePointer<UInt8>?

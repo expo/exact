@@ -384,6 +384,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     || chrome && scene.accepts_target(t)
                     || matches!(kind, E::Load | E::Message)
                         && matches!(Kind::of(node.kind), Some(Kind::NativeView | Kind::WebView))
+                        && !scene.authored_inert(t.node)
+                    || cfg!(any(not(exact_core_product), exact_apple_world))
+                        && matches!(kind, E::ImageError | E::Message)
+                        && node.kind == Kind::Canvas as u32
                         && !scene.authored_inert(t.node))
         })?;
         if let Some(handler) = finish {
@@ -935,7 +939,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Verdict::Dropped;
                 };
                 // Field Return goes through submit_field. A native view
-                // supplies its own Submit. Only images can signal an image error.
+                // supplies its own Submit. Only an image and an app's surface can fail.
                 let (node, image) = match self.view.sites.site(session.core(), id) {
                     Some((k, n)) => (Some(k), n.node_type == NodeType::Image as u8),
                     None => (None, false),
@@ -952,7 +956,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 {
                     return Verdict::Dropped;
                 }
-                if (kind == NativeEvent::ImageError && !image)
+                let surface = cfg!(any(not(exact_core_product), exact_apple_world))
+                    && node == Some(Kind::Canvas);
+                if (kind == NativeEvent::ImageError && !image && !surface)
                     || node == Some(Kind::Field)
                     || (kind == NativeEvent::Submit && node != Some(Kind::NativeView))
                 {
@@ -963,6 +969,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 let payload = match event_kind {
                     EventKind::Message => Some(Value::str(value)),
+                    EventKind::Error if surface => Some(Value::str(value)),
                     EventKind::Error => Some(Value::str("error")),
                     _ => None,
                 };

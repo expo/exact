@@ -517,6 +517,8 @@ selection_flags! {
         prewarm_reader: false derived(base.webview && config.prewarm_reader),
         native_views: false [shown] from local_views || exact_core_link::plan_uses_native_views(plan),
         worlds: false,
+        surfaces: false,
+        surface_events: false [shown] from exact_apple_tool::build::hears_surfaces(plan),
         origin: false => "macosUsesOrigin",
         workspace: true from config.workspace.is_some(),
         document: false from config.document.is_some(),
