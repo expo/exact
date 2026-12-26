@@ -109,6 +109,84 @@ fn selection_normalizes_initial_keys_and_leaves_unbound_presses_alone() {
     }
 }
 
+/// The clicks do what AppKit's table with `allowsMultipleSelection = false` does.
+#[test]
+fn one_optional_key_selects_one_row() {
+    let source = r#"component App:
+  state destination: string? = some("gone")
+  state decks = range(40).map(i => i == 1 ? "A" : i == 2 ? "B" : i == 3 ? "C" : `deck-${i}`)
+  state opened = ""
+  derive chosen = destination ?? "-"
+  action open(id: string):
+    opened = id
+  action insert:
+    decks = ["new"].concat(decks)
+  action drop:
+    decks = decks.filter(id => id != "B")
+  action clear:
+    destination = none
+  action point(id: string):
+    destination = some(id)
+  view:
+    list virtualized=true bind=destination height=100 estimated-item-height=20 testId="decks":
+      for id in decks key=id:
+        button id press=open(id) testId=id height=20
+"#;
+    let mut s = selection_session(source);
+    let check = |s: &Session, key: &str| {
+        assert_eq!(s.derive(DerivesId(0)), Some(&Value::str(key)));
+        for row in ["A", "B", "C"].iter().filter(|id| s.target(id).is_some()) {
+            let props = s.reader().get(s.target(row).unwrap()).unwrap().properties;
+            let selected = props.flag(crate::vocab::PropId::AccessibilitySelected as u16);
+            assert_eq!(selected, Some(*row == key), "{row} while {key}");
+        }
+    };
+    // In the order of the source.
+    let [insert, drop, clear, point] = [1, 2, 3, 4].map(ActionsId);
+    let act = |s: &mut Session, id: ActionsId, args: &[Value]| {
+        s.action(id, args).unwrap();
+    };
+    let (shift, command) = (1, 8);
+    // A key that names no row selects nothing.
+    check(&s, "-");
+    for (row, flags, chosen) in [
+        ("A", 0, "A"),
+        ("B", 0, "B"),
+        ("B", 0, "B"),
+        ("C", shift, "C"),
+        ("A", command, "A"),
+        ("A", command, "-"),
+        ("B", 0, "B"),
+    ] {
+        select_row(&mut s, row, flags);
+        check(&s, chosen);
+    }
+    act(&mut s, insert, &[]);
+    check(&s, "B");
+    let list = s.target("decks").unwrap();
+    settle(&mut s, list, 600.);
+    assert!(s.target("B").is_none());
+    act(&mut s, insert, &[]);
+    check(&s, "B");
+    act(&mut s, drop, &[]);
+    check(&s, "-");
+    settle(&mut s, list, 0.);
+    act(&mut s, point, &[Value::str("C")]);
+    check(&s, "C");
+    act(&mut s, point, &[Value::str("nobody")]);
+    check(&s, "-");
+    let a = s.target("A").unwrap();
+    s.set_row_selected(a, true, None).unwrap().unwrap();
+    check(&s, "A");
+    act(&mut s, clear, &[]);
+    check(&s, "-");
+    assert_eq!(
+        s.slot(SlotsId(2)),
+        Some(&Value::str("")),
+        "a row was opened"
+    );
+}
+
 fn selection_session(source: &str) -> Session {
     crate::boot(&plan(source), 1, Constraints::new(120 * 64, 160 * 64)).unwrap()
 }

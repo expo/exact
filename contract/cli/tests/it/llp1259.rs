@@ -294,6 +294,18 @@ fn llp1259_control_bind_and_fail_closed() {
           text id
 "#;
     contract::compile(list).unwrap();
+    // One optional key selects one row.
+    contract::compile(&list.replace("string[]?", "string?")).unwrap();
+    for (ty, words) in [
+        ("string[][]?", "key type"),
+        ("number?", "key type"),
+        ("string", "an optional row key"),
+    ] {
+        let first = if ty.ends_with('?') { "none" } else { "\"A\"" };
+        let bad = list.replace("string[]? = none", &format!("{ty} = {first}"));
+        let error = contract::compile(&bad).err().expect(ty).message;
+        assert!(error.contains(words), "{ty}: {error}");
+    }
     for bad in [
         list.replace("string[]?", "number[]?"),
         list.replace("virtualized=true ", ""),

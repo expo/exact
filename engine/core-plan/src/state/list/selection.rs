@@ -6,13 +6,16 @@ struct Binding {
     action: ActionsId,
     keys: SlotsId,
     anchor: SlotsId,
+    /// The state holds one optional key, and `none` is no choice yet.
+    single: bool,
 }
 
 impl List {
     #[cfg(all(target_os = "ios", exact_list_selection))]
     pub(super) fn read_editing(&mut self, p: &Plan, scope: &mut dyn Scope) -> Result<(), Trap> {
         if let Some(binding) = Binding::at(p, self.site.region) {
-            self.editing = keys(&scope.slot(binding.keys, 0)?).is_some();
+            // UIKit chooses a single row without its editing mode.
+            self.editing = !binding.single && binding.held(&scope.slot(binding.keys, 0)?).is_some();
         }
         Ok(())
     }
@@ -25,8 +28,8 @@ impl List {
             .collect()
     }
 
-    fn ordered(&self, previous: &Value, values: &[Value]) -> Value {
-        selection(
+    fn ordered(&self, binding: &Binding, previous: &Value, values: &[Value]) -> Value {
+        binding.selection(
             previous,
             self.selected_positions(values)
                 .into_iter()
@@ -50,7 +53,7 @@ impl List {
         };
         let value = scope.slot(binding.keys, 0)?;
         reads.insert(binding.keys.0 as usize);
-        let bound = keys(&value);
+        let bound = binding.held(&value);
         let selected = bound.is_some_and(|values| {
             // Restored keys can arrive out of order. Index them once for the first window.
             if let Some(initial) = initial {
@@ -84,7 +87,31 @@ impl Binding {
             action,
             keys: writes.next()?,
             anchor: writes.next()?,
+            single: crate::lists::selects_one(p, action),
         })
+    }
+
+    /// The keys in `value`, or `None` while the list is out of its selection mode.
+    fn held<'v>(&self, value: &'v Value) -> Option<&'v [Value]> {
+        match value {
+            Value::Option(Some(key)) if self.single => Some(core::slice::from_ref(&**key)),
+            Value::Option(None) if self.single => Some(&[]),
+            Value::Option(Some(keys)) => self.held(keys),
+            Value::List(keys) => Some(keys),
+            _ => None,
+        }
+    }
+
+    fn selection(&self, previous: &Value, mut keys: impl Iterator<Item = Value>) -> Value {
+        if self.single {
+            return keys.next().map_or(Value::Option(None), Value::some);
+        }
+        let next = Value::list(keys.collect());
+        if matches!(previous, Value::Option(_)) {
+            Value::some(next)
+        } else {
+            next
+        }
     }
 }
 
@@ -119,26 +146,9 @@ fn retained_position(i: usize, edit: &exact_core_regions::template::Occurrences)
     .then_some(i)
 }
 
-fn keys(value: &Value) -> Option<&[Value]> {
-    match value {
-        Value::Option(Some(inner)) => keys(inner),
-        Value::List(items) => Some(items),
-        _ => None,
-    }
-}
-
-fn selection(previous: &Value, values: impl Iterator<Item = Value>) -> Value {
-    let next = Value::list(values.collect());
-    if matches!(previous, Value::Option(_)) {
-        Value::some(next)
-    } else {
-        next
-    }
-}
-
 pub(in crate::state) struct RowSelection<'a> {
     list: &'a List,
-    action: ActionsId,
+    binding: Binding,
     value: Value,
     anchor: Value,
     row: usize,
@@ -154,8 +164,8 @@ impl State {
             };
             let context = &list.site.context;
             let value = bound(self, &BTreeMap::new(), context, binding.keys)?;
-            if let Some(values) = keys(&value).filter(|v| !v.is_empty()) {
-                let next = list.ordered(&value, values);
+            if let Some(values) = binding.held(&value).filter(|v| !v.is_empty()) {
+                let next = list.ordered(&binding, &value, values);
                 if next == value {
                     continue;
                 }
@@ -201,7 +211,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             Some(Value::Record(fields)) => fields.get(i) == Some(&Value::Bool(true)),
             _ => false,
         };
-        let extend = cfg!(target_os = "ios") || flag(3);
+        // A second tap on iOS takes a row out of several, and keeps the only one.
+        let extend = flag(3) || cfg!(target_os = "ios") && !row.binding.single;
         let list = row.list;
         let (action, args) = if flag(0) && crate::lists::refuses_rows(&self.plan, list.site.region)
         {
@@ -293,7 +304,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .list_maximum(ty)
                 .map_or(usize::MAX, |n| n.get() as usize),
             list,
-            action: binding.action,
+            binding,
             value,
             anchor,
             row,
@@ -303,7 +314,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
 impl RowSelection<'_> {
     pub(in crate::state) fn editing(&self) -> bool {
-        keys(&self.value).is_some()
+        self.binding.held(&self.value).is_some()
     }
 
     fn change(
@@ -314,9 +325,14 @@ impl RowSelection<'_> {
         refuses: &dyn Fn(usize) -> bool,
     ) -> (ActionsId, Vec<Value>) {
         let index = self.list.index.borrow();
-        let before = self
-            .list
-            .selected_positions(keys(&self.value).unwrap_or_default());
+        let held = self.binding.held(&self.value).unwrap_or_default();
+        let before = self.list.selected_positions(held);
+        // One key can only be replaced, or taken away again from its own row.
+        let single = self.binding.single;
+        let (shift, extend) = (
+            shift && !single,
+            extend && !(single && !before.contains(&self.row)),
+        );
         let anchor = if shift {
             let anchor = self.anchor.as_str().and_then(|id| index.position(id));
             anchor.unwrap_or(self.row)
@@ -326,7 +342,8 @@ impl RowSelection<'_> {
         // The anchor stays selected when the app disables it later.
         let kept = before.contains(&anchor);
         let mut selected = if extend { before } else { BTreeSet::new() };
-        let unchanged = || (self.action, vec![self.value.clone(), self.anchor.clone()]);
+        let action = self.binding.action;
+        let unchanged = || (action, vec![self.value.clone(), self.anchor.clone()]);
         if set == Some(selected.contains(&self.row)) {
             return unchanged();
         }
@@ -342,12 +359,10 @@ impl RowSelection<'_> {
                 }
             }
         }
-        let next = selection(
-            &self.value,
-            selected.into_iter().map(|i| self.list.row(i).key.clone()),
-        );
+        let selected = selected.into_iter().map(|i| self.list.row(i).key.clone());
+        let next = self.binding.selection(&self.value, selected);
         (
-            self.action,
+            action,
             vec![next, Value::str(&self.list.row(anchor).identity)],
         )
     }
@@ -456,13 +471,13 @@ impl data::Staging<'_> {
         let read =
             |slot| bound(self.state, changes, &site.context, slot).ok_or(CoreFault::StaleScope);
         let previous = &read(binding.keys)?;
-        let Some(values) = keys(previous).filter(|v| !v.is_empty()) else {
+        let Some(values) = binding.held(previous).filter(|v| !v.is_empty()) else {
             self.stage_bound(turn, locals, site, binding.anchor, Value::str(""))?;
             return Ok(false);
         };
         let mut clear_anchor = false;
         let next = if let Some(list) = unchanged {
-            list.ordered(previous, values)
+            list.ordered(&binding, previous, values)
         } else {
             let index = list.map(|l| l.index.borrow());
             let standing = list
@@ -507,7 +522,7 @@ impl data::Staging<'_> {
                 }
             }
             clear_anchor = !anchored;
-            selection(previous, selected.into_values())
+            binding.selection(previous, selected.into_values())
         };
         let reordered = previous != &next;
         if clear_anchor {

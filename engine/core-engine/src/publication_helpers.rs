@@ -65,14 +65,19 @@ pub(super) fn mount_view_reader(
 
 impl<const SELECT: u32> Sites<SELECT> {
     #[cfg(all(exact_native, exact_list_selection))]
+    fn list_selection(&self, declaration: u32) -> Option<exact_plan::ActionsId> {
+        if !self.uikit || declaration == exact_core_plan::lists::VIEW {
+            return None;
+        }
+        let list = self.plan.node(exact_plan::NodesId(declaration));
+        exact_core_plan::lists::selection(&self.plan, &list)
+    }
+
+    /// A list that can select several rows, with UIKit's circles and its two-finger drag.
+    #[cfg(all(exact_native, exact_list_selection))]
     pub(super) fn bound_list(&self, declaration: u32) -> bool {
-        self.uikit
-            && declaration != exact_core_plan::lists::VIEW
-            && exact_core_plan::lists::selection(
-                &self.plan,
-                &self.plan.node(exact_plan::NodesId(declaration)),
-            )
-            .is_some()
+        self.list_selection(declaration)
+            .is_some_and(|action| !exact_core_plan::lists::selects_one(&self.plan, action))
     }
 
     #[cfg(all(exact_native, exact_list_selection))]
@@ -82,7 +87,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             .filter(|&wrapper| core.declaration(wrapper) == Some(exact_core_plan::lists::VIEW))
             .and_then(|wrapper| core.layout_output(wrapper)?.parent)
             .and_then(|list| self.site(core, list).map(|(_, site)| site.declaration))
-            .is_some_and(|declaration| self.bound_list(declaration))
+            .is_some_and(|declaration| self.list_selection(declaration).is_some())
     }
 
     #[cfg(exact_native)]
