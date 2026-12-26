@@ -282,6 +282,31 @@ fn a_shorthand_read_from_a_name_is_left_to_lowering() {
     assert!(e.message.contains("subtraction"), "{e}");
 }
 
+/// The names that component libraries give a list's axis and estimates.
+#[test]
+fn a_list_written_with_a_library_name_is_refused_with_what_to_write() {
+    let row = "`display=\"flex\" flex-direction=\"row\"`";
+    for (attribute, needles) in [
+        ("estimatedItemHeight=48", ["`estimated-item-height`", ""]),
+        ("estimatedItemWidth=48", ["`estimated-item-width`", row]),
+        ("initialItemCount=4", ["`initial-item-count`", ""]),
+        ("orientation=\"horizontal\"", [row, ""]),
+        ("horizontal=true", [row, ""]),
+        ("horizontal=wide", [row, ""]),
+        ("orientation=\"vertical\"", ["leave it out", ""]),
+        ("horizontal=false", ["leave it out", ""]),
+    ] {
+        let src = format!(
+            "component A\n  state wide = true\n  view\n    list virtualized=true height=100 {attribute}\n      for n in range(9) key=n\n        text `${{n}}`\n"
+        );
+        let e = contract::compile(&src).unwrap_err();
+        assert_eq!(e.id, "lower-unknown-attr", "{attribute}: {e}");
+        for needle in needles {
+            assert!(e.message.contains(needle), "{attribute}: {e}");
+        }
+    }
+}
+
 /// What a port writes first is refused with what to write.
 #[test]
 fn a_react_native_habit_is_refused_with_what_to_write() {
@@ -318,26 +343,6 @@ fn a_react_native_habit_is_refused_with_what_to_write() {
         ),
         ("view shadowRadius=4", "lower-unknown-attr", "`box-shadow="),
         ("view elevation=4", "lower-attr-tag", "`box-shadow="),
-        (
-            "list virtualized=true height=100 estimatedItemHeight=48",
-            "lower-unknown-attr",
-            "write `estimated-item-height`",
-        ),
-        (
-            "list virtualized=true height=100 estimatedItemWidth=48",
-            "lower-unknown-attr",
-            "write `estimated-item-width`",
-        ),
-        (
-            "list virtualized=true height=100 initialItemCount=4",
-            "lower-unknown-attr",
-            "write `initial-item-count`",
-        ),
-        (
-            "list virtualized=true height=100 orientation=\"horizontal\"",
-            "lower-unknown-attr",
-            "write `display=\"flex\" flex-direction=\"row\"`",
-        ),
         (
             "text \"a\" selectable=true",
             "lower-unknown-attr",

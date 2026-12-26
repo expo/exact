@@ -88,6 +88,18 @@ fn live_text_calls_publish_with_the_runners_labels() {
     assert!(!plain.contains("$fixed"), "{plain}");
 }
 
+/// The general script is about three times as long.
+#[test]
+fn a_decimal_leaves_a_page_in_the_small_script() {
+    let page = |text| {
+        let source = format!(
+            "component App:\n  state n = 1\n  action add:\n    n = n + 1\n  view:\n    column:\n      text {text}\n      button \"Add\" press=add\n"
+        );
+        build(&source).unwrap().len()
+    };
+    assert!(page("formatDecimal(n, 2)") < page("n.toFixed(2)") + 200);
+}
+
 /// A page keeps the script it had when one of these calls sits beside something the small
 /// script cannot print, and a routed page keeps its length check.
 #[test]

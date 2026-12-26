@@ -363,20 +363,27 @@ pub(crate) fn unknown_attr(tag: &str, a: &Attr) -> LowerError {
 }
 
 /// How a list writes what component libraries call by these names.
-fn list_spelling(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "estimatedItemHeight" => "estimated-item-height",
-        "estimatedItemWidth" => "estimated-item-width",
-        "initialItemCount" => "initial-item-count",
-        "orientation" | "horizontal" => "display=\"flex\" flex-direction=\"row\"",
+fn list_hint(a: &Attr) -> Option<&'static str> {
+    Some(match (a.name.as_str(), &a.value) {
+        ("estimatedItemHeight", _) => "; write `estimated-item-height`",
+        ("estimatedItemWidth", _) => {
+            "; write `estimated-item-width`, which goes with `display=\"flex\" flex-direction=\"row\"`"
+        }
+        ("initialItemCount", _) => "; write `initial-item-count`",
+        ("orientation", Expr::Str(v, _)) if v == "vertical" => VERTICAL,
+        ("horizontal", Expr::Bool(false, _)) => VERTICAL,
+        ("orientation" | "horizontal", _) => {
+            "; a list whose rows stand side by side has `display=\"flex\" flex-direction=\"row\"`"
+        }
         _ => return None,
     })
 }
 
+const VERTICAL: &str = "; leave it out: a list's rows stand below each other";
+
 pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> LowerError {
-    let list = list_spelling(&a.name).filter(|_| tag == "list");
     let hint = match replacement {
-        _ if list.is_some() => format!("; write `{}`", list.unwrap_or_default()),
+        _ if tag == "list" && list_hint(a).is_some() => list_hint(a).unwrap_or_default().into(),
         None if a.name == "swipeIndicator" => {
             ". Remove `swipeIndicator` and put the action on a visible button".into()
         }
