@@ -1,7 +1,7 @@
 //! Refuse at opening what a frame would leave out.
 use crate::host::admit;
 use exact_core_plan::BindingKey;
-use exact_motion::{Keyframes, Property};
+use exact_motion::Keyframes;
 use exact_plan::{Opcode, Plan, Stdlib, StrId};
 use exact_schema::{NodeType, PropId, StyleId};
 
@@ -88,18 +88,15 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
         let name = plan.str(row.name);
         let rule =
             Keyframes::parse(plan.str(row.css)).map_err(|e| format!("@keyframes {name}: {e:?}"))?;
-        for property in rule
-            .0
-            .iter()
-            .flat_map(|stop| &stop.values)
-            .map(|value| value.0)
-        {
-            if !matches!(
-                property,
-                Property::Opacity | Property::Translate | Property::BackgroundColor
-            ) {
+        for stop in rule.0.iter() {
+            let other = stop
+                .values
+                .iter()
+                .find(|value| !super::motion::plays(value.0));
+            let other = other.map(|value| value.0.name());
+            if let Some(property) = other.or(stop.transform.as_ref().map(|_| "transform")) {
                 return Err(format!(
-                    "@keyframes {name} moves {property:?}. Frames animate opacity, translate and background-color"
+                    "@keyframes {name} moves {property}. Frames animate opacity, translate and background-color"
                 ));
             }
         }

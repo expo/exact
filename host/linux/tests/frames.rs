@@ -1,6 +1,6 @@
 //! An app drawn into another program's picture (LLP 1231 D2).
 use exact_linux::frames::{Frame, Frames, Held, Plan, Rect, Size, Value};
-use exact_linux::Host;
+use exact_linux::{Answer, Calls, Host, Picture};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -146,6 +146,54 @@ fn seeded_motion_follows_the_steps_and_repeats_to_the_byte() {
     assert_eq!([at(29, 25), at(30, 25)], [[0, 0, 0, 255], [0; 4]]);
 }
 
+#[test]
+fn seeded_keyframes_take_the_colour_scheme_of_their_node() {
+    let source = r##"keyframes glow:
+  from background-color="light-dark(#ff0000, #0000ff)"
+  to background-color="light-dark(#ff0000, #0000ff)"
+component App
+  view
+    column
+      box width=10 height=10 color-scheme="dark" background-color="light-dark(#ff0000, #0000ff)"
+      box width=10 height=10 color-scheme="dark" animation="glow 1s infinite"
+      box width=10 height=10 animation="glow 1s infinite"
+"##;
+    let mut frames = open(source);
+    frames.advance(STEP).unwrap();
+    let frame = frames.frame();
+    let [blue, red] = [[255, 0, 0, 255], [0, 0, 255, 255]];
+    assert_eq!([5, 15, 25].map(|y| pixel(&frame, 5, y)), [blue, blue, red]);
+}
+
+#[test]
+fn seeded_hidden_box_starts_its_motion_when_it_is_shown() {
+    let source = r#"keyframes appear:
+  from opacity=0
+  to opacity=1
+component App
+  state shown = false
+  action toggle
+    shown = !shown
+  view
+    column display=(shown ? "flex" : "none")
+      box width=10 height=10 background-color="black" animation="appear 1s linear both"
+      box width=10 height=10 background-color="black" opacity=(shown ? 1 : 0) transition="opacity 1s linear"
+"#;
+    let mut frames = open(source);
+    // The second time, the boxes have been shown before.
+    for _ in 0..2 {
+        frames.advance(STEP * 30).unwrap();
+        frames.act("toggle", &[]).unwrap();
+        let alphas = |frame: Frame<'_>| [5, 15].map(|y| pixel(&frame, 5, y)[3]);
+        // A box that was not displayed has no earlier opacity to change from.
+        assert_eq!(alphas(frames.frame()), [0, 255]);
+        frames.advance(STEP * 25).unwrap();
+        assert_eq!(alphas(frames.frame()), [128, 255]);
+        frames.act("toggle", &[]).unwrap();
+        assert_eq!(alphas(frames.frame()), [0, 0]);
+    }
+}
+
 const COUNTER: &str = r#"component App
   state count = 0
   action add
@@ -229,12 +277,68 @@ fn seeded_path_opens_a_route() {
 }
 
 #[test]
+fn seeded_pictures_fill_the_images_that_ask_for_them() {
+    let mut frames =
+        open("component App\n  view\n    image \"badge\" width=8 height=8 aria-label=\"Badge\"\n");
+    assert_eq!(pixel(&frames.frame(), 4, 4), [0; 4]);
+    let badge = |source: &str| {
+        (source == "badge").then(|| Picture {
+            width: 1,
+            height: 1,
+            pixels: vec![0xff0000ff],
+        })
+    };
+    frames.pictures(Box::new(badge)).unwrap();
+    let frame = frames.frame();
+    assert_eq!(frame.damage, area(0, 0, 8, 8));
+    assert_eq!(pixel(&frame, 4, 4), [0, 0, 255, 255]);
+}
+
+/// Keeps the app's one call until the test answers it.
+struct Kept(Rc<Cell<Option<Answer>>>);
+
+impl Calls for Kept {
+    fn call(&mut self, source: &str, _: &[Value], answer: Answer) {
+        assert_eq!(source, "score");
+        self.0.set(Some(answer));
+    }
+}
+
+#[test]
+fn seeded_poll_shows_an_answer_from_another_thread() {
+    let source = r#"type Score = { points: number }
+component App
+  resource now = score() as shape Score else empty()
+  view
+    box width=(pending(now) ? 0 : now.points) height=10 background-color="blue"
+"#;
+    let kept = Rc::new(Cell::new(None));
+    let size = Size {
+        width: 64,
+        height: 48,
+        scale: 1.,
+    };
+    let calls = Kept(kept.clone());
+    let mut frames = Frames::open_with(compile(source), calls, (), size).unwrap();
+    assert_eq!(pixel(&frames.frame(), 5, 5), [0; 4]);
+    let answer = kept.take().expect("opening asks for the score");
+    let reply = move || answer.give(Ok(Value::record(vec![Value::Number(20.)])));
+    std::thread::spawn(reply).join().unwrap();
+    assert_eq!(frames.frame().damage, None);
+    frames.poll().unwrap();
+    assert_eq!(frames.frame().damage, area(0, 0, 20, 10));
+}
+
+#[test]
 fn seeded_app_that_a_frame_cannot_show_is_refused_by_name() {
     for (view, named) in [
         ("box rotate=\"45deg\"", "rotate"),
         ("scroll height=10", "scroll"),
         ("input value=\"a\" aria-label=\"Name\"", "input"),
         ("box popover=\"auto\" id=\"menu\"", "popover"),
+        ("text \"a\" transition=\"color 1s\"", "transition: color"),
+        ("box transition=\"border-color 1s\"", "border-color"),
+        ("box transition=\"all 1s\"", "transition: all"),
     ] {
         let source = format!("component App\n  view\n    {view}\n");
         let error = open_error(&source);
@@ -243,9 +347,21 @@ fn seeded_app_that_a_frame_cannot_show_is_refused_by_name() {
     let time = "type Now = { epochAtZero: number }\ncomponent App\n  resource now = exactTime() as shape Now\n  view\n    box\n";
     let error = open_error(time);
     assert!(error.contains("exactTime"), "{error}");
-    let turn = "keyframes turn:\n  to rotate=\"90deg\"\ncomponent App\n  view\n    box animation=\"turn 1s\"\n";
-    let error = open_error(turn);
-    assert!(error.contains("turn"), "{error}");
+    for (stop, named) in [
+        ("rotate=\"90deg\"", "@keyframes turn moves rotate"),
+        (
+            "transform=\"rotate(90deg)\"",
+            "@keyframes turn moves transform",
+        ),
+    ] {
+        let error = open_error(&format!(
+            "keyframes turn:\n  to {stop}\ncomponent App\n  view\n    box animation=\"turn 1s\"\n"
+        ));
+        assert!(error.contains(named), "{error}");
+    }
+    let kept = "component App\n  state score = 0 persist\n  view\n    text `${score}`\n";
+    let error = open_error(kept);
+    assert!(error.contains("persist"), "{error}");
 }
 
 fn open_error(source: &str) -> String {

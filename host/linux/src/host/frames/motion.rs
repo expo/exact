@@ -2,7 +2,7 @@
 use super::{Calls, Host, Http};
 use crate::paint::Effect;
 use exact_core_plan::{node_bindings, presentation::transition_text, BindingKey};
-use exact_motion::{Animations, Change, Engine, Property, Transitions, Value};
+use exact_motion::{Animations, Change, Engine, Property, TransitionProperty, Transitions, Value};
 use exact_plan::Plan;
 use exact_schema::StyleId;
 use std::collections::HashMap;
@@ -19,6 +19,12 @@ pub(super) struct Motion {
 /// Keep the two numbers of a mounted node in one key, so that a reused number starts afresh.
 fn key(node: &exact_scene::Node) -> u64 {
     u64::from(node.generation) << 32 | u64::from(node.node)
+}
+
+/// Whether a frame shows this property between its two values.
+pub(super) fn plays(property: Property) -> bool {
+    use Property::{BackgroundColor, Opacity, Translate};
+    matches!(property, Opacity | Translate | BackgroundColor)
 }
 
 impl Motion {
@@ -41,6 +47,15 @@ impl Motion {
                     .ok_or("frames need a fixed transition, not one that follows state")?;
                 let list =
                     Transitions::parse(text).map_err(|why| format!("transition: {why:?}"))?;
+                let other = list.0.iter().map(|one| one.property).find(
+                    |property| !matches!(property, TransitionProperty::Property(p) if plays(*p)),
+                );
+                if let Some(other) = other {
+                    return Err(format!(
+                        "remove transition: {}. Frames animate opacity, translate and background-color, each by its name",
+                        other.css_name()
+                    ));
+                }
                 transitions.insert(declaration, list);
             }
         }
@@ -68,6 +83,10 @@ impl Motion {
         let mut nodes = HashMap::with_capacity(self.nodes.len());
         let mut rest = host.snapshot.roots().to_vec();
         while let Some(item) = rest.pop().and_then(|id| host.snapshot.item(id)) {
+            // As in CSS, motion starts afresh when a hidden box is shown.
+            if host.snapshot.display_none(item.node.node) {
+                continue;
+            }
             rest.extend(&item.children);
             let node = &item.node;
             let (id, key) = (node.node, key(node));
@@ -88,12 +107,15 @@ impl Motion {
             self.engine
                 .set_transitions(key, transitions)
                 .map_err(refused)?;
+            let palette = host.palette_at(id);
+            // A playing animation keeps the colours that it started with.
+            self.engine.set_node_dark(key, Some(palette.dark), false);
             let animations = entering.iter().map(|entry| entry.animation()).collect();
             (self.engine.set_animations(key, &Animations(animations))).map_err(refused)?;
             let [width, height] = size.map(f64::from);
             self.engine.set_translate_box(key, Some((width, height)));
             let opacity = host.companion.node(id).map_or(1., |meta| meta.opacity);
-            let fill = host.palette_at(id).box_paint(&host.snapshot, id);
+            let fill = palette.box_paint(&host.snapshot, id);
             let fill = fill.map_or(0, |paint| paint.background_light);
             let [r, g, b, a] = fill.to_be_bytes();
             let [x, y, z, w] = [px[0], px[1], percent[0], percent[1]].map(f64::from);
