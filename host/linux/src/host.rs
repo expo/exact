@@ -666,7 +666,7 @@ where
             if self.native_aim.is_none() {
                 for (&node, offset) in &mut self.scroll {
                     if let Some(top) = self.engine.display_list_offset(node) {
-                        *offset = top as f32;
+                        offset[1] = top as f32;
                     }
                 }
             }

@@ -36,6 +36,7 @@ fn seeded_non_utf8_work_path_reports_the_fix() {
 #[test]
 fn seeded_shared_development_host_links_no_playback_controls() {
     let shared = crate::select::dynamic_dev_selection(crate::DEFAULT_MIN_OS);
+    assert!(shared.archive_plan.appkit_host && shared.dialog_commands);
     assert!(shared.video && !shared.video_controls);
     assert!(!shared.capabilities().contains("video_controls"));
     let work = std::path::Path::new("/work");
