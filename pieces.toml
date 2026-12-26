@@ -928,6 +928,7 @@ grow = [
   [3, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
   [2, "Name the app.json setting that keeps an app with a module from running."],
   [8, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
+  [4, "Give the macOS build and the push of a release their own files. `cli/src/ops/release.rs` held 1,404 of the 1,500 lines that a file may have."],
 ]
 
 [[piece]]
@@ -2175,6 +2176,9 @@ grow = [
   [11, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
   [7, "Move three groups out of files near the line limit. Three files stand within 21 lines of the 1,500 that a source file may have, so the next change to any of them would fail the gate."],
   [247, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
+  [5, "Report the new page size when only the navigation bar changes, also for a page shown again (LLP 1123 D1)."],
+  [9, "Continue the root's background to the end of the screen under a native navigation bar (LLP 1115)."],
+  [26, "End a sheet's page at the keyboard, as the page of the window does (LLP 1123 D7)."],
   [50, "The iPad tab bar can turn into a sidebar, and each tab keeps its screens while the tabs beside it change."],
   [55, "Cut an iOS box shadow off at the border of its box, so that a ring or a glass card keeps what is behind it visible (LLP 1258.003 D2)."],
   [7, "Move three more groups out of files near the line limit."],
@@ -2202,6 +2206,7 @@ grow = [
   [15, "Give the Apple host hooks and the last link step their own files. The files that most changes to the Apple build touch, `swift_hooks.rs` (1,413 lines) and `swift_link.rs` (1,431), were close to the 1,500 lines that a file may have."],
   [36, "A symbol in a Mac app, such as the chevron of a disclosure, points along the text in a section that runs right to left."],
   [15, "A Mac app hears the playback events and the failures of its videos, linked only when it handles one."],
+  [149, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
 ]
 
 [[piece]]
@@ -3395,6 +3400,7 @@ grow = [
   [365, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
   [5, "A button box is sized again when the box around it is covered, shown or given a table's layout, and not only when that box gets another style."],
   [5, "Move the book constructor and the route expansion tests out. `engine/core-data/src/lib.rs` has 1,495 of its 1,500 lines."],
+  [23, "End a positioned route with the box around it when its controller reaches further (LLP 1123 D2)."],
   [1, "Decide on each group whether macOS shows a segmented control. One radio group with `appearance=\"none\"`, or one `radio` button of the app's own drawing, turned off `NSSegmentedControl` for every radio group of the app."],
   [13, "The iPad tab bar can turn into a sidebar, and each tab keeps its screens while the tabs beside it change."],
   [3, "Move three more groups out of files near the line limit."],
@@ -3435,6 +3441,8 @@ grow = [
   [776, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
   [1, "Keep the box of a refused layout behind one pointer in the session. Every session held 72 bytes for the box that a solver refused last, and every host outside a product 24 more for the id that a reveal did not find."],
   [2, "A symbol in a Mac app, such as the chevron of a disclosure, points along the text in a section that runs right to left."],
+  [19, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
+  [4, "Give the row geometry of a list its own file. `engine/core-plan/src/lists.rs` held 1,410 of the 1,500 lines that a file may have."],
 ]
 
 [[piece]]
@@ -6642,6 +6650,7 @@ grow = [
   [131, "Lets VoiceOver offer the presses of other buttons as actions on an element, and read a merged group as one named item."],
   [2, "A select shows a new option title also when Swift calls it equal to the old one."],
   [6, "A Mac app hears the playback events and the failures of its videos, linked only when it handles one."],
+  [19, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
 ]
 
 [[piece]]
