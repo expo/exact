@@ -60,6 +60,12 @@ one caller does not strand others waiting on the same promise. The same
 ownership covers the actor's outstanding HTTP request. A reset cancels
 the task and retires its promise even if the network reply is in transit.
 
+`exact test` runs the actor too, on the one thread of the session's
+TypeScript functions. A test step plays the network, so a held request leaves
+that thread free for other calls of the actor. `exact open` and `exact verify`
+refuse the declaration: they restore a session by replaying its journal, which
+does not record what the module kept.
+
 This slice uses request and reply only. The wider wire protocol below
 remains unmeasured. LLP 1209.001 D1 specifies the supported operations and
 the effect of a failure.
