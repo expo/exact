@@ -581,23 +581,28 @@ with zipfile.ZipFile("store.aar", "w") as z:
 fn selected(app: &str, inputs: &[(&str, &str)]) -> Result<Libraries, String> {
     let mut libs = Libraries::default();
     for (package, elements) in std::iter::once(("", app)).chain(inputs.iter().copied()) {
-        let xml = format!(
-            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-            xmlns:tools="http://schemas.android.com/tools" package="{package}">
-            <application>{elements}</application></manifest>"#
-        );
-        let archive = (!package.is_empty()).then(|| package.to_owned());
-        let source = archive.as_deref().unwrap_or(super::APP).to_owned();
-        manifest(
-            (source, xml.into(), archive),
-            29,
-            &mut Requests::new(),
-            &mut libs.refusals,
-            &mut libs.approvals,
-        );
+        read(&mut libs, package, elements);
     }
     libs.check("example.app")?;
     Ok(libs)
+}
+
+/// Read the application elements of a library, or of the app if `package` is empty.
+fn read(libs: &mut Libraries, package: &str, elements: &str) {
+    let xml = format!(
+        r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+        xmlns:tools="http://schemas.android.com/tools" package="{package}">
+        <application>{elements}</application></manifest>"#
+    );
+    let archive = (!package.is_empty()).then(|| package.to_owned());
+    let source = archive.as_deref().unwrap_or(super::APP).to_owned();
+    manifest(
+        (source, xml.into(), archive),
+        29,
+        &mut Requests::new(),
+        &mut libs.refusals,
+        &mut libs.approvals,
+    );
 }
 
 fn approved(app: &str, inputs: &[(&str, &str)]) -> Result<String, String> {
@@ -632,7 +637,8 @@ fn seeded_protected_components_match_the_whole_declaration() {
     assert!(merged.find("sdk.Rationale").unwrap() < merged.find("sdk.Entry").unwrap());
     let dir = tempfile::tempdir().unwrap();
     let routes = [("shop".into(), "/open?url=%s".into())].into();
-    let linked = crate::native_views::protocol::stage(dir.path(), merged, &routes, true).unwrap();
+    let linked =
+        crate::native_views::protocol::stage(dir.path(), merged, &routes, true, false).unwrap();
     assert!(linked.contains("ExactDocumentActivity") && linked.contains("sdk.Entry"));
     for (value, changed) in [
         (".sync", ".other"),
