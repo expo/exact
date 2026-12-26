@@ -503,6 +503,7 @@ export const grants = 'device.geolocation-approximate locationPurpose';
 - `device.age-range`: no iOS key or Android permission.
 - `device.shareplay`: no iOS key or Android permission.
 - `device.cloudkit`: no iOS key or Android permission.
+- `device.icloud-documents`: no iOS key or Android permission.
 - `device.live-activities`: iOS `NSSupportsLiveActivities`.
 - `device.tracking <key>`: iOS `NSUserTrackingUsageDescription`.
 - `device.alarms <key>`: iOS `NSAlarmKitUsageDescription`; Android `SCHEDULE_EXACT_ALARM`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `WAKE_LOCK`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SYSTEM_EXEMPTED`.

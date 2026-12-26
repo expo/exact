@@ -79,6 +79,47 @@ fn an_app_sets_the_keys_that_the_build_does_not_write() {
     assert!(error.contains("Grant device.live-activities"), "{error}");
 }
 
+#[test]
+fn seeded_ubiquitous_containers_name_only_the_container_of_the_grant() {
+    let check = |host: &str, grants: &[&str], bundle: Option<&str>, value: Value| {
+        let mut doc = serde_json::json!({
+            "app": {"id": "org.example.reader"},
+            "grants": grants,
+            "host": {(host): {"infoPlist": {"NSUbiquitousContainers": value}}}
+        });
+        if let Some(id) = bundle {
+            doc["host"][host]["bundleId"] = id.into();
+        }
+        let target = if host == "ios" {
+            Target::Ios
+        } else {
+            Target::Macos
+        };
+        info_keys(&doc, target).map(drop)
+    };
+    let shows = |name: &str| serde_json::json!({(name): {"NSUbiquitousContainerName": "Books"}});
+    let own = "device.icloud-documents";
+    let shared = "device.icloud-documents iCloud.org.example.shared";
+    for (grant, bundle, container) in [
+        (own, None, "iCloud.org.example.reader"),
+        (own, Some("org.example.phone"), "iCloud.org.example.phone"),
+        (shared, None, "iCloud.org.example.shared"),
+    ] {
+        check("ios", &[grant], bundle, shows(container)).unwrap();
+        let error = check("ios", &[grant], bundle, shows("iCloud.org.other")).unwrap_err();
+        assert!(error.contains("names iCloud.org.other"), "{error}");
+    }
+    // CloudKit alone gives the app no documents to show.
+    for grants in [vec![], vec!["device.cloudkit iCloud.org.example.shared"]] {
+        let error = check("ios", &grants, None, shows("iCloud.org.example.shared")).unwrap_err();
+        assert!(error.contains(&format!("Add \"{shared}\"")), "{error}");
+    }
+    let error = check("ios", &[own], None, serde_json::json!("iCloud.a")).unwrap_err();
+    assert!(error.contains("use an object"), "{error}");
+    // The grant is for iOS, so a Mac app sets the key for its own signer.
+    check("macos", &[], None, shows("iCloud.org.example.shared")).unwrap();
+}
+
 /// Keys that a build writes, or that decide what an app may do.
 const GUARDED: &str = "\
     BGTaskSchedulerPermittedIdentifiers CADisableMinimumFrameDurationOnPhone \

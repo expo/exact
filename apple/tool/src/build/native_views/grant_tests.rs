@@ -188,6 +188,104 @@ fn seeded_cloudkit_signs_its_container_and_the_environment_of_the_signature() {
 }
 
 #[test]
+fn seeded_icloud_documents_sign_four_keys_and_share_two_with_cloudkit() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let dir = root.join("modules/books");
+    fs::create_dir_all(dir.join("ios")).unwrap();
+    fs::write(dir.join("ios/Provider.swift"), "").unwrap();
+    let entry = root.join("app.contract");
+    fs::write(
+        &entry,
+        "use list from \"local/books\"\ncomponent App:\n  mutation answer as shape string\n  action start:\n    send answer = list()\n  view:\n    button \"List\" press=start\n",
+    )
+    .unwrap();
+    let build = |requires: &[&str], grants: &[&str]| {
+        let requires: String = (requires.iter())
+            .map(|name| format!("  requires {name}\n"))
+            .collect();
+        fs::write(
+            dir.join("module.contract"),
+            format!("module:\n{requires}  async list() -> string\n"),
+        )
+        .unwrap();
+        let manifest = serde_json::json!({
+            "app": {"name": "Reader", "id": "org.example.reader"},
+            "packages": ["local/books"],
+            "grants": grants,
+        });
+        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+        ios(&contract::compile_path(&entry).unwrap(), root)
+    };
+    let signed = |packages: &Packages, development| {
+        let app = packages.ios_entitlements(
+            &Default::default(),
+            "org.example.reader",
+            SdkTarget::Device,
+            development,
+            false,
+        );
+        serde_json::to_value(&app.devices).unwrap()
+    };
+    let documents = "device.icloud-documents";
+    let cloudkit = "device.cloudkit";
+    let (own, shared) = ("iCloud.org.example.reader", "iCloud.org.example.shared");
+    let line = format!("{documents} {shared}");
+    for (requires, grants, services, containers, ubiquity) in [
+        (
+            vec![documents],
+            vec![documents],
+            vec!["CloudDocuments"],
+            vec![own],
+            own,
+        ),
+        (
+            vec![documents],
+            vec![&*line],
+            vec!["CloudDocuments"],
+            vec![shared],
+            shared,
+        ),
+        // Both grants: each service, and each container once.
+        (
+            vec![documents, cloudkit],
+            vec![documents, cloudkit],
+            vec!["CloudDocuments", "CloudKit"],
+            vec![own],
+            own,
+        ),
+        (
+            vec![documents, cloudkit],
+            vec![&*line, cloudkit],
+            vec!["CloudDocuments", "CloudKit"],
+            vec![own, shared],
+            shared,
+        ),
+    ] {
+        let packages = build(&requires, &grants).unwrap();
+        for (development, environment) in [(true, "Development"), (false, "Production")] {
+            assert_eq!(
+                signed(&packages, development),
+                serde_json::json!({
+                    "com.apple.developer.icloud-container-environment": environment,
+                    "com.apple.developer.icloud-container-identifiers": containers,
+                    "com.apple.developer.icloud-services": services,
+                    "com.apple.developer.ubiquity-container-identifiers": [ubiquity],
+                })
+            );
+        }
+    }
+    let error = build(&[documents], &[]).err().unwrap();
+    assert!(
+        error.contains("Add device.icloud-documents to app.json grants"),
+        "{error}"
+    );
+    // The grant alone signs nothing.
+    let plain = build(&[], &[documents]).unwrap();
+    assert_eq!(signed(&plain, false), serde_json::json!({}));
+}
+
+#[test]
 fn permission_requires_an_app_declared_purpose_for_the_selected_grant() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();

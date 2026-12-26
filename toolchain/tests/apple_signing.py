@@ -291,14 +291,15 @@ class AppleSigning:
                         release.distribution(self.root, meta)
                     signed[release.HEALTH] = True
                     release.distribution(self.root, meta)
-                    icloud = {release.ICLOUD_SERVICES: ["CloudKit"], release.ICLOUD_CONTAINERS: ["iCloud.a"],
-                              release.ICLOUD_ENVIRONMENT: "Production"}
-                    with patch.dict(meta, icloud_container="iCloud.a"), patch.dict(grants, icloud), \
+                    icloud = {release.ICLOUD_SERVICES: ["CloudDocuments", "CloudKit"], release.ICLOUD_CONTAINERS: ["iCloud.a"],
+                              release.ICLOUD_ENVIRONMENT: "Production", release.ICLOUD_UBIQUITY: ["iCloud.a"]}
+                    with patch.dict(meta, icloud_container="iCloud.a", icloud_documents="iCloud.a"), patch.dict(grants, icloud), \
                          patch.dict(signed, icloud):
                         release.distribution(self.root, meta)
-                        signed[release.ICLOUD_ENVIRONMENT] = "Development"
-                        with self.assertRaisesRegex(ValueError, release.ICLOUD_ENVIRONMENT):
-                            release.distribution(self.root, meta)
+                        for key, value in ((release.ICLOUD_ENVIRONMENT, "Development"),
+                                           (release.ICLOUD_UBIQUITY, ["iCloud.b"])):
+                            with patch.dict(signed, {key: value}), self.assertRaisesRegex(ValueError, key):
+                                release.distribution(self.root, meta)
                     del signed[group]
                     with self.assertRaisesRegex(ValueError, group):
                         release.distribution(self.root, meta)

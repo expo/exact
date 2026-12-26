@@ -3477,17 +3477,61 @@ it in the app's grant:
 }
 ```
 
-An app has one container. The
+An app has one CloudKit container. The
 [container environment](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.icloud-container-environment)
 is `Production` in a distribution signature and `Development` in any other.
 Deploy the schema to production in the CloudKit Console before you ship.
-Turn on iCloud with CloudKit for the App ID, assign it the container and
+Turn on iCloud for the App ID, assign it the container and
 regenerate the provisioning profile. Signing refuses a profile that does not
 allow the service, the container and the environment. The grant adds no push
-notifications and no iCloud Documents. No other host accepts it: there, select
+notifications. No other host accepts it: there, select
 a module without the grant, which can reach the container through
 [CloudKit Web Services](https://developer.apple.com/library/archive/documentation/DataManagement/Conceptual/CloudKitWebServicesReference/).
 A new container requires a new native release.
+
+A Swift provider that reads and writes files in an app's
+[iCloud Documents](https://developer.apple.com/documentation/foundation/filemanager/url(forubiquitycontaineridentifier:))
+container on iOS declares `requires device.icloud-documents`. The app grants it,
+and names the container unless it is `iCloud.` and the iOS bundle ID:
+
+```json
+{
+  "packages": ["local/library"],
+  "grants": ["device.icloud-documents iCloud.org.example.reader"],
+  "host": {
+    "ios": {
+      "infoPlist": {
+        "NSUbiquitousContainers": {
+          "iCloud.org.example.reader": {
+            "NSUbiquitousContainerIsDocumentScopePublic": true,
+            "NSUbiquitousContainerName": "Reader",
+            "NSUbiquitousContainerSupportedFolderLevels": "Any"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+[`NSUbiquitousContainers`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsubiquitouscontainers)
+is optional: it shows the container's `Documents` folder in the Files app. The
+build refuses it for a container that the grant does not name.
+
+The app is signed for the `CloudDocuments` service, the container and its
+environment, which follows the signature as for CloudKit. An app can use both
+grants, with the same container or with two. To see what the build requests, run
+`exact build ios --plan --json` and read `entitlements`. Before you sign, turn
+on iCloud for the App ID, assign it the container and regenerate the
+provisioning profile. Signing refuses a profile that lacks a value, and names
+the container.
+
+In Swift, call `FileManager.default.url(forUbiquityContainerIdentifier:)` off
+the main thread, because it can take a while. It returns `nil` when nobody is
+signed in to iCloud. The provider downloads files and coordinates access to
+them itself. No other host accepts the grant: there, select a module without it,
+which can read a file that the person picks. A new container requires a new
+native release.
 
 A Swift provider that starts its own
 [Live Activity](https://developer.apple.com/documentation/activitykit) on iOS declares

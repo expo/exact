@@ -1008,11 +1008,18 @@ impl Entitlements {
     }
 
     /// Request what a device grant signs. `development` is the kind of signature.
+    /// Two iCloud grants share a list, which then holds the values of both.
     pub fn enable_device(&mut self, name: &str, container: Option<&str>, development: bool) {
         let id = &self.application_identifier;
         let id = id.strip_prefix(APP_PREFIX).unwrap_or(id);
-        self.devices
-            .extend(ios_entitlements(name, id, container, development));
+        for (key, value) in ios_entitlements(name, id, container, development) {
+            let signed = self.devices.entry(key).or_insert_with(|| value.clone());
+            if let (Value::Array(all), Value::Array(more)) = (signed, value) {
+                all.extend(more);
+                all.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+                all.dedup();
+            }
+        }
     }
 
     pub fn enable_apple_sign_in(&mut self) {

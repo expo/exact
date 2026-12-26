@@ -372,12 +372,8 @@ pub(crate) fn classify_and_compile(
                 if name == APPLE_SIGN_IN {
                     entitlements.enable_apple_sign_in();
                 } else {
-                    let container = if name == local::CLOUDKIT {
-                        local::icloud_container(&manifest.json)
-                            .map_err(|e| StampError::new("stamp.manifest-invalid", e))?
-                    } else {
-                        None
-                    };
+                    let container = local::icloud_container(&manifest.json, name)
+                        .map_err(|e| StampError::new("stamp.manifest-invalid", e))?;
                     let development = development || req.sdk == SdkTarget::Simulator;
                     entitlements.enable_device(name, container.as_deref(), development);
                 }

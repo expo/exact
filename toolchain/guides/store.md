@@ -323,7 +323,9 @@ If an `ios` input links an app-owned provider that requires
 `com.apple.developer.icloud-container-identifiers` and `Production` in
 `com.apple.developer.icloud-container-environment`. A grant without a
 container stands for `iCloud.` and the iOS bundle ID, which is `app.id`
-unless `host.ios.bundleId` names another.
+unless `host.ios.bundleId` names another. `device.icloud-documents` needs the
+same, with `CloudDocuments` as the service, and the profile must also allow its
+container in `com.apple.developer.ubiquity-container-identifiers`.
 
 With `ios-archive`, the imported app already carries its signed
 entitlements.

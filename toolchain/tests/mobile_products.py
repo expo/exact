@@ -1105,18 +1105,39 @@ class Products(ActivityRepack, AppleSigning, ArchiveIcons, AndroidDebugMetadata,
             config["grants"] = []
             with self.assertRaisesRegex(ValueError, "Approve device.cloudkit in app.json"):
                 grants()
+            ubiquity = "com.apple.developer.ubiquity-container-identifiers"
             # `exact check` answers the same cases, in the tests of device.rs.
-            cases = json.loads((worker.ROOT / "plan/analysis/src/cloudkit_grants.json").read_bytes())
-            with patch.dict(profile["Entitlements"], dict.fromkeys((services, containers, environment), "*")):
-                for case in cases:
-                    config["grants"] = case["grants"]
-                    with self.subTest(case=case):
-                        if "refused" in case:
-                            with self.assertRaises(ValueError) as error:
-                                grants()
-                            self.assertIn(case["refused"][0], str(error.exception))
-                        else:
-                            self.assertEqual(grants()[containers], [case["container"] or "iCloud.dev.exact.shop"])
+            cases = (worker.ROOT / "plan/analysis/src/cloudkit_grants.json").read_text()
+            every = dict.fromkeys((services, containers, environment, ubiquity), "*")
+            for name in ("device.cloudkit", "device.icloud-documents"):
+                record.write_bytes(release.encode({"grants": [{"kind": "capability", "name": name}]}))
+                with patch.dict(profile["Entitlements"], every):
+                    for case in json.loads(cases.replace("device.cloudkit", name)):
+                        config["grants"] = case["grants"]
+                        with self.subTest(case=case):
+                            if "refused" in case:
+                                with self.assertRaises(ValueError) as error:
+                                    grants()
+                                self.assertIn(case["refused"][0], str(error.exception))
+                            else:
+                                container = case["container"] or "iCloud.dev.exact.shop"
+                                self.assertEqual(grants()[containers], [container])
+            # The record still names iCloud Documents alone, then both grants.
+            books, shared = "iCloud.org.example.books", "iCloud.org.example.shared"
+            config["grants"] = [f"device.icloud-documents {books}", f"device.cloudkit {shared}"]
+            for names, signs, has in ((["device.icloud-documents"], ["CloudDocuments"], [books]),
+                                      (["device.icloud-documents", "device.cloudkit"],
+                                       ["CloudDocuments", "CloudKit"], [books, shared])):
+                record.write_bytes(release.encode({"grants": [{"kind": "capability", "name": name}
+                                                              for name in names]}))
+                allowed = {services: "*", containers: has, environment: "Production", ubiquity: [books]}
+                with patch.dict(profile["Entitlements"], allowed):
+                    signed = grants()
+                    self.assertEqual({key: signed[key] for key in allowed}, {**allowed, services: signs})
+                    for key in (containers, ubiquity):
+                        with patch.dict(profile["Entitlements"], {key: [shared]}), \
+                             self.assertRaisesRegex(ValueError, f"{books}.*{key}"):
+                            grants()
 
     def test_store_checks_declared_apple_purposes_without_a_provider(self):
         root, meta, app, info = self.unsigned_archive()

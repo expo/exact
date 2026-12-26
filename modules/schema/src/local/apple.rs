@@ -1,7 +1,8 @@
 //! Project only the app approvals used by a selected Apple provider.
 use super::*;
 use exact_plan_analysis::device::{
-    cloudkit_container, Device, CLOUDKIT_CONTAINERS, CLOUDKIT_ENVIRONMENT, DEVICES,
+    icloud_container as container_named, Device, CLOUDKIT, DEVICES, ICLOUD_CONTAINERS,
+    ICLOUD_DOCUMENTS, ICLOUD_ENVIRONMENT, ICLOUD_GRANTS, UBIQUITY_CONTAINERS,
 };
 
 #[derive(Default, serde::Serialize)]
@@ -22,6 +23,9 @@ pub struct AppleAccess {
     /// The CloudKit container that the grant names. Without one it follows the iOS bundle ID.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icloud_container: Option<String>,
+    /// The same for the iCloud Documents grant.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icloud_documents: Option<String>,
     /// iOS `Info.plist` keys set to true. A release pins them through `names`.
     #[serde(skip)]
     pub flags: BTreeSet<&'static str>,
@@ -36,6 +40,15 @@ fn purpose<'a>(permissions: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 impl AppleAccess {
+    /// The iCloud container that the app's line for this grant names.
+    pub fn container(&self, grant: &str) -> Option<&str> {
+        match grant {
+            CLOUDKIT => self.icloud_container.as_deref(),
+            ICLOUD_DOCUMENTS => self.icloud_documents.as_deref(),
+            _ => None,
+        }
+    }
+
     /// Take the texts that the app gives for these keys. Return whether it gives any.
     fn offer(&mut self, keys: &[&str], permissions: &Value) -> bool {
         let mut any = false;
@@ -66,7 +79,6 @@ impl From<String> for AppleAccessError {
 
 pub(super) const CALLS: &str = "device.calls";
 pub(super) const PUSH: &str = "device.calls-push";
-pub const CLOUDKIT: &str = "device.cloudkit";
 const LIVE_ACTIVITIES: &str = "device.live-activities";
 pub(super) const NO_PUSH: &str =
     "Remove device.calls-push. Exact cannot wake the app for a VoIP push. \
@@ -105,12 +117,19 @@ pub(super) fn check_background_requirements(
             ));
         }
     }
-    if requires(CLOUDKIT) && target != Target::Ios {
-        return Err(format!(
-            "{CLOUDKIT} is iOS only. On {}, select a module without it. \
-             That module can reach the container through CloudKit Web Services.",
-            target.as_str()
-        ));
+    for (grant, instead) in [
+        (
+            CLOUDKIT,
+            "reach the container through CloudKit Web Services",
+        ),
+        (ICLOUD_DOCUMENTS, "read a file that the person picks"),
+    ] {
+        if requires(grant) && target != Target::Ios {
+            return Err(format!(
+                "{grant} is iOS only. On {}, select a module without it. That module can {instead}.",
+                target.as_str()
+            ));
+        }
     }
     let rows: Vec<_> = capabilities(grants)
         .filter_map(|name| Some((name, row(name)?)))
@@ -152,7 +171,12 @@ fn row(name: &str) -> Option<&'static Device> {
 
 /// The row of a device whose iOS entitlements the build signs. Both signers check these.
 fn signed_row(name: &str) -> Option<&'static Device> {
-    row(name).filter(|row| matches!(row.name, "health-read" | "health-write" | "cloudkit"))
+    row(name).filter(|row| {
+        matches!(
+            row.name,
+            "health-read" | "health-write" | "cloudkit" | "icloud-documents"
+        )
+    })
 }
 
 /// Whether this grant line of `app.json` can add an iOS signing entitlement.
@@ -174,11 +198,11 @@ pub fn ios_entitlements(
         return BTreeMap::new();
     };
     let value = |key: &str| match key {
-        CLOUDKIT_CONTAINERS => {
+        ICLOUD_CONTAINERS | UBIQUITY_CONTAINERS => {
             vec![container.map_or_else(|| format!("iCloud.{app_id}"), str::to_owned)].into()
         }
-        CLOUDKIT_ENVIRONMENT if development => "Development".into(),
-        CLOUDKIT_ENVIRONMENT => "Production".into(),
+        ICLOUD_ENVIRONMENT if development => "Development".into(),
+        ICLOUD_ENVIRONMENT => "Production".into(),
         _ => (row.ios_entitlement_values.iter())
             .find(|(name, _)| *name == key)
             .map_or(Value::Bool(true), |(_, values)| (*values).into()),
@@ -188,11 +212,46 @@ pub fn ios_entitlements(
         .collect()
 }
 
-/// The container named by the CloudKit grant in `app.json`.
-pub fn icloud_container(manifest: &Value) -> Result<Option<String>, String> {
-    let container = cloudkit_container(grant_lines(manifest))
+/// The container that this iCloud grant names in `app.json`. Other grants name none.
+pub fn icloud_container(manifest: &Value, grant: &str) -> Result<Option<String>, String> {
+    if !ICLOUD_GRANTS.contains(&grant) {
+        return Ok(None);
+    }
+    let container = container_named(grant, grant_lines(manifest))
         .map_err(|errors| format!("app.json grants: {}", errors.join("; ")))?;
     Ok(container.map(str::to_owned))
+}
+
+/// `NSUbiquitousContainers` describes containers of the app, so the app must have each one.
+pub(super) fn ubiquitous_containers(manifest: &Value, value: &Value) -> Result<(), String> {
+    let field = "host.ios.infoPlist.NSUbiquitousContainers";
+    let Some(containers) = value.as_object() else {
+        return Err(format!(
+            "{field}: use an object whose keys are iCloud container names"
+        ));
+    };
+    let granted = if approves(manifest, ICLOUD_DOCUMENTS) {
+        let id = [
+            &manifest["host"]["ios"]["bundleId"],
+            &manifest["app"]["id"],
+            &manifest["id"],
+        ];
+        let own = id.iter().find_map(|id| id.as_str()).unwrap_or_default();
+        icloud_container(manifest, ICLOUD_DOCUMENTS)?.or_else(|| Some(format!("iCloud.{own}")))
+    } else {
+        None
+    };
+    match containers
+        .keys()
+        .find(|name| Some(*name) != granted.as_ref())
+    {
+        Some(name) => Err(format!(
+            "{field} names {name}, which the app does not have. \
+             Add \"{ICLOUD_DOCUMENTS} {name}\" to app.json grants, or remove {name}. \
+             An app has one iCloud Documents container."
+        )),
+        None => Ok(()),
+    }
 }
 
 fn mac_location(name: &str) -> Option<&'static Device> {
@@ -438,7 +497,11 @@ pub fn apple_access(
                 continue;
             }
             CLOUDKIT => {
-                result.icloud_container = icloud_container(&manifest)?;
+                result.icloud_container = icloud_container(&manifest, name)?;
+                continue;
+            }
+            ICLOUD_DOCUMENTS => {
+                result.icloud_documents = icloud_container(&manifest, name)?;
                 continue;
             }
             LIVE_ACTIVITIES => {
