@@ -3,6 +3,62 @@ import MapKit
 
 import enum ExactModules.ModuleCallError
 
+/// One pin and one picture at the same place, moved apart and ranked.
+@MainActor private func pictures(
+  _ map: MapInstance, _ camera: MKMapView, _ center: MapCenter, _ zoom: Double,
+  _ wait: @MainActor (UInt, () -> Bool) -> Void
+) throws {
+  let folder = Bundle.main.resourceURL!.appendingPathComponent("assets")
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  for name in ["shop@2x.png", "shop-on@2x.png"] {
+    let bitmap = NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: 80, pixelsHigh: 120, bitsPerSample: 8, samplesPerPixel: 4,
+      hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    try bitmap.representation(using: .png, properties: [:])!
+      .write(to: folder.appendingPathComponent(name))
+  }
+  func place(_ markers: MapMarker..., mapType: MapType? = nil) throws {
+    try map.update(.init(center: center, zoom: zoom, mapType: mapType, markers: markers))
+  }
+  func shop(_ image: String, _ x: Double? = nil, _ priority: Double? = nil) -> MapMarker {
+    MapMarker(
+      id: "shop", coordinate: center, label: "Shop", title: "Shop, open", image: image,
+      anchor: .bottom, offsetX: x, collisionPriority: priority)
+  }
+  func pin() -> MKAnnotation { camera.annotations.first { $0.title == "Shop" }! }
+  func view() -> MKAnnotationView? { camera.view(for: pin()) }
+  let price = MapMarker(id: "flat", coordinate: center, label: "$249")
+
+  try place(shop("assets/shop@2x.png"), mapType: .satellite)
+  wait(#line) { view() != nil }
+  let (first, shown) = (pin(), view()!)
+  let point = camera.convert(first.coordinate, toPointTo: camera)
+  let frame = shown.convert(shown.bounds, to: camera)
+  precondition(frame.size == CGSize(width: 40, height: 60))
+  precondition(abs(frame.midX - point.x) < 1 && abs(frame.maxY - point.y) < 1, "\(frame) \(point)")
+  precondition(shown.accessibilityLabel() == "Shop, open")
+  precondition(camera.preferredConfiguration is MKImageryMapConfiguration)
+
+  let image = shown.image
+  try place(shop("assets/shop-on@2x.png", 100), price)
+  precondition(pin() === first && view() === shown && shown.image !== image)
+  precondition(abs(shown.convert(shown.bounds, to: camera).midX - point.x - 100) < 1)
+  precondition(camera.preferredConfiguration is MKStandardMapConfiguration)
+
+  try place(shop("assets/none.png"), price)
+  precondition(view() === shown && camera.annotations.count == 2)
+
+  // The price has no priority and stays. The shop returns as soon as it has room.
+  try place(shop("assets/shop@2x.png", 0, 1), price)
+  wait(#line) { shown.isHidden }
+  try place(shop("assets/shop@2x.png", 100, 1), price)
+  wait(#line) { !shown.isHidden }
+  try place(shop("assets/shop@2x.png", 0), price)
+  wait(#line) {
+    !shown.isHidden && camera.annotations.allSatisfy { camera.view(for: $0)?.isHidden == false }
+  }
+}
+
 @main struct Viewport {
   @MainActor static func main() throws {
     NSApplication.shared.finishLaunching()
@@ -202,7 +258,7 @@ import enum ExactModules.ModuleCallError
           polylines: points.isEmpty ? [] : [line],
           polygons: [area], markers: [pin]))
     }
-    func wait(line: UInt = #line, _ ready: () -> Bool) {
+    func wait(_ line: UInt = #line, _ ready: () -> Bool) {
       let deadline = Date().addingTimeInterval(10)
       while !ready() && Date() < deadline {
         if let event = NSApp.nextEvent(
@@ -273,6 +329,8 @@ import enum ExactModules.ModuleCallError
       NSApp.postEvent(click, atStart: false)
     }
     wait { events.contains { $0.contains("markerpress") && $0.contains("flat") } }
+
+    try pictures(map, camera, center, second.zoom, wait)
 
     window.contentView = nil
     map.destroy()

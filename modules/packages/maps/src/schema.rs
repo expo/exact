@@ -248,11 +248,18 @@ pub fn projected(layers: bool) -> ModuleSchema {
             .into_iter()
             .filter(|s| s.name != "MapCenter"),
     );
+    let any = TypeRef::Float {
+        min: None,
+        max: None,
+    };
     let marker = schema.shapes.iter_mut().find(|s| s.name == "MapMarker");
     marker.expect("maps interface").fields.extend([
         optional("title", TEXT, "The name for assistive technology. The default is the label."),
         optional("image", TEXT, "A PNG, JPEG or WebP file under assets/, or on iOS and macOS `symbol:sf/<name>`, in place of the pin and its label."),
         optional("anchor", named("MapAnchor"), "The part of the image at the coordinate. The default is `center`."),
+        optional("offsetX", any.clone(), "Logical pixels to the right of the coordinate."),
+        optional("offsetY", any, "Logical pixels below the coordinate."),
+        optional("collisionPriority", number(0., 999.), "The map hides the marker while one with a higher priority, or with none, covers it."),
     ]);
     schema.enums.push(enumeration(
         "MapAnchor",

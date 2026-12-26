@@ -602,7 +602,11 @@ fn map_lists(
                         body: Box::new(body),
                         span,
                     };
-                    let rows = Expr::Call("map".into(), vec![list.clone(), row], span);
+                    let rows = Expr::Call(
+                        contract_types::BUILTIN_MAP.into(),
+                        vec![list.clone(), row],
+                        span,
+                    );
                     chunks.entry(name).or_default().push(if nested {
                         Expr::Call(contract_types::BUILTIN_FLAT.into(), vec![rows], span)
                     } else {

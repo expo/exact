@@ -100,6 +100,8 @@ final class MapSurface: MapCamera {
   private var paths: [String: (Path, MKOverlayPathRenderer)] = [:]
   private var pins: [String: Pin] = [:]
   private var pictures: [String: Picture] = [:]
+  /// The offset at which the point of a system pin is on its place.
+  private var pinOffset = CGPoint.zero
 
   override func apply(_ props: MapInstance.Props) throws {
     let areas = (props.polygons ?? []).map {
@@ -141,6 +143,11 @@ final class MapSurface: MapCamera {
         CLLocationCoordinate2DIsValid(item.coordinate.point)
       else {
         return try reject("markers", "Give each marker a unique ID and valid coordinates.")
+      }
+      guard [item.offsetX, item.offsetY].allSatisfy({ $0?.isFinite != false }),
+        item.collisionPriority.map((0...999).contains) != false
+      else {
+        return try reject("markers", "Use a collisionPriority from 0 to 999 and finite offsets.")
       }
       if let name = item.image, pictures[name] == nil {
         guard let image = picture(name) else {
@@ -198,21 +205,33 @@ final class MapSurface: MapCamera {
   @objc func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
     guard let pin = annotation as? Pin else { return nil }
     let kind = pin.item.image == nil ? "pin" : "picture"
-    let old = mapView.dequeueReusableAnnotationView(withIdentifier: kind)
+    if let view = mapView.dequeueReusableAnnotationView(withIdentifier: kind) {
+      view.annotation = pin
+      show(pin.item, in: view)
+      return view
+    }
     let make = pin.item.image == nil ? MKMarkerAnnotationView.self : MKAnnotationView.self
-    let view = old ?? make.init(annotation: pin, reuseIdentifier: kind)
-    view.annotation = pin
-    view.displayPriority = .required
-    (view as? MKMarkerAnnotationView)?.titleVisibility = .visible
+    let view = make.init(annotation: pin, reuseIdentifier: kind)
+    if let marker = view as? MKMarkerAnnotationView {
+      marker.titleVisibility = .visible
+      pinOffset = marker.centerOffset
+    }
     show(pin.item, in: view)
     return view
   }
 
   private func show(_ item: MapMarker, in view: MKAnnotationView) {
+    var offset = pinOffset
     if let image = item.image.flatMap({ pictures[$0] }) {
       if view.image !== image { view.image = image }
-      view.centerOffset.y = item.anchor == .bottom ? -image.size.height / 2 : 0
+      offset = CGPoint(x: 0, y: item.anchor == .bottom ? -image.size.height / 2 : 0)
     }
+    offset.x += item.offsetX ?? 0
+    offset.y += item.offsetY ?? 0
+    if view.centerOffset != offset { view.centerOffset = offset }
+    // MapKit hides a view that one with a higher priority covers, and never a required one.
+    view.displayPriority =
+      item.collisionPriority.map { .init(Float($0)) } ?? .required
     let name = item.title ?? item.caption
     #if os(macOS)
       view.setAccessibilityLabel(name)
