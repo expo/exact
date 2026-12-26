@@ -73,7 +73,7 @@ struct RangeCommit {
   /// selected, the caret goes behind the new text. Any other selection stays on its text.
   func edit(_ source: String, selected: NSRange, singleLine: Bool) -> TextReplacement? {
     let edit = TextReplacement(
-      node: node, range: range, text: replacement ?? "", mode: selected == range ? 3 : 0)
+      node: node, range: range, text: replacement ?? "", mode: selected == range ? 3 : 5)
     guard edit.ranges(in: source, selected: selected)?.target == range else { return nil }
     return edit.normalized(singleLine: singleLine)
   }

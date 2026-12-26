@@ -48,6 +48,10 @@ MainActor.assumeIsolated {
   // The caret follows the new text, and a selection beside it stays on its own.
   precondition(result(wave, "a🌊z", NSRange(1..<3)) == "aabz 3 0")
   precondition(result(wave, "a🌊z", NSRange(3..<4)) == "aabz 3 1")
+  precondition(result(wave, "a🌊z", NSRange(3..<3)) == "aabz 3 0")
+  precondition(result(wave, "a🌊z", NSRange(0..<1)) == "aabz 0 1")
+  precondition(result(commit(1, 1, "b"), "a🌊z", NSRange(0..<1)) == "ab🌊z 0 1")
+  precondition(result(commit(1, 1, "b"), "a🌊z", NSRange(1..<3)) == "ab🌊z 2 2")
   // An end inside a character or past the text is refused, not moved.
   for (start, end) in [(1, 2), (2, 3), (1, 5), (5, 5)] as [(UInt32, UInt32)] {
     precondition(result(commit(start, end, "x"), "a🌊z", NSRange(0..<0)) == nil, "\(start) \(end)")
