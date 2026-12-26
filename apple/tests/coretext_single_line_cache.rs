@@ -523,7 +523,7 @@ print("Verified \(checked) CoreText width-toggle parity cases + cache hit invari
         assert!(faults.contains(&fault), "missed {fault}:\n{faults}");
     }
     for fault in [
-        "main thread: lines of one font",
+        "main thread: lines of a larger word",
         "off-main: lines of a larger word",
     ] {
         assert!(faults.contains(fault), "missed {fault}:\n{faults}");

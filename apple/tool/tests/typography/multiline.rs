@@ -1238,6 +1238,7 @@ import UIKit
 class PlainTypographyLabel: UILabel {
   func selectionBounds(for display: UILabel) -> CGRect { bounds.insetBy(dx: 6, dy: 3) }
 }
+func normalLines(_: UILabel, _: UILabel, _: CGFloat) -> Void? { nil }
 
 final class TypographyLabel: PlainTypographyLabel {
   var projectsText: Bool { true }

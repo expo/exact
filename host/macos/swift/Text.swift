@@ -869,10 +869,10 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
         kCTFontAttributeName: label.font, kCTForegroundColorAttributeName: ink,
         kCTKernAttributeName: CGFloat(label.spacing),
       ] as CFDictionary
-    let line = CTLineCreateWithAttributedString(
-      strutted(
-        CFAttributedStringCreate(nil, label.text as CFString, attrs)! as NSAttributedString,
-        label.font as CTFont) as CFAttributedString)
+    let content = strutted(
+      CFAttributedStringCreate(nil, label.text as CFString, attrs)! as NSAttributedString,
+      label.font as CTFont)
+    let line = CTLineCreateWithAttributedString(content)
     let (width, height, ascent) = macLineMetrics(line, nil)
     let rect = label.contentRect(bounds)
     let offer = max(1, rect.width)
