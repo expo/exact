@@ -232,7 +232,7 @@ The Sort menu works on the web, iOS, macOS, Android and Linux. On iOS, the Sort 
 
 On the web, press Enter or Down on Sort to open the menu at the first available item. Press Up to start at the last one. If you set `autofocus` on an item, it takes focus instead. If the items load later, the menu takes focus when an item becomes available.
 
-For an iOS page menu, give the menu an ID that nothing else on the page has. The ID is constant or contains fixed text. Mount the menu once, wherever its openers are mounted: beside them, elsewhere on the page or around all pages. Set `popovertarget` on each button that opens it and omit `popovertargetaction` and event handlers. An opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Give each item a `press` action and a text label. You can put one `symbol:` image before the label, as in `image "symbol:star"`, and a second `text` after it as a subtitle. iOS refuses a menu whose image has a size, a color or `alt`.
+For an iOS page menu, give the menu an ID that nothing else on the page has. The ID is constant or contains fixed text. Mount the menu once, wherever its openers are mounted: beside them, elsewhere on the page or around all pages. Set `popovertarget` on each button that opens it and omit `popovertargetaction` and event handlers. An opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Give each item a `press` action or a [dialog to open](#open-a-dialog-from-a-menu), and a text label. You can put one `symbol:` image before the label, as in `image "symbol:star"`, and a second `text` after it as a subtitle. iOS refuses a menu whose image has a size, a color or `alt`.
 
 Divide items with `hr` or [titled sections](#title-and-group-an-ios-menu). An iOS page menu cannot open a submenu, so list those choices in a section of their own.
 
@@ -304,6 +304,28 @@ component App:
 - A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS and Linux draw it on elements, and iOS draws it on routed `link` elements. Android does not draw it yet and runs no `contextmenu` action. On macOS a Control-click opens it as a right click does. On Linux the Menu key and Shift+F10 open it for the element that has the keyboard focus or the closest one around it.
 - A button can act on a tap and open a menu on a hold. Keep its `press` action and name the menu in `contextPopover`, without `contextmenu`: `button "Back" press=previous contextPopover="history"`. On iOS this works in a routed `header` and in the page. On the web, macOS and Linux a right click opens the menu. `exact check android` refuses it and asks for a second button with `popovertarget`.
 - Write `modal` on a route to open a [sheet](navigation.md#sheets) on the web, iOS, macOS and Android. `contract vocab modal` shows one.
+
+### Open a dialog from a menu
+
+An item with `commandfor` and `command="show-modal"` closes the menu and opens the dialog of that `id`. It needs no `popovertarget` and no `press` action. If you add `press`, the action runs too, and the dialog shows the state that it leaves.
+
+```contract
+component App:
+  state deleted = false
+  action remove:
+    deleted = true
+  view:
+    column gap=8:
+      button "Options" popovertarget="item-menu"
+      column id="item-menu" popover="auto" role="menu":
+        button "Delete" commandfor="confirm-delete" command="show-modal" destructive=true
+      dialog id="confirm-delete" role="alertdialog" aria-label="Delete this item?":
+        button "Cancel" commandfor="confirm-delete" command="close"
+        button "Delete" press=remove commandfor="confirm-delete" command="close" destructive=true
+      text (deleted ? "Deleted" : "Kept")
+```
+
+This works in the menus of the web, iOS, macOS, Android and Linux. If the app decides whether to ask, call `showModal("confirm-delete")` in the item's `press` action instead, and close the menu with `popovertarget` and `popovertargetaction="hide"`.
 
 ### Title and group an iOS menu
 
@@ -648,7 +670,23 @@ component Groceries:
 - The web keeps every row mounted if the list snaps or the row starts with a field, a video or an absolutely positioned element. A negative or computed `margin-block` also keeps every row mounted.
 - To window rows with `min-height` or `max-height`, use literal pixel values. For a height cap, set `overflow="hidden"` if clipping is acceptable. Images can use a cap on their own. If you set `height`, use literal pixels too. A plain view or text row can also vary in height when it has no vertical margins or height limits and the list has no vertical border. Avoid percentage heights because a windowed row cannot size itself against the list.
 
-A row with a title and a value, each a direct `text` child, gets the platform's layout: side by side, or stacked at large text sizes. A wrapper around one of them turns the row into a layout of your own. Add `requires="value-row"` to be told when a refactor does that. `exact check` then names the child that no longer fits. An `if` can still show the value. The attribute checks the layout only and adds nothing to the app.
+A row with a title and a value, each a direct `text` child, gets the platform's layout. The value stands at the far edge. When the two do not fit on one line, it moves below the title. On iOS it is always there at the accessibility text sizes. macOS keeps the two side by side.
+
+A symbol or a view of your own without text, such as an icon tile, can stand before the title. Give it a `width`, which it then keeps at every text size:
+
+```contract
+component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row requires="value-row":
+          column width=30 height=30 aria-hidden=true border-radius=7 background-color="-exact-fill" align-items="center" justify-content="center":
+            image "symbol:settings" width=18 height=18
+          text "Language"
+          text "English"
+```
+
+A wrapper around the title or the value turns the row into a layout of your own, and so does a `width` on both texts, a `flex` on both, or `flex=0` on the title. Add `requires="value-row"` to be told when a refactor does that. `exact check` then names the child that no longer fits. An `if` can still show the value. The attribute checks the layout only and adds nothing to the app.
 
 ```contract
 component App:

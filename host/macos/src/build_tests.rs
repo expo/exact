@@ -544,6 +544,7 @@ fn bundle_plan_keeps_source_and_delivery_digests_distinct() {
         serde_json::from_slice(&fs::read(dir.path().join("delivery-assets.json")).unwrap())
             .unwrap();
     assert_eq!(manifest["plan.bin"]["bytes"], frame.len());
+    assert_eq!(manifest["vectors.bin"]["bytes"], 4);
     assert_eq!(
         manifest["plan.bin"]["sha256"],
         serde_json::json!(Sha256::digest(&frame).as_slice())
@@ -591,6 +592,20 @@ fn delivery_records_the_host_features_a_plan_selects() {
     let subtitle = features(include_str!("../tests/subtitle/app.contract"), &config);
     assert!(has(&subtitle, "header_subtitle") && !has(&text, "header_subtitle"));
 
+    // The plan names a drawing and a font stack by number, so the app has to take the drawings
+    // from the update, and the update has to keep the app's font table.
+    let drawn = view("svg width=24 height=24 viewBox=\"0 0 24 24\":\n      path d=\"M5 12h14\"");
+    assert!(has(&drawn, "vectors-file") && !has(&text, "vectors-file"));
+    let table = |family: &str| {
+        let list = view(&format!("text \"Hello\" font-family=\"{family}\""));
+        let table = list
+            .into_iter()
+            .find(|n| n.starts_with("file:font-stacks.json#"));
+        table.unwrap()
+    };
+    assert_ne!(table("Georgia, serif"), table("Courier, monospace"));
+    assert!(!text.iter().any(|n| n.starts_with("file:")));
+
     // An installed app without the code would read the reordered items by frame.
     let ordered = view("column:\n      text \"Hello\" order=-1");
     assert!(has(&ordered, "item_order") && !has(&text, "item_order"));
@@ -607,6 +622,17 @@ fn delivery_records_the_host_features_a_plan_selects() {
     assert!(has(&press, "pointer") && has(&pan, "pointer"));
     let tables = |list: &[String]| list.iter().filter(|n| n.starts_with("tables.")).count();
     assert!(tables(&pan) > tables(&press), "{pan:?} {press:?}");
+
+    // An installed app that does not time its video would drop every `timeupdate`.
+    let video = |event: &str, arguments: &str| {
+        let source = format!(
+            "component App:\n  state n = 0\n  action heard({arguments}):\n    n = n + 1\n  view:\n    video \"https://media.example/clip.mp4\" {event}=heard\n"
+        );
+        features(&source, &config)
+    };
+    let (play, ticks) = (video("play", ""), video("timeupdate", "seconds: number"));
+    assert!(has(&play, "video_reports") && !has(&play, "video_ticks"));
+    assert!(has(&ticks, "video_reports") && has(&ticks, "video_ticks"));
 
     // A native store answers calls that the bytecode of a build without it must implement.
     assert!(!has(&text, "store"));
@@ -747,6 +773,28 @@ fn macos_keeps_the_raw_plan_when_framing_would_grow_it() {
     // The header and savings allowance leave only one byte for LZFSE.
     let tight = vec![0x41; 32 * 1024 + 17];
     assert_eq!(crate::bundle_plan::compress(tight.clone()), tight);
+}
+
+/// The numbers of an update's plan point into the drawings of the same release.
+#[test]
+fn a_mac_app_with_updates_draws_from_the_release_it_runs() {
+    let source = "component App:\n  view:\n    svg width=24 height=24 viewBox=\"0 0 24 24\":\n      path d=\"M5 12h14\"\n";
+    let plan = contract::compile(source).unwrap();
+    let config = super::MacosAppConfig::defaults_for("drawn");
+    let selected = super::select_for_plan(&plan, &config, true);
+    for delivery in [false, true] {
+        let (_, swift) = crate::links::emit_with_updates(&selected, delivery, false, false);
+        assert!(swift.contains("MacVectorStore(data: macVectorData())"));
+        let (_, read) = swift.split_once("func macVectorData() -> Data {").unwrap();
+        let (read, _) = read.split_once("\n}\n").unwrap();
+        let release = read.find("DeliveryHost.planFile(\"vectors.bin\"");
+        let bundle = read.find("Bundle.main").unwrap();
+        assert_eq!(release.is_some_and(|at| at < bundle), delivery, "{read}");
+        // The host reads the file with the plan and drops a release that lacks it.
+        let pinned = swift
+            .contains("func deliveryPlanFiles(_: DeliveryHost) -> [String] { [\"vectors.bin\"] }");
+        assert_eq!(pinned, delivery);
+    }
 }
 
 #[test]
