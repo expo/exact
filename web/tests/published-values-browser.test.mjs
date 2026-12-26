@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {join} from 'node:path';
+import {join, resolve} from 'node:path';
 import {importMap, policyOf} from './route-loading/publication-host.mjs';
 import {
   doubled, heading, press, publishedPages, requested, rows, sections, tabbed, text,
@@ -936,3 +936,60 @@ published('a list keeps its icons on a route that a link opens', 'later-icons', 
     await heading(page, 'Second');
     await scrolled(page);
   });
+
+/** Each row's symbol and title edges from its leading side, by the line boxes of the title. */
+const labels = (page, id) => page.evaluate(id => {
+  const box = document.querySelector(`[data-testid="${id}"]`);
+  const [outer, rtl] = [box.getBoundingClientRect(), getComputedStyle(box).direction === 'rtl'];
+  const lead = r => rtl ? outer.right - r.right : r.left - outer.left;
+  return [...box.firstElementChild.children].map(row => {
+    const range = document.createRange();
+    range.selectNodeContents(row.lastElementChild);
+    const symbol = row.querySelector('[aria-hidden=true]').getBoundingClientRect();
+    return {icon: lead(symbol), width: symbol.width, lines: [...range.getClientRects()].map(lead)};
+  });
+}, id);
+const parts = '../../contract/reference/docs/patterns/dashboard/parts.contract';
+published("the dashboard pattern's labels line up, and the link in its group takes the focus",
+  'label-parts', `use IconLabel, IconLabels, GroupBox from "./parts.contract"
+
+component App:
+  derive stats = [IconLabel(symbol="symbol:chart", title="Due"), IconLabel(symbol="symbol:ellipsis", title="Learned"), IconLabel(symbol="symbol:book", title="Time spent on every lesson this month")]
+  view:
+    column width=200:
+      column testId="ltr":
+        IconLabels(items=stats)
+      column testId="rtl" direction="rtl":
+        IconLabels(items=stats)
+      column testId="set":
+        IconLabels(items=stats, iconWidth=28, gap=0)
+      GroupBox(title="Lessons completed over the last week"):
+        svg viewBox="0 0 40 20" width=40 height=20 role="img" aria-label="Lessons a day":
+          rect x=0 y=10 width=10 height=10 fill="currentColor"
+          rect x=20 y=0 width=10 height=20 fill="currentColor"
+        text "12 lessons completed"
+        link "Details" href="#details"
+`, '/',
+  async (page, mode) => {
+    if (mode === 'release') expect(await page.locator('script').count()).toBe(0);
+    for (const [id, width, gap] of [['ltr', 22.64, 8.36], ['rtl', 22.64, 8.36], ['set', 28, 0]]) {
+      const read = await labels(page, id);
+      expect(read.map(r => r.lines.length > 1)).toEqual([false, false, true]);
+      for (const row of read) {
+        expect(row.icon).toBeCloseTo(0, 1);
+        expect(row.width).toBeCloseTo(width, 1);
+        for (const line of row.lines) expect(Math.abs(line - width - gap)).toBeLessThan(0.1);
+      }
+    }
+    const group = page.getByRole('group', {name: 'Lessons completed over the last week'});
+    const title = await group.getByRole('heading', {level: 3}).evaluate(n =>
+      ({height: n.offsetHeight, size: parseFloat(getComputedStyle(n).fontSize)}));
+    expect(title.height).toBeGreaterThan(2 * title.size);
+    expect(await group.getByRole('img', {name: 'Lessons a day'}).count()).toBe(1);
+    expect(await group.evaluate(n => getComputedStyle(n).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => document.activeElement.textContent)).toBe('Details');
+    await page.keyboard.press('Enter');
+    expect(new URL(page.url()).hash).toBe('#details');
+    expect(await page.locator('[role=list], [role=listitem]').count()).toBe(0);
+  }, [], {'parts.contract': await Bun.file(resolve(import.meta.dir, parts)).text()});

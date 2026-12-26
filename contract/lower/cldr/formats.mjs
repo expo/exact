@@ -21,6 +21,10 @@ import { fileURLToPath } from "node:url";
 const OUT = resolve(dirname(fileURLToPath(import.meta.url)), "formats.json");
 // The roster's currency codes and their fraction digits (runner/src/format/mod.rs `CURRENCIES`).
 const CODES = { USD: 2, EUR: 2, GBP: 2, JPY: 0, CNY: 2, INR: 2, CAD: 2, AUD: 2, NZD: 2, HKD: 2, SGD: 2, CHF: 2, SEK: 2, NOK: 2, DKK: 2, PLN: 2, MXN: 2, BRL: 2, KRW: 0, ZAR: 2, TWD: 2, ILS: 2, PHP: 2, VND: 0 };
+// The units of `relativeTime`: the length of each in milliseconds, and the count at which the next one takes over. A
+// month and a year are the Gregorian calendar's mean ones.
+const RELATIVE = [["seconds", 1e3, 60], ["minutes", 6e4, 60], ["hours", 36e5, 24], ["days", 864e5, 30],
+  ["months", 2629746e3, 12], ["years", 31556952e3, Infinity]];
 const CATEGORY = { zero: "z", one: "o", two: "t", few: "f", many: "m", other: "x" };
 
 if (process.versions.icu !== "78.1") throw new Error(`ICU ${process.versions.icu}: the oracle rows are ICU 78.1's (package.json's Bun)`);
@@ -293,30 +297,36 @@ function record(l) {
   // A unit's form for a fraction, or `other`'s for a unit that is only counted, then each plural category's of a whole
   // number that differs, after its letter. Arabic writes one hour without a digit.
   let used = "";
-  const unit = (unit, unitDisplay, counts) => {
-    const f = new Intl.NumberFormat(l, { style: "unit", unit, unitDisplay, maximumFractionDigits: 2 });
-    const form = (n) => {
-      const ps = parts(f, n), body = ps.filter((p) => BODY.has(p.type)).map((p) => p.value).join("");
-      const whole = ps.map((p) => p.value).join("");
-      return literal(body ? whole.replace(body, "\u0000") : whole).replace("\u0000", "{#}")
-        .replace(/ kB$/, english ? " KB" : "$&"); // As file managers write it in English.
-    };
+  const countForm = (ps) => {
+    const body = ps.filter((p) => BODY.has(p.type)).map((p) => p.value).join("");
+    const whole = ps.map((p) => p.value).join("");
+    return literal(body ? whole.replace(body, "\u0000") : whole).replace("\u0000", "{#}");
+  };
+  const wholeForms = (name, form, rules) => {
     const forms = {};
     for (let n = 0; n < 200; n++) {
-      const c = CATEGORY[pr.select(n)], t = form(n);
-      if ((forms[c] ??= t) !== t) fail(`${unit} ${n}: ${t} against ${forms[c]}`);
+      const c = CATEGORY[rules.select(n)], t = form(n);
+      if ((forms[c] ??= t) !== t) fail(`${name} ${n}: ${t} against ${forms[c]}`);
     }
-    const fractions = [...new Set([1.1, 1.5, 2.1, 1.23, 123.45].map(form))];
-    if (!counts && fractions.length > 1) fail(`fractions of a ${unit}: ${fractions}`);
-    const other = counts ? forms.x ?? Object.values(forms)[0] : fractions[0];
+    return forms;
+  };
+  const withOther = (forms, other) => {
     const rest = Object.entries(forms).filter(([, t]) => t !== other);
     used += rest.map(([c]) => c).join("");
     return [other, ...rest.map(([c, t]) => c + t).sort()];
   };
+  const unit = (unit, unitDisplay, counts) => {
+    const f = new Intl.NumberFormat(l, { style: "unit", unit, unitDisplay, maximumFractionDigits: 2 });
+    const form = (n) => countForm(parts(f, n)).replace(/ kB$/, english ? " KB" : "$&"); // As file managers write it in English.
+    const forms = wholeForms(unit, form, pr);
+    const fractions = [...new Set([1.1, 1.5, 2.1, 1.23, 123.45].map(form))];
+    if (!counts && fractions.length > 1) fail(`fractions of a ${unit}: ${fractions}`);
+    return withOther(forms, counts ? forms.x ?? Object.values(forms)[0] : fractions[0]);
+  };
   // The plural category letters of 0–199 that a form above names, up to the last. The others are `x`.
-  const letters = () => {
+  const letters = (rules = pr) => {
     let out = "";
-    for (let n = 0; n < 200; n++) out += used.includes(CATEGORY[pr.select(n)]) ? CATEGORY[pr.select(n)] : "x";
+    for (let n = 0; n < 200; n++) out += used.includes(CATEGORY[rules.select(n)]) ? CATEGORY[rules.select(n)] : "x";
     used = "";
     return out.replace(/x+$/, "");
   };
@@ -334,6 +344,16 @@ function record(l) {
       ...joins.map((join) => (english && style === "short" ? " " : join))];
   });
   const durations = [letters(), ...times];
+  // Now, then the units of `relativeTime` ahead and past. A locale without words of its own has ICU's
+  // fallback or the English ones.
+  const relativeFormat = new Intl.RelativeTimeFormat([l, "en"]);
+  const relativeRules = new Intl.PluralRules(relativeFormat.resolvedOptions().locale);
+  const relative = [1, -1].flatMap((sign) => RELATIVE.map(([name]) => {
+    const forms = wholeForms(name, (n) => countForm(relativeFormat.formatToParts(sign * n, name)), relativeRules);
+    return withOther(forms, forms.x ?? Object.values(forms)[0]);
+  }));
+  const now = new Intl.RelativeTimeFormat([l, "en"], { numeric: "auto" }).format(0, "seconds");
+  const relativeTimes = [letters(relativeRules), literal(now), ...relative];
   return {
     digits: ascii ? "" : native.join(""),
     decimal: sym("decimal"),
@@ -373,6 +393,7 @@ function record(l) {
     full: date({ dateStyle: "full" }).flat(),
     fileSizes,
     durations,
+    relativeTimes,
   };
 }
 
@@ -549,6 +570,19 @@ function oracle() {
       const whole = english && style === "short" ? list.join(" ") : new Intl.ListFormat(l, { type: "unit", style }).format(list).replace(/[\u2068\u2069]/g, "");
       const sign = new Intl.NumberFormat(l).formatToParts(-1).map((p) => (p.type === "integer" ? whole : p.value)).join("");
       rows.push([l, "formatDuration", [ms, style, units], ms < 0 && s ? sign : whole]);
+    }
+  }
+  const MINUTE = 6e4, HOUR = 36e5, DAY = 864e5, MONTH = 2629746e3, YEAR = 31556952e3;
+  // Equal, either side of half a second and of the end of each unit, and each plural category of some language.
+  const APART = [0, 499, -499, 500, -500, 21e3, 59499, 59500, MINUTE, -2 * MINUTE, 3 * MINUTE, 5 * MINUTE, -5 * MINUTE, 11 * MINUTE, 59.5 * MINUTE,
+    -HOUR, 1.5 * HOUR, 23.5 * HOUR, 2 * DAY, -5 * DAY, 29.5 * DAY, 1.5 * MONTH, -5 * MONTH, 11.5 * MONTH, -2 * YEAR, 1234 * YEAR];
+  const ASKED = [[20e3, "minutes"], [-90 * MINUTE, "minutes"], [0, "days"], [3 * HOUR, "days"], [-1234 * DAY, "days"], [12345 * DAY, "days"], [14 * MONTH, "months"]];
+  for (const l of LOCALES) {
+    const [always, auto] = ["always", "auto"].map((numeric) => new Intl.RelativeTimeFormat([l, "en"], { numeric }));
+    for (const [ms, unit] of [...APART.map((ms) => [ms, ""]), ...ASKED]) {
+      const count = ([, size]) => Math.round(Math.abs(ms) / size);
+      const row = RELATIVE.find((row) => row[0] === unit && count(row)) ?? RELATIVE.find((row) => count(row) < row[2]);
+      rows.push([l, "relativeTime", [ms, unit], count(row) ? always.format(Math.sign(ms) * count(row), row[0]) : auto.format(0, "second")]);
     }
   }
   // Each locale's record as the compiler bakes it (contract/lower/src/formats.rs `record`), which the JS target's

@@ -2,7 +2,11 @@
 use exact_apple_tool::root;
 use exact_schema::StyleId;
 use exact_vector::lower::{path_wire, shape_wire};
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 fn bake(path: &Path, name: &str, body: &str) {
     let source = format!(
@@ -12,8 +16,8 @@ fn bake(path: &Path, name: &str, body: &str) {
     fs::write(path.join(name), &bytes[12..]).unwrap();
 }
 
-/// Builds the UIKit view with `Motion.swift` for Mac Catalyst, which needs no simulator.
-fn run(path: &Path, args: &[String]) {
+/// Compiles Swift for Mac Catalyst, where UIKit draws without a simulator.
+pub(super) fn catalyst(folder: &Path, sources: &[PathBuf]) -> Command {
     let sdk = Command::new("xcrun")
         .args(["--sdk", "macosx", "--show-sdk-path"])
         .output()
@@ -21,7 +25,8 @@ fn run(path: &Path, args: &[String]) {
     let sdk = String::from_utf8(sdk.stdout).unwrap();
     let sdk = sdk.trim();
     let support = format!("{sdk}/System/iOSSupport");
-    let compiled = Command::new("xcrun")
+    let mut compile = Command::new("xcrun");
+    compile
         .args(["--sdk", "macosx", "swiftc", "-sdk", sdk, "-target"])
         .arg(format!(
             "{}-apple-ios17.0-macabi",
@@ -37,24 +42,32 @@ fn run(path: &Path, args: &[String]) {
             "5",
             "-parse-as-library",
         ])
-        .args(["-D", "VECTOR_CLIPS", "-D", "VECTOR_MOTION"])
-        .args(
-            [
-                "vectors/swift/VectorRecord",
-                "vectors/swift/VectorView",
-                "vectors/swift/VectorMotion",
-                "vectors/Timing",
-                "transform/TransitionTiming",
-                "tool/tests/vectors/Motion",
-            ]
-            .map(|n| root().join(format!("apple/{n}.swift"))),
-        )
-        .args(["-o", "moves"])
-        .current_dir(path)
-        .status()
-        .unwrap();
-    assert!(compiled.success());
-    let ran = Command::new(path.join("moves"))
+        .args(["VECTOR_CLIPS", "VECTOR_MOTION", "VECTOR_DASHES"].map(|name| format!("-D{name}")))
+        .args(sources)
+        .args(["-o", "draw"])
+        .current_dir(folder);
+    compile
+}
+
+/// The UIKit view with its moving parts.
+pub(super) const VIEW: [&str; 4] = ["VectorRecord", "VectorView", "VectorMotion", "VectorDashes"];
+
+pub(super) fn swift(name: &str) -> PathBuf {
+    root().join(format!("apple/{name}.swift"))
+}
+
+fn run(path: &Path, args: &[String]) {
+    let mut sources = VIEW.map(|n| swift(&format!("vectors/swift/{n}"))).to_vec();
+    sources.extend(
+        [
+            "vectors/Timing",
+            "transform/TransitionTiming",
+            "tool/tests/vectors/Motion",
+        ]
+        .map(swift),
+    );
+    assert!(catalyst(path, &sources).status().unwrap().success());
+    let ran = Command::new(path.join("draw"))
         .args(args)
         .current_dir(path)
         .status();
@@ -144,6 +157,20 @@ fn transitions_play_on_the_layer_of_the_shape() {
             format!(
                 "path d=`M${{n}} 5 L95 50 5 95Z` stroke=\"blue\" stroke-width=4 {}",
                 linear("d")
+            ),
+        ),
+        (
+            "dashed",
+            format!(
+                "path d=`M${{n}} 5 L95 50 5 95Z` stroke=\"blue\" stroke-width=4 stroke-dasharray=\"9 5\" {}",
+                linear("d")
+            ),
+        ),
+        (
+            "draws",
+            format!(
+                "path d=`M${{n}} 5 L95 50 5 95Z` stroke=\"blue\" stroke-width=4 pathLength=1 stroke-dasharray=1 stroke-dashoffset=(n) {}",
+                linear("stroke-dashoffset")
             ),
         ),
         (

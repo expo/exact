@@ -146,7 +146,7 @@ component App:
 
 ### A list row's `delete` passes on iOS and fails on the web
 
-The web, Linux and Windows refuse `delete` on a row. For an app that ships to those hosts, give each row a Delete button. [Long and grouped lists](interactions.md#long-and-grouped-lists) shows what each host draws.
+The web, Linux and Windows refuse `delete` on a row or a [card](interactions.md#let-people-swipe-a-card-to-delete-it). For an app that ships to those hosts, give each one a Delete button. [Long and grouped lists](interactions.md#long-and-grouped-lists) shows what each host draws.
 
 ### Rows in a closed dialog still use memory
 
@@ -280,7 +280,7 @@ Enter in a text field runs the field's `submit` action. It doesn't press the Sav
 
 ### A key or a hold does nothing on a phone
 
-Android accepts `keydown` and `keyup` but doesn't send them, and neither phone host accepts `pointerdown`. Give every action a button and treat keys as shortcuts. For a hold, use `longpress`. [Interactions across hosts](interactions.md#gestures-and-pointer-events) lists the events that each host sends.
+Android sends no `keyup`, and it sends `keydown` only from a focused `canvas` or `view` with `tabindex`, not from a field. Neither phone host accepts `pointerdown`. Give every action a button and treat keys as shortcuts. For a hold, use `longpress`. [Interactions across hosts](interactions.md#gestures-and-pointer-events) lists the events that each host sends.
 
 ## Drag handles
 

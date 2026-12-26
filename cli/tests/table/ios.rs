@@ -1155,6 +1155,66 @@ fn compositionend_requires_an_editor_with_a_commit_signal() {
 }
 
 #[test]
+fn compositionstart_needs_the_web_or_android() {
+    let app = include_str!("../../../apple/tool/tests/fields/composition.contract")
+        .replace("compositionend=", "compositionstart=");
+    for host in ["web", "android", "ios", "macos", "linux", "windows"] {
+        let (report, _) = run(
+            &format!("exact check {host}"),
+            &[
+                ("app.contract", app.as_bytes()),
+                ("app.json", include_bytes!("../../../apps/hello/app.json")),
+            ],
+        );
+        let admitted = matches!(host, "web" | "android");
+        assert_eq!(report.exit_code, i32::from(!admitted), "{host} {report:?}");
+        assert_eq!(
+            report
+                .findings
+                .iter()
+                .any(|d| d.message.contains("`compositionstart`") && d.message.contains("`input`")),
+            !admitted,
+            "{host} {report:?}"
+        );
+    }
+}
+
+#[test]
+fn writingsuggestions_needs_the_web() {
+    let app = br#"component App:
+  state answer = ""
+  action edit(value: string):
+    answer = value
+  view:
+    column:
+      textarea value=answer input=edit writingsuggestions=false placeholder="Answer" aria-label="Answer"
+"#;
+    for host in ["web", "android", "ios", "macos", "linux", "windows"] {
+        let (report, _) = run(
+            &format!("exact check {host}"),
+            &[
+                ("app.contract", app),
+                ("app.json", include_bytes!("../../../apps/hello/app.json")),
+            ],
+        );
+        assert_eq!(
+            report.exit_code,
+            i32::from(host != "web"),
+            "{host} {report:?}"
+        );
+        assert_eq!(
+            report
+                .findings
+                .iter()
+                .any(|d| d.message.contains("`writingsuggestions`")
+                    && d.message.contains("`spellcheck`")),
+            host != "web",
+            "{host} {report:?}"
+        );
+    }
+}
+
+#[test]
 fn markdown_block_moves_need_a_web_or_apple_entry() {
     let source = br#"component App:
   state body = "top\n\nbottom"
@@ -1207,6 +1267,75 @@ fn block_handles_need_a_host_that_offers_the_moves() {
             !out.findings.is_empty(),
             "{host} {:?}",
             out.findings
+        );
+    }
+}
+
+#[test]
+fn a_pan_that_starts_at_one_side_needs_the_web() {
+    let check = |host: &str, start: &str| {
+        let source = format!(
+            r#"component App:
+  state open = false
+  state x = 0
+  action drag(dx: number, dy: number):
+    open = dx > 0
+    x = x + dx
+  view:
+    column pan=drag -exact-pan-start={start}:
+      text x.toString()
+"#
+        );
+        let manifest = br#"{"app":{"id":"dev.exact.drawer","name":"Drawer"}}"#;
+        let files = [
+            ("app.contract", source.as_bytes()),
+            ("app.json", &manifest[..]),
+        ];
+        run(&format!("exact check {host}"), &files).0.findings
+    };
+    let side = r#""inline-start 20px""#;
+    let choice = r#"(open ? "auto" : "right 20.5px")"#;
+    for start in [side, choice, r#""auto""#] {
+        let findings = check("web", start);
+        assert!(findings.is_empty(), "{start} {findings:?}");
+    }
+    for host in ["ios", "macos", "android"] {
+        for start in [r#""auto""#, r#"(open ? "auto" : "auto")"#] {
+            assert!(check(host, start).is_empty(), "{host} {start}");
+        }
+        for start in [side, choice] {
+            let findings = check(host, start);
+            assert_eq!(findings.len(), 1, "{host} {findings:?}");
+            let message = &findings[0].message;
+            assert!(
+                message.contains("Remove `-exact-pan-start` and put `pan` on a narrow box"),
+                "{host} {message}"
+            );
+        }
+    }
+    let named = |host: &str| {
+        let findings = check(host, side);
+        findings.iter().any(|f| {
+            f.message
+                .contains("Remove `-exact-pan-start`, or target web")
+        })
+    };
+    assert!(named("linux") && named("windows"));
+    for wrong in [
+        "20",
+        r#""20px""#,
+        r#""start 20px""#,
+        r#""left 0px""#,
+        r#""left 20px 4px""#,
+        r#""left -1px""#,
+        r#"(open ? "auto" : x.toString())"#,
+    ] {
+        let findings = check("web", wrong);
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.message.contains("Set `-exact-pan-start` to `auto`")),
+            "{wrong} {findings:?}"
         );
     }
 }

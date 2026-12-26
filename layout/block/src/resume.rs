@@ -50,6 +50,8 @@ pub(crate) fn scroll_container(
     // trailing edge enters only at publication, once the port has a height.
     s.is_scroll_container()
         && plain_flow(s, space)
+        // In an orthogonal flow, percentage padding reads the basis of percentage heights.
+        && !space.orthogonal_flow
         && s.scrollbar_gutter == LayoutSides::default()
         && !space.content_block_limits(s).any()
         && metrics.definite == [true; 2]

@@ -113,16 +113,17 @@ component App:
     let (after, second) = inputs("second");
     assert_ne!(before, after);
     let cache = SimulatorLink::default();
-    cache
-        .previous
-        .replace(Some((first.unwrap(), b"original".to_vec())));
-    let executable = app.join("test");
+    cache.previous.replace(Some(Linked {
+        inputs: first.unwrap(),
+        executable: b"original".to_vec(),
+        resources: BTreeMap::new(),
+    }));
     let second = second.unwrap();
-    assert!(cache.restore(&second, &executable).unwrap());
-    assert_eq!(fs::read(&executable).unwrap(), b"original");
+    assert!(cache.restore(&second, app, "test").unwrap());
+    assert_eq!(fs::read(app.join("test")).unwrap(), b"original");
     fs::write(&provider, "let value = 2").unwrap();
     let edited = inputs("second").1.unwrap();
-    assert!(!cache.restore(&edited, &executable).unwrap());
+    assert!(!cache.restore(&edited, app, "test").unwrap());
     let shader = module.join("ios/Wave.metal");
     fs::write(&shader, "").unwrap();
     assert!(inputs("second").1.is_none());
@@ -144,6 +145,44 @@ fn toolchain_providers_take_the_full_link_without_copying_into_the_app() {
         .unwrap()
         .is_none());
     assert!(!work.path().join("inputs").exists());
+}
+
+#[test]
+fn a_reused_link_brings_back_the_resources_of_the_swift_packages() {
+    let app = tempfile::tempdir().unwrap();
+    let privacy = Path::new("Records_Records.bundle/PrivacyInfo.xcprivacy");
+    let nested = Path::new("Words_Words.bundle/en.lproj/Localizable.strings");
+    for (path, text) in [
+        (privacy, "privacy"),
+        (nested, "words"),
+        (Path::new("Assets/Info.plist"), "the app's own"),
+    ] {
+        let path = app.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let resources = package_resources(app.path()).unwrap();
+    assert_eq!(resources.keys().collect::<Vec<_>>(), [privacy, nested]);
+
+    let key = |lock: &str| vec![("modules/Package.resolved".to_owned(), lock.to_owned())];
+    let link = SimulatorLink::default();
+    let next = tempfile::tempdir().unwrap();
+    assert!(!link.restore(&key("a1"), next.path(), "Meter").unwrap());
+    link.previous.replace(Some(Linked {
+        inputs: key("a1"),
+        executable: b"linked".to_vec(),
+        resources,
+    }));
+    assert!(!link.restore(&key("b2"), next.path(), "Meter").unwrap());
+    assert_eq!(fs::read_dir(next.path()).unwrap().count(), 0);
+    assert!(link.restore(&key("a1"), next.path(), "Meter").unwrap());
+    for (path, text) in [
+        (Path::new("Meter"), "linked"),
+        (privacy, "privacy"),
+        (nested, "words"),
+    ] {
+        assert_eq!(fs::read_to_string(next.path().join(path)).unwrap(), text);
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -250,17 +289,40 @@ component App:
         changed_input(&changed, &again().unwrap()),
         Some("modules/Package.resolved")
     );
-    fs::write(
-        &manifest,
-        library.replace(
-            "  targets:",
-            r#"  dependencies: [.package(path: "../Other")], targets:"#,
-        ),
-    )
-    .unwrap();
-    let (key, work, _) = inputs("Read again");
-    assert!(key.is_none());
-    assert!(!work.path().join("build/swift").exists());
+
+    // The lock names each source of a pinned dependency. A package at a path can change.
+    let depends = |on: &str| {
+        let on = format!("  dependencies: [.package({on})], targets:");
+        fs::write(&manifest, library.replace("  targets:", &on)).unwrap();
+    };
+    let pin = |state: &str| {
+        let pin = format!(r#"{{"identity":"records","state":{{{state}}}}}"#);
+        fs::write(&lock, format!(r#"{{"pins":[{pin}],"version":2}}"#)).unwrap();
+    };
+    depends(r#"url: "https://example.org/records", from: "1.0.0""#);
+    pin(r#""revision":"a1","version":"1.0.0""#);
+    let pinned = again().expect("the lock names every source of the dependency");
+    assert_eq!(pinned, inputs("Read").0.unwrap());
+    pin(r#""revision":"b2","version":"1.0.0""#);
+    assert_eq!(
+        changed_input(&pinned, &again().unwrap()),
+        Some("modules/Package.resolved")
+    );
+    fs::write(&source, "public let reading = 3").unwrap();
+    pin(r#""revision":"a1","version":"1.0.0""#);
+    assert_eq!(changed_input(&pinned, &again().unwrap()), Some(name));
+    let refused = |why: &str| {
+        let (key, work, _) = inputs("Read again");
+        assert!(key.is_none(), "{why}");
+        assert!(!work.path().join("build/swift/inputs").exists(), "{why}");
+    };
+    pin(r#""version":"1.0.0""#);
+    refused("a pin without a revision");
+    fs::remove_file(&lock).unwrap();
+    refused("no lock");
+    pin(r#""revision":"a1","version":"1.0.0""#);
+    depends(r#"path: "../Other""#);
+    refused("a dependency at a path");
     let relocated = library.replacen(
         r#"Package(name: "MeterKit""#,
         r##"Package(name: #filePath.contains("/inputs/") ? "Other" : "MeterKit""##,

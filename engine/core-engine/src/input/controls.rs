@@ -93,32 +93,13 @@ pub(crate) fn control_args(
 // Import URLs stay on the device. Each selected file contributes four UTF-8
 // fields. A filename can include newlines but never a NUL. Picked fields
 // follow contract/types/src/selection.rs, including absent media metrics.
-#[cfg(any(not(exact_core_product), exact_file_input, feature = "form-controls"))]
-fn picked_files(wire: &str, multiple: bool) -> Option<exact_plan::Value> {
-    picked_values(wire, multiple, |path, name, mime, size| {
-        Value::record(vec![
-            Value::str(path),
-            Value::str(name),
-            Value::str(mime),
-            Value::Number(size as f64),
-            Value::Option(None),
-            Value::Option(None),
-            Value::Option(None),
-        ])
-    })
-}
-
 #[cfg(any(
     not(exact_core_product),
     exact_file_input,
     feature = "form-controls",
     all(exact_native, exact_mac_file_drops)
 ))]
-pub(crate) fn picked_values(
-    wire: &str,
-    multiple: bool,
-    project: impl Fn(&str, &str, &str, u64) -> Value,
-) -> Option<Value> {
+pub(crate) fn picked_files(wire: &str, multiple: bool) -> Option<Value> {
     let mut fields = wire.split('\0');
     let mut files = Vec::new();
     while let Some(path) = fields.next() {
@@ -134,7 +115,15 @@ pub(crate) fn picked_values(
         {
             return None;
         }
-        files.push(project(path, name, mime, size));
+        files.push(Value::record(vec![
+            Value::str(path),
+            Value::str(name),
+            Value::str(mime),
+            Value::Number(size as f64),
+            Value::Option(None),
+            Value::Option(None),
+            Value::Option(None),
+        ]));
     }
     Some(Value::list(files))
 }

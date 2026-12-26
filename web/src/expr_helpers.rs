@@ -77,6 +77,7 @@ helpers! {
         "const $graphemes=(s,n)=>{n=Math.trunc(n);let i=0;",
         "for(const c of $clusters.segment(s))if(!(i++<n))return s.slice(0,c.index);return s};",
     ),
+    Locale => include_str!("canonical-locale.js"),
     Slice => "const $slice=(v,a,b)=>typeof v=='string'?v.slice(a,b).toWellFormed():v.slice(a,b);",
     Number => "const $num=s=>{s=s.trim();if(!/^[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?$/.test(s))return null;const n=+s;return isFinite(n)&&(n||!/[1-9]/.test(s.split(/e/i)[0]))?n:null};",
     Parsed => include_str!("number-rows.js"),
@@ -226,6 +227,17 @@ helpers! {
         "['hr','min','sec'][i])).join(style==='long'?', ':' '));",
     ),
     LocalDuration => include_str!("local-duration.js"),
+    Relative => include_str!("relative-time.js"),
+    RelativeTime => concat!(
+        "const $relativeTime=(ms,unit)=>$relative(ms,unit,(n,i,name,past)=>{if(!n)return 'now';",
+        "const text=Intl.NumberFormat('en-US').format(n)+' '+(n===1?name.slice(0,-1):name);",
+        "return past?text+' ago':'in '+text});",
+    ),
+    LocalRelativeTime => concat!(
+        "const $localRelativeTime=(ms,unit,l)=>$relative(ms,unit,(n,i,name,past)=>{",
+        "const [letters,now,...forms]=$names[l].relative;",
+        "return $localForm(n,letters,n?forms[i+(past?6:0)]:now,l)});",
+    ),
     Day => include_str!("format-day.js"),
     SelectIds => include_str!("select-ids.js"),
 }
@@ -278,6 +290,7 @@ pub(crate) fn call_form(
             Stdlib::FormatTime => ("$localTime({0},{1},{2},{3})", LocalTime),
             Stdlib::FormatDay => ("$localDay({0},{1},{2},{3},{4})", LocalDay),
             Stdlib::FormatDuration => ("$localDuration({0},{1},{2},{3})", LocalDuration),
+            Stdlib::RelativeTime => ("$localRelativeTime({0},{1},{2})", LocalRelativeTime),
             Stdlib::FormatNumber if is_text(1, "file") => {
                 ("$localFileSize({0},{3})", LocalFileSize)
             }
@@ -344,6 +357,7 @@ pub(crate) fn call_form(
         Stdlib::Cos => Some(Cos),
         Stdlib::Slice => Some(Slice),
         Stdlib::FirstGraphemes => Some(FirstGraphemes),
+        Stdlib::CanonicalLocale => Some(Locale),
         Stdlib::ParseNumber => Some(Number),
         Stdlib::ToFixed => Some(Fixed),
         Stdlib::FormatDecimal => Some(Units),
@@ -360,6 +374,7 @@ pub(crate) fn call_form(
         Stdlib::FormatDateRange => Some(DateRange),
         Stdlib::FormatDay => Some(Day),
         Stdlib::FormatDuration => Some(Duration),
+        Stdlib::RelativeTime => Some(RelativeTime),
         Stdlib::SortBy => Some(Sort),
         Stdlib::EscapeHtml => Some(EscapeHtml),
         _ => None,
@@ -396,6 +411,8 @@ impl Helpers {
             FileSize => self.with(Bytes),
             Duration => self.with(Elapsed),
             LocalDuration => self.with(Elapsed).with(LocalForm),
+            RelativeTime => self.with(Relative),
+            LocalRelativeTime => self.with(Relative).with(LocalForm),
             LocalForm => self.with(LocalNumber),
             LocalFileSize => self.with(Bytes).with(LocalForm),
             _ => self,

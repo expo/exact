@@ -38,10 +38,11 @@ impl CoreLeaf {
     }
 
     /// The natural ratio, else the one `aspect-ratio: auto <ratio>` names (CSS Sizing 4
-    /// §5.1): it holds an image's place until the image loads.
+    /// §5.1): it holds an image's place until the image loads. The height of a document
+    /// gives its frame no ratio.
     pub(super) fn ratio(&self) -> Option<f64> {
         self.natural()
-            .filter(|&(w, h)| w > 0. && h > 0.)
+            .filter(|&(w, h)| w > 0. && h > 0. && self.kind != LayoutKind::WebView)
             .map(|(w, h)| f64::from(w) / f64::from(h))
             .or(self.extras.as_deref()?.authored_ratio)
     }

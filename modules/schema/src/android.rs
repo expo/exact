@@ -13,6 +13,9 @@ pub struct Component {
     pub name: String,
     pub attributes: BTreeMap<String, String>,
     pub metadata: BTreeMap<String, String>,
+    /// `<property>` elements, whose values are free text.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub properties: BTreeMap<String, String>,
     pub filters: Vec<String>,
 }
 
@@ -26,6 +29,16 @@ impl Component {
         for (key, value) in &self.metadata {
             xml.push_str(&format!(
                 r#"<meta-data android:name="{key}" android:value="{value}"/>"#
+            ));
+        }
+        for (key, value) in &self.properties {
+            let value = value
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+                .replace('"', "&quot;");
+            xml.push_str(&format!(
+                r#"<property android:name="{key}" android:value="{value}"/>"#
             ));
         }
         for filter in &self.filters {

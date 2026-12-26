@@ -23,9 +23,9 @@ pub struct Packages {
     pub apple_sign_in: bool,
     /// The domain whose passkeys the app may use.
     pub passkey_domain: Option<String>,
-    /// Grants of iOS modules, some of which sign entitlements.
-    ios_grants: BTreeSet<String>,
-    icloud_container: Option<String>,
+    /// Grants of iOS modules, some of which sign entitlements, each with the iCloud
+    /// container that its line names.
+    ios_grants: BTreeMap<String, Option<String>>,
     pub(in crate::build) receipt: Option<Vec<u8>>,
     graph: super::sdk::Graph,
     lock: PathBuf,
@@ -72,6 +72,14 @@ pub fn has_views(plan: &Plan) -> bool {
     plan.views
         .iter()
         .any(|v| plan.str(v.package).starts_with("local/"))
+}
+
+/// Whether the Mac shows definitions beside the words of its views.
+pub fn shows_definitions(plan: &Plan) -> bool {
+    use local::dictionary::{LOOK_UP, PROVIDER};
+    plan.modules
+        .iter()
+        .any(|m| plan.str(m.package) == PROVIDER && plan.str(m.declared) == LOOK_UP)
 }
 
 /// The engine of a collection has no entry for the commands of a browser tab.
@@ -319,7 +327,12 @@ fn resolve_packages(
         let access = provider.access;
         result.apple_sign_in |= access.names.iter().any(|name| name == APPLE_SIGN_IN);
         if target == Target::Ios {
-            result.ios_grants.extend(access.names.iter().cloned());
+            let container = |name: &String| access.container(name).map(str::to_owned);
+            let grants = access
+                .names
+                .iter()
+                .map(|name| (name.clone(), container(name)));
+            result.ios_grants.extend(grants);
         }
         result.temporary_files |= provider.temporary_files;
         result.picked_files |= provider.picked_files;
@@ -332,7 +345,6 @@ fn resolve_packages(
         result.entitlements.extend(access.entitlements);
         result.live_activities |= access.live_activities;
         result.passkey_domain = result.passkey_domain.or(access.passkey_domain);
-        result.icloud_container = result.icloud_container.or(access.icloud_container);
         result.callbacks.extend(access.schemes);
         let grants = access
             .names
@@ -653,8 +665,8 @@ impl Packages {
             account,
         );
         let development = sdk == SdkTarget::Simulator || development;
-        for name in &self.ios_grants {
-            entitlements.enable_device(name, self.icloud_container.as_deref(), development);
+        for (name, container) in &self.ios_grants {
+            entitlements.enable_device(name, container.as_deref(), development);
         }
         if self.apple_sign_in {
             entitlements.enable_apple_sign_in();
@@ -691,7 +703,7 @@ impl Packages {
         work: &Path,
     ) -> crate::Result<Option<Vec<(String, String)>>> {
         use exact_apple_stamp::host_manifest::sha256_hex;
-        // A reused link restores the executable alone.
+        // A reused link restores nothing that a module itself adds to the app.
         if !self.can_reuse_host() || !self.graph.shaders.is_empty() {
             return Ok(None);
         }
@@ -733,9 +745,14 @@ impl Packages {
             if self.lock.is_symlink() {
                 return Ok(None);
             }
+            let lock = if self.lock.try_exists()? {
+                stage(&self.lock, &mut inputs, false)?
+            } else {
+                self.lock.clone()
+            };
             let Some(manifest) = self
                 .graph
-                .stage_library(|path, source| stage(path, &mut inputs, source))
+                .stage_library(&lock, |path, source| stage(path, &mut inputs, source))
             else {
                 if snapshot.try_exists()? {
                     fs::remove_dir_all(&snapshot)?;
@@ -743,9 +760,6 @@ impl Packages {
                 return Ok(None);
             };
             inputs.push(("Swift package manifest".into(), manifest));
-            if self.lock.try_exists()? {
-                stage(&self.lock, &mut inputs, false)?;
-            }
         }
         for provider in &mut self.providers {
             for path in &mut provider.sources {

@@ -511,6 +511,102 @@ extension ChromeBarItemsMain {
       "centered title did not return")
   }
 
+  static func checkTitleSegments(
+    _ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem
+  ) {
+    let (kids, chrome, buttons) = (snap.kids[21], snap.chromes[20], item.leftBarButtonItems)
+    let module = UIView()
+    item.titleView = module
+    func tabs(_ rows: [(id: UInt32, spec: String, flags: UInt32)]) {
+      snap.kids[60] = rows.map(\.id)
+      for (i, row) in rows.enumerated() {
+        snap.chromeItems[row.id] = ExactSceneChromeItem(
+          node: row.id, route: 20, header: 21, ordinal: UInt32(i), flags: 1 << 17 | row.flags,
+          results: 60)
+        snap.store.texts[UInt64(SceneTable.chromeitem.rawValue) << 32 | UInt64(row.id)] = row.spec
+      }
+      session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+    }
+    let (deck, stats, cards) = ("4:Deck0:0:", "5:Stats0:0:", "5:Cards0:0:")
+    let selected: UInt32 = 1 << 9
+    snap.kids[21] = (kids ?? []) + [60]
+    tabs([(61, deck, selected), (62, stats, 1 << 1), (63, cards, 0)])
+    guard let control = item.titleView as? UISegmentedControl else {
+      return check(false, "missing title segments")
+    }
+    check(
+      (0..<control.numberOfSegments).map { control.titleForSegment(at: $0) }
+        == ["Deck", "Stats", "Cards"], "title segments lost a tab")
+    check(
+      control.selectedSegmentIndex == 0 && !control.isEnabledForSegment(at: 1)
+        && control.isEnabledForSegment(at: 2), "title segments lost their state")
+    check(item.title == "Detail", "title segments took the title from Back")
+    check(control.accessibilityLabel == "Detail", "title segments lost their name")
+    check(item.leftBarButtonItems == buttons, "a tab became a bar button")
+    session.pressed.removeAll()
+    func choose(_ index: Int) {
+      control.selectedSegmentIndex = index
+      // Without an application the control sends nothing itself.
+      for action in control.actions(forTarget: control, forControlEvent: .valueChanged) ?? [] {
+        _ = control.perform(NSSelectorFromString(action))
+      }
+    }
+    choose(2)
+    check(
+      session.pressed.map(\.0) == [63] && control.selectedSegmentIndex == 0,
+      "a segment moved before the app chose it")
+    snap.labelled = [60]
+    tabs([(61, deck, 0), (62, stats, 0), (63, cards, selected)])
+    check(
+      item.titleView === control && control.selectedSegmentIndex == 2
+        && control.isEnabledForSegment(at: 1), "title segments missed the published choice")
+    check(control.accessibilityLabel == "Views", "title segments lost the list's name")
+    snap.blockedTargets = [61]
+    choose(0)
+    check(session.pressed.count == 1, "a blocked segment dispatched a press")
+    snap.blockedTargets = []
+    for (spec, title, name) in [
+      ("0:4:star9:Favourite", nil, "Favourite"), ("5:Stats0:0:", "Stats", nil),
+    ] as [(String, String?, String?)] {
+      tabs([(61, deck, 0), (62, spec, 0), (63, cards, selected)])
+      check(
+        control.titleForSegment(at: 1) == title
+          && control.imageForSegment(at: 1)?.accessibilityLabel == name,
+        "a segment kept its old icon or text")
+    }
+    if #available(iOS 27.1, *), let owner = session.controllers[2] {
+      // Arranged panes choose the title's size. The tabs have no other place.
+      let panes = ArrangementBar()
+      session.arrangementOwner = owner
+      panes.apply(
+        ArrangementSettings(layout: "horizontal", title: "large"), to: owner, primary: nil,
+        secondary: nil)
+      session.applyNavigationChrome(changed: true, coverage: [])
+      check(
+        item.titleView === control && item.largeTitleDisplayMode == .always,
+        "arranged panes hid the title segments")
+      panes.release(owner)
+      session.arrangementOwner = nil
+      session.applyNavigationChrome(changed: true, coverage: [])
+    }
+    // A leading title takes the same view in turn.
+    snap.kids[21] = kids
+    snap.chromes[20]?.title_mode = 2
+    session.applyNavigationChrome(changed: true, coverage: [])
+    check(item.titleView != nil && item.titleView !== control, "missing leading heading")
+    snap.chromes[20] = chrome
+    snap.kids[21] = (kids ?? []) + [60]
+    session.applyNavigationChrome(changed: true, coverage: [])
+    let returned = item.titleView as? UISegmentedControl
+    check(returned?.selectedSegmentIndex == 2, "title segments did not return")
+    snap.kids[21] = kids
+    session.applyNavigationChrome(changed: true, coverage: [])
+    check(item.titleView === module, "title segments kept a module's title view")
+    item.titleView = nil
+    for id: UInt32 in 60...63 { (snap.chromeItems[id], snap.kids[id]) = (nil, nil) }
+    session.pressed.removeAll()
+  }
+
   static func checkTitles(_ session: SessionView, _ bar: UINavigationBar, _ item: UINavigationItem)
   {
     guard let snap = session.snapshot else { fatalError() }
@@ -733,5 +829,6 @@ extension ChromeBarItemsMain {
     checkGround(session, snap, item)
     checkButtonOwners()
     checkLeadingTitle(session, snap, item)
+    checkTitleSegments(session, snap, item)
   }
 }

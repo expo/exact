@@ -652,6 +652,10 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
         let source = if let Some(library) = library {
             write(dir, "RustModule.kt", library::KOTLIN)?;
             sources += 1;
+            if library.has_streams() {
+                write(dir, "RustStream.kt", library::STREAM_KOTLIN)?;
+                sources += 1;
+            }
             Some(library.kotlin())
         } else {
             bindings(&schema, &pkg, None)?

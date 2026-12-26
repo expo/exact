@@ -705,6 +705,24 @@ fn a_geometry_read_of_an_id_no_element_has_is_named() {
     assert!(messages(&src)[0].ends_with("give the element `id=\"nowhere\"`"));
 }
 
+#[test]
+fn a_language_read_of_an_id_no_element_has_names_what_it_answers() {
+    let app = |id: &str| {
+        let read = format!("  state lang = \"\"\n  action look\n    lang = langOf(\"{id}\")\n");
+        let view = "  view\n    column lang=\"ja\" id=\"quote\"\n      button \"Look\" press=look\n        text lang\n";
+        format!("component App\n{read}{view}")
+    };
+    assert_eq!(warned(&app("quote")), []);
+    let src = app("quotes");
+    assert_eq!(warned(&src), [(GEOMETRY.to_string(), 4)]);
+    let m = &messages(&src)[0];
+    assert!(
+        m.contains("the read answers the page's language on every host"),
+        "{m}"
+    );
+    assert!(m.contains("did you mean `langOf(\"quote\")`?"), "{m}");
+}
+
 /// What the compiler cannot see through is given the benefit of the doubt: a
 /// computed id anywhere, a computed read, a prop a caller fills.
 #[test]
