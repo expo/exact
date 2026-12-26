@@ -227,6 +227,7 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
         exact_apple_tool::build::haptics::cues(swift);
         swift.push_str(include_str!("../swift/Haptics.swift"));
     }
+    swift_sources!(swift; selected.press_cues => [include_str!("../swift/PressCues.swift")]);
     hooks! { swift, selected.press_cues;
         @MainActor "cueMacPress(_ host: SessionView, _ event: NSEvent)" => "HapticFeedback.press(host, event)";
     }

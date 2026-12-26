@@ -253,6 +253,8 @@ fn a_press_links_only_the_look_and_cues_that_its_plan_has() {
             ("CABasicAnimation(keyPath: path)", look),
             ("enum MotionPressFlag", look),
             ("HapticFeedback.press(host, event)", press),
+            // The scene of an app without a cue on an element has no such row.
+            ("ExactScenePressCue", press),
             ("let takeHapticCommands = ", action),
             ("enum HapticCue", press || action),
         ] {
