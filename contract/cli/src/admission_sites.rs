@@ -45,7 +45,7 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
                 EventKind::Keyup => "does not send `keyup`",
                 _ => continue,
             };
-            let site = AdmissionSite::Handler(NodesId(index as u32), id);
+            let site = AdmissionSite::Handler(exact_plan::NodesId(index as u32), id);
             uses.push((site, format!("Android {sends}, so this action never runs, even with a hardware keyboard. Offer the same action as a button, or as `submit` on a field.")));
         }
         for id in node.bindings.iter() {
@@ -60,7 +60,7 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
                 Some(())
             });
             if plays || known.is_none() {
-                let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
+                let site = AdmissionSite::NodeBinding(exact_plan::NodesId(index as u32), id);
                 let message = if style == StyleId::Animation {
                     "Android does not play `animation`. The view shows its resting styles. To animate a change of `opacity`, `scale` or `translate`, use `transition`."
                 } else {
@@ -112,7 +112,7 @@ pub fn binding_declarations(
         return uses;
     }
     for (index, node) in plan.nodes.iter().enumerate() {
-        let owner = NodesId(index as u32);
+        let owner = exact_plan::NodesId(index as u32);
         for id in node.bindings.iter() {
             if sites.contains(&Binding(id)) || sites.contains(&NodeBinding(owner, id)) {
                 uses.push((Some(owner), id));
@@ -166,7 +166,7 @@ fn middle_ellipsis_refusals(
     let mut errors = Vec::new();
     for (index, node) in plan.nodes.iter().enumerate() {
         let asks = node_bindings(plan, &node).any(|b| cuts_middle(plan, &b));
-        if !asks || draws && plain_line(plan, NodesId(index as u32), &leaf) {
+        if !asks || draws && plain_line(plan, exact_plan::NodesId(index as u32), &leaf) {
             continue;
         }
         let message = if draws {
@@ -430,6 +430,7 @@ pub(crate) fn check_saved_host_support(
     errors.extend(middle_ellipsis_refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
     errors.extend(value_refusals(plan, target, None));
+    errors.extend(group_drop_refusals(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -463,6 +464,30 @@ fn route_result_refusal(
         message: format!("`{target}` cannot deliver `result=` on push or back. Open a visit-local `dialog` and pass the action directly."),
         span: sites.and_then(|s| s.actions.get(row.action.0 as usize)).map_or(Span::default(), |a| a.span),
     }.into())
+}
+
+/// Only the lists of iOS and macOS lift their selected rows together.
+fn group_drop_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    let refusal = |(index, node): (usize, exact_plan::NodesRow)| {
+        let drops = |id: &_| plan.handler(*id).event == exact_plan::EventKind::Reorderdrop;
+        let id = node.handlers.iter().find(drops)?;
+        if !exact_core_plan::lists::drops_several(plan, &node) {
+            return None;
+        }
+        let name = plan.str(plan.action(plan.handler(id).action).name);
+        let site = exact_core_plan::AdmissionSite::Handler(exact_plan::NodesId(index as u32), id);
+        let source = map.and_then(|m| m.admission_source(plan, site));
+        let refusal = contract_lower::LowerError {
+            id: "lower-handler-type",
+            span: source.map_or(Span::default(), |(_, span)| span),
+            message: format!("`{target}` moves one row at a time, so `reorderdrop={name}` cannot take `string[]`. Take the key of the row, `action {name}(key: string, before: string?)`, or target iOS or macOS."),
+        };
+        Some(refusal.into())
+    };
+    if matches!(target, "ios" | "macos") {
+        return Vec::new();
+    }
+    plan.nodes.iter().enumerate().filter_map(refusal).collect()
 }
 
 fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
@@ -537,6 +562,7 @@ impl SourceMap {
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         errors.extend(value_refusals(full, target, Some(map)));
+        errors.extend(group_drop_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
@@ -854,7 +880,7 @@ impl SourceMap {
                     continue;
                 }
                 // A shared child can bubble to each call site, including slot fills.
-                owners.insert(NodesId(index as u32));
+                owners.insert(exact_plan::NodesId(index as u32));
                 owners.extend(mounts.ancestors(&node));
             }
             for &owner in owners.difference(&forms) {

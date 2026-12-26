@@ -722,6 +722,7 @@ fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<Reorde
                 key,
                 y,
                 height,
+                selected: false,
             });
         }
         slots.sort_by_key(|s| s.logical_index);
@@ -739,6 +740,7 @@ fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<Reorde
             content_extent,
             total_count,
             slots,
+            several: false,
         });
     }
     let handle_count = read_u32(&mut off)? as usize;

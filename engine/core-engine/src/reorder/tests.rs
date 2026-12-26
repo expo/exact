@@ -251,6 +251,84 @@ fn moves_gamma(source: &str) {
     );
 }
 
+#[cfg(exact_list_selection)]
+#[test]
+fn a_grip_of_a_selected_row_moves_the_selection_in_one_write() {
+    let source = r#"component App:
+  state rows = ["A", "B", "C", "D", "E"]
+  state selected = ["B", "D"]
+  state drops = 0
+  action move(keys: string[], before: string?, e: ReorderEvent):
+    let rest = rows.filter(row => !keys.includes(row))
+    let at = match before { case some(row) => rest.indexOf(row), case none => rest.length }
+    rows = rest.slice(0, at).concat(keys).concat(rest.slice(at, rest.length))
+    drops = drops + 1
+  view:
+    column:
+      list id="rows" testId="rows" virtualized=true bind=selected reorderdrop=move estimated-item-height=40 height=400:
+        for row in rows key=row:
+          column height=40 testId=row:
+            box reorderFor="rows" width=24 height=24
+            text row
+      text `${rows.join(" ")} ${drops} ${selected.join(" ")}` testId="log"
+"#;
+    let one = source
+        .replace("keys: string[], ", "key: string, ")
+        .replace("    let rest", "    let keys = [key]\n    let rest");
+    for (source, lifted, log) in [
+        (source, "B D", "B D A C E 1 B D"),
+        (&one, "", "B A C D E 1 B D"),
+    ] {
+        let mut inputs = host();
+        inputs.column = exact_core_plan::StyleColumn::Ios;
+        let plan = alloc::rc::Rc::new(contract::compile(source).expect("compile"));
+        let mut host = crate::failure_tests::Host {
+            engine: CoreEngine::new(&plan, 1, inputs).unwrap(),
+            scene: Default::default(),
+            last: None,
+        };
+        host.engine.open("/").unwrap();
+        host.apply(&crate::failure_tests::Op::Present);
+        let lifts = |scene: &exact_scene::Snapshot| {
+            let tables = scene.tables();
+            let rows = tables.sides.reorders.values();
+            let rows = rows.filter(|(row, _)| row.role == 1 && row.flags & 2 != 0);
+            rows.map(|(_, key)| key.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(lifts(&host.scene), lifted);
+        let drop = |host: &mut crate::failure_tests::Host, payload: &str| {
+            let list = host.node("rows");
+            let generation = host.scene.item(list).unwrap().node.generation;
+            let input = Event::Native {
+                target: Target::new(host.scene.header.revision, list, generation),
+                kind: NativeEvent::ReorderDrop,
+                request: 0,
+                value: payload.into(),
+            };
+            assert_eq!(host.engine.post(input), Verdict::Queued);
+            let verdict = host.engine.run();
+            host.apply(&crate::failure_tests::Op::Present);
+            verdict
+        };
+        let shown = |host: &mut crate::failure_tests::Host| {
+            let log = u64::from(host.node("log"));
+            host.scene.tables().sides.texts[&log].1.to_string()
+        };
+        assert_eq!(
+            drop(&mut host, r#"["B","A","rows","rows"]"#),
+            Verdict::Accepted
+        );
+        assert_eq!(shown(&mut host), log);
+        assert_eq!(lifts(&host.scene), lifted);
+        // The rows are where the drop puts them.
+        let verdict = drop(&mut host, r#"["B","A","rows","rows"]"#);
+        assert_eq!(verdict, Verdict::Dropped);
+        assert_eq!(shown(&mut host), log);
+    }
+}
+
 #[test]
 fn grouped_reorder_admission_requires_section_measurement() {
     use exact_core_plan::{AdmissionHost as Host, StyleColumn};
