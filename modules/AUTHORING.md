@@ -56,15 +56,20 @@ reinstalls the bundle and relaunches the app. Press Read again to see
 save. Exact names the file and links a new executable.
 
 Reuse lasts for one run of `exact dev`. It covers plain Swift providers,
-including shared Apple sources, and one self-contained Swift library in
+including shared Apple sources, and one Swift library in
 `ios/SDK/<Product>/`. Use SwiftPM’s default source layout with Swift files
 only. For example, import `MeterKit` in `Meter.swift` and return
 `reading()` from `read`. Changing the string in
 `ios/SDK/MeterKit/Sources/MeterKit/Reading.swift` triggers a new link even
 when the provider and `modules/Package.resolved` stay the same.
 
-Exact links on every save for packages with dependencies, custom target
-paths, exclusions, build settings or resources. It builds a library that
+The library can depend on packages from Git, such as SQLiteData.
+[Pin them](#pin-swift-dependencies) in `modules/Package.resolved`. A changed
+pin triggers a new link.
+
+Exact links on every save for a library that depends on a package at a
+local path, uses a build plugin or has custom target paths, exclusions,
+build settings or resources. It builds a library that
 uses `#filePath` or another source location directive in place so it sees
 the original paths. Toolchain and Rust providers, frameworks, resource
 bundles and inputs Exact cannot verify also require a new link.
@@ -906,7 +911,7 @@ bytes. To discard the pick, also declare `requires fs.write`, grant
 
 On macOS, a Swift provider can read files dropped from Finder on a view with
 `dropAccept="x-exact/file"`. Use the same `withFile` and `readFile` calls. Pass
-a path from the drop action's `e.files`, declare `requires fs.read` and grant
+the `path` of a file in the drop action's `e.files`, declare `requires fs.read` and grant
 `"fs.read app:/tmp"`.
 
 Leave out the `removeFile` step on macOS. `exact check macos` refuses a provider
@@ -1292,9 +1297,21 @@ module’s later calls in that session fail too. Save files under
 directory first.
 
 Arguments and results are those of a Linux operation, as in
-`type Page = { rows: Row[], best: Row? }`. A result has no bytes or enums. Views,
-streams, published values and `present` operations need a provider in the
-host’s own folder, if that host has them.
+`type Page = { rows: Row[], best: Row? }`. A result has no enums.
+
+On Android, `bytes` can also be an argument, a result, or part of a result,
+as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust they are a
+`Vec<u8>`. Call such an operation from `app.ts`, where they are a
+`Uint8Array`, because Contract has no bytes. A call copies its bytes several
+times within the 64 MiB of memory that `app.ts` has. On an Android 16 emulator,
+1 MB crossed to a module and back, and 3 MB was too much. Keep a larger file
+under `context.data_dir()` and pass its name. On iOS and macOS, a module whose
+operations use `bytes` needs a provider in Swift. Linux and Windows refuse such
+a module, because `app.ts` cannot call a module there.
+
+A provider in Rust can [send a stream](#send-a-stream-from-rust) on Android. On
+other hosts, streams need a provider in the host’s own folder, if that host has
+them. So do views, published values and `present` operations on every host.
 
 The build needs [Rust](https://rustup.rs) and the target
 `aarch64-apple-ios`, `aarch64-apple-ios-sim` for the simulator,
@@ -1376,6 +1393,130 @@ minimum against the API bounds alone.
 On Windows, restage the host pack after changing the minimum.
 If a library needs a higher API than the app supports, select a compatible
 version of the library or raise the app minimum and rebuild.
+
+### Send a stream from Rust
+
+On Android, a provider in `rust/` can keep one connection open and send what
+arrives to the page. On iOS and macOS, write the stream in Swift. On Windows,
+the same Rust works in `windows/lib.rs`, without other crates. Linux has no
+streams. The check names a stream that a host refuses.
+
+Declare the stream in `modules/room/module.contract`, with what happens when
+messages arrive faster than the page takes them:
+
+```text
+type Message = { number: number, text: string }
+module:
+  stream messages(room: string): Message lossless(32)
+  async post(text: string) -> unit
+```
+
+| Policy | When the page has not taken the values before |
+|---|---|
+| `lossless(32)` | `send` waits while 32 values wait. On Android one more can be on its way to the page. |
+| `loss-tolerant(32)` | The oldest of 32 waiting values gives way. |
+| `latest-value` | Only the newest value waits. The page takes one for each frame at most. |
+
+In `modules/room/rust/lib.rs`, the function of a stream takes a `Sender`. Return
+soon, because the module’s other calls wait for it, and send the values from a
+thread. This provider reads lines from a server on your computer, which the
+device reaches after `adb reverse tcp:7000 tcp:7000`.
+
+```rust
+use super::api::{Context, Message, MessagesArgs, Operations, PostArgs, Sender};
+use std::{
+    io::{BufRead, BufReader, Write},
+    net::{Shutdown, TcpStream},
+    thread,
+};
+
+const SERVER: &str = "127.0.0.1:7000";
+
+#[derive(Default)]
+pub struct Provider {
+    connection: Option<TcpStream>,
+}
+
+impl Operations for Provider {
+    fn messages(
+        &mut self,
+        _: &Context,
+        args: MessagesArgs,
+        sender: Sender<Message>,
+    ) -> Result<(), String> {
+        let connect = || {
+            let mut connection = TcpStream::connect(SERVER)?;
+            writeln!(connection, "join {}", args.room)?;
+            Ok((connection.try_clone()?, connection.try_clone()?, connection))
+        };
+        let (writing, closing, reading) = connect().map_err(|e: std::io::Error| e.to_string())?;
+        self.connection = Some(writing);
+        // The thread waits for the socket, so closing the page has to end that wait.
+        sender.on_close(move || {
+            let _ = closing.shutdown(Shutdown::Both);
+        });
+        thread::spawn(move || {
+            for (index, line) in BufReader::new(reading).lines().enumerate() {
+                let Ok(text) = line else { break };
+                let number = index as f64 + 1.0;
+                if sender.send(Message { number, text }).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(())
+    }
+
+    fn post(&mut self, _: &Context, args: PostArgs) -> Result<(), String> {
+        let connection = self.connection.as_mut().ok_or("no room is open")?;
+        writeln!(connection, "{}", args.text).map_err(|e| e.to_string())
+    }
+}
+```
+
+The page opens the stream as a resource, and other calls of the module run
+while it is open:
+
+```contract
+use messages, post, Message from "local/room"
+
+component App:
+  resource message = messages(room="birds") as shape Message
+  action greet:
+    post(text="hello")
+  view:
+    column:
+      if current(message):
+        text `${message.number}: ${message.text}`
+      button "Say hello" press=greet
+```
+
+When the page closes the resource, or the session ends, `send` fails and each
+function given to `on_close` runs once. `closed()` says whether that has
+happened. The stream ends when the last `Sender` is dropped, also by a panic in
+its thread, and the resource keeps the last value. A stream has failed if it
+ends without a value, if its function returns an `Err`, or if it sends an
+infinite number or NaN.
+
+Android 15 and later
+[restrict the network](https://developer.android.com/about/versions/15/behavior-changes-all#background-network-access)
+of an app that has left the screen. Its sockets close some seconds later, and
+the stream above stays silent from then on. Open it only while the page shows,
+so that it connects again when the user returns:
+
+```contract
+use messages, Message from "local/room"
+
+type Page = { visibilityState: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  resource message = messages(room="birds") when page.visibilityState == "visible" as shape Message else empty()
+  view:
+    column:
+      if current(message):
+        text `${message.number}: ${message.text}`
+```
 
 ### Approve Android library declarations
 
@@ -3413,6 +3554,12 @@ For camera capture, supply a localized, nonblank purpose in
 Ask for access from the foreground request. For example, call
 `try await self.context.request(.camera, for: call)` in Swift or
 `context.requestPermission("android.permission.CAMERA")` in Kotlin.
+
+In Kotlin, `requestPermission` returns `false` when access is denied. It
+throws `SecurityException` if Android interrupts the request without an
+answer, and the call fails unless you catch it. To report that case, catch
+the exception and return your own result, such as `"unanswered"` from an
+operation declared `-> string`.
 
 On Apple, `media.microphone` needs a nonblank purpose in
 `apple.permissions.NSMicrophoneUsageDescription`, and `photos.library`

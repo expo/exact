@@ -206,6 +206,22 @@ fn declared_split_regression_publication() {
             .replace("          button \"Back\"", "          button \"Other\" press=other\n          button \"Back\"")
             .replace("button `${count}`", "button `${splitCollapsed(nav, \"one\")}`"),
         "split-widths" => include_str!("split-widths.contract").to_owned(),
+        "split-live" => include_str!("split-live.contract").to_owned(),
+        "split-live-bounded" => include_str!("split-live.contract")
+            .replace("width=320 minWidth", "width=320 minPane=200 maxPane=400 minWidth"),
+        // Two lists, each a column, that ask for the slider's width.
+        nested @ ("split-live-nested" | "split-live-nested-bounded") => {
+            let source = include_str!("split-live.contract")
+                .replace("    detail \"/detail\"", "    middle \"/middle\" split width=200 minWidth=600 render=build:\n      detail \"/middle/detail\"")
+                .replace("        if visit.name == \"detail\":", "        if visit.name == \"middle\":\n          column navigationKey=`${visit.id}` navigationSplit=inner position=\"absolute\" inset=0 testId=\"middle\":\n            text \"Middle\"\n        if visit.name == \"detail\":")
+                .replace("  action follow", "  derive inner = wide > 0 ? `${wide}` : \"none\"\n  action follow")
+                .replace("push(nav, \"/detail\")", "push(push(nav, \"/middle\"), \"/middle/detail\")");
+            if nested == "split-live-nested" {
+                source
+            } else {
+                source.replace("width=200 minWidth", "width=200 minPane=200 maxPane=400 minWidth")
+            }
+        }
         "shared-root" => EMPTY_TABS.replacen("split Two ", "split One ", 1),
         // Share every arm, including the fallback, so no inline visit supplies a navigation key.
         "shared-stack" => EMPTY_TABS

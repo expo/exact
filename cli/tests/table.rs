@@ -1007,26 +1007,26 @@ fn ios_style_findings_locate_only_refused_declarations() {
 #[test]
 fn module_refusals_locate_only_the_calls_that_contribute_to_each_key() {
     let entry = r#"// A clipboard action for café notes.
-use readText, writeHtml as copy, writeText, ClipboardText from "@exact/clipboard"
+use writeHtml as style, writeHtml as copy, writeText from "@exact/clipboard"
 use status, Availability from "instrument"
 use CopyButton from "./copy.contract"
 component App:
   resource availability = status() as shape Availability
-  mutation pasted as shape ClipboardText
+  mutation styled as shape string
   mutation copied as shape string
-  action paste:
-    send pasted = readText()
+  action first:
+    send styled = style(html="first")
   action save:
     send copied = copy(html="entry")
     writeText(text="allowed")
   view:
     column:
-      button "Paste" press=paste
+      button "Style" press=first
       button "Copy" press=save
       CopyButton()
       CopyButton()
 "#;
-    let child = r#"use readText, writeHtml from "@exact/clipboard"
+    let child = r#"use writeHtml from "@exact/clipboard"
 component CopyButton:
   mutation copied as shape string
   action save:
@@ -1040,18 +1040,18 @@ component CopyButton:
         ("package.json", br#"{"dependencies":{"instrument":"1.0.0"}}"#),
         ("node_modules/instrument/package.json", br#"{"name":"instrument","version":"1.0.0","exports":"./exact.json"}"#),
         ("node_modules/instrument/exact.json", br#"{"kind":"interface","name":"instrument","version":"1.0.0","shapes":{"Availability":{"label":"string"}},"names":[{"source":"status","answers":"Availability"}]}"#),
-        ("app.json", br#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/clipboard","instrument"],"grants":["clipboard.write","clipboard.read"]}"#.as_slice()),
+        ("app.json", br#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/clipboard","instrument"],"grants":["clipboard.write"]}"#.as_slice()),
     ];
     let call = |file, source: &str, name: &str| {
         let start = source.find(&format!("{name}(")).unwrap();
         (file, start, start + name.len())
     };
-    let read = call("app.contract", entry, "readText");
+    let first = call("app.contract", entry, "style");
     let write = call("app.contract", entry, "copy");
     let child_write = call("copy.contract", child, "writeHtml");
     let at = entry.find("resource availability").unwrap();
     let resource = ("app.contract", at, at + "resource".len());
-    let sends = [read, write, child_write];
+    let sends = [first, write, child_write];
     for host in ["--strict", "ios", "macos", "android"] {
         let (out, _) = run(&format!("exact check {host} app.contract"), &files);
 
@@ -1061,7 +1061,7 @@ component CopyButton:
             ("resource.modules", &[resource][..]),
             (
                 "completion.modules",
-                &[resource, read, write, child_write][..],
+                &[resource, first, write, child_write][..],
             ),
         ] {
             let findings = if host == "ios" && key == "send.modules" {

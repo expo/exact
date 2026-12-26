@@ -674,6 +674,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let mut grips = std::collections::BTreeSet::new();
     let mut photo_scales = std::collections::BTreeSet::new();
     let mut gestured = std::collections::BTreeSet::new();
+    let mut panes = std::collections::BTreeSet::new();
     let page = metadata::has_page(app.payload.as_ref());
     let hints = hints::named(p);
     // Linux shows the resting style, so it draws no row of a hover or focus look.
@@ -788,6 +789,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         .into(),
                 );
             }
+        }
+        let has = |prop| {
+            (n.bindings.iter().map(|id| p.binding(id)))
+                .any(|b| b.kind == BindingKind::Prop && b.id == prop as u16)
+        };
+        if has(PropId::NavigationKey) && !has(PropId::NavigationBack) {
+            panes.extend(n.bindings.iter().map(|id| id.0));
         }
         for prop in n
             .bindings
@@ -1127,8 +1135,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 }
                 if prop == NavigationSplit
                     && !p.route_splits.is_empty()
-                    && exact_core_plan::literal_value(p, &b)
-                        .is_some_and(|v| v.as_str() == Some("placeholder"))
+                    && (panes.contains(&(index as u32))
+                        || exact_core_plan::literal_value(p, &b)
+                            .is_some_and(|v| v.as_str() == Some("placeholder")))
                 {
                     continue;
                 }

@@ -47,6 +47,8 @@ component App
     (engine, scene)
 }
 
+// AppKit shows a sheet in a window of its own and reports it with `update_sheet`.
+#[cfg(not(exact_host_appkit))]
 #[test]
 fn caltrain_cover_and_sheet_clear_once() {
     let (mut engine, mut scene) = routed_owners();

@@ -95,6 +95,7 @@ fn app_http_sends_a_body_once_and_refuses_each_seed() {
             .arg(host.join("HttpTransport.kt"))
             .arg(host.join("PlatformHttpEngineBackend.kt"))
             .arg(host.join("ibex/AppUploadStub.kt"))
+            .arg(host.join("ibex/AppDownloadStub.kt"))
             .arg(root.join("tests/jvm/AppHttpTest.kt"))
             .arg("-d")
             .arg(&jar),

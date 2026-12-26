@@ -828,6 +828,8 @@ component App
     }
 }
 
+// With native dialogs the sheet takes the size that its host reports.
+#[cfg(not(all(exact_native, exact_dialogs)))]
 #[test]
 fn modal_content_fits_after_padding_and_reservations() {
     // Chromium, with the same 4px reservation inside a 600px border box.

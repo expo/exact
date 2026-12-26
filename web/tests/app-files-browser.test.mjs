@@ -164,11 +164,11 @@ test('a file drop reaches only the nearest mounted receiver when the picker load
   action toggle:
     shown = !shown
   action got(zone: string, e: DragEvent):
-    let detail = zone + " " + e.files.join(",") + " " + e.types.join(",") + " " + e.offsetX.toString() + "," + e.offsetY.toString()
+    let detail = zone + " " + e.files.map(f => f.path).join(",") + " " + e.types.join(",") + " " + e.offsetX.toString() + "," + e.offsetY.toString()
     result = detail + " " + e.clientX.toString() + "," + e.clientY.toString() + (e.shiftKey && !e.ctrlKey && e.altKey && !e.metaKey ? " shift-alt" : "")
     match first(e.files)
       case some(p)
-        saveFile("files", p, "copy.txt")
+        saveFile("files", p.path, "copy.txt")
       case none
   view:
     column:

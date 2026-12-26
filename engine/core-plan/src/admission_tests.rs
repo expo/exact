@@ -702,6 +702,36 @@ fn android_takes_a_cards_delete_and_no_authored_swipe_group() {
     }
 }
 
+/// LLP 1263.004 D14: only Android reports a row's swipe, and it reports nothing else as `toggle`.
+#[test]
+fn a_swipes_toggle_is_named_on_each_host_that_does_not_report_it() {
+    use AdmissionHost::*;
+    let row = "column delete=go toggle=changed:\n        text \"Card\"";
+    let popover = "column id=\"menu\" popover=\"auto\" toggle=changed:\n        text \"Menu\"";
+    for (view, host, refused) in [
+        (row, AndroidCanvas, None),
+        (row, UIKit, Some("handlers.swipe-toggle")),
+        (row, AppKit, Some("handlers.swipe-toggle")),
+        (row, Gtk, Some("handlers.event.toggle")),
+        (popover, AndroidCanvas, Some("handlers.toggle-target")),
+        (popover, UIKit, Some("handlers.toggle-target")),
+        (popover, Gtk, Some("handlers.event.toggle")),
+    ] {
+        let source = format!(
+            "component App:\n  state shown = false\n  action go:\n    shown = false\n  action changed(e: ToggleEvent):\n    shown = e.newState == \"open\"\n  view:\n    column width=390 height=600:\n      {view}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(presentation::has_swipe_toggles(&plan), view == row);
+        let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+        let named = report.missing.keys().filter(|k| k.contains("toggle"));
+        assert_eq!(
+            named.map(String::as_str).collect::<Vec<_>>(),
+            refused.into_iter().collect::<Vec<_>>(),
+            "{view}"
+        );
+    }
+}
+
 #[test]
 fn android_open_url_and_share_need_the_command_drain() {
     let compile = |command: &str| {
@@ -1069,6 +1099,39 @@ component App
 
 #[cfg(exact_native)]
 #[test]
+fn a_native_drop_target_takes_one_type_of_the_app() {
+    for (accepted, gap) in [
+        ("x-exact/card", None),
+        ("x-exact/card, x-exact/note", Some(&1)),
+        ("x-exact/card ", Some(&1)),
+        ("X-Exact/card", Some(&1)),
+        ("files", Some(&1)),
+        ("image/*, .csv", Some(&1)),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state got = false
+  action take:
+    got = true
+  view:
+    column dropAccept="{accepted}" drop=take:
+      text `${{got}}`
+"#
+        ))
+        .unwrap();
+        for host in [
+            AdmissionHost::UIKit,
+            AdmissionHost::AppKit,
+            AdmissionHost::AndroidCanvas,
+        ] {
+            let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+            assert_eq!(missing.get("value.prop.dropAccept"), gap, "{accepted}");
+        }
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
 fn a_canvas_asks_for_a_text_keyboard_or_none_and_a_view_for_no_keyboard() {
     let missing = |tag, mode| {
         let plan = contract::compile(&format!(
@@ -1360,6 +1423,45 @@ component App:
             .for_page_target("android")
             .is_err()
     );
+}
+
+#[test]
+fn an_android_host_links_the_key_route_for_a_tab_stop_that_hears_keys() {
+    // The key route, and the canvas that opens the software keyboard.
+    for (body, links) in [
+        ("canvas tabindex=0 keydown=hear", (true, false)),
+        (
+            "canvas tabindex=0 keydown=hear inputmode=\"text\"",
+            (true, true),
+        ),
+        ("view tabindex=0 keydown=hear", (true, false)),
+        ("view keydown=hear", (false, false)),
+        ("canvas tabindex=0", (false, false)),
+        (
+            "input keydown=hear tabindex=0 inputmode=\"text\" aria-label=\"A\"",
+            (false, false),
+        ),
+    ] {
+        let plan = |stop: &str| {
+            contract::compile(&format!(
+            "component App:\n  state last = \"\"\n  action hear(k: string):\n    last = k{stop}\n  view:\n    column:\n      {body}\n"
+        ))
+        .unwrap()
+        };
+        let quiet = plan("");
+        assert_eq!(
+            (routes_keys(&quiet), canvas_keyboard(&quiet)),
+            links,
+            "{body}"
+        );
+        // The route carries `stopPropagation()` for any key.
+        let stops = plan("\n    stopPropagation()");
+        assert_eq!(
+            (routes_keys(&stops), canvas_keyboard(&stops)),
+            (true, links.1),
+            "{body}"
+        );
+    }
 }
 
 #[test]

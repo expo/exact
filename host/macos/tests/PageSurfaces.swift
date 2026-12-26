@@ -1,8 +1,8 @@
 @MainActor final class Toolbar {
   let toolbar = NSToolbar(identifier: "zoom")
   var empty = false
-  func sync(items: [Int], showBack: Bool, search: Int? = nil) {
-    empty = items.isEmpty && !showBack && search == nil
+  func sync(items: [Int], showBack: Bool, search: Int? = nil, segments: [Int]) {
+    empty = items.isEmpty && !showBack && search == nil && segments.isEmpty
   }
 }
 

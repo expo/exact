@@ -286,11 +286,12 @@ impl CoreLeaf {
                 // The handle is 44 dp high (m3.material.io/components/sliders/specs), in a touch target of 48.
                 #[cfg(exact_android_slider)]
                 let h = if k == LayoutKind::Range { 48 * 64 } else { h };
-                // The sizes of a regular `NSButton` checkbox and `NSStepper`.
+                // The sizes of a regular `NSButton` checkbox, `NSStepper` and `NSColorWell`.
                 #[cfg(exact_host_appkit)]
                 let [w, h] = match k {
                     LayoutKind::Checkbox => [16 * 64; 2],
                     LayoutKind::Stepper => [20 * 64, 24 * 64],
+                    LayoutKind::Color => [48 * 64, 24 * 64],
                     _ => [w, h],
                 };
                 #[cfg(exact_switch_control)]

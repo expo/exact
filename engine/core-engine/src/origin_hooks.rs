@@ -7,7 +7,6 @@ use exact_core::scene_delta::ReaderProjection;
 use exact_core_plan::{ActionHook, MAX_CLOCK};
 use exact_plan::Value;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 /// The `lang` of an element, or of the nearest element around it that has one.
@@ -198,14 +197,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return [0., top];
         }
         let offset = numbers.scroll_offset(id);
-        let horizontal = offset != 0.
-            && session
-                .core()
-                .computed_style(id)
-                .is_some_and(|style| style.horizontal_scroll());
-        match horizontal {
-            true => [offset, 0.],
-            false => [0., offset],
+        let core = session.core();
+        let [horizontal, left] = core.computed_style(id).map_or([false; 2], |style| {
+            [style.horizontal_scroll(), style.scrolls_left()]
+        });
+        // The children lie to the right of the left edge that a host scrolls from.
+        let end = || {
+            core.scroll_port(id)
+                .map_or(0., |port| port.horizontal_maximum)
+        };
+        match (horizontal, left) {
+            (true, true) => [end() - offset, 0.],
+            (true, false) => [offset, 0.],
+            (false, _) => [0., offset],
         }
     }
 
@@ -404,15 +408,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_ref().ok_or(Verdict::Ended)?;
         let eligible = |slot: exact_core::SlotId| {
             let (kind, site) = self.view.sites.site(session.core(), slot)?;
-            #[cfg(any(not(exact_core_product), exact_date_input))]
+            #[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
             let accepts = matches!(
                 kind,
                 exact_scene::Kind::Field
                     | exact_scene::Kind::Date
                     | exact_scene::Kind::Time
                     | exact_scene::Kind::DateTimeLocal
+                    | exact_scene::Kind::Color
             );
-            #[cfg(not(any(not(exact_core_product), exact_date_input)))]
+            #[cfg(not(any(not(exact_core_product), exact_date_input, exact_color_input)))]
             let accepts = kind == exact_scene::Kind::Field;
             if !accepts {
                 return None;

@@ -223,6 +223,7 @@ fn apps_shop_auto_promotes_to_tier2_without_stress_lab_while_hello_and_notes_sta
     let glyphs = [
         "apple/swift/GlyphTextView.swift",
         "apple/selection/GlyphLayout.swift",
+        "apple/selection/GlyphInks.swift",
     ];
     for file in glyphs {
         assert!(

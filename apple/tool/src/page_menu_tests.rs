@@ -386,3 +386,180 @@ fn rows_and_a_button_share_a_menu_that_is_mounted_with_them() {
         }
     }
 }
+
+const SUBMENU: &str = r#"component App:
+  state picked = ""
+  action move(deck: string):
+    picked = deck
+  view:
+    main:
+      column:
+        button "Actions" popovertarget="card-menu"
+        column id="card-menu" popover="auto" role="menu" aria-label="Card options":
+          button "Move to deck" popovertarget="deck-menu"
+        column id="deck-menu" popover="auto" role="menu" aria-label="Move to deck":
+          button "Core" press=move("core") popovertarget="deck-menu" popovertargetaction="hide"
+          button "Level 4" press=move("four") popovertarget="deck-menu" popovertargetaction="hide"
+        text picked
+"#;
+
+#[test]
+fn a_page_menu_opens_one_level_of_submenus() {
+    let row = "          button \"Move to deck\" popovertarget=\"deck-menu\"\n";
+    let from = SUBMENU.find("        column id=\"deck-menu\"").unwrap();
+    let submenu = &SUBMENU[from..SUBMENU.find("        text picked").unwrap()];
+    let deeper = |text: &str| {
+        let lines = text.lines().map(|line| format!("  {line}\n"));
+        lines.collect::<String>()
+    };
+    let without = SUBMENU.replace(submenu, "");
+    let inside = without.replace(row, &format!("{row}{}", deeper(submenu)));
+    let section = "          column role=\"group\" aria-label=\"Decks\":\n";
+    let in_section = format!("{section}{}", deeper(&format!("{row}{}", deeper(submenu))));
+    let guarded = |text: &str| format!("        if picked == \"\":\n{}", deeper(text));
+    let listed = SUBMENU
+        .replace(
+            "      column:\n",
+            "      for id in [\"A\", \"B\"] key=id:\n       column:\n",
+        )
+        .replace("\"card-menu\"", "`card-${id}`");
+    let (head, rows) = listed.split_at(listed.find("        button \"Actions\"").unwrap());
+    let listed = format!("{head}{}", deeper(rows));
+    let last = "          button \"Core\"";
+    for (name, source, legal) in [
+        ("beside the menu", SUBMENU.to_owned(), true),
+        ("inside the menu", inside.clone(), true),
+        ("inside a section", without.replace(row, &in_section), true),
+        (
+            "rows that hide the first menu",
+            SUBMENU.replace("\"deck-menu\" popovertargetaction", "\"card-menu\" popovertargetaction"),
+            true,
+        ),
+        (
+            "a symbol and an arrow",
+            SUBMENU.replace(
+                "button \"Move to deck\" popovertarget=\"deck-menu\"",
+                "button popovertarget=\"deck-menu\" role=\"menuitem\":\n            image \"symbol:bookmark\"\n            text \"Move to deck\"\n            text \"›\" aria-hidden=true",
+            ),
+            true,
+        ),
+        (
+            "a row that comes and goes",
+            SUBMENU.replace(row, &deeper(&guarded(row))),
+            true,
+        ),
+        ("two rows", SUBMENU.replace(row, &row.repeat(2)), true),
+        (
+            "a list with an ID for each row",
+            listed.replace("\"deck-menu\"", "`deck-${id}`"),
+            true,
+        ),
+        ("a list with one ID", listed, false),
+        (
+            "a submenu that comes and goes",
+            SUBMENU.replace(submenu, &guarded(submenu)),
+            false,
+        ),
+        (
+            "a submenu in another box",
+            SUBMENU.replace(submenu, &format!("        column:\n{}", deeper(submenu))),
+            false,
+        ),
+        (
+            "two submenus of the name",
+            SUBMENU.replace(submenu, &submenu.repeat(2)),
+            false,
+        ),
+        (
+            "a submenu with the name of its menu",
+            inside.replace("\"deck-menu\"", "\"card-menu\""),
+            false,
+        ),
+        (
+            "a submenu that can have the name of a menu beside it",
+            inside.replace(
+                "        text picked\n",
+                "        column id=`deck-${picked}` popover=\"auto\" role=\"menu\":\n          button \"Core\" press=move(\"menu\") popovertarget=`deck-${picked}` popovertargetaction=\"hide\"\n        text picked\n",
+            ),
+            false,
+        ),
+        ("no submenu", without, false),
+        (
+            "an empty submenu",
+            SUBMENU.replace(submenu, &format!("{}\n", submenu.lines().next().unwrap().trim_end_matches(':'))),
+            false,
+        ),
+        (
+            "a third level",
+            SUBMENU.replace(last, "          button \"More\" popovertarget=\"card-menu\"\n          button \"Core\""),
+            false,
+        ),
+        (
+            "a row that also acts",
+            SUBMENU.replace("deck\" popovertarget", "deck\" press=move(\"\") popovertarget"),
+            false,
+        ),
+        (
+            "a row with a subtitle",
+            SUBMENU.replace(
+                "button \"Move to deck\" popovertarget=\"deck-menu\"",
+                "button popovertarget=\"deck-menu\":\n            text \"Move to deck\"\n            text \"Two decks\"",
+            ),
+            false,
+        ),
+    ] {
+        let (dir, plan) = compile_ios_plan(&source);
+        let admitted = admit_ios_plan(&plan, dir.path(), false);
+        assert_eq!(admitted.is_ok(), legal, "{name}: {admitted:?}\n{source}");
+    }
+}
+
+#[test]
+fn bars_links_and_page_buttons_take_a_submenu_in_the_same_places() {
+    let page = |opener: &str, inside: bool| {
+        let submenu = r#"column id="deck-menu" popover="auto" role="menu":
+            button "Core" press=move("core") popovertarget="deck-menu" popovertargetaction="hide""#;
+        let nested = format!("  {}", submenu.replace("\n", "\n  "));
+        let (within, beside) = if inside {
+            (nested.as_str(), "")
+        } else {
+            ("", submenu)
+        };
+        format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state picked = ""
+  action move(deck: string):
+    picked = deck
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          {opener}
+          column id="card-menu" popover="auto" role="menu":
+            button "Move to deck" popovertarget="deck-menu"
+          {within}
+          {beside}
+          text picked
+"#
+        )
+    };
+    for opener in [
+        r#"button "Actions" popovertarget="card-menu""#,
+        r#"button "Actions" press=move("tapped") contextPopover="card-menu""#,
+        r#"header:
+            h2 "Card"
+            button "Actions" popovertarget="card-menu""#,
+        r#"for id in ["A", "B"] key=id:
+            link href="/" contextmenu=move(id) contextPopover="card-menu":
+              text id"#,
+    ] {
+        for inside in [false, true] {
+            let source = page(opener, inside);
+            let (dir, plan) = compile_ios_plan(&source);
+            let admitted = admit_ios_plan(&plan, dir.path(), false);
+            assert!(admitted.is_ok(), "{admitted:?}\n{source}");
+        }
+    }
+}

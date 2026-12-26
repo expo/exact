@@ -9,28 +9,31 @@ use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, Node, Span};
 use exact_kernel_style::StyleId;
 
-/// LLP 1253.001 D1. Spaces inside a menu title belong to that title.
-pub(crate) fn check_menu_placement(tag: &str, attr: &Attr) -> Result<(), LowerError> {
+/// LLP 1253.001 D1. Spaces inside a menu title belong to that title. The answer names the menu
+/// of the app's icon `dock`, the word that the hosts read (LLP 1133.023 D1).
+pub(crate) fn menu_placement(tag: &str, attr: &Attr) -> Result<Attr, LowerError> {
     let invalid = || {
         err(
             "lower-menu-placement",
-            "`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone, `status` or `selection` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field",
+            "`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon` and `separator`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status` or `selection` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`",
             attr.span,
         )
     };
-    let Expr::Str(value, _) = &attr.value else {
+    let Expr::Str(value, span) = &attr.value else {
         return invalid();
     };
     let mut rest = value.trim();
-    if tag != "button" || rest.is_empty() {
+    let link = tag == "link";
+    if !(link || tag == "button") || rest.is_empty() {
         return invalid();
     }
-    if rest == "status" || value == "selection" {
-        return Ok(());
+    if !link && (rest == "status" || value == "selection") {
+        return Ok(attr.clone());
     }
     let mut destination = None;
-    let mut dock = false;
+    let mut icon = false;
     let mut separator = false;
+    let mut words = Vec::new();
     while !rest.is_empty() {
         let end = if rest.starts_with("menu(") {
             let Some(close) = rest.find(')') else {
@@ -45,13 +48,14 @@ pub(crate) fn check_menu_placement(tag: &str, attr: &Attr) -> Result<(), LowerEr
             return invalid();
         }
         rest = tail.trim_start();
+        words.push(if id == "icon" { "dock" } else { id });
         match id {
-            "status" => return err(
+            "status" if !link => return err(
                 "lower-menu-status",
                 "`-exact-menu=\"status\"` stands alone because a status item takes the button's place",
                 attr.span,
             ),
-            "dock" if !dock => dock = true,
+            "icon" | "dock" if !icon => icon = true,
             "separator" if !separator => separator = true,
             _ if destination.is_none() && (id == "search" || menu_destination(id)) => {
                 destination = Some(id)
@@ -59,13 +63,16 @@ pub(crate) fn check_menu_placement(tag: &str, attr: &Attr) -> Result<(), LowerEr
             _ => return invalid(),
         }
     }
-    if dock && destination == Some("search") {
+    if icon && destination == Some("search") || link && destination.is_some() {
         return invalid();
     }
     if separator && matches!(destination, None | Some("none")) {
         return invalid();
     }
-    Ok(())
+    Ok(Attr {
+        value: Expr::Str(words.join(" "), *span),
+        ..attr.clone()
+    })
 }
 
 fn menu_destination(id: &str) -> bool {

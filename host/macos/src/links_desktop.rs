@@ -9,6 +9,7 @@ use exact_apple_tool::swift_sources;
 use std::fmt::Write;
 
 pub(crate) const PICKER_VALUE: &str = include_str!("../../../apple/scene/PickerValue.swift");
+const COLOR_CHOICE: &str = include_str!("../../../apple/scene/ColorChoice.swift");
 
 pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
     swift.push_str("@MainActor struct MacEditorData {\n  let textExport = MacTextExport()\n");
@@ -23,6 +24,11 @@ pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
     ] else "}\n@inline(__always) func refreshAppSelection(_ host: SessionView) {}\n");
     swift_sources!(swift; selected.field_selection => [include_str!("../swift/SelectionCommands.swift")]
         else "struct MacFieldSelection {\n  @inline(__always) func focus(_ host: SessionView?, _ id: UInt32, _ field: NSView, _ editor: NSTextView?) {}\n  @inline(__always) func reset() {}\n  @inline(__always) func selectionChanged() {}\n  @inline(__always) func edited() {}\n  @inline(__always) func reported(_ range: NSRange) {}\n  @inline(__always) func refresh() {}\n}\nstruct MacFieldCommandStub {\n  @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32, _ edits: MacTextReplacement) -> Bool { false }\n}\ntypealias MacFieldCommand = MacFieldCommandStub\n");
+    swift_sources!(swift; selected.field_selection && selected.selection_results => [
+        include_str!("../../../apple/selection/SelectionResult.swift"),
+        include_str!("../swift/AnswerSelection.swift")
+    ]
+        else "@inline(__always) func answerMacSelection(_: SessionView, _: UInt32, _: UInt32, _: String) {}\n");
     swift_sources!(swift; selected.document_selection => ["typealias MacDocumentSelection = MacSelectionWatch\n"]
         else "struct MacDocumentSelection {\n  @inline(__always) func bind(_ host: SessionView, _ id: UInt32, _ view: NSView, _ editor: NSTextView) {}\n}\n");
     swift_sources!(swift; selected.document_selection || selected.label_selection => [r#"@MainActor func clearMacDocumentSelection(_ host: SessionView) {
@@ -653,6 +659,10 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
             selected.date_time_picker => [include_str!("../swift/MacDateTimePicker.swift")];
             selected.archive_plan.live_options => [include_str!("../swift/LiveOptions.swift")];
             selected.stepper => [include_str!("../swift/Stepper.swift")];
+            selected.archive_plan.color_well => [
+                COLOR_CHOICE,
+                include_str!("../swift/ColorWell.swift")
+            ];
         }
         swift_sources!(swift; selected.archive_plan.slider_neutral => [include_str!("../swift/SliderNeutral.swift")]
             else "@inline(__always) func fillMacSlider(_: NSSlider, _: ExactSceneFormControl?) {}\n");
@@ -671,6 +681,12 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
             (true, "switch", "SceneSwitchView", node),
             (true, "range", "SceneRangeView", node),
             (selected.stepper, "stepper", "SceneStepperView", node),
+            (
+                selected.archive_plan.color_well,
+                "color",
+                "SceneColorWellView",
+                node,
+            ),
             (selected.day_picker, "date", "", ""),
             (selected.time_picker, "time", "MacTimePicker", frame),
             (

@@ -114,3 +114,19 @@ fn access_shown() {
         );
     }
 }
+
+#[test]
+#[ignore = "reads headings and descriptions from an AppKit window as an assistive app does"]
+fn headings_and_descriptions() {
+    let contract = include_str!("headings.contract");
+    // Without a named text, the app has no code that sets or clears the value of one.
+    let unnamed = contract.replace(" aria-label=\"Nine hours\"", "");
+    for (worker, contract) in [(false, contract), (true, &unnamed)] {
+        exercise_list_fixture(
+            worker,
+            "Headings",
+            contract,
+            include_str!("HeadingsWindow.swift"),
+        );
+    }
+}

@@ -84,8 +84,66 @@ fn installed_split_checks_the_same_reader_as_source() {
     assert!(load(&plan).unwrap_err().contains("viewport-fields"));
 }
 
+impl Driver {
+    /// Where the detail starts, by the colours on both sides of that edge.
+    fn edge(&mut self) -> u32 {
+        let frame = self.host.frame().unwrap();
+        let row: Vec<_> = (0..1000).map(|x| frame.pixel(x, 140).unwrap()).collect();
+        let edge = row.iter().take_while(|&&p| p == 0xffaa2200).count();
+        assert!(row[edge..].iter().all(|&p| p == 0xff003399), "{edge}");
+        edge as u32
+    }
+
+    fn at(&self, name: &str) -> exact_linux::Rect {
+        let node = self.host.find(name).unwrap();
+        let controls = &self.host.presented().unwrap().controls;
+        controls.iter().find(|c| c.node == node).expect(name).rect
+    }
+}
+
 #[test]
-fn split_accepts_only_the_literal_placeholder() {
+fn a_pane_moves_its_columns_when_its_width_changes_at_one_url() {
+    let source = include_str!("split-live.contract")
+        .replace(
+            "component App:",
+            "type Size = { height: number }\ncomponent App:\n  resource size = exactViewport() as shape Size",
+        )
+        .replace("closed ?", "closed || size.height < 160 ?");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let plan = contract::compile(&source).unwrap();
+    exact_linux_api::describe(root, &plan, true).unwrap();
+
+    let mut d = Driver::launch(&source, "/detail", 1000);
+    let mut seen = vec![("open", d.edge())];
+    for _ in 0..2 {
+        let at = d.at("turn");
+        d.click(at.x + 5, at.y + 5);
+        seen.push(("press", d.edge()));
+    }
+    for _ in 0..2 {
+        d.key("[");
+        seen.push(("shortcut", d.edge()));
+    }
+    for height in [150, 200] {
+        d.host.resize((1000, height)).unwrap();
+        d.show();
+        seen.push(("window", d.edge()));
+    }
+    let expected = [
+        ("open", 320),
+        ("press", 0),
+        ("press", 320),
+        ("shortcut", 0),
+        ("shortcut", 320),
+        ("window", 0),
+        ("window", 320),
+    ];
+    assert_eq!(seen, expected);
+    assert_eq!(d.host.url(), "/detail");
+}
+
+#[test]
+fn split_accepts_only_the_literal_placeholder_outside_a_pane() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     for value in [
         r#""none""#,

@@ -840,14 +840,18 @@ pub(crate) fn emitted_handlers<'a>(
     nodes.flat_map(|n| n.handlers.iter())
 }
 
-fn handler_events<'a>(plan: &'a Plan<'_>) -> impl Iterator<Item = exact_plan::EventKind> + 'a {
+/// The handlers that the script of this plan installs.
+pub(crate) fn planned_handlers<'a>(
+    plan: &'a Plan<'_>,
+) -> impl Iterator<Item = exact_plan::HandlersId> + 'a {
     let cold = plan.facts.cold_region.is_some();
     emitted_handlers(plan)
-        .map(|h| plan.handler(h).event)
-        .filter(move |&e| !cold || e != exact_plan::EventKind::Navigate)
+        .filter(move |&h| !cold || plan.handler(h).event != exact_plan::EventKind::Navigate)
 }
 pub(crate) fn handlers(plan: &Plan) -> Vec<exact_plan::EventKind> {
-    handler_events(plan).collect()
+    planned_handlers(plan)
+        .map(|h| plan.handler(h).event)
+        .collect()
 }
 pub(crate) fn handler_count(plan: &Plan) -> usize {
     if !pruned(plan) {
@@ -856,7 +860,7 @@ pub(crate) fn handler_count(plan: &Plan) -> usize {
     *plan
         .facts
         .route_handlers
-        .get_or_init(|| handler_events(plan).count())
+        .get_or_init(|| planned_handlers(plan).count())
 }
 pub(crate) fn codes(plan: &Plan) -> Vec<Code> {
     codes_for(plan, plan.facts.cold_region.is_some(), &BTreeSet::new())
