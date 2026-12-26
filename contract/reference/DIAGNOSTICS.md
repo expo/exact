@@ -2104,7 +2104,7 @@ component A:
 ```
 
 ```text
-3:10 [type-arity] `formatTime` takes 3 argument(s), given 2; expected `formatTime(number, number, "short" | "2-digit")`
+3:10 [type-arity] `formatTime` takes 3 argument(s), given 2; expected `formatTime(number, number | string, "short" | "2-digit")`
 ```
 
 ### `type-arrow-parameters`

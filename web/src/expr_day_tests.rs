@@ -239,6 +239,8 @@ pub(super) fn zoned() -> (String, Vec<String>) {
     let (saturday, sunday) = ("1772944200000", "1772955000000");
     let (york, kolkata) = (r#""America/New_York""#, r#""Asia/Kolkata""#);
     // The empty text of a row keeps the publisher from knowing the zone.
+    let label =
+        |mode: &str| format!(r#"formatDay({saturday} + r.n, {sunday} + r.n, {york}, "{mode}")"#);
     let live = "`${r.id.slice(0, 0)}America/New_York`";
     let unknown = r#""Mars/Olympus""#;
     let late = "253402300800000";
@@ -268,6 +270,17 @@ pub(super) fn zoned() -> (String, Vec<String>) {
         (day(saturday, late, york), ""),
         (day(saturday, "-62135596800001", york), ""),
         (day(late, sunday, york), ""),
+        (label("list"), "Yesterday"),
+        (label("section"), "Yesterday"),
+        (label("day"), "Yesterday"),
+        (
+            format!(r#"formatDate({saturday} + r.n, {york}, "full")"#),
+            "Saturday, March 7, 2026",
+        ),
+        (
+            format!(r#"formatTime({sunday} + r.n, {york}, "2-digit")"#),
+            "03:30 AM",
+        ),
     ];
     let mut source = row_fixture();
     let mut ids = Vec::new();

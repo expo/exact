@@ -174,7 +174,7 @@ pub(super) fn infer_call(
                     args.len(),
                     f.params().iter().enumerate().map(|(i, spec)| {
                         let optional = if i >= f.min_arity() { "?" } else { "" };
-                        format!("{}{optional}", checks::roster_spelling(f, spec))
+                        format!("{}{optional}", checks::roster_spelling(f, i, spec))
                     }),
                 ),
                 span,
@@ -257,7 +257,7 @@ pub(super) fn infer_call(
                     format!(
                         "{} expects `{}`, given `{t}`{text}",
                         contract_syntax::idioms::argument(name, i),
-                        checks::roster_spelling(f, spec)
+                        checks::roster_spelling(f, i, spec)
                     ),
                     arg.span(),
                 );
