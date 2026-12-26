@@ -106,10 +106,12 @@ final class Observe: XCTestCase {
     XCTAssertTrue(app.staticTexts["6 left"].exists)
     drag(essay, -280)
     settle("a full swipe deletes") { app.staticTexts["5 left"].exists && !essay.exists }
-    drag(story, -110)
-    settle("Delete is offered again") { shows(storyDelete) }
-    storyDelete.tap()
-    settle("a tap on Delete deletes") { app.staticTexts["4 left"].exists && !story.exists }
+    let poem = app.staticTexts["A poem"]
+    let poemDelete = app.buttons["A poem-delete"]
+    drag(poem, -110)
+    settle("Delete is offered again") { shows(poemDelete) }
+    poemDelete.tap()
+    settle("a tap on Delete deletes") { app.staticTexts["4 left"].exists && !poem.exists }
   }
 
   func testListKeepsItsDrag() throws { try drive([]) }

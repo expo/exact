@@ -269,6 +269,23 @@ fn a_cells_delete_is_its_swipe() {
     assert!(id(&r, "note-1").is_none());
 }
 
+/// A section's rows are no cards: a swipe of the author's own there takes no second Delete.
+#[test]
+fn an_authored_swipe_in_a_section_keeps_its_own_buttons() {
+    for list in ["listStyle=\"inset-grouped\"", "listStyle=\"plain\""] {
+        let r = boot(&format!(
+            "list {list} flex=1\n  section\n    header delete=remove(\"1\") testId=\"header\"\n      text \"Queue\"\n    scroll swipeContent=\"word\" swipeTrailing=\"flag\" delete=remove(\"1\") testId=\"own\" overflow-x=\"scroll\" overflow-y=\"hidden\"\n      row id=\"word\"\n        text \"Word\"\n      button \"Flag\" id=\"flag\" press=remove(\"1\") testId=\"flag\""
+        ));
+        assert!(
+            id(&r, "own").is_some() && id(&r, "flag").is_some(),
+            "{list}"
+        );
+        for name in ["own-delete", "header-delete"] {
+            assert_eq!(id(&r, name), None, "{list} {name}");
+        }
+    }
+}
+
 /// LLP 1263.004 D13: a card stands where it stood without `delete=`, and Delete waits past its
 /// trailing edge, inside its corners.
 #[test]

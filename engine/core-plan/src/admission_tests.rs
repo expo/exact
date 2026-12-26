@@ -677,6 +677,31 @@ fn an_action_that_nothing_calls_links_no_haptics() {
     }
 }
 
+/// LLP 1263.004 D13: Android has no swipe groups, and reveals Delete for a row and a card.
+#[test]
+fn android_takes_a_cards_delete_and_no_authored_swipe_group() {
+    let scroll = "scroll height=60 swipeContent=\"row\" swipeTrailing=SwipeActions(ids=[\"go\"], allowsFullSwipe=true) overflow-x=\"scroll\" overflow-y=\"hidden\" scroll-snap-type=\"x mandatory\":\n        row id=\"row\" width=\"100%\" scroll-snap-align=\"start\":\n          text \"Row\"\n        button \"Go\" id=\"go\" press=go width=80";
+    for (view, refused) in [
+        ("column delete=go:\n        text \"Card\"", None),
+        (
+            "list:\n        row delete=go:\n          text \"Row\"",
+            None,
+        ),
+        (scroll, Some(1)),
+    ] {
+        let source = format!(
+            "component App:\n  state count = 0\n  action go:\n    count = count + 1\n  view:\n    column width=390 height=600:\n      {view}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let missing = |host| {
+            let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+            report.missing.get("value.SwipeActions").copied()
+        };
+        assert_eq!(missing(AdmissionHost::AndroidCanvas), refused, "{view}");
+        assert_eq!(missing(AdmissionHost::UIKit), None, "{view}");
+    }
+}
+
 #[test]
 fn android_open_url_and_share_need_the_command_drain() {
     let compile = |command: &str| {

@@ -502,11 +502,13 @@ impl Lowerer<'_> {
         let cells = cells::rows(tag, expanded, children, grouped_list);
         // A cell's row is no state part's target (LLP 1121 D8).
         // @ref LLP 1116.020 D1 — a cell's `delete=`, its swipe.
+        // A grouped list's section, and the column that holds the section's rows.
+        let holds_rows = self.row_depth == GROUPED || self.row_depth == 2 && tag == "column";
         let swiped = if !children.iter().any(swipe_rows::says) {
             None
         } else if cells {
             Some(swipe_rows::in_swipes(children, &swipe_rows::cell))
-        } else if self.row_depth != GROUPED && cells::cards(tag, expanded) {
+        } else if !holds_rows && cells::cards(tag, expanded) {
             let class = |attrs: &[Attr]| Some(self.class_rows(attrs).ok()??.1);
             let card = |node: &Node| swipe_rows::card(node, &class);
             Some(swipe_rows::in_swipes(children, &card))
