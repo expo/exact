@@ -179,7 +179,7 @@ extension MacInsetCell {
     else { return }
     let draft = field.draftText
     let text = fittingText(field, value, draft, NSRange(0..<draft.utf16.count))
-    guard !macSameUTF8(text, draft) else { return }
+    guard !macSameUTF8(text, field.draftText) else { return }
     // AppKit notifies the delegate only when the shared field editor owns the edit.
     let editing = field.currentEditor() != nil
     if !editing { field.history.reset() }
