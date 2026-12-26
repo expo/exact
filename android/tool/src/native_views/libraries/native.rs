@@ -33,6 +33,12 @@ impl Natives {
         })
     }
 
+    pub(super) fn allow(&mut self, (owner, entry): (&str, &str)) {
+        self.approved
+            .entry((owner.into(), entry.into()))
+            .or_default();
+    }
+
     pub(super) fn add(&mut self, id: &str, native: Native, stage: Option<&Path>) -> Result<()> {
         let source = format!("{id} -> {}", native.source);
         let key = (native.owner, native.entry);
