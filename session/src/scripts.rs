@@ -4,7 +4,7 @@
 //! take turns, so a run never depends on timing.
 mod actor;
 
-use crate::carried::{Hostless, Issued, ModuleNotice, ModuleWorker};
+use crate::carried::{failed, Hostless, Issued, ModuleNotice, ModuleWorker};
 use crate::state::{Seen, State};
 use crate::test_faults::{Faults, KeptSecrets};
 use actor::{Actor, Exchange, Input, Turn};
@@ -129,7 +129,7 @@ impl Script {
                         args,
                     } => Step::Replied(carrier.reply((&target, kind), &source, &args)),
                     Command::Actor(input) => {
-                        Step::Turned(actor.run(carrier.app(), input, local.as_deref()))
+                        Step::Turned(actor.run(&carrier, input, local.as_deref()))
                     }
                 });
             }
@@ -157,7 +157,7 @@ impl Script {
     }
 
     fn next(&self) -> Step {
-        let stopped = |_| Step::Replied(crate::carried::failed("app.ts", "its thread stopped"));
+        let stopped = |_| Step::Replied(failed("app.ts", "its thread stopped"));
         self.steps.recv().unwrap_or_else(stopped)
     }
 
@@ -289,6 +289,8 @@ enum Job {
     Actor(Option<Call>, Input),
 }
 
+const RETIRED: &str = "[js:retired]";
+
 /// The session actor as the engine's thread sees it.
 #[derive(Default)]
 struct Session {
@@ -296,8 +298,22 @@ struct Session {
     epoch: u64,
     /// The calls it has not answered, by key.
     calls: BTreeMap<u64, Call>,
+    /// The epoch and source of each call whose answer the engine has not taken.
+    issued: BTreeMap<Ticket, (u64, String)>,
     /// Its requests whose replies the session holds, by number.
     fetches: BTreeMap<u64, (Call, SyncSender<Reply>, Exchange)>,
+}
+
+/// What the engine gets for `reply`, now that navigation is at `epoch`. A reset can come between
+/// an answer of the actor and its delivery, and it fails the call.
+pub(crate) fn settled(carried: &mut Hostless, ticket: Ticket, epoch: u64, reply: Reply) -> Reply {
+    let issued = carried
+        .scripts()
+        .and_then(|scripts| scripts.actor.issued.remove(&ticket));
+    match issued {
+        Some((issued, source)) if issued != epoch => failed(&source, RETIRED),
+        _ => reply,
+    }
 }
 
 /// The calls of one session. Its commands or test steps answer the requests.
@@ -333,13 +349,22 @@ impl Scripts {
 
     pub fn ask(&mut self, issued: Issued, Asked { key, source, args }: Asked) {
         let call = Call { key, issued };
-        self.queue
-            .push_back(if self.actor.sources.contains(&source) {
-                self.actor.calls.insert(key, call.clone());
-                Job::Actor(Some(call), Input::Call(key, source, args))
-            } else {
-                Job::Function(call, source, args)
-            });
+        let job = if self.actor.sources.contains(&source) {
+            let epoch = self.actor.epoch;
+            (self.actor.issued).insert(call.ticket(), (epoch, source.clone()));
+            self.actor.calls.insert(key, call.clone());
+            let kind = call.issued.capability.kind();
+            let input = Input::Call {
+                key,
+                kind,
+                source,
+                args,
+            };
+            Job::Actor(Some(call), input)
+        } else {
+            Job::Function(call, source, args)
+        };
+        self.queue.push_back(job);
     }
 
     /// End the functions whose calls are not `live`. The actor goes on without a caller.
@@ -390,8 +415,8 @@ impl Scripts {
         for job in jobs {
             match job {
                 Job::Function(..) => self.queue.push_back(job),
-                Job::Actor(_, Input::Call(key, source, _)) => {
-                    self.settle(key, crate::carried::failed(&source, "[js:retired]"), faults);
+                Job::Actor(_, Input::Call { key, source, .. }) => {
+                    self.settle(key, failed(&source, RETIRED), faults);
                 }
                 Job::Actor(..) => {}
             }

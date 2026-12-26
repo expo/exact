@@ -616,6 +616,11 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
         } else if let Some(carried) = self.carried.as_mut() {
             carried.begin_pump(true);
             for ((epoch, ticket), reply) in carried.receive(Duration::ZERO) {
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                let reply = {
+                    let epoch = self.state.engine.read_engine().navigation_epoch();
+                    scripts::settled(carried, ticket, epoch, reply)
+                };
                 self.state.called(epoch, ticket, reply);
             }
             carried.arm(false);

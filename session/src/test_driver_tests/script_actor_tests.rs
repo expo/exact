@@ -14,12 +14,15 @@ component App:
   mutation token as shape string
   mutation other as shape string
   mutation plain as shape string
+  mutation guest as shape string then signOut
   action add:
     send saved = addNote("Milk")
   action login:
     send token = session("a")
   action join:
     send other = session("b")
+  action leave:
+    send guest = session("g")
   action load:
     send plain = plainly()
   action signOut:
@@ -33,10 +36,13 @@ component App:
       button("Login", press=login, testId="login")
       button("Join", press=join, testId="join")
       button("Load", press=load, testId="load")
+      button("Leave", press=leave, testId="leave")
       button("Sign out", press=signOut, testId="signOut")
       button("Change", press=change, testId="change")
       if failed(token):
         text "Signed out" testId="failed"
+      if failed(other):
+        text "Not joined" testId="notJoined"
       outlet
 
 component Home:
@@ -152,6 +158,14 @@ fn a_reset_of_navigation_ends_the_actor() {
   expect fetch "https://api.example.test/session" times == 2
   tap "add"
   expect state list == "Milk"
+test "an answer that comes with the reset":
+  answer fetch "https://api.example.test/session" with 200 "ok"
+  defer fetch "https://api.example.test/session"
+  tap "leave"
+  tap "join"
+  release fetch "https://api.example.test/session"
+  expect state guest == "g200/1"
+  expect tree has "notJoined"
 test "sent with the reset":
   answer fetch "https://api.example.test/session" with 200 "ok"
   tap "login"
@@ -160,7 +174,7 @@ test "sent with the reset":
   tap "change"
   expect state token == "c200/1"
 "#,
-        2,
+        3,
     );
 }
 

@@ -619,6 +619,11 @@ mod immediate {
             &self.carrier
         }
 
+        /// Whether the app's grants let `exact:http` send.
+        pub fn sends_http(&self) -> bool {
+            self.carrier.install_http.is_some()
+        }
+
         /// As [`IbexAppCarrier::reply`].
         pub fn reply(&mut self, target: (&str, Kind), source: &str, args: &[u8]) -> Reply {
             let Some(answer) = &self.answers else {
