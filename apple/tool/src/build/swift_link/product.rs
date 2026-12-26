@@ -207,10 +207,12 @@ pub(super) fn link_and_finalize(
         ctx.own.config.geometry_observers, "resize or intersect", "GeometryObservers.swift" => ["GeometryObservers"];
         ctx.manifest.json.get("controls").is_some(), "controls", "RecordingIntent.swift" => ["RecordAudio", "RecordingAttributes"];
         ctx.manifest.json.get("share_target").is_some(), "share_target", "Inbox.swift and Receive.swift" => ["ShareInbox", "receiveSharedText"];
+        hooks.icon_rows, "a row in the menu of the app's icon", "IconMenu.swift" => ["IconMenu"];
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap", "UIUpdateLink"];
         hooks.select_control, "<select>", "Select.swift" => ["SceneSelect"];
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
         hooks.stepper, "a stepper", "Stepper.swift" => ["SceneStepper"];
+        hooks.color_well, "color inputs", "ColorWell.swift" => ["SceneColorWell", "UIColorPickerViewController"];
         hooks.field_decorations, "field decorations", "DecoratedTextArea.swift" => ["DecoratedTextArea", "ExactSceneFieldSpan", "ExactSceneFieldDecorations"];
         ctx.own.config.inline_atoms, "atom faces", "AtomText.swift and AtomCopy.swift" => ["AtomPill"];
         hooks.switch_control, "a switch", "Switch.swift and SwitchSurround.swift" => ["SceneSwitch", "SwitchSurround", "SwitchHolder"];
@@ -220,8 +222,9 @@ pub(super) fn link_and_finalize(
         hooks.date_picker.wall_time(), "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
         hooks.date_picker.date_time, "date and time inputs", "DateTimePicker.swift" => ["SceneDateTimePicker"];
         hooks.video, "video", "VideoView.swift and AVFoundation" => ["SceneVideoView", "AVQueuePlayer", "AVPlayerLooper"];
-        hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.packages.picked_files || hooks.app_upload, "images, video, audio, uploads or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
+        hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.packages.picked_files || hooks.app_upload || hooks.app_download, "images, video, audio, app files in requests or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.app_upload, "an uploaded app file", "HttpUpload.swift" => ["HttpUpload"];
+        hooks.app_download, "a reply saved to an app file", "HttpDownload.swift" => ["exact_http_download_install"];
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost", "UIGlassEffect", "UIGlassContainerEffect"];
         hooks.progressive_blur, "a progressive blur", "ProgressiveBlur.swift" => ["ProgressiveBlur"];

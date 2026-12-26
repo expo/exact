@@ -656,6 +656,10 @@ component App
 "#,
     );
     for (column, auto) in [(Column::Ios, 16.), (Column::Web, 0.), (Column::Mac, 16.)] {
+        // An engine for AppKit lays out Mac apps only.
+        if cfg!(exact_host_appkit) && column != Column::Mac {
+            continue;
+        }
         let mut inputs = host(sample_at(402., 874.).viewport());
         inputs.column = column;
         let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();

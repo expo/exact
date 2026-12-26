@@ -777,7 +777,9 @@ component App:
             assert!(lookup("stdlib.rangeFrame").is_none());
             let reads = |key: &str| match host {
                 AdmissionHost::UIKit => true,
-                AdmissionHost::AndroidCanvas => key == "handlers.event.resize",
+                AdmissionHost::AndroidCanvas => {
+                    matches!(key, "handlers.event.resize" | "handlers.event.toggle")
+                }
                 _ => false,
             };
             for key in apple_keys.into_iter().filter(|key| !reads(key)) {

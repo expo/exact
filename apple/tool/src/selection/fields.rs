@@ -5,7 +5,7 @@ use super::{
 use exact_core_plan::{node_bindings, BindingKey};
 use exact_kernel_style::style::sides::is_padding;
 use exact_plan::{BindingsRow, EventKind, NodesRow, Plan};
-use exact_schema::{NodeType, PropId, StyleId};
+use exact_schema::{ControlKind, NodeType, PropId, StyleId};
 
 /// Whether this Apple product needs date or time input.
 pub fn date_picker(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
@@ -37,23 +37,18 @@ impl DatePickers {
 }
 
 pub(crate) fn field_insets(plan: &Plan) -> bool {
-    content_insets(plan, NodeType::TextInput)
+    content_insets(plan, |node| is_field(plan, node))
 }
 
-pub(super) fn content_insets(plan: &Plan, kind: NodeType) -> bool {
-    bindings_for(plan, kind)
-        .any(|b| super::border_width(&b) || b.style_id().is_some_and(is_padding))
-}
-
-fn bindings_for(plan: &Plan, kind: NodeType) -> impl Iterator<Item = BindingsRow> + '_ {
-    plan.nodes
-        .iter()
-        .filter(move |node| node.node_type == kind as u8)
-        .flat_map(|node| node_bindings(plan, &node))
+pub(super) fn content_insets(plan: &Plan, selected: impl Fn(&NodesRow) -> bool) -> bool {
+    plan.nodes.iter().filter(selected).any(|node| {
+        node_bindings(plan, &node)
+            .any(|b| super::border_width(&b) || b.style_id().is_some_and(is_padding))
+    })
 }
 
 fn field_property(plan: &Plan, prop: PropId, matches: impl Fn(&BindingsRow) -> bool) -> bool {
-    bindings_for(plan, NodeType::TextInput).any(|b| b.is_prop(prop) && matches(&b))
+    inputs(plan).any(|node| node_props(plan, &node).any(|b| b.is_prop(prop) && matches(&b)))
 }
 
 pub(super) fn textareas(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
@@ -158,9 +153,13 @@ fn letter_spacing(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 pub(super) fn inputs(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
-    plan.nodes
-        .iter()
-        .filter(|node| node.node_type == NodeType::TextInput as u8)
+    plan.nodes.iter().filter(|node| is_field(plan, node))
+}
+
+/// Whether the host draws a text editor for `node`, and not a colour well.
+fn is_field(plan: &Plan, node: &NodesRow) -> bool {
+    node.node_type == NodeType::TextInput as u8
+        && super::control_kind(plan, node) != Some(ControlKind::Color)
 }
 
 /// Whether a field has no value of the page, so its text belongs to the editor.
@@ -297,7 +296,7 @@ pub(crate) fn alert_nodes(plan: &Plan, selected: impl Fn(&NodesRow) -> bool) -> 
 }
 
 pub fn prompt_fields(plan: &Plan) -> bool {
-    in_alert(plan, |node| node.node_type == NodeType::TextInput as u8)
+    in_alert(plan, |node| is_field(plan, node))
 }
 
 fn is_default(plan: &Plan, node: &NodesRow) -> bool {

@@ -128,17 +128,6 @@ pub struct TimelineInputs<'a> {
 }
 
 impl Timeline {
-    pub(crate) fn field(&self) -> super::PaintField {
-        use super::PaintField as F;
-        match self {
-            Self::Source(_) => F::ScrollTimelineName,
-            Self::Horizontal(_) => F::ScrollTimelineAxis,
-            Self::Scope(_) => F::TimelineScope,
-            Self::Consumer(_) => F::AnimationTimeline,
-            Self::Range(..) => F::AnimationRange,
-        }
-    }
-
     pub(super) fn apply<'a>(&'a self, out: &mut TimelineInputs<'a>) {
         match self {
             Self::Source(id) => out.source = *id,

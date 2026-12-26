@@ -355,17 +355,19 @@ fn the_build_moves_a_provider_with_its_dependencies_and_profile() {
 fn a_rust_provider_answers_async_and_read_operations_only() {
     let repository = repository();
     let app = repository.0.join("apps/shop");
-    let generate = |declaration: &str| {
+    let generate = |declaration: &str, target| {
         let text = format!(
             "type Line = {{ id: string, note: string? }}\n\
              type Codes = {{ lines: Line[], best: Line? }}\n\
              type Image = {{ data: bytes }}\nmodule:\n{declaration}"
         );
         repository.file("apps/shop/modules/barcode/module.contract", &text);
-        crate::codegen::generate_rust_provider(&interface(&app, ID).unwrap())
+        crate::codegen::generate_rust_provider(&interface(&app, ID).unwrap(), target)
     };
-    let api =
-        generate("  async decode(text: string, bold: boolean) -> string\n  read last() -> Codes\n");
+    let api = generate(
+        "  async decode(text: string, bold: boolean) -> string\n  read last() -> Codes\n",
+        Target::Ios,
+    );
     let api = api.unwrap();
     assert!(api.contains("use super::module::{Fields, Json, Service};"));
     assert!(api.contains(r#""decode" => &["bold", "text"],"#));
@@ -379,19 +381,94 @@ fn a_rust_provider_answers_async_and_read_operations_only() {
             "  present decode(text: string) -> bool\n",
             "Change `present decode`",
         ),
-        ("  stream codes: string latest-value\n", "no streams"),
-        ("  value ready: boolean\n", "no streams or published values"),
+        (
+            "  stream codes: string latest-value\n",
+            "sends streams on Android alone, so ios refuses `stream codes`",
+        ),
+        ("  value ready: boolean\n", "ios refuses `value ready`"),
         (
             "  view barcode-view:\n    prop paused: boolean = false\n",
             "native views",
         ),
-        ("  async decode(image: bytes) -> string\n", "decode"),
-        ("  read image() -> Image\n", "field Image.data for image"),
-        ("  read image() -> bytes\n", "also optional or in a list"),
+        ("  async decode(at: Line) -> string\n", "argument decode.at"),
     ] {
-        let error = generate(declaration).unwrap_err();
+        let error = generate(declaration, Target::Ios).unwrap_err();
         assert!(error.contains(expected), "{error}");
     }
+    for (declaration, expected, field) in [
+        (
+            "  async decode(image: bytes) -> string\n",
+            "argument decode.image. Use bool, number, string or Id<T>",
+            "pub image: Vec<u8>,",
+        ),
+        (
+            "  read image() -> Image\n",
+            "field Image.data for image. Use bool, number, string, Id<T>",
+            "pub data: Vec<u8>,",
+        ),
+        (
+            "  read images() -> bytes[]?\n",
+            "images. Return a scalar or a record",
+            "-> Result<Option<Vec<Vec<u8>>>, String>",
+        ),
+    ] {
+        for target in [Target::Ios, Target::Macos, Target::Linux, Target::Windows] {
+            let error = generate(declaration, target).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
+        let api = generate(declaration, Target::Android).unwrap();
+        assert!(api.contains(field), "{api}");
+    }
+    let error = generate("  async decode(at: Line) -> string\n", Target::Android);
+    let expected = "argument decode.at. Use bool, number, string, bytes or Id<T>";
+    assert!(error.unwrap_err().contains(expected));
+
+    let codes = "  stream codes(from: string): Codes lossless(3)\n";
+    let api = generate(codes, Target::Android).unwrap();
+    for part in [
+        "fn codes(&mut self, context: &Context, args: CodesArgs, sender: Sender<Codes>) -> Result<(), String>;",
+        "Operations::codes(self,context,args,context.sender()?)",
+        r#""codes" => &["from"],"#,
+    ] {
+        assert!(api.contains(part), "{api}");
+    }
+    let sender = "type Sender = { id: string }\nmodule:\n  stream codes: Sender lossless(3)\n";
+    let sender = meter_schema(sender);
+    for api in [
+        crate::codegen::generate_rust_provider(&sender, Target::Android),
+        crate::codegen::generate_windows(&sender),
+    ] {
+        assert!(api.unwrap_err().contains("Rename the type `Sender`"));
+    }
+}
+
+#[allow(dead_code)]
+#[path = "../../../../rust-runtime/module.rs"]
+mod runtime;
+
+#[test]
+fn a_provider_reads_only_the_canonical_text_of_bytes() {
+    use runtime::Json;
+    let read = |text: &str| Json::String(text.into()).to_bytes();
+    let all = Vec::from_iter(0..=u8::MAX);
+    for (bytes, text) in [
+        (&[][..], ""),
+        (&[0], "AA=="),
+        (&[251, 255], "+/8="),
+        (&[251, 255, 254], "+//+"),
+    ] {
+        assert_eq!(Json::from(bytes.to_vec()), Json::String(text.into()));
+        assert_eq!(read(text).unwrap(), bytes);
+    }
+    for length in 0..=all.len() {
+        let bytes = &all[all.len() - length..];
+        assert_eq!(Json::from(bytes.to_vec()).to_bytes().unwrap(), bytes);
+    }
+    let others = "A AA AAA AAA== = == ==== A=== AA=A AA==AAAA AB== AAB= -_-_ éé".split(' ');
+    for text in others.chain(["AAA ", "AAAA\n"]) {
+        assert_eq!(read(text), None, "{text:?}");
+    }
+    assert_eq!(Json::Number(0.0).to_bytes(), None);
 }
 
 #[test]
@@ -511,7 +588,8 @@ module:
     event picked(deck: Id<Deck>)
     command select(card: Id<Card>) once
 ";
-    let portable = crate::codegen::generate_rust_provider(&meter_schema(source)).unwrap();
+    let portable =
+        crate::codegen::generate_rust_provider(&meter_schema(source), Target::Android).unwrap();
     let linux = crate::codegen::generate_linux(&meter_schema(&format!("{source}{panel}"))).unwrap();
     let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust-runtime/module.rs");
     std::thread::scope(|scope| {

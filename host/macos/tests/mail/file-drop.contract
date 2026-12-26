@@ -7,9 +7,9 @@ component App:
   state over = ""
   mutation contents as shape string
   action receive(e: DragEvent):
-    names = e.files.join(",")
+    names = e.files.map(f => f.path).join(",")
     drops = drops + 1
-    let first = match e.files.at(0) { case some(f) => f, case none => "" }
+    let first = match e.files.at(0) { case some(f) => f.path, case none => "" }
     send contents = read(path=first)
     over = ""
   action hover(e: DragEvent):

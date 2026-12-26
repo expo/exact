@@ -209,8 +209,8 @@ than the beta still needs that reason answered.
 
 - **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
   The owner waiver of 2026-12-23 covers text, headers, binary bodies and
-  bodies read from an app file (LLP 1185.002 D4) on iOS, macOS, Android,
-  Linux and Windows, and replies written to an app file on Linux and Windows.
+  bodies read from an app file, and replies written to one (LLP 1185.002 D4),
+  on iOS, macOS, Android, Linux and Windows.
   A Contract action may `send` a
   non-durable mutation whose TypeScript source uses `exact:http` only
   for origins in the app's `net.fetch` grants. The engine never retries
@@ -347,8 +347,8 @@ than the beta still needs that reason answered.
   Shop item lookup may use app-local packages on web, iOS and Android.
   The owner waiver of 2026-12-23 covers simulator development with
   local Swift providers and executable reuse across compatible Contract
-  edits, including providers that import one self-contained Swift library
-  (LLP 1199 D3).
+  edits, including providers that import one Swift library, alone or
+  with pinned dependencies (LLP 1199 D3).
   Qualify macOS independently. Keep the standard package roster locked
   and require separate service and view evidence on each app host.
 

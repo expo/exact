@@ -264,6 +264,7 @@ class CanvasProbe : Instrumentation() {
         for (dark in listOf(false, true)) {
             controller.setSystemBarsAppearance(if (dark) both else 0, both)
             window.applySystemBarAppearance(dark)
+            if (attached) window.keepBarIcons { window.setAttributes(window.attributes) }
             val expected = if (attached) {
                 if (dark) status else navigation
             } else if (dark) 0 else both
@@ -1190,6 +1191,7 @@ private fun checkBoxClips(context: Context) {
 private fun checkSheetBars(context: Context) {
     val window = checkNotNull(android.app.Dialog(context).window)
     window.applyEdgeToEdge(Color.TRANSPARENT)
+    check(!window.isNavigationBarContrastEnforced)
     val backdrop = FrameLayout(context)
     val modern = Build.VERSION.SDK_INT >= 30
     val status = if (modern) WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
