@@ -659,6 +659,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `expect sent SOURCE times == N` | How often the app has sent a mutation to this source since launch or the last `reload`, including sends still in the queue. For a local module stream, counts subscriptions, as in `expect sent samples times == 2`. A refused action sends nothing. | `expect sent save times == 2` |
 | `expect sent SOURCE.INDEX == VALUE` | An argument of the last such send, counted from 0. A local module stream takes only `times`. You can follow the same path segments as in `expect state`. | `expect sent save.0 == "Tea"` |
 | `expect layout "<id>" MEASURE == POINTS [within POINTS]`, `expect layout "<id>" MEASURE == layout "<id>" MEASURE [+ POINTS] [within POINTS]` | Compares boxes in viewport points, also with `>=` or `<=`, and `-` for `+`. A measure is `width`, `height`, `left`, `right`, `top`, `bottom`, `x`, `y`, `centerX`, `centerY` or `baseline`. | `expect layout "row" top == layout "header" bottom + 8 within 0.5` |
+| `remember layout "<id>" as NAME` | Keeps the node’s box under a name for the rest of the test. In `expect layout`, `layout NAME` without quotes [reads that box](#compare-with-an-earlier-box). | `remember layout "guide" as safe` |
 | `expect drag "<id>" has "<type>" [== "<value>"]`, `expect drag "<id>" has "<type>" [name "<file>"]`, `expect drag "<id>" missing "<type>"`, `expect drag "<id>" none` | What a drag source offers. | `expect drag "card" has "text/plain" == "Soup"` |
 | `expect wakelock held`, `expect wakelock released` | Whether a displayed element asks to keep the screen on. | `expect wakelock held` |
 | `expect refusal "<mutation>"` | A send to this mutation failed since launch or the last such check. | `expect refusal "saved"` |
@@ -683,6 +684,25 @@ The address in `answer fetch`, `fail fetch`, `pass fetch`, `defer fetch`,
 `app.json` without `launch: true`, and set it to an absolute HTTP(S) API base in
 the environment, `.env.local` or `.env`. The rest of the address is joined to that
 base as an endpoint's path is joined to its `api` group's `url`.
+
+### Compare with an earlier box
+
+`expect layout` cannot measure a node that another route covers or that has left the screen.
+Remember its box first, then name it on either side of a later check:
+
+```contract-test
+test "The next screen keeps the safe area":
+  remember layout "guide" as safe
+  tap "next"
+  expect layout "toolbar" right <= layout safe right
+  expect layout "toolbar" top == layout safe top + 8 within 0.5
+```
+
+The remembered box keeps its position and size in viewport points, and its text baseline if it
+has one. Navigation, `resize` and `reload` do not change it. Use each name for one box in a test.
+A check that names a box not yet remembered in its test is a syntax error. The test fails at
+`remember layout` if the node has no box or is already covered. This works in `exact test`,
+`exact test web` and `exact verify`.
 
 ### Steps that need a host
 

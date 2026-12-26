@@ -30,6 +30,7 @@ pub(crate) mod expect;
 pub(crate) mod fetch;
 mod input;
 pub(crate) mod launch;
+pub(crate) mod layout;
 pub use launch::stored;
 mod request;
 pub(crate) mod secrets;
@@ -675,6 +676,7 @@ fn run_lines(
     let known_ids = std::cell::LazyCell::new(|| authored_test_ids(app));
     let mut watch = unarranged::Unarranged::default();
     let mut held_events = emit::Held::default();
+    let mut layouts = layout::Layouts::default();
     for step in steps {
         {
             let mut table = faults.lock();
@@ -916,11 +918,18 @@ fn run_lines(
                     fail(format!("{label}: {why}"));
                 }
             }
-            Step::ExpectLayout { .. } => {
-                let Answer::Layout(read) = call(client, Op::Layout(expect::measures(step)))? else {
-                    return Err("the session did not return layout measurements".into());
-                };
-                expect::layout(step, read)?.into_iter().for_each(fail);
+            Step::RememberLayout { .. } | Step::ExpectLayout { .. } => {
+                let found =
+                    layouts.run(step, |measures| match call(client, Op::Layout(measures))? {
+                        Answer::Layout(read) => Ok(read),
+                        _ => Err("the session did not return layout measurements".to_string()),
+                    })?;
+                if let Some(why) = found {
+                    fail(why);
+                    if matches!(step, Step::RememberLayout { .. }) {
+                        break;
+                    }
+                }
             }
             Step::ExpectText { target, value, .. } => {
                 let Some(node) = find(client, target)? else {

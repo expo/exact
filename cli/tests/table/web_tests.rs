@@ -617,6 +617,49 @@ export function label(note: string): string { return note }";
 }
 
 #[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn seeded_web_remembered_layouts_match_the_hostless_driver() {
+    let app = r#"routes nav:
+  first "/":
+    second "/next"
+component App:
+  action show:
+    nav = push(nav, "/next")
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          if e.name == "first":
+            column position="absolute" top=47 left=8 right=8 height=44 aria-hidden=true pointer-events="none" testId="guide"
+            text "A long line that is cut" width=80 height=20 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="label"
+            button "Show" press=show margin-top=100 testId="show"
+          else:
+            row position="absolute" top=57 left=8 right=8 height=36 testId="toolbar"
+"#;
+    let suite = r#"test "navigation":
+  remember layout "guide" as safe
+  tap "show"
+  expect layout "toolbar" right <= layout safe right
+  expect layout "toolbar" top == layout safe top + 10
+  expect layout "toolbar" top == layout safe top // wrong
+test "resize and reload":
+  size 390x844
+  remember layout "guide" as narrow
+  resize 600x844
+  reload
+  expect layout narrow width == 374
+  expect layout "guide" right == layout narrow right + 210
+  expect layout "guide" right == layout narrow right // wrong
+test "a text whose baseline a browser does not report":
+  remember layout "label" as words
+  expect layout words width == 80
+test "not mounted":
+  remember layout "toolbar" as bar // wrong
+"#;
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
+}
+
+#[test]
 #[ignore = "browser paint and a real app module"]
 fn seeded_web_dark_paint_and_before_data() {
     let app = br##"component App:
@@ -639,6 +682,8 @@ fn seeded_web_dark_paint_and_before_data() {
   expect screenshot "tile" at 4 4 size 8 8 matches dark
   expect layout "status" baseline >= layout "status" top + 5
   expect layout "status" baseline <= layout "status" bottom
+  remember layout "status" as words
+  expect layout words baseline == layout "status" baseline
 test "light":
   prefer prefers-color-scheme light
   expect text "status" == "ready"
@@ -662,7 +707,7 @@ test "light":
         ],
     );
     assert_eq!(out.findings.len(), 1, "{out:?}");
-    assert_eq!(out.findings[0].range.as_ref().unwrap().line, 15);
+    assert_eq!(out.findings[0].range.as_ref().unwrap().line, 17);
     assert!(out.findings[0].message.contains("crop pixel"), "{out:?}");
 }
 
@@ -870,6 +915,7 @@ tap "id" mediasession "play"
         "ExpectState",
         "ExpectSent",
         "ExpectLayout",
+        "RememberLayout",
         "ExpectName",
         "ExpectFocused",
         "ExpectDisabled",
