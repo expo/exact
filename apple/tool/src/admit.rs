@@ -58,7 +58,7 @@ const SCALE_ORIGIN_HINT: &str = "Remove `transform-origin` from this node. For a
 
 pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular or large on a native button.";
 
-pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` that has a literal `white-space="nowrap"` and no elements inside it. Any other text and the title of a `button` keep their font size: cut a long line off with `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
+pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. Any other text and the title of a `button` keep their font size: cut a long line off with `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
 
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {

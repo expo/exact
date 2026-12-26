@@ -255,6 +255,7 @@ fn a_selection_action_selects_no_other_menu() {
         ("none", false, false),
         ("status", false, false),
         ("selection", true, false),
+        ("selection only", true, false),
         ("app", false, true),
     ] {
         let plan = contract::compile(&format!(

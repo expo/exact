@@ -361,7 +361,7 @@ pub fn menu_commands(plan: &Plan) -> bool {
                 value.split_whitespace().any(|word| {
                     !matches!(
                         word,
-                        "none" | "dock" | "status" | "selection" | "search" | "separator"
+                        "none" | "dock" | "status" | "selection" | "only" | "search" | "separator"
                     )
                 })
             })
@@ -934,6 +934,8 @@ pub fn accessibility(plan: &Plan) -> bool {
         || exact_core_plan::presentation::has_swipe_groups(plan)
         || exact_core_plan::access_actions(plan)
         || separator_keys(plan)
+        // Its reader leaves out a button that only a menu shows.
+        || exact_core_plan::native_tables::plan_uses_menu_placement(plan, "only")
 }
 
 /// Whether an element says that the content it opens is shown.

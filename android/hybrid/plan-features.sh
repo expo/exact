@@ -84,6 +84,7 @@ plan_answers \
     --has-text-decoration \
     --has-text-language \
     --has-text-selection \
+    --has-time-picker \
     --has-toggles \
     --has-transforms \
     --has-vectors \
@@ -178,6 +179,7 @@ read -r \
     has_text_decoration \
     has_text_language \
     has_text_selection \
+    has_time_picker \
     has_toggles \
     has_transforms \
     has_vectors \

@@ -146,7 +146,7 @@ mod watch;
 #[cfg(test)]
 use launch_link_tests::plist;
 pub use paths::{build_scroll_only_automation_seed, catalogue_archive, fold_sdk_source};
-pub use publication::{build_app_with_launch_audit, outcome};
+pub use publication::{build_app_with_launch_audit, one_account_window, outcome};
 use publication::{development_sites, launch_link, worlds};
 pub use scene_headers::scene_headers;
 pub(crate) use swift_flags::swift_args;
@@ -556,21 +556,10 @@ fn build_at(
         hooks.field_decorations = own.config.uikit.field_decorations;
         hooks.decoration_checks =
             simulator && app == "field-decorations" && hooks.field_decorations;
-        hooks.atom_checks = simulator && app == "inline-atoms" && own.config.inline_atoms;
-        sources.swift(hooks.atom_checks, "tool/tests/fields/AtomChecks");
-        hooks.field_atom_checks = simulator && app == "field-atoms" && hooks.field_atoms;
-        sources.swift(hooks.field_atom_checks, "tool/tests/fields/FieldAtomChecks");
-        hooks.atom_press_checks = simulator && app == "press-atoms" && own.config.atom_press;
-        sources.swift(hooks.atom_press_checks, "tool/tests/fields/AtomPressChecks");
-        hooks.run_checks = simulator && app == "inline-runs" && enabled(exact_core_plan::pads_runs);
-        sources.swift(hooks.run_checks, "tool/tests/fields/RunChecks");
-        hooks.selected_run_checks = simulator && app == "selected-runs";
-        sources.swift(
-            hooks.selected_run_checks,
-            "tool/tests/fields/SelectedRunChecks",
-        );
-        hooks.measured_checks = simulator && app == "measured" && own.config.range_frames;
-        sources.swift(hooks.measured_checks, "tool/tests/fields/MeasuredChecks");
+        if simulator {
+            let pads_runs = enabled(exact_core_plan::pads_runs);
+            hooks.select_text_checks(app, &own.config, pads_runs, &mut sources);
+        }
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
@@ -578,9 +567,9 @@ fn build_at(
         );
         hooks.field_selection = hooks.field && enabled(selection::field_selection);
         own.config.selection_events = hooks.field_selection;
-        let selection_actions = hooks.field && enabled(selection::selection_actions);
-        sources.swift(selection_actions, "scene/ActionButtons");
-        sources.swift(selection_actions, "selection/SelectionActions");
+        hooks.selection_actions = hooks.field && enabled(selection::selection_actions);
+        sources.swift(hooks.selection_actions, "scene/ActionButtons");
+        sources.swift(hooks.selection_actions, "selection/SelectionActions");
         hooks.smart_typing = hooks.field && enabled(selection::smart_typing);
         own.config.composition = hooks.field
             && captured_inputs::add_composition_sources(&mut sources, &plan, reloadable);
@@ -627,6 +616,7 @@ fn build_at(
             || hooks.file_picker
             || hooks.date_picker.any()
             || hooks.color_well;
+        sources.swift(hooks.button || input_controls, "swift/BoxlessControl");
         hooks.press_detail = reloadable || plan.reads_mouse_record();
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
@@ -726,7 +716,7 @@ fn build_at(
         {
             return Err(message.into());
         }
-        multiple_scenes = publication::supports_multiple_scenes(&plan);
+        multiple_scenes = publication::declares_multiple_scenes(&plan, origin.is_some());
         // A header that the bar shows needs a view to hide it in the page.
         let appearance = hooks.select_appearance(
             &plan,
@@ -823,7 +813,7 @@ fn build_at(
         let moves = reloadable || crate::selection::block_moves(&plan);
         swift_hooks::link_markdown(markdown, moves, &mut sources, &mut header);
         sources.swift(
-            textarea && (markdown || selection_actions),
+            textarea && (markdown || hooks.selection_actions),
             "selection/EditMenu",
         );
         if paragraphs {

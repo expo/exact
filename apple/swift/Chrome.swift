@@ -987,9 +987,8 @@ extension SessionView {
     }
     for id in coverage {
       guard let view = views[id] else { continue }
-      let row: ExactSceneCovered? = s.row(id, .covered)
       worked("visibility", id)
-      let hidden = row?.whole == 1
+      let hidden = isCovered(self, id) || lacksBox(view, s.node(id))
       if view.isHidden != hidden { view.isHidden = hidden }
     }
     if changed || nodesRemoved || !itemRoutes.isEmpty {
@@ -999,6 +998,10 @@ extension SessionView {
     remountReleasedReadoutsHook(self, s)
   }
 }
+@MainActor func isCovered(_ host: SessionView, _ id: UInt32) -> Bool {
+  (host.snapshot?.row(id, .covered) as ExactSceneCovered?)?.whole == 1
+}
+private func lacksBox(_: some UIView, _: ExactSceneNode?) -> Bool { false }
 private func projectNativeNavigationItem<T: UIView>(_: T, _: UIViewController) {}
 private func restoreBarEdge(_: some UIViewController) {}
 private func dimTop<T: UIView>(_: T?, _: Bool) {}

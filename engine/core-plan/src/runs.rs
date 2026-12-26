@@ -26,6 +26,21 @@ pub fn any_run(p: &Plan, test: impl Fn(&NodesRow) -> bool) -> bool {
     })
 }
 
+/// Whether every element inside this paragraph is text whose size can follow the paragraph's.
+#[cfg(exact_text_fit)]
+pub(super) fn sized_runs<const SELECT: u32>(
+    mounts: &crate::Mounts<'_, SELECT>,
+    id: NodesId,
+) -> bool {
+    let p = mounts.plan;
+    (p.nodes.iter()).all(|node| {
+        let plain = node.node_type == NodeType::Text as u8
+            && !node_bindings(p, &node).any(|b| b.is_prop(PropId::Markup));
+        let above = || mounts.ancestors_until(node.parent, node.arm, None, |_, _, _| false);
+        plain || !above().contains(&id)
+    })
+}
+
 /// Whether an element inside a paragraph has such a binding.
 pub fn run_binds(p: &Plan, test: impl Fn(&BindingsRow) -> bool) -> bool {
     any_run(p, |node| node_bindings(p, node).any(|b| test(&b)))

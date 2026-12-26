@@ -774,6 +774,22 @@ fn a_selection_action_follows_the_editor_it_names() {
     for host in ["android", "windows", "linux", "web"] {
         refused(view, host, 8, "requires iOS or macOS");
     }
+    // The menu item can take the button's place, under the same rules.
+    let only = view.replace(r#""selection""#, r#""selection only""#);
+    std::fs::write(&path, &only).unwrap();
+    for host in ["ios", "macos"] {
+        contract::compile_path_ported_for_target(&path, host).unwrap();
+    }
+    refused(
+        &only,
+        "web",
+        8,
+        r#""selection only"` requires iOS or macOS"#,
+    );
+    let other = only.replacen(r#"aria-controls="word""#, r#"aria-controls="note""#, 1);
+    refused(&other, "ios", 8, "directly before it");
+    let shown = only.replacen("press=edit", r#"display="flex" press=edit"#, 1);
+    refused(&shown, "ios", 8, "has no box");
     let input = r#"input id="word" bind=word"#;
     let single = view.replacen(
         input,
@@ -814,8 +830,20 @@ fn a_selection_action_follows_the_editor_it_names() {
     contract::compile_path_ported_for_target(&path, "ios").unwrap();
     let apart = view.replacen("      button", "      text word\n      button", 1);
     refused(&apart, "macos", 9, "directly before it");
-    for placement in ["selection separator", "edit selection", " selection"] {
+    for placement in [
+        "selection separator",
+        "edit selection",
+        " selection",
+        "only",
+        "only selection",
+        "view only",
+    ] {
         let source = view.replace(r#""selection""#, &format!("{placement:?}"));
-        refused(&source, "ios", 8, "`status` or `selection` alone");
+        refused(
+            &source,
+            "ios",
+            8,
+            "`status`, `selection` or `selection only` alone",
+        );
     }
 }

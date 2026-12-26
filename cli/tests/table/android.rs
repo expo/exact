@@ -235,7 +235,7 @@ fn android_locates_radio_inputs_and_accepts_the_choices_it_can_show() {
 
 #[test]
 fn android_locates_each_input_type_it_cannot_draw() {
-    let types = ["time", "datetime-local", "color", "month", "week"];
+    let types = ["color", "month", "week"];
     let app = |types: &[&str]| {
         let mut app = String::from(
             "component App:\n  state v = \"\"\n  action edit(text: string):\n    v = text\n  view:\n    column:\n",
@@ -255,7 +255,10 @@ fn android_locates_each_input_type_it_cannot_draw() {
             let key = format!("host.android.unpresented-control.{ty}");
             assert_eq!(finding_sites(&out, &key), [("app.contract", 7 + i)]);
         }
-        let drawn = run_app(command, &app(&["date", "text", "password", "number"]));
+        let drawn = run_app(
+            command,
+            &app(&["date", "time", "datetime-local", "text", "number"]),
+        );
         assert_eq!(drawn.exit_code, 0, "{command}: {:?}", drawn.findings);
     }
 }

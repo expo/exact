@@ -213,7 +213,7 @@ fn valid_settled_text(kind: Kind, text: &str, properties: Option<&Properties>) -
     }
 }
 
-/// A `min` or `max` in its kind's unit, or the minutes between the times an Apple picker offers.
+/// A `min` or `max` in its kind's unit, or the minutes between the times a native picker offers.
 /// Linux offers every minute.
 #[cfg(any(not(exact_core_product), exact_date_input))]
 pub(crate) fn limit(
@@ -224,8 +224,15 @@ pub(crate) fn limit(
     let text = crate::carried::column_text(set, id)?;
     text.with_str(|text| match id {
         PropId::Step if cfg!(exact_native) && kind != Kind::Date => {
-            let seconds = text.parse::<u16>().ok()?;
-            (seconds > 60 && seconds % 60 == 0).then_some(i64::from(seconds / 60))
+            // The whole minutes among steps of 90 seconds are 3 minutes apart.
+            let seconds = text.parse::<u32>().ok()?;
+            // A time has no step above one day.
+            if kind == Kind::Time && seconds > 86_400 {
+                return None;
+            }
+            let shared = (1..=60).rev().find(|n| seconds % n == 0 && 60 % n == 0)?;
+            // The scene row holds the step as a float, which is exact up to 2^24.
+            (seconds > shared).then(|| i64::from(seconds / shared).min(1 << 24))
         }
         PropId::Step => None,
         _ => time_units(kind, text),
@@ -273,11 +280,12 @@ pub(crate) fn accepts_time(kind: Kind, text: &str, bound: impl Fn(PropId) -> Opt
     let Some(value) = time_units(kind, text) else {
         return false;
     };
-    // A native picker counts its steps from the hour, and so from zero.
-    if bound(Step).is_some_and(|step| value % step != 0) {
+    let (min, max) = (bound(Min), bound(Max));
+    // Steps count from `min`, or from midnight.
+    if bound(Step).is_some_and(|step| (value - min.unwrap_or(0)) % step != 0) {
         return false;
     }
-    match (bound(Min), bound(Max)) {
+    match (min, max) {
         // Only a wall time can wrap through midnight.
         (Some(lo), Some(hi)) if lo > hi => value >= lo || kind == Kind::Time && value <= hi,
         (min, max) => min.is_none_or(|lo| value >= lo) && max.is_none_or(|hi| value <= hi),
@@ -682,6 +690,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn picker_accepts(kind: Kind, text: &str, bounds: &exact_scene::FormControl) -> bool {
         matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal)
             && accepts_time(kind, text, |id| read_bound(kind, bounds, id))
+    }
+
+    /// The `min`, `max` and `step` of a displayed picker, in its kind's unit.
+    #[cfg(all(exact_native, exact_date_input))]
+    pub fn picker_bounds(kind: Kind, row: &exact_scene::FormControl) -> [Option<i64>; 3] {
+        [PropId::Min, PropId::Max, PropId::Step].map(|id| read_bound(kind, row, id))
     }
 
     /// Deliver `Event::Text` to a date, time or colour control, matching UIKit's `input` then

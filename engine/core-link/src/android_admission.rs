@@ -211,11 +211,8 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             let kind = if field {
                 unsupported_field_type(p, &b)
             } else {
-                b.direct_text(p).filter(|kind| {
-                    control
-                        && b.is_prop(vocab::PropId::Type)
-                        && matches!(*kind, "radio" | "time" | "datetime-local")
-                })
+                b.direct_text(p)
+                    .filter(|kind| control && b.is_prop(vocab::PropId::Type) && *kind == "radio")
             };
             if let Some(kind) = kind {
                 record(
@@ -330,8 +327,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 format!("Android cannot display `input type=\"{kind}\"`."),
                 match kind.as_str() {
                     "radio" => "Use a `select`, or a `role=\"radiogroup\"` of `button role=\"radio\"` choices.",
-                    "time" => "Use a `select` of the times to offer, or a text field.",
-                    "datetime-local" => "Use `input type=\"date\"` for the day, and a `select` or a text field for the time.",
                     _ => "Use a `select` of the values to offer, or a text field.",
                 }
                 .into(),

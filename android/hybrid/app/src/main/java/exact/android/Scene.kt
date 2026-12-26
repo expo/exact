@@ -792,9 +792,9 @@ class SceneState : SharedOwner() {
                 node.fieldHints = if (FIELD_LENGTH && buf.hasLimit()) buf.readLimitedField() else when (val tag = buf.get().toInt() and 0xFF) {
                     0 -> null
                     1, 3, 5, 6, 7 -> buf.readFieldHints(tag)
-                    2 -> {
+                    2, 12 -> {
                         check(DATE_PICKERS && mask and MASK_TEXT_STR != 0)
-                        readPicker(node, buf)
+                        readPicker(node, buf, tag == 12)
                         null
                     }
                     4 -> FieldHints(0, 0, buf.float, buf.float, buf.float, buf.float)
