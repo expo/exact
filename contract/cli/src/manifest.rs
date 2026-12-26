@@ -406,7 +406,7 @@ impl Manifest {
     pub(crate) fn started_actions(&self) -> Vec<&str> {
         let streams = self.json["event_streams"].as_object();
         let streams = streams.into_iter().flat_map(|streams| streams.values());
-        let named = |stream| ["on_event", "on_open", "on_end"].map(|on| &stream[on]);
+        let named = |stream: &'a Value| ["on_event", "on_open", "on_end"].map(|on| &stream[on]);
         streams
             .flat_map(named)
             .filter_map(serde_json::Value::as_str)
