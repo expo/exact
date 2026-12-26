@@ -90,12 +90,23 @@ final class Observe: XCTestCase {
     chart.tap()
     try check("inline title")
 
-    let save = app.buttons["save"]
+    let (weight, save) = (app.textFields["weight"], app.buttons["save"])
     let press = { save.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
     app.buttons["add"].tap()
     settle({ save.exists && near(save.frame.maxY, window.maxY - 34) }, "sheet") { "\(save.frame)" }
     press()
     settle({ !save.exists }, "closed at rest") { "\(save.frame)" }
+    app.buttons["add"].tap()
+    XCTAssertTrue(weight.waitForExistence(timeout: 10))
+    weight.tap()
+    let key = app.keys["1"]
+    XCTAssertTrue(key.waitForExistence(timeout: 10))
+    // The first key is a few points below the keyboard's own edge.
+    settle({ (key.frame.minY - 40...key.frame.minY).contains(save.frame.maxY) }, "footer") {
+      "\(save.frame) \(key.frame)"
+    }
+    press()
+    settle({ !save.exists }, "closed above the keys") { "\(save.frame)" }
     try check("after the sheet")
     more.tap()
     try check("large title after the sheet")
@@ -164,7 +175,7 @@ fn observe(name: &str, fit: &str, read: &str, indicator: &str) -> exact_apple_to
 }
 
 /// The page fills the screen with its own background and ends at the bar, whatever title or
-/// sheet was shown before.
+/// sheet was shown before. A sheet ends at the keyboard.
 #[test]
 #[ignore = "drives a linked release app on the iOS simulator"]
 fn a_page_ends_at_the_bar_that_the_app_draws() -> exact_apple_tool::Result<()> {

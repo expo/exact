@@ -780,6 +780,7 @@ class RouteStack: UINavigationController {
 }
 "#];
         policy.keep_height => [&reader("keepsViewportHeight", true)];
+        live || insets.keyboard => [&inset_reader("readsKeyboardHeight", "keyboard", true)];
         hooks.snap => [include_str!("../../../swift/SnapAreas.swift")];
     }
     let needs_credit = live

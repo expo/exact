@@ -72,6 +72,7 @@ func routeInitialDetent(_: SessionView, _ route: UInt32)
   -> UISheetPresentationController.Detent.Identifier?
 { route == 5 ? .large : nil }
 
+func sheetKeyboardDepth(_: SessionView, _: CGRect, in _: UIView?) -> CGFloat { 0 }
 final class SessionView: UIView {
   var contentRect: CGRect { bounds }
   var viewport: CGSize { bounds.size }
