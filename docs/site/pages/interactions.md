@@ -120,7 +120,7 @@ component Keys:
 - The web, macOS and iOS send `keydown` and `keyup`.
 - iOS sends hardware keyboard presses to the focused editor, `canvas` or box, or to a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing.
 - On iOS and macOS, `keyup` runs at the element that heard the press, then at the elements around it. It comes once for each held key, also when a sheet covers that element, the focus moves or the app leaves the foreground. An action can therefore hide on `keyup` what it showed on `keydown`. If the element is gone by then, no action runs. On the web, `keyup` goes to the element that has the focus when the key comes up, and no `keyup` follows when the window loses the focus.
-- Android accepts `keydown`, `keyup` and `keycapture`, but does not send them yet. `exact check android` warns once for each of these events and lists every place that uses it.
+- Android sends `keydown` only to a [spinbutton](accessibility.md#build-a-stepper) that TalkBack adjusts, and does not send `keyup` or `keycapture` yet. It accepts all three. `exact check android` warns once for each event that it does not send and lists every place that uses it.
 - `exact check linux` accepts all three too, but an ordinary window sends none of them. An app with a `canvas` drawer sends `keydown` from the focused field, for a key pressed without Control, Alt or Meta, and `preventDefault()` does not keep the key from the field. Use `submit` for Enter in a field and `aria-keyshortcuts` for a shortcut.
 - Windows does not send them, and `exact check windows` refuses all three. Use `submit` for Enter in a field.
 
@@ -198,6 +198,8 @@ component Notes:
       if deleted:
         text "Deleted" role="status"
 ```
+
+Other platforms show their own alert. Styles on the `dialog` and its buttons change nothing there, so you can keep them for the web. A person can always close it: when an `if` hides every button, the alert gets the system's OK, or a tap beside it closes it.
 
 Leave `press` off the Cancel button. A Cancel with a `press` counts as another action, and a dialog without a cancel is no longer an alert. On iOS it becomes a menu, and a tap beside the menu closes it.
 
@@ -679,6 +681,8 @@ component Feed:
           text i.title
 ```
 
+In a native app, a row of a virtualized list whose outermost element has no horizontal padding gets the inset of a system list row, 16 points on each side. The web adds none. To get the same rows everywhere, write the padding on the row's outermost element, where `padding=0` makes a row as wide as the list, or write `listStyle="none"` on the list.
+
 On the web, a list can also scroll sideways. Give it a `height` in points and `display="flex" flex-direction="row"`. The page holds every row, and the browser lays out only those in and near the visible area. `estimated-item-width` is the width of a row that it has not laid out yet. Choose a value close to the real width: the browser does not hold the place while it measures rows. With a wrong estimate, a jump to a row far ahead can end beside that row, and rows shift when someone scrolls back over them. iOS, macOS, Android, Linux and Windows refuse such a list.
 
 ```contract
@@ -711,7 +715,37 @@ component Cards:
           button card press=open(card) height=48
 ```
 
-On iOS, tap a row or its circle to toggle selection. A two-finger drag can start selection and select several rows at once. Hold the fingers near the top or bottom edge to scroll on and keep selecting. On macOS, Command-click toggles a row and Shift-click selects a range without its disabled rows. The keys belong to the component that declares the state, so each visit to a page has its own selection. They stay in collection order. Scrolling a row offscreen keeps its key selected. Removing it from the collection drops its key. To tell the system which items are selected, [map the keys to App Entities](../../@main/modules/AUTHORING.md#tell-the-system-which-rows-are-selected).
+On iOS, tap a row or its circle to toggle selection. A two-finger drag can start selection and select several rows at once. Hold the fingers near the top or bottom edge to scroll on and keep selecting. The keys belong to the component that declares the state, so each visit to a page has its own selection. They stay in collection order. Scrolling a row offscreen keeps its key selected. Removing it from the collection drops its key. To tell the system which items are selected, [map the keys to App Entities](../../@main/modules/AUTHORING.md#tell-the-system-which-rows-are-selected).
+
+On macOS the list selects as a system table does. A click on a row gives the list the keys, and Tab reaches it too:
+
+| Click or key | What it does |
+| --- | --- |
+| Click | Selects only that row |
+| Command-click | Adds the row or takes it away |
+| Shift-click | Selects the range from the row that was chosen before |
+| Up, Down | Selects the next row, or the first or last one if you add Option |
+| Shift-Up, Shift-Down | Grows or shrinks the selection |
+| Command-A, Edit > Select All | Selects every row |
+| Home, End, Page Up, Page Down | Scrolls and selects nothing |
+
+Disabled rows are left out. The row that an arrow key reaches scrolls into view. A selection longer than the bound of the state, such as `string[100]`, changes nothing. A text field that has the focus keeps its own keys. An app's `keydown` action hears the arrow keys and the four keys that scroll before the list answers them. If your action handles such a key itself, call `preventDefault()` in it.
+
+To select one row at a time, such as the destination of a move, bind an optional key instead of a list. A click, a tap or an arrow key replaces the key, and `none` clears it. A key that names no row selects nothing. A removed row clears the state. The rows have no circles on iOS, and a tap on the selected row keeps it. Show the selection in the row's own style:
+
+```contract
+component Move:
+  state decks: string[100] = ["Biology", "Chemistry", "History"]
+  state destination: string? = none
+  view:
+    column:
+      list virtualized=true bind=destination height=200 estimated-item-height=48:
+        for deck in decks key=deck:
+          button deck height=48 background-color=(destination == some(deck) ? "-exact-fill" : "transparent")
+      button "Move" disabled=(destination == none)
+```
+
+In both forms a tap or a click on a row selects it and does not run its `press`. With an optional list this holds only while the list is `some`. While it is `none`, the arrow keys and Command-A do nothing. The web, Android, Linux and Windows refuse `bind` on a list.
 
 A grouped list, such as a settings screen, is a `list` with a `listStyle` of `"inset-grouped"`, `"grouped"` or `"plain"`, and a `section` for each group. `delete` on a row is its swipe to delete.
 

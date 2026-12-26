@@ -10,15 +10,18 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     let node: UInt32
     let generation: UInt32
     let title: String
+    /// The authored label where it is not the title.
+    let spoken: String?
     let symbol: String
     let badge: String
     let flags: UInt32
     let identifier: String?
     var selected: Bool { flags & 1 != 0 }
     var disabled: Bool { flags & 2 != 0 }
+    var inert: Bool { flags & 16 != 0 }
   }
 
-  let list: NSOutlineView = MacTabList()
+  let list = MacTabList()
   private let side: NSSplitViewItem
   unowned let host: SessionView
   private var tabs: [Tab] = []
@@ -91,6 +94,12 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     let old = tabs
     tabs = next
     list.setAccessibilityLabel(label)
+    list.inert = IndexSet(next.indices.filter { next[$0].inert })
+    list.setAccessibilityElement(!next.allSatisfy(\.inert))
+    if !list.isAccessibilityElement(), list.window?.firstResponder === list {
+      list.window?.makeFirstResponder(nil)
+    }
+    host.keyViewLoopDirty = true
     if old.map(\.node) != next.map(\.node) {
       list.reloadData()
     } else {
@@ -180,9 +189,12 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
 
   private func tab(_ row: ExactSceneTabBarItem, _ snapshot: Snapshot) -> Tab {
     let (title, symbol, badge) = decodeLenPrefixed3(snapshot.sideText(row.node, .tabbaritem))
+    let authored: ExactSceneLabel? = snapshot.row(row.node, .label)
+    let label = authored == nil ? "" : snapshot.name(row.node)
     return Tab(
       node: row.node, generation: snapshot.node(row.node)?.generation ?? 0, title: title,
-      symbol: symbol, badge: badge, flags: row.flags, identifier: host.testIds[row.node])
+      spoken: label.isEmpty || label == title ? nil : label, symbol: symbol, badge: badge,
+      flags: row.flags, identifier: host.testIds[row.node])
   }
 
   // A click on the shown tab proposes no row. It presses the tab here, which returns the tab to
@@ -227,8 +239,10 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     {
       proposed = event?.timestamp
       let step = row > list.selectedRow ? 1 : -1
-      // An arrow key passes a disabled tab.
-      while event?.type == .keyDown, tabs.indices.contains(row), tabs[row].disabled { row += step }
+      // An arrow key passes a disabled tab and an inert one.
+      while event?.type == .keyDown, tabs.indices.contains(row),
+        tabs[row].disabled || tabs[row].inert
+      { row += step }
       if tabs.indices.contains(row) {
         let tab = tabs[row]
         DispatchQueue.main.async { [weak self] in self?.press(tab) }
@@ -256,17 +270,43 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     row.autoresizingMask = [.width, .height]
     cell.addSubview(row)
     (cell.textField, cell.imageView) = (title, image)
+    // The symbol stands beside its name.
+    image?.cell?.setAccessibilityElement(false)
     if tab.disabled {
       title.textColor = .disabledControlTextColor
       image?.contentTintColor = .disabledControlTextColor
+    }
+    if let spoken = tab.spoken {
+      cell.setAccessibilityLabel(spoken)
+      title.cell?.setAccessibilityElement(false)
     }
     cell.setAccessibilityIdentifier(tab.identifier)
     return cell
   }
 }
 
-/// An outline view passes the Tab key on, and nothing behind it moves the focus.
-private final class MacTabList: NSOutlineView {
+final class MacTabList: NSOutlineView {
+  /// The rows that accessibility leaves out. AppKit has no such setting for a row.
+  var inert = IndexSet()
+
+  // AppKit reads rows through the attributes, and children through both interfaces.
+  override func accessibilityAttributeValue(_ name: NSAccessibility.Attribute) -> Any? {
+    let value = super.accessibilityAttributeValue(name)
+    guard !inert.isEmpty, [.children, .rows, .visibleRows, .selectedRows].contains(name),
+      let elements = value as? NSArray,
+      let rows = super.accessibilityAttributeValue(.rows) as? NSArray
+    else { return value }
+    if inert.count == numberOfRows { return [] }
+    let hidden = NSSet(array: inert.filter { $0 < rows.count }.map { rows[$0] })
+    return elements.filter { !hidden.contains($0) }
+  }
+
+  override func accessibilityChildren() -> [Any]? {
+    inert.isEmpty
+      ? super.accessibilityChildren() : accessibilityAttributeValue(.children) as? [Any]
+  }
+
+  /// An outline view passes the Tab key on, and nothing behind it moves the focus.
   override func keyDown(with event: NSEvent) {
     guard event.keyCode == 48,
       event.modifierFlags.isDisjoint(with: [.command, .control, .option])
@@ -319,10 +359,16 @@ func macSidebarDivider(_ owner: MacToolbarHost, _ id: NSToolbarItem.Identifier) 
 }
 
 @MainActor func syncMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {
-  let bar = SceneTable.tabbar.rawValue
+  let (bar, label) = (SceneTable.tabbar.rawValue, SceneTable.label.rawValue)
+  let isTab = { (id: UInt32) in
+    (snapshot.row(id, .tabbaritem) as ExactSceneTabBarItem?) != nil
+  }
   guard
     revision.header.whole != 0 || !revision.tab_bars.isEmpty || !revision.tab_bar_items.isEmpty
-      || revision.removals.contains(where: { $0.table == bar })
+      || revision.labels.contains(where: { isTab($0.node) })
+      || revision.removals.contains(where: {
+        $0.table == bar || $0.table == label && isTab(UInt32(truncatingIfNeeded: $0.key))
+      })
   else { return }
   (host.window?.contentViewController as? MacTabSidebar)?.sync(snapshot)
 }
@@ -338,7 +384,7 @@ func macSidebarTab(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
 @MainActor func appendMacSidebar(_ host: SessionView, _ stops: inout [NSView], in window: NSWindow)
 {
   guard let sidebar = window.contentViewController as? MacTabSidebar,
-    !sidebar.splitViewItems[0].isCollapsed, sidebar.list.numberOfRows > 0
+    !sidebar.splitViewItems[0].isCollapsed, sidebar.list.isAccessibilityElement()
   else { return }
   stops.append(sidebar.list)
 }

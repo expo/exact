@@ -79,7 +79,7 @@ pub mod ibex_carrier;
 #[cfg(not(exact_core_no_std))]
 mod image_sizes;
 #[cfg(not(exact_core_no_std))]
-pub use image_sizes::{ImageNodeRow, VectorNodeRow};
+pub use image_sizes::{CaptionAxis, ImageNodeRow, VectorNodeRow};
 #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
 pub mod drag;
 #[cfg(any(exact_native, all(feature = "form-controls", not(exact_core_no_std))))]

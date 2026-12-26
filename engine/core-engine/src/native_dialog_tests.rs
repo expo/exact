@@ -481,6 +481,48 @@ fn the_default_action_keeps_its_alert_style() {
 }
 
 #[test]
+fn a_styled_button_stays_an_action_of_its_alert() {
+    const STYLE: &str =
+        " padding=\"8px 14px\" border-radius=11 border-width=0 background-color=\"#e3ece8\"";
+    for (root, close) in [
+        ("dialog", "commandfor=\"ask\" command=\"close\""),
+        (
+            "column popover=\"auto\"",
+            "popovertarget=\"ask\" popovertargetaction=\"hide\"",
+        ),
+    ] {
+        for style in ["", STYLE] {
+            let mut host = presented(&format!(
+                r#"component App:
+  state deleted = false
+  action remove:
+    deleted = true
+  view:
+    column:
+      {root} id="ask" testId="ask" role="alertdialog" aria-label="Delete the note?":
+        text "This can't be undone." testId="message"
+        button "Delete" press=remove destructive=true {close} testId="delete"{style}
+        button "Cancel" {close} testId="cancel"{style}
+"#
+            ));
+            let ask = host.node("ask");
+            let row = |part: &exact_scene::DialogPart| (part.owner, part.part, part.style);
+            for (name, expected) in [("delete", (ask, 4, 2)), ("cancel", (ask, 4, 1))] {
+                let node = host.node(name);
+                let part = host.scene.row::<exact_scene::DialogPart>(node).unwrap().0;
+                assert_eq!(row(&part), expected, "{root}{style}");
+            }
+            // The words of a button are no part of the message.
+            for (part, _) in host.scene.rows::<exact_scene::DialogPart>().values() {
+                let text = host.scene.row::<exact_scene::Text>(part.node);
+                let word = text.is_some_and(|(_, s)| s == "Delete" || s == "Cancel");
+                assert!(part.part != 2 || !word, "{root}{style}");
+            }
+        }
+    }
+}
+
+#[test]
 fn close_on_a_popover_is_not_a_cancel_button() {
     let mut host = presented(
         r#"component App:

@@ -12,34 +12,31 @@ For a game with a simulation, use `worlds` and the [game guide](../../../../game
 ## The files
 
 [`apps/surface-meter`](../../../../apps/surface-meter) is a whole app: a bar whose width
-follows a number that the app sends. `app.json` names the crate and the type for each
+follows a number that the canvas passes. `app.json` names the crate and the type for each
 canvas surface:
 
 ```json
 { "app": { "id": "org.example.meter", "name": "Meter" }, "surfaces": { "meter": "meter_view::Meter" } }
 ```
 
-The Contract places the canvas, sends it text and reads what it publishes:
+The Contract places the canvas, passes it the level and counts the taps that it reports:
 
 ```text
-type Meter = {
-  tapped: number,
-}
-
 component MeterApp:
-  state level = 0
-  resource meter = exactSurface("meter") as shape Meter
+  state level = 0.4
+  state taps = 0
 
   action set(next: number):
     level = next
-    postMessage(`${next}`, "meter")
+  action heard(message: string):
+    taps = taps + 1
 
   view:
     column gap=12:
-      canvas surface=meter() width=320 height=48
+      canvas surface=meter(level=level) message=heard width=320 height=48 aria-label="Input level"
       button press=set(0.75) min-height=44:
         text "High"
-      text `Tapped at ${meter.tapped}`
+      text `Taps ${taps}`
 ```
 
 `Cargo.toml` beside `app.json` is the crate itself, as here, or lists the crate as a path
@@ -66,6 +63,7 @@ pub struct Meter {
 }
 
 impl Surface for Meter {
+    const ARGS: &'static [Arg] = &[Arg::number("level")];
     const PIPELINES: &'static [Pipeline] = &[Pipeline {
         wgsl: wgsl!("bar.wgsl"),
         vertex: "corner",
@@ -85,15 +83,16 @@ impl Surface for Meter {
         Ok(())
     }
 
+    fn args(&mut self, args: &Args, _cx: &mut Cx) -> Result<(), Refusal> {
+        self.level = args.number("level")? as f32;
+        Ok(())
+    }
+
     fn input(&mut self, input: Input<'_>, cx: &mut Cx) {
         match input {
-            Input::Message(level) => {
-                if let Some(level) = level.parse::<f32>().ok().filter(|l| l.is_finite()) {
-                    self.level = level.clamp(0.0, 1.0);
-                }
-            }
             Input::Pointer(p) if p.phase == Phase::Down => {
-                let _ = cx.publish(format!("{{\"tapped\":{}}}", self.level));
+                // A tap that finds the queue full is not worth waiting for.
+                let _ = cx.send("tap");
             }
             _ => {}
         }
@@ -129,11 +128,12 @@ cargo run --locked -p exact-apple-tool --bin exact-apple-tool -- build simulator
 
 | Item | When |
 |---|---|
-| `PIPELINES` | The build reads it and compiles each shader. Declare the same list for every target. |
+| `ARGS`, `PIPELINES` | The build reads them, checks each `canvas` and compiles each shader. Declare the same lists for every target. |
 | `new(cx)` | Once each time the canvas is mounted. There is no GPU yet. |
 | `device(gpu)` | Before the first `draw`, and again after the system takes the GPU away. Make every buffer and texture here. |
+| `args(args, cx)` | Before the first `draw`, and when an argument changed. Values that changed again before a frame are skipped. |
 | `input(input, cx)` | For each pointer event, key, focus change and message. |
-| `draw(view, gpu)` | Once after an input, a resize or a wake, and when the last `draw` asked for it. |
+| `draw(view, gpu)` | Once after new arguments, an input, a resize or a wake, and when the last `draw` asked for it. |
 
 `draw` returns `Next::Rest` to wait for the next event, `Next::At(time)` to draw at a time on
 `view.time`'s clock, or `Next::Frame` to draw at the display's next update, up to 120 Hz.
@@ -146,8 +146,15 @@ parts of a picture can come out black.
 All methods run on the surface's own thread. The state lives as long as the `canvas` node,
 including while it is hidden, and nothing saves it.
 
-An `Err` ends the surface and leaves the rest of the app running. The reason goes to the
-system log on iOS and to standard error on macOS.
+An `Err` ends the surface and leaves the rest of the app running. The reason goes to the action
+that `error=` names on the `canvas`, to the system log on iOS and to standard error on macOS:
+
+```text
+canvas surface=meter(level=level) message=heard error=failed width=320 height=48
+```
+
+`failed` takes the reason as a string. The canvas stays as it is; remove it and add it again to
+start a new surface.
 
 ## Draw when your own data arrives
 
@@ -244,14 +251,18 @@ character into a bitmap. Exact does not supply one yet.
 
 ## Talk to the app
 
-- **In:** `postMessage(text, "meter")` arrives as `Input::Message`. Send it once the canvas is
-  on the screen; a message sent earlier is dropped.
-- **Out:** `cx.publish(json)` gives one JSON object of up to 64 KiB, which
-  `exactSurface("meter")` reads. The app sees the newest object, so publish the current state
-  and not a list of events.
-- **Arguments:** `surface=meter(level=level)` is refused for now. Send the value with
-  `postMessage`.
-- **Input:** a surface hears one pointer, physical keys and focus.
+| Direction | With | What it is for |
+|---|---|---|
+| In | `surface=meter(level=level)` | A setting. `ARGS` declares each argument as `Arg::number` or `Arg::string`, and the `canvas` passes all of them by name. |
+| In | `postMessage(text, "meter")` | An event, which arrives as `Input::Message`. Send it once the canvas is on the screen; a message sent earlier is dropped. |
+| Out | `cx.send(text)` | An event. Each text runs the action that `message=` names, in the order sent. |
+| Out | `cx.publish(json)` | The current state: one JSON object of up to 64 KiB, which `exactSurface("meter")` reads. The app sees the newest object. |
+
+`cx.send` never waits for the app. Up to 64 messages and 64 KiB can wait together; `send` answers
+`Err(Full)` for one more. Keep large data, such as a terminal's output, in your crate, and send
+small events such as a new title or an ended session.
+
+A surface hears one pointer, physical keys and focus.
 
 Mount one of these canvases at a time. Two at once have not been measured.
 
@@ -262,16 +273,19 @@ frame as a device would and keeps its commands:
 
 ```rust
 #[test]
-fn a_message_moves_the_bar_once() {
+fn a_new_level_moves_the_bar_once() {
+    let level = |level| Args::default().with_number("level", level);
     let mut stage = Stage::<Meter>::new().unwrap();
+    stage.args(&level(0.25)).unwrap();
     stage.run(Duration::from_secs(1)).unwrap();
-    stage.input(Input::Message("0.75"));
+    stage.args(&level(0.75)).unwrap();
     stage.run(Duration::from_secs(60)).unwrap();
     assert_eq!(stage.frames().len(), 2);
 }
 ```
 
-Call `stage.lose()` to check that `device` makes everything again.
+`stage.message()` takes the oldest message that the surface sent. Call `stage.lose()` to check
+that `device` makes everything again.
 
 ## When the build refuses
 
@@ -279,7 +293,9 @@ Call `stage.lose()` to check that `device` makes everything again.
 |---|---|
 | `surface "terminal" has no drawer. …` | Add the canvas's name to `surfaces`. |
 | `"terminal" is in "surfaces" and in "worlds". Keep one.` | Remove one of the two keys. |
-| `surface "terminal" cannot take arguments yet. …` | Send the value with `postMessage`. |
+| `surface "garden" raises no error. …` | Remove `error=`. Only a canvas under `surfaces` raises it. |
+| `surface terminal takes frame and font, not fnt.` | Correct the name, or declare it in `ARGS`. |
+| `surface terminal takes font as a number, not a string.` | Pass a number, or declare `Arg::string`. |
 | `terminal_view must also build on this machine, which bakes its shaders. …` | Move device-only dependencies under `[target.…dependencies]`. |
 | `terminal_view PIPELINES[0], cells.wgsl:14: …` | Fix the shader at that line. |
 | `Declare this shader in PIPELINES. …` | Move a shader made with raw commands into `PIPELINES`. An app holds no WGSL. |
