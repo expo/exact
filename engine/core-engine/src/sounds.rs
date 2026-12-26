@@ -302,22 +302,27 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_committed_sounds_leave_the_engine_once_in_order() {
-        use crate::failure_tests::{Host, Op as Input};
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../semantics/corpus/actions/play-sound.contract");
-        let plan = contract::compile_path(&path).unwrap();
+    /// A host that plays sounds.
+    fn sounding(plan: &Plan) -> crate::failure_tests::Host {
         let host = crate::failure_tests::test_host(DEFAULT_VIEWPORT);
         let links = Links {
             native: Some(&exact_core_plan::native_tables::NativeTables::COMMAND_OBSERVER),
             ..exact_core_link::dynamic(host.column)
         };
-        let mut h = Host {
-            engine: CoreEngine::selected(&plan, 7, host, links).unwrap(),
+        crate::failure_tests::Host {
+            engine: CoreEngine::selected(plan, 7, host, links).unwrap(),
             scene: Default::default(),
             last: None,
-        };
+        }
+    }
+
+    #[test]
+    fn only_committed_sounds_leave_the_engine_once_in_order() {
+        use crate::failure_tests::Op as Input;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../semantics/corpus/actions/play-sound.contract");
+        let plan = contract::compile_path(&path).unwrap();
+        let mut h = sounding(&plan);
         let mut voices = Voices::default();
         for input in [Input::Open("/"), Input::Present, Input::Press("broken")] {
             h.apply(&input);
@@ -355,7 +360,7 @@ mod tests {
 
     #[test]
     fn a_loop_ends_with_the_page_that_started_it() {
-        use crate::failure_tests::{Host, Op as Input};
+        use crate::failure_tests::Op as Input;
         const APP: &str = r#"sound "assets/tick.wav"
 routes nav:
   home "/":
@@ -385,7 +390,7 @@ component App:
         std::fs::copy(tick, dir.path().join("assets/tick.wav")).unwrap();
         std::fs::write(dir.path().join("app.contract"), APP).unwrap();
         let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
-        let mut h = Host::new(&plan);
+        let mut h = sounding(&plan);
         let mut voices = Voices::default();
         let mut run = |inputs: &[&'static str]| {
             let mut ops = vec![];
