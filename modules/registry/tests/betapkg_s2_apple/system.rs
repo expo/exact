@@ -442,7 +442,10 @@ pub const SEEDS: &[Seed] = &[
         probe: "notifications",
         dir: "notifications",
         file: "ExactNotifications.swift",
-        edits: &[("if destroyed || overtaken {", "if destroyed {")],
+        edits: &[(
+            "claimed.map { newest[reminder.id]?.call != $0 } ?? false",
+            "false",
+        )],
         message: "a reminder came back after the question",
     },
     Seed {

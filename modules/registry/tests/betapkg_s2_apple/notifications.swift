@@ -105,7 +105,7 @@ func lasting(_ checks: Checks) async {
     try await session.scheduleLocal(
       context: context(session: number, gesture: asks == true),
       args: ExactNotifications_ScheduleLocalArgs(
-        id: "fast", title: "t", at: at, daily: daily, requestPermission: asks))
+        id: "fast", title: "t", requestPermission: asks, at: at, daily: daily))
   }
   let center = Center()
   let a = open(1, center)
