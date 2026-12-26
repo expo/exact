@@ -103,6 +103,9 @@ internal fun ExactDialogHost.presentAlert(spec: DialogSpec, darkMode: Boolean, p
         // stale/refused activation never closes the dialog or wipes prompt input.
         if (cancelAction != null) {
             builder.setNegativeButton(cancelAction.title, null)
+        } else if (regular.isEmpty()) {
+            // Without an action of its own the alert still needs a button that closes it.
+            builder.setNegativeButton(android.R.string.ok, null)
         }
         regular.getOrNull(0)?.let { act ->
             builder.setPositiveButton(act.title, null)
@@ -207,6 +210,11 @@ private fun DialogSpec.buttons(): Pair<AlertActionSpec?, List<AlertActionSpec>> 
 
 private fun ExactDialogHost.bindAlertButtons(dialog: AlertDialog, record: PresentedDialog) {
     val (cancelAction, regular) = record.spec.buttons()
+    if (record.spec.actions.isEmpty()) {
+        dialog.getButton(DialogInterface.BUTTON_NEGATIVE)?.setOnClickListener {
+            dispatchDismissDialog(record.spec.node, record.spec.generation)
+        }
+    }
     bindAlertButton(dialog, record, DialogInterface.BUTTON_NEGATIVE, cancelAction)
     bindAlertButton(dialog, record, DialogInterface.BUTTON_POSITIVE, regular.getOrNull(0))
     bindAlertButton(dialog, record, DialogInterface.BUTTON_NEUTRAL, regular.getOrNull(1))

@@ -660,6 +660,12 @@ impl Dialogs {
                     || menus.openers.contains_key(&child)
                     || menus.actions.contains(&child)
                     || menus.dialogs.contains(&child)
+                    // A styled button is drawn as a box and is still the alert's action.
+                    || matches!(root.kind, 0 | 2)
+                        && authored.is_some_and(|(props, pressed)| {
+                            *pressed || root.popover && popover_target_cmd(props, child).is_some()
+                                || close_id(props).is_some()
+                        })
                 {
                     let closes = if root.popover {
                         matches!(authored.and_then(|(props, _)| popover_target_cmd(props, child)), Some((target, "close" | "hide-popover")) if target == node)

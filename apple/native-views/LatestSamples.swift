@@ -11,6 +11,7 @@ final class ExactLatestSamples<Element: Sendable> {
     bufferingPolicy: .bufferingNewest(1))
   private let context: ExactModuleContext
   private(set) var frame: ExactTicket?
+  private var late: ExactTicket?
   private var pending: Element?
   private var finished = false
   private var failure: (any Swift.Error)?
@@ -23,6 +24,8 @@ final class ExactLatestSamples<Element: Sendable> {
     guard !finished else { return }
     if pending == nil {
       frame = context.frames { [weak self] _ in self?.flush() }
+      // A hidden or covered window, or an app in the background, has no display frames.
+      late = context.after(100) { [weak self] in self?.flush() }
     }
     pending = .some(element)
   }
@@ -30,7 +33,8 @@ final class ExactLatestSamples<Element: Sendable> {
   func flush() {
     guard let frame else { return }
     frame.stop()
-    self.frame = nil
+    late?.stop()
+    (self.frame, late) = (nil, nil)
     ready.continuation.yield(())
   }
 

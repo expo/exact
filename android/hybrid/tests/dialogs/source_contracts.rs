@@ -97,6 +97,8 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     // AlertDialog fixes:
     // 1. No auto-dismissing Builder button lambdas; bind click listeners after dialog.show().
     assert!(alerts.contains("builder.setNegativeButton(cancelAction.title, null)"));
+    // An alert whose buttons are all hidden still has one that closes it.
+    assert!(alerts.contains("builder.setNegativeButton(android.R.string.ok, null)"));
     assert!(alerts.contains("builder.setPositiveButton(act.title, null)"));
     assert!(alerts.contains("builder.setNeutralButton(act.title, null)"));
     assert!(alerts.contains("btn.setOnClickListener {"));

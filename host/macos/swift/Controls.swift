@@ -718,6 +718,7 @@ class SceneControlView: MacInterestControl {
   override func mouseDown(with event: NSEvent) {
     guard !isDisabled && !pointerEventsNone else { return }
     enclosingSessionView()?.flushPendingFocusOut()
+    focusMacList(self)
     setPressed(true)
   }
 
