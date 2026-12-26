@@ -146,6 +146,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         link::check_android_commands(plan, cfg!(exact_field_commands), cfg!(exact_list_reveals))
     {
         error
+    } else if !(native && cfg!(exact_key_routes)) && exact_core_plan::routes_keys(plan) {
+        "a canvas or box with tabindex and keydown requires --cfg exact_native --cfg exact_key_routes"
     } else if !cfg!(exact_dialogs)
         && (link::plan_uses_dialogs(plan) || link::plan_uses_route_sheets(plan))
     {
@@ -244,10 +246,9 @@ fn from_plan(
         engine.install_field_submit();
     }
     #[cfg(all(exact_native, exact_native_views))]
-    {
-        engine.install_key_receiver();
-        engine.install_hover_receiver();
-    }
+    engine.install_hover_receiver();
+    #[cfg(all(exact_native, any(exact_native_views, exact_key_routes)))]
+    engine.install_key_receiver();
     Ok(engine)
 }
 

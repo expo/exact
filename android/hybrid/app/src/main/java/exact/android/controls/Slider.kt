@@ -173,6 +173,7 @@ internal fun SceneState.holdSlider(canvas: ExactCanvasView, hit: CanvasHitResult
     val node = keyed ?: return
     // The thumb shows the press, not a ripple.
     hit.pressableW = 0f
+    if (KEY_SURFACES) canvas.commandKeys(0, blur = true)
     // The canvas has one keyboard focus for all that it draws.
     canvas.setOnKeyListener { _, key, press -> press.action == KeyEvent.ACTION_DOWN && slideByKey(canvas, key) }
     var scale = canvas.primitives.density

@@ -1,0 +1,140 @@
+package exact.android;
+
+import android.content.Context;
+import android.content.res.AssetManager;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
+import exact.android.images.ImageStore;
+import java.util.ArrayList;
+import java.util.List;
+import kotlin.Unit;
+import static android.view.KeyEvent.*;
+import static exact.android.SceneKt.*;
+
+/** A canvas that opens the software keyboard, and a box, on the production canvas view. */
+final class KeySurfaceTest {
+    private static final int KEYS = FLAG_FOCUSABLE | 1 << 14;
+    private static final int OPENS = 1 << 8;
+
+    private final InputMethodManager manager = new InputMethodManager();
+    private final List<String> heard = new ArrayList<>();
+    private final SceneState scene = new SceneState();
+    private final ExactCanvasView canvas;
+
+    private KeySurfaceTest() {
+        var context = new Context();
+        context.services.put(InputMethodManager.class, manager);
+        node(1, 0).setChildren(new int[]{2, 3});
+        node(2, KEYS | OPENS).setParentId(1);
+        node(3, KEYS).setParentId(1);
+        scene.setRoots(new int[]{1});
+        canvas = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
+                new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
+                (revision, id, generation) -> Unit.INSTANCE, (id, y) -> Unit.INSTANCE,
+                (revision, id, generation, kind, value) -> {
+                    heard.add(id + " " + value.replace('\n', '|'));
+                    return Unit.INSTANCE;
+                }, () -> Unit.INSTANCE);
+        canvas.setSizeForTest(400, 200);
+    }
+
+    private SceneNode node(int id, int flags) {
+        var node = new SceneNode(id);
+        node.setKind(KIND_BOX);
+        node.setFlags(flags);
+        node.setY(id == 3 ? 100 : 0);
+        node.setWidth(400);
+        node.setHeight(id == 1 ? 200 : 100);
+        scene.getNodes().put(id, node);
+        return node;
+    }
+
+    private boolean press(int key, int repeat, int meta) {
+        return canvas.dispatchKeyEvent(new KeyEvent(ACTION_DOWN, key, repeat, meta));
+    }
+
+    private void expect(String... keys) {
+        if (!heard.equals(List.of(keys))) throw new AssertionError("heard " + heard + ", expected " + List.of(keys));
+        heard.clear();
+    }
+
+    private static void check(boolean holds, String what) {
+        if (!holds) throw new AssertionError(what);
+    }
+
+    private static void hardwareKeys() {
+        var test = new KeySurfaceTest();
+        check(!test.press(KEYCODE_A, 0, 0), "a key with no focused element");
+        KeySurfaceKt.focusKeys(test.canvas, 3);
+        check(!test.manager.openForTest, "a box opened the keyboard");
+        check(test.press(KEYCODE_A + 2, 0, META_CTRL_ON), "Ctrl+C went on to the system");
+        check(test.press(KEYCODE_A, 0, META_SHIFT_ON), "Shift+A went on to the system");
+        test.expect("3 Control+c|KeyC|false|false", "3 Shift+A|KeyA|false|false");
+        for (int repeat = 0; repeat < 3; repeat++) test.press(KEYCODE_DEL, repeat, 0);
+        test.expect("3 Backspace|Backspace|false|false", "3 Backspace|Backspace|true|false",
+                "3 Backspace|Backspace|true|false");
+        check(!test.press(KEYCODE_VOLUME_UP, 0, 0) && !test.press(KEYCODE_BACK, 0, 0), "a system key was taken");
+        test.expect();
+    }
+
+    private static void softwareKeys() {
+        var test = new KeySurfaceTest();
+        KeySurfaceKt.focusKeys(test.canvas, 2);
+        check(test.manager.openForTest, "the keyboard is closed");
+        var info = new EditorInfo();
+        InputConnection keyboard = test.canvas.onCreateInputConnection(info);
+        check(info.inputType == 0, "the connection composes");
+        keyboard.deleteSurroundingText(1, 0);
+        test.expect("2 Backspace||false|false");
+        for (char letter : "abcab".toCharArray()) {
+            // Keyboards mix the two ways to send a character.
+            if (letter == 'b') keyboard.sendKeyEvent(new KeyEvent(ACTION_DOWN, KEYCODE_A + 1));
+            else keyboard.commitText(String.valueOf(letter), 1);
+        }
+        test.expect("2 a||false|false", "2 b||false|false", "2 c||false|false", "2 a||false|false", "2 b||false|false");
+
+        test.scene.getNodes().get(2).setFlags(KEYS);
+        test.canvas.onSceneUpdated();
+        check(!test.manager.openForTest && test.canvas.onCreateInputConnection(info) == null, "the keyboard is open");
+        test.press(KEYCODE_A, 0, 0);
+        test.expect("2 a|KeyA|false|false");
+
+        test.canvas.setFocusedForTest(false);
+        keyboard.commitText("x", 1);
+        check(!test.press(KEYCODE_A, 0, 0), "a key for another view");
+        test.expect();
+    }
+
+    private static void focusAndBlur() {
+        var test = new KeySurfaceTest();
+        KeySurfaceKt.commandKeys(test.canvas, 2, false);
+        KeySurfaceKt.commandKeys(test.canvas, 3, true);
+        test.press(KEYCODE_A, 0, 0);
+        test.expect("2 a|KeyA|false|false");
+        KeySurfaceKt.commandKeys(test.canvas, 0, true);
+        check(!test.manager.openForTest, "blur() left the keyboard open");
+        check(!test.press(KEYCODE_A, 0, 0), "a key after blur()");
+        test.expect();
+    }
+
+    private static void aGameKeepsItsTouches() {
+        var test = new KeySurfaceTest();
+        test.canvas.setPassThroughUnclaimedTouches(true);
+        var touch = MotionEvent.obtain(1L, 1L, MotionEvent.ACTION_DOWN, 50, 50, 0);
+        check(!test.canvas.onTouchEvent(touch), "the page took the touch of a game");
+        touch.recycle();
+        test.press(KEYCODE_A, 0, 0);
+        test.expect("2 a|KeyA|false|false");
+    }
+
+    static void run() {
+        hardwareKeys();
+        softwareKeys();
+        focusAndBlur();
+        aGameKeepsItsTouches();
+        System.out.println("KeySurfaceTest passed");
+    }
+}

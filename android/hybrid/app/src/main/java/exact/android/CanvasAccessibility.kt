@@ -805,6 +805,7 @@ internal class CanvasAccessibility(
         info.isVisibleToUser = true
         info.isEnabled = !node.isDisabled
         info.isClickable = node.isPressable && !node.isDisabled && !node.isPointerNone
+        if (KEY_SURFACES && node.takesKeys) info.isClickable = true
         if (DATE_PICKERS && node.kind == KIND_BUTTON && node.isFieldReadonly) info.isClickable = false
         info.isScrollable = node.canScrollX || node.canScrollY
         applyAccessibilityNodeRoleAndRange(info, node)
@@ -971,6 +972,7 @@ internal class CanvasAccessibility(
         val expAction = expandCollapseActionOf(node)
         if (action == AccessibilityNodeInfo.ACTION_CLICK || (expAction != 0 && action == expAction)) {
             if (DATE_PICKERS && node.kind == KIND_BUTTON && node.isFieldReadonly) return false
+            if (KEY_SURFACES && view.focusKeys(node.id) && !node.isPressable) return true
             if (!node.isPressable) return false
             onPress(scene.revision, node.id, node.generation)
             sendVirtual(node.id, AccessibilityEvent.TYPE_VIEW_CLICKED)
@@ -1103,6 +1105,7 @@ internal class CanvasAccessibility(
                 node.isAxExpanded ||
                 node.isAxCollapsed ||
                 node.isAxInvalid ||
+                KEY_SURFACES && node.takesKeys ||
                 node.isAxValued
             )
 

@@ -145,11 +145,11 @@ pub use exact_core_regions::mounted::EventError;
 pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
 pub use sites::literal_text;
 pub use sites::{
-    alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, cuts_middle,
-    enclosing_row, file_inputs, follows_box_around, gaps_lines, handles, keyboard_dismissal,
-    mount_parents, needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_toggle,
-    node_bindings, permanent_title, plain_line, range_input, range_inputs, shrinks_one_line,
-    sizing_titles, BindingKey, Site,
+    alert_checkboxes, bound_overflow, bound_overflows, button_box, canvas_keyboard, clock_minutes,
+    cuts_middle, enclosing_row, file_inputs, follows_box_around, gaps_lines, handles, key_surfaces,
+    keyboard_dismissal, mount_parents, needs_clips, needs_date_picker, needs_slider_text,
+    needs_switch, needs_toggle, node_bindings, permanent_title, plain_line, range_input,
+    range_inputs, routes_keys, shrinks_one_line, sizing_titles, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -685,7 +685,9 @@ impl Links {
         let clipboard_writer = self.property_mask & CLIPBOARD_WRITER != 0
             && (host.supports_clipboard()
                 || host == AdmissionHost::Portable && self.clipboard.is_some());
-        let routes = appkit || (uikit && cfg!(any(not(exact_native), exact_key_routes)));
+        let routes = appkit
+            || (uikit || host == AdmissionHost::AndroidCanvas)
+                && cfg!(any(not(exact_native), exact_key_routes));
         let players = AUDIO_REPORTS && (apple || host == AdmissionHost::AndroidCanvas);
         let image_errors = apple
             || players

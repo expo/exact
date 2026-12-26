@@ -8,7 +8,7 @@ import android.graphics.Paint
 
 internal const val TOGGLES = false
 internal typealias ToggleOwner = ProgressOwner
-internal typealias ToggleHit = CanvasHitState
+internal typealias ToggleHit = KeyHit
 
 internal val SceneNode.isToggle get() = false
 internal val SceneNode.isToggleLabel get() = false

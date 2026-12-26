@@ -276,7 +276,7 @@ Enter in a text field runs the field's `submit` action. It doesn't press the Sav
 
 ### A key or a hold does nothing on a phone
 
-iOS sends no `keyup`. Android accepts `keydown` and `keyup` but doesn't send them, and both refuse `pointerdown`. Give every action a button and treat keys as shortcuts. For a hold, use `longpress`. [Interactions across hosts](interactions.md#gestures-and-pointer-events) lists the events that each host sends.
+iOS and Android send no `keyup` and refuse `pointerdown`. Android sends `keydown` only from a focused `canvas` or `view` with `tabindex`, not from a field. Give every action a button and treat keys as shortcuts. For a hold, use `longpress`. [Interactions across hosts](interactions.md#gestures-and-pointer-events) lists the events that each host sends.
 
 ## Drag handles
 

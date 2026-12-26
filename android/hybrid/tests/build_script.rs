@@ -909,6 +909,11 @@ echo "$f"
             "keyboard/KeyboardDismissal.kt",
         ),
         (
+            "KeySurfaceStub.kt",
+            "has_key_routes",
+            "keyboard/KeySurface.kt",
+        ),
+        (
             "RouteSheetsStub.kt",
             "has_route_sheets",
             "dialogs/RouteSheets.kt",

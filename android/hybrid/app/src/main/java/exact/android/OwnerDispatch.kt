@@ -58,6 +58,7 @@ internal fun ExactActivity.dispatchGestureCommitOnOwner(
     wireKind: Int,
     payload: String,
 ) {
+    if (KEY_SURFACES && wireKind == KEY) return dispatchKeyOnOwner(targetCanvas, rev, node, gen, payload)
     val settled = targetCanvas.releaseSettlement(node, wireKind)
     checkInputFrame()
     owner.execute {

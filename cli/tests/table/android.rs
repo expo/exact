@@ -943,6 +943,37 @@ fn android_check_warns_about_each_keyboard_event_it_does_not_send() {
 }
 
 #[test]
+fn android_check_accepts_the_keys_of_a_canvas_and_of_what_is_around_it() {
+    let warned = |tab: &str, action: &str| {
+        let source = format!(
+            r#"component App:
+  state last = ""
+  action pressed(key: string{action}
+  action outer(key: string):
+    last = key
+  view:
+    main keydown=outer keycapture=outer:
+      canvas{tab} keydown=pressed aria-label="Terminal" height=60
+      view{tab} keydown=pressed height=60:
+        text last
+"#
+        );
+        let out = run_app("exact check android", &source);
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        let event = |f: &exact_diag::Diagnostic| f.message.split('`').nth(1).unwrap().to_owned();
+        out.findings.iter().map(event).collect::<Vec<_>>()
+    };
+    let record = ", e: KeyboardEvent):\n    last = key";
+    assert!(warned(" tabindex=0", record).is_empty());
+    let stops = "):\n    stopPropagation()";
+    assert!(warned(" tabindex=0", stops).is_empty());
+    // An action that takes only the name keeps the key from `main`.
+    assert_eq!(warned(" tabindex=0", "):\n    last = key"), ["keydown"]);
+    // Nothing here can take the focus. The check names an event once.
+    assert_eq!(warned("", record), ["keydown", "keycapture"]);
+}
+
+#[test]
 fn android_check_names_a_keyboard_event_once_with_its_places() {
     let source = r#"component App:
   state code = ""
