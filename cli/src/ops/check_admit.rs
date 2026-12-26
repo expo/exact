@@ -178,7 +178,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "select.child" => "Return only option elements inside a select.",
         _ if picture_in_picture(key) => "Keep the video inline on this host. Remove the picture-in-picture commands and listeners.",
         "command.requestFullscreen" | "handlers.event.fullscreenchange" => "Remove this use from the native entry. Only the web can show an individual element full screen.",
-        "command.requestFullscreen.window" | "command.exitFullscreen" => "Remove this call from this entry. Only the web, macOS and Windows can show a whole page or window full screen.",
+        "command.requestFullscreen.window" | "command.exitFullscreen" => "Remove this call from this entry. Only the web, macOS, Linux and Windows can show a whole page or window full screen.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
         "handlers.event.scrolldragstart" => "Use `scroll` and `scrollend` here: they run while the content moves and once it has come to rest. Only Android and a standalone iOS app report the start of a drag.",
         "handlers.event.scrolldragend" => "Use `scrollend` here: it runs once the content has come to rest, momentum included. Only Android reports that a finger let go or lost the touch.",

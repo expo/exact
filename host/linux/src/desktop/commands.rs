@@ -337,7 +337,14 @@ impl Menus {
         let bar = PopoverMenuBar::from_model(Some(&gio::Menu::new()));
         bar.set_visible(false);
         root.set_vexpand(true);
-        column.append(&bar);
+        // GTK hides the title bar in full screen. The menu bar leaves with it, and its keys stay.
+        let strip = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        strip.append(&bar);
+        window
+            .bind_property("fullscreened", &strip, "visible")
+            .invert_boolean()
+            .build();
+        column.append(&strip);
         column.append(root);
         window.set_child(Some(&column));
         let shown = Rc::new(RefCell::new(Bindings::default()));

@@ -103,8 +103,8 @@ fn scan_required_links(units: &impl exact_plan::units::Units, origin: bool) -> R
                 }
                 Opcode::Call => match Stdlib::from_wire(args[0] as u8) {
                     Some(
-                        FormatDate | FormatDateRange | FormatDuration | FormatNumber | ToFixed
-                        | FormatDecimal | FormatDay,
+                        FormatDate | FormatDateRange | FormatDuration | RelativeTime | FormatNumber
+                        | ToFixed | FormatDecimal | FormatDay,
                     ) => format = true,
                     Some(
                         Frame | Measure | RangeFrame | ElementFromPoint | ElementsFromPoint

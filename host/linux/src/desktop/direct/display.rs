@@ -279,6 +279,7 @@ pub(super) fn run(
             match event {
                 Input::Resize(serial, (w, h)) => {
                     host.resize(w, h, host.scale)?;
+                    host.fill(state.output.chrome.mode.full)?;
                     state.output.asks.push((serial, host.wanted));
                 }
                 Input::Mode(mode) => state.output.chrome.mode = mode,

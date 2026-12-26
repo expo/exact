@@ -1,0 +1,248 @@
+use super::*;
+
+const PAGE: &str = r#"type Window = { fullscreen: bool, displayMode: string }
+component App:
+  resource view = exactViewport() as shape Window
+  action fill:
+    exitFullscreen()
+    requestFullscreen()
+  action leave:
+    exitFullscreen()
+  action ask:
+    showModal("question")
+  view:
+    column width="100%":
+      button "Fill" press=fill
+      button "Leave" press=leave -exact-menu="view" aria-keyshortcuts="Control+Shift+L"
+      button "Ask" press=ask
+      text (view.fullscreen ? "Full screen" : "Window")
+      text view.displayMode
+      dialog id="question" width=200 height=100:
+        text "Really?"
+"#;
+
+#[cfg(feature = "origin")]
+mod worker_tests {
+    use super::*;
+    use crate::desktop::origin::tests::{channels, device, target, wait_for};
+
+    #[test]
+    fn seeded_an_app_asks_for_the_full_screen_and_hears_of_it() {
+        let root = tempfile::tempdir().unwrap();
+        let plan = contract::compile(PAGE).unwrap();
+        let images = api::describe(root.path(), &plan, false).unwrap().images;
+        let (channels, mut pages) = channels(
+            LaunchUrl::default(),
+            #[cfg(feature = "commands")]
+            false,
+        );
+        let (input, pages) = (channels.input.clone(), &mut pages);
+        let work =
+            worker::work::<false, _, ()>(plan, false, Default::default(), |_| Ok((images, (), ())));
+        let font = text::Font {
+            row: 20.,
+            round: true,
+            theme: None,
+        };
+        let worker = std::thread::spawn(move || work(font, channels));
+        input.send(Action::Size(540, 480)).unwrap();
+        for (button, full, before, mode) in [
+            ("Fill", true, "Window", "browser"),
+            ("Leave", false, "Full screen", "fullscreen"),
+        ] {
+            let frame = wait_for(&input, pages, |f| target(f, before).is_some());
+            input.send(Action::Presented(frame.receipt.id)).unwrap();
+            let press = Action::Press(target(&frame, button).unwrap());
+            input.send(press).unwrap();
+            wait_for(&input, pages, |f| f.fill == Some(full));
+            // The app hears it from the window, which can stay as it is.
+            let mut same = frame;
+            for size in [(500, 480), (520, 480)] {
+                let (w, h) = size;
+                input.send(Action::Size(w as i32, h as i32)).unwrap();
+                while same.size != size {
+                    same = wait_for(&input, pages, |f| target(f, button).is_some());
+                    input.send(Action::Presented(same.receipt.id)).unwrap();
+                }
+            }
+            assert!(target(&same, before).is_some() && target(&same, mode).is_some());
+            input.send(Action::Screen(full)).unwrap();
+        }
+        wait_for(&input, pages, |f| target(f, "Window").is_some());
+        input.send(Action::End).unwrap();
+        worker.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn seeded_a_collection_app_asks_for_the_full_screen() {
+        let source = r#"type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component Notebook:
+  action fill:
+    requestFullscreen()
+  view:
+    column:
+      button "Fill" press=fill
+      list virtualized=true height=100 estimated-item-height=48:
+        for note in notes:
+          row height=48:
+            text note.title
+"#;
+        let root = tempfile::tempdir().unwrap();
+        device(root.path(), source, LaunchUrl::default(), |input, pages| {
+            let frame = wait_for(input, pages, |f| target(f, "Fill").is_some());
+            input.send(Action::Presented(frame.receipt.id)).unwrap();
+            let press = Action::Press(target(&frame, "Fill").unwrap());
+            input.send(press).unwrap();
+            wait_for(input, pages, |f| f.fill == Some(true));
+        });
+    }
+}
+
+#[cfg(feature = "commands")]
+mod window_tests {
+    use super::*;
+    use crate::desktop::layers::tests::{in_window, labelled, xdotool, Hand};
+    use gtk4::{prelude::GtkWindowExt, HeaderBar, PopoverMenuBar};
+    use std::time::Duration;
+
+    fn first<W: IsA<Widget>>(widget: &Widget) -> Option<W> {
+        if let Some(found) = widget.downcast_ref::<W>() {
+            return Some(found.clone());
+        }
+        std::iter::successors(widget.first_child(), |w| w.next_sibling()).find_map(|w| first(&w))
+    }
+
+    async fn until(what: &str, ready: impl Fn() -> bool) {
+        for _ in 0..500 {
+            if ready() {
+                return;
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        panic!("{what}");
+    }
+
+    async fn use_full_screen() {
+        let hand = Hand::opened("Window").await;
+        let window = &hand.0;
+        let asks = || labelled(window.upcast_ref(), "Really?").is_some();
+        let (title, menus) = (
+            first::<HeaderBar>(window.upcast_ref()).unwrap(),
+            first::<PopoverMenuBar>(window.upcast_ref()).unwrap(),
+        );
+        let size = || (window.width(), window.height());
+        let before = size();
+        let surface = window.surface().unwrap();
+        let screen = gtk4::prelude::WidgetExt::display(window)
+            .monitor_at_surface(&surface)
+            .unwrap()
+            .geometry();
+        // A click needs the page's new places, which come after the window's new size.
+        let laid = || {
+            let fill = labelled(window.upcast_ref(), "Fill").and_then(|l| l.parent());
+            fill.is_some_and(|b| b.width() == window.width())
+        };
+        let filled =
+            || (surface.width(), surface.height()) == (screen.width(), screen.height()) && laid();
+        let bars = || title.is_mapped() && menus.is_mapped() && laid();
+        until("the window has its bars", bars).await;
+
+        hand.click("1", "Fill").await;
+        hand.shows("Full screen").await;
+        until("the window fills the display", filled).await;
+        until("the bars leave", || {
+            !title.is_mapped() && !menus.is_mapped()
+        })
+        .await;
+
+        // GTK gives the open list of a select its Escape first.
+        let list = first::<gtk4::DropDown>(window.upcast_ref()).unwrap();
+        let choices = first::<gtk4::Popover>(list.upcast_ref()).unwrap();
+        hand.click_in("1", list.upcast_ref(), 0.5).await;
+        until("the list opens", || choices.is_mapped()).await;
+        xdotool(&["key", "Escape"]).await;
+        until("Escape closes the list", || !choices.is_mapped()).await;
+        assert!(window.is_fullscreen());
+
+        // A held Escape leaves once, and neither it nor its repeats close the dialog.
+        hand.click("1", "Ask").await;
+        until("the dialog opens", asks).await;
+        let presses = Rc::new(Cell::new(0));
+        let keys = gtk4::EventControllerKey::new();
+        keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let count = presses.clone();
+        keys.connect_key_pressed(move |_, _, _, _| {
+            count.set(count.get() + 1);
+            glib::Propagation::Proceed
+        });
+        window.add_controller(keys);
+        xdotool(&["keydown", "Escape"]).await;
+        until("Escape gives the window back", || {
+            !window.is_fullscreen() && size() == before && title.is_mapped() && laid()
+        })
+        .await;
+        let left = presses.get();
+        until("Escape repeats", || presses.get() > left + 2).await;
+        xdotool(&["keyup", "Escape"]).await;
+        assert!(asks(), "a repeat of Escape reached the dialog");
+        hand.shows("Window").await;
+        xdotool(&["key", "Escape"]).await;
+        until("the next Escape closes the dialog", || !asks() && bars()).await;
+
+        // The page keeps its open menu when Escape leaves.
+        let menu = || labelled(window.upcast_ref(), "Inside").is_some();
+        hand.click("1", "Fill").await;
+        until("the window fills the display for a menu", filled).await;
+        hand.click("1", "More").await;
+        until("the menu opens", menu).await;
+        xdotool(&["key", "Escape"]).await;
+        until("Escape leaves the menu", || size() == before && bars()).await;
+        assert!(menu(), "Escape closed the menu too");
+        xdotool(&["key", "Escape"]).await;
+        until("the next Escape closes the menu", || !menu()).await;
+
+        // The keys of the menu bar still work without it.
+        hand.click("1", "Fill").await;
+        until("the window fills the display again", filled).await;
+        hand.shows("Full screen").await;
+        xdotool(&["key", "ctrl+shift+l"]).await;
+        hand.shows("Window").await;
+        until("the window is back", || size() == before && bars()).await;
+
+        // The person leaves the app's full screen and makes one, in which Escape is the app's.
+        hand.click("1", "Fill").await;
+        until("the window fills the display for the app", filled).await;
+        window.unfullscreen();
+        until("the window is back again", || size() == before && bars()).await;
+        window.fullscreen();
+        hand.shows("Full screen").await;
+        until("the window fills the display once more", filled).await;
+        hand.click("1", "Ask").await;
+        until("the dialog opens again", asks).await;
+        xdotool(&["key", "Escape"]).await;
+        until("Escape closes the dialog", || !asks()).await;
+        assert!(window.is_fullscreen());
+        window.close();
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with a window manager and xdotool"]
+    fn seeded_a_window_fills_its_display_and_escape_brings_it_back() {
+        let page = PAGE.to_owned()
+            + r#"
+      select aria-label="Size":
+        option "One"
+        option "Two"
+      button "More" popovertarget="more"
+      column id="more" popover="auto" role="menu" position="absolute":
+        button "Inside" role="menuitem" popovertarget="more" popovertargetaction="hide"
+"#;
+        in_window(
+            "screen::tests::window_tests::seeded_a_window_fills_its_display_and_escape_brings_it_back",
+            contract::compile(&page).unwrap(),
+            use_full_screen(),
+        );
+    }
+}

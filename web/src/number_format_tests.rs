@@ -64,6 +64,8 @@ fn number_helpers_print_the_runners_en_us_formats() {
         Helper::FileSize,
         Helper::Elapsed,
         Helper::Duration,
+        Helper::Relative,
+        Helper::RelativeTime,
     ]
     .map(Helper::source)
     .concat();
@@ -79,7 +81,7 @@ const Intl = {{
 {helpers}
 const {{rows}} = JSON.parse(await Bun.file({oracle:?}).text());
 const formats = new Set();
-let compared = 0, sizes = 0, lengths = 0;
+let compared = 0, sizes = 0, lengths = 0, relative = 0;
 for (const [locale, f, [n, style, code], expected] of rows) {{
     if (locale === "en" && f === "formatDuration") {{
         const before = created;
@@ -87,6 +89,12 @@ for (const [locale, f, [n, style, code], expected] of rows) {{
         if (shown !== expected) throw Error(`formatDuration(${{n}}, ${{style}}, ${{code}}): ${{shown}}, the runner ${{expected}}`);
         created = before;
         lengths++;
+    }}
+    if (locale === "en" && f === "relativeTime") {{
+        const before = created;
+        if ($relativeTime(n, style) !== expected) throw Error(`relativeTime(${{n}}, ${{style}}): ${{$relativeTime(n, style)}}, the runner ${{expected}}`);
+        created = before;
+        relative++;
     }}
     if (locale !== "en" || f !== "formatNumber") continue;
     const value = n === "-0" ? -0 : n;
@@ -106,9 +114,40 @@ if ($styled(NaN, "percent", "") !== "") throw Error("NaN");
 if (compared !== 244) throw Error("compared " + compared);
 if (sizes !== 19 || $fileSize(NaN) !== "") throw Error("sizes " + sizes);
 if (lengths !== 78 || $duration(NaN, "short", "") !== "") throw Error("lengths " + lengths);
+if (relative !== 33 || $relativeTime(NaN, "") !== "") throw Error("relative " + relative);
 if (created !== formats.size) throw Error(created + " formatters for " + formats.size + " formats");"#
     );
     crate::tests::run_js(&probe);
+}
+
+#[test]
+fn only_an_app_that_calls_relative_time_carries_its_words_and_helpers() {
+    let last = contract_lower::formats::FIELDS.len();
+    for (call, fields, carried) in [
+        (r#"formatDuration(count, "long")"#, last - 1, false),
+        ("relativeTime(count)", last, true),
+    ] {
+        let source = DECIMAL_COUNTER.replace(r#"formatNumber(count, "decimal")"#, call);
+        let (_temp, mut request) = fixture(&source);
+        request.development = false;
+        let strings = request.app.join("strings");
+        std::fs::create_dir(&strings).unwrap();
+        for locale in ["en", "ja"] {
+            std::fs::write(strings.join(format!("{locale}.json")), "{}").unwrap();
+        }
+        let plan = contract::compile_path(&request.app.join("app.contract")).unwrap();
+        let (record, _) = plan.format_data("ja").unwrap();
+        assert_eq!(contract_lower::formats::FIELDS[last - 1], "relativeTimes");
+        assert_eq!(record.split('\u{1e}').count(), fields, "{call}");
+        assert_eq!(record.contains("分後"), carried, "{call}");
+
+        let result = crate::build(&request);
+        assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+        let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+        for part in ["$relative(", "$localRelativeTime", "分後"] {
+            assert_eq!(html.contains(part), carried, "{call}: {part}");
+        }
+    }
 }
 
 #[test]

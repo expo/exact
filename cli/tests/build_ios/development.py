@@ -333,6 +333,20 @@ component App:
                 dev.grants(wide, {**required, key: value}, None, self.now)
         with self.assertRaisesRegex(dev.Refusal, dev.CONTAINERS):
             dev.grants(wide, {k: v for k, v in required.items() if k != dev.CONTAINERS}, None, self.now)
+        # iCloud Documents, beside CloudKit in another container.
+        books = "iCloud.org.example.books"
+        both = {**icloud, dev.SERVICES: ["CloudDocuments", "CloudKit"],
+                dev.CONTAINERS: [books, "iCloud.org.example.shared"], dev.UBIQUITY: [books]}
+        profile = {**profile, dev.CONTAINERS: both[dev.CONTAINERS], dev.UBIQUITY: [books]}
+        required = {**REQUIRED, **both}
+        result = dev.grants(dict(self.profile, Entitlements=profile), required, None, self.now)
+        self.assertEqual({key: result[key] for key in both}, both)
+        for key, value in ((dev.SERVICES, ["CloudKit"]), (dev.CONTAINERS, ["iCloud.org.example.shared"]),
+                           (dev.UBIQUITY, ["iCloud.org.example.shared"]), (dev.UBIQUITY, None)):
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(dev.Refusal, key) as refused:
+                dev.grants(dict(self.profile, Entitlements={**profile, key: value}), required, None, self.now)
+            self.assertIn("Turn on iCloud for the App ID", refused.exception.fix)
+            self.assertIn(books, refused.exception.fix)
         shared = ["group.org.example.shared", "group.org.example.files"]
         required = {**REQUIRED, dev.APP_GROUPS: shared}
         for allowed, accepted in ((["group.other", *reversed(shared)], True), (shared[:1], False),

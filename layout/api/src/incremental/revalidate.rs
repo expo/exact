@@ -46,6 +46,51 @@ impl LayoutJob {
         }
     }
 
+    /// Whether `node`, or a box around it, no longer stands at its content height, where the parent
+    /// kept that layout at the same height, once definite, and now asks again.
+    fn was_kept_at_its_height(&self, mut node: NodeKey) -> bool {
+        // A turn of new texts alone leaves what stands. Without the hint nothing in a box follows
+        // its height.
+        while self.state.txn.other_dirty && self.tree.hints(node).intrinsic_depends_on_block != 0 {
+            let Some(parent) = self.tree.parent(node) else {
+                return false;
+            };
+            let (style, above) = (self.tree.style(node), self.tree.style(parent));
+            // A parent that cannot give a box a height has kept no layout at one: a block, and a
+            // row that does not stretch the box.
+            let gives = match above.display.child_solver() {
+                Solver::Block => false,
+                Solver::Flex
+                    if !above.flex_direction.is_column() && !above.writing.mode.is_vertical() =>
+                {
+                    style.cross_alignment(above, 1).1 || style.size[1].is_percentage()
+                }
+                _ => true,
+            };
+            // The record can hold questions of earlier runs. The one that gave the accepted layout
+            // tells the height that it was made for.
+            let asked = |obs: &ObservedNode| {
+                obs.questions.iter().any(|q| {
+                    matches!(q, ObservedEntry::Box(_, _, space, id)
+                        if obs.accepted() == Some(*id)
+                            && self.state.arena.space(*space).fixed[1].is_some_and(|f| f.1.0))
+                })
+            };
+            if gives
+                && (self.state.caches.observation(&node)).is_some_and(|obs| !asked(obs))
+                && !stands_at_content_height(&self.tree, &self.state.arena, node)
+            {
+                return true;
+            }
+            // From above, no search looks into a box that is out of the flow.
+            if !in_flow(style) {
+                return false;
+            }
+            node = parent;
+        }
+        false
+    }
+
     /// Whether `above` changes its height whenever `node` in it does: it adds up its children,
     /// and nothing limits the sum. An edit may miss such a box, or take another for one: both
     /// only cost it a layout. A longer column of texts is not one: alone it keeps the texts
@@ -185,9 +230,17 @@ impl LayoutJob {
         }
         self.state.txn.dirty_set.reclaim(&self.state.arena);
         let result: Result<(), LayoutRefusal> = async {
-            while let Some((depth, node)) = single_root.take().map(|n| (0, n)).or_else(|| heap.pop()) {
+            while let Some((depth, node)) =
+                single_root.take().map(|n| (0, n)).or_else(|| heap.pop())
+            {
                 slices.charge().await;
-                let walked = self.state.txn.walked.take().filter(|w| w.0 == node).map(|w| w.1);
+                let walked = self
+                    .state
+                    .txn
+                    .walked
+                    .take()
+                    .filter(|w| w.0 == node)
+                    .map(|w| w.1);
                 if !self.tree.contains(node) {
                     continue;
                 }
@@ -279,15 +332,10 @@ impl LayoutJob {
                             && obs.accepted().is_some_and(|id| {
                                 self.state.arena.with(id, |f| f.children.is_empty())
                             })
-                        // The parent kept its layout at a height that it then gave it, and
-                        // now asks again. A block gives it none.
-                        || !stands_at_content_height(&self.tree, &self.state.arena, node)
-                            && self.tree.style(parent).display.child_solver() != Solver::Block
-                            && !obs.questions.iter().any(|q| {
-                                matches!(q, ObservedEntry::Box(_, _, space, _)
-                                    if self.state.arena.space(*space).fixed[1].is_some_and(|f| f.1.0))
-                            });
-                    debug_assert!(walked.is_none() || self.asked_by_accepted_layout(node, obs, true));
+                        || self.was_kept_at_its_height(node);
+                    debug_assert!(
+                        walked.is_none() || self.asked_by_accepted_layout(node, obs, true)
+                    );
                     (!refused).then_some(parent)
                 });
                 let parent = match isolated {
@@ -334,7 +382,8 @@ impl LayoutJob {
                         ObservedEntry::Box(_, _, space, _) => {
                             QuestionKind::Measure(self.state.arena.space(space))
                         }
-                        ObservedEntry::Intrinsic(_, ref old) | ObservedEntry::Allows(_, ref old) => {
+                        ObservedEntry::Intrinsic(_, ref old)
+                        | ObservedEntry::Allows(_, ref old) => {
                             let mut input = old.input();
                             input.epoch = node_epoch;
                             QuestionKind::Intrinsic(input)

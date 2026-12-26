@@ -138,6 +138,8 @@ pub(in crate::desktop) enum Action {
     Reminder(String),
     Presented(u64),
     Appearance(appearance::System),
+    /// Whether the window fills its display.
+    Screen(bool),
     Image(String, u64, raster::Loaded),
     Wake,
     #[cfg(feature = "origin")]

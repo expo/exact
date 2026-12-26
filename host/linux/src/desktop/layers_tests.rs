@@ -136,18 +136,11 @@ impl Hand {
 
     pub async fn run(&self, args: &[&str]) {
         let title = self.0.title().unwrap();
-        let mut child = std::process::Command::new("xdotool")
-            .args(["search", "--onlyvisible", "--name", &title])
-            .args(args)
-            .spawn()
-            .unwrap();
-        while child.try_wait().unwrap().is_none() {
-            glib::timeout_future(Duration::from_millis(5)).await;
-        }
-        assert!(child.wait().unwrap().success(), "{args:?}");
+        let window = ["search", "--onlyvisible", "--name", &title];
+        xdotool(&[&window, args].concat()).await;
     }
 
-    async fn click(&self, button: &str, text: &str) {
+    pub async fn click(&self, button: &str, text: &str) {
         let widget = labelled(self.0.upcast_ref(), text).unwrap();
         self.click_in(button, &widget, 0.5).await;
     }
@@ -192,6 +185,16 @@ impl Hand {
         }
         panic!("the window does not show {text}");
     }
+}
+
+/// Without a window, a key goes through the X server, which repeats it while it is down.
+pub(in crate::desktop) async fn xdotool(args: &[&str]) {
+    let mut command = std::process::Command::new("xdotool");
+    let mut child = command.args(args).spawn().unwrap();
+    while child.try_wait().unwrap().is_none() {
+        glib::timeout_future(Duration::from_millis(5)).await;
+    }
+    assert!(child.wait().unwrap().success(), "{args:?}");
 }
 
 /// The shown label or field in `widget` that says `text`.

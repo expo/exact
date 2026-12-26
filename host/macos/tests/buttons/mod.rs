@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) mod faces;
+
 #[test]
 #[ignore = "checks incremental placement in a native AppKit window"]
 fn repainting_a_mounted_container_leaves_its_children_in_place() {
