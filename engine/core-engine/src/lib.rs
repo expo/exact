@@ -110,7 +110,7 @@ mod journal;
 mod lifecycle;
 #[cfg(not(exact_core_no_std))]
 pub use lifecycle::{CoreLifecycle, Lifecycle, LifecycleDialogs, LifecyclePublisher};
-#[cfg(all(exact_native, exact_popover_anchor))]
+#[cfg(any(all(exact_native, exact_popover_anchor), not(exact_core_no_std)))]
 mod anchors;
 #[cfg(exact_native)]
 mod native;
