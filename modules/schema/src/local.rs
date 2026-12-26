@@ -22,7 +22,7 @@ pub mod test_permission;
 mod apple;
 pub use apple::{
     apple_access, apple_provider, check_ios_background, ios_background_audio, ios_calls_requested,
-    requests_background_audio, AppleAccess, AppleAccessError, AppleProvider,
+    requests_background_audio, AppleAccess, AppleAccessError, AppleProvider, LAUNCH,
 };
 pub mod install;
 pub mod linked;
