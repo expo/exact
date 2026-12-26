@@ -359,10 +359,12 @@ struct MacFades {
 extension Revision { var macTransformNodes: EmptyCollection<(UInt32, Bool)> { .init() } }
 @inline(__always) func macScaleCollapsed(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 @MainActor @inline(__always) func placeMacView(_ view: NSView, _ frame: CGRect, _ id: UInt32, _ snapshot: Snapshot) -> Bool {
+  let frame = runFrame(view, frame)
   guard view.frame != frame else { return false }
   view.frame = frame
   return true
 }
+@inline(__always) private func runFrame<T: NSView>(_: T, _ box: CGRect) -> CGRect { box }
 "#);
     let worker_layout = selected.layout_transitions && selected.worker_engine;
     swift_sources!(header; worker_layout => ["bool exact_worker_frame_resized(void *);\n"]);

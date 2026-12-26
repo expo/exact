@@ -51,7 +51,7 @@ struct MacInlineRuns: Hashable {
         for key in nested.reversed() { stack.append((key, link, pill)) }
         continue
       }
-      let source = symbol ? runSymbolText : standalone ? text : snapshot.text(child)
+      let source = symbol ? symbolText(child) : standalone ? text : snapshot.text(child)
       guard !source.isEmpty else { continue }
       let row: ExactSceneTextStyle? = snapshot.row(child, .textstyle)
       let style = row.map(snapshotTextStyleExtra)
@@ -159,7 +159,7 @@ struct MacInlineRuns: Hashable {
 // A paragraph with a symbol inside it links the concrete overloads.
 @inline(__always) private func isRunSymbol<T>(_: T) -> Bool { false }
 @inline(__always) private func markSymbol<T>(_: inout T, _: UInt32?) {}
-@inline(__always) private var runSymbolText: String { "" }
+@inline(__always) private func symbolText<T>(_: T) -> String { "" }
 
 // A paragraph with padding inside it links the concrete overloads.
 @inline(__always) private func markRoom<T>(_: inout T, _: RunRoom) {}

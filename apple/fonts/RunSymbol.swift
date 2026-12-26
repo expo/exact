@@ -15,7 +15,7 @@ import CoreText
 private let runSymbolKey = NSAttributedString.Key("ExactRunSymbol")
 
 /// The one character of a symbol in a paragraph, whose room is as wide as the symbol.
-let runSymbolText = "\u{2060}"
+func symbolText(_: UInt32) -> String { "\u{2060}" }
 
 func isRunSymbol(_ node: ExactSceneNode) -> Bool { node.kind == SceneKind.image.rawValue }
 
@@ -30,11 +30,17 @@ func markSymbol(_ attributes: inout [NSAttributedString.Key: Any], _ id: UInt32?
 @MainActor func runFrame(_ view: RunView, _ box: CGRect) -> CGRect {
   guard box.size == .zero, view is SceneImageView, view.superview is RunLabel else { return box }
   // A new or a reused view has no place yet.
-  for label in sequence(first: view, next: { $0.superview }).dropFirst() {
-    guard let label = label as? RunLabel else { break }
-    symbolsChanged(label)
-  }
+  symbolAdded(to: view.superview)
   return view.frame
+}
+
+/// The outer paragraph lays the lines, and an element inside it can hold the view.
+@MainActor func symbolAdded(to parent: RunView?) {
+  var parent = parent
+  while let label = parent as? RunLabel {
+    symbolsChanged(label)
+    parent = label.superview
+  }
 }
 
 @MainActor func symbolsChanged(_ paragraph: RunLabel) {
