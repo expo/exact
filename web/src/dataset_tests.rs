@@ -43,7 +43,10 @@ impl Helper {
             | Helper::LocalForm
             | Helper::LocalFileSize
             | Helper::Elapsed
-            | Helper::LocalDuration => return None,
+            | Helper::LocalDuration
+            | Helper::Relative
+            | Helper::LocalRelativeTime => return None,
+            Helper::RelativeTime => ("$relativeTime", "relativeTime(count)"),
             Helper::Duration => ("$duration", r#"formatDuration(count, "short")"#),
             Helper::FileSize => ("$fileSize", r#"formatNumber(count, "file")"#),
             Helper::Month => ("$date", r#"formatDate(slug, 0, "month-short")"#),

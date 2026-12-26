@@ -1,4 +1,4 @@
-//! Counts with their units: `formatNumber`'s `"file"` and `formatDuration` (LLP 1054.000.003 D3).
+//! Counts with their units: `formatNumber`'s `"file"`, `formatDuration` and `relativeTime` (LLP 1054.000.003 D3).
 //!
 //! The words of a language are a field of its record, whose form `contract/lower/src/formats.rs`
 //! documents. Those of `en-US` are a constant of the same form.
@@ -23,6 +23,17 @@ impl Words<'_> {
     pub(super) const DURATIONS: Words<'static> = Words::english(concat!(
         "xo\u{1f}{#} hr\u{1f}{#} min\u{1f}{#} sec\u{1f} \u{1f} \u{1f} \u{1f}{#} hours\u{1d}o{#} hour",
         "\u{1f}{#} minutes\u{1d}o{#} minute\u{1f}{#} seconds\u{1d}o{#} second\u{1f}, \u{1f}, \u{1f}, ",
+    ));
+
+    /// Now, then seconds to years ahead, and the same in the past.
+    pub(super) const RELATIVE_TIMES: Words<'static> = Words::english(concat!(
+        "xo\u{1f}now",
+        "\u{1f}in {#} seconds\u{1d}oin {#} second\u{1f}in {#} minutes\u{1d}oin {#} minute",
+        "\u{1f}in {#} hours\u{1d}oin {#} hour\u{1f}in {#} days\u{1d}oin {#} day",
+        "\u{1f}in {#} months\u{1d}oin {#} month\u{1f}in {#} years\u{1d}oin {#} year",
+        "\u{1f}{#} seconds ago\u{1d}o{#} second ago\u{1f}{#} minutes ago\u{1d}o{#} minute ago",
+        "\u{1f}{#} hours ago\u{1d}o{#} hour ago\u{1f}{#} days ago\u{1d}o{#} day ago",
+        "\u{1f}{#} months ago\u{1d}o{#} month ago\u{1f}{#} years ago\u{1d}o{#} year ago",
     ));
 
     const fn english(forms: &'static str) -> Words<'static> {
@@ -129,5 +140,50 @@ pub(super) fn duration(ms: f64, style: &str, units: &str, words: &Words<'_>) -> 
         out.push_str(after);
     }
     out.push_str(end);
+    Some(out)
+}
+
+/// Milliseconds from now as a rounded count of one unit: the one asked for, or the largest that fits.
+/// A time that rounds to zero in the unit asked for takes a smaller one. A month and a year are the
+/// Gregorian calendar's mean ones.
+pub(super) fn relative(ms: f64, unit: &str, words: &Words<'_>) -> Option<String> {
+    /// The length of each unit, and the count at which the next one takes over.
+    const UNITS: [(&str, f64, f64); 6] = [
+        ("seconds", 1e3, 60.),
+        ("minutes", 6e4, 60.),
+        ("hours", 36e5, 24.),
+        ("days", 864e5, 30.),
+        ("months", 2_629_746e3, 12.),
+        ("years", 31_556_952e3, f64::INFINITY),
+    ];
+    let asked = UNITS.iter().position(|row| row.0 == unit);
+    if asked.is_none() && !unit.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    if !ms.is_finite() {
+        return Some(out);
+    }
+    let count = |at: usize| {
+        let count = ms.abs() / UNITS[at].1;
+        let whole = crate::float::floor(count);
+        whole + f64::from(count - whole >= 0.5)
+    };
+    let fits = |&at: &usize| count(at) < UNITS[at].2;
+    let at = asked.filter(|&at| count(at) > 0.);
+    let at = at.or_else(|| (0..UNITS.len()).find(fits))?;
+    let mut decimal = Decimal::EMPTY;
+    let (int, frac) = decimal.rounded(count(at), 0, 0, 0);
+    let form = match count(at) {
+        0. => 0,
+        _ => 1 + at + if ms < 0. { UNITS.len() } else { 0 },
+    };
+    let form = words.form(form, int, frac);
+    let (before, after) = around(form);
+    out.push_str(before);
+    if form.contains("{#}") {
+        (words.digits)(int, frac, &mut out);
+    }
+    out.push_str(after);
     Some(out)
 }

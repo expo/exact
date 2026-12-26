@@ -339,6 +339,58 @@ fn a_total_in_units_follows_the_count_and_the_language_on_every_host() {
 }
 
 #[test]
+fn a_due_time_follows_the_shared_clock_and_the_language_on_every_host() {
+    let app = Scratch::new(&[
+        (
+            "app.json",
+            br#"{"name":"Review","app":{"id":"dev.exact.review","name":"Review"}}"#,
+        ),
+        ("strings/en.json", b"{}"),
+        ("strings/ja.json", b"{}"),
+        (
+            "app.contract",
+            br#"component App:
+  state now = 1700000000000
+  state cards = [1700000300000, 1700086400000]
+  action later:
+    now = now + 300000
+  action choose(tag: string):
+    setLocale(tag)
+  view:
+    column:
+      for due in cards key=due.toString():
+        text relativeTime(due - now) testId=`due-${due}`
+      button "Later" press=later testId="later"
+      button "Japanese" press=choose("ja") testId="ja"
+      button "English" press=choose("en") testId="en"
+"#,
+        ),
+        (
+            "app.test.contract",
+            r#"test "due":
+  expect text "due-1700000300000" == "in 5 minutes"
+  expect text "due-1700086400000" == "in 1 day"
+  tap "ja"
+  expect text "due-1700000300000" == "5 分後"
+  tap "later"
+  expect text "due-1700000300000" == "今"
+  tap "later"
+  expect text "due-1700000300000" == "5 分前"
+  tap "en"
+  expect text "due-1700000300000" == "5 minutes ago"
+"#
+            .as_bytes(),
+        ),
+    ]);
+    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+        let out = exact_cli::run(&["check".into(), host.into()], &app.0);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    let out = exact_cli::run(&["test".into()], &app.0);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+}
+
+#[test]
 fn the_long_live_list_guide_keeps_each_row_once_as_rows_move() {
     let guide = include_str!("../../../docs/site/pages/contract.md");
     let (_, section) = guide

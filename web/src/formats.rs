@@ -233,6 +233,11 @@ pub(crate) fn table(plan: &Plan) -> String {
                     units.drain(if style == "long" { 1..7 } else { 7..13 });
                     record.put("durations", style, units.clone().into());
                 }
+                Stdlib::RelativeTime => {
+                    record.number("decimal", "");
+                    let words = record.units("relativeTimes");
+                    record.page.insert("relative".into(), words);
+                }
                 _ => record.date(*f, style),
             }
         }

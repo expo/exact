@@ -23,6 +23,7 @@ what to write for a name Contract lacks. The web's methods are called on their v
   `formatDateRange(startKey, endKey, "medium"|"month-year"|"month-day")` ·
   `formatTime(ms, offsetOrZone, "short"|"2-digit")` ·
   `formatDay(then, now, offsetOrZone, "day"|"list"|…)` ·
+  `relativeTime(ms, "minutes"|"hours"|…?)` ·
   `calendarAdd(day, n, "days"|"months"|"years") -> string?` ·
   `calendarDiff(from, to, "years"|"months"|"days")` · `t("key", name=value)`.
 - **Time:** `performanceNow()`, ms since launch; the date is

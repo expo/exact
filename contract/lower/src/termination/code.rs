@@ -882,8 +882,8 @@ impl Pass<'_> {
                 Value::measured(self.graph.number(PRINTED_SCALAR), Form::Text, input)
             }
             ToString | FormatTime | FormatDate | FormatDateRange | FormatDuration
-            | FormatNumber | FormatDecimal | FormatDay | FormatShortcut | ToFixed | T
-            | EncodeURIComponent | EncodeRouteSegment | EscapeHtml => {
+            | RelativeTime | FormatNumber | FormatDecimal | FormatDay | FormatShortcut
+            | ToFixed | T | EncodeURIComponent | EncodeRouteSegment | EscapeHtml => {
                 self.unknown_call(Form::Text, args, input)
             }
             Frame | Measure | RangeFrame | QuerySelectorAll | ElementsFromPoint

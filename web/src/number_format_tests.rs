@@ -64,6 +64,8 @@ fn number_helpers_print_the_runners_en_us_formats() {
         Helper::FileSize,
         Helper::Elapsed,
         Helper::Duration,
+        Helper::Relative,
+        Helper::RelativeTime,
     ]
     .map(Helper::source)
     .concat();
@@ -79,7 +81,7 @@ const Intl = {{
 {helpers}
 const {{rows}} = JSON.parse(await Bun.file({oracle:?}).text());
 const formats = new Set();
-let compared = 0, sizes = 0, lengths = 0;
+let compared = 0, sizes = 0, lengths = 0, relative = 0;
 for (const [locale, f, [n, style, code], expected] of rows) {{
     if (locale === "en" && f === "formatDuration") {{
         const before = created;
@@ -87,6 +89,12 @@ for (const [locale, f, [n, style, code], expected] of rows) {{
         if (shown !== expected) throw Error(`formatDuration(${{n}}, ${{style}}, ${{code}}): ${{shown}}, the runner ${{expected}}`);
         created = before;
         lengths++;
+    }}
+    if (locale === "en" && f === "relativeTime") {{
+        const before = created;
+        if ($relativeTime(n, style) !== expected) throw Error(`relativeTime(${{n}}, ${{style}}): ${{$relativeTime(n, style)}}, the runner ${{expected}}`);
+        created = before;
+        relative++;
     }}
     if (locale !== "en" || f !== "formatNumber") continue;
     const value = n === "-0" ? -0 : n;
@@ -106,6 +114,7 @@ if ($styled(NaN, "percent", "") !== "") throw Error("NaN");
 if (compared !== 244) throw Error("compared " + compared);
 if (sizes !== 19 || $fileSize(NaN) !== "") throw Error("sizes " + sizes);
 if (lengths !== 78 || $duration(NaN, "short", "") !== "") throw Error("lengths " + lengths);
+if (relative !== 33 || $relativeTime(NaN, "") !== "") throw Error("relative " + relative);
 if (created !== formats.size) throw Error(created + " formatters for " + formats.size + " formats");"#
     );
     crate::tests::run_js(&probe);

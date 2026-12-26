@@ -42,6 +42,7 @@
 //! | `full` | `formatDate`'s `"full"`, only when it is used: a template, then its twelve month names and its seven weekday names, Sunday's first |
 //! | `fileSizes` | the units of `formatNumber`'s `"file"`, only when it is used: the plural category letters of 0–199 up to the last that is not `x`, then the forms of a byte, KB, MB, GB, TB and PB. A form is `other`'s, then each category's own that differs, after its letter. English writes `KB`; the rest is CLDR's |
 //! | `durations` | `formatDuration`'s units, only when it is used: the letters as in `fileSizes`, then twice, short and long, the forms of an hour, a minute and a second, and the text between two parts, between the first two of three and between the last two of three. Short English has a space there, where CLDR has a comma |
+//! | `relativeTimes` | `relativeTime`'s words, only when it is used: the letters as in `fileSizes`, the word for now, then the forms of a second, a minute, an hour, a day, a month and a year ahead, and the same in the past |
 
 use crate::{LowerError, Lowerer};
 use contract_syntax::Expr;
@@ -163,7 +164,7 @@ pub(crate) fn zoned(
 }
 
 /// The record's fields, in order.
-pub const FIELDS: [&str; 46] = [
+pub const FIELDS: [&str; 47] = [
     "digits",
     "decimal",
     "group",
@@ -210,6 +211,7 @@ pub const FIELDS: [&str; 46] = [
     "full",
     "fileSizes",
     "durations",
+    "relativeTimes",
 ];
 
 /// The fields after `time2Digit23Periods` that the app's calls read.
@@ -220,6 +222,7 @@ pub(crate) struct UsedFields {
     pub ranges: bool,
     pub file_sizes: bool,
     pub durations: bool,
+    pub relative_times: bool,
 }
 
 impl UsedFields {
@@ -229,6 +232,7 @@ impl UsedFields {
         ranges: true,
         file_sizes: true,
         durations: true,
+        relative_times: true,
     };
 
     pub fn select(&mut self, style: &str) {
@@ -322,6 +326,7 @@ fn record_for(tag: &str, selected: UsedFields) -> String {
         style(3),
         selected.file_sizes,
         selected.durations,
+        selected.relative_times,
     ];
     let optional = FIELDS.len() - wanted.len();
     let count = optional + wanted.iter().rposition(|&used| used).map_or(0, |i| i + 1);

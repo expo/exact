@@ -184,6 +184,58 @@ fn a_zone_is_a_string_and_an_offset_is_a_number() {
     assert_eq!(error.id, "type-argument", "{error}");
 }
 
+#[test]
+fn a_time_from_now_is_shown_in_the_unit_that_fits() {
+    // One target against a reference five minutes before, equal and five minutes after.
+    let due = 1_700_000_300_000_i64;
+    for (now, shown) in [
+        (due - 300_000, "in 5 minutes"),
+        (due, "now"),
+        (due + 300_000, "5 minutes ago"),
+    ] {
+        assert_eq!(relative(&format!("{due} - {now}")), shown);
+    }
+    for (call, shown) in [
+        ("499", "now"),
+        ("-499", "now"),
+        ("500", "in 1 second"),
+        ("59499", "in 59 seconds"),
+        ("59500", "in 1 minute"),
+        ("5399999", "in 1 hour"),
+        ("5400000", "in 2 hours"),
+        ("-86400000", "1 day ago"),
+        ("2548799999", "in 29 days"),
+        ("2548800000", "in 1 month"),
+        ("31556952000", "in 1 year"),
+        (r#"5400000, "minutes""#, "in 90 minutes"),
+        (r#"29999, "minutes""#, "in 30 seconds"),
+        (r#"-10800000, "days""#, "3 hours ago"),
+        (r#"0, "days""#, "now"),
+        (r#"-106617600000, "days""#, "1,234 days ago"),
+        ("1 / 0", ""),
+        ("0 / 0", ""),
+    ] {
+        assert_eq!(relative(call), shown, "{call}");
+    }
+    let source = "component App:\n  view:\n    text relativeTime(1, \"weeks\")\n";
+    let error = contract::compile(source).unwrap_err();
+    assert_eq!(error.id, "type-format-style", "{error}");
+    assert!(
+        error.message.contains(r#""days"`, `"months"`"#),
+        "{}",
+        error.message
+    );
+}
+
+fn relative(arguments: &str) -> String {
+    let source =
+        format!("component App:\n  view:\n    text relativeTime({arguments}) testId=\"due\"\n");
+    let plan = contract::compile(&source).unwrap();
+    let fonts = Kernel::with_monospace();
+    let r = Runner::boot(plan, NoData, fonts, Default::default(), "/").unwrap();
+    text(&r, "due").to_owned()
+}
+
 /// D9: a style is a string literal the roster lists, written at the call.
 #[test]
 fn a_style_is_a_listed_literal() {

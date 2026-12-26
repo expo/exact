@@ -622,6 +622,7 @@ fn stdlib_calls(plan: &Plan) -> (bool, bool, bool) {
                         Stdlib::FormatDate
                         | Stdlib::FormatDateRange
                         | Stdlib::FormatDuration
+                        | Stdlib::RelativeTime
                         | Stdlib::FormatNumber
                         | Stdlib::ToFixed
                         | Stdlib::FormatDecimal
@@ -763,6 +764,7 @@ pub fn uses_units(units: &(impl Units + ?Sized)) -> Uses {
                         Stdlib::FormatDate
                         | Stdlib::FormatDateRange
                         | Stdlib::FormatDuration
+                        | Stdlib::RelativeTime
                         | Stdlib::FormatNumber
                         | Stdlib::ToFixed
                         | Stdlib::FormatDecimal
