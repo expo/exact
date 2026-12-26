@@ -77,7 +77,7 @@ class MacInputArea: MacInputBase {
     _ = sourceForSelection(&caret)
     let kind = command ?? (inserted.isEmpty ? "deleteContentBackward" : "insertText")
     let record =
-      "\(kind)\n\(inserted.utf8.count)\n\(inserted)\(caret.location) \(NSMaxRange(caret)) none measure\n\(text)"
+      "\(kind)\n\(inserted.utf8.count)\n\(inserted)\(caret.location) \(NSMaxRange(caret)) none measure\(macTextName(selectionWatch))\n\(text)"
     inserted = ""
     guard
       postAppNativeEventWithRequest(

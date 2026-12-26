@@ -266,6 +266,15 @@ pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, sw
             include_str!("../swift/PlainReplacement.swift")
         }
     ] else "struct MacTextReplacement {\n  init(_ host: SessionView, _ ids: @autoclosure () -> [UInt32]) {}\n  func owns(_ id: UInt32, _ generation: UInt32) -> Bool { false }\n  @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false }\n}\n");
+    swift_sources!(swift; selected.archive_plan.text_ranges => [
+        include_str!("../../../apple/selection/EditorText.swift"),
+        include_str!("../swift/RangeCommits.swift")
+    ] else r#"@inline(__always) func macTextChanged<T>(_: T) {}
+@inline(__always) func macTextName<T>(_: T) -> String { "" }
+struct MacRangeCommits {
+  @inline(__always) func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false }
+}
+"#);
     hooks! { swift, selected.select_text;
         @MainActor "selectMacFieldText(_ host: SessionView, _ id: UInt32)" => [r#"{
   guard let field = appSearchField(host, id) ?? host.views[id], macFieldNodeId(field) == id,

@@ -518,6 +518,7 @@ fn build_at(
         own.config.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         own.config.share_html = commands.share_html;
         own.config.reveal_results = commands.reveal_results;
+        own.config.text_ranges = commands.text_ranges;
         hooks.field = commands.field;
         keyboard_host = hooks.field || fold_env || hooks.native_views;
         own.config.field_length = origin.is_none() && enabled(selection::field_length);
@@ -605,6 +606,7 @@ fn build_at(
                 || own.config.playback.video_reports
                 || own.config.playback.picture
                 || own.config.reveal_results
+                || own.config.text_ranges
                 || own.config.atom_press
                 || input_controls,
         );
@@ -701,7 +703,9 @@ fn build_at(
                 clock,
                 scroll || reports,
                 companion,
-                hooks.needs_shown_input(dialogs.is_some() || own.config.reveal_results),
+                hooks.needs_shown_input(
+                    dialogs.is_some() || own.config.reveal_results || own.config.text_ranges,
+                ),
             )
         };
         // Swift must pass a registry to every general archive, including a literal

@@ -753,6 +753,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if kind == NativeEvent::RevealEnd {
             return self.finish_reveal(request, value, writes);
         }
+        #[cfg(any(not(exact_core_product), exact_text_ranges))]
+        if kind == NativeEvent::RangeCommit {
+            return self.finish_range_commit(request, value, writes);
+        }
         let Some(event_kind) = native_kind(kind) else {
             return self.dispatch_native_size(target, request, value);
         };

@@ -18,6 +18,7 @@
 #![deny(missing_docs)]
 
 mod account;
+mod text_ranges;
 mod actions;
 mod activities;
 pub use activities::option_type as activity_option_type;
@@ -87,7 +88,8 @@ pub use payload::{
     handler_accepts, handler_arity, handler_arity_message, handler_parameters, handler_payload,
     handler_signature, is_handler, HANDLERS,
 };
-pub use selection::event_record;
+pub use exact_plan::TEXT_RANGE;
+pub use selection::{event_hands, event_record};
 pub use url::normalize_http_origin;
 /// The strings call and the tables it is checked against (LLP 1060).
 pub mod strings;
@@ -790,6 +792,7 @@ pub fn check_declarations(
     selection::declare(file, &mut shapes);
     geometry::declare(file, &mut shapes);
     decorations::declare(&mut shapes);
+    text_ranges::declare(file, &mut shapes);
     failure::declare(&mut shapes);
     for s in &file.shapes {
         if shapes.map.contains_key(&s.name) {

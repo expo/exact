@@ -11,6 +11,13 @@ struct TextReplacement {
   private var complete: Bool { start == nil || end != nil }
   var formats: Bool { mode == 4 }
 
+  init(node: UInt32) { self.node = node }
+
+  init(node: UInt32, range: NSRange, text: String, mode: UInt32) {
+    (self.node, start, end) = (node, range.location, NSMaxRange(range))
+    (self.text, self.mode) = (text, mode)
+  }
+
   @discardableResult static func consume(
     _ pending: inout Self?, _ kind: UInt32, _ argument: UInt32,
     apply: (Self) -> Void

@@ -6440,6 +6440,10 @@
     [
       "atom-press",
       62
+    ],
+    [
+      "range-commit",
+      63
     ]
   ],
   "geometry_events": [

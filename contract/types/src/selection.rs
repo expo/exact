@@ -87,11 +87,11 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "toggle" => Some("ToggleEvent"),
         // @ref LLP 1115.000 D5.5 — the history swipe the host tracks.
         "historyswipe" => Some("HistorySwipeEvent"),
-        "press" => Some("MouseEvent"),
+        "press" | "selectionpress" => Some("MouseEvent"),
         "copy" | "cut" | "paste" => Some("ClipboardEvent"),
         "selectionchange" => Some("Selection"),
         // The target as HTML's `input` and `change` leave it: its value, checked state and selection.
-        "input" | "change" | "beforeinput" => Some("InputEvent"),
+        "input" | "change" | "beforeinput" | "fieldselection" => Some("InputEvent"),
         "compositionend" => Some("CompositionEvent"),
         "focus" | "blur" | "focusin" | "focusout" => Some("FocusEvent"),
         "resize" => Some("DOMRectReadOnly"),
@@ -123,6 +123,13 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "userpromptopened" => Some("FrameUserPrompt"),
         _ => None,
     }
+}
+
+/// Whether `attr` can hand its action a `record` ([`event_record`]). A field's selection can
+/// come as a `TextRange`, which `commitTextRange` takes back (LLP 1258.001 D3.2).
+pub fn event_hands(attr: &str, record: &str) -> bool {
+    event_record(attr) == Some(record)
+        || record == exact_plan::TEXT_RANGE && matches!(attr, "fieldselection" | "selectionpress")
 }
 
 pub(super) fn declare(file: &File, shapes: &mut Shapes) {
