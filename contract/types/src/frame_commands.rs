@@ -4,7 +4,8 @@
 //! `reload()` stays the development host's reboot. And WebDriver BiDi's `captureScreenshot(id,
 //! path, clip=)` (D7), whose `clip` is Geometry's `DOMRect` (or a `DOMRectReadOnly`, whose
 //! first four fields are the same) in the guest's CSS pixels. And `<webview>`
-//! `openDevTools(id)` (D11). `replyMessage(id, text)` takes the `id` of a `FrameMessage`.
+//! `openDevTools(id)` (D11). `openFind(id)` opens the system's Find bar (LLP 1253.002 D7).
+//! `replyMessage(id, text)` takes the `id` of a `FrameMessage`.
 use super::{err, infer, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, Span};
 
@@ -18,6 +19,7 @@ pub(super) fn is(name: &str) -> bool {
             | "replyMessage"
             | "captureScreenshot"
             | "openDevTools"
+            | "openFind"
     )
 }
 
@@ -37,6 +39,7 @@ pub(super) fn command_args(
         "reload" => "`reload()` reloads the app; `reload(\"frame-id\")` or `reload(\"frame-id\", ignoreCache=true)` reloads that iframe's page",
         "captureScreenshot" => "`captureScreenshot(\"frame-id\", \"app:/tmp/shot.png\")` or `captureScreenshot(\"frame-id\", path, clip=DOMRect(x=…, y=…, width=…, height=…))`: the iframe's `id`, the `app:/` file to write, and a part of the guest's viewport in CSS pixels",
         "openDevTools" => "`openDevTools(\"frame-id\")`: the iframe's `id`",
+        "openFind" => "`openFind(\"frame-id\")`: the iframe's `id`",
         "replyMessage" => "`replyMessage(e.id, text)`: the `id` of the `FrameMessage` and the text of the answer",
         _ => "`stopLoading(\"frame-id\")`: the iframe's `id`",
     };

@@ -1424,6 +1424,55 @@ fn block_handles_need_a_host_that_offers_the_moves() {
 }
 
 #[test]
+fn a_pan_with_a_condition_needs_the_web() {
+    let check = |host: &str, pan: &str| {
+        let source = format!(
+            r#"component App:
+  state drawing = false
+  state x = 0
+  action drag(dx: number, dy: number):
+    x = x + dx
+  action mode:
+    drawing = !drawing
+  view:
+    column pan={pan}:
+      button "Mode" press=mode
+      text x.toString()
+"#
+        );
+        let manifest = br#"{"app":{"id":"dev.exact.card","name":"Card"}}"#;
+        let files = [
+            ("app.contract", source.as_bytes()),
+            ("app.json", &manifest[..]),
+        ];
+        run(&format!("exact check {host}"), &files).0.findings
+    };
+    let choice = "(drawing ? none : drag)";
+    let findings = check("web", choice);
+    assert!(findings.is_empty(), "{findings:?}");
+    for host in ["ios", "macos", "android"] {
+        assert!(check(host, "drag").is_empty(), "{host}");
+        let findings = check(host, choice);
+        assert_eq!(findings.len(), 1, "{host} {findings:?}");
+        let message = &findings[0].message;
+        assert!(
+            message.contains(&format!(
+                "`{host}` cannot turn a `pan` off with a condition. Name one action in `pan=`"
+            )),
+            "{message}"
+        );
+    }
+    for host in ["linux", "windows"] {
+        let findings = check(host, choice);
+        assert!(!findings.is_empty(), "{host}");
+        assert!(
+            findings.iter().all(|f| !f.message.contains("condition")),
+            "{host} {findings:?}"
+        );
+    }
+}
+
+#[test]
 fn a_pan_that_starts_at_one_side_needs_the_web() {
     let check = |host: &str, start: &str| {
         let source = format!(

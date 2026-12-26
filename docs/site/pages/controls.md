@@ -154,6 +154,39 @@ iOS and macOS can turn a typed straight quote into a curly one and two hyphens i
 
 A browser can offer to finish a sentence as a person types. Where the words must be their own, as in an answer to a question, write HTML's [`writingsuggestions=false`](https://html.spec.whatwg.org/multipage/interaction.html#writing-suggestions) on the `input` or `textarea`. It changes that field only and leaves spelling, correction and smart punctuation as they are. A field without it follows the page around it, and then the browser. Only the web takes it so far: `exact check` refuses it for iOS, macOS, Android, Linux and Windows.
 
+### Show a long value on several lines
+
+An `input` shows one line, so a long web address runs out of view. On Android, `-exact-text-axis="vertical"` wraps it. The field grows with its lines up to `max-height` and then scrolls. It is still an `input`: Return and the keyboard's action key run `submit`, and a pasted line break is dropped.
+
+```contract
+component App:
+  state address = ""
+  state applied = ""
+  action apply:
+    applied = address
+  view:
+    column gap=12 padding=16:
+      input bind=address -exact-text-axis="vertical" field-sizing="content" width="100%" max-height="5rem" enterkeyhint="done" submit=apply placeholder="Feed address" aria-label="Feed address"
+      text applied width="100%" overflow-wrap="break-word"
+```
+
+It needs `field-sizing="content"` and works with `type="text"`, `"url"` and `"email"`. `exact check` refuses it for the web, iOS, macOS, Linux and Windows so far. There, show the whole value below an ordinary field:
+
+```contract
+component App:
+  state address = ""
+  state applied = ""
+  action apply:
+    applied = address
+  view:
+    column gap=12 padding=16:
+      input bind=address enterkeyhint="done" submit=apply placeholder="Feed address" aria-label="Feed address"
+      text address width="100%" overflow-wrap="break-word"
+      text applied width="100%" overflow-wrap="break-word"
+```
+
+For text that has line breaks of its own, use a `textarea`.
+
 ### Choose the keyboard type
 
 Set `inputmode` on an `input` to choose the on-screen keyboard: `"numeric"` for a number pad, `"decimal"` for a number pad with a decimal separator, `"tel"`, `"email"`, `"url"` or `"search"`. The value stays text, as typed. `type="email"`, `type="tel"` and `type="url"` choose their keyboard themselves. See the [number field recipe](../../@main/contract/reference/docs/recipes/number-field.md) for a number pad with a **Done** button.
