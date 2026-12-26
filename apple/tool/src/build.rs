@@ -62,6 +62,7 @@ pub mod account_origin;
 mod action;
 use action::BuildAction;
 mod admission;
+use admission::build_fix;
 mod ahap;
 pub mod appkit;
 mod auth;
@@ -173,11 +174,6 @@ pub mod streams;
 mod system_colours;
 mod vectors;
 pub mod wakelock;
-
-fn build_fix(platform: &str) -> [&str; 7] {
-    let tool = "exact-apple-tool";
-    ["cargo", "run", "-p", tool, "--", "build", platform]
-}
 
 fn build_at(
     options: Options,
