@@ -38,7 +38,7 @@ The development host cannot do everything a built app can. `exact dev ios` stops
 
 - An HTTP data source or `app.ts` in an app that draws a canvas. A standalone build runs the `app.ts`, but no iOS build sends requests from such an app yet.
 - Swift files outside a declared module.
-- `keychainGroups` or `associatedDomains` under `host.ios` in an app without its own Swift or Rust module. The error names the build to run instead.
+- `keychainGroups`, `appGroups` or `associatedDomains` under `host.ios` in an app without its own Swift or Rust module. The error names the build to run instead.
 - `wakelock`, `scroll-start="end"` on a virtualized list, [declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources), collections or declared game worlds.
 - The [`resize` and `intersect` events](../contract-grammar.md#scrolling-and-layout) of an element. For the size of the window alone, read `exactViewport()`. To load more rows, use `reachend` on a virtualized list. `exact check ios` also refuses both events in an app that uses a collection, draws a canvas or declares a game world.
 - Text styles that need the standalone text renderer, such as `text-wrap="balance"` and `shape-outside`. `exact check ios` warns about each one and gives its line, and `--strict` leaves the warnings out because a standalone app draws them. `overflow-wrap="anywhere"` works on a `text` that is not inside another `text` or a `button`.
@@ -75,7 +75,7 @@ If `apple.environment` reports a missing catalogue or a stale stamp, rerun the p
 | `host.ios.minimumOS` | The oldest iOS version the app supports | `"16.0"` for linked apps, the [host's minimum](../../../@main/contract/reference/APP-JSON.md#identity-and-install) for stamped apps |
 | `host.ios.deviceFamily` | Array of `iphone`, `ipad` or both (for example `["iphone"]`) | `["iphone", "ipad"]` |
 
-The build writes `Info.plist` and the entitlements from these settings and from the [packages](../../../@main/modules/AUTHORING.md#ask-for-access) the app uses. It refuses a raw `host.ios.entitlements` dictionary with `build.stamp-refused`, although `exact check ios` accepts it. To see what it will write, run `exact build ios --plan --json` and read `privacy_manifest`, `entitlements` and `info_plist` (the keys you set yourself) in the `result`.
+The build writes `Info.plist` and the entitlements from these settings and from the [packages](../../../@main/modules/AUTHORING.md#ask-for-access) the app uses. It refuses a raw `host.ios.entitlements` dictionary with `build.stamp-refused`, although `exact check ios` accepts it. A provider that needs iCloud asks for it with a [grant](../../../@main/modules/AUTHORING.md#ask-for-access), `device.cloudkit` or `device.icloud-documents`. To see what the build will write, run `exact build ios --plan --json` and read `privacy_manifest`, `entitlements` and `info_plist` (the keys you set yourself) in the `result`.
 
 To play your own haptic patterns, bind cues to AHAP files under `apple.haptics`, as in [Core Haptics patterns on iOS](../ios-haptics.md). The [host settings](../../../@main/contract/reference/APP-JSON.md#hosts-and-release) reference lists the keys that `host` takes for each platform.
 

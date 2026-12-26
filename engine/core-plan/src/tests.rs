@@ -826,6 +826,8 @@ fn image_errors_require_a_provider_and_an_image_target() {
     let mut driver = images;
     driver.property_mask |= IMAGE_ERRORS;
     let iframe = contract::compile(&source.replace("image \"", "iframe src=\"")).unwrap();
+    let canvas = source.replace("image \"", "canvas surface=meter() aria-label=\"");
+    let canvas = contract::compile(&canvas).unwrap();
     for (host, links) in [
         (AdmissionHost::UIKit, DYNAMIC),
         (AdmissionHost::AppKit, DYNAMIC),
@@ -842,6 +844,13 @@ fn image_errors_require_a_provider_and_an_image_target() {
         assert_eq!(
             inspect(&iframe).missing.get("handlers.error-target"),
             Some(&1)
+        );
+        let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
+        assert_eq!(
+            inspect(&canvas)
+                .missing
+                .contains_key("handlers.error-target"),
+            !apple
         );
     }
     for (host, links) in [

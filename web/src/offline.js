@@ -28,8 +28,15 @@ async function keep(cache, file) {
 }
 
 addEventListener('install', event => event.waitUntil((async () => {
-  const cache = await caches.open(store), left = Object.keys(files), failed = [];
-  await Promise.all([1, 2, 3, 4].map(async () => {
+  const cache = await caches.open(store), left = Object.keys(files)/*later{*/.filter(file => !later.includes(file))/*}else{*//*}later*/, failed = [];
+/*later{*/  // The address of a module's file changes with any file beside it. A copy from an earlier version moves along,
+  // under its own name, because the name decides the content type.
+  const held = (await cache.keys()).map(({url}) => url);
+  for (const url of later.map(key).filter(url => !held.includes(url))) {
+    const earlier = held.find(other => other.endsWith(url.slice(url.lastIndexOf('/'))));
+    if (earlier) await cache.put(url, await cache.match(earlier)).catch(() => {});
+  }
+/*}else{*//*}later*/  await Promise.all([1, 2, 3, 4].map(async () => {
     while (left.length) await keep(cache, left.shift()).catch(error => failed.push(error) && console.error('Not stored for use offline: ' + error.message));
   }));
   if (failed.length) throw failed[0];
@@ -38,12 +45,24 @@ addEventListener('install', event => event.waitUntil((async () => {
 // Takes over the page of the first visit. With `waitUntil`, Firefox can lose the worker if it quits meanwhile.
 addEventListener('activate', () => clients.claim());
 
-async function answer(request, file) {
+/*later{*/// Keeps a file of `later`, if it is the one that the build wrote. The page reads its own copy meanwhile.
+async function hold(answer, file) {
+  try {
+    const bytes = await answer.arrayBuffer(), digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    if (Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('') !== files[file]) throw Error('it is not as the build wrote it');
+    if (await caches.has(store)) await (await caches.open(store)).put(key(file), new Response(bytes, answer));
+  } catch (error) {
+    console.error('Not stored for use offline: ' + address(file) + ': ' + error.message);
+  }
+}
+
+/*}else{*//*}later*/async function answer(request, file/*later{*/, event/*}else{*//*}later*/) {
   const read = url => caches.match(url, {cacheName: store}), stored = await read(key(file));
   const removed = request.mode === 'navigate' && await read(own);
   if (stored && !removed && request.cache !== 'no-store' && !request.headers.has('range')) return stored;
   const fresh = await fetch(request).catch(error => stored ?? Promise.reject(error));
-  if (removed && fresh !== stored) await registration.unregister().then(() => caches.delete(store));
+/*later{*/  if (!stored && fresh.status === 200) event.waitUntil(hold(fresh.clone(), file));
+/*}else{*//*}later*/  if (removed && fresh !== stored) await registration.unregister().then(() => caches.delete(store));
   return fresh;
 }
 
@@ -64,7 +83,7 @@ addEventListener('fetch', event => {
   const path = url.pathname.replace(/(.)\/$/, '$1'), parts = decodedPath(path);
   if (request.method !== 'GET' || url.origin !== location.origin || !parts) return;
   const file = [visits && page(path + url.search, parts), parts.join('/')].find(file => Object.hasOwn(files, file));
-  const given = file && answer(request, file);
+  const given = file && answer(request, file/*later{*/, event/*}else{*//*}later*/);
   if (given) event.respondWith(given);
   if (visits) event.waitUntil(Promise.resolve(given).then(check, () => {}));
 });

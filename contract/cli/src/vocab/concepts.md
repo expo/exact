@@ -2006,7 +2006,8 @@ Contract has no camera tag. A camera is a view of a package.
 - For a live picture on iOS, macOS and the web, run `exact module install camera`. It adds
   `requestCamera()` and the view `camera-preview` as `local/camera`.
 - To read a QR code or barcode from the live picture on iOS and the web, list
-  `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`.
+  `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`. `facing="user"`
+  scans with the front camera.
 - To read one on more hosts, copy `modules/camera` from
   `apps/stocktake`. It works on iOS, macOS, Android, the web and Linux, and also needs the
   libraries that the README there names.

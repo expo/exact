@@ -775,6 +775,8 @@ has_scene_admission=0
 material_sp=0
 has_tier2=0
 force_tier2=0
+has_atoms=0
+has_atom_press=0
 has_markdown=0
 host_tool() {{ :; }}
 delivery_assets() {{ :; }}
@@ -799,11 +801,15 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data rou
 "#
     );
     let select = |profile, root, gestures, assets, backdrop| {
-        std::process::Command::new("/bin/sh")
+        let out = std::process::Command::new("/bin/sh")
             .args(["-c", &probe, "build", root, gestures, assets, backdrop])
             .env("profile", profile)
             .output()
-            .unwrap()
+            .unwrap();
+        // With a trap on EXIT, the sh of macOS ends with 0 after an unset variable.
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!said.contains("unbound variable"), "{said}");
+        out
     };
     let plain = "material_backdrop=0";
     let glass = "material_backdrop=1";

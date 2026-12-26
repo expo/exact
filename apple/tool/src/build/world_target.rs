@@ -14,6 +14,7 @@ use std::{
 /// manifest resolution identically to iOS (`P11`).
 pub fn build_target_world_archive_with_options(
     app_dir: &Path,
+    calls: &super::surface::Calls,
     target: &str,
     out: &Path,
     debug_info: bool,
@@ -28,7 +29,7 @@ pub fn build_target_world_archive_with_options(
     let archive = super::world::build_archive_with_options(
         &root(),
         app_dir,
-        &worlds,
+        (&worlds, calls),
         target,
         out,
         debug_info,

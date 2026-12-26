@@ -186,7 +186,8 @@ pub(crate) fn admit_stack_entry(plan: &mut Plan) -> Result<(), Box<exact_diag::D
     if !crate::routes::session_state(plan) {
         admit_baked_stack(plan)?;
     }
-    if crate::routes::stateful(plan) {
+    // In development every page has a session.
+    if plan.facts.development || crate::routes::stateful(plan) {
         let mut inputs = codes(plan);
         inputs.extend(plan.all_timer_codes());
         inputs.extend(plan.route_guards.iter().map(|guard| guard.predicate));
