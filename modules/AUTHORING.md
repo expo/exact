@@ -593,15 +593,62 @@ or does not await it.
 
 ### Share a client across calls in one session
 
+The operations, streams and views of a module can share one object in each
+session, for example to redraw a view when an operation has downloaded its
+picture.
+
 On iOS and macOS, store the client in an instance property of your Swift
-module. See the
+module. Operations and streams are methods of that instance, and each view
+factory receives it. See the
 [iOS counter example](https://exact.expo.dev/docs/learn/typescript#keep-a-client-for-one-ios-session).
 
 On Android, make your client class implement `AutoCloseable`. For a class
 named `Reader`, call `context.service(Reader::class.java) { Reader() }` in
-each operation or stream that needs it. Calls and streams share one instance
-per class in that session. Leave the client open when a call returns or a
-stream ends. Exact calls `close()` once when the session ends.
+each operation, stream or view that needs it. In a view, use the `context`
+that `exactModule(context)` receives. All of them get one instance per class
+in that session. Operations can run on a worker thread and views run on the
+main thread, so make the class safe to use from both. Leave the client open
+when a call returns, a stream ends or a view goes away. Exact calls `close()`
+once when the session ends. Do not wait for the main thread in the block
+that makes the client: other calls to `service` wait for that block, so a view
+that calls it then hangs the app.
+
+On the web, export `implementation(context)` and keep the client in it. A view
+receives the object it returned as `implementation`, beside `element`, `props`
+and `events`.
+
+On Linux, a module's operations and views share nothing. Exact creates the
+`Provider` and each view's `Implementation` separately.
+
+### Package the files that a module reads
+
+A build finds the pictures, sounds and fonts that Contract names. It cannot
+see a name inside a Swift, Kotlin or JavaScript provider. Put such a file
+under `assets/` and list it, or its folder, in `assets` in `app.json`:
+
+```json
+{
+  "app": {"name": "Words", "id": "org.example.words"},
+  "packages": ["local/speaker"],
+  "assets": ["assets/words"]
+}
+```
+
+The web, iOS, macOS and Android builds package every file in the list, of any
+type, except names that start with a dot. `exact check` refuses a path that
+does not exist. The Linux and Windows desktop builds do not package the list.
+
+Read `assets/words/en.wav` on each platform like this:
+
+| Host | Address |
+|---|---|
+| Web | `moduleURL("assets/words/en.wav")`, with `import { moduleURL } from "exact:modules"`. Pass it to `fetch` or `new Audio`. The site publishes the list if a provider imports `moduleURL`. |
+| iOS and macOS | `Bundle.main.url(forResource: "en", withExtension: "wav", subdirectory: "assets/words")` |
+| Android | `context.androidContext!!.assets.open("app_assets/words/en.wav")`. The folder is named `app_assets` in the APK. |
+
+The web build refuses a `moduleURL` whose literal name is not in the list. For
+a name that the provider computes, such as `` `assets/words/${language}.wav` ``,
+list the folder.
 
 ### Keep different kinds of IDs distinct
 
@@ -2187,7 +2234,7 @@ the provider, in `modules/viewer/web/exact-modules.d.ts`:
 
 ```ts
 declare module "exact:modules" {
-  /** The address of a file in `modules/web`. Throws for a name outside that directory. */
+  /** The address of a file in `modules/web`, or of one that `assets` in `app.json` lists. Throws for a name such as `../x`. */
   export function moduleURL(name: string): string
 }
 ```
@@ -3503,7 +3550,7 @@ The first command creates a new file. The second checks compatibility
 locally. It does not upload the app or authenticate the source of either
 file. A different app, target, public contract, implementation or new
 grant requires a new native release. So does adding a protocol handler
-or changing its destination. An update can drop a package or
+or an `infoPlist` key, or changing one. An update can drop a package or
 start using a public sibling that was already linked.
 
 For web, publish the complete site together and keep earlier hashed assets
