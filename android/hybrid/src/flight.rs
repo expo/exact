@@ -109,7 +109,7 @@ impl Session {
                     self.engine.android_launches().push(share);
                 }
                 #[cfg(all(exact_native, exact_android_frames))]
-                ReloadFrame(_) => self.host_commands.push(command),
+                Frame(..) => self.host_commands.push(command),
                 #[cfg(exact_list_reveals)]
                 Reveal(..) | RevealInsets(..) => self.host_commands.push(command),
                 #[cfg(exact_field_commands)]
@@ -230,6 +230,10 @@ impl Session {
                 let _ = self.apply_dialog_commands(&dialog_commands);
             }
             self.flush_deferred_invokers(self.dialogs.last_now_ms);
+        }
+        #[cfg(all(exact_native, exact_geometry_observers))]
+        if !theme_only {
+            self.report_sizes();
         }
         true
     }

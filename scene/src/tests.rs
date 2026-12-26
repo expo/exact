@@ -285,6 +285,8 @@ fn shadow_wire_codec_round_trips_multi_layer_and_inset_and_refuses_corrupt_wire(
     let layers = vec![
         ShadowLayer {
             inset: false,
+            drop: false,
+            glyph: false,
             offset_x: 0.0,
             offset_y: 4.0,
             blur: 12.0,
@@ -294,6 +296,8 @@ fn shadow_wire_codec_round_trips_multi_layer_and_inset_and_refuses_corrupt_wire(
         },
         ShadowLayer {
             inset: true,
+            drop: false,
+            glyph: false,
             offset_x: 1.5,
             offset_y: 2.0,
             blur: 6.0,
@@ -318,8 +322,20 @@ fn shadow_wire_codec_round_trips_multi_layer_and_inset_and_refuses_corrupt_wire(
     bad_ver[4] = 99;
     assert!(crate::shadow::decode_bytes(&bad_ver).is_err());
     let mut bad_flags = crate::shadow::encode_bytes(&layers).unwrap();
-    bad_flags[6] = 0x02;
+    bad_flags[6] = 0x08;
     assert!(crate::shadow::decode_bytes(&bad_flags).is_err());
+    bad_flags[6] = 0x03;
+    assert!(crate::shadow::decode_bytes(&bad_flags).is_err());
+    let drop = ShadowLayer { inset: false, drop: true, spread: 0., ..layers[0] };
+    let glyph = ShadowLayer { glyph: true, ..drop };
+    assert!(encode_base64_wire(&[glyph; 2]).is_err());
+    assert!(encode_base64_wire(&[drop; 9]).is_err());
+    let drop_layer = [[layers[0]; 8].as_slice(), &[glyph], &[drop; 8]].concat();
+    let mut mixed = crate::shadow::encode_bytes(&drop_layer).unwrap();
+    mixed[6] = 2;
+    assert!(crate::shadow::decode_bytes(&mixed).is_err());
+    let drop_wire = encode_base64_wire(&drop_layer).expect("encode drop shadow");
+    assert_eq!(decode_base64_wire(&drop_wire).expect("decode drop shadow"), drop_layer);
 }
 
 #[test]
@@ -519,7 +535,7 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
         easing: None,
         opacity: Some(offset),
         translate: Some([0.0, 12.0, 0.0, 0.0]),
-        scale: Some(0.95),
+        scale: Some([0.95; 2]),
         rotate: Some(-4.0),
         background: Some([0x1122_33ff, 0x4455_66ff]),
     };
@@ -610,6 +626,26 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
     // Too many animations (>8):
     assert!(encode_wire(&vec![valid_enter[0].clone(); 9], &[]).is_err());
 
+    // A second factor follows the first only where the two differ.
+    let mut shrink = valid_exit[0].clone();
+    shrink.name = String::new();
+    shrink.stops.truncate(1);
+    shrink.stops[0].opacity = None;
+    let mut last_bytes = |scale: [f32; 2]| {
+        shrink.stops[0].scale = Some(scale);
+        let raw = encode_wire(&[], &[shrink.clone()]).unwrap();
+        assert_eq!(decode_wire(&raw).unwrap().exit, [shrink.clone()]);
+        raw[raw.len() - 9..].to_vec()
+    };
+    let [x, y] = [0.4f32, 0.55].map(f32::to_le_bytes);
+    assert_eq!(last_bytes([0.4; 2])[4..], [&[4][..], &x].concat());
+    let pair = last_bytes([0.4, 0.55]);
+    assert_eq!(pair, [&[36][..], &x, &y].concat());
+    let mut alone = encode_wire(&[], &[shrink]).unwrap();
+    let mask = alone.len() - 9;
+    alone[mask] = 32;
+    assert_eq!(decode_wire(&alone).err(), Some("second keyframe scale without a first"));
+
     // Decoder rejects corrupted raw bytes fail-closed:
     let raw = encode_wire(&valid_enter, &[]).unwrap();
     let mut bad_magic = raw.clone();
@@ -658,10 +694,10 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
     let mut bad_fill = raw.clone();
     bad_fill[34] = 4;
     assert!(decode_wire(&bad_fill).is_err());
-    // Unknown property mask bit (0x20) on stop 0:
+    // Unknown property mask bit (0x40) on stop 0:
     // After entry_flags(35): easing kind=5 (1) + 4*f32(16) + stop_count(1) + offset(4) + has_easing(1) = offset 58
     let mut bad_mask = raw.clone();
-    bad_mask[58] |= 0x20;
+    bad_mask[58] |= 0x40;
     assert!(decode_wire(&bad_mask).is_err());
     // Base64 empty / invalid:
     assert!(decode_base64_wire("").is_err());
@@ -829,7 +865,8 @@ fn motion_tables_append_after_glyph_lines_preserving_base_discriminants_across_c
     assert_eq!(pos("ParagraphLinks"), 72);
     assert_eq!(pos("ButtonFace"), 73);
     assert_eq!(pos("FieldDecorations"), 74);
-    assert_eq!(pos("ColourRoles"), 75);
+    assert_eq!(pos("RouteSource"), 75);
+    assert_eq!(pos("ColourRoles"), 76);
     assert_eq!(tables[pos("KeyframeAnim")]["text_codec"].as_str(), Some("exka"));
 
     // The runtime catalogue includes the selected tables. The vectors header always

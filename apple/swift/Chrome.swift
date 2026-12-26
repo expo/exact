@@ -2,6 +2,8 @@ import ObjectiveC
 import UIKit
 
 let chromeReadoutFlag: UInt32 = 1 << 5
+/// A tap opens the item's menu, so the item has no action of its own.
+let barMenuTap: UInt32 = 1 << 30
 
 // A module can install a menu anywhere in the navigation item. Replace
 // only the buttons created here, in UIKit order from the outside edge.
@@ -98,6 +100,7 @@ private struct ChromeBarItemKey: Equatable {
   let id, generation, flags: UInt32
   let spec: String
   let readout: WeakViewRef?
+  let search: Bool
 }
 
 private struct ChromeBackKey: Equatable {
@@ -154,7 +157,10 @@ private final class ChromeTitle {
   weak var controller: UIViewController?
   private let saved: [UINavigationBarAppearance?]
   private var weight: UInt32 = 0
-  private var transparent = false
+  // 2 clears the background at the top of the page only, 3 always. 4 never lets the page through.
+  private var mode: UInt32 = 0
+  private var large = false
+  private weak var edge: UIScrollView?
   private(set) var subtitle: UInt32 = 0
   var projected = false
   var needsAppearance = false
@@ -175,12 +181,22 @@ private final class ChromeTitle {
     subtitle = row?.subtitle ?? 0
     if subtitle != 0 || previous != 0 { updateSubtitle(in: scene) }
     let next = row?.title_weight ?? 0
-    let clear = row?.mode == 2
-    if next != weight || clear != transparent || needsAppearance {
+    let look = row?.mode ?? 0
+    let big = row?.title_mode == 1
+    if look != 3 { clearEdge(nil) }
+    if next != weight || look != mode || big != large || needsAppearance {
       weight = next
-      transparent = clear
+      mode = look
+      large = big
       updateAppearance(traits, on: bar)
     }
+  }
+
+  func clearEdge(_ scroll: UIScrollView?) {
+    guard mode == 3 || scroll == nil, edge !== scroll else { return }
+    dimTop(edge, true)
+    dimTop(scroll, false)
+    edge = scroll
   }
 
   func updateSubtitle(in scene: Snapshot) {
@@ -202,14 +218,18 @@ private final class ChromeTitle {
     guard let item = controller?.navigationItem else { return }
     needsAppearance = false
     func face(_ index: Int, _ base: UINavigationBarAppearance?) -> UINavigationBarAppearance? {
-      let clear = index >= 2 && transparent
-      if !clear && weight == 0 { return saved[index] }
+      let clear = mode == 3 || mode == 2 && index >= 2
+      var opaque = mode == 4
+      // From iOS 26 UIKit draws this background over a large title.
+      if #available(iOS 26.0, tvOS 26.0, *), large, index == 2 { opaque = false }
+      if !clear && !opaque && weight == 0 { return saved[index] }
       let appearance: UINavigationBarAppearance
       if clear {
         appearance = UINavigationBarAppearance()
         appearance.configureWithTransparentBackground()
       } else {
         appearance = (saved[index] ?? base ?? bar.standardAppearance).copy()
+        if opaque { appearance.configureWithOpaqueBackground() }
       }
       #if TEXT_STYLES
         if weight != 0 {
@@ -231,6 +251,15 @@ private final class ChromeTitle {
     item.compactScrollEdgeAppearance = face(3, bar.compactScrollEdgeAppearance)
     updateLeadingTitleFont(item)
   }
+}
+
+/// The covered row at the end of a route that supplies its toolbar items.
+@MainActor
+func bottomToolbar(_ route: UInt32, _ chrome: ExactSceneChrome?, in scene: Snapshot) -> UInt32? {
+  guard let id = scene.children(route).last, id != chrome?.header,
+    let _: ExactSceneCovered = scene.row(id, .covered)
+  else { return nil }
+  return id
 }
 
 @MainActor
@@ -261,7 +290,7 @@ final class ChromeBarCache {
       let prior = old.signature
       // A different tab can take the same node while this controller is detached.
       func owns(_ item: ChromeBarItemKey) -> Bool {
-        (itemsByNode[item.id] as? ProjectedBarButton)?.owner === controller
+        item.search || (itemsByNode[item.id] as? ProjectedBarButton)?.owner === controller
       }
       if old.controller === controller, prior == next,
         prior.leading.allSatisfy(owns), prior.trailing.allSatisfy(owns),
@@ -348,7 +377,7 @@ func decodeChromeItemSpec(_ raw: String) -> (String, String, String) {
   return (readField(), readField(), readField())
 }
 
-private func resizingColumns(_: some UIView) -> Bool { false }
+private func publishesLayout(_: some UIView) -> Bool { false }
 @MainActor func hidesNavigationBar(_ host: SessionView, _ entries: [ExactSceneEntry]) -> Bool {
   host.barHidden(entries.last, depth: entries.count)
 }
@@ -398,7 +427,7 @@ extension SessionView {
     else { return nil }
     let content = chromeRect(e)
     var whole = c.view.bounds
-    if e.column != 0, resizingColumns(self) {
+    if e.column != 0, publishesLayout(self) {
       // UIKit can clip the old detail to a shrinking window. Only the part
       // of each inset inside the session can reduce the new viewport.
       let window = c.view.convert(bounds, from: self)
@@ -558,10 +587,7 @@ extension SessionView {
       }
     #endif
     let hasHeader = chrome.map { $0.bar != 2 && $0.header != 0 } ?? false
-    let toolbar = s.children(routeNode).last.flatMap { id -> UInt32? in
-      guard id != chrome?.header, let _: ExactSceneCovered = s.row(id, .covered) else { return nil }
-      return id
-    }
+    let toolbar = bottomToolbar(routeNode, chrome, in: s)
     let projecting = hasHeader || backKey != nil || toolbar != nil
     var rows: [(UInt32, ChromeBarItemKey)] = []
     func collect(_ root: UInt32) {
@@ -577,15 +603,17 @@ extension SessionView {
           for child in s.children(id).reversed() { stack.append((child, enclosing)) }
           continue
         }
-        guard row.flags & 2048 == 0, let node = s.node(id), node.kind != SceneKind.field.rawValue
-        else { continue }
+        guard row.flags & 2048 == 0, let node = s.node(id) else { continue }
+        let search = node.kind == SceneKind.field.rawValue
+        if search && root != toolbar { continue }
         let readout = (row.flags & chromeReadoutFlag) != 0
         if readout && views[id] == nil { continue }
         let raw = chromeSideText(.chromeitem, id)
         let key = ChromeBarItemKey(
-          group: group, id: id, generation: node.generation, flags: row.flags,
+          group: group, id: id, generation: node.generation,
+          flags: search ? 1 << 6 : row.flags | barMenuFlag(self, id),
           spec: readout ? decodeChromeItemSpec(raw).2 : raw,
-          readout: readout ? WeakViewRef(view: views[id]) : nil)
+          readout: readout ? WeakViewRef(view: views[id]) : nil, search: search)
         rows.append((row.ordinal, key))
       }
     }
@@ -593,11 +621,18 @@ extension SessionView {
     if let toolbar { collect(toolbar) }
     rows.sort { $0.0 < $1.0 }
     let bottom: UInt32 = 1 << 6
+    var bottomKeys = rows.compactMap { $0.1.flags & bottom != 0 ? $0.1 : nil }
+    // Without an action or a search field to draw, UIKit would show an empty toolbar.
+    if !bottomKeys.contains(where: {
+      $0.search ? searchToolbarItem(bar) != nil : $0.flags & (1 << 7) == 0
+    }) {
+      bottomKeys = []
+    }
     let sig = ChromeBarSignature(
       route: routeNode, back: backKey,
       leading: rows.compactMap { $0.1.flags & (bottom | 1) == 0 ? $0.1 : nil },
       trailing: rows.compactMap { $0.1.flags & 1 != 0 ? $0.1 : nil },
-      tools: rows.compactMap { $0.1.flags & bottom != 0 ? $0.1 : nil })
+      tools: bottomKeys)
     let title = leadingTitleItem(bar)
     guard cache.updateSignature(projecting ? sig : nil, for: controller) || title.changed else {
       return
@@ -621,11 +656,16 @@ extension SessionView {
         if #available(iOS 26, *) { barButton.hidesSharedBackground = true }
         if !item.spec.isEmpty { barButton.accessibilityLabel = item.spec }
       } else {
-        barButton = ProjectedBarButton()
         let (title, symbol, label) = decodeChromeItemSpec(item.spec)
         let image = symbolImage(symbol, points: 22)
+        let role = barRole(item.flags)
+        // UIKit draws a role that shows nothing of the app's, and ignores a title set on it.
+        let system = image == nil && title.isEmpty ? role?.item : nil
+        barButton =
+          system.map { ProjectedBarButton(barButtonSystemItem: $0, target: nil, action: nil) }
+          ?? ProjectedBarButton()
         barButton.menu = barMenu(self, id, barButton)
-        if barButton.menu == nil {
+        if item.flags & barMenuTap == 0 {
           barButton.primaryAction = UIAction { [weak self, weak barButton] _ in
             guard let self, let snap = snapshot, chromeItemRoute(id) == routeNode,
               let barButton, projectedBarItems[id] === barButton,
@@ -635,13 +675,15 @@ extension SessionView {
           }
         }
         barButton.toolbarGroup = item.group
-        barButton.title = image == nil ? title : nil
-        barButton.image = image
+        if system == nil {
+          barButton.title = image == nil ? title : nil
+          barButton.image = image
+        }
         barButton.isEnabled = (item.flags & (1 << 1)) == 0
-        let a11yLabel = !label.isEmpty ? label : title
+        let a11yLabel = !label.isEmpty ? label : !title.isEmpty ? title : role?.word ?? ""
         if !a11yLabel.isEmpty {
           // UIKit reads the item's title when it moves an icon into the overflow menu.
-          if image != nil || title.isEmpty { barButton.title = a11yLabel }
+          if system == nil, image != nil || title.isEmpty { barButton.title = a11yLabel }
           barButton.accessibilityLabel = a11yLabel
         }
         barButton.applyFace(id, in: s, host: self)
@@ -676,9 +718,11 @@ extension SessionView {
       backButton.accessibilityIdentifier = back.testId
       leftItems.append(backButton)
     }
-    let tools = sig.tools.compactMap { makeBarItem($0) }
+    let tools = sig.tools.compactMap { $0.search ? searchToolbarItem(bar) : makeBarItem($0) }
     if !tools.isEmpty
-      || controller.toolbarItems?.contains(where: { $0 is ProjectedBarButton }) == true
+      || controller.toolbarItems?.contains(where: {
+        $0 is ProjectedBarButton || $0 === searchToolbarItem(bar)
+      }) == true
     {
       controller.toolbarItems = tools.isEmpty ? nil : tools
       if let nav = controller.navigationController, nav.topViewController === controller {
@@ -735,7 +779,7 @@ extension SessionView {
     prepareLeadingTitle(c, arranged ? nil : row)
     let key = ObjectIdentifier(c)
     let prior = ChromeBarCache.attached(to: self)?.titles[key]
-    let styled = row.map { $0.mode == 2 || $0.subtitle != 0 || $0.title_weight != 0 } ?? false
+    let styled = row.map { $0.mode > 1 || $0.subtitle != 0 || $0.title_weight != 0 } ?? false
     guard styled || prior != nil else { return row }
     let title = prior.flatMap { $0.controller === c ? $0 : nil } ?? ChromeTitle(c)
     title.projected = true
@@ -818,7 +862,10 @@ extension SessionView {
       if column { worked("chrome", entry.node) }
       let r = projectChromeTitle(c, entry.node, in: s, on: nav.navigationBar)
       let scroll = (r?.scroll).flatMap { $0 != 0 || zeroIsView ? views[$0] as? UIScrollView : nil }
-      if !arrangementOwnsBar(self, c) {
+      let title = ChromeBarCache.attached(to: self)?.titles[ObjectIdentifier(c)]
+      if arrangementOwnsBar(self, c) {
+        title?.clearEdge(nil)
+      } else {
         let reader = scroll ?? nativeRootScrollView(self, views[entry.node] ?? c.viewIfLoaded)
         // UIKit can pin a fitting page to the new end, then shift that
         // offset by the height released as the large title collapses.
@@ -827,6 +874,7 @@ extension SessionView {
         let fitted = atTop && reader.map { scrollEnd($0) <= $0.contentOffset.y } == true
         let height = fitted ? nav.navigationBar.bounds.height : 0
         c.setContentScrollView(reader, for: .top)
+        title?.clearEdge(reader)
         if atTop, let reader, !reader.isTracking, !reader.isDragging, !reader.isDecelerating {
           let adjusted = -reader.adjustedContentInset.top
           let collapse = fitted ? max(0, height - nav.navigationBar.bounds.height) : 0
@@ -912,6 +960,7 @@ extension SessionView {
 }
 private func projectNativeNavigationItem<T: UIView>(_: T, _: UIViewController) {}
 private func restoreBarEdge(_: some UIViewController) {}
+private func dimTop<T: UIView>(_: T?, _: Bool) {}
 private func refreshPopGuard(_: some UIViewController) {}
 private func tabBarContentRectHook(_: some UIView) -> CGRect? { nil }
 private func scheduleModalBoundsSyncHook(_: some UIView) {}

@@ -287,17 +287,39 @@ pub fn emit_module_development(p: &Plan, images: bool, tier2: bool) -> Result<St
 
 /// Select the reader for replacement plans before compiling the product.
 pub fn enable_plan_updates(links: &mut String) {
-    use exact_plan::code_links::{header, FAMILY_HEADINGS, GRID_ROWS, INLINE_SIDES, REREADS};
+    use exact_plan::code_links::*;
     if links.starts_with(header(false)) {
         links.replace_range(..header(false).len(), header(true));
     } else {
         assert!(links.starts_with(header(true)), "regenerate the core links");
     }
-    for marker in [FAMILY_HEADINGS, INLINE_SIDES, GRID_ROWS, REREADS] {
+    for marker in [
+        FAMILY_HEADINGS,
+        INLINE_SIDES,
+        GRID_ROWS,
+        ITEM_ORDER,
+        TEXT_FIT,
+        REREADS,
+        SHARED_ANSWERS,
+        FORMAT_HOURS,
+        FIRST_DAY,
+        LOCALE_CHOICE,
+        FULL_DATES,
+        FILE_SIZES,
+    ] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);
         }
     }
+    shrink_text(links);
+}
+
+/// Measure text so that a line can shrink to its box.
+pub(super) fn shrink_text(links: &mut String) {
+    *links = links.replace(
+        "exact_core_layout::with_typography",
+        "exact_core_layout::with_text_fit",
+    );
 }
 
 /// An Apple development archive parses style values and theme colours from the plan it
@@ -597,6 +619,7 @@ pub(super) fn admit_product(
     })?;
     if host == AdmissionHost::UIKit && admission.missing.contains_key("table.profiles") {
         super::check_uikit_decorations(plan)?;
+        super::check_atoms(plan)?;
     }
     reported.retain(|key, _| admission.missing.contains_key(key));
     if host == AdmissionHost::AppKit && !admission.missing.is_empty() {
@@ -724,7 +747,7 @@ impl ProductGaps {
 }
 
 pub const UIKIT_PAINT_REPAIR: &str = r#"Choose supported literal values in every branch. For example, use color-scheme=(scheme == "dark" ? "dark" : "light")."#;
-pub const UIKIT_FILTER_REPAIR: &str = r#"Choose none or a literal blur between 0px and 64px. Use a string in scope, as in filter=(query.trim().isEmpty() ? "none" : "blur(4px)")."#;
+pub const UIKIT_FILTER_REPAIR: &str = r#"UIKit supports one drop-shadow() or one blur() between 0px and 64px. To combine them or stack shadows, put the shadow on an element around it. Use a string in scope, as in filter=(query.trim().isEmpty() ? "none" : "blur(4px)")."#;
 
 /// A grouped diagnostic can suggest a blur only if it covers filters alone.
 pub fn uikit_filter_repair<'a>(
@@ -990,6 +1013,9 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
     }) {
         return Err("Set background-image on a view containing the text or image.".into());
     }
+    if super::plan_uses_background_layers(plan) {
+        return Err("Android draws a background-image of one linear gradient. Replace the radial gradient or the extra layers, as in background-image=\"linear-gradient(white, black)\".".into());
+    }
     let run_binding = |b: BindingsRow| {
         b.is_prop(PropId::Text)
             || b.is_prop(PropId::FontShorthand)
@@ -1150,19 +1176,56 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         Transition(Property),
         OpenTransition,
         OpenAnimation,
-        BorderPattern,
         HitSlop,
         InitialColour,
-        Range,
+        Input(String),
+        HoldMenu,
         PullToRefresh,
-        FrameNavigation,
         Frame(String),
+        FrameCommand(String),
     }
 
     let mut gaps = BTreeMap::<Gap, BTreeSet<_>>::new();
+    if !super::reader::selected(p) {
+        // The build links the page host only for an `iframe`. Without one, `reload(id)` does nothing.
+        exact_core_plan::any_command(p, |name, n| {
+            if name != "reload" && exact_core_plan::frame_command(name, n as usize) {
+                gaps.entry(Gap::FrameCommand(name.into())).or_default();
+            }
+            false
+        });
+    }
     let mut record = |gap, site| gaps.entry(gap).or_default().insert(site);
-    for node in exact_core_plan::range_inputs(p) {
-        record(Gap::Range, AdmissionSite::Node(node));
+    for (i, node) in p.nodes.iter().enumerate() {
+        use exact_core_plan::{native_tables::unsupported_field_type, vocab};
+        let control = node.node_type == vocab::NodeType::Control as u8;
+        let field = node.node_type == vocab::NodeType::TextInput as u8;
+        for b in exact_core_plan::node_bindings(p, &node) {
+            let kind = if field {
+                unsupported_field_type(p, &b)
+            } else {
+                b.direct_text(p).filter(|kind| {
+                    control
+                        && b.is_prop(vocab::PropId::Type)
+                        && matches!(*kind, "radio" | "time" | "datetime-local")
+                })
+            };
+            if let Some(kind) = kind {
+                record(
+                    Gap::Input(kind.into()),
+                    AdmissionSite::Node(NodesId(i as u32)),
+                );
+            }
+        }
+        let holds = exact_core_plan::handles(p, &node, exact_plan::EventKind::Press)
+            && !exact_core_plan::handles(p, &node, exact_plan::EventKind::Contextmenu)
+            && exact_core_plan::node_bindings(p, &node).any(|b| {
+                b.is_prop(exact_core_plan::vocab::PropId::ContextPopover)
+                    && b.direct_text(p) != Some("")
+            });
+        if holds {
+            record(Gap::HoldMenu, AdmissionSite::Node(NodesId(i as u32)));
+        }
     }
     for site in super::refresh_sites(p) {
         record(Gap::PullToRefresh, site);
@@ -1174,13 +1237,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 continue;
             }
             let site = AdmissionSite::Node(NodesId(i as u32));
-            if node
-                .handlers
-                .iter()
-                .any(|id| p.handler(id).event == exact_plan::EventKind::Navigate)
-            {
-                record(Gap::FrameNavigation, site);
-            } else if let Err(error) = super::reader::android(p, node) {
+            if let Err(error) = super::reader::android(p, node) {
                 record(Gap::Frame(error), site);
             }
             if let Some(reason) = &command {
@@ -1188,7 +1245,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         }
     }
-    let mut border_pattern = super::predicates::border_pattern(p);
     // A gesture's spring owns the translation, scale and opacity of its box, or of the photo it drags.
     let gestured: BTreeSet<_> = p
         .nodes
@@ -1208,7 +1264,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         .filter(|node| exact_core_plan::node_bindings(p, node).any(|b| scale_origin(p, node, &b)))
         .flat_map(|node| node.bindings.iter())
         .collect();
-    // The canvas receives final rotations, and the width and colour of each edge.
+    // The canvas receives the width and colour of each edge.
     for (index, b) in p.bindings.iter().enumerate() {
         if b.kind != exact_plan::BindingKind::Style {
             continue;
@@ -1227,9 +1283,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             let known = binding_closed_values(p, &b, |value| {
                 let rows = Transitions::parse(transition_text(&value)?).ok()?;
                 for property in [Property::Translate, Property::Opacity, Property::Rotate] {
-                    if (property == Property::Rotate
-                        || !plays
-                        || (property == Property::Translate && pivots.contains(&id)))
+                    if (!plays || (property == Property::Translate && pivots.contains(&id)))
                         && rows.matching(property).is_some_and(|row| row.starts())
                     {
                         record(Gap::Transition(property), site);
@@ -1240,8 +1294,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             if known.is_none() {
                 record(Gap::OpenTransition, site);
             }
-        } else if border_pattern(b) {
-            record(Gap::BorderPattern, site);
         } else if b.style_id().and_then(slop_edge).is_some() && !carries(p, &b) {
             record(Gap::HitSlop, site);
         } else if super::style::invalid_initial_colour(p, &b) {
@@ -1255,7 +1307,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 (
                     format!("host.android.transition.{name}"),
                     format!("Android cannot animate `{name}` with this `transition`."),
-                    format!("Omit `transition` for an immediate `{name}` change. On a box without a `gesture` or `transform-origin`, Android animates `opacity`, `scale` and `translate` with a keyword, `cubic-bezier()` or `-exact-spring()` easing."),
+                    format!("Omit `transition` for an immediate `{name}` change. On a box without a `gesture` or `transform-origin`, Android animates `opacity`, `rotate`, `scale` and `translate` with a keyword, `cubic-bezier()` or `-exact-spring()` easing."),
                 )
             }
             Gap::OpenAnimation => (
@@ -1268,11 +1320,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "Android cannot check every property in this transition.".into(),
                 "Use a literal transition or omit `transition`.".into(),
             ),
-            Gap::BorderPattern => (
-                "host.android.border-pattern".into(),
-                "Android draws dashed and dotted borders as solid lines.".into(),
-                "Use `solid` for the border style or `none` to hide the border.".into(),
-            ),
             Gap::HitSlop => (
                 "host.android.hit-slop".into(),
                 "Android takes `-exact-hit-slop` only as fixed pixel lengths.".into(),
@@ -1283,25 +1330,37 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "Android cannot read this record field as a colour.".into(),
                 "Initialize the field with a colour such as `#123456` or `AccentColor`.".into(),
             ),
-            Gap::Range => (
-                "input.range".into(),
-                "Android cannot display or adjust `input type=\"range\"`.".into(),
-                "Use buttons to set the value or change it by one step.".into(),
+            Gap::Input(kind) => (
+                format!("host.android.unpresented-control.{kind}"),
+                format!("Android cannot display `input type=\"{kind}\"`."),
+                match kind.as_str() {
+                    "radio" => "Use a `select`, or a `role=\"radiogroup\"` of `button role=\"radio\"` choices.",
+                    "time" => "Use a `select` of the times to offer, or a text field.",
+                    "datetime-local" => "Use `input type=\"date\"` for the day, and a `select` or a text field for the time.",
+                    _ => "Use a `select` of the values to offer, or a text field.",
+                }
+                .into(),
+            ),
+            Gap::HoldMenu => (
+                "host.android.context-popover".into(),
+                "Android opens no menu when a button is held.".into(),
+                "Remove `contextPopover`. Put a second button with `popovertarget` beside this one."
+                    .into(),
             ),
             Gap::PullToRefresh => (
                 "host.android.pull-to-refresh".into(),
                 "Android has no pull-to-refresh control for a `scroll` or `list`.".into(),
                 REFRESH_REPAIR.into(),
             ),
+            Gap::FrameCommand(name) => (
+                format!("command.{name}"),
+                format!("`{name}` needs an `iframe`, and this app has none."),
+                "Add an `iframe` with that `id`, or remove the command.".into(),
+            ),
             Gap::Frame(message) => (
                 "host.android.iframe".into(),
                 message,
-                r#"Use an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts" and only a load handler."#.into(),
-            ),
-            Gap::FrameNavigation => (
-                "host.android.iframe-navigate".into(),
-                "Android cannot deliver `navigate=` on an `iframe`.".into(),
-                "Use a Contract link to open the destination.".into(),
+                r#"Use an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts". It takes the load, navigate, currententrychange, navigatesuccess and navigateerror handlers."#.into(),
             ),
         };
         PresenterRefusal { key, message, repair, sites }
@@ -1325,8 +1384,11 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         "This host cannot report compositionend. Use submit on a single-line input."
     } else if !scene && p.handlers.iter().any(|h| h.event == Scrolldragstart) {
         "scrolldragstart requires the native UIKit scroll delegate"
-    } else if !scene && exact_core_plan::uses_text_selection(p) {
-        "selectable paragraphs require a native Apple text presenter"
+    } else if !scene
+        && host != Some(AdmissionHost::AndroidCanvas)
+        && exact_core_plan::uses_text_selection(p)
+    {
+        "selectable paragraphs require a native text presenter"
     } else if host == Some(AdmissionHost::AndroidCanvas) {
         if let Some(issue) = android_presenter_refusals(p).next() {
             return Err(format!("{} {}", issue.message, issue.repair));

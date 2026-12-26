@@ -40,24 +40,26 @@ class MacGrowingArea: MacGrowingBase {
   }
 
   // Layout already owns the frame. TextKit owns the document and scrolls
-  // inside it when the author limits the available height.
-  func applyGrowingEditor(_ style: ExactSceneTextStyle?) {
+  // inside it when the author limits the available height. An editor of a fixed height takes
+  // only its letter spacing here.
+  func applyGrowingEditor(_ style: ExactSceneTextStyle?, grows: Bool = true) {
     guard !hasMarkedText() else { return }
     defer { selectionWatch.refresh() }
-    let height = style.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) } ?? 0
+    let authored = style.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
+    let height = fixedLine(authored) ?? 0
     let paragraph = NSMutableParagraphStyle()
+    paragraph.lineSpacing = lineRoom(authored)
     paragraph.minimumLineHeight = height
     // A Markdown heading can be taller than a body line.
     if formatting == nil { paragraph.maximumLineHeight = height }
     paragraph.alignment = alignment
-    if defaultParagraphStyle != paragraph {
+    if grows, defaultParagraphStyle != paragraph {
       defaultParagraphStyle = paragraph
     }
     // A zero kern disables the font's own kerning, which layout counts.
     let kern = style.flatMap { $0.spacing == 0 ? nil : CGFloat($0.spacing) as NSNumber }
-    let attributes: [(NSAttributedString.Key, NSObject?)] = [
-      (.paragraphStyle, paragraph), (.kern, kern),
-    ]
+    let attributes: [(NSAttributedString.Key, NSObject?)] =
+      (grows ? [(.paragraphStyle, paragraph)] : []) + [(.kern, kern)]
     func apply(
       _ key: NSAttributedString.Key, _ value: NSObject?, to text: NSMutableAttributedString
     ) {
@@ -75,7 +77,7 @@ class MacGrowingArea: MacGrowingBase {
       if let storage = textStorage { apply(key, value, to: storage) }
       if typingAttributes[key] as? NSObject != value { typingAttributes[key] = value }
     }
-    if let prompt = placeholderField, prompt.superview != nil, !prompt.isHidden {
+    if let prompt = placeholderField, prompt.superview != nil, prompt.layer?.opacity == 1 {
       let label = NSMutableAttributedString(attributedString: prompt.attributedStringValue)
       for (key, value) in attributes { apply(key, value, to: label) }
       if prompt.attributedStringValue != label { prompt.attributedStringValue = label }

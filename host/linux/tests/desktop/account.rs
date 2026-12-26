@@ -206,6 +206,9 @@ fn seeded_collection_field_handlers_require_a_matching_presenter() {
     }
     let misplaced = compile("column gap=8:", "column gap=8 focus=done:");
     assert!(origin::describe(dir, misplaced, true).is_err());
+    let context = compile("column gap=8:", "column gap=8 contextPopover=\"actions\":");
+    let refusal = origin::describe(dir, context, false).err().unwrap();
+    assert!(refusal.contains("context menus"), "{refusal}");
 }
 
 #[test]
@@ -232,6 +235,9 @@ fn seeded_collection_commands_require_a_matching_presenter() {
     origin::decode(&encode(&app, &plan).unwrap()).unwrap();
     assert!(origin::decode(&encode(&app, &plain).unwrap()).is_err());
     assert!(origin::decode(&encode(&ordinary, &plan).unwrap()).is_err());
+    let item = menu.replace("-exact-menu=\"file\"", "-exact-menu=\"status\"");
+    let refusal = compile(&item).err().unwrap();
+    assert!(refusal.contains("no status item"), "{refusal}");
     for base in [&source, &menu] {
         let controls = base.replace(
             "button \"Done\"",

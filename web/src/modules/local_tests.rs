@@ -100,18 +100,7 @@ export const roster = {"meter-view": {view: class {
     )
     .unwrap();
     let out = root.join(stamp);
-    let result = crate::build(&crate::Build {
-        app,
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(
-        result.verdict,
-        exact_op::Verdict::Pass,
-        "{:?}",
-        result.findings
-    );
+    crate::tests::publish(&app, &out);
     out
 }
 
@@ -195,19 +184,7 @@ component App:
     )
     .unwrap();
     let out = root.join("feed");
-    let result = crate::build(&crate::Build {
-        app,
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(
-        result.verdict,
-        exact_op::Verdict::Pass,
-        "{:?}",
-        result.findings
-    );
-    let html = fs::read_to_string(out.join("index.html")).unwrap();
+    let html = crate::tests::publish(&app, &out);
     assert!(html.contains("moduleSample"));
     assert!(html.contains("function familyRows("));
     assert!(html.contains("request:args=>moduleRequest("));
@@ -247,19 +224,7 @@ fn local_view_ignores_unrelated_dependencies_in_parent_and_app_package_json() {
     let findings = crate::check_source(&entry, source);
     assert!(findings.is_empty(), "{findings:?}");
     let out = root.join("out-parent");
-    let result = crate::build(&crate::Build {
-        app: probe.clone(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(
-        result.verdict,
-        exact_op::Verdict::Pass,
-        "{:?}",
-        result.findings
-    );
-    let html = fs::read_to_string(out.join("index.html")).unwrap();
+    let html = crate::tests::publish(&probe, &out);
     assert!(html.contains("local-s5-meter-meter-view"), "{html}");
 
     // Creating node_modules/tiny beside the parent manifest also keeps passing.
@@ -281,18 +246,7 @@ fn local_view_ignores_unrelated_dependencies_in_parent_and_app_package_json() {
     .unwrap();
     let findings = crate::check_source(&entry, source);
     assert!(findings.is_empty(), "{findings:?}");
-    let result = crate::build(&crate::Build {
-        app: probe.clone(),
-        out: root.join("out-own-dep"),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(
-        result.verdict,
-        exact_op::Verdict::Pass,
-        "{:?}",
-        result.findings
-    );
+    crate::tests::publish(&probe, &root.join("out-own-dep"));
 
     // A hoisted plain-JS dependency in an enclosing npm workspace must not leak an outside-app
     // manifest into web publication inputs.
@@ -303,17 +257,93 @@ fn local_view_ignores_unrelated_dependencies_in_parent_and_app_package_json() {
     .unwrap();
     let findings = crate::check_source(&entry, source);
     assert!(findings.is_empty(), "{findings:?}");
-    let result = crate::build(&crate::Build {
-        app: probe,
-        out: root.join("out-workspace-hoisted-js"),
-        development: false,
-        fragment: None,
+    crate::tests::publish(&probe, &root.join("out-workspace-hoisted-js"));
+}
+
+#[test]
+fn the_standard_map_needs_no_folder_in_the_app() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    let file = |path: &str, text: &str| {
+        let path = app.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    let maps = exact_module_schema::local::MAPS;
+    let settings = serde_json::json!({
+        "app": {"id": "example.map", "name": "Map"},
+        "packages": [maps],
+        "config": {maps: {"styleUrl": "/style.json"}},
     });
-    assert_eq!(
-        result.verdict,
-        exact_op::Verdict::Pass,
-        "{:?}",
-        result.findings
+    file("app.json", &settings.to_string());
+    file("app.contract", &format!("use Map, MapCenter from \"{maps}\"\ncomponent App:\n  view:\n    map center=MapCenter(latitude=1, longitude=2) zoom=3 width=300 height=200\n"));
+    file(
+        "node_modules/maplibre-gl/package.json",
+        r#"{"name":"maplibre-gl","main":"index.js"}"#,
+    );
+    file(
+        "node_modules/maplibre-gl/index.js",
+        "export const stub = 7413; export default { stub };\n",
+    );
+    file("node_modules/maplibre-gl/dist/maplibre-gl.css", "");
+    let out = tmp.path().join("out");
+    crate::tests::publish(&app, &out);
+    assert!(out.join("exact-pkg/local/maps").is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_module_publishes_its_own_files_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let file = |path: &str, text: &str| {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    file("package.json", r#"{"workspaces":["apps/*"]}"#);
+    file(
+        "apps/probe/app.json",
+        r#"{"name":"Probe","app":{"id":"org.exact.probe","name":"Probe"},"packages":["local/meter"]}"#,
+    );
+    file("apps/probe/app.contract", "use level from \"local/meter\"\ncomponent App:\n  resource now = level() as shape number\n  view:\n    text now.toString()\n");
+    file(
+        "shared/meter/module.contract",
+        "module:\n  read level() -> number\n",
+    );
+    file(
+        "shared/meter/web/index.mjs",
+        "export { level } from './level.mjs';\n",
+    );
+    file(
+        "shared/meter/web/level.mjs",
+        "export const level = async () => 7411;\n",
+    );
+    file(
+        "shared/other.mjs",
+        "export const level = async () => 7412;\n",
+    );
+    let app = root.join("apps/probe");
+    fs::create_dir(app.join("modules")).unwrap();
+    std::os::unix::fs::symlink("../../../shared/meter", app.join("modules/meter")).unwrap();
+
+    let out = root.join("out");
+    crate::tests::publish(&app, &out);
+    let provider = fs::read_dir(out.join("exact-pkg/local/meter"))
+        .unwrap()
+        .next();
+    let provider = fs::read_to_string(provider.unwrap().unwrap().path()).unwrap();
+    assert!(provider.contains("7411"), "{provider}");
+
+    file(
+        "shared/meter/web/index.mjs",
+        "export { level } from '../../other.mjs';\n",
+    );
+    let findings = crate::build(&crate::tests::options(&app, &out)).findings;
+    let refused = format!("{findings:?}");
+    assert!(
+        refused.contains("other.mjs is outside the app"),
+        "{refused}"
     );
 }
 
@@ -402,12 +432,7 @@ for(const run of [()=>first.request([[Infinity]]),()=>feed.request(NaN)]){
         "{}const first={first},feed={feed};{check}",
         sources::page_helpers(false)
     );
-    let output = crate::tests::bun::run(&script);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&script);
 }
 
 #[test]
@@ -427,19 +452,7 @@ fn a_routed_local_read_is_keyed_only_without_a_route_session() {
     let publish = |name: &str, source: &str| {
         fs::write(app.join("app.contract"), source).unwrap();
         let out = tmp.path().join(name);
-        let result = crate::build(&crate::Build {
-            app: app.clone(),
-            out: out.clone(),
-            development: false,
-            fragment: None,
-        });
-        assert_eq!(
-            result.verdict,
-            exact_op::Verdict::Pass,
-            "{:?}",
-            result.findings
-        );
-        fs::read_to_string(out.join("index.html")).unwrap()
+        crate::tests::publish(&app, &out)
     };
     let source = fs::read_to_string(fixture.join("app.contract")).unwrap();
     // The session compares each request, and its guards index the declared resources.
@@ -516,4 +529,263 @@ fn an_action_can_cancel_the_press_of_a_modules_view() {
         "plain",
     );
     assert!(!plain.contains("preventDefault(){}"));
+}
+
+/// Builds an app whose provider and `modules/web` hold these sources.
+fn viewer(root: &Path, provider: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+    let app = root.join("app");
+    for dir in ["modules/viewer/web", "modules/web/data"] {
+        fs::create_dir_all(app.join(dir)).unwrap();
+    }
+    for (name, text) in [
+        (
+            "app.json",
+            r#"{"app":{"id":"test.viewer","name":"Viewer"},"packages":["local/viewer"]}"#,
+        ),
+        (
+            "app.contract",
+            "use viewer-view from \"local/viewer\"\ncomponent App:\n  view:\n    viewer-view height=60\n",
+        ),
+        (
+            "modules/viewer/module.contract",
+            "module:\n  view viewer-view:\n    prop label: string = \"\"\n",
+        ),
+        ("modules/viewer/web/index.mjs", provider),
+    ]
+    .iter()
+    .chain(files)
+    {
+        fs::write(app.join(name), text).unwrap();
+    }
+    app
+}
+
+fn provider(out: &Path) -> (String, String) {
+    let dir = out.join("exact-pkg/local/viewer");
+    let [file] = &*fs::read_dir(dir).unwrap().collect::<Vec<_>>() else {
+        panic!("one provider");
+    };
+    let path = file.as_ref().unwrap().path();
+    (
+        path.file_name().unwrap().to_str().unwrap().to_owned(),
+        fs::read_to_string(path).unwrap(),
+    )
+}
+
+const VIEWER: &str = r#"import { moduleURL as address } from "exact:modules";
+const model = () => address(`data/model.bin`);
+export const roster = {"viewer-view": {view: class {
+  constructor({element}) {
+    this.worker = new Worker(address("worker.mjs"), {type: "module"});
+    element.title = model();
+  }
+}}};
+"#;
+
+#[test]
+fn a_provider_addresses_the_files_of_modules_web() {
+    let tmp = tempfile::tempdir().unwrap();
+    let files = [
+        ("modules/web/worker.mjs", "postMessage(1);"),
+        ("modules/web/data/model.bin", "one"),
+    ];
+    let app = viewer(tmp.path(), VIEWER, &files);
+    let build = |name: &str| {
+        let out = tmp.path().join(name);
+        crate::tests::publish(&app, &out);
+        let worker = crate::tests::addressed(&out, "exact-app-modules/*/worker.mjs").unwrap();
+        let directory = worker.parent().unwrap();
+        assert!(directory.join("data/model.bin").is_file());
+        assert!(!out.join("exact-app-modules/worker.mjs").exists());
+        let (file, script) = provider(&out);
+        let digest = directory.file_name().unwrap().to_str().unwrap();
+        assert!(script.contains(&format!("\"../../../exact-app-modules/{digest}/\"")));
+        (file, script)
+    };
+    let first = build("first");
+    // The bundler works in a new directory each time, which the script must not name.
+    assert_eq!(first, build("again"));
+    fs::write(app.join("modules/web/data/model.bin"), "two").unwrap();
+    assert_ne!(first.0, build("second").0);
+
+    // With an entry that the page loads, the provider and the page share one directory.
+    fs::write(app.join("modules/web/index.mjs"), "export const abi = 1;").unwrap();
+    let manifest = fs::read_to_string(app.join("app.json")).unwrap();
+    let manifest = manifest.replace("\"packages\"", "\"modules\":[],\"packages\"");
+    fs::write(app.join("app.json"), manifest).unwrap();
+    build("entry");
+    let directories = fs::read_dir(tmp.path().join("entry/exact-app-modules")).unwrap();
+    assert_eq!(directories.count(), 1);
+}
+
+#[test]
+fn a_provider_that_names_no_file_of_modules_web_is_refused() {
+    let refusal = |call: &str, files: &[(&str, &str)]| {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = VIEWER.replace("address(\"worker.mjs\")", call);
+        assert_ne!(source, VIEWER);
+        let app = viewer(tmp.path(), &source, files);
+        let result = crate::build(&crate::tests::options(&app, &tmp.path().join("out")));
+        assert_ne!(result.exit_code, 0);
+        format!("{:?}", result.findings)
+    };
+    let files = [
+        ("modules/web/worker.mjs", ""),
+        ("modules/web/data/model.bin", ""),
+    ];
+    let constant = |name| format!("(() => {{ const file = `{name}`; return address(file); }})()");
+    for call in [
+        "address('work.mjs')",
+        "address('../viewer/web/index.mjs')",
+        &constant("work.mjs"),
+    ] {
+        let name = call.split(['\'', '`']).nth(1).unwrap();
+        let why = refusal(call, &files);
+        assert!(why.contains(name), "{why}");
+        assert!(why.contains("modules/viewer/web/index.mjs"), "{why}");
+        assert!(why.contains("data/model.bin, worker.mjs"), "{why}");
+    }
+    let why = refusal("address('worker.mjs')", &[]);
+    assert!(why.contains("has no files"), "{why}");
+}
+
+#[test]
+fn a_name_that_changes_is_left_to_the_browser() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = VIEWER.replace(
+        "const model",
+        "let file = \"work\";\nfile += \"er.mjs\";\nexport const worker = address(file);\nconst model",
+    );
+    let files = [
+        ("modules/web/worker.mjs", ""),
+        ("modules/web/data/model.bin", ""),
+    ];
+    let app = viewer(tmp.path(), &source, &files);
+    crate::tests::publish(&app, &tmp.path().join("out"));
+}
+
+#[test]
+fn a_misspelled_import_names_the_provider_and_the_export() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = VIEWER.replace("moduleURL as", "moduleUrl as");
+    let app = viewer(tmp.path(), &source, &[("modules/web/worker.mjs", "")]);
+    let result = crate::build(&crate::tests::options(&app, &tmp.path().join("out")));
+    assert_ne!(result.exit_code, 0);
+    let why = &result.findings[0].message;
+    for part in [
+        "No matching export in \"exact:modules\" for import \"moduleUrl\"",
+        "modules/viewer/web/index.mjs:1:9",
+        "exact:modules exports moduleURL",
+    ] {
+        assert!(why.contains(part), "{why}");
+    }
+    assert!(!why.contains("modules.mjs"), "{why}");
+}
+
+#[test]
+fn the_guide_types_module_addresses_for_an_editor() {
+    let guide = Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/AUTHORING.md");
+    let guide = fs::read_to_string(guide).unwrap();
+    let block = |file: &str| {
+        let (_, rest) = guide.split_once(&format!("`{file}`:\n\n```ts\n")).unwrap();
+        rest.split_once("```").unwrap().0
+    };
+    let types = "modules/viewer/web/exact-modules.d.ts";
+    let entry = "modules/viewer/web/index.ts";
+    let tmp = tempfile::tempdir().unwrap();
+    let files = [
+        ("modules/web/worker.mjs", ""),
+        (types, block(types)),
+        (entry, block(entry)),
+    ];
+    let app = viewer(tmp.path(), "", &files);
+    fs::remove_file(app.join("modules/viewer/web/index.mjs")).unwrap();
+    crate::tests::publish(&app, &tmp.path().join("out"));
+
+    // An editor without a project file reads the entry and what it references.
+    let tools = crate::app_data::types::required(&app).unwrap();
+    let check = || {
+        let run = std::process::Command::new(tools.checker())
+            .current_dir(&app)
+            .args(["--noEmit", "--strict", "--pretty", "false"])
+            .args(["--target", "ES2020", "--module", "ESNext"])
+            .args([
+                "--moduleResolution",
+                "bundler",
+                "--lib",
+                "ES2020,DOM",
+                entry,
+            ])
+            .output()
+            .unwrap();
+        (run.status.success(), String::from_utf8(run.stdout).unwrap())
+    };
+    let (passed, why) = check();
+    assert!(passed, "{why}");
+    let source = block(entry);
+    for (from, to, code) in [
+        ("{ moduleURL }", "{ moduleUrl }", "TS2724"),
+        ("moduleURL(\"worker.mjs\")", "moduleURL(1)", "TS2345"),
+        ("/// <reference", "// <reference", "TS2307"),
+    ] {
+        assert!(source.contains(from), "{from}");
+        fs::write(app.join(entry), source.replace(from, to)).unwrap();
+        let (passed, why) = check();
+        assert!(!passed && why.contains(code), "{why}");
+    }
+}
+
+#[test]
+fn a_namespace_import_of_module_addresses_is_checked_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = r#"import * as files from "exact:modules";
+export const kept = Object.keys(files);
+export const model = files.moduleURL("data/missing.bin");
+export const roster = {"viewer-view": {view: class {}}};
+"#;
+    let app = viewer(tmp.path(), source, &[("modules/web/worker.mjs", "")]);
+    let result = crate::build(&crate::tests::options(&app, &tmp.path().join("out")));
+    assert_ne!(result.exit_code, 0);
+    let why = format!("{:?}", result.findings);
+    assert!(why.contains("data/missing.bin"), "{why}");
+}
+
+#[test]
+fn only_the_helper_receives_the_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = format!("{VIEWER}globalThis.note = \"__EXACT_APP_MODULES__\";\n");
+    let files = [
+        ("modules/web/worker.mjs", ""),
+        ("modules/web/data/model.bin", ""),
+    ];
+    let app = viewer(tmp.path(), &source, &files);
+    let out = tmp.path().join("out");
+    crate::tests::publish(&app, &out);
+    let (_, script) = provider(&out);
+    assert!(script.contains("\"__EXACT_APP_MODULES__\""), "{script}");
+    assert_eq!(script.matches("exact-app-modules/").count(), 1, "{script}");
+    assert!(!script.contains("modules.mjs"), "{script}");
+
+    let source = source.replace(
+        "const model",
+        "const late = () => import(\"exact:modules\");\nconst model",
+    );
+    fs::write(app.join("modules/viewer/web/index.mjs"), source).unwrap();
+    let late = tmp.path().join("late");
+    crate::tests::publish(&app, &late);
+    let (_, script) = provider(&late);
+    assert!(script.contains("init_modules"), "{script}");
+    assert!(!script.contains("modules.mjs"), "{script}");
+}
+
+#[test]
+fn a_provider_without_module_addresses_publishes_none_of_modules_web() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = "export const roster = {\"viewer-view\": {view: class {}}};\n";
+    let app = viewer(tmp.path(), source, &[("modules/web/worker.mjs", "")]);
+    let out = tmp.path().join("out");
+    crate::tests::publish(&app, &out);
+    assert!(!out.join("exact-app-modules").exists());
+    let (_, script) = provider(&out);
+    assert!(!script.contains("exact-app-modules") && !script.contains("moduleURL"));
 }

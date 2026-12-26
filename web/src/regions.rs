@@ -21,7 +21,7 @@ mod below;
 pub(crate) use below::{every_tab, opened_stack};
 mod data_arms;
 pub(crate) use data_arms::{reads_route, RouteTargets};
-mod data_library;
+pub(crate) mod data_library;
 pub(crate) mod data_split;
 mod eligibility;
 mod loader;
@@ -42,6 +42,12 @@ pub(crate) use name_guards::{
 };
 
 type Files = BTreeMap<String, Vec<u8>>;
+pub(crate) enum SiteKey {
+    Bare,
+    Qualified,
+    Repeated,
+}
+
 pub(crate) struct Document {
     pub activation: std::ops::Range<usize>,
     pub shape_bytes: usize,
@@ -52,7 +58,7 @@ pub(crate) struct Document {
     pub window_baked: bool,
     pub view: std::ops::Range<usize>,
     pub edits: Vec<Edit>,
-    pub sites: BTreeMap<exact_plan::NodesId, bool>,
+    pub sites: BTreeMap<exact_plan::NodesId, SiteKey>,
     pub covered: bool,
     pub pattern_shell: bool,
     pub deferred_href: bool,
@@ -171,6 +177,8 @@ struct Handoff<'a> {
     covering: String,
     keep_covering: bool,
     route_url: &'a str,
+    /// A scalar script left the published keys, which rows and component calls share.
+    published_keys: bool,
     /// The route-to-template manifest, the module's first statement: the host reads it
     /// there and the continuation opens each later route's template by it.
     paths: &'a str,
@@ -226,6 +234,7 @@ fn continuation(
         covering,
         keep_covering: _,
         route_url,
+        published_keys,
         paths,
     } = handoff;
     let mut js = String::new();
@@ -289,8 +298,14 @@ fn continuation(
         "const setup=regionSetup;regionSetup=null;for(const start of setup)start();",
         "published=nav;record=null;",
         "regionState.depart=null;",
-        "patch(r,source);",
     ));
+    // Adoption goes by position, and a scalar script never moves a row. Without the row keys, the
+    // patch would replace the rows and lose what a person typed.
+    js.push_if(
+        published_keys,
+        "if(regionState.publishedKeys){for(const n of r.querySelectorAll(':scope>script'))n.remove();adopt(r,source);}",
+    );
+    js.push_str("patch(r,source);");
     js.push_if(document.early_controls, crate::control::COLD_MODELS);
     js.push_if(document.rebind_controls, "source=null;");
     js.push_if(!redirects, "return ()=>{");
@@ -369,7 +384,7 @@ fn scalar_cold_script(
 ) -> cold::ColdScript {
     let entry = cold::cold_entry(press);
     let origin = crate::admission::clock::cold_origin(plan, timers);
-    let recorder = document.cold.activation();
+    let recorder = document.cold.replay(plan);
     let finish = pick(document.cold.actions(), "drain();");
     cold::ColdScript::inline(format!(
         "<script>(()=>{{const r=document.currentScript.parentElement,regionState={{slots:[]{entry}}};{origin}{recorder}{js}{finish}"
@@ -421,11 +436,12 @@ pub(crate) fn split(
 }
 
 pub(crate) fn record_policies(
-    _plan: &Plan,
+    plan: &Plan,
     census: &mut Census,
     split: &crate::native_route::SplitOutcome,
     files: &Files,
     import_map: &crate::chunk_api::ImportMap,
+    head: &crate::chunk_api::HeadSources,
 ) -> Result<(), String> {
     if let Some(regions) = &mut census.regions {
         regions["policies"] = crate::chunk_api::policies(
@@ -433,12 +449,13 @@ pub(crate) fn record_policies(
             files,
             import_map,
             split.verified_template_modules,
-            false,
-            false,
+            plan.facts.motion.links_wasm(),
+            plan.facts.modules.local_workers,
+            head,
         )?;
         #[cfg(test)]
         {
-            regions["publication_work"]["index_visits"] = _plan.facts.route_index_work.get().into();
+            regions["publication_work"]["index_visits"] = plan.facts.route_index_work.get().into();
         }
     }
     Ok(())

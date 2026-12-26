@@ -26,10 +26,16 @@ import UIKit
       #if NAVIGATION
         let entries = Set(scene.entries.map(\.node))
       #endif
-      while let (id, inherited) = pending.popLast() {
+      while let (id, parentInert) = pending.popLast() {
         guard resolved[id] == nil else { continue }
         countRead()
         guard let node = scene.node(id) else { continue }
+        // The scene knows whether a separate presentation inherits from this parent.
+        #if ALERTS
+          let inherited = parentInert == true && dialogues.row(id) != nil ? nil : parentInert
+        #else
+          let inherited = parentInert
+        #endif
         let inert: Bool
         if inherited == nil {
           inert = readAncestors(id)
@@ -89,7 +95,7 @@ import UIKit
       }
       return false
     }
-    private func accessReachable(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?) -> Bool {
+    func accessReachable(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?) -> Bool {
       var at = Int64(id)
       while let node = UInt32(exactly: at) {
         guard covered?.contains(node) != true, accessExposed(node, in: scene),
@@ -285,6 +291,9 @@ import UIKit
           if forAutomation && role.hidesChildren {
             setAutomationElements(
               element, role.control ? children() : [], modal: modal as? NSObject)
+          }
+          if let pills = atomElements(self, id) {
+            return [element] + (role.hidesChildren ? [] : children()) + pills
           }
           return [element] + (role.hidesChildren ? [] : children())
         }
@@ -658,6 +667,7 @@ private func coveredArrangementRoots(_: some UIView) -> Set<UInt32>? { nil }
 private func syncSeparatorHook(_: some UIView, _: UIView, _: UInt32, _: Bool) {}
 private func isNativeViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func spokenByParagraph(_: some UIView, _: UInt32, _: Bool) -> Bool { false }
+@inline(__always) private func atomElements(_: some UIView, _: UInt32) -> [Any]? { nil }
 
 private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
 

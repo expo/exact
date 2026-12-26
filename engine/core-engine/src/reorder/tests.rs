@@ -141,6 +141,113 @@ fn reorder_drop_validates_payload_single_and_cross_list_in_core_engine() {
 }
 
 #[test]
+fn a_grouped_section_of_records_reorders_by_the_records_key() {
+    let source = include_str!("../../../../contract/tests/fixtures/section-reorder.contract")
+        .replace(
+            "component App:",
+            "type Agent = { id: string }\n\nfn agents(rows: string[]) -> Agent[] = rows.map(r => Agent(id=r))\n\ncomponent App:",
+        )
+        .replace("list id=\"items\"", "list id=\"items\" testId=\"items\"")
+        .replace("name, i in rows key=name", "a, i in agents(rows) key=a.id")
+        .replace("${name}", "${a.id}")
+        .replace("text name", "text a.id");
+    let written = " aria-label=`Reorder ${a.id}`";
+    assert_eq!(source.matches(written).count(), 1);
+    for label in [written, " aria-label=\" \"", ""] {
+        moves_gamma(&source.replace(written, label));
+    }
+}
+
+#[test]
+fn rows_without_a_grip_stay_beside_the_rows_of_a_grouped_section() {
+    let source = include_str!("../../../../contract/tests/fixtures/section-reorder.contract")
+        .replace("list id=\"items\"", "list id=\"items\" testId=\"items\"");
+    let start = "          for name, i in rows key=name:\n";
+    let end = "              text name\n";
+    let top = "          row:\n            text \"All\"\n";
+    let add = "          if rows.length < 9:\n            button \"Add\" press=add\n";
+    let action = "  action add:\n    rows = rows.concat([\"New\"])\n  view:";
+    let source = source.replace("  view:", action);
+    for (before, after) in [(top, ""), ("", add), (top, add)] {
+        moves_gamma(
+            &source
+                .replace(start, &format!("{before}{start}"))
+                .replace(end, &format!("{end}{after}")),
+        );
+    }
+}
+
+fn moves_gamma(source: &str) {
+    let plan = alloc::rc::Rc::new(contract::compile(source).unwrap());
+    let mut engine = CoreEngine::new(&plan, 1, host()).unwrap();
+    engine.open("/").unwrap();
+    let mut snap = exact_scene::Snapshot::default();
+    let mut read = |engine: &mut CoreEngine| {
+        let revision = engine.take_revision().unwrap().unwrap();
+        engine.acknowledge(Acknowledgement::new(
+            1,
+            revision.header.revision,
+            revision.header.generation,
+        ));
+        snap.apply(&revision).unwrap();
+        snap.clone()
+    };
+    let find = |engine: &CoreEngine, wanted: &str| {
+        let mut found = None;
+        engine.test_identifiers(None, |_, id, name| {
+            if name == wanted {
+                found = Some(id);
+            }
+        });
+        found.expect(wanted)
+    };
+    let shown = read(&mut engine);
+    let list = find(&engine, "items");
+    let grip = find(&engine, "grip-2");
+    let labels = &shown.tables().sides.labels;
+    assert_eq!(labels[&u64::from(grip)].1, "Reorder Gamma");
+    let parts = &shown.tables().sides.reorders;
+    assert_eq!(parts[&u64::from(list)].0.index, 3);
+    let mut rows: Vec<_> = (parts.values())
+        .filter(|(part, _)| part.role == 1)
+        .map(|(part, key)| (part.index, key.as_str()))
+        .collect();
+    rows.sort();
+    assert_eq!(rows, [(0, "Alpha"), (1, "Beta"), (2, "Gamma")]);
+    let target = Target::new(
+        shown.header.revision,
+        list,
+        shown.item(list).unwrap().node.generation,
+    );
+    let mut drop = |value: &str| {
+        let verdict = engine.post(Event::Native {
+            target,
+            kind: NativeEvent::ReorderDrop,
+            request: 0,
+            value: value.into(),
+        });
+        assert_eq!(verdict, Verdict::Queued);
+        engine.run()
+    };
+    // Gamma is the last row that moves, also when another row stands below it.
+    let end = r#"["Gamma",null,"items","items"]"#;
+    assert_eq!(drop(end), Verdict::Dropped);
+    let before = r#"["Gamma","Alpha","items","items"]"#;
+    assert_eq!(drop(before), Verdict::Accepted);
+    let shown = read(&mut engine);
+    let result = find(&engine, "result");
+    assert_eq!(
+        shown
+            .tables()
+            .sides
+            .texts
+            .get(&u64::from(result))
+            .map(|(_, s)| s.as_str()),
+        Some("Gamma/Alpha/items/items")
+    );
+}
+
+#[test]
 fn grouped_reorder_admission_requires_section_measurement() {
     use exact_core_plan::{AdmissionHost as Host, StyleColumn};
     let plan = contract::compile(include_str!(

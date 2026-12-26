@@ -1,13 +1,47 @@
 //! Project only the app approvals used by a selected Apple provider.
 use super::*;
+use exact_plan_analysis::device::{Device, DEVICES};
 
 #[derive(Default, serde::Serialize)]
 pub struct AppleAccess {
     pub names: Vec<String>,
     pub purposes: BTreeMap<String, String>,
+    /// Texts that a grant writes only if the app gives one. No release pins them, so an
+    /// app released before the build wrote them keeps its updates.
+    #[serde(skip)]
+    pub optional_purposes: BTreeMap<String, String>,
     pub schemes: BTreeSet<String>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub background_modes: BTreeSet<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub live_activities: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passkey_domain: Option<String>,
+    /// iOS `Info.plist` keys set to true. A release pins them through `names`.
+    #[serde(skip)]
+    pub flags: BTreeSet<&'static str>,
+    /// macOS signing entitlements. A release pins them through `names`.
+    #[serde(skip)]
+    pub entitlements: BTreeSet<&'static str>,
+}
+
+fn purpose<'a>(permissions: &'a Value, key: &str) -> Option<&'a str> {
+    let text = permissions[key].as_str()?.trim();
+    (!text.is_empty()).then_some(text)
+}
+
+impl AppleAccess {
+    /// Take the texts that the app gives for these keys. Return whether it gives any.
+    fn offer(&mut self, keys: &[&str], permissions: &Value) -> bool {
+        let mut any = false;
+        for key in keys {
+            if let Some(text) = purpose(permissions, key) {
+                self.optional_purposes.insert((*key).into(), text.into());
+                any = true;
+            }
+        }
+        any
+    }
 }
 
 #[derive(Debug)]
@@ -27,6 +61,7 @@ impl From<String> for AppleAccessError {
 
 pub(super) const CALLS: &str = "device.calls";
 pub(super) const PUSH: &str = "device.calls-push";
+const LIVE_ACTIVITIES: &str = "device.live-activities";
 pub(super) const NO_PUSH: &str =
     "Remove device.calls-push. Exact cannot wake the app for a VoIP push. \
     On iOS, use device.calls only for calls while the app is running.";
@@ -58,7 +93,73 @@ pub(super) fn check_background_requirements(
             ));
         }
     }
+    let rows: Vec<_> = capabilities(grants)
+        .filter_map(|name| Some((name, row(name)?)))
+        .collect();
+    for (name, needs) in rows.iter().filter_map(|(name, r)| Some((name, r.needs?))) {
+        // The call transport names its microphone above. Push is not wired to a row.
+        if !matches!(*name, CALLS | "device.push") && !rows.iter().any(|(_, r)| r.name == needs) {
+            return Err(format!(
+                "Declare requires device.{needs} alongside requires {name} in module.contract."
+            ));
+        }
+    }
     Ok(())
+}
+
+fn capabilities(grants: &[GrantSpec]) -> impl Iterator<Item = &str> {
+    grants.iter().filter_map(|grant| match grant {
+        GrantSpec::Capability { name } => Some(name.as_str()),
+        _ => None,
+    })
+}
+
+/// The table's row for a capability of a module. Location has rules of its own,
+/// and a device name without a row belongs to the app.
+fn row(name: &str) -> Option<&'static Device> {
+    let name = match name {
+        "media.camera" => "camera",
+        "media.microphone" => "microphone",
+        "contacts.read" => "contacts",
+        "photos.library" => "photos",
+        "speech.recognize" => "speech-recognition",
+        "local-auth" => name,
+        _ => name
+            .strip_prefix("device.")
+            .filter(|name| !name.starts_with("geolocation"))?,
+    };
+    DEVICES.iter().find(|row| row.name == name)
+}
+
+fn mac_location(name: &str) -> Option<&'static Device> {
+    let name = name.strip_prefix("device.").unwrap_or(name);
+    DEVICES
+        .iter()
+        .find(|row| row.name == name && name.starts_with("geolocation"))
+}
+
+/// The grant of a module that writes this usage text on this host.
+pub(super) fn usage_grant(key: &str, target: Target) -> Option<String> {
+    if key == "NSRemindersFullAccessUsageDescription" {
+        return Some("reminders.write".into());
+    }
+    let ios = target == Target::Ios;
+    let writes = |required: bool| {
+        DEVICES.iter().find(|row| {
+            match (ios, required) {
+                (true, true) => row.ios,
+                (true, false) => row.ios_optional,
+                (false, true) => row.macos,
+                (false, false) => row.macos_optional,
+            }
+            .contains(&key)
+        })
+    };
+    let name = writes(true).or_else(|| writes(false))?.name;
+    Some(match name {
+        "geolocation" | "local-auth" => name.into(),
+        _ => format!("device.{name}"),
+    })
 }
 
 fn location_keys(manifest: &Value) -> Result<(), String> {
@@ -85,6 +186,22 @@ fn location_keys(manifest: &Value) -> Result<(), String> {
         .any(|mode| mode == "location")
     {
         return Err(refuse("location from host.ios.backgroundModes"));
+    }
+    Ok(())
+}
+
+/// Modes that the builder derives from grants.
+fn granted_modes(manifest: &Value) -> Result<(), String> {
+    for (mode, grants) in [
+        ("voip", "media.microphone and device.calls"),
+        (
+            "bluetooth-central",
+            "device.bluetooth and device.bluetooth-background",
+        ),
+    ] {
+        if background_modes(manifest).iter().any(|m| m == mode) {
+            return Err(format!("Remove {mode} from host.ios.backgroundModes. Require {grants} in the iOS provider and approve both in app.json grants."));
+        }
     }
     Ok(())
 }
@@ -116,6 +233,7 @@ pub fn ios_background_audio<'a>(
         .find(|mode| *mode != "audio")
     {
         location_keys(manifest)?;
+        granted_modes(manifest)?;
         return Err(format!("Remove {other} from host.ios.backgroundModes. Only audio can be set here. Declare scheduled work in background_tasks."));
     }
     if !elements
@@ -128,13 +246,6 @@ pub fn ios_background_audio<'a>(
         return Err("Remove audio from host.ios.backgroundModes, link a local/ package that plays audio, or use audio or a video with audiovisualBackgroundPlaybackPolicy.".into());
     }
     Ok(true)
-}
-
-fn device(name: &str) -> &'static exact_plan_analysis::device::Device {
-    exact_plan_analysis::device::DEVICES
-        .iter()
-        .find(|device| device.name == name)
-        .expect("known device grant")
 }
 
 pub fn ios_calls_requested(manifest: &Value) -> Result<bool, String> {
@@ -171,9 +282,7 @@ pub fn check_ios_background(
     selected: &BTreeSet<GrantSpec>,
 ) -> Result<(), String> {
     location_keys(manifest)?;
-    if background_modes(manifest).iter().any(|mode| mode == "voip") {
-        return Err("Remove voip from host.ios.backgroundModes. Require media.microphone and device.calls in the iOS provider and approve both in app.json grants.".into());
-    }
+    granted_modes(manifest)?;
     let recording = manifest["grants"]
         .as_array()
         .is_some_and(|grants| grants.iter().any(|grant| grant == RECORDING));
@@ -190,6 +299,13 @@ pub fn check_ios_background(
     Ok(())
 }
 
+fn picked_file_grant(target: Target, name: &str) -> bool {
+    matches!(
+        (target, name),
+        (Target::Ios, "fs.read" | "fs.write") | (Target::Macos, "fs.read")
+    )
+}
+
 pub fn apple_access(
     app: &Path,
     id: &str,
@@ -204,8 +320,8 @@ pub fn apple_access(
     let manifest = release::read_manifest(app)?;
     let permissions = &manifest["apple"]["permissions"];
     for grant in required {
-        if let (Target::Ios, GrantSpec::Capability { name }) = (target, grant) {
-            if matches!(name.as_str(), "fs.read" | "fs.write") {
+        if let GrantSpec::Capability { name } = grant {
+            if picked_file_grant(target, name) {
                 if !permits_temporary_files(&manifest, name) {
                     return Err(format!("{id} requires {name} app:/tmp in app.json grants").into());
                 }
@@ -215,7 +331,7 @@ pub fn apple_access(
         }
         let name = approved_capability(&manifest, id, grant)?;
         result.names.push(name.clone());
-        let key = match name.as_str() {
+        let keys: &[&'static str] = match name.as_str() {
             "auth.redirect" => {
                 let settings = &manifest["host"][target.as_str()];
                 let field = format!("host.{}.urlSchemes", target.as_str());
@@ -239,24 +355,17 @@ pub fn apple_access(
                 }
                 continue;
             }
-            "local-auth" if target == Target::Ios => device(&name).ios[0],
-            "media.camera" => "NSCameraUsageDescription",
-            "contacts.read" => "NSContactsUsageDescription",
-            "reminders.write" => "NSRemindersFullAccessUsageDescription",
-            "speech.recognize" => "NSSpeechRecognitionUsageDescription",
-            "photos.library" => "NSPhotoLibraryUsageDescription",
-            "media.microphone" => "NSMicrophoneUsageDescription",
-            "device.health-read" if target == Target::Ios => "NSHealthShareUsageDescription",
-            "device.health-write" if target == Target::Ios => "NSHealthUpdateUsageDescription",
-            "device.photos-add" if target == Target::Ios => "NSPhotoLibraryAddUsageDescription",
+            "reminders.write" => &["NSRemindersFullAccessUsageDescription"],
             "geolocation" if target == Target::Ios => {
                 location_keys(&manifest)?;
-                PURPOSE
+                &[PURPOSE]
             }
-            CALLS => {
-                result
-                    .background_modes
-                    .extend(device("calls").ios_modes.iter().copied().map(String::from));
+            passkeys::GRANT => {
+                result.passkey_domain = Some(passkeys::rp_id(&manifest)?.into());
+                continue;
+            }
+            LIVE_ACTIVITIES => {
+                result.live_activities = target == Target::Ios;
                 continue;
             }
             RECORDING => {
@@ -271,19 +380,43 @@ pub fn apple_access(
             {
                 return Err(format!("{id} cannot request {name} on iOS. Use geolocation for When In Use location only.").into());
             }
-            _ => continue,
+            _ => match row(&name) {
+                Some(row) if target == Target::Ios => {
+                    result.offer(row.ios_optional, permissions);
+                    if name.starts_with("device.") {
+                        result.flags.extend(row.ios_flags);
+                    }
+                    // `background_tasks` declares scheduled work and its modes.
+                    if row.ios_tasks.is_empty() {
+                        let modes = row.ios_modes.iter().copied().map(String::from);
+                        result.background_modes.extend(modes);
+                    }
+                    row.ios
+                }
+                other => {
+                    let Some(row) = other.or_else(|| match target {
+                        Target::Macos => mac_location(&name),
+                        _ => None,
+                    }) else {
+                        continue;
+                    };
+                    let offered = result.offer(row.macos_optional, permissions);
+                    if offered || row.macos_optional.is_empty() {
+                        result.entitlements.extend(row.hardened);
+                    }
+                    row.macos
+                }
+            },
         };
-        let purpose = permissions[key]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| AppleAccessError {
+        for key in keys.iter().copied() {
+            let purpose = purpose(permissions, key).ok_or_else(|| AppleAccessError {
                 message: format!(
                     "{id} requires a purpose for {name} in app.json apple.permissions.{key}"
                 ),
                 missing_purpose: Some(key),
             })?;
-        result.purposes.insert(key.into(), purpose.into());
+            result.purposes.insert(key.into(), purpose.into());
+        }
     }
     Ok(result)
 }
@@ -295,6 +428,8 @@ pub struct AppleProvider {
     pub picked_files: bool,
     pub directory: PathBuf,
     pub sources: Vec<PathBuf>,
+    /// What a provider written in Rust builds from. It has no Swift sources.
+    pub library: BTreeSet<PathBuf>,
     pub implementations: BTreeMap<String, String>,
 }
 
@@ -306,7 +441,18 @@ pub fn apple_provider(
     plan: &exact_plan::Plan,
     id: &str,
     root: &Path,
-    (media_schema, notification_schema, browser_schema, location_schema): (
+    (
+        media_schema,
+        notification_schema,
+        browser_schema,
+        device_schema,
+        local_auth_schema,
+        location_schema,
+        passkeys_schema,
+    ): (
+        impl FnOnce() -> ModuleSchema,
+        impl FnOnce() -> ModuleSchema,
+        impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
@@ -315,7 +461,7 @@ pub fn apple_provider(
 ) -> Result<AppleProvider, AppleAccessError> {
     let recording = matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == media::PACKAGE_ID;
-    let (schema, folder, sources) = if recording {
+    let (schema, folder, mut sources) = if recording {
         let schema = recording_schema(plan, id, media_schema(), target)?;
         let folder = root.join("modules/packages/media/swift");
         let control =
@@ -359,12 +505,22 @@ pub fn apple_provider(
             .ok_or_else(|| format!("No browser provider for {}", target.as_str()))?;
         let sources = paths.iter().map(|path| folder.join(path)).collect();
         (schema, folder, sources)
-    } else if provider_interface(id) == location::PACKAGE_ID {
-        let schema = location_provider(plan, id, location_schema())?;
-        let folder = root.join("modules/packages/location");
+    } else if let package @ (device::PACKAGE_ID
+    | local_auth::PACKAGE_ID
+    | location::PACKAGE_ID
+    | passkeys::PACKAGE_ID) = provider_interface(id)
+    {
+        let schema = match package {
+            device::PACKAGE_ID => device_provider(plan, id, device_schema()),
+            local_auth::PACKAGE_ID => local_auth_provider(plan, id, local_auth_schema()),
+            location::PACKAGE_ID => location_provider(plan, id, location_schema()),
+            _ => passkeys_provider(plan, id, passkeys_schema()),
+        }?;
+        let name = &package["@exact/".len()..];
+        let folder = root.join("modules/packages").join(name);
         let paths = schema.slices[0]
             .adapter_sources(target)
-            .ok_or_else(|| format!("No location provider for {}", target.as_str()))?;
+            .ok_or_else(|| format!("No {name} provider for {}", target.as_str()))?;
         let sources = paths.iter().map(|path| folder.join(path)).collect();
         (schema, folder, sources)
     } else if matches!(target, Target::Ios | Target::Macos)
@@ -418,6 +574,11 @@ pub fn apple_provider(
                 webview::provider(plan, target)?,
                 root.join("modules/packages/webview"),
             )
+        } else if id == SCANNER_PROVIDER {
+            (
+                scanner::provider(plan, target)?,
+                root.join("modules/packages/barcode-scanner"),
+            )
         } else if id == MAPS_PROVIDER {
             use sha2::{Digest, Sha256};
             let digest = Sha256::digest(include_bytes!("../../../registry/declarations/maps.json"));
@@ -468,8 +629,13 @@ pub fn apple_provider(
     let mut implementations = BTreeMap::new();
     if !app_owned(id) && id != MAPS_PROVIDER {
         let package = &schema.package_id;
-        let purposes = serde_json::to_vec(&access.purposes).map_err(|e| e.to_string())?;
-        implementations.insert(package.clone(), crate::digest::sha256_hex(&purposes));
+        // An update can change neither: the binary holds the purposes and the domain.
+        let fixed = match &access.passkey_domain {
+            Some(domain) => serde_json::to_vec(domain),
+            None => serde_json::to_vec(&access.purposes),
+        }
+        .map_err(|e| e.to_string())?;
+        implementations.insert(package.clone(), crate::digest::sha256_hex(&fixed));
         // Pin files separately so an update can drop a slice and its sources.
         for file in &sources {
             let name = file
@@ -485,11 +651,12 @@ pub fn apple_provider(
             );
         }
     }
-    let picked_files = target == Target::Ios
-        && access
-            .names
-            .iter()
-            .any(|g| matches!(g.as_str(), "fs.read" | "fs.write"));
+    let mut library = BTreeSet::new();
+    if rust::selected(&schema, target) {
+        library = rust::inputs(&folder)?;
+        sources.clear();
+    }
+    let picked_files = access.names.iter().any(|g| picked_file_grant(target, g));
     Ok(AppleProvider {
         implementations,
         schema,
@@ -498,5 +665,6 @@ pub fn apple_provider(
         picked_files,
         directory: folder.join(target.as_str()),
         sources,
+        library,
     })
 }

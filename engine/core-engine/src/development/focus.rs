@@ -11,8 +11,6 @@ pub(super) struct Autofocus {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(super) fn focus_mount(&self, id: SlotId) -> Option<Mount> {
         let session = self.session.as_ref()?;
@@ -27,7 +25,7 @@ where
         {
             flags |= FOCUSABLE;
         }
-        if let Some(columns) = self.links.columns {
+        if let Some(columns) = self.admitted.links().columns {
             flags = (columns.flags)(props, flags, [FOCUSABLE, DISABLED]);
         }
         (flags & FOCUSABLE != 0).then(|| mount(&row, &session.style_reader()))
@@ -78,7 +76,7 @@ where
             return Verdict::Accepted;
         }
         if let Some((old, _)) = self.live_focus() {
-            let verdict = self.dispatch_focus(old, false, writes, Verdict::Accepted);
+            let verdict = self.dispatch_focus(old, false, None, writes, Verdict::Accepted);
             if verdict != Verdict::Accepted {
                 return verdict;
             }
@@ -90,7 +88,7 @@ where
         }
         self.inspect.dev.as_mut().unwrap().focused = None;
         if let Some((id, _)) = target {
-            let verdict = self.dispatch_focus(id, true, writes, Verdict::Accepted);
+            let verdict = self.dispatch_focus(id, true, None, writes, Verdict::Accepted);
             if verdict != Verdict::Accepted {
                 return verdict;
             }

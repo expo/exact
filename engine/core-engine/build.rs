@@ -23,26 +23,38 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_header_default)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
+    println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
+    println!("cargo:rustc-check-cfg=cfg(exact_atom_press)");
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
     println!("cargo:rustc-check-cfg=cfg(exact_popover_side)");
+    println!("cargo:rustc-check-cfg=cfg(exact_font_smoothing)");
+    println!("cargo:rustc-check-cfg=cfg(exact_popover_anchor)");
+    println!("cargo:rustc-check-cfg=cfg(exact_background_layers)");
     println!("cargo:rustc-check-cfg=cfg(exact_interest)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_canvas)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_open_url)");
     println!("cargo:rustc-check-cfg=cfg(exact_popovers)");
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_paste)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_paste_html)");
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
+    println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
+    println!("cargo:rustc-check-cfg=cfg(exact_reveal_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_text)");
     println!("cargo:rustc-check-cfg=cfg(exact_dynamic_slider_text)");
+    println!("cargo:rustc-check-cfg=cfg(exact_slider_neutral)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_swipes)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_share_html)");
+    println!("cargo:rustc-check-cfg=cfg(exact_no_shared_streams)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_focus)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_characters)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_links)");
@@ -66,6 +78,10 @@ fn main() {
     let product = enabled("CORE_PRODUCT");
     let development = env::var_os("CARGO_FEATURE_DEVELOPMENT").is_some();
     let general = !no_std && !product;
+    println!("cargo:rustc-check-cfg=cfg(exact_names_issuers)");
+    if !no_std && (development || enabled("IOS_DEVELOPMENT") || enabled("CORE_DEVELOPMENT")) {
+        println!("cargo:rustc-cfg=exact_names_issuers");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_markdown_runs)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_markdown)");
     if enabled("APPLE_MARKDOWN") {
@@ -81,12 +97,13 @@ fn main() {
             println!("cargo:rustc-cfg=exact_dynamic_slider_text");
         }
     }
-    // Origin cannot receive copies of a Mac's pasted files.
+    // Origin cannot receive copies of a Mac's pasted or dropped files.
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     if enabled("HOST_APPKIT")
         && (!product || enabled("CORE_DYNAMIC"))
         && env::var_os("EXACT_ORIGIN_CODE").is_none()
     {
+        println!("cargo:rustc-cfg=exact_mac_file_drops");
         println!("cargo:rustc-cfg=exact_mac_paste");
         println!("cargo:rustc-cfg=exact_mac_paste_html");
     }

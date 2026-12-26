@@ -475,6 +475,34 @@ fn local_call_and_view_each_require_their_slice_grants_even_on_saved_plans() {
 }
 
 #[test]
+fn a_local_reader_needs_one_file_grant_for_all_its_hosts() {
+    let app = App::new();
+    std::fs::create_dir_all(app.0.join("modules/reader/apple")).unwrap();
+    app.write(
+        "modules/reader/apple/Reader.swift",
+        "import ExactAppModules",
+    );
+    app.write(
+        "modules/reader/module.contract",
+        "module:\n  requires fs.read\n  async read(path: string) -> string\n",
+    );
+    app.write(
+        "app.contract",
+        "use read from \"local/reader\"\ncomponent App:\n  mutation result as shape string\n  action sample:\n    send result = read(path=\"app:/tmp/a\")\n  view:\n    button \"Read\" press=sample\n",
+    );
+    for (scope, allowed) in [("fs.read app:/tmp", true), ("fs.read", false)] {
+        app.manifest(&json!({
+            "app":{"id":"example.reader","name":"Reader"},
+            "packages":["local/reader"], "grants":[scope], "host":{"ios":{},"macos":{}}
+        }));
+        for target in [None, Some("ios"), Some("macos")] {
+            let checked = contract::preflight(&app.0, target);
+            assert_eq!(checked.is_ok(), allowed, "{scope} {target:?} {checked:?}");
+        }
+    }
+}
+
+#[test]
 fn local_type_only_ts_imports_do_not_select_a_provider() {
     let app = meters();
     app.write(
@@ -598,6 +626,111 @@ component App:
 }
 
 #[test]
+fn a_component_commands_the_view_of_its_own_instance() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        "module:\n  view camera-view:\n    command focus(scale: number) once\n",
+    );
+    app.manifest(&json!({"app":{"id":"example.camera","name":"Camera"},"packages":["local/one"]}));
+    let camera = r#"camera-view id="camera" height=90"#;
+    let routed = format!(
+        r#"use camera-view from "local/one"
+routes nav:
+  home "/" Home:
+    global "/scan" Scan
+    deck "/deck/:id" Scan
+  notfound NotFound
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet
+component Home:
+  view:
+    link "Scan" href=path("global")
+component Scan:
+  action aim:
+    camera-view.focus(target="camera", scale=2)
+  view:
+    column:
+      {camera}
+      button "Aim" press=aim
+component NotFound:
+  view:
+    text "Not found"
+"#
+    );
+    let own_loop = routed.replace(
+        camera,
+        "for i in [1, 2] key=i:\n        camera-view id=\"camera\" height=90",
+    );
+    let twice = routed.replace(camera, &format!("{camera}\n      {camera}"));
+    let arms = routed.replace(
+        camera,
+        &format!("if true:\n        {camera}\n      else:\n        {camera}"),
+    );
+    let one_route = routed.replace("    deck \"/deck/:id\" Scan\n", "");
+    let rows = format!(
+        r#"use camera-view from "local/one"
+component App:
+  view:
+    column:
+      for i in [1, 2] key=i:
+        Card()
+component Card:
+  action aim:
+    camera-view.focus(target="camera", scale=2)
+  view:
+    column:
+      {camera}
+      button "Aim" press=aim
+"#
+    );
+    // The app's command and the card's name the one placed card.
+    let shared = rows
+        .replace(
+            "for i in [1, 2] key=i:\n        Card()",
+            "Card()\n      button \"Aim\" press=start",
+        )
+        .replace(
+            "component App:\n",
+            "component App:\n  action start:\n    camera-view.focus(target=\"camera\", scale=1)\n",
+        );
+    let outside = one_route.replace(
+        "component App:\n  view:\n    main ",
+        "component App:\n  action start:\n    camera-view.focus(target=\"camera\", scale=1)\n  view:\n    main click=start ",
+    );
+    for source in [&one_route, &routed, &rows, &shared] {
+        app.write("app.contract", source);
+        app.run(BUILD, 0);
+    }
+    // An element of another kind has the same id.
+    let other_tag = routed.replace(
+        camera,
+        &format!("{camera}\n      text \"Lens\" id=\"camera\""),
+    );
+    for source in [&own_loop, &twice, &arms, &outside, &other_tag] {
+        app.write("app.contract", source);
+        let errors = app.run(BUILD, 1);
+        assert!(
+            errors.iter().any(|e| e["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("must identify exactly one"))),
+            "{source}\n{errors:?}"
+        );
+    }
+    let empty = routed.replace("\"camera\"", "\"\"");
+    app.write("app.contract", &empty);
+    let errors = app.run(BUILD, 1);
+    assert!(
+        errors.iter().any(|e| e["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("a literal target id"))),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn local_unreached_packages_do_not_need_providers_and_names_still_validate() {
     let app = meters();
     app.write(
@@ -718,6 +851,28 @@ fn android_permission_approval_names_are_unique_and_literal() {
             errors.iter().any(|e| e["pointer"]
                 .as_str()
                 .is_some_and(|p| p.starts_with("/android/permissions"))),
+            "{errors:?}"
+        );
+    }
+    manifest["android"] = json!({"contributions": {
+        "org.example:map:1.0": ["jni/arm64-v8a/libmap.so"],
+        "android/meter.aar": ["jni/arm64-v8a/libc++_shared.so"],
+    }});
+    app.manifest(&manifest);
+    app.run(PREFLIGHT, 0);
+    for invalid in [
+        json!(["jni/arm64-v8a/libmap.so"]),
+        json!({"org.example:map:1.0": "jni/arm64-v8a/libmap.so"}),
+        json!({"org.example:map:1.0": ["jni/x86_64/libmap.so"]}),
+        json!({"org.example:map:1.0": ["jni/arm64-v8a/*.so"]}),
+    ] {
+        manifest["android"]["contributions"] = invalid;
+        app.manifest(&manifest);
+        let errors = app.run(PREFLIGHT, 1);
+        assert!(
+            errors.iter().any(|e| e["pointer"]
+                .as_str()
+                .is_some_and(|p| p.starts_with("/android/contributions"))),
             "{errors:?}"
         );
     }

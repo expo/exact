@@ -127,9 +127,7 @@ pub struct SimulatorLink {
 
 impl SimulatorLink {
     pub fn link(&self, input: LinkInput<'_>) -> std::result::Result<(), StampError> {
-        resident::check_unlinked(input.plan, false)
-            .and_then(|()| link_app(input, Some(self)))
-            .map_err(|e| StampError::new("stamp.module-link", e.to_string()))
+        link_app(input, Some(self)).map_err(|e| StampError::new("stamp.module-link", e.to_string()))
     }
 
     fn restore(&self, inputs: &Inputs, executable: &Path) -> Result<bool> {
@@ -149,6 +147,41 @@ impl SimulatorLink {
     }
 }
 
+/// Compiles the app's TypeScript and Swift with the checkout's sources alone, so that
+/// a mistake is reported before `pack_dev_sim` spends minutes on the module SDK.
+pub fn check_sources(app: &Path) -> Result<()> {
+    let (plan, map) = origin::compile(
+        &app.join("app.contract"),
+        origin::Target::Resident,
+        |errors| contract::format_compile_errors(&errors).into(),
+    )?;
+    actor::check(&plan, &map)?;
+    let mut packages = native_views::local::ios(&plan, app)?;
+    return_if!(!packages.can_reuse_host() => Ok(()));
+    packages.enable_installed_abi();
+    let manifest = contract::Manifest::read(app)?;
+    let (triple, _) = swift_link::deployment_target(true, Some(&manifest))?;
+    let (_, sdk_name, _) = catalogue::names(true);
+    let out = tempfile::tempdir()?;
+    let ctx = native_views::local::Build {
+        out: out.path(),
+        cache: &app
+            .join(".exact/ios-cache")
+            .join(SdkTarget::Simulator.as_str()),
+        resources: out.path(),
+        sdk: &run_in(
+            app,
+            "xcrun",
+            &strings(&["--sdk", sdk_name, "--show-sdk-path"]),
+        )?,
+        sdk_name,
+        triple: &triple,
+        has_exact_modules: false,
+    };
+    packages.attach_development(&ctx, &mut Vec::new())?;
+    Ok(())
+}
+
 pub fn link(input: LinkInput<'_>) -> std::result::Result<(), StampError> {
     link_app(input, None).map_err(|e| StampError::new("stamp.module-link", e.to_string()))
 }
@@ -158,6 +191,7 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
         request,
         host,
         plan,
+        map,
         manifest,
         bundle,
         plist,
@@ -174,6 +208,9 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     })?;
     reject_if!(crate::selection::needs_tier2_text(plan) =>
         "the installed module host cannot present Tier-2 text");
+    if let Some(code) = app_bytecode::resolve(app, plan, map, true, false)? {
+        fs::write(bundle.join("app.ibc"), code)?;
+    }
     let mut packages = native_views::local::ios(plan, app)?;
     if packages.receipt.is_none() {
         use exact_module_schema::{local, Target};
@@ -249,10 +286,7 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     let mut args = strings(&[
         "--sdk", sdk_name, "swiftc", "-sdk", &sdk, "-target", &triple,
     ]);
-    let provider_args = packages
-        .attach_installed(&ctx, &dir)
-        .map_err(|error| source_paths(error, &work, app))?;
-    args.extend(provider_args);
+    args.extend(packages.attach_installed(&ctx, &dir)?);
     for name in FILES
         .iter()
         .filter(|file| file.ends_with(".a") || file.ends_with(".o"))
@@ -287,23 +321,6 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
         });
     }
     Ok(())
-}
-
-fn source_paths(mut error: String, work: &Path, app: &Path) -> String {
-    let snapshot = work.join("inputs");
-    let original = app.display().to_string();
-    // SwiftPM resolves symlinks before it passes paths to the compiler.
-    if let Ok(real) = snapshot.canonicalize() {
-        error = error.replace(&real.display().to_string(), &original);
-    }
-    let error = error.replace(&snapshot.display().to_string(), &original);
-    // The compiler command uses ./path and Swift drops ./ from file locations.
-    if let Ok(relative) = snapshot.strip_prefix(std::env::current_dir().unwrap_or_default()) {
-        return error
-            .replace(&format!("./{}", relative.display()), &original)
-            .replace(&relative.display().to_string(), &original);
-    }
-    error
 }
 
 pub fn stamp_icons(

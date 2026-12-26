@@ -7,7 +7,7 @@
 //! field of that name.
 
 use crate::{checks, err, infer, Ref, Scope, Shapes, Ty, TypeError};
-use contract_syntax::{Expr, Span, UnOp};
+use contract_syntax::{Expr, Span};
 use exact_plan::Stdlib;
 use std::collections::BTreeSet;
 
@@ -110,7 +110,7 @@ fn infer_length(
         Ty::Record(shape) => match shapes.field(shape, "length") {
             Some((_, ty)) => (true, ty.clone()),
             None => {
-                let mut e = shapes.unknown_field(shape, "length", x.span());
+                let mut e = shapes.unknown_field(shape, "length", x.span(), scope);
                 e.message = format!(
                     "`.length` counts a list or text, and `{shape}` is a record: {}",
                     e.message
@@ -224,15 +224,8 @@ fn infer_range(args: &[Expr], span: Span, scope: &Scope, shapes: &Shapes) -> Res
             n.span(),
         );
     }
-    let literal = match n {
-        Expr::Number(v, _) => Some(*v),
-        Expr::Unary(UnOp::Neg, inner, _) => match &**inner {
-            Expr::Number(v, _) => Some(-v),
-            _ => None,
-        },
-        _ => None,
-    };
-    if let Some(v) = literal.filter(|v| !(v.fract() == 0.0 && *v >= 0.0)) {
+    if let Some(v) = crate::literals::number_literal(n).filter(|v| !(v.fract() == 0.0 && *v >= 0.0))
+    {
         return err(
             "type-argument",
             format!("`range(n)` counts from 0 to n - 1, so `n` is a whole number at least 0; given `{v}`"),
@@ -302,7 +295,7 @@ fn infer_built(
                 Ok(ty)
             })?;
             if let Some(members) = members.filter(|m| !m.is_empty() && !found) {
-                crate::enums::compare_literal(&Ty::Enum(members), needle, shapes)?;
+                crate::enums::compare_literal(&Ty::Enum(members), needle, scope, shapes)?;
             }
             let ty = match shapes.track_list_maxima {
                 true => Ty::BoundedList(Box::new(item), items.len() as u32),
@@ -387,10 +380,10 @@ fn infer_built(
                     Some(Ty::String | Ty::Enum(_) | Ty::Number | Ty::Bool) => {
                         // A literal searched for, or searched in, is a
                         // member of the enum on the other side.
-                        crate::enums::compare_literal(item, &args[1], shapes)?;
+                        crate::enums::compare_literal(item, &args[1], scope, shapes)?;
                         if let Expr::List(values, _) = &args[0] {
                             for value in values {
-                                crate::enums::compare_literal(&second, value, shapes)?;
+                                crate::enums::compare_literal(&second, value, scope, shapes)?;
                             }
                         }
                         Ok(found)

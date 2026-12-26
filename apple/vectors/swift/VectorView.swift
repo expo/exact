@@ -147,7 +147,13 @@ public final class VectorView: UIView {
   private func buildSublayers(for rec: VectorRecord) {
     layers.reserveCapacity(rec.nodes.count)
     for node in rec.nodes {
-      let l: CALayer = node.shape != nil ? CAShapeLayer() : CALayer()
+      #if VECTOR_GRADIENTS
+        let l =
+          node.gradient != nil
+          ? VectorGradientLayer() : node.shape != nil ? CAShapeLayer() : CALayer()
+      #else
+        let l: CALayer = node.shape != nil ? CAShapeLayer() : CALayer()
+      #endif
       l.anchorPoint = .zero
       applyGeometry(node, to: l)
       (node.parent.map { layers[$0] } ?? root).addSublayer(l)
@@ -156,7 +162,13 @@ public final class VectorView: UIView {
   }
 
   private func applyGeometry(_ node: VectorNode, to l: CALayer) {
-    if let s = node.shape, let shape = l as? CAShapeLayer {
+    #if VECTOR_GRADIENTS
+      let gradient = l as? VectorGradientLayer
+      let outline = gradient == nil ? l as? CAShapeLayer : CAShapeLayer()
+    #else
+      let outline = l as? CAShapeLayer
+    #endif
+    if let s = node.shape, let shape = outline {
       shape.path = s.path
       shape.fillRule = s.evenOdd ? .evenOdd : .nonZero
       shape.lineWidth = s.width
@@ -180,6 +192,10 @@ public final class VectorView: UIView {
         }
         return mask
       }
+    #endif
+    #if VECTOR_GRADIENTS
+      // The record moves a clip to an enclosing group, so the mask is free.
+      if let s = node.shape, let outline { gradient?.setOutline(s, outline) }
     #endif
     l.setAffineTransform(node.transform ?? .identity)
     l.opacity = node.opacity
@@ -266,7 +282,14 @@ public final class VectorView: UIView {
     #if VECTOR_SEEDS
       if Self.seed == "stale-theme" { return }
     #endif
-    if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle { repaint() }
+    #if VECTOR_SYSTEM_COLOURS
+      if traitCollection.hasDifferentColorAppearance(comparedTo: previous) { repaint() }
+    #else
+      if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle { repaint() }
+    #endif
+    #if VECTOR_GRADIENTS
+      if previous?.displayScale != traitCollection.displayScale { paintGradients() }
+    #endif
   }
 
   public override func layoutSubviews() {
@@ -290,6 +313,9 @@ public final class VectorView: UIView {
         }
       }
     #endif
+    #if VECTOR_GRADIENTS
+      paintGradients()
+    #endif
     CATransaction.commit()
   }
 
@@ -312,6 +338,12 @@ public final class VectorView: UIView {
         srgbRed: CGFloat(v >> 24) / 255, green: CGFloat((v >> 16) & 0xff) / 255,
         blue: CGFloat((v >> 8) & 0xff) / 255, alpha: CGFloat(v & 0xff) / 255 * alpha)
     case .row(let i): c = rowColors[i]
+    #if VECTOR_SYSTEM_COLOURS
+      // A box paints the pair of the base level in a sheet too, and so does the web.
+      case .system(let colour):
+        let base = UITraitCollection(userInterfaceLevel: .base)
+        c = colour.resolvedColor(with: UITraitCollection(traitsFrom: [trait, base]))
+    #endif
     }
     guard let resolved = c?.resolvedColor(with: trait).cgColor else { return nil }
     return alpha == 1 ? resolved : resolved.copy(alpha: resolved.alpha * alpha)
@@ -336,8 +368,27 @@ public final class VectorView: UIView {
         if Self.seed == "fill" && s.fill == .none { shape.fillColor = textColor.cgColor }
       #endif
     }
+    #if VECTOR_GRADIENTS
+      paintGradients()
+    #endif
     CATransaction.commit()
   }
+
+  #if VECTOR_GRADIENTS
+    /// Redraw the gradients whose colours or size on screen changed.
+    private func paintGradients() {
+      let trait = traitCollection
+      let dark = trait.userInterfaceStyle == .dark
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      for (node, l) in zip(record.nodes, layers) {
+        (l as? VectorGradientLayer)?.paint(node, in: layer, scale: max(1, trait.displayScale)) {
+          color($0, $1, trait: trait, dark: dark)
+        }
+      }
+      CATransaction.commit()
+    }
+  #endif
 
   /// Supply points in series order. Only pointer lookup uses the projected x order.
   /// Scrubbing reads `targets` in O(log P) on the UI thread with zero engine wakes (LLP 1172.012 E5).

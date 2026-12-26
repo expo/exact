@@ -2,6 +2,7 @@ use super::{host_command_wire, HostCommand};
 
 #[test]
 fn fixed_width_commands_keep_each_argument_with_its_command() {
+    use exact_core_engine::TicketTarget;
     let [x, y] = [23.5, -0.25].map(f32::to_bits);
     let commands = [
         HostCommand::Focus(9),
@@ -16,11 +17,17 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
         HostCommand::RevealInsets(7, [1, 2, 3, 4]),
         HostCommand::ScrollBy(u32::MAX, [x, y]),
         HostCommand::SetPageZoom(1.1_f64.to_bits()),
-        HostCommand::SeekAudio(8, 1.1_f64.to_bits()),
+        HostCommand::SeekMedia(8, 1.1_f64.to_bits()),
+        HostCommand::FloatVideo(Some(8)),
+        HostCommand::FloatVideo(None),
         HostCommand::Blur,
         HostCommand::BlurBeforeModal(14),
+        HostCommand::RevealTicket(5, TicketTarget::Shown),
+        HostCommand::RevealTicket(6, TicketTarget::Missing),
+        HostCommand::RevealTicket(7, TicketTarget::Row),
     ];
-    assert!(commands.into_iter().flat_map(host_command_wire).eq([
+    let wire: Vec<_> = commands.into_iter().flat_map(host_command_wire).collect();
+    let expected = [
         (2, 9),
         (53, 0),
         (12, b'X' as u32),
@@ -39,9 +46,19 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
         (80, 8),
         (81, 0x9999_999a),
         (82, 0x3ff1_9999),
+        (84, 8),
+        (85, 0),
         (3, 0),
         (3, 14),
-    ]));
+        (100, 5),
+        (101, 6),
+        (102, 7),
+    ];
+    assert_eq!(wire, expected);
+    // Only the two blurs may share a number: a host tells commands apart by it.
+    let kinds: Vec<_> = wire.iter().map(|w| w.0).filter(|kind| *kind != 3).collect();
+    let distinct = std::collections::BTreeSet::from_iter(&kinds);
+    assert_eq!(distinct.len(), kinds.len());
 }
 
 #[test]
@@ -94,6 +111,22 @@ fn replacements_keep_live_and_explicit_ranges_separate() {
         (63, 2),
         (65, 3),
         (3, 0),
+    ]));
+}
+
+#[test]
+fn a_markdown_command_travels_as_the_text_of_a_replacement() {
+    let words = ["link".to_owned(), "é".to_owned()];
+    let command = HostCommand::Format(9, Box::new(words));
+    assert!(host_command_wire(command).into_iter().eq([
+        (61, 9),
+        (64, 'l' as u32),
+        (64, 'i' as u32),
+        (64, 'n' as u32),
+        (64, 'k' as u32),
+        (64, '\n' as u32),
+        (64, 'é' as u32),
+        (65, 4),
     ]));
 }
 

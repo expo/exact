@@ -13,7 +13,7 @@ use exact_engine_api::{Answered, Engine, Event, Question, StyledPlatform, Verdic
 use exact_plan::Plan;
 use exact_scene::{Acknowledgement, Kind, Metrics, NativeEvent, NativeViewData, Snapshot, Target};
 
-struct FixedMeasure;
+pub(crate) struct FixedMeasure;
 impl StyledPlatform for FixedMeasure {
     fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
         let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
@@ -21,7 +21,7 @@ impl StyledPlatform for FixedMeasure {
     }
 }
 
-fn compile_app(manifest_json: &str, contract_src: &str) -> Result<Plan, String> {
+pub(crate) fn compile_app(manifest_json: &str, contract_src: &str) -> Result<Plan, String> {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     std::fs::create_dir(&app).unwrap();
@@ -32,7 +32,7 @@ fn compile_app(manifest_json: &str, contract_src: &str) -> Result<Plan, String> 
     Ok(Plan::decode(&plan.encode()).unwrap())
 }
 
-fn apply_next(engine: &mut CoreEngine, snapshot: &mut Snapshot) {
+pub(crate) fn apply_next(engine: &mut CoreEngine, snapshot: &mut Snapshot) {
     let Some(rev) = engine.take_revision().unwrap() else {
         return;
     };
@@ -45,6 +45,53 @@ fn apply_next(engine: &mut CoreEngine, snapshot: &mut Snapshot) {
         }),
         Verdict::Accepted
     );
+}
+
+#[test]
+fn appkit_gets_a_swipe_beside_the_transform_and_no_other_gesture() {
+    use exact_scene::{Gesture, Transform};
+    let plan = contract::compile(
+        r#"component App:
+  action done:
+    haptic("success")
+  view:
+    column:
+      box testId="swipe" translate="30px 0px" gesture="tap(taps=2); swipe(both)" swiperight=done width=80 height=40
+      box testId="drawer" translate="30px 0px" gesture="detents(translate, 0, 300)" width=80 height=40
+"#,
+    )
+    .unwrap();
+    let mut engine = CoreEngine::new(
+        &plan,
+        1,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(FixedMeasure),
+            column: StyleColumn::Web,
+        },
+    )
+    .unwrap();
+    engine.open("/").unwrap();
+    let mut snapshot = Snapshot::default();
+    apply_next(&mut engine, &mut snapshot);
+    let rows = ["swipe", "drawer"].map(|id| {
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })
+        else {
+            panic!("missing {id}");
+        };
+        (
+            snapshot.row::<Gesture>(node).is_some(),
+            snapshot.row::<Transform>(node).map(|(row, _)| row.tx),
+        )
+    });
+    let (appkit, swipes) = (cfg!(exact_host_appkit), cfg!(exact_mac_swipes));
+    let other = (!appkit, appkit.then_some(30.0));
+    assert_eq!(rows[0], if swipes { (true, Some(30.0)) } else { other });
+    assert_eq!(rows[1], other);
 }
 
 #[test]
@@ -521,6 +568,7 @@ fn scale_origin_tracks_the_mounted_border_box() {
       view testId="panel" width=(wide ? 240 : 180) height=100 scale=0.5 transform-origin="left center" transition="scale 200ms ease-in"
       view testId="badge" width=120 height=80 scale=1.25 transform-origin="75% 10px"
       view testId="default" width=120 height=80 scale=1.25
+      view testId="meter" width=120 height=80 scale="1 0.5" transform-origin="left top"
 "#).unwrap();
     let host = HostInputs {
         viewport: Viewport {
@@ -548,6 +596,7 @@ fn scale_origin_tracks_the_mounted_border_box() {
     let panel = find("panel");
     let badge = find("badge");
     let centered = find("default");
+    let meter = find("meter");
     let row = |s: &Snapshot, id| s.row::<exact_scene::Transform>(id).unwrap().0;
     let initial = row(&snapshot, panel);
     assert_eq!((initial.tx, initial.ty, initial.scale), (-45., 0., 0.5));
@@ -558,6 +607,10 @@ fn scale_origin_tracks_the_mounted_border_box() {
     assert_eq!((corner.tx, corner.ty), (-7.5, 7.5));
     let middle = row(&snapshot, centered);
     assert_eq!((middle.tx, middle.ty), (0., 0.));
+    // Half of the lost height is above the centre, and no width is lost.
+    let level = row(&snapshot, meter);
+    assert_eq!((level.tx, level.ty), (0., -20.));
+    assert_eq!((level.scale, level.scale_y), (1., 0.5));
     assert_eq!(engine.post(Event::Press { node: resize }), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);
     apply_next(&mut engine, &mut snapshot);
@@ -1347,11 +1400,13 @@ fn markdown_return_mode_tracks_the_live_editor() {
   view:
     column:
       textarea bind=body testId="body" aria-label="Body" markup=(step == 2 ? "none" : "markdown") data-markdown-paragraphs=(step == 0 ? none : some(step == 3 ? "false" : "true"))
+      textarea bind=body testId="blocks" aria-label="Blocks" markup="markdown" -exact-block-handles=true data-markdown-paragraphs=(step == 1 ? some("true") : none)
+      textarea bind=body testId="smart" aria-label="Smart" markup="markdown" -exact-smart-dashes=true
       button "Next" testId="next" press=advance
 "#;
-    let (mut engine, mut snapshot, nodes) =
-        mount(compile_app(manifest, source).unwrap(), &["body", "next"]);
-    let [body, next] = nodes[..] else {
+    let names = ["body", "blocks", "smart", "next"];
+    let (mut engine, mut snapshot, nodes) = mount(compile_app(manifest, source).unwrap(), &names);
+    let [body, blocks, smart, next] = nodes[..] else {
         unreachable!()
     };
     for (step, expected) in [1, 2, 0, 1, 2].into_iter().enumerate() {
@@ -1362,5 +1417,12 @@ fn markdown_return_mode_tracks_the_live_editor() {
         }
         let (row, _) = snapshot.row::<exact_scene::FieldHints>(body).unwrap();
         assert_eq!(row.markdown, expected, "step {step}");
+        // The system replaces neither quotes nor dashes in Markdown source.
+        let off = if expected == 0 { 0 } else { 3 };
+        assert_eq!(row.substitutions_off, off, "step {step}");
+        let (row, _) = snapshot.row::<exact_scene::FieldHints>(blocks).unwrap();
+        assert_eq!(row.markdown, if step == 1 { 6 } else { 5 }, "step {step}");
     }
+    let (row, _) = snapshot.row::<exact_scene::FieldHints>(smart).unwrap();
+    assert_eq!(row.substitutions_off, 1);
 }

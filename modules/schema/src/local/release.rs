@@ -19,6 +19,8 @@ pub struct Release {
     pub protocol_routes: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub background_audio: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub info_keys: BTreeMap<String, Value>,
 }
 
 impl Release {
@@ -54,6 +56,9 @@ impl Release {
         if self.background_audio {
             add("UIBackgroundModes", serde_json::json!("audio"));
         }
+        for item in &self.info_keys {
+            add("Info.plist", serde_json::json!(item));
+        }
         for item in &self.protocol_routes {
             add("route", serde_json::json!(item));
         }
@@ -85,6 +90,13 @@ impl Release {
             return Err(format!(
                 "{id}: adding audio to host.ios.backgroundModes requires a new binary"
             ));
+        }
+        for (key, value) in &candidate.info_keys {
+            if self.info_keys.get(key) != Some(value) {
+                return Err(format!(
+                    "{id}: changed infoPlist.{key} requires a new binary"
+                ));
+            }
         }
         for (scheme, route) in &candidate.protocol_routes {
             if self.protocol_routes.get(scheme) != Some(route) {
@@ -183,32 +195,59 @@ fn implementation(
     id: &str,
     target: Target,
     files: Vec<PathBuf>,
+    library: &BTreeSet<PathBuf>,
 ) -> Result<String, String> {
     let mut digest = Sha256::new();
     let root = Path::new("modules").join(slug(id)?);
     let provider = root.join(target.as_str());
     let shared = root.join("apple");
-    for file in files {
-        let path = file.strip_prefix(app).map_err(|e| e.to_string())?;
-        if !path.starts_with(&provider) && !(target.is_apple() && path.starts_with(&shared)) {
+    // A build script can look for an empty folder, and read where any link leads.
+    let others = library.iter().filter(|path| !path.is_file()).cloned();
+    for file in files.into_iter().chain(others) {
+        let path = relative(app, &file);
+        if !path.starts_with(&provider)
+            && !(target.is_apple() && path.starts_with(&shared))
+            && !library.contains(&file)
+        {
             continue;
         }
-        let name = path
+        let mut name = path
             .to_str()
             .ok_or("module path is not UTF-8")?
             .replace('\\', "/");
+        let link = file.read_link().ok().filter(|_| library.contains(&file));
+        if let Some(link) = &link {
+            name += &format!("\0{}", link.display());
+        }
         digest.update((name.len() as u64).to_be_bytes());
         digest.update(name.as_bytes());
-        if target == Target::Macos && file.is_symlink() {
+        if target == Target::Macos && link.is_none() && file.is_symlink() {
             let link = mac_framework_alias(&file)?;
             digest.update(b"framework-alias\0");
             digest.update(Sha256::digest(link.as_os_str().as_encoded_bytes()));
-        } else {
+        } else if file.is_dir() {
+            digest.update(b"folder\0");
+        } else if file.is_file() || !library.contains(&file) {
             let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
             digest.update(Sha256::digest(bytes));
         }
     }
     Ok(format!("{:x}", digest.finalize()))
+}
+
+/// Name a file by its place beside the app, which two checkouts share.
+fn relative(app: &Path, file: &Path) -> PathBuf {
+    let common = app
+        .components()
+        .zip(file.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let up = app.components().skip(common).map(|_| Path::new(".."));
+    let down = file
+        .components()
+        .skip(common)
+        .map(|c| Path::new(c.as_os_str()));
+    up.chain(down).collect()
 }
 
 // SwiftPM locks the combined graph once. Dropping a library may remove
@@ -261,13 +300,23 @@ fn selected_release(
     packages: &[&str],
     providers: LinkedCalls,
 ) -> Result<Release, String> {
-    let app = app.canonicalize().map_err(|e| e.to_string())?;
+    let app = dunce::canonicalize(app).map_err(|e| e.to_string())?;
     let mut schemas = Vec::new();
     let mut implementations = BTreeMap::new();
     let mut slices = vec![];
     let manifest = read_manifest(&app)?;
+    let mut config_values = BTreeMap::<String, BTreeMap<_, _>>::new();
     for (schema, digests) in providers {
         let id = &schema.package_id;
+        let provider = schema.default_provider(target).into_iter();
+        for key in (schema.slices.iter().flat_map(|s| &s.required_config_keys))
+            .chain(provider.flat_map(|p| &p.required_config_keys))
+        {
+            if let Some(value) = manifest["config"][id][key].as_str() {
+                let values = config_values.entry(id.clone()).or_default();
+                values.insert(key.clone(), value.into());
+            }
+        }
         for slice in &schema.slices {
             if target == Target::Linux {
                 for grant in &slice.grants {
@@ -286,7 +335,6 @@ fn selected_release(
     } else {
         None
     };
-    let mut config_values = BTreeMap::new();
     let mut transport = None;
     let mut speech = None;
     for id in packages {
@@ -337,7 +385,12 @@ fn selected_release(
             uses_swift_sdk |= files.iter().any(|file| file.starts_with(&sdk));
         }
         let pkg = id.to_string();
-        let mut implementation = implementation(&app, id, target, files)?;
+        let library = if rust::selected(&unit.schema, target) {
+            rust::inputs(&app.join("modules").join(slug(id)?))?
+        } else {
+            BTreeSet::new()
+        };
+        let mut implementation = implementation(&app, id, target, files, &library)?;
         if let Some(xml) = &approvals {
             implementation = crate::digest::sha256_hex(&[implementation.as_bytes(), xml].concat());
         }
@@ -421,6 +474,7 @@ fn selected_release(
         swift_pins,
         protocol_routes,
         background_audio,
+        info_keys: info_keys(&manifest, target)?,
     })
 }
 
@@ -452,7 +506,7 @@ pub fn release_record(
     target: Target,
     providers: LinkedCalls,
 ) -> Result<Option<Release>, String> {
-    if recorded_providers(plan, target).next().is_none() {
+    if providers.is_empty() && recorded_providers(plan, target).next().is_none() {
         if target == Target::Ios {
             let manifest = read_manifest(app)?;
             check_ios_background(&manifest, &BTreeSet::new())?;
@@ -510,13 +564,7 @@ pub fn linux_providers(
     let standard = provider_ids(plan)
         .find(|id| provider_interface(id) == NOTIFICATIONS)
         .map(|id| {
-            let mut schema = linked_slice(
-                plan,
-                id,
-                notifications(),
-                &[("local", &[SCHEDULE]), ("dismiss", &[CANCEL])],
-                include_bytes!("../../../registry/declarations/notifications.json"),
-            )?;
+            let mut schema = reminder_provider(plan, id, notifications())?;
             // Another target's rule can name a slice that this executable leaves out.
             let slices: BTreeSet<_> = schema.slices.iter().map(|s| &s.name).collect();
             for target in schema.providers.iter_mut().flat_map(|p| &mut p.targets) {

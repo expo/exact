@@ -981,7 +981,7 @@ impl<P: Into<Motion> + 'static> Session<P> {
 
     fn pump(&mut self) -> Result<(), String> {
         run_turns(&mut self.engine)?;
-        for entry in self.mail.take() {
+        for entry in self.mail.take(true) {
             if let Mail::Called(key, value) = entry {
                 if let Some(cap) = self.pending.remove(&key) {
                     #[cfg(all(
@@ -1340,9 +1340,8 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
             }
             #[cfg(feature = "guest-trial")]
             Action::Message(value) => value.apply(&mut self.engine)?,
-            Action::Press(t) => {
-                self.post(t, Event::Press { node: t.node });
-            }
+            Action::Click(t, release) => self.post(t, release.press(t.node)),
+            Action::Press(t) => self.post(t, Event::Press { node: t.node }),
             Action::Scroll(t, position) => {
                 self.engine.post(Event::Scroll {
                     node: t.node,

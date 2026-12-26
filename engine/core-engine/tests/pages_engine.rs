@@ -83,12 +83,18 @@ component App:
     assert_eq!(next.len(), 1);
     assert!(next[0].url.ends_with("/all/last"));
 
-    assert_eq!(engine.set_window_page(false, false, 1), Verdict::Accepted);
+    assert_eq!(
+        engine.set_window_page(false, false, false, 1),
+        Verdict::Accepted
+    );
     assert_eq!(engine.take_cancelled(), [next[0].capability.ticket()]);
     let restored = engine.take_work();
     assert_eq!(restored.len(), 1);
     assert!(restored[0].url.ends_with("/restored/first"));
-    assert_eq!(engine.set_window_page(false, false, 1), Verdict::Accepted);
+    assert_eq!(
+        engine.set_window_page(false, false, false, 1),
+        Verdict::Accepted
+    );
     assert!(engine.take_work().is_empty());
     assert!(engine.take_cancelled().is_empty());
 }
@@ -246,11 +252,11 @@ component App:
 }
 
 #[test]
-fn page_share_support_survives_a_focus_change() {
+fn page_support_survives_a_focus_change() {
     use exact_plan::Value;
     let mut engine = boot(
         r#"
-type PageFacts = { canShare: bool, canShareFiles: bool, hasFocus: bool, canSharePictures: bool }
+type PageFacts = { canShare: bool, canShareFiles: bool, hasFocus: bool, canSharePictures: bool, pictureInPictureEnabled: bool }
 component App:
   resource page = exactPage() as shape PageFacts
   view:
@@ -275,6 +281,7 @@ component App:
         // Android shares no picture.
         let pictures = available && !cfg!(exact_android_share);
         assert_eq!(page[3], Value::Bool(pictures));
+        assert_eq!(page[4], Value::Bool(cfg!(exact_video_picture)));
     }
 }
 

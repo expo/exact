@@ -14,17 +14,19 @@ typedef void (*ExactReorderVisit)(const void *, void *, ExactReorderRowEmit);\n\
 void *exact_gesture_session_create(void);\n\
 void exact_gesture_set_still(void *, bool);\n\
 void exact_gesture_session_free(void *);\n\
-uint32_t exact_gesture_register_dsl(void *, uint64_t, const uint8_t *, size_t);\n\
+typedef struct { uint32_t primary; bool photo; bool pressOnly; bool handoff; double minimum; } ExactGestureRegistration;\n\
+ExactGestureRegistration exact_gesture_register_dsl(void *, uint64_t, const uint8_t *, size_t);\n\
 uint32_t exact_gesture_scroll_arbitration(void *, uint32_t, uint32_t);\n\
+bool exact_gesture_node_failed(void *, uint64_t);\n\
 uint32_t exact_gesture_step_pointer(void *, uint32_t, uint32_t, double, double, double, double, double, const uint64_t *, size_t);\n\
 uint32_t exact_gesture_advance(void *, double);\n\
 double exact_gesture_next_deadline(void *);\n\
+void exact_gesture_measure(void *, uint64_t, double);\n\
 void exact_gesture_detach_node(void *, uint64_t);\n\
 size_t exact_gesture_take_haptics(void *, uint32_t *, size_t);\n\
 size_t exact_gesture_take_commits(void *, void *, ExactGestureCommitEmit);\n\
 bool exact_gesture_observe_style(void *, uint64_t, uint32_t, double, double, double);\n\
 bool exact_gesture_sample_transform(void *, uint64_t, double, double *);\n\
-bool exact_gesture_handoff_bounds(void *, uint64_t, double *, double *);\n\
 bool exact_gesture_reorder_sync_snapshot(void *, const void *, ExactReorderVisit, double, void *, ExactReorderListQuery, ExactReorderHandleEmit);\n\
 uint32_t exact_gesture_reorder_step_pointer(void *, uint32_t, uint32_t, double, double, double, const uint64_t *, size_t, void *, ExactReorderListQuery);\n\
 bool exact_gesture_reorder_refresh(void *, double, uint64_t, void *, ExactReorderListQuery);\n\
@@ -47,6 +49,7 @@ impl super::SwiftHooks {
         self.gestures = template || super::needs_gesture_bridge(plan);
         self.gesture_commits = template || plan_uses_gesture_commits(plan);
         self.tap_positions = template || plan.uses_tap_positions();
+        self.percent_knees = template || exact_core_plan::presentation::percent_knees(plan);
         // A resident UIKit host can admit its first pan after linking the text seed.
         self.layout_pan = if template || resident.is_some_and(|recipe| !recipe.kind.draws()) {
             Some(LayoutPan {
@@ -132,6 +135,11 @@ pub(super) fn emit_host_hooks(out: &mut String, hooks: &super::SwiftHooks) {
   return rows
 }
 "#] else "@inline(__always) func tapPositions(_: ExactGestureBridge, _: UITouch) -> [UInt64] { [] }\n";
+        hooks.percent_knees => [r#"@MainActor func measureKnee(_ raw: UnsafeMutableRawPointer, _ bridge: ExactGestureBridge) {
+  guard let view = bridge.view else { return }
+  exact_gesture_measure(raw, bridge.nodeId, view.bounds.width)
+}
+"#] else "@inline(__always) func measureKnee(_: UnsafeMutableRawPointer, _: ExactGestureBridge) {}\n";
     }
     out.push_str("@MainActor @inline(__always) func syncGestureShadow(_ host: GestureSessionHost, _ node: UInt64, _ transform: CATransform3D) {\n");
     out.when(hooks.box_shadow, "  guard let id = UInt32(exactly: node) else { return }\n  host.sessionView?.syncBoxShadowTransform(id, transform)\n");

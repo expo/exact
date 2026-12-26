@@ -142,9 +142,10 @@ private fun checkClippedTextButton() {
     expect(30f, 20f, true)
     transform.rotateDeg = 90f
     transform.scale = 0.5f
+    transform.scaleY = 0.5f
     expect(82.5f, 27.5f, false)
     expect(75f, 35f, true)
-    val photo = GestureController.TransformState().apply { tx = 4f; scale = 2f }
+    val photo = GestureController.TransformState().apply { tx = 4f; scale = 2f; scaleY = 2f }
     val positions = scene.tapPositions(longArrayOf(2, 1), 0, 75f, 35f) {
         if (it == 2) photo else sample(it)
     }
@@ -161,6 +162,64 @@ private fun checkClippedTextButton() {
     check(lift(9).contentEquals(outer))
     port.clipEnabled = false
     expect(82.5f, 27.5f, true)
+}
+
+/** A 100 by 60 box around (70, 60) that `scale="1 0.5"` halves around its centre. */
+internal fun testScaleForEachAxis() {
+    val sample = GestureController.TransformState().apply { scaleY = 0.5f }
+    fun scene(leaf: Int) = SceneState().apply {
+        roots = intArrayOf(1)
+        nodes[1] = SceneNode(1).apply {
+            kind = leaf
+            x = 20f
+            y = 30f
+            width = 100f
+            height = 60f
+            if (leaf == KIND_TEXT) {
+                flags = FLAG_PRESSABLE
+                role = ROLE_BUTTON
+                text = "Go"
+            }
+        }
+    }
+    val button = scene(KIND_TEXT)
+    fun expect(x: Float, y: Float, visible: Boolean) {
+        requireHybridEquals(visible, hitTestScene(button, 0, { sample }, x, y).pressableId == 1, "press at ($x, $y)")
+        for (native in listOf(false, true)) {
+            val id = CanvasAccessibility.hitVirtualAt(button, x, y, 200f, 200f, { sample }, nativeViewsEnabled = native)
+            requireHybridEquals(visible, id == 1, "exploration at ($x, $y) with native views $native")
+        }
+    }
+    val video = scene(KIND_VIDEO)
+    val widget = scene(KIND_NATIVE_VIEW)
+    fun shown(): List<Float>? {
+        val player = ExactVideoHost.projectVideoGeometry(video, video.nodes.getValue(1), transformFor = { sample })
+            ?.run { listOf(visLeft, visTop, visRight, visBottom, scale, scaleY, kotlin.math.abs(rotationDeg)) }
+        val view = projectNativeViewGeometryCore(widget, widget.nodes.getValue(1), transformFor = { sample })
+            ?.run { listOf(visLeft, visTop, visRight, visBottom, scale, scaleY, kotlin.math.abs(rotationDeg)) }
+        requireHybridEquals(player, view, "a player and a native view in one place")
+        return view
+    }
+    expect(70f, 46f, true)
+    expect(70f, 44f, false)
+    expect(22f, 60f, true)
+    requireHybridEquals(listOf(20f, 45f, 120f, 75f, 1f, 0.5f, 0f), shown(), "half the height")
+    sample.rotateDeg = 90f
+    expect(84f, 60f, true)
+    expect(86f, 60f, false)
+    expect(70f, 108f, true)
+    // `scale="-1 1"` mirrors the box in its place: a half turn, upside down.
+    sample.rotateDeg = 0f
+    sample.scale = -1f
+    sample.scaleY = 1f
+    expect(22f, 32f, true)
+    requireHybridEquals(listOf(20f, 30f, 120f, 90f, 1f, -1f, 180f), shown(), "a mirrored box")
+    for (axis in 0..1) {
+        sample.scale = axis.toFloat()
+        sample.scaleY = 1f - axis
+        expect(70f, 60f, false)
+        requireHybridEquals(null, shown(), "a box with a zero factor")
+    }
 }
 
 internal fun SceneState.applyTextMetadata(tag: Int, traits: Int = 0, right: Float = 7f, id: Int = 1, caret: Int? = null) {
@@ -567,12 +626,14 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
         tx = 8f
         ty = -4f
         scale = 1.1f
+        scaleY = 1.1f
         opacity = 0.95f
     }
     transforms[3] = GestureController.TransformState().apply {
         tx = 5f
         ty = 10f
         scale = 0.8f
+        scaleY = 0.8f
     }
     transforms[6] = GestureController.TransformState().apply {
         heightOverride = 0f
@@ -612,6 +673,20 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
     assertClose(vp3.alpha, np3.alpha, "alpha parity")
     assertClose(vp3.scale, np3.scale, "scale parity")
     assertClose(vp3.rotationDeg, np3.rotationDeg, "rotationDeg parity")
+
+    // A transition or a press replaces the authored opacity while it runs.
+    transforms.getValue(2).opacityOverride = 0.4f
+    val fading = 0.4f * 0.95f * 0.9f
+    val fadingVideo = ExactVideoHost.projectVideoGeometry(videoScene, videoScene.nodes[3]!!, transformFor = tf)
+    val fadingView = projectNativeViewGeometryCore(nvScene, nvScene.nodes[3]!!, transformFor = tf)
+    // Nothing paints the page behind a video.
+    assertClose(vp3.alpha, fadingVideo!!.alpha, "a video in a fading box")
+    assertClose(fading, fadingView!!.alpha, "a native view in a fading box")
+    val plan = resolveNativeBackdropPlan(nvScene, 3, transformFor = tf)
+    assertClose(fading, plan.containerAlpha, "the backdrop of a native view in a fading box")
+    transforms.getValue(2).opacityOverride = 0f
+    val unseen = projectNativeViewGeometryCore(nvScene, nvScene.nodes[3]!!, transformFor = tf)?.alpha ?: 0f
+    requireHybridTrue(unseen > 0f && unseen < 0.002f) { "a fade from zero keeps the widget: $unseen" }
 
     for (culledId in intArrayOf(4, 5, 6)) {
         requireHybridEquals(
@@ -924,9 +999,19 @@ internal fun testSlidingField() = with(NestedField()) {
         outer.width = 160f
         outer.height = 64f
         sample.scale = 0.5f
+        sample.scaleY = 0.5f
         check(resolve(scene, field, 0, 2f) { if (it == inner.id) sample else null })
         check(x == 151f && y == 59f && scale == 0.5f)
         check(port == outer.id && portScale == scale && right == 18f && bottom == 10f)
+        sample.scaleY = 1f
+        check(resolve(scene, field, 0, 2f) { if (it == inner.id) sample else null })
+        check(x == 151f && y == 48f && scale == 0.5f && scaleY == 1f && portScaleY == 1f && bottom == 16f)
+        // The mirrored editor grows to the left from x. The viewport ends before it.
+        sample.scale = -1f
+        check(resolve(scene, field, 0, 2f) { if (it == inner.id) sample else null })
+        check(x == 208f && scale == -1f && left == 48f && right == 32f)
+        sample.scale = 0f
+        check(!resolve(scene, field, 0, 2f) { if (it == inner.id) sample else null })
     }
 }
 
@@ -1009,6 +1094,14 @@ internal fun testFieldReveal() = with(NestedField()) {
     field.generation++
     inner.height = 240f
     check(!reveal() && inner.scrollY == 320f)
+}
+
+internal fun layOutForKeyboard(scene: SceneState, keyboard: Int, animation: Any?, layOut: Runnable) {
+    val motion = scene.keyboardMotion
+    animation?.let(motion::begin)
+    motion.hold(WindowSample(400f, 700f, 16f, 0f, 0f, 0f, 0f, keyboard.toFloat()))
+    layOut.run()
+    motion.release()
 }
 
 internal fun testKeyboardMotion() {
@@ -1150,6 +1243,49 @@ internal fun testKeyboardMotion() {
     offset(rows - list.height, "closing: the end of the rows stays at the end")
     stop(hide)
     shows(24f, "closed")
+
+    // One finger moves the rows and the keyboard. The end of the rows stays above the keyboard.
+    fun drag(by: Float, keyboard: Float) {
+        list.scrollY -= motion.dragRows(list, by)
+        motion.move(keyboard)
+    }
+    for (returns in listOf(false, true)) {
+        layOut(300f)
+        list.scrollY = list.maxScrollY
+        motion.dragged = list.id
+        motion.begin(hide)
+        layOut(0f)
+        offset(610f, "the page is laid out without the keyboard")
+        drag(50f, 250f)
+        offset(560f, "the rows follow the finger down")
+        shows(250f, "a finger on the keyboard")
+        layOut(0f)
+        drag(-20f, 270f)
+        offset(580f, "the rows follow the finger up")
+        drag(80f, 190f)
+        motion.dropRows()
+        if (returns) {
+            motion.move(300f)
+            offset(500f, "the rows stay as the keyboard comes back")
+            motion.end(hide)
+            motion.keyboardReturns(list) { list.scrollY = it }
+            // The next drag starts before the page is laid out for the keyboard.
+            list.scrollY -= 20f
+            layOut(300f)
+            offset(480f, "the rows stay in the page above the keyboard")
+            motion.settle()
+            shows(300f, "the keyboard is back")
+        } else {
+            motion.move(100f)
+            offset(rows - list.height, "the rows end above the closing keyboard")
+            stop(hide)
+            offset(334f, "the final offset")
+            shows(24f, "dragged away")
+        }
+    }
+    motion.begin(hide)
+    layOut(0f)
+    stop(hide)
 
     // The rows fit until the keyboard is half open, so nothing scrolls before that.
     rows = 580f

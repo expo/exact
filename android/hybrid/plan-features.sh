@@ -7,6 +7,7 @@ plan_answers \
     --has-audio \
     --has-backdrop-blur \
     "--has-background-playback=$app_dir/app.json" \
+    --has-border-patterns \
     --has-box-shadows \
     --has-bundle-version \
     --has-caret-color \
@@ -25,6 +26,7 @@ plan_answers \
     --has-frames \
     --has-gradients \
     --has-haptic-commands \
+    --has-head \
     --has-hit-slop \
     --has-hrefs \
     --has-image-events \
@@ -32,21 +34,27 @@ plan_answers \
     --has-images \
     --has-inline-controls \
     --has-invokers \
+    --has-keyboard-dismissal \
     --has-layout-motion \
     --has-link-role \
     --has-list-placement \
     --has-list-reveals \
     --has-markdown \
+    --has-media-artwork \
     --has-page \
     --has-pan \
     --has-paragraphs \
+    --has-player-events \
     --has-popovers \
     --has-press-detail \
+    --has-press-feedback \
     --has-progress \
     --has-reduced-motion \
+    --has-resize \
     --has-root-settings \
     --has-rounded-clips \
     --has-route-sheets \
+    --has-route-zoom \
     --has-routes \
     --has-scene-overflow \
     --has-scroll-snap \
@@ -54,9 +62,13 @@ plan_answers \
     --has-set-scheme \
     --has-share \
     --has-sizing-titles \
+    --has-slider \
+    "--has-sounds=$app_dir/app.json" \
     --has-status-bar-style \
     --has-text-box \
     --has-text-decoration \
+    --has-text-selection \
+    --has-toggles \
     --has-transforms \
     --has-vectors \
     --has-video \
@@ -73,6 +85,7 @@ read -r \
     has_audio \
     has_backdrop_blur \
     has_background_playback \
+    has_border_patterns \
     has_shadows \
     has_bundle_version \
     has_caret_color \
@@ -91,6 +104,7 @@ read -r \
     has_frames \
     has_gradients \
     has_haptics \
+    has_head \
     has_hit_slop \
     has_hrefs \
     has_image_events \
@@ -98,21 +112,27 @@ read -r \
     has_images \
     has_inline_controls \
     has_invokers \
+    has_keyboard_dismissal \
     has_layout_motion \
     has_link_role \
     has_placement \
     has_list_reveals \
     has_markdown \
+    has_media_artwork \
     has_page \
     has_pan \
     has_paragraphs \
+    has_player_events \
     has_popovers \
     has_press_detail \
+    has_press \
     has_progress \
     has_reduced_motion \
+    has_resize \
     has_root_settings \
     has_rounded_clips \
     has_route_sheets \
+    has_route_zoom \
     has_routes \
     has_scene_overflow \
     has_scroll_snap \
@@ -120,9 +140,13 @@ read -r \
     has_set_scheme \
     has_share \
     has_sizing_titles \
+    has_slider \
+    sound_session \
     has_status_bar \
     has_text_box \
     has_text_decoration \
+    has_text_selection \
+    has_toggles \
     has_transforms \
     has_vectors \
     has_video \

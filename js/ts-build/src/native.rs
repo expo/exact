@@ -12,7 +12,7 @@ pub(super) enum Publication {
 
 /// Omit ESM when admission relies on the native carrier.
 pub fn stateless_product(req: &BuildRequest<'_>, env: &PublicEnv) -> Result<Product, BuildError> {
-    product(req, env, Publication::Stateless, None)
+    product(req, env, Publication::Stateless, None, None)
 }
 
 type Product = (Option<String>, String, Vec<u8>);
@@ -31,6 +31,7 @@ pub fn native_product(
             Publication::Shared
         },
         None,
+        None,
     )
 }
 
@@ -40,7 +41,7 @@ pub fn native_product_with_map(
     env: &PublicEnv,
 ) -> Result<(Product, String), BuildError> {
     let mut map = String::new();
-    let product = product(req, env, Publication::Shared, Some(&mut map))?;
+    let product = product(req, env, Publication::Shared, Some(&mut map), None)?;
     Ok((product, map))
 }
 
@@ -49,6 +50,7 @@ pub(super) fn product(
     env: &PublicEnv,
     publication: Publication,
     map: Option<&mut String>,
+    kept: Option<&exact_js_admit::secrets::Reservations>,
 ) -> Result<Product, BuildError> {
     let tools = Tools::resolve()?;
     let mut roots = req.dep_root.is_none().then(snapshot::PackageRoots::default);
@@ -64,19 +66,32 @@ pub(super) fn product(
             &|cmd| cmd.output(),
             roots.as_ref(),
             &snapshot,
-            publication == Publication::Stateless,
+            publication,
         )?;
-        if publication == Publication::Actor {
-            if b.fetch.is_some() {
+        let actor = publication == Publication::Actor;
+        if b.fetch.as_ref().is_some_and(|lines| {
+            lines.is_empty() || exact_grants::GrantSet::parse(&lines.join("\n")).is_err()
+        }) {
+            let who = if actor { "dataActor" } else { "app.ts" };
+            return Err(BuildError::new(
+                "contract-ts-admission",
+                format!("{who} needs valid `net.fetch` grants for `exact:http`. Use `export const grants = \"net.fetch https://api.example.test\"` in app.ts with your server’s origin and no path."),
+            ));
+        }
+        if actor {
+            if b.secrets.is_some() {
                 return Err(BuildError::new(
                     "contract-ts-admission",
-                    "dataActor cannot load `exact:http`. Await a declared native operation instead.",
+                    "dataActor cannot load `exact:secrets`. Remove the import from the actor entry.",
                 ));
             }
             exact_js_admit::check_actor_globals(&b.bundle_mjs)
                 .map_err(|why| BuildError::new("contract-ts-admission", why))?;
         }
-        let bytes = compile_to_ibc(&b)?;
+        let bytes = match kept {
+            Some(reserved) => crate::compile_with_reservations(&b, reserved)?,
+            None => compile_to_ibc(&b)?,
+        };
         let manifest = if let Some(map) = map {
             let stage = snapshot.path();
             let raw = fs::read_to_string(stage.join(BUNDLE_FILENAME))?;
@@ -100,7 +115,7 @@ pub(super) fn product(
     let Some(cache) = Cache::local() else {
         return build();
     };
-    let Ok(key) = key(&tools, req, &snapshot, env, publication) else {
+    let Ok(key) = key(&tools, req, &snapshot, env, publication, kept) else {
         return build();
     };
     let data = cache.product(key, || {
@@ -138,12 +153,14 @@ fn key(
     snapshot: &snapshot::Snapshot,
     env: &PublicEnv,
     publication: Publication,
+    kept: Option<&exact_js_admit::secrets::Reservations>,
 ) -> io::Result<[u8; 32]> {
     let mut h = Sha256::new();
     h.update(b"native-typescript-v3");
     h.update(serde_json::to_vec(&(
         env,
         publication,
+        kept.map(|reserved| (&reserved.auth, &reserved.headers)),
         req.entry_file,
         req.contract_dts,
         req.expected_sources,

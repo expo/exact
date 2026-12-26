@@ -33,7 +33,7 @@ mod screen;
 use crate::clipboard;
 #[cfg(feature = "text-drag")]
 pub(crate) mod lift;
-#[cfg(any(feature = "shortcut-menu", feature = "controls"))]
+#[cfg(any(feature = "shortcut-menu", feature = "controls", feature = "tray"))]
 mod menu;
 #[cfg(feature = "text-drag")]
 mod ole;
@@ -50,16 +50,24 @@ mod clock;
 pub(crate) mod entry;
 #[cfg(feature = "forms")]
 pub(crate) mod forms;
+#[cfg(feature = "web")]
+pub(crate) mod frames;
+#[cfg(feature = "hints")]
+pub(crate) mod hints;
 #[cfg(feature = "controls")]
 pub(crate) mod options;
 #[cfg(feature = "place")]
 pub use clock::place;
+#[cfg(feature = "tray")]
+pub(crate) mod bar;
 #[cfg(feature = "resident")]
 pub mod resident;
 #[cfg(feature = "shell")]
 pub mod shell;
 #[cfg(feature = "system-theme")]
 mod theme;
+#[cfg(feature = "tray")]
+pub(crate) mod tray;
 #[cfg(feature = "system-theme")]
 pub use theme::app_dark_mode;
 
@@ -104,6 +112,8 @@ mod composition;
 #[cfg(feature = "quads")]
 mod quads;
 mod retained;
+mod start;
+pub use start::*;
 
 #[cfg(feature = "warp")]
 mod alarm;
@@ -124,81 +134,6 @@ struct App<C: crate::Sources> {
     choice: Option<(&'static str, mpsc::SyncSender<String>)>,
     #[cfg(feature = "shell")]
     shell: Option<shell::Shell>,
-}
-
-pub fn run(plan: Plan) -> Result<(), String> {
-    run_program(Program::admit(plan, "/")?)
-}
-
-pub fn run_program(program: Program) -> Result<(), String> {
-    launch(product(program, ()))
-}
-
-/// Launch a loose plan. It can show one input when the `fields` feature is on.
-pub fn run_preview(bytes: &[u8], url: &str) -> Result<(), String> {
-    let program = Program::preview(bytes, url)?;
-    #[cfg(feature = "fields")]
-    if crate::preview::has_input(program.app().plan()) {
-        return launch(product(program, crate::Preview));
-    }
-    run_program(program)
-}
-
-/// Launch the plan built into a product with the provider for this window.
-pub fn run_with_calls<C: crate::Sources>(plan: Plan, calls: C) -> Result<(), String> {
-    let program = Program::checked(plan, "/", &calls)?;
-    launch(product(program, calls))
-}
-
-/// Launch a packaged app at one of its routes in a window of its own size.
-#[cfg(feature = "shell")]
-pub fn run_app<C: crate::Sources>(
-    plan: Plan,
-    url: &str,
-    calls: C,
-    shell: shell::Shell,
-) -> Result<(), String> {
-    let program = Program::checked(plan, url, &calls)?;
-    let mut app = product(program, calls);
-    app.shell = Some(shell);
-    launch(app)
-}
-
-fn product<C: crate::Sources>(program: Program, calls: C) -> App<C> {
-    #[cfg(feature = "directwrite")]
-    let program = program.with_directwrite();
-    App {
-        program,
-        calls,
-        animation: None,
-        #[cfg(feature = "picker-result")]
-        choice: None,
-        #[cfg(feature = "shell")]
-        shell: None,
-    }
-}
-
-/// A trusted picker sets an initially empty root string and calls close()
-/// in its accept action. The caller must validate the returned identifier
-/// against this window's choices. Dismissing the window returns no choice.
-#[cfg(feature = "picker-result")]
-pub fn run_picker<C: crate::Sources>(
-    plan: Plan,
-    calls: C,
-    slot: &'static str,
-) -> Result<Option<String>, String> {
-    let mut app = product(Program::checked(plan, "/", &calls)?, calls);
-    let (tx, rx) = mpsc::sync_channel(1);
-    app.choice = Some((slot, tx));
-    launch(app)?;
-    Ok(rx.try_recv().ok())
-}
-
-#[cfg(feature = "quads")]
-pub fn run_animated(plan: Plan, animation: Animation) -> Result<(), String> {
-    let mut app = product(Program::admit(plan, "/")?, ());
-    app.animation = Some(animation);
-    launch(app)
 }
 
 fn launch<C: crate::Sources>(app: App<C>) -> Result<(), String> {
@@ -345,9 +280,13 @@ pub(super) type Drag = std::sync::Arc<std::sync::Mutex<Option<i32>>>;
 
 struct Port {
     #[cfg(feature = "shell")]
-    minimum: Option<(f64, f64)>,
+    kind: Option<shell::WindowKind>,
     #[cfg(feature = "resident")]
     keep: bool,
+    #[cfg(feature = "tray")]
+    tray: Option<tray::Tray>,
+    #[cfg(feature = "tray")]
+    bar: Option<bar::Bar>,
     #[cfg(feature = "shell")]
     moved: shell::Moved,
     #[cfg(feature = "global-shortcuts")]
@@ -372,6 +311,10 @@ struct Port {
     find_keys: bool,
     #[cfg(feature = "fields")]
     children: entry::Children,
+    #[cfg(feature = "web")]
+    frames: frames::Frames,
+    #[cfg(feature = "hints")]
+    hint: hints::Tooltip,
     hwnd: HWND,
     targets: Targets,
     tx: Sender<Message>,
@@ -423,12 +366,17 @@ unsafe fn position(hwnd: HWND, r: RECT, flags: SET_WINDOW_POS_FLAGS) -> Result<(
 }
 
 unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String> {
+    // The window's size leaves room for the bar.
+    #[cfg(feature = "tray")]
+    let bar = app.program.bar.clone().filter(|_| app.framed());
+    #[cfg(feature = "tray")]
+    let bar = bar.map(|menus| bar::Bar::attach(hwnd, menus)).transpose()?;
     #[cfg(feature = "shell")]
     if let Some(shell) = &app.shell {
         shell.open(hwnd)?;
     }
     #[cfg(feature = "shell")]
-    let place = app.shell.as_ref().and_then(|s| s.place.clone());
+    let place = app.shell.as_ref().and_then(|s| s.kept());
     let handle = hwnd as usize;
     let targets = Targets {
         #[cfg(feature = "picker-result")]
@@ -485,9 +433,17 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let mut app = app;
     let port = Box::new(Port {
         #[cfg(feature = "shell")]
-        minimum: app.shell.as_ref().map(|s| s.minimum),
+        kind: app.shell.as_ref().map(|s| s.kind),
         #[cfg(feature = "resident")]
         keep: app.shell.as_ref().is_some_and(|s| s.keep),
+        #[cfg(feature = "tray")]
+        tray: app
+            .program
+            .tray
+            .map(|exit| tray::Tray::open(&targets.tray, exit))
+            .transpose()?,
+        #[cfg(feature = "tray")]
+        bar,
         #[cfg(feature = "shell")]
         moved: Default::default(),
         #[cfg(feature = "global-shortcuts")]
@@ -518,6 +474,10 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         find_keys: C::FIND_KEYS,
         #[cfg(feature = "fields")]
         children: entry::Children::new::<C>(),
+        #[cfg(feature = "web")]
+        frames: frames::Frames::new(app.calls.web().cloned(), tx.clone(), targets.clone()),
+        #[cfg(feature = "hints")]
+        hint: Default::default(),
         hwnd,
         targets: targets.clone(),
         tx,
@@ -526,6 +486,10 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, &*port as *const Port as isize);
     if GetLastError() != 0 {
         return Err(error("SetWindowLongPtrW"));
+    }
+    #[cfg(feature = "tray")]
+    if let Some(tray) = &port.tray {
+        tray.listen(&port);
     }
     #[cfg(feature = "folder-drop")]
     if port.folders.is_some() {
@@ -650,6 +614,10 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     if sender.is_null() {
         return DefWindowProcW(hwnd, message, wparam, lparam);
     }
+    #[cfg(feature = "hints")]
+    if hwnd == (*sender).hwnd {
+        hints::handle(&*sender, message);
+    }
     #[cfg(feature = "shell")]
     if hwnd == (*sender).hwnd {
         if let Some(result) = shell::handle(&*sender, message, wparam, lparam) {
@@ -727,6 +695,10 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
         return 0;
     }
+    #[cfg(feature = "web")]
+    if hwnd == (*sender).hwnd && (*sender).frames.handle(&*sender, message, wparam) {
+        return 0;
+    }
     #[cfg(feature = "fields")]
     if let Some(result) = (*sender).field_message(hwnd, message, wparam, lparam) {
         return result.unwrap_or_else(|e| {
@@ -734,6 +706,12 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             PostQuitMessage(1);
             0
         });
+    }
+    #[cfg(feature = "tray")]
+    if let Some(bar) = (*sender).bar.as_ref().filter(|_| hwnd == (*sender).hwnd) {
+        if let Some(result) = bar.handle(&*sender, message, wparam, lparam) {
+            return result;
+        }
     }
     let tx = (*sender).tx.clone();
     let targets = (*sender).targets.clone();
@@ -794,8 +772,14 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             return 0;
         }
         WRITE => {
-            let output = targets.copies.lock().unwrap().take();
-            match output.filter(|_| foreground()) {
+            let mut pending = targets.copies.lock().unwrap();
+            #[cfg(feature = "tray")]
+            let outside = pending.outside();
+            #[cfg(not(feature = "tray"))]
+            let outside = false;
+            let output = pending.take();
+            drop(pending);
+            match output.filter(|_| outside || foreground()) {
                 Some(copies::Output::Copy(text)) => {
                     let owner = windows::Win32::Foundation::HWND(hwnd);
                     let text = std::iter::once(text.as_str());
@@ -850,7 +834,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             #[cfg(feature = "storage")]
             finish(hwnd);
         }
-        STOPPED => PostQuitMessage(0),
+        STOPPED => {
+            // The loop of an open menu does not end with the thread's own.
+            EndMenu();
+            PostQuitMessage(0);
+        }
         WM_NCDESTROY => {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             return DefWindowProcW(hwnd, message, wparam, lparam);
@@ -1157,12 +1145,14 @@ fn engine<C: crate::Sources>(
         let mut minimized = false;
         #[cfg(feature = "post-attention")]
         let mut minimized_at = 0;
+        #[cfg(feature = "tray")]
+        let (mut icons, mut commands) = (tray::Painter::default(), None);
         let mut caption = String::new();
         #[cfg(not(feature = "shell"))]
         let untitled = "Exact".to_owned();
         #[cfg(feature = "shell")]
         let (untitled, mut opened) = match app.shell.take() {
-            Some(shell) => (shell.title, shell.opened),
+            Some(shell) => shell.start(&mut display),
             None => ("Exact".to_owned(), None),
         };
         loop {
@@ -1202,6 +1192,10 @@ fn engine<C: crate::Sources>(
             let down = outgoing::receive(handle, &mut display, &mut input);
             #[cfg(feature = "copy-text")]
             press.set(input.press);
+            #[cfg(feature = "tray")]
+            if let Some((node, generation)) = input.status.take() {
+                display.host.press_placed(node, generation)?;
+            }
             #[cfg(feature = "shortcut-menu")]
             let request = shortcut::receive(&mut display, &mut input)?;
             #[cfg(feature = "before-unload")]
@@ -1250,6 +1244,12 @@ fn engine<C: crate::Sources>(
                 }
                 break;
             }
+            // The window hides only once an icon can bring it back.
+            #[cfg(feature = "tray")]
+            {
+                icons.publish(&display.host, &targets.tray);
+                bar::publish(&display.host, &targets.bar, &mut commands, handle);
+            }
             #[cfg(feature = "resident")]
             if let Some(show) = display.host.take_window() {
                 resident::ask(handle, show);
@@ -1284,10 +1284,17 @@ fn engine<C: crate::Sources>(
             if !minimized {
                 entry::publish(handle, &mut display)?;
             }
+            // A document goes on behind a minimized window.
+            #[cfg(feature = "web")]
+            frames::publish(handle, &mut display)?;
             #[cfg(feature = "controls")]
             if !minimized {
                 options::queue(handle, &mut display);
             }
+            #[cfg(feature = "hints")]
+            let active = !minimized && targets.look.active();
+            #[cfg(feature = "hints")]
+            hints::publish(handle, &mut display, start.elapsed(), active)?;
             #[cfg(feature = "before-unload")]
             if requested {
                 closing::notify(handle)?;
@@ -1342,6 +1349,8 @@ fn engine<C: crate::Sources>(
                 .as_ref()
                 .filter(|_| !minimized)
                 .and_then(Animation::deadline);
+            #[cfg(feature = "hints")]
+            let sample = sample.into_iter().chain(display.hint_due());
             input = if let Some(event) = pending.take() {
                 event
             } else {

@@ -21,10 +21,57 @@ const source = `component App:
         text count.toString() testId="count"
 `;
 
+export function blurWithoutHints(build) {
+  const page = show_shortcuts => {
+    const manifest = {app:{id:'dev.exact.blur', name:'Blur'}, web_tooltips:{show_shortcuts}};
+    const {result,out} = build('blur-' + show_shortcuts, `routes nav:
+  home "/" render=build
+  other "/other" render=build
+component App:
+  view:
+    main:
+      if top(nav).name == "home":
+        row backgroundMaterial="progressive-blur"
+        button "Details" popover="auto" backgroundMaterial="progressive-blur" -exact-hit-slop="0 6px"
+      else:
+        button "Open" aria-controls="hint" aria-keyshortcuts="K"
+        box id="hint" role="tooltip" popover="manual" backgroundMaterial="progressive-blur":
+          text "Help"
+`, false, {'app.json': JSON.stringify(manifest)});
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    return readFileSync(join(out, 'index.html'), 'utf8');
+  };
+  expect(page(true)).toBe(page(false));
+}
+
 export async function shortcutHints(build, visit) {
   const app = {name:'Hints', app:{id:'dev.exact.hints',name:'Hints'}, web_shortcuts:{}, web_tooltips:{
     dismiss_on_keydown:true, placement:'below', viewport_inset:12, show_shortcuts:true,
   }};
+  await visitHints(build, visit, 'interest-shortcuts', `component App:
+  view:
+    column:
+      button "Plain" interestfor="plain" aria-keyshortcuts="K"
+      text "Plain" id="plain" popover="hint"
+      button "Blur" interestfor="blur" aria-keyshortcuts="K"
+      box id="blur" popover="hint" backgroundMaterial="progressive-blur":
+        text "Blur"
+      button "Gutter" interestfor="gutter" aria-keyshortcuts="K"
+      button "Help" id="gutter" popover="hint" backgroundMaterial="progressive-blur" -exact-hit-slop="0 6px"
+`, async page => {
+    const labels = [];
+    for (const name of ['Plain', 'Blur', 'Gutter']) {
+      await page.getByRole('button', {name}).focus();
+      await page.clock.runFor(100);
+      labels.push(await page.locator(':popover-open').evaluate(node => {
+        const label = getComputedStyle(node, '::after');
+        const layer = getComputedStyle(node, '::before');
+        return [label.content, label.position, layer.backdropFilter, layer.translate, layer.padding];
+      }));
+    }
+    const blurred = ['"K"', 'static', 'blur(16px)', 'none', '0px'];
+    expect(labels).toEqual([['"K"', 'static', 'none', 'none', '0px'], blurred, blurred]);
+  }, {show_shortcuts:true});
   const publish = (name, manifest) => build(name, source, false, {'app.json':JSON.stringify(manifest)});
   const {result,out} = publish('shortcut-hints', app);
   expect(result.exitCode, result.stdout.toString()).toBe(0);
@@ -86,6 +133,8 @@ export async function shortcutHints(build, visit) {
   await visit(readFileSync(join(out,'index.html'),'utf8'), async (page, url) => {
     await page.setViewportSize({width: 320, height: 150});
     await page.goto(url.href);
+    // The pointer starts at 0,0, over the first button; its hover must end before the clock stops.
+    await page.mouse.move(790, 590);
     await page.clock.install();
     const anchor = page.getByRole('button', {name:'Read help'});
     const tip = page.locator('[role=tooltip]:popover-open');
@@ -113,6 +162,8 @@ async function visitHints(build, visit, name, contract, run, policy = {}) {
   await visit(readFileSync(join(out,'index.html'),'utf8'), async (page, url) => {
     await page.setViewportSize({width:800,height:600});
     await page.goto(url.href);
+    // The pointer starts at 0,0, over the first button; its hover must end before the clock stops.
+    await page.mouse.move(790, 590);
     await page.clock.install();
     await page.clock.pauseAt(new Date(Date.now()+1000));
     const tip = page.locator('[role=tooltip]:popover-open');

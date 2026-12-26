@@ -1,4 +1,4 @@
-use crate::control_emission::optional;
+use crate::control_emission::{optional, select_template};
 use crate::events::Template;
 use crate::{
     expr::Scope,
@@ -108,10 +108,21 @@ fn eligible<'p>(plan: &'p Plan, check_sensitive: bool) -> Result<Vec<OwnSlot<'p>
     let reached = crate::resource::slots(plan);
     let mut owners = BTreeMap::new();
     let callers = std::cell::LazyCell::new(|| callers(plan));
+    // A visit may restore a draft from history. Its mutation observer lives
+    // only in the current document and retires when the visit leaves.
+    let transient: BTreeSet<_> = plan
+        .conditional_mutations()
+        .iter()
+        .filter_map(|(&slot, &i)| plan.mutation_status(i).map(|[a, b]| [slot, a.0, b.0]))
+        .flatten()
+        .collect();
     let slots: Vec<_> = reached
         .iter()
         .enumerate()
         .filter_map(|(i, &id)| {
+            if transient.contains(&id) {
+                return None;
+            }
             let owner = plan.slot(SlotsId(id)).owner?;
             let (depth, routes) = owners
                 .entry(owner)
@@ -157,20 +168,17 @@ pub(crate) fn build_note(
 ) -> Option<exact_diag::Diagnostic> {
     (plan.router.is_some() && plan.slots.iter().any(|slot| slot.owner.is_some())).then_some(())?;
     let site = visit_writes::first_sensitive_field(plan)?;
-    (!eligible(plan, false).ok()?.is_empty()).then_some(())?;
-    let id = exact_diag::Id {
-        name: "web.kept-values-disabled",
-        class: exact_diag::Class::Finding,
-        severity: exact_diag::Severity::Warning,
-        title: "Kept values are off",
-    };
-    let mut message = String::from(
-        "Kept values are off for this publication because it contains a sensitive field (LLP 1172.007.000 D1).",
+    let slots = eligible(plan, false).ok()?;
+    let name = slots.first()?.key.0.first()?;
+    let route = plan.routes.iter().find(|r| plan.str(r.name) == *name)?;
+    let mut message = format!(
+        "A reload loses the state of {}, such as what a person typed, because this app has a sensitive field (LLP 1172.007.000 D1). To keep it, `persist` a record in the root component that names its owner.",
+        plan.str(route.pattern)
     );
     message.push_if(crate::route_scroll::path_rules(plan).is_some(), " A focus or scroll path is kept only for the document's life when an enclosing repetition belongs to neither the router's stack nor its tabs.");
-    let mut note = exact_diag::Diagnostic::new(id, message);
+    let mut note = exact_diag::Diagnostic::new(crate::diagnostic::KEPT_OFF, message);
     note.range = crate::provenance::range(map, site, app).ok();
-    note.doc = "llp/1172.007.000-the-web-route-session.spec.md#9-decisions".into();
+    note.doc = "docs/site/pages/forms.md#keep-a-form-after-the-app-closes".into();
     Some(note)
 }
 
@@ -225,14 +233,14 @@ pub(crate) fn scope_key(plan: &Plan) -> Result<(String, bool), String> {
 
 pub(super) fn session(plan: &Plan, source: &str, dev: bool) -> Result<String, String> {
     let (fingerprint, own) = scope_key(plan)?;
-    let source = super::select_template(source, "kept-prune", dev && own);
-    let source = super::select_template(&source, "owner-kept", own);
+    let source = select_template(source, "kept-prune", dev && own);
+    let source = select_template(&source, "owner-kept", own);
     let app_key = crate::route_window::app_id_hash(plan, plan.facts.app_id.as_deref());
     let source = source.replace("/*app.key*/", &app_key);
     Ok(format!(
         "const scopeKey=\"{}\";{}",
         fingerprint,
-        super::select_template(&source, "kept-work", dev && own)
+        select_template(&source, "kept-work", dev && own)
     ))
 }
 
@@ -294,21 +302,19 @@ pub(super) fn instances(
         .enumerate()
         .map(|(position, slot)| (slot.index, position))
         .collect::<BTreeMap<_, _>>();
-    let source = super::select_template(
-        include_str!("route-instances.js"),
-        "mixed-kept",
-        slots.ordinary,
-    );
-    let source = super::select_template(&source, "owner-kept", slots.keeps());
+    let graph = plan.facts.binding_graph.get();
+    let source = select_template(include_str!("route-instances.js"), "graph", graph);
+    let source = select_template(&source, "mixed-kept", slots.ordinary);
+    let source = select_template(&source, "owner-kept", slots.keeps());
     if !slots.keeps() {
         return source;
     }
-    let runtime = super::select_template(include_str!("route-kept.js"), "kept-work", dev);
-    let runtime = super::select_template(&runtime, "startup", startup);
-    let runtime = super::select_template(&runtime, "kept-initializer", delayed);
-    let runtime = super::select_template(&runtime, "kept-bindings", plan.facts.binding_graph.get());
+    let runtime = select_template(include_str!("route-kept.js"), "kept-work", dev);
+    let runtime = select_template(&runtime, "startup", startup);
+    let runtime = select_template(&runtime, "kept-initializer", delayed);
+    let runtime = select_template(&runtime, "kept-bindings", graph);
     let bounds = restore_bounds(plan, &slots.kept);
-    let runtime = super::select_template(&runtime, "kept-bounds", !bounds.is_empty());
+    let runtime = select_template(&runtime, "kept-bounds", !bounds.is_empty());
     let bounds = optional(!bounds.is_empty(), || {
         format!("function keptBounds(row){{{bounds}return row;}}")
     });

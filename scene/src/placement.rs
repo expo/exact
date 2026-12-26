@@ -43,6 +43,34 @@ impl crate::Tables {
     }
 }
 
+impl crate::Snapshot {
+    /// Undo the displayed placement, including each ancestor's scroll in its own axes.
+    pub fn press_offset(
+        &self,
+        node: u32,
+        [x, y]: [f64; 2],
+        mut travel: impl FnMut(u32) -> [f64; 2],
+    ) -> Option<[f64; 2]> {
+        let path: Vec<_> = std::iter::successors(Some(node), |&n| self.parent(n)).collect();
+        let mut map = Placement::at(0., 0.);
+        for id in path.into_iter().rev() {
+            let item = &self.item(id)?.node;
+            map = self.sides.placement(Some(map), item, [0.; 2])?;
+            if id != node && item.flags & crate::flag::SCROLLS != 0 {
+                let [dx, dy] = travel(id);
+                map.shift(-dx, -dy);
+            }
+        }
+        let [a, b, c, d] = map.axes;
+        let det = a * d - b * c;
+        let [ox, oy] = map.origin;
+        let (u, v) = (x - ox, y - oy);
+        let [left, top] = self.padding_edge(node);
+        let offset = [(u * d - v * c) / det - left, (v * a - u * b) / det - top];
+        offset.iter().all(|n| n.is_finite()).then_some(offset)
+    }
+}
+
 /// Keep the local axes until the reader asks for a bounding box. Taking
 /// bounds at each ancestor would inflate a child under opposite rotations.
 #[derive(Clone, Copy)]
@@ -52,7 +80,6 @@ pub struct Placement {
 }
 
 impl Placement {
-    #[cfg(exact_native)]
     fn at(x: f64, y: f64) -> Self {
         Self { origin: [x, y], axes: [1., 0., 0., 1.] }
     }
@@ -73,12 +100,11 @@ impl Placement {
         let tx = f64::from(row.tx) + f64::from(row.tx_pct) * 0.01 * width;
         let ty = f64::from(row.ty) + f64::from(row.ty_pct) * 0.01 * height;
         self.shift(tx, ty);
-        if row.angle == 0. && row.scale == 1. {
+        if row.angle == 0. && [row.scale, row.scale_y] == [1.; 2] {
             return;
         }
         // The published translation already includes any noncentral scale pivot.
         let half = self.vector(width / 2., height / 2.);
-        let scale = f64::from(row.scale);
         if row.angle != 0. {
             // Project the axis rotation onto the layer plane.
             let axis = [row.axis_x, row.axis_y, row.axis_z].map(f64::from);
@@ -90,7 +116,9 @@ impl Placement {
             let [c, d] = self.vector(k * x * y - sin * z, cos + k * y * y);
             self.axes = [a, b, c, d];
         }
-        self.axes = self.axes.map(|n| scale * n);
+        let [a, b, c, d] = self.axes;
+        let [x, y] = [row.scale, row.scale_y].map(f64::from);
+        self.axes = [x * a, x * b, y * c, y * d];
         let next = self.vector(width / 2., height / 2.);
         self.origin[0] += half[0] - next[0];
         self.origin[1] += half[1] - next[1];
@@ -130,7 +158,7 @@ impl crate::Sides {
         #[cfg(exact_native)]
         if let Some((transform, _)) = self.transforms.get(&u64::from(node.node)) {
             // A row can carry just the transition policy.
-            if transform.scale != 1.
+            if [transform.scale, transform.scale_y] != [1.; 2]
                 || transform.angle != 0.
                 || [transform.tx, transform.ty, transform.tx_pct, transform.ty_pct] != [0.; 4]
             {

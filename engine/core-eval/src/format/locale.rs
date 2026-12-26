@@ -1,10 +1,10 @@
 //! The formatters in a locale other than `en-US`, from the format data the
 //! compiler bakes for each strings table (LLP 1054.000.003 D6). The record's fields and template syntax are documented in
-//! `contract/lower/src/formats.rs`; the JS target's `format-locale.js` reads the
-//! same record the same way. Each entry's rules are the `en-US` ones of
+//! `contract/lower/src/formats.rs`. Each entry's rules are the `en-US` ones of
 //! [`super`], with the locale's symbols, digits, grouping, templates and
 //! names.
 
+use super::units::{self, Words};
 use super::{compact_parts, day_index, Decimal, CURRENCIES};
 use alloc::string::String;
 use exact_num::date::civil;
@@ -81,10 +81,14 @@ enum Field {
     Time2Digit12Periods,
     Time2Digit23,
     Time2Digit23Periods,
-    WeekdaysNarrow,
 }
 
-const FIELD_COUNT: usize = Field::WeekdaysNarrow as usize + 1;
+const FIELD_COUNT: usize = Field::Time2Digit23Periods as usize + 1;
+/// After the standalone names.
+const RANGES: usize = FIELD_COUNT + exact_plan::DATE_STYLES.len();
+const FULL: usize = RANGES + 1;
+const FILE_SIZES: usize = FULL + 1;
+const DURATIONS: usize = FILE_SIZES + 1;
 type Digits<'a> = [&'a str; 10];
 type Symbols<'a> = (&'a str, &'a str, &'a str);
 
@@ -207,6 +211,59 @@ fn write_pair(mut tpl: &str, a: &str, b: &str, out: &mut Buf, mut f: impl FnMut(
     out.push_str(tpl);
 }
 
+/// Standalone names in the compiler's locale record, shared with the web publisher.
+pub fn date_names<'a>(data: &'a str, style: &str) -> Option<&'a str> {
+    let field = match style {
+        "full" => return None,
+        "weekday" => Field::Weekdays as usize,
+        "weekday-narrow" => FIELD_COUNT,
+        _ => FIELD_COUNT + 1 + exact_plan::DATE_STYLES.iter().position(|&s| style == s)?,
+    };
+    data.split('\u{1e}').nth(field)
+}
+
+fn record(data: &str) -> Record<'_> {
+    Record {
+        rest: data.split('\u{1e}'),
+        parsed: 0,
+        fields: [""; FIELD_COUNT],
+    }
+}
+
+/// `formatDateRange` from the record `data`. Only a product that calls it links this.
+pub(super) fn format_date_range(args: &[Value], data: &str) -> Option<Value> {
+    use Field as F;
+    let (first, own) = match args.get(2)?.as_str()? {
+        "medium" => (0, (F::Medium, F::MediumNames)),
+        "month-year" => (3, (F::MonthYear, F::MonthYearNames)),
+        "month-day" => (6, (F::MonthDay, F::MonthDayNames)),
+        _ => return None,
+    };
+    let (mut r, mut out) = (record(data), Buf([0; 64], 0, None));
+    if let Some((from, to, apart)) = super::range(args) {
+        let forms = data.split('\u{1e}').nth(RANGES)?;
+        let form = match apart {
+            super::Apart::Same => "",
+            _ => forms.split('\u{1f}').nth(first + apart as usize - 1)?,
+        };
+        if form.is_empty() {
+            write_date(&mut r, to, own, &mut out);
+        } else {
+            let (digits, names) = (r.digits(), r.get(own.1));
+            for (template, wall) in form.split('\u{1d}').zip([from, to]) {
+                let names = if template.contains("{R}") {
+                    // After the nine forms, the months that a range names otherwise than a date.
+                    forms.splitn(10, '\u{1f}').nth(9)?
+                } else {
+                    names
+                };
+                fill_into(&digits, template, wall, names, "", &mut out);
+            }
+        }
+    }
+    Some(Value::str(out.as_str()))
+}
+
 /// A localized entry's value from the record `data`, in the hour cycle
 /// `cycle` forces; `None` where [`super::formatting`] would refuse.
 pub(super) fn formatting(
@@ -216,11 +273,7 @@ pub(super) fn formatting(
     cycle: Option<&str>,
 ) -> Option<Value> {
     use Field as F;
-    let mut r = Record {
-        rest: data.split('\u{1e}'),
-        parsed: 0,
-        fields: [""; FIELD_COUNT],
-    };
+    let mut r = record(data);
     let num = |i: usize| args.get(i).and_then(Value::as_number);
     let style = |i: usize| args.get(i).and_then(Value::as_str);
     let mut out = Buf([0; 64], 0, None);
@@ -241,18 +294,22 @@ pub(super) fn formatting(
                 return super::format_date(args);
             }
             let wall = super::date_wall(args.first()?, num(1)?);
-            let pair = match style {
-                s @ ("weekday" | "weekday-narrow") => {
-                    let field = if s == "weekday" {
-                        F::Weekdays
-                    } else {
-                        F::WeekdaysNarrow
-                    };
-                    let name = wall.map_or("", |w| {
-                        r.item(field, (day_index(w) + 4).rem_euclid(7) as usize)
-                    });
-                    return Some(Value::str(name));
+            if let Some(names) = super::date_names(data, style) {
+                let name = wall.map_or("", |w| {
+                    let i = super::name_index(w, style.starts_with("month"));
+                    names.split('\u{1f}').nth(i).unwrap_or("")
+                });
+                return Some(Value::str(name));
+            }
+            if exact_plan::FULL_DATES && style == "full" {
+                if let Some(w) = wall {
+                    let form = data.split('\u{1e}').nth(FULL)?;
+                    let (template, names) = form.split_once('\u{1f}').unwrap_or((form, ""));
+                    fill_into(&r.digits(), template, w, names, "", &mut out);
                 }
+                return Some(Value::str(out.as_str()));
+            }
+            let pair = match style {
                 "medium" => (F::Medium, F::MediumNames),
                 "month-year" => (F::MonthYear, F::MonthYearNames),
                 "month-day" => (F::MonthDay, F::MonthDayNames),
@@ -273,6 +330,10 @@ pub(super) fn formatting(
             let (n, s) = (num(0)?, style(1)?);
             match (s, num(2)) {
                 ("compact", _) => compact(&mut r, n, &mut out),
+                ("file", _) if exact_plan::FILE_SIZES => {
+                    let write = |words: &Words<'_>| units::file_size(n, words);
+                    return Some(Value::str(&with_words(data, FILE_SIZES, write)?));
+                }
                 ("decimal" | "percent", Some(d)) => {
                     let d = super::digits(d, 100)? as usize;
                     styled(&mut r, n, s, "", Some(d), &mut out)?;
@@ -283,6 +344,27 @@ pub(super) fn formatting(
         _ => return None,
     }
     Some(Value::str(out.as_str()))
+}
+
+/// `formatDuration` from the record `data`. Only a product that calls it links this.
+pub(super) fn format_duration(args: &[Value], data: &str) -> Option<Value> {
+    with_words(data, DURATIONS, |words| super::format_duration(args, words))?
+}
+
+/// Call `write` with the unit forms in one field of the record and the record's digits and sign.
+fn with_words<T>(data: &str, field: usize, write: impl FnOnce(&Words<'_>) -> T) -> Option<T> {
+    let forms = data.split('\u{1e}').nth(field)?;
+    let mut r = record(data);
+    let (digits, symbols) = (r.digits(), r.symbols());
+    Some(write(&Words {
+        forms,
+        negative: Record::signed(r.get(Field::DecimalStyle), true),
+        digits: &|int, frac, out| {
+            let mut number = Buf([0; 64], 0, None);
+            Record::write_body_in(&digits, int, frac, 1, symbols, &mut number);
+            out.push_str(number.as_str());
+        },
+    }))
 }
 
 fn take_symbols<'a>(it: &mut impl Iterator<Item = &'a str>) -> Option<Symbols<'a>> {
@@ -378,25 +460,28 @@ fn compact(r: &mut Record<'_>, n: f64, out: &mut Buf) {
 fn category(r: &mut Record<'_>, int: &[u8], kept: &[u8]) -> char {
     let mut tables = r.get(Field::Plurals).split('\u{1f}');
     let (whole, tenths) = (tables.next().unwrap_or(""), tables.next().unwrap_or(""));
-    let val = |ds: &[u8]| {
-        ds.iter()
-            .fold(0usize, |v, &d| v * 10 + usize::from(d - b'0'))
+    let Some(&d) = kept.first() else {
+        return whole_category(whole, int);
     };
-    let letter = match kept.first() {
-        Some(&d) => tenths
-            .as_bytes()
-            .get(val(&int[int.len().saturating_sub(1)..]) * 10 + usize::from(d - b'0') - 10),
-        None => {
-            let last = val(&int[int.len().saturating_sub(3)..]);
-            let i = if int.len() <= 3 && last < 200 {
-                last
-            } else {
-                100 + last % 100
-            };
-            whole.as_bytes().get(i)
-        }
+    let i = digits_value(&int[int.len().saturating_sub(1)..]) * 10 + usize::from(d - b'0') - 10;
+    tenths.as_bytes().get(i).map_or('x', |&b| char::from(b))
+}
+
+fn digits_value(digits: &[u8]) -> usize {
+    digits
+        .iter()
+        .fold(0, |v, &d| v * 10 + usize::from(d - b'0'))
+}
+
+/// The plural category letter of a whole number, from those of 0–199. A missing one is `other`'s.
+pub(super) fn whole_category(letters: &str, int: &[u8]) -> char {
+    let last = digits_value(&int[int.len().saturating_sub(3)..]);
+    let i = if int.len() <= 3 && last < 200 {
+        last
+    } else {
+        100 + last % 100
     };
-    letter.map_or('x', |&b| char::from(b))
+    letters.as_bytes().get(i).map_or('x', |&b| char::from(b))
 }
 
 fn fill_into(
@@ -443,7 +528,7 @@ fn fill_into(
             "K" | "KK" => push_u32(digits, hour % 12, field.len(), out),
             "k" | "kk" => push_u32(digits, (hour + 23) % 24 + 1, field.len(), out),
             "m" | "mm" => push_u32(digits, minute, field.len(), out),
-            "N" => out.push_str(names.split('\u{1f}').nth(month as usize - 1).unwrap_or("")),
+            "N" | "R" => out.push_str(names.split('\u{1f}').nth(month as usize - 1).unwrap_or("")),
             "E" => {
                 let idx = 12 + (days + 4).rem_euclid(7) as usize;
                 out.push_str(names.split('\u{1f}').nth(idx).unwrap_or(""));

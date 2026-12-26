@@ -113,6 +113,55 @@ fn fixed_markdown_keeps_its_formatting_on_an_interactive_page() {
 }
 
 #[test]
+fn a_static_route_has_no_rules_of_changing_markdown_or_its_field() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"name":"Notes","app":{"id":"dev.exact.notes","name":"Notes"},"web_live_markdown":true,"web_styled_markdown":true}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("app.contract"),
+        r#"routes nav:
+  note "/note" render=build
+  home "/" render=build
+component App:
+  state count = 0
+  state draft = ""
+  action more:
+    if count < 3:
+      count = count + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "note":
+        button "Add" press=more
+        text `- item ${count}` markup="markdown"
+        textarea aria-label="Draft" markup="markdown" bind=draft
+      if top(nav).name == "home":
+        a href="/note"
+          text "Note"
+"#,
+    )
+    .unwrap();
+    let out = dir.path().join("site");
+    let result = exact_static_web::build(&exact_static_web::Build {
+        app: dir.path().into(),
+        out: out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    for (file, expected) in [("index.html", false), ("note/index.html", true)] {
+        let html = std::fs::read_to_string(out.join(file)).unwrap();
+        for rule in ["[data-exact-layout=i]", "[data-exact-line]"] {
+            assert_eq!(html.contains(rule), expected, "{file} {rule}");
+        }
+    }
+}
+
+#[test]
 fn seeded_mutable_markdown_refuses_before_publication() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::copy(
@@ -120,22 +169,32 @@ fn seeded_mutable_markdown_refuses_before_publication() {
         dir.path().join("app.json"),
     )
     .unwrap();
-    for (name, state, write) in [
+    let text = "      text source markup=\"markdown\"\n";
+    let pane = format!("      for page in [n] key=page:\n  {text}");
+    for (name, state, write, body) in [
         (
             "button",
             "state source = \"initial\"",
             "source = \"changed\"",
+            text,
         ),
         (
             "persisted",
             "state source = \"initial\" persist",
             "n = n + 1",
+            text,
+        ),
+        (
+            "keyed",
+            "state source = \"initial\"",
+            "source = \"changed\"",
+            &pane,
         ),
     ] {
         let source = format!(
-            "component Reader:\n  {state}\n  state n = 0\n  action change:\n    {write}\n  view:\n    column:\n      text source markup=\"markdown\"\n      button press=change:\n        text `Change ${{n}}`\n"
+            "component Reader:\n  {state}\n  state n = 0\n  action change:\n    {write}\n  view:\n    column:\n{body}      button press=change:\n        text `Change ${{n}}`\n"
         );
-        std::fs::write(dir.path().join("app.contract"), source).unwrap();
+        std::fs::write(dir.path().join("app.contract"), &source).unwrap();
         for development in [false, true] {
             let out = dir.path().join(format!("{name}-{development}"));
             let result = exact_static_web::build(&exact_static_web::Build {
@@ -152,11 +211,28 @@ fn seeded_mutable_markdown_refuses_before_publication() {
                 finding.message,
                 "`markup=\"markdown\"` on static web renders at build time from constant text or a static `data`/baked resource field; it cannot read mutable state"
             );
-            assert_eq!(finding.range.as_ref().unwrap().line, 8);
-            assert!(finding.fixes[0].title.contains("typed text runs"));
+            let line = source
+                .lines()
+                .position(|line| line.contains("markup="))
+                .unwrap()
+                + 1;
+            assert_eq!(finding.range.as_ref().unwrap().line, line);
+            for remedy in ["web_live_markdown", "typed text runs"] {
+                assert!(finding.fixes[0].title.contains(remedy));
+            }
+            let (page, anchor) = finding.doc.split_once('#').unwrap();
+            let guide = std::fs::read_to_string(root().join(page)).unwrap();
+            assert!(
+                guide
+                    .lines()
+                    .filter(|line| line.starts_with('#'))
+                    .map(|line| line.trim_start_matches('#').trim())
+                    .any(|heading| heading.to_lowercase().replace(' ', "-") == anchor),
+                "{page} has no section #{anchor}"
+            );
             assert_eq!(
                 finding.doc,
-                "web/AUTHORING.md#formatted-replies-and-ordered-history"
+                "web/DATA.md#preview-a-selected-markdown-document"
             );
             assert!(!out.exists());
         }

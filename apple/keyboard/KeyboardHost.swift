@@ -13,7 +13,9 @@ final class KeyboardHost: NSObject {
   private var observedFrame: CGRect?
   private var undockedFrame: CGRect?
   private var laidOutMinY: CGFloat?
-  private var fitting = false
+  #if !VIEWPORT
+    fileprivate var fitting = false
+  #endif
   private weak var resize: UIViewPropertyAnimator?
 
   private static let key = Unmanaged.passUnretained(KeyboardHost.self as AnyObject).toOpaque()
@@ -289,12 +291,15 @@ final class KeyboardHost: NSObject {
           ? UIViewPropertyAnimator(duration: duration, dampingRatio: 1)
           : UIViewPropertyAnimator(duration: duration, curve: .init(rawValue: raw) ?? .easeInOut)
         animator.addAnimations {
-          let previous = self.fitting
-          self.fitting = true
-          defer { self.fitting = previous }
+          #if !VIEWPORT
+            let previous = self.fitting
+            self.fitting = true
+            defer { self.fitting = previous }
+          #endif
           root.layoutIfNeeded()
           #if VIEWPORT
-            for view in controller.sessions { view.publishKeyboardResize() }
+            // A session that keeps its size can still read the keyboard.
+            for view in controller.sessions { view.publishLayout() }
           #endif
           #if FIELD && SCROLL
             if opened { self.showWhatFollows(in: window) }
@@ -458,15 +463,11 @@ final class KeyboardHost: NSObject {
     return (docked ? 2 : 3, rect)
   }
 
-  private static func observer(for host: UIView) -> KeyboardHost? {
+  fileprivate static func observer(for host: UIView) -> KeyboardHost? {
     var at: UIResponder? = host.next
     while let current = at, !(current is ScreenController) { at = current.next }
     guard let screen = at as? ScreenController else { return nil }
     return attached(to: screen)
-  }
-
-  static func animatingResize(_ view: SessionView) -> Bool {
-    UIView.inheritedAnimationDuration > 0 && observer(for: view)?.fitting == true
   }
 
   static func overlapRect(in host: UIView) -> CGRect? {
@@ -509,6 +510,21 @@ final class KeyboardHost: NSObject {
     return (CGRect(x: bounds.minX, y: guide.minY, width: bounds.width, height: guide.height), true)
   }
 }
+
+#if !VIEWPORT
+  // An app that reads no viewport publishes a layout only while the keyboard resizes it.
+  @MainActor func publishesLayout(_ host: SessionView) -> Bool {
+    KeyboardHost.observer(for: host)?.fitting == true
+  }
+
+  @MainActor func joinLayout(_ host: SessionView, _ change: () -> Void) {
+    guard host.joinsLayout else { return change() }
+    let enabled = UIView.areAnimationsEnabled
+    UIView.setAnimationsEnabled(true)
+    defer { UIView.setAnimationsEnabled(enabled) }
+    change()
+  }
+#endif
 
 #if FIELD && SCROLL && VIEWPORT
   extension KeyboardHost {

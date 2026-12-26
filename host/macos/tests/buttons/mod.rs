@@ -722,6 +722,36 @@ fn a_button_keeps_the_width_of_the_longest_title_it_names() {
 }
 
 #[test]
+#[ignore = "reads list rows whose source label is drawn above the title in an AppKit window"]
+fn a_row_reads_its_title_before_the_label_drawn_above_it() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"TitleFirst","id":"org.example.title-first"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    // An unnamed sheet exposes no group, so its window sorts these texts.
+    let rest = r#"      column aria-hidden=true height=0 overflow="hidden":
+        for i in range(3000) key=i:
+          text "Row"
+      button "Details" commandfor="details" command="show-modal"
+      dialog id="details":
+        column width=300 height=200:
+          text "Tide tables for June"
+          text "Harbour News, page 4" order=-1
+"#;
+    let screen = include_str!("../../../../apple/tool/tests/accessibility/title-first.contract");
+    fs::write(app.path().join("app.contract"), format!("{screen}{rest}")).unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-title-first"),
+        "TitleFirst",
+        include_str!("TitleFirst.swift"),
+        true,
+    );
+}
+
+#[test]
 #[ignore = "checks offscreen cold-mount RGBA, accessibility, and focus parity in AppKit"]
 fn cold_mount_matches_reference_pixels_accessibility_and_focus() {
     let app = tempfile::tempdir().unwrap();
@@ -783,6 +813,18 @@ fn focus_rings_follow_the_shape_a_button_shows() {
         &workspace_root().join("target/macos-rings"),
         "Rings",
         include_str!("FocusRing.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "presses, clicks and tabs through text in an offscreen AppKit window"]
+fn text_with_a_press_works_without_an_address() {
+    exercise_window(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/buttons/pressed_text"),
+        &workspace_root().join("target/macos-pressed-text"),
+        "PressedText",
+        include_str!("PressedText.swift"),
         false,
     );
 }

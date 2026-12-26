@@ -523,3 +523,151 @@ fn foreground_blur_reaches_the_core_text_renderer() -> Result<()> {
     }
     device.delete()
 }
+
+#[test]
+#[ignore = "checks the presented alpha of a label and a filtered subtree on an iOS simulator"]
+fn alpha_shadows_follow_glyphs_and_filtered_children() -> Result<()> {
+    let _lease = super::super::appearance_lease()?;
+    let source = super::paint_source(
+        r##"component App:
+  view:
+    column height="100%" justify-content="center" align-items="center" gap=48 background-color="#ffffff":
+      column width=120 height=60 filter="drop-shadow(0 36px blue)":
+        column width=60 height=20 filter="drop-shadow(36px 0 red)":
+          view width=20 height=20 background-color="#000000"
+      text "88" href="/next" font-size=40 color="#ffffff" background-color="#ffffff" text-shadow="0 4px #00ff00"
+      text "7" width=60 height=32 color="#ffffff" background-color="#ffffff" border-radius=4 filter="drop-shadow(72px 0 #ff00ff)"
+"##,
+    )?;
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "alpha-shadows",
+        &source,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("alpha-shadows-{}", std::process::id()))?;
+    device.install(&product)?;
+    let pid = device.start(&product, &[])?;
+    let path = source.with_extension("png");
+    let mut counts = [0usize; 4];
+    for _ in 0..SCREENSHOT_ATTEMPTS {
+        simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
+        let image = Pixels::read(&path)?;
+        counts.fill(0);
+        let mut green = (image.height, 0);
+        for y in (image.height / 4..image.height * 3 / 4).step_by(3) {
+            for x in (image.width / 8..image.width * 7 / 8).step_by(3) {
+                let rgb = image.rgb(x, y);
+                if rgb[0] > 200 && rgb[1] < 100 && rgb[2] > 200 {
+                    counts[3] += 1;
+                }
+                for i in 0..3 {
+                    if rgb[i] > 200 && rgb[(i + 1) % 3] < 100 && rgb[(i + 2) % 3] < 100 {
+                        counts[i] += 1;
+                        if i == 1 {
+                            green = (green.0.min(y), y);
+                        }
+                    }
+                }
+            }
+        }
+        // The second filter casts both the child and its red shadow.
+        // The green shadow must extend through the digits, beyond a four-point stripe.
+        // The last filter must see the whole rounded background of the label.
+        if counts[3] > 1500
+            && (100..600).contains(&counts[0])
+            && counts[1] > 40
+            && green.1 > green.0 + 20
+            && counts[2] > counts[0] * 3 / 2
+        {
+            eprintln!("Red, green, blue and magenta pixel samples {counts:?}");
+            device.stop(pid)?;
+            return device.delete();
+        }
+    }
+    Err(
+        format!("expected one red child, green glyphs, two blue children and a magenta label, got {counts:?}")
+            .into(),
+    )
+}
+
+/// The share of its bounding box that a colour covers. A faded colour is at most half as bright.
+fn coverage(image: &Pixels, lit: [bool; 3], faded: bool) -> f64 {
+    let (mut count, mut low, mut high) = (0, (usize::MAX, usize::MAX), (0, 0));
+    for y in image.height / 8..image.height * 7 / 8 {
+        for x in 0..image.width {
+            let rgb = image.rgb(x, y);
+            if (0..3).all(|i| (rgb[i] > 40) == lit[i] && (!faded || rgb[i] < 160)) {
+                count += 1;
+                low = (low.0.min(x), low.1.min(y));
+                high = (high.0.max(x), high.1.max(y));
+            }
+        }
+    }
+    if count == 0 {
+        return 0.0;
+    }
+    count as f64 / ((high.0 - low.0 + 1) * (high.1 - low.1 + 1)) as f64
+}
+
+#[test]
+#[ignore = "measures the rendered rings of see-through boxes on an iOS simulator"]
+fn outer_shadows_stop_at_the_border_of_their_box() -> Result<()> {
+    let _lease = super::super::appearance_lease()?;
+    let source = super::paint_source(
+        r##"keyframes dim:
+  from opacity=0.5
+  to opacity=0.5
+
+component App:
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    column height="100%" justify-content="center" align-items="center" gap=48 background-color="#000000":
+      view width=100 height=60 box-shadow="0 0 0 10px #ff0000"
+      view width=100 height=60 opacity=0.5 background-color="#000000" box-shadow="0 0 0 10px #00ff00"
+      view width=100 height=60 background-color="#000000" box-shadow="0 0 0 10px #0000ff" animation="dim 100ms linear forwards"
+      button width=100 height=60 aria-label="Off" press=tap disabled=true background-color="#000000" box-shadow="0 0 0 10px #ffff00"
+"##,
+    )?;
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "outer-shadows",
+        &source,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("outer-shadows-{}", std::process::id()))?;
+    device.install(&product)?;
+    let pid = device.start(&product, &[])?;
+    let path = source.with_extension("png");
+    let mut rings = [0.0; 4];
+    for _ in 0..SCREENSHOT_ATTEMPTS {
+        simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
+        let image = Pixels::read(&path)?;
+        // A disabled button that draws its own box fades like the two boxes before it.
+        rings = [
+            ([true, false, false], false),
+            ([false, true, false], true),
+            ([false, false, true], true),
+            ([true, true, false], true),
+        ]
+        .map(|(lit, faded)| coverage(&image, lit, faded));
+        // A 10-point ring covers 3,600 of the 120 by 80 points that it spans.
+        if rings.iter().all(|ring| (ring - 0.375).abs() < 0.01) {
+            eprintln!("Red, green, blue and yellow rings cover {rings:?}");
+            device.stop(pid)?;
+            return device.delete();
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    Err(format!("expected four hollow rings, their colours cover {rings:?}").into())
+}

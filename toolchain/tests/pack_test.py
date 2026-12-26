@@ -169,11 +169,17 @@ class PackHost(unittest.TestCase):
                          "modules/packages/webview/swift/BrowserProvider.swift",
                          "apple/include/Session.h", "apple/swift/Clock.c",
                          "apple/swift/FittingWidth.swift", "apple/scene/SceneReads.swift",
+                         "modules/packages/barcode-scanner/swift/Camera.swift",
+                         "modules/packages/device/swift/DeviceProvider.swift",
+                         "modules/packages/device/swift/ExactDevice.swift",
                          "modules/packages/in-app-browser/swift/Browser.swift",
+                         "modules/packages/local-auth/swift/ExactLocalAuth.swift",
+                         "modules/packages/local-auth/swift/LocalAuthProvider.swift",
                          "modules/packages/location/swift/Location.swift",
                          "modules/packages/media/swift/RecordingProvider.swift",
                          "modules/packages/media/swift/RecordingLevel.swift",
                          "modules/packages/notifications/swift/PushOnly.swift",
+                         "modules/packages/passkeys/swift/Passkeys.swift",
                          "modules/packages/translation/swift/Prepare.swift",
                          "apple/image-pipeline/ExactAppFiles.swift"]:
                 self.assertEqual((core / name).read_bytes(), (pack.ROOT / name).read_bytes())
@@ -191,7 +197,9 @@ class PackHost(unittest.TestCase):
             pack.stage_android(core, kit, "expected")
             self.assertEqual((core / "bin/android/contract").read_text(), "contract")
             for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh",
-                         "android/hybrid/plan-features.sh",
+                         "android/hybrid/host-products.sh", "android/hybrid/plan-features.sh",
+                         "android/hybrid/play-input.sh", "android/hybrid/consumer_rules.py",
+                         "android/hybrid/rust-modules.sh", "android/hybrid/sounds.sh",
                          "android/hybrid/compile/ExactProtocol.kt",
                          "android/hybrid/compile/ImageResultsStub.kt"):
                 self.assertEqual((core / name).read_bytes(), (pack.ROOT / name).read_bytes())

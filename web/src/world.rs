@@ -4,6 +4,7 @@ use crate::control_emission::{optional, pick};
 use crate::diagnostic::input_error;
 use crate::diagnostic::reject_if;
 use crate::events::Template;
+use crate::routes::select_template;
 use crate::{plan::Plan, resource::quote};
 use exact_kernel_style::NodeType;
 use exact_plan::{NodesRow, ResourcesRow, TypeKind, TypesId};
@@ -358,28 +359,24 @@ pub(crate) fn runtime(plan: &Plan, development: bool) -> String {
             plan.str(row.source) == exact_plan_analysis::canvas_performance::SOURCE
                 && resource(plan, &row)
         });
-        let mount =
-            crate::routes::select_template(include_str!("world-mount.js"), "metrics", metrics);
-        let mount =
-            crate::routes::select_template(&mount, "scale", plan.facts.worlds.has_live_scale());
-        let mount =
-            crate::routes::select_template(&mount, "shortcuts", plan.facts.shortcuts.is_some());
-        let mount = crate::routes::select_template(
+        let mount = select_template(include_str!("world-mount.js"), "metrics", metrics);
+        let mount = select_template(&mount, "scale", plan.facts.worlds.has_live_scale());
+        let mount = select_template(&mount, "shortcuts", plan.facts.shortcuts.is_some());
+        let mount = select_template(
             &mount,
             "late",
             bundles.values().any(|b| b.url.ends_with(".json")),
         );
-        let mount = crate::routes::select_template(&mount, "frames", development);
+        let mount = select_template(&mount, "frames", development);
         let sending = crate::commands::selected(plan).game_message;
-        js.push_str(&crate::routes::select_template(&mount, "send", sending));
+        js.push_str(&select_template(&mount, "send", sending));
         js.push_if(sending, include_str!("world-send.js"));
     }
-    let world =
-        crate::routes::select_template(include_str!("world.js"), "bundle", !bundles.is_empty());
+    let world = select_template(include_str!("world.js"), "bundle", !bundles.is_empty());
     let cursor = plan
         .view_nodes()
         .any(|(_, node)| plan.facts.worlds.admits(plan, &node) && press_cursor(plan, &node));
-    js.push_str(&crate::routes::select_template(&world, "cursor", cursor));
+    js.push_str(&select_template(&world, "cursor", cursor));
     js.lines().map(str::trim).collect()
 }
 
@@ -396,54 +393,5 @@ pub(crate) fn wire(plan: &Plan, runtime: String) -> Result<String, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn seeded_world_runtime_hooks_require_exact_anchors() {
-        let compiled = contract::compile(
-            "type Hud = {\n  coins: number,\n}\ncomponent App:\n  resource hud = exactSurface(\"world\") as shape Hud\n  view:\n    canvas surface=world():\n      text `${hud.coins}`\n",
-        )
-        .unwrap();
-        let manifest = serde_json::json!({ "worlds": { "world": "exact-game-plant-life" } });
-        let mut plan = Plan::new(&compiled);
-        plan.facts.worlds = Worlds::read(manifest.get("worlds"), &compiled).unwrap();
-        assert!(plan.facts.worlds.enabled());
-        assert!(!runtime(&plan, false).contains("data-world-cursor"));
-        assert!(resource(&plan, &plan.resources[0]));
-        let full = crate::mutation::full_transaction();
-        assert!(wire(&plan, full.clone()).is_ok());
-        let anchor = "addEventListener('pagehide',event=>{if(event.persisted)return;hidden=true;";
-        for broken in [String::new(), anchor.repeat(2)] {
-            assert!(
-                wire(&plan, full.replace(anchor, &broken)).is_err(),
-                "{anchor}"
-            );
-        }
-    }
-
-    #[test]
-    fn plant_life_builds_on_static_web_with_world_surface() {
-        let html = crate::tests::app_index("plant-life");
-        assert!(html.contains("data-exact-world=\"world\""), "{html}");
-        assert!(
-            html.contains("worldExact.surfaceRecord=worldApplyRecord"),
-            "{html}"
-        );
-        assert!(html.contains("worldPost("), "{html}");
-        assert!(html.contains("worldMount("), "{html}");
-        assert!(html.contains("worldStart();"), "{html}");
-        assert!(
-            html.contains("<script type=\"module\">") || html.contains("<script>"),
-            "{html}"
-        );
-    }
-
-    #[test]
-    fn hello_pays_zero_world_bytes() {
-        let html = crate::tests::app_index("hello");
-        assert!(!html.contains("worldExact"));
-        assert!(!html.contains("data-exact-world"));
-        assert!(!html.contains("<script"));
-    }
-}
+#[path = "world_tests.rs"]
+mod tests;

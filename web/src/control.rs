@@ -8,6 +8,7 @@ mod facts;
 pub(crate) use facts::unconditional;
 #[path = "control/gesture-values.rs"]
 pub(crate) mod gesture_values;
+pub(crate) mod large_presses;
 #[path = "control/needs.rs"]
 mod needs;
 use crate::events::Template;
@@ -18,6 +19,7 @@ mod adopt;
 #[path = "control/doors.rs"]
 mod doors;
 pub(crate) use doors::{cold_doors, RECORDER};
+pub(crate) use facts::Inert;
 #[path = "control/ordinary.rs"]
 mod ordinary;
 #[path = "control/submit.rs"]
@@ -114,6 +116,10 @@ pub(crate) struct ColdControls {
     pub routed: bool,
     pub fragment: bool,
     pub press: bool,
+    /// A document outside admission has a button with a press.
+    pub pressed: bool,
+    /// That document is large, so it keeps those presses for its script (`large_presses`).
+    pub queued: bool,
     pub control_press: bool,
     pub press_point: bool,
     pub reader: bool,
@@ -149,12 +155,13 @@ pub(crate) struct ColdControls {
     pub frames: bool,
     /// The module schedules activation in a later task while the boot holds input.
     pub deferred_media: bool,
+    pub inert: Inert,
 }
 
 impl ColdControls {
     /// The document logs its presses and submits, or keeps its edits in order with its media events.
     pub fn actions(self) -> bool {
-        self.gestures() || self.media_log && (self.reader || self.choice_reader)
+        self.queued || self.gestures() || self.media_log && (self.reader || self.choice_reader)
     }
 
     /// The document has a choice whose edits go in that log.
@@ -243,6 +250,14 @@ impl ColdControls {
         }
     }
 
+    /// The page script's part that delivers what the recorder kept.
+    pub fn replay(self, plan: &Plan) -> String {
+        if self.queued {
+            return large_presses::drain(plan, self);
+        }
+        self.activation()
+    }
+
     pub fn activation(self) -> String {
         if !self.actions() {
             return String::new();
@@ -272,7 +287,10 @@ impl ColdControls {
         .to_owned()
             + &clear
             + &optional(self.choice_reader, || {
-                self.logged("for(const [n,e,p] of log)if(e===0)p.open=!n.matches(':disabled,[inert],[inert] *');")
+                self.logged(&format!(
+                    "for(const [n,e,p] of log)if(e===0)p.open=!{};",
+                    self.inert.closes(true)
+                ))
             });
         let drain = if self.ordered() {
             include_str!("control/drain.js").replace("/*control.clear*/", &clear)
@@ -300,7 +318,7 @@ impl ColdControls {
 
 pub(crate) fn drain_button(button: &str, action: &str) -> String {
     admission::writer();
-    format!("const log=r._log||[];r._log=r.onclick=null;for(const [t,e] of log)if(t==={button}&&e instanceof Event&&e.isTrusted){action}(e);")
+    format!("r.onclick=null;for(const [t,e] of r._log||[])if(t==={button}&&e instanceof Event&&e.isTrusted){action}(e);r._log=null;")
 }
 
 /// Puts back what a split page's field held at a press made before its script was ready.
@@ -387,6 +405,8 @@ pub(crate) struct Hooks {
     /// A route pane, a dialog command, an `inert` property, or a host's ancestor around a
     /// fragment, can make a control's ancestor inert.
     inert: bool,
+    /// What makes a control inert, where `inert` is true.
+    blocking: Inert,
     /// A managed control's row, as lowered, installs neither an `input` nor a `change` reader.
     /// Every editable field is one; so is a control whose `input` release lowered to a press.
     unread_row: bool,
@@ -481,6 +501,7 @@ impl Hooks {
                 || plan.router.is_some()
                 || crate::commands::enabled(plan)
                 || any_prop(PropId::Inert),
+            blocking: Inert::for_plan(plan),
             removable: fragment || plan.router.is_some(),
             ..Self::default()
         };
@@ -598,6 +619,7 @@ impl Hooks {
         platform: bool,
         presses: bool,
         replay_locals: bool,
+        after: &str,
     ) {
         let branch = development && (self.activates_early() || presses);
         js.push_if(development, "if(!globalThis.exactSessionCold)");
@@ -607,6 +629,7 @@ impl Hooks {
             "platformFirst();r._viewportReveal?.();",
             "turn(()=>{});",
         ));
+        js.push_str(after);
         js.push_if(replay_locals, "replaying=!!publishedLocals;");
         self.finish_adoption(js, presses, "verdict!=='Accepted'");
         js.push_if(replay_locals, "replaying=false;");
@@ -619,6 +642,13 @@ impl Hooks {
 
     pub(crate) fn finish_adoption(&self, js: &mut String, presses: bool, refused: &str) {
         if self.ordinary {
+            if self.activates_early() && presses && refused != "true" {
+                // An early edit has a turn of its own, whose verdict says nothing on the presses.
+                js.push_str(&format!(
+                    "{{const refused={refused};controlActivate();drain(refused);}}"
+                ));
+                return;
+            }
             if self.activates_early() {
                 if refused == "true" {
                     js.push_if(self.persisted_text, "r._draftEdits?.();");
@@ -627,6 +657,8 @@ impl Hooks {
                     js.push_str("controlActivate();");
                 }
             }
+            // Outside admission only a large page has presses to deliver.
+            js.push_if(presses, &format!("drain({refused});"));
             return;
         }
         if self.activates_early() && !self.presses {
@@ -1081,6 +1113,7 @@ impl Hooks {
             retired_events: self.retired_events,
             control_dispatch: self.event_dispatch(),
             ordered: !self.ordinary,
+            select: self.select,
             ..RowHooks::plain()
         };
         let textarea = pick(self.textarea, "if(name==='value'&&row.tag==='textarea'){if(fresh)node.defaultValue=value;continue;}");

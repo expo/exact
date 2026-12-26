@@ -44,11 +44,14 @@ final class SessionView: SessionViewBase {
   var testIds: [UInt32: String] = [:]
   var identifierCursor: OpaquePointer?
   var keyViewLoopDirty = true
+  var nativeKeyViews = MacNativeKeyViews()
   weak var firstContentStop: NSView?
   weak var lastContentStop: NSView?
   var fieldFocus: (node: UInt32, generation: UInt32, ending: Bool)?
   let interest = MacInterest()
+  let blockHover = MacBlockHover()
   var liveRegions = MacLiveRegions()
+  var defaultFocus = MacDefaultFocus()
   var hoverPath = MacHoverPath()
   var currentCursor: NSCursor = .arrow
   let pointerInput = AppPointerInput()
@@ -60,6 +63,8 @@ final class SessionView: SessionViewBase {
   var workspaceStorage, boxShadowHostStorage: AnyObject?
   var glassBackdrops = MacGlassBackdrops()
   var fieldMaterials = MacFieldMaterials()
+  let fileDrops = MacFileDrops()
+  let importedFiles = MacImportedFiles()
   let routeRoots = AppRouteRoots()
   var routeOwners = AppRouteOwners()
   let routeDividers = AppRouteDividers()
@@ -97,11 +102,13 @@ final class SessionView: SessionViewBase {
         shortcutInput.cancel()
         if pointerRoot === self {
           pointerInput.end(self)
-          leavePointer()
+          // A popover that takes the keyboard on a click keeps the pointer it holds.
+          if appPointedPopover(self) == nil { leavePointer() }
         }
       }
       if isWindowKey && !oldValue { prepareMacShortcutEditor(self) }
       if oldValue != isWindowKey { publishWindowPage(self) }
+      defaultFocus.offer(self)
     }
   }
 
@@ -111,7 +118,10 @@ final class SessionView: SessionViewBase {
   var firstFrameTime: Double?
   private var localEventMonitor: Any?
   private var rootTrackingArea: NSTrackingArea?
+  let windowPage = MacWindowPage()
   var pageZoom = MacPageZoom()
+  var videoSeek = MacVideoSeek()
+  var frameCommands = MacFrameCommands()
   private(set) var viewport = AppViewport()
   private enum ViewportLayout { case ready, applying, pending }
   private var viewportLayout = ViewportLayout.ready
@@ -133,7 +143,7 @@ final class SessionView: SessionViewBase {
     wantsLayer = true
     layerContentsRedrawPolicy = .onSetNeedsDisplay
     initMacOptionalHosts(self)
-    installRootTrackingArea()
+    rootTrackingArea = trackPointer(in: self, activity: .activeInKeyWindow)
     installInputMonitor()
   }
 
@@ -141,6 +151,7 @@ final class SessionView: SessionViewBase {
   deinit { teardownForTermination() }
 
   private func retirePointerAndSheets() {
+    windowPage.stop()
     viewport.stop()
     retireAppPresentations(self)
     interest.dismiss(self)
@@ -157,6 +168,7 @@ final class SessionView: SessionViewBase {
     guard !retired else { return }
     retired = true
     closeMacWakelock(self)
+    closeSounds(self)
     retirePointerAndSheets()
     retireMacStatusItems(self)
     callsStorage = nil
@@ -171,7 +183,10 @@ final class SessionView: SessionViewBase {
 
   func teardownForTermination() {
     retired = true
+    fileDrops.close()
+    importedFiles.close()
     closeMacWakelock(self)
+    closeSounds(self)
     retirePointerAndSheets()
     openingKeys.stop()
     shortcutInput.cancel()
@@ -214,6 +229,7 @@ final class SessionView: SessionViewBase {
       pendingContextMenu = nil
       if event.window === window { editorIdle.activity() }
       flushPendingFocusOut()
+      prepareMacNativeTab(self, event)
       // Only AppKit-supplied windows lack our sendEvent override.
       if let owner = event.window, owner !== window, owner !== routeSheets.front,
         owner === macInputWindow(self)
@@ -263,16 +279,13 @@ final class SessionView: SessionViewBase {
     return super.performKeyEquivalent(with: event)
   }
 
-  private func installRootTrackingArea() {
+  func trackPointer(in root: NSView, activity: NSTrackingArea.Options) -> NSTrackingArea {
     let area = NSTrackingArea(
       rect: .zero,
-      options: [
-        .mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect,
-      ],
-      owner: self,
-      userInfo: nil)
-    addTrackingArea(area)
-    rootTrackingArea = area
+      options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, activity, .inVisibleRect],
+      owner: self, userInfo: nil)
+    root.addTrackingArea(area)
+    return area
   }
 
   var pointerRoot: NSView { interest.sheet ?? routeSheets.front?.contentView ?? self }
@@ -334,7 +347,7 @@ final class SessionView: SessionViewBase {
     } else {
       _ = exact_session_run(raw)
     }
-    if isWindowKey { publishWindowPage(self) }
+    publishWindowPage(self)
     if isPrimaryWindow { startMacControlServerIfRequested(self) }
     take()
   }
@@ -348,7 +361,7 @@ final class SessionView: SessionViewBase {
       exact_session_open(raw, $0.baseAddress, $0.count)
     }
     guard opened else { return presentRefusal(sessionError()) }
-    if isWindowKey { publishWindowPage(self) }
+    publishWindowPage(self)
     startMacControlServerIfRequested(self)
     take()
   }
@@ -407,6 +420,7 @@ final class SessionView: SessionViewBase {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    windowPage.observe(self)
     syncMacWakelock(self)
     updateWindowTextScale()
     if session != nil { rearmAppClock(self) }
@@ -446,6 +460,7 @@ final class SessionView: SessionViewBase {
     guard let raw = protocolOpens.take(session) else {
       drainAppHostCommands(self, session)
       drainClipboardWrites(self)
+      drainSounds(self)
       let err = sessionError()
       completeModuleCommands(self, err.isEmpty)
       if err.isEmpty {
@@ -493,6 +508,7 @@ final class SessionView: SessionViewBase {
         pointerInput.revalidate(self)
         if accepted {
           liveRegions.applied(self, revision)
+          defaultFocus.offer(self)
           scrollGeometry.schedule(self)
           drainAppHostCommands(self, session, ack)
           refreshAppSelection(self)
@@ -502,6 +518,7 @@ final class SessionView: SessionViewBase {
         }
       }
       drainClipboardWrites(self)
+      drainSounds(self)
       drainAppWindowIntents(self)
       guard !retired else { return }
       rearmAppClock(self)
@@ -522,6 +539,8 @@ final class SessionView: SessionViewBase {
           self?.emitProbeIfRequested()
         }
       }
+      // The window shows the updates of one turn together.
+      if outermost { traceMacCommit(self) }
     } catch {
       geometryObservers.applied(self, revision, false)
       MacImageResults.finish(self, false)
@@ -573,10 +592,13 @@ final class SessionView: SessionViewBase {
       }
       applyWindowScheme(UInt32(scheme))
     case 10...15, 53, 83: sharing.apply(self, kind, arg)
-    case 16...52, 54...56, Float.leastNormalMagnitude.bitPattern...: reveal.apply(self, arg, kind)
+    case 16...52, 54...56, 100...102, Float.leastNormalMagnitude.bitPattern...:
+      reveal.apply(self, arg, kind)
     case 2: focusMacNodeById(arg, notifyEngine: true)
     case 60: selectMacFieldText(self, arg)
     case 66: clearMacDocumentSelection(self)
+    case 80...85: videoSeek.apply(self, kind, arg)
+    case 86...89: frameCommands.apply(self, kind, arg)
     case 3: blurMacNode(activeFocusedMacNodeId())
     default: applyMacWindowCommand(self, kind, arg)
     }
@@ -683,10 +705,15 @@ final class SessionView: SessionViewBase {
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
     let wire: UInt32 = focused ? 4 : 5
+    var related = ""
+    if !focused, let next = activeFocusedMacNodeId(), next != nodeId, let row = snapshot.node(next)
+    {
+      related = "\(next) \(row.generation)"
+    }
     let posted =
       macFocusEvents && macOrderedKeys
-      ? shortcutInput.postFocus(session, target, snapshot, wire)
-      : postAppNativeEvent(session, target, wire, "", snapshot)
+      ? shortcutInput.postFocus(session, target, snapshot, wire, related)
+      : postAppNativeEvent(session, target, wire, related, snapshot)
     if posted {
       take()
     }
@@ -717,9 +744,10 @@ final class SessionView: SessionViewBase {
     shortcutInput.cancel()
     if isPrimaryWindow, firstFrameTime == nil { macDeliveryRefused() }
     fputs("exact-macos refusal: \(message)\n", stderr)
-    if ProcessInfo.processInfo.arguments.contains("--exact-exit-after-probe") {
+    // Without a window or the report it was asked for, the app would run on unseen.
+    let unseen = ExactWindow.headless && isPrimaryWindow && firstFrameTime == nil
+    if unseen || probeArgument("--exact-probe") != nil {
       stopMacControlServer(self)
-      fflush(stderr)
       exit(1)
     }
   }
@@ -730,21 +758,13 @@ final class SessionView: SessionViewBase {
   }
 
   private func emitProbeIfRequested() {
-    guard isPrimaryWindow else { return }
-    let args = ProcessInfo.processInfo.arguments
-    guard
-      args.contains("--exact-probe") || args.contains("--exact-exit-after-probe")
-        || args.contains("--exact-snapshot-png")
-    else { return }
     func destination(_ flag: String) -> URL? {
       guard let path = probeArgument(flag), !path.isEmpty, !path.hasPrefix("--") else { return nil }
       return URL(fileURLWithPath: path)
     }
-    guard let report = destination("--exact-probe") else {
-      return presentRefusal("provide --exact-probe <report.json>")
-    }
+    guard isPrimaryWindow, let report = destination("--exact-probe") else { return }
     let png = destination("--exact-snapshot-png")
-    if args.contains("--exact-snapshot-png") {
+    if ProcessInfo.processInfo.arguments.contains("--exact-snapshot-png") {
       guard let png else { return presentRefusal("provide --exact-snapshot-png <image.png>") }
       let volume = try? report.deletingLastPathComponent().resourceValues(
         forKeys: [.volumeSupportsCaseSensitiveNamesKey])
@@ -790,6 +810,47 @@ final class SessionView: SessionViewBase {
       return
     }
     if let error = macProbeSettingsError(self) { return presentRefusal(error) }
+    var payload = probeMetrics()
+    if !scriptMetrics.isEmpty { payload["script"] = scriptMetrics }
+    if let png {
+      let worldCaptured: Bool
+      do {
+        worldCaptured = try captureSnapshotPNG(to: png)
+      } catch {
+        return presentRefusal("could not save --exact-snapshot-png, choose a writable PNG path")
+      }
+      if macWorldsMounted(self) {
+        payload["world_snapshot_captured"] = worldCaptured
+        if !worldCaptured {
+          fputs(
+            "exact-macos: Metal world framebuffer snapshot unavailable in this build flavor (build without --release for GPU readback)\n",
+            stderr)
+        }
+      }
+    }
+    // Write the report last so readers can use it as the signal that the PNG is ready.
+    do {
+      try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]).write(
+        to: report, options: .atomic)
+    } catch {
+      return presentRefusal("could not save --exact-probe, choose a writable JSON path")
+    }
+    let missed = scriptMetrics["reasons"] as? [[String: String]] ?? []
+    for miss in missed {
+      fputs("exact-macos: missed \(miss["step"] ?? ""): \(miss["reason"] ?? "")\n", stderr)
+    }
+    if ProcessInfo.processInfo.arguments.contains("--exact-exit-after-probe") {
+      // Ending the app as usual saves its state first. AppKit then exits with 0.
+      if !missed.isEmpty { atexit { _exit(1) } }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+        // Dismiss any active foreground modal sheet before terminating so NSApp.terminate cannot stall.
+        if let win = self.window { for sheet in win.sheets { win.endSheet(sheet) } }
+        NSApp.terminate(nil)
+      }
+    }
+  }
+
+  func probeMetrics() -> [String: Any] {
     let start = exact_process_start()
     let now = firstFrameTime ?? (CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
     let launchMs = start > 0 ? max(0, (now - start) * 1000.0) : -1
@@ -832,87 +893,71 @@ final class SessionView: SessionViewBase {
         return t
       },
     ]
-    if !scriptMetrics.isEmpty { payload["script"] = scriptMetrics }
     if let transportMetrics = appTransportProbeMetrics(self) {
       payload["transport"] = transportMetrics
     }
-    if let png {
-      let worldCaptured: Bool
-      do {
-        worldCaptured = try captureSnapshotPNG(to: png)
-      } catch {
-        return presentRefusal("could not save --exact-snapshot-png, choose a writable PNG path")
-      }
-      if macWorldsMounted(self) {
-        payload["world_snapshot_captured"] = worldCaptured
-        if !worldCaptured {
-          fputs(
-            "exact-macos: Metal world framebuffer snapshot unavailable in this build flavor (build without --release for GPU readback)\n",
-            stderr)
-        }
-      }
-    }
-    // Write the report last so readers can use it as the signal that the PNG is ready.
-    do {
-      try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]).write(
-        to: report, options: .atomic)
-    } catch {
-      return presentRefusal("could not save --exact-probe, choose a writable JSON path")
-    }
-    if ProcessInfo.processInfo.arguments.contains("--exact-exit-after-probe") {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-        // Dismiss any active foreground modal sheet before terminating so NSApp.terminate cannot stall.
-        if let win = self.window { for sheet in win.sheets { win.endSheet(sheet) } }
-        NSApp.terminate(nil)
-      }
-    }
+    return payload
   }
 
-  func captureSnapshotPNG(to url: URL) throws -> Bool {
-    let content = routeSheets.front?.contentView ?? self
-    content.layoutSubtreeIfNeeded()
+  /// Draws an area of laid out content over the window's background. AppKit does not bring the layers
+  /// of a hidden window up to date by itself. `prepare` runs for each view before the drawing.
+  func drawMacPicture(
+    _ content: NSView, _ area: NSRect, _ picture: NSBitmapImageRep, allowDefer: Bool,
+    prepare: (NSView) throws -> Void
+  ) rethrows {
     content.displayIfNeeded()
     var materials = MacMaterialCapture()
-    var preparedWorlds: [NSView] = []
-    var anyWorldFound = false
-    var allWorldsCaptured = true
-    func flushLayers(_ v: NSView) {
+    defer { materials.restore() }
+    func flushLayers(_ v: NSView) throws {
       if let text = v as? MacTextRaster, text.layer != nil {
-        text.updateLayer(allowDefer: false)
+        text.updateLayer(allowDefer: allowDefer)
       } else if v.wantsUpdateLayer && v.layer != nil
         && (v is SceneDrawingView || v is SceneBoxView)
       {
         v.updateLayer()
       }
       materials.prepare(v)
-      prepareMacVideoSnapshot(v)
-      if isMacWorldView(v) {
-        anyWorldFound = true
-        if prepareMacWorldSnapshot(v) {
-          preparedWorlds.append(v)
-        } else {
-          allWorldsCaptured = false
-        }
-      }
-      for c in v.subviews { flushLayers(c) }
+      try prepare(v)
+      for c in v.subviews { try flushLayers(c) }
     }
-    flushLayers(content)
+    try flushLayers(content)
     CATransaction.flush()
-    let prevBg = content.layer?.backgroundColor
-    if prevBg == nil {
+    let bare = content.layer?.backgroundColor == nil
+    if bare {
       content.effectiveAppearance.performAsCurrentDrawingAppearance {
-        content.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        let own = content.window.flatMap { $0.isOpaque ? $0.backgroundColor : nil }
+        content.layer?.backgroundColor = (own ?? .windowBackgroundColor).cgColor
       }
     }
-    defer {
-      materials.restore()
-      for w in preparedWorlds { cleanupMacWorldSnapshot(w) }
-      if prevBg == nil { content.layer?.backgroundColor = nil }
-    }
+    cacheMacDisplay(self, content, area, picture)
+    if bare { content.layer?.backgroundColor = nil }
+  }
+
+  struct MissingWorldFrame: Error {}
+
+  /// Whether the picture holds the pixels of every Metal world. With `complete`, a visible world
+  /// without a frame at its size throws and leaves the file alone.
+  func captureSnapshotPNG(to url: URL, complete: Bool = false) throws -> Bool {
+    let content = routeSheets.front?.contentView ?? self
+    content.layoutSubtreeIfNeeded()
     guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
       throw CocoaError(.fileWriteUnknown)
     }
-    cacheMacDisplay(self, content, rep)
+    var preparedWorlds: [NSView] = []
+    var anyWorldFound = false
+    var allWorldsCaptured = true
+    defer { for w in preparedWorlds { cleanupMacWorldSnapshot(w) } }
+    try drawMacPicture(content, content.bounds, rep, allowDefer: false) { v in
+      prepareMacVideoSnapshot(v)
+      guard isMacWorldView(v) else { return }
+      anyWorldFound = true
+      if prepareMacWorldSnapshot(v) {
+        preparedWorlds.append(v)
+      } else {
+        allWorldsCaptured = false
+        if complete, !v.isHiddenOrHasHiddenAncestor { throw MissingWorldFrame() }
+      }
+    }
     guard let png = rep.representation(using: .png, properties: [:]) else {
       throw CocoaError(.fileWriteUnknown)
     }
@@ -931,11 +976,11 @@ final class SessionView: SessionViewBase {
   // A worker can accept a post and later drop the edit. Check the displayed target first.
   func postScriptText(_ nodeId: UInt32, _ value: String) -> Bool {
     guard let session, let snapshot, let node = snapshot.node(nodeId),
-      node.kind == SceneKind.field.rawValue || node.kind == SceneKind.date.rawValue
-        || node.kind == SceneKind.time.rawValue,
+      let kind = SceneKind(rawValue: node.kind),
+      [.field, .date, .time, .datetimelocal].contains(kind),
       macFieldAllowsEditing(node.flags), macFieldHasReader(node.flags),
       acceptsMacEditor(node, snapshot),
-      node.kind == SceneKind.field.rawValue || macPickerAccepts(node, snapshot, value)
+      kind == .field || macPickerAccepts(node, snapshot, value)
     else { return false }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
@@ -1056,13 +1101,16 @@ final class SessionView: SessionViewBase {
           if op == "bench-press" {
             // A worker needs room for acknowledgements in its 64-input queue.
             var run = burst ?? (step: rawStep, sent: 0, ran: 0)
-            let end = macCoreOffMain ? min(count, run.sent + 32) : count
+            let group = macRepliesOnMain ? 1 : macCoreOffMain ? 32 : count
+            let end = min(count, run.sent + group)
             run.ran -= takeDroppedMacPresses(self, posting: run.sent < count)
             for _ in run.sent..<end where performAction() { run.ran += 1 }
-            if macCoreOffMain && run.sent < count {
+            if macCoreOffMain || macRepliesOnMain, run.sent < count {
               run.ran -= takeDroppedMacPresses(self, posting: false)
               burst = (rawStep, end, run.ran)
-              continue
+              guard macRepliesOnMain else { continue }
+              DispatchQueue.main.async { executeNext() }
+              return
             }
             stepsRun += run.ran
             if run.ran < count { miss("\(run.ran) of \(count) presses were accepted. \(refusal)") }
@@ -1141,6 +1189,11 @@ final class SessionView: SessionViewBase {
             return true
           }
         case "tab": window?.selectNextKeyView(nil)
+        case "back":
+          guard routeRoots.showBack || routeSheets.front != nil, performNavigationBack() else {
+            miss("The page has nothing to go back to.")
+            continue
+          }
         default:
           guard performAction() else {
             miss(refusal)
@@ -1148,6 +1201,10 @@ final class SessionView: SessionViewBase {
           }
         }
         stepsRun += 1
+        if macRepliesOnMain {
+          DispatchQueue.main.async { executeNext() }
+          return
+        }
       }
 
       let sorted = timingsMs.sorted()

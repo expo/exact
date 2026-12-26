@@ -225,6 +225,13 @@ impl<'a> AstCtx<'a> {
             _ => false,
         }
     }
+
+    fn text(&self, arena: &mut DagArena, id: NodeId) -> NodeId {
+        if self.is_str(arena, id) {
+            return id;
+        }
+        arena.mk(DagNode::StdlibCall(Stdlib::ToString as u8, vec![id]))
+    }
 }
 
 fn eval_ast_stmts(
@@ -271,8 +278,18 @@ fn eval_ast_stmts(
                     .into_iter()
                     .map(|arg| eval_ast_expr(arena, ctx, arg.unwrap_or(&none)))
                     .collect::<Result<_, _>>()?;
-                eff.push((pc, EffectObs::Command(name.clone(), vs)));
+                let effect = match contract_lower::local_effect(ctx.px.plan, name) {
+                    Some(mutation) => EffectObs::Send(mutation.0, name.clone(), vs),
+                    None => EffectObs::Command(name.clone(), vs),
+                };
+                eff.push((pc, effect));
+                if let Some((action, held, _)) = contract_lower::expr::reveal_then(args) {
+                    let held = eval_ast_list(arena, ctx, held)?;
+                    let then = format!("{}{action}", exact_plan::REVEAL_THEN);
+                    eff.push((pc, EffectObs::Command(then, held)));
+                }
             }
+            Stmt::Send { key: Some(_), .. } => return Err("keyed send outside Stage 2".into()),
             Stmt::Send {
                 target,
                 source,
@@ -407,16 +424,15 @@ fn eval_ast_expr(arena: &mut DagArena, ctx: &AstCtx<'_>, expr: &Expr) -> Result<
                     TemplatePart::Text(s) => arena.mk(DagNode::Str(s.clone())),
                     TemplatePart::Expr(e) => {
                         let v = eval_ast_expr(arena, ctx, e)?;
-                        if ctx.is_str(arena, v) {
-                            v
-                        } else {
-                            arena.mk(DagNode::StdlibCall(Stdlib::ToString as u8, vec![v]))
-                        }
+                        ctx.text(arena, v)
                     }
                 };
                 acc = Some(acc.map_or(piece, |prev| arena.mk(DagNode::Concat(prev, piece))));
             }
             Ok(acc.unwrap_or_else(|| arena.mk(DagNode::Str(String::new()))))
+        }
+        Expr::Call(name, args, _) if name == "t" && !ctx.px.fns.contains("t") => {
+            eval_ast_text(arena, ctx, args)
         }
         Expr::Call(name, args, _) => {
             let f = Stdlib::from_name(name)
@@ -428,6 +444,9 @@ fn eval_ast_expr(arena: &mut DagArena, ctx: &AstCtx<'_>, expr: &Expr) -> Result<
                     exact_plan::StdlibDefault::Number(n) => DagNode::Number(n.to_bits()),
                     exact_plan::StdlibDefault::Str(s) => DagNode::Str(s.into()),
                 }));
+            }
+            if f.platform() {
+                vs.push(arena.mk(DagNode::Str(exact_plan::page::HOST_PLATFORM.into())));
             }
             if f.localized() {
                 vs.push(arena.mk(match ctx.px.format {
@@ -443,6 +462,33 @@ fn eval_ast_expr(arena: &mut DagArena, ctx: &AstCtx<'_>, expr: &Expr) -> Result<
         }
         _ => Err("expr outside Stage 2".into()),
     }
+}
+
+/// `t` reads the language's slot, its key, and each placeholder's name and text.
+fn eval_ast_text(arena: &mut DagArena, ctx: &AstCtx<'_>, args: &[Expr]) -> Result<NodeId, String> {
+    let plan = ctx.px.plan;
+    let (Some(Expr::Str(key, _)), Some(slot)) = (args.first(), plan.locale) else {
+        return Err("a text with one language outside Stage 2".into());
+    };
+    // Each text of a plural or a choice has a key of its own, after this separator.
+    let arm = format!("{key}\u{1f}");
+    if plan.texts.iter().any(|t| plan.str(t.key).starts_with(&arm)) {
+        return Err("a text that a value chooses outside Stage 2".into());
+    }
+    let mut filled = Vec::new();
+    for arg in &args[1..] {
+        if let Expr::NamedArg(name, value, _) = arg {
+            let value = eval_ast_expr(arena, ctx, value)?;
+            filled.extend([arena.mk(DagNode::Str(name.clone())), ctx.text(arena, value)]);
+        }
+    }
+    let parts = [
+        DagNode::Slot(slot.0),
+        DagNode::Str(key.clone()),
+        DagNode::List(filled),
+    ];
+    let parts = parts.map(|part| arena.mk(part)).into();
+    Ok(arena.mk(DagNode::StdlibCall(Stdlib::T as u8, parts)))
 }
 
 enum VmOp {

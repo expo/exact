@@ -7,7 +7,9 @@ use super::{
     shadows, strings, ComponentTypes, Ref, Scope, Shapes, Stdlib, Ty, TypeError, Types,
 };
 use contract_syntax::inline::calls::{shown, MARK};
-use contract_syntax::{one_spelling_edit, Action, Component, Expanded, Expr, Span, Stmt, UnOp};
+use contract_syntax::{
+    one_spelling_edit, Action, Component, Expanded, Expr, Node, Span, Stmt, UnOp,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// An internal call cannot be captured by an authored function or action.
@@ -160,7 +162,7 @@ pub(super) fn infer_call(
     } else if let Some(f) = op {
         routes::not_the_router(f, args, scope, shapes, span)?;
         routes::require_table(f, shapes, span)?;
-        geometry::check_call(f, args, scope, span)?;
+        geometry::check_call(f, args, scope, shapes, span)?;
         // Trailing optional parameters (`slice`'s `end`) may be
         // omitted from a call the roster resolved; lowering fills
         // their defaults (LLP 1088 D2).
@@ -192,7 +194,7 @@ pub(super) fn infer_call(
                     && matches!(args.get(1), Some(Expr::Str(s, _)) if s == "decimal" || s == "percent");
                 let no_third_arg_style = f == Stdlib::FormatNumber
                     && i == 2
-                    && matches!(args.get(1), Some(Expr::Str(s, _)) if s == "compact");
+                    && matches!(args.get(1), Some(Expr::Str(s, _)) if s == "compact" || s == "file");
                 if fraction_style {
                     if let Expr::Str(..) = arg {
                         literals::currency_code(args, span)?;
@@ -228,6 +230,16 @@ pub(super) fn infer_call(
             }
             let t = infer(arg, scope, shapes)?;
             if !checks::roster_accepts(f, spec, &t) {
+                if f == Stdlib::FormatDate && i == 1 && t.is_string() {
+                    return err(
+                        "type-format-style",
+                        format!(
+                            "argument 2 of `formatDate` is the offset in minutes. The app supplies the language. Use `formatDate(key, 0, \"month\")` for a day key. Choose {} for argument 3.",
+                            f.params()[2]
+                        ),
+                        arg.span(),
+                    );
+                }
                 // @ref LLP 1116.016 D5 — the web's `String.prototype.at`.
                 let text = if f == Stdlib::At && i == 0 && t.is_string() {
                     ": for text, `s.slice(i, i + 1)`, `\"\"` past the end"
@@ -252,6 +264,9 @@ pub(super) fn infer_call(
         routes::location(f, args, scope, shapes)?;
         if f == Stdlib::FormatNumber {
             literals::currency_code(args, span)?;
+        }
+        if f == Stdlib::FirstGraphemes {
+            literals::whole_count(name, 1, &args[1])?;
         }
         Ok(match (f, first_ty) {
             // `first(list<T>)` is `option<T>` (LLP 1054.000 C4).
@@ -359,7 +374,20 @@ pub(super) fn called_for_value(stmt: &Stmt, scope: &Scope, shapes: &Shapes) -> O
         {
             Vec::new()
         }
-        Stmt::Send { args, .. } | Stmt::Command { args, .. } => args.iter().collect(),
+        Stmt::Send { args, .. } | Stmt::Command { args, .. } => {
+            let mut values = Vec::new();
+            for arg in args.iter().chain(stmt.send_key()) {
+                match arg {
+                    // A reveal runs the named action later. Its arguments are values now.
+                    Expr::NamedArg(n, callee, _) if n == "then" => match &**callee {
+                        Expr::Call(_, held, _) => values.extend(held),
+                        other => values.push(other),
+                    },
+                    _ => values.push(arg),
+                }
+            }
+            values
+        }
         Stmt::Call { .. } | Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {
             Vec::new()
         }
@@ -440,12 +468,15 @@ pub(super) fn argument_type(
     } else {
         String::new()
     };
+    let hint = match scope.probing {
+        true => String::new(),
+        false => super::enums::rejection(pt, arg),
+    };
     err(
         "type-argument",
         format!(
-            "`{}` expects `{pt}`, given `{t}`{}{note}",
-            shown(callee),
-            super::enums::rejection(pt, arg)
+            "`{}` expects `{pt}`, given `{t}`{hint}{note}",
+            shown(callee)
         ),
         arg.span(),
     )
@@ -633,9 +664,18 @@ pub(super) struct Handlers<'a> {
     pub(super) actions: HashMap<&'a str, usize>,
     instances: &'a [u32],
     siblings: BTreeMap<u32, Vec<(usize, usize, &'a Expr)>>,
+    /// A `select` was passed whose value, or whose place in the view, had no type yet.
+    pub(super) late_select: std::cell::Cell<bool>,
 }
 
 impl<'a> Handlers<'a> {
+    /// Note a body that cannot be refined until its subject has a type.
+    pub(super) fn skip(&self, body: &[Node]) {
+        if Node::walk(body).any(|n| matches!(n, Node::Element { tag, .. } if tag == "select")) {
+            self.late_select.set(true);
+        }
+    }
+
     pub(super) fn new(c: &'a Component, expanded: Option<&'a Expanded>) -> Self {
         let mut actions = HashMap::with_capacity(c.actions.len());
         let mut siblings = BTreeMap::<_, Vec<_>>::new();
@@ -657,6 +697,7 @@ impl<'a> Handlers<'a> {
             actions,
             instances: inputs.map_or(&[], |e| &e.action_instances),
             siblings,
+            late_select: Default::default(),
         }
     }
 
@@ -984,7 +1025,7 @@ pub(super) fn unknown_function(
 }
 
 fn similar_function<'a>(name: &str, scope: &'a Scope, shapes: &'a Shapes) -> Option<&'a str> {
-    if !name.is_ascii() || !(3..=64).contains(&name.len()) {
+    if scope.probing || !name.is_ascii() || !(3..=64).contains(&name.len()) {
         return None;
     }
     let global = |candidate: &str| {

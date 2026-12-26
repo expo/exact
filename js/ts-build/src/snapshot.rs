@@ -10,6 +10,7 @@ use oxc_parser::Parser;
 use oxc_span::SourceType;
 use serde_json::Value;
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -23,10 +24,12 @@ pub(super) struct Snapshot {
 
 #[derive(Debug, Default)]
 pub(super) struct CheckerWork {
+    pub(super) package_condition: Cell<Option<&'static str>>,
     pub(super) allow_ts_extensions: bool,
     pub(super) env_reads: BTreeSet<String>,
     pub(super) storage: bool,
     pub(super) http: bool,
+    pub(super) secrets: bool,
     pub(super) mounts: SourceMounts,
     bytes: u64,
     expands_types: bool,
@@ -426,6 +429,7 @@ impl Stager<'_> {
             }
             for spec in refs.specifiers {
                 self.work.http |= spec == crate::HTTP_CAPABILITY;
+                self.work.secrets |= spec == exact_js_admit::secrets::IMPORT;
                 if spec.is_empty()
                     || spec.starts_with("node:")
                     || spec.starts_with("exact:")

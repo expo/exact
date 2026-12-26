@@ -320,6 +320,9 @@ pub struct SourceDecl {
     pub shape: TypeExpr,
     /// The request's lines, in order, as written; lowering reads them.
     pub lines: Vec<SourceLine>,
+    /// Whether `event_streams` in `app.json` names every resource that reads it. The compiler
+    /// sets this once it holds the manifest.
+    pub streamed: bool,
     /// Where.
     pub span: Span,
 }
@@ -343,6 +346,8 @@ pub struct UseDecl {
     pub names: Vec<UseName>,
     /// The file, relative to this one.
     pub path: String,
+    /// `by platform`: a target's own sibling of the file replaces it (LLP 1091).
+    pub by_platform: bool,
     /// Where.
     pub span: Span,
 }
@@ -784,6 +789,8 @@ pub struct Effect<'a> {
     pub span: Span,
     /// `send`, not an assignment.
     pub send: bool,
+    /// Whether this send supplies a local key.
+    pub keyed: bool,
     /// The outermost call it is made through (the callee, the call's
     /// span), when a called action makes it (LLP 1089 D5).
     pub call: Option<(&'a str, Span)>,
@@ -804,12 +811,14 @@ impl Action {
                         target,
                         span: *span,
                         send: false,
+                        keyed: false,
                         call,
                     }),
                     Stmt::Send { target, span, .. } => out.push(Effect {
                         target,
                         span: *span,
                         send: true,
+                        keyed: stmt.send_key().is_some(),
                         call,
                     }),
                     Stmt::If {
@@ -882,6 +891,8 @@ pub enum Stmt {
         source: String,
         /// Arguments.
         args: Vec<Expr>,
+        /// Local identity for a parallel send, separate from the request.
+        key: Option<Expr>,
         /// Where.
         span: Span,
     },
@@ -983,6 +994,14 @@ impl Stmt {
             _ => {}
         }
         result
+    }
+
+    /// The local expression evaluated after the source arguments.
+    pub fn send_key(&self) -> Option<&Expr> {
+        match self {
+            Self::Send { key, .. } => key.as_ref(),
+            _ => None,
+        }
     }
 
     /// The statement's span.

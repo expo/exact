@@ -468,10 +468,105 @@ fn only_a_press_that_reads_the_record_links_the_touch_sample() {
         let mut links = String::new();
         hooks.emit(&mut links);
         assert_eq!(links.contains("touch.location(in: control)"), reads);
-        assert_eq!(links.contains("event.touches(for: control)"), reads);
+        assert_eq!(links.contains("event.allTouches"), reads);
         assert_eq!(links.contains("override func accessibilityActivate"), reads);
         if !reads {
             assert_eq!(&links, plain.get_or_insert_with(|| links.clone()));
         }
+    }
+}
+
+#[test]
+fn a_gesture_on_an_unpainted_box_links_the_views_that_receive_it() {
+    let app = |attributes: &str| {
+        format!("component App:\n  state n = 0\n  action add:\n    n = n + 1\n  view:\n    box height=80{attributes}:\n      text `${{n}}`\n")
+    };
+    for (attributes, linked) in [
+        ("", false),
+        (r#" gesture="swipe(right)" swiperight=add"#, true),
+    ] {
+        let plan = contract::compile(&app(attributes)).unwrap();
+        assert!(!crate::selection::appearance(&plan));
+        let own = crate::build::core_product::Selected::of(&crate::build::BuildAction::LinkOwn(
+            crate::build::core_product::Own::Core,
+        ));
+        let mut hooks = SwiftHooks::default();
+        hooks.select_gestures(&plan, &own, None);
+        let mut sources = Vec::new();
+        assert_eq!(hooks.select_appearance(&plan, false, &mut sources), linked);
+        assert_eq!(sources.iter().any(|p| p.ends_with("Style.swift")), linked);
+    }
+}
+
+#[test]
+fn only_alpha_shadows_link_filter_layers() {
+    use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
+    for (style, box_host, alpha) in [
+        (r#"filter="blur(4px)""#, false, false),
+        (r#"box-shadow="0 1px red""#, true, false),
+        (r#"text-shadow="0 1px red""#, true, true),
+        (r#"filter="drop-shadow(0 2px accent)""#, true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "theme:\n  accent = \"#123456\"\ncomponent App:\n  view:\n    text \"7\" background-color=\"white\" {style}\n"
+        ))
+        .unwrap();
+        let mut sources = Vec::new();
+        let own = Selected::of(&BuildAction::Link);
+        let mut hooks = select_opt_in_hosts(
+            &plan,
+            &crate::root().join("apps/hello"),
+            false,
+            false,
+            false,
+            &mut sources,
+            &own,
+        )
+        .unwrap();
+        hooks.select_plan_readers(&plan, &own, false);
+        assert_eq!(hooks.group_opacity, alpha, "{style}");
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("struct AlphaShadow {"), box_host && !alpha);
+        hooks.select_foreground_blur(&plan, false, &mut links, &mut sources);
+        for (file, expected) in [
+            ("BoxShadowHost.swift", box_host),
+            ("ForegroundBlur.swift", style.contains("blur(")),
+            ("AlphaShadows.swift", alpha),
+        ] {
+            assert_eq!(
+                sources.iter().any(|s| s.ends_with(file)),
+                expected,
+                "{style} {file}"
+            );
+        }
+    }
+}
+
+#[test]
+fn only_an_app_with_a_percent_knee_measures_its_boxes() {
+    use crate::build::{
+        core_product::{Own, Selected},
+        BuildAction,
+    };
+    for (gesture, measures) in [
+        (r#""swipe(left, knee=25%, commit=200)""#, true),
+        (r#""swipe(left, knee=64)" swipeleft=act"#, false),
+        (r#""tap(taps=2)" dblclick=act"#, false),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state n = 0\n  action act:\n    n = 1\n  view:\n    box gesture={gesture}\n"
+        ))
+        .unwrap();
+        let mut hooks = SwiftHooks::default();
+        hooks.select_gestures(&plan, &Selected::of(&BuildAction::LinkOwn(Own::Core)), None);
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert!(links.contains("func measureKnee("));
+        assert_eq!(
+            links.contains("exact_gesture_measure("),
+            measures,
+            "{gesture}"
+        );
     }
 }

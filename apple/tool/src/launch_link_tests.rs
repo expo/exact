@@ -270,6 +270,35 @@ component Share:
             fs::write(&module, edit).unwrap();
             assert_missing_extension(&source, "share_target.handle", "share.ts");
         }
+        let post = r#"export function validate({draft}: {draft: string}) {
+          const headers = [{name: "authorization", value: "Bearer {secret:session}"}];
+          return {outcome: "send", request: {url: "https://a.example", headers, body: draft}} as const
+        }"#;
+        let grants = |lines: &str| format!("export const grants = `{lines}`;\n{post}");
+        fs::write(
+            &module,
+            grants("net.fetch https://a.example\nsecret.keep session"),
+        )
+        .unwrap();
+        assert_eq!(prepare_simulator(&source).to_string(), "reached prebuild");
+        for (lines, hint) in [
+            ("", "send"),
+            ("net.fetch https://*.a.example", "one HTTPS origin"),
+            ("net.fetch https:", "one HTTPS origin"),
+            ("net.fetch http://a.example", "one HTTPS origin"),
+            ("secret.keep session", "add `net.fetch`"),
+            (
+                "net.fetch https://a.example\nsecret.keep session user-presence",
+                "a name alone",
+            ),
+            (
+                "net.fetch https://a.example\nstorage.kv drafts",
+                "one HTTPS origin",
+            ),
+        ] {
+            fs::write(&module, grants(lines)).unwrap();
+            assert_missing_extension(&source, "share_target.handle", hint);
+        }
         fs::write(&module, format!("{valid}\nexport const extra = 1")).unwrap();
         assert_missing_extension(
             &source,
@@ -340,6 +369,7 @@ fn unsigned_product_separates_app_and_extension_grants() {
     let extension = "PlugIns/ExactShare.appex";
     fs::create_dir_all(bundle.join(extension)).unwrap();
     fs::create_dir_all(bundle.join(widgets::EXTENSION)).unwrap();
+    fs::create_dir_all(bundle.join("Watch/Sample.app")).unwrap();
     for file in [
         &executable,
         &bundle.join("Info.plist"),
@@ -428,7 +458,7 @@ fn unsigned_product_separates_app_and_extension_grants() {
         bundle,
         executable,
         id.into(),
-        Some((app.clone(), &manifest)),
+        Some((app.clone(), &manifest, false)),
     )
     .unwrap();
     let receipt: serde_json::Value =
@@ -458,15 +488,22 @@ fn unsigned_product_separates_app_and_extension_grants() {
     );
     assert!(widget.application_groups.is_empty());
     assert_eq!(widget.keychain_access_groups, groups("widgets"));
+    let watch = app.watch_app(&manifest);
+    assert_eq!(
+        watch.application_identifier,
+        format!("$(AppIdentifierPrefix){id}.watchkitapp")
+    );
+    assert!(watch.keychain_access_groups.is_empty() && watch.application_groups.is_empty());
     assert_eq!(
         signing["extensions"],
-        json!({extension:expected, (widgets::EXTENSION):widget})
+        json!({extension:expected, (widgets::EXTENSION):widget, "Watch/Sample.app":watch})
     );
     let artifacts = publication::outcome(&product).unwrap().artifacts;
     for (file, grants) in [
         ("entitlements.plist", app),
         ("share-entitlements.plist", expected),
         ("widgets-entitlements.plist", widget),
+        ("watch-entitlements.plist", watch),
     ] {
         assert_eq!(
             fs::read_to_string(out.join(file)).unwrap(),
@@ -477,15 +514,28 @@ fn unsigned_product_separates_app_and_extension_grants() {
             "{file}"
         );
     }
+    let app = Entitlements::new(&manifest, id, SdkTarget::Device, true, true, true);
+    // A share.ts with a secret reads the app's own group. The widgets do not.
+    let own = app.application_identifier.clone();
+    let signed = publication::signing_inputs(&product.bundle, &app, &manifest, true).unwrap();
+    assert!(signed[Path::new(extension)]
+        .keychain_access_groups
+        .contains(&own));
+    assert!(!signed[Path::new(widgets::EXTENSION)]
+        .keychain_access_groups
+        .contains(&own));
+    let file = fs::read_to_string(out.join("share-entitlements.plist")).unwrap();
+    assert!(file.contains(&format!("<string>{own}</string>")), "{file}");
     publication::prepare_bundle(&product.bundle).unwrap();
     assert!(!product.bundle.join(extension).exists());
     assert!(
-        publication::signing_inputs(&product.bundle, &plain, &manifest)
+        publication::signing_inputs(&product.bundle, &plain, &manifest, false)
             .unwrap()
             .is_empty()
     );
     assert!(!out.join("share-entitlements.plist").exists());
     assert!(!out.join("widgets-entitlements.plist").exists());
+    assert!(!out.join("watch-entitlements.plist").exists());
 }
 
 #[cfg(target_os = "macos")]
@@ -503,7 +553,7 @@ fn simulator_extensions_link_the_declared_keychain_groups() {
     let app = Entitlements::new(&manifest, id, SdkTarget::Simulator, true, false, false);
     let opts = publication::plist_options(id, "Sample", false, false, vec![], &manifest).unwrap();
     let inputs = swift_link::SwiftLinkInputs {
-        share_bytecode: None,
+        share_code: None,
         shared_host: false,
         app: "sample",
         app_dir: out,

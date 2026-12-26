@@ -17,8 +17,6 @@ struct ScrollOutcome {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Read the retained host offset after a refused scroll without sending another input.
     #[cfg(debug_assertions)]
@@ -110,7 +108,7 @@ where
             }
             let node = reader.number(button)?;
             if !key.matches(value)
-                || self.view.slot_inert(&reader, button)
+                || self.slot_inert(&reader, button)
                 || self.view.slot_disabled(&reader, button)
                 || self.covers(button, node)
                 || session
@@ -348,7 +346,7 @@ where
     fn scrollend_target(&self, node: u32, generation: u32, hostless: bool) -> Option<SlotId> {
         let session = self.session.as_ref()?;
         let id = session.shown_target(&self.view.numbers, node, generation)?;
-        if hostless && (self.view.slot_inert(&session.reader(), id) || self.covers(id, node)) {
+        if hostless && (self.slot_inert(&session.reader(), id) || self.covers(id, node)) {
             return None;
         }
         session.handler(id, Scrollend).map(|_| id)
@@ -457,6 +455,8 @@ where
             let remeasures = session.window_remeasures(id);
             if let Some((offset, maximum)) = session.observed_window_position(id) {
                 let mut at = apply(offset, maximum)?;
+                #[cfg(exact_native)]
+                let reported = at;
                 // A window with no scroll listeners may be reporting a prefetch hint.
                 let native = native_maximum
                     .filter(|_| {
@@ -471,9 +471,14 @@ where
                 if let Some(position) = native {
                     at = position.offset;
                 }
-                // AppKit owns the clip while a gesture runs. A settled jump to
-                // the end can instead follow the final measurement, provided
+                // AppKit owns the clip while a gesture runs, so a host that cannot
+                // place its rows keeps the clip through measurement. A settled jump
+                // to the end can instead follow the final measurement, provided
                 // the landing cannot request another page.
+                #[cfg(exact_native)]
+                let places = self.view.places_lists.is_some();
+                #[cfg(not(exact_native))]
+                let places = false;
                 let target = match native_range {
                     Some((limit, completed))
                         if cfg!(exact_host_appkit)
@@ -484,7 +489,7 @@ where
                     {
                         WindowTarget::NativeEnd { completed }
                     }
-                    Some(_) if cfg!(exact_host_appkit) => WindowTarget::NativeClip,
+                    Some(_) if cfg!(exact_host_appkit) && !places => WindowTarget::NativeClip,
                     _ if matches!(motion, ScrollMotion::End) => WindowTarget::End,
                     _ => WindowTarget::Anchor,
                 };
@@ -497,7 +502,13 @@ where
                 #[cfg(exact_native)]
                 if let (Some(limit), Some(pixel)) = (native_maximum, self.view.places_lists) {
                     let clip = at;
-                    at = session.report_list(id, at, limit, self.view.scroll_live, pixel);
+                    // A drag into added rows is above the gesture's own start.
+                    let from = if cfg!(exact_android_canvas) {
+                        reported
+                    } else {
+                        at
+                    };
+                    at = session.report_list(id, from, limit, self.view.scroll_live, pixel);
                     drawn = at - clip;
                 }
                 let mut maximum = maximum;
@@ -638,7 +649,7 @@ where
         let record = if params.checked_sub(handler.args.len) == Some(3) {
             let port = session.core().scroll_port(id).ok_or(Verdict::Dropped)?;
             let (w, h) = (f64::from(port.width), f64::from(port.height));
-            let shown = if cfg!(all(exact_native, not(exact_host_appkit))) {
+            let shown = if cfg!(exact_native) {
                 (top + drawn).max(0.)
             } else {
                 top
@@ -694,14 +705,13 @@ where
                     use exact_core::{CoreFault, CoreVerdict, RefusalCause};
                     use exact_core_plan::ActionError;
                     let reason = match error {
-                        ActionError::Core(
-                            CoreVerdict::Refused(RefusalCause::Fault(f))
-                            | CoreVerdict::InvalidPlan(f),
-                        ) => refusal::Reason::Named(match f {
-                            CoreFault::IntegerOverflow => "list.extent-range",
-                            CoreFault::LayoutRefused(k) => k.key(),
-                            _ => "list.window-layout",
-                        }),
+                        ActionError::Core(CoreVerdict::Refused(RefusalCause::Fault(f))) => {
+                            refusal::Reason::Named(match f {
+                                CoreFault::IntegerOverflow => "list.extent-range",
+                                CoreFault::LayoutRefused(k) => k.key(),
+                                _ => "list.window-layout",
+                            })
+                        }
                         ActionError::Core(_) => refusal::Reason::Named("list.window-layout"),
                         _ => refusal::Reason::delivery(None, error).0,
                     };
@@ -931,6 +941,7 @@ pub(crate) fn placement_row<const SELECT: u32>(
     };
     let (kind, run, total) = match row.payload {
         PlacementPayload::End => (0, 0, 0.),
+        PlacementPayload::Follow { run, total } => (0, run, total as f32),
         PlacementPayload::Delta { run, total } => (1, run, total as f32),
     };
     let placement = ScrollPlacement::new(node, row.sequence, row.input_epoch, kind, run, total);

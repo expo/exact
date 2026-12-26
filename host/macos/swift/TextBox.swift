@@ -25,9 +25,9 @@ class MacTextBox: MacTextBase {
     let count = min(CFArrayGetCount(lines), clamp > 0 ? clamp : Int.max)
     guard count > 0 else { return }
     func baseline(_ i: Int) -> CGFloat {
-      if let lineHeight {
+      if let fixed = fixedLine(lineHeight) {
         let line = unsafeBitCast(CFArrayGetValueAtIndex(lines, i), to: CTLine.self)
-        return CGFloat(i) * lineHeight + macLineMetrics(line, lineHeight).baseline
+        return CGFloat(i) * (fixed + lineRoom(lineHeight)) + macLineMetrics(line, fixed).baseline
       }
       var origin = CGPoint.zero
       CTFrameGetLineOrigins(frame, CFRange(location: i, length: 1), &origin)
@@ -38,11 +38,19 @@ class MacTextBox: MacTextBase {
     result.baseline = clampBaseline(first, height: result.height)
   }
 
-  func sizeTrimInk(_ lines: [CTLine], _ count: Int) {
+  func sizeTrimInk(_ lines: [CTLine], _ count: Int, pills: Bool) {
     guard let trimInk else { return }
-    // The final line can use a fallback face with deeper descenders.
-    let extra =
-      count == 0 ? 0 : max(0, ceil(-CTLineGetImageBounds(lines[count - 1], nil).minY)) + 1
+    // The final line can use a fallback face with deeper descenders. A pill covers the descent.
+    var descent: CGFloat = 0
+    if count > 0 {
+      descent = -CTLineGetImageBounds(lines[count - 1], nil).minY
+      if pills {
+        var full: CGFloat = 0
+        CTLineGetTypographicBounds(lines[count - 1], nil, &full, nil)
+        descent = max(descent, full)
+      }
+    }
+    let extra = count == 0 ? 0 : max(0, ceil(descent)) + 1
     trimInk.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height + extra)
   }
 

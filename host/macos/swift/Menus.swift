@@ -41,6 +41,13 @@ struct MacKeyChord: Hashable {
         && (key == "a" || key == "c" || key == "v" || key == "x" || key == "z" || key == "Z"))
   }
 
+  var typesCharacter: Bool {
+    guard modifiers.isDisjoint(with: [.command, .control]), let scalar = key.unicodeScalars.first
+    else { return false }
+    return !CharacterSet.controlCharacters.contains(scalar)
+      && !(0xF700...0xF8FF).contains(scalar.value)
+  }
+
   var formatsMarkdown: Bool { modifiers == .command && macMarkdownCommand(key) != nil }
 
   func hash(into hasher: inout Hasher) {
@@ -124,7 +131,9 @@ struct MacKeyChord: Hashable {
 }
 
 /// Contract validates the placement. Keep the title literal, including spaces and case.
-func macMenuPlacement(_ raw: String) -> (title: String?, startsSection: Bool, dock: Bool)? {
+func macMenuPlacement(_ raw: String)
+  -> (title: String?, startsSection: Bool, dock: Bool, search: Bool)?
+{
   var tokens = raw
   var custom: String?
   if let open = raw.range(of: "menu("), let close = raw.firstIndex(of: ")"), close > open.upperBound
@@ -135,13 +144,15 @@ func macMenuPlacement(_ raw: String) -> (title: String?, startsSection: Bool, do
   let parts = tokens.split(whereSeparator: \.isWhitespace)
   let separator = parts.contains("separator")
   let dock = parts.contains("dock")
-  if let custom { return (custom, separator, dock) }
+  if let custom { return (custom, separator, dock, false) }
   let id = parts.first { $0 != "dock" && $0 != "separator" } ?? ""
   switch id {
-  case "status": return (nil, false, false)
-  case "app", "about": return ("", separator, dock)
-  case "file", "edit", "view", "go", "window", "help": return (id.capitalized, separator, dock)
-  default: return dock ? (nil, false, true) : nil
+  case "status": return (nil, false, false, false)
+  case "search": return (nil, separator, false, true)
+  case "app", "about": return ("", separator, dock, false)
+  case "file", "edit", "view", "go", "window", "help":
+    return (id.capitalized, separator, dock, false)
+  default: return dock ? (nil, false, true, false) : nil
   }
 }
 
@@ -157,7 +168,8 @@ struct MacProjectedMenuItem: Equatable {
   let startsSection: Bool
   let toolTip: String?
   var inDock = false
-  var inStatusBar: Bool { menuTitle == nil && !inDock }
+  var inSearch = false
+  var inStatusBar: Bool { menuTitle == nil && !inDock && !inSearch }
   var isDefaultSettings = false
 
   func sameCommand(as other: Self) -> Bool {
@@ -322,6 +334,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   private var editorKeys: [MacKeyChord] = []
   private var editorOwnsKeys = true
   private var markdownOwnsKeys = true
+  private var pageOwnsKeys = false
   private(set) var activeContextMenu: NSMenu?
   var locatingOwner = false
   private var menuRequest: UInt64 = 0
@@ -393,8 +406,8 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         submenu.autoenablesItems = false
         submenu.delegate = self
       } else {
-        // While the library owns File, only its authored command owns ⌘S.
-        if title == "File" {
+        // While the library owns File, only its authored command owns ⌘S. A document saves itself.
+        if title == "File", host?.window?.windowController == nil {
           for item in submenu.items
           where item.action == #selector(NSDocument.save(_:))
             || item.action == #selector(NSDocument.saveAs(_:))
@@ -444,6 +457,11 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     syncEditorKeys(refresh: true)
   }
 
+  // The menus stay in the bar while the app is inactive and the window is not key.
+  @MainActor func remountProjection() {
+    if !inserted.isEmpty { installProjectionOnMainMenu() }
+  }
+
   // AppKit visits menus in menu-bar order. Only the first live owner in
   // document order may take the key, even when its binding is an alternate.
   @MainActor private func syncKey(_ chord: MacKeyChord) {
@@ -451,6 +469,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     let reserved =
       (editorOwnsKeys && chord.belongsToEditor)
       || (markdownOwnsKeys && chord.formatsMarkdown)
+      || (pageOwnsKeys && chord.typesCharacter)
     let owner = shortcutIndex[chord]?.first
     // Retain one disabled hint only when no native command needs the key.
     for item in items.commands {
@@ -466,14 +485,27 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     }
   }
 
+  // A module can host a web view without linking WebKit into the app host.
+  private func pageHasFocus(_ responder: NSResponder?) -> Bool {
+    guard let responder, responder !== host, let page = NSClassFromString("WKWebView") else {
+      return false
+    }
+    return responder.isKind(of: page)
+  }
+
   // AppKit also tries the menu after the window declines a keystroke.
   // Remove the equivalent while editing, keeping the action clickable.
   @MainActor
   func syncEditorKeys(refresh: Bool = false) {
-    let editor = host.flatMap(macInputWindow)?.firstResponder as? NSTextView
+    let responder = host.flatMap(macInputWindow)?.firstResponder
+    let page = pageHasFocus(responder)
+    let editor = responder as? NSTextView
     let native = editor != nil
     let markdown = macEditsMarkdown(editor)
-    guard refresh || native != editorOwnsKeys || markdown != markdownOwnsKeys else { return }
+    guard
+      refresh || native != editorOwnsKeys || markdown != markdownOwnsKeys || page != pageOwnsKeys
+    else { return }
+    pageOwnsKeys = page
     editorOwnsKeys = native
     markdownOwnsKeys = markdown
     if refresh { return keyItems.keys.forEach(syncKey) }
@@ -544,15 +576,26 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   func dispatchShortcut(_ chord: MacKeyChord) -> Bool {
     guard let nodes = shortcutIndex[chord], let host, let snapshot = host.snapshot
     else { return false }
-    if let editor = macInputWindow(host)?.firstResponder as? NSTextView,
+    let responder = macInputWindow(host)?.firstResponder
+    if let editor = responder as? NSTextView,
       chord.belongsToEditor || (chord.formatsMarkdown && macEditsMarkdown(editor))
     {
       return false
     }
+    let typing = chord.typesCharacter
+    if typing && pageHasFocus(responder) { return false }
     return nodes.contains { id in
       guard let node = snapshot.node(id), !snapshot.inert(id) || macBarShortcut(snapshot, node),
         (node.flags & SceneFlag.disabled) == 0
       else { return false }
+      // A closed popover retains its layout, so a frame alone cannot make its letters active.
+      if typing && macosHasDialogs {
+        var at = Int64(id)
+        while at >= 0 {
+          if isClosedAppDialog(host, UInt32(at), snapshot) { return false }
+          at = snapshot.parent(UInt32(at))
+        }
+      }
       return host.performAccessiblePress(id, shortcut: host.isWindowKey)
     }
   }
@@ -571,22 +614,22 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
 
     var at = Int64(id)
     var listener: UInt32?
-    while at >= 0 {
+    // The closest action runs and the closest menu opens. They can belong to two elements.
+    while at >= 0 && (listener == nil || context == nil) {
       let owner = UInt32(at)
-      if let node = snapshot.node(owner), !snapshot.inert(owner),
+      if let node = snapshot.node(owner), reachable(node, snapshot),
         node.flags & SceneFlag.disabled == 0
       {
         if listener == nil && node.flags & SceneFlag.nativeContextMenu != 0 { listener = owner }
-        if let menu = snapshotContextMenuTarget(snapshot, owner), let root = snapshot.node(menu) {
+        if context == nil, let menu = snapshotContextMenuTarget(snapshot, owner),
+          let root = snapshot.node(menu)
+        {
           context = (owner, node.generation, menu, root.generation, point)
-          break
         }
       }
       at = snapshot.parent(owner)
     }
-    guard let target = appContextHandler(snapshot, context?.owner, listener),
-      let node = snapshot.node(target)
-    else {
+    guard let target = listener ?? context?.owner, let node = snapshot.node(target) else {
       return false
     }
     let shown = ExactSceneTarget(
@@ -613,11 +656,16 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     return true
   }
 
+  /// A toolbar item covers the button it stands for, and the button still takes its clicks.
+  private func reachable(_ node: ExactSceneNode, _ snapshot: Snapshot) -> Bool {
+    !snapshot.inert(node.node) || snapshot.acceptsTarget(node.node, generation: node.generation)
+  }
+
   private func liveContext(_ request: UInt64) -> Snapshot? {
     guard request == menuRequest, let context, let host, !host.retired,
       let snapshot = host.snapshot, let owner = snapshot.node(context.owner),
       owner.generation == context.generation, owner.flags & SceneFlag.disabled == 0,
-      !snapshot.inert(context.owner),
+      reachable(owner, snapshot),
       snapshot.node(context.menu)?.generation == context.version,
       snapshotContextMenuTarget(snapshot, context.owner) == context.menu
     else { return nil }
@@ -719,6 +767,14 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   }
 
   @objc private func handleProjectedMenuItem(_ sender: NSMenuItem) {
+    // A page in a sheet gets the focus without a call to `syncEditorKeys`.
+    if let event = NSApp.currentEvent, event.type == .keyDown,
+      let chord = MacKeyChord.from(event), chord.typesCharacter,
+      chord.key == sender.keyEquivalent, chord.modifiers == sender.keyEquivalentModifierMask,
+      pageHasFocus(event.window?.firstResponder)
+    {
+      return
+    }
     guard validateMenuItem(sender) else { return }
     _ = host?.performAccessiblePress(
       UInt32(clamping: sender.tag), shortcut: !sender.keyEquivalent.isEmpty)
@@ -786,8 +842,8 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
 
   typealias Anchor = (view: NSView, rect: NSRect)
   func show(
-    _ id: UInt32, host: SessionView, content: NSView, anchor: Anchor, edge: NSRectEdge,
-    transient: Bool,
+    _ id: UInt32, host: SessionView, content: NSView, anchor: Anchor, item: NSToolbarItem?,
+    edge: NSRectEdge, transient: Bool,
     onClose: @escaping (UInt32) -> Void
   )
     -> Bool
@@ -800,7 +856,11 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
     pop.behavior = transient ? .transient : .applicationDefined
     pop.delegate = self
     pop.contentViewController = vc
-    pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: edge)
+    if let item, #available(macOS 14, *) {
+      pop.show(relativeTo: item)
+    } else {
+      pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: edge)
+    }
     guard pop.isShown else { return false }
     let keys = MacPopoverKeys()
     keys.host = host
@@ -813,6 +873,8 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
   }
 
   var popovers: [NSPopover] { active.values.map(\.popover) }
+
+  func panel(_ id: UInt32) -> NSPopover? { active[id]?.popover }
 
   func resize(_ id: UInt32, to size: NSSize) {
     guard let pop = active[id]?.popover, let view = pop.contentViewController?.view,

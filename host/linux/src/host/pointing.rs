@@ -29,8 +29,6 @@ pub enum Cursor {
 
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>
-where
-    CoreEngine<D, E, R, S>: DataPath,
 {
     /// The pointer moved, with or without a button held.
     pub fn pointer_move(&mut self, x: f32, y: f32) -> Result<(), String> {
@@ -104,10 +102,17 @@ where
         }
     }
 
+    /// The button or link under the pointer.
+    #[cfg(feature = "hints")]
+    pub fn pointed(&self) -> Option<u32> {
+        let (x, y) = self.pointing.at.filter(|_| self.pointing.grip.is_none())?;
+        let free = self.bar_at(x, y).is_none();
+        self.hit(x, y).filter(|_| free)
+    }
+
     fn bar_at(&self, x: f32, y: f32) -> Option<(u32, Axis, crate::bars::Bar)> {
         let (px, py) = (x.floor() as i32, y.floor() as i32);
-        let ports = self.presented()?.scrollers.iter();
-        let under = ports.filter(|s| s.port.contains(px, py));
+        let under = self.ports_at(px, py);
         let top = under.clone().next_back()?.node;
         // A scroller's bar is painted over the scrollers inside it.
         let around = under.filter(|s| s.node == top || self.inside(top, s.node));
@@ -241,7 +246,7 @@ where
         let moves = |port: &crate::paint::Scroller| {
             let n = port.node;
             let owns = focus.is_none_or(|f| f == n || self.inside(f, n));
-            let live = owns && !port.port.is_empty() && !self.snapshot.inert(n);
+            let live = owns && !port.port.is_empty() && !self.inert(n);
             let wanted = live.then(|| self.destination(n, Axis::Across, by))?;
             Some((n, wanted?))
         };
@@ -257,9 +262,7 @@ where
     /// Turn the wheel over a point, or swipe a touchpad, in either axis.
     pub fn wheel_turn(&mut self, x: f32, y: f32, axis: Axis, by: f32) -> Result<(), String> {
         let (px, py) = (x.floor() as i32, y.floor() as i32);
-        let ports = self.presented().map(|p| p.scrollers.as_slice());
-        let hits = ports.unwrap_or_default().iter().rev();
-        let mut hits = hits.filter(|s| s.port.contains(px, py)).map(|s| s.node);
+        let mut hits = self.ports_at(px, py).rev().map(|s| s.node);
         let Some(top) = hits.next() else {
             return Ok(());
         };

@@ -8,6 +8,8 @@ mod artwork;
 pub mod delivery;
 #[cfg(feature = "script")]
 pub mod documents;
+mod heif;
+pub mod hints;
 mod images;
 mod local;
 mod metadata;
@@ -15,6 +17,7 @@ mod metadata;
 pub mod page;
 #[cfg(feature = "transfers")]
 pub mod photos;
+mod remote;
 #[cfg(feature = "wall-clock")]
 pub mod services;
 pub use metadata::{check_dataset, check_dataset_for};
@@ -32,13 +35,16 @@ mod world;
 pub use world::{Descriptor, World};
 pub mod origin;
 pub use artwork::illustration;
-use exact_plan::{BindingKind, Plan};
+use exact_plan::{BindingKind, EventKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
+pub use heif::{heif, heif_size, scaled, PACKAGED_EDGE};
 pub use images::{
-    open_window, origin as http_origin, png, png_pixels, raster, sources as image_sources, Images,
-    Raster,
+    open_window, origin as http_origin, own_dimensions, own_raster, png, png_pixels, raster,
+    sources as image_sources, Images, Raster,
 };
 pub use local::{Binding, Row};
+use remote::{network, window_sources};
+pub use remote::{read_url, web_link};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
@@ -64,6 +70,9 @@ pub struct App {
     pub images: Images,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub vectors: std::collections::BTreeMap<u32, Vec<u8>>,
+    /// How long hover and keyboard focus wait before they open a hint.
+    #[serde(default, skip_serializing_if = "hints::unset")]
+    pub hint_delays: hints::Delays,
 }
 #[derive(Clone, Debug)]
 pub enum Payload {
@@ -102,6 +111,8 @@ pub enum Provider {
     DrawingActivities,
     #[cfg(feature = "wall-clock")]
     TimedFacts,
+    #[cfg(feature = "wall-clock")]
+    TimedCommands,
     #[cfg(feature = "facts")]
     Facts,
     #[cfg(feature = "signed-live")]
@@ -118,6 +129,9 @@ pub enum Provider {
     AccountCommands,
     #[cfg(feature = "script")]
     Script,
+    /// As `Script`, for an app.ts that sends requests.
+    #[cfg(feature = "script")]
+    ScriptHttp,
     #[cfg(feature = "script")]
     Documents,
     Regions,
@@ -190,7 +204,10 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     }
 }
 
-pub use presenter::{field_groups, DataWindow, MotionWindow, VIDEO_REFUSAL};
+pub use presenter::{
+    context_menus, field_groups, unsupported, DataWindow, MotionWindow, HIDE_REPAIR, TRAY,
+    TRAY_REPAIR, VIDEO_REFUSAL,
+};
 use presenter::{package_protocol, viewport_only};
 mod presenter;
 
@@ -216,7 +233,14 @@ fn describe_inner(
     payload: Option<Payload>,
 ) -> Result<App, String> {
     if exact_core_link::reader::selected(plan) && !metadata::has_page(payload.as_ref()) {
-        exact_core_link::reader::documents(plan, root, payload.is_some(), "Linux", false)?;
+        exact_core_link::reader::documents(
+            plan,
+            root,
+            payload.is_some(),
+            "Linux",
+            &[EventKind::Load],
+            false,
+        )?;
         return Err(
             "The Linux local HTML reader is unqualified. Use native content for this build.".into(),
         );
@@ -268,6 +292,7 @@ fn describe_inner(
         regions: regions::request(&json)?,
         images: Images::collect(root, plan)?,
         vectors,
+        hint_delays: hints::delays(&json, plan)?,
         id,
         name,
         workspace: workspace::Workspace::read(&json)?,
@@ -306,121 +331,32 @@ pub fn symbol(source: &str) -> Option<&'static str> {
     })
 }
 
-/// The compiler expands path arguments. An argument must never select an authority.
-pub fn read_url(url: &str) -> bool {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return false;
-    };
-    let host = rest.split(['/', '?']).next().unwrap_or_default();
-    if host.contains(['@', '{', '}']) || url.contains(['#', '\\']) {
-        return false;
-    }
-    let Ok(authority) = host.parse::<http::uri::Authority>() else {
-        return false;
-    };
-    let name = authority.host();
-    if name.is_empty() || (name.len() != host.len() && authority.port_u16().is_none()) {
-        return false;
-    }
-    match scheme {
-        "https" => true,
-        "http" => matches!(name, "127.0.0.1" | "[::1]"),
-        _ => false,
-    }
-}
-
-pub fn web_link(value: &str) -> bool {
-    let base = value.split('#').next().unwrap_or_default();
-    value.starts_with("https://") && read_url(base) && value.chars().all(|c| !c.is_control())
-}
-
-// Reserve host facts before matching operations. A URL cannot claim the
-// same slot and a second slot cannot masquerade as the same source.
-fn window_sources(
-    plan: &Plan,
-    provider: Provider,
-) -> Result<std::collections::BTreeSet<usize>, String> {
-    let mut ids = std::collections::BTreeSet::new();
-    let mut names = std::collections::BTreeSet::new();
-    for (id, source) in plan.sources.iter().enumerate() {
-        let name = plan.str(source.name);
-        if !names.insert(name) {
-            return Err("duplicate Linux data source".into());
-        }
-        if matches!(name, "exactPage" | "exactViewport") {
-            if !provider.data_commands() && !plan.split_source(source.name) {
-                return Err("Linux window facts require a window presenter".into());
-            }
-            ids.insert(id);
-        }
-    }
-    Ok(ids)
-}
-
-fn network(app: &App, plan: &Plan) -> Result<(), String> {
-    if app.provider(plan).submits() && plan.app_id != app.id {
-        return Err("use the declared app id for Linux submissions".into());
-    }
-    let mut sources = window_sources(plan, app.provider(plan))?;
-    for call in plan.modules.iter() {
-        if call.source.0 as usize >= plan.sources.len() || !sources.insert(call.source.0 as usize) {
-            return Err("each Linux module operation needs its own source".into());
-        }
-    }
-    for read in plan.fetches.iter() {
-        let method = plan.str(read.method);
-        let body = plan.str(read.body);
-        let source = plan
-            .sources
-            .get(read.source.0 as usize)
-            .ok_or("missing Linux source")?
-            .name;
-        if method != "GET" && plan.resources.iter().any(|r| r.source == source) {
-            let query = match body {
-                "graphql" => {
-                    exact_plan::launch_set::is_readonly_graphql_document(plan.str(read.document))
-                }
-                "json" => plan
-                    .fetch_parts(read.params)
-                    .any(|(name, _)| name == "query"),
-                _ => false,
-            };
-            if method != "POST" || !query {
-                return Err("a Linux resource needs GET or a read-only GraphQL POST".into());
-            }
-        }
-        let valid = match method {
-            "GET" => body.is_empty() && read.headers.is_empty(),
-            "POST" | "PATCH" => {
-                matches!(body, "" | "json" | "graphql")
-                    && read.headers.len <= 1
-                    && plan.fetch_parts(read.headers).all(|(name, value)| {
-                        name.eq_ignore_ascii_case("content-type")
-                            && value == "application/json"
-                            && !body.is_empty()
-                    })
-            }
-            _ => false,
-        };
-        if !valid
-            || !sources.insert(read.source.0 as usize)
-            || plan.str(read.origin) == Plan::SERVING_ORIGIN
-            || !read_url(plan.str(read.url))
-        {
-            return Err("Linux needs GET or a JSON POST or PATCH over HTTPS or numeric loopback HTTP without custom headers".into());
-        }
-    }
-    if sources.len() != plan.sources.len() {
-        return Err("Linux needs a declared URL for every remote source".into());
-    }
-    Ok(())
-}
-
 pub fn desktop_links() -> exact_core_plan::Links {
     exact_core_plan::Links {
         native: Some(&exact_core_plan::native_tables::NativeTables::GTK),
         ..exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true)
     }
+}
+
+/// Whether a plan has a button beside the system's clock.
+pub fn status_item(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::plan_uses_menu_placement(plan, "status")
+}
+
+/// A status item can bring back a window that the app hides.
+pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
+    let links = desktop_links();
+    #[cfg(feature = "tray")]
+    if status_item(plan) {
+        use exact_core_plan::native_tables::NativeTables;
+        const KEPT: &NativeTables = &NativeTables::GTK.with_kept_window();
+        return exact_core_plan::Links {
+            native: Some(KEPT),
+            ..links
+        };
+    }
+    let _ = plan;
+    links
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -620,11 +556,24 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     } else {
         collection
     };
+    if context_menus(p) && (collection || !presenter.context_menus()) {
+        return Err("This Linux window has no context menus. Remove contextmenu and contextPopover and put the actions on buttons.".into());
+    }
+    if status_item(p) {
+        if cfg!(not(feature = "tray")) {
+            return Err(TRAY_REPAIR.into());
+        }
+        if collection || !presenter.status_items() {
+            return Err(presenter::STATUS_REFUSAL.into());
+        }
+    }
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {
             Provider::Commands => {}
             _ if collection && !other_commands && app.workspace.is_none() => {}
             provider if DATA && provider.data_commands() => {}
+            #[cfg(feature = "wall-clock")]
+            _ if presenter == Provider::TimedCommands => {}
             #[cfg(feature = "script")]
             Provider::Script | Provider::Documents => {}
             _ => return Err("Linux commands require a command or TypeScript presenter".into()),
@@ -673,11 +622,11 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         Some(Payload::Account(_)) => account::links(p),
         #[cfg(feature = "providers")]
         Some(Payload::Providers(_)) => providers::links(p),
-        _ => desktop_links(),
+        _ => window_links(p),
     };
     let missing = links.admit(p)?.missing;
     if !missing.is_empty() {
-        return Err(presenter::unsupported(p, missing));
+        return Err(unsupported(p, &missing));
     }
     if !p.modules.is_empty() && !linked {
         return Err("Linux needs native implementations of the app-owned modules. Use an entry without those packages on this host.".into());
@@ -696,6 +645,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let mut grips = std::collections::BTreeSet::new();
     let mut photo_scales = std::collections::BTreeSet::new();
     let page = metadata::has_page(app.payload.as_ref());
+    let hints = hints::named(p);
     // Linux shows the resting style, so it draws no row of a hover or focus look.
     let looks = p.looks.iter().flat_map(|l| l.bindings.iter());
     let mut checked_bindings: std::collections::BTreeSet<_> = looks.map(|id| id.0).collect();
@@ -716,7 +666,18 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     == Some(value)
             })
         };
-        let root = prop_value(PropId::Popover).is_some();
+        let text = |id: PropId| {
+            prop_value(id)
+                .and_then(|b| exact_core_plan::direct(p.code(b.expr), exact_plan::Opcode::Str))
+                .map(|id| p.str(exact_plan::StrId(id)))
+        };
+        let hint = presenter != Provider::Regions
+            && matches!(kind, NodeType::View | NodeType::Text)
+            && text(PropId::Id).is_some_and(|id| hints.contains(id))
+            && (literal(PropId::Popover, "hint")
+                || (literal(PropId::Popover, "manual")
+                    && literal(PropId::AccessibilityRole, "tooltip")));
+        let root = !hint && prop_value(PropId::Popover).is_some();
         let target = prop_value(PropId::Popovertarget).is_some();
         let action = prop_value(PropId::Popovertargetaction).is_some();
         let popup = prop_value(PropId::AccessibilityHasPopup).is_some();
@@ -744,7 +705,30 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 return Err("A collection menu item or shortcut needs a button with a press action or dialog command".into());
             }
         }
-        if root || target || action || popup || area.is_some() {
+        if let Some(b) = prop_value(PropId::Popovertarget).filter(|_| !hints.is_empty()) {
+            hints::check_target(p, &b, &hints)?;
+        }
+        let placed = area.is_none_or(|b| {
+            exact_core_plan::literal_value(p, &b)
+                .and_then(|v| exact_schema::PositionArea::from_name(v.as_str()?.trim()))
+                .is_some()
+        });
+        if hint && !placed {
+            return Err("Give a Linux hint a literal position-area".into());
+        }
+        let named = prop_value(PropId::PositionAnchor).is_some();
+        if hint && named {
+            return Err("A Linux hint opens at its element. Remove position-anchor".into());
+        }
+        if hint {
+            // The popover around a hint draws the platform's surface.
+            let surface = |k: &exact_plan::BindingsId| {
+                let b = p.binding(*k);
+                b.kind == BindingKind::Prop && b.id == PropId::DefaultSurface as u16
+            };
+            checked_bindings.extend(n.bindings.iter().filter(surface).map(|k| k.0));
+        }
+        if root || target || action || popup || named || (area.is_some() && !hint) {
             if collection {
                 return Err("Use buttons without popover menus in a Linux collection.".into());
             }
@@ -755,11 +739,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         || !literal(PropId::AccessibilityRole, "menu")
                         || prop_value(PropId::Id).is_none()))
                 || !root && !target
-                || area.is_some_and(|b| {
-                    !root
-                        || exact_core_plan::literal_value(p, &b)
-                            != Some(exact_plan::Value::str("right span-bottom"))
-                })
+                || (area.is_some() && !(root && placed))
                 || (target
                     && (!button
                         || prop_value(PropId::Href).is_some()
@@ -785,11 +765,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         .map(|id| p.str(exact_plan::StrId(id)));
                 }
                 Some(PropId::MenuKeys | PropId::MenuRemove | PropId::MenuPlacement) => {
-                    let id = exact_core_plan::direct(p.code(prop.expr), exact_plan::Opcode::Str)
+                    exact_core_plan::direct(p.code(prop.expr), exact_plan::Opcode::Str)
                         .ok_or("Linux menu policy must be literal")?;
-                    if p.str(exact_plan::StrId(id)).trim() == "status" {
-                        return Err("Linux cannot reach a status item without a window".into());
-                    }
                 }
                 Some(PropId::ReorderFor | PropId::HeightDragFor) => {
                     if !MOTION || kind != NodeType::View {
@@ -985,6 +962,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | LineHeight
                         | LetterSpacing
                         | LineClamp
+                        | Fit
                         | TextOverflow
                         | TextDecorationLine
                         | Direction
@@ -1015,6 +993,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Appearance
                         | AlignItems
                         | AlignSelf
+                        | Order
                         | JustifyContent
                         | FlexGrow
                         | FlexShrink
@@ -1118,21 +1097,28 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | AccessibilityInvalid
                         | AccessibilityLabel
                         | Disabled
+                        | Inert
                         | DisabledStyled
                         | TestId
                         | Type
                         | Value
                         | AccessibilityRole
                         | Popover
+                        | AnchorName
+                        | PositionAnchor
                         | Popovertarget
                         | Popovertargetaction
+                        | ContextPopover
                         | AccessibilityHasPopup
+                        | AccessibilityDescribedBy
+                        | Interestfor
                         | AccessibilityHeadingLevel
                         | SemanticTag
                         | ViewportFit
                         | RetainFocus
                         | FocusGuide
                         | NavigationScroll
+                        | NavigationSource
                         | NavigationBar
                         | NavigationKey
                         | NavigationBack
@@ -1178,6 +1164,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | GroupedRowSeparator
                         | ListStyle
                         | KeyboardDismissMode
+                        | ScrollDocument
                         | EstimatedItemHeight
                         | Virtualized
                         | ListRows

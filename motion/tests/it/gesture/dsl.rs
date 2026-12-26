@@ -62,6 +62,7 @@ fn seeded_dsl_parse_and_refusals() {
 
     // 3. Swipe + height-drag + photo-transform + scroll=handoff recipes parse cleanly.
     parse_gesture_dsl("swipe(both, knee=72, resistance=0.25, commit=220)").unwrap();
+    parse_gesture_dsl("swipe(left, knee=100%)").unwrap();
     parse_gesture_dsl("height-drag(min=100, max=500, detents=120 300 480)").unwrap();
     parse_gesture_dsl("photo-transform(min-scale=1, max-scale=4, cx=200, cy=150)").unwrap();
     parse_gesture_dsl("pinch(min-delta=0.05); rotate(min-deg=6); simultaneous(0, 1)").unwrap();
@@ -91,6 +92,11 @@ fn seeded_dsl_parse_and_refusals() {
         "unknown-clause()",
         "swipe(up)",
         "swipe(right, resistance=0)",
+        "swipe(right, knee=0%)",
+        "swipe(right, knee=-25%)",
+        "swipe(right, knee=101%)",
+        "swipe(right, knee=%)",
+        "swipe(right, commit=25%)",
         "detents(translate, 0, 300, 200)",
         "detents(translate, 0, 300, scroll=teleport)",
         "height-drag(min=400, max=100, detents=200)",
@@ -99,6 +105,10 @@ fn seeded_dsl_parse_and_refusals() {
         "tap(); pan(); simultaneous(0, 1); exclusive(0, 1)",
         "tap(); pan(); sequence(0, 1); require-failure(0, 1)",
         "swipe(right",
+        "pan(cross-slop=12)",
+        "pan(any, cross-slop=12)",
+        "pan(y, cross-slop=0)",
+        "pan(y, cross-slop=wide)",
     ];
     for bad in bad_inputs {
         let res = parse_gesture_dsl(bad);

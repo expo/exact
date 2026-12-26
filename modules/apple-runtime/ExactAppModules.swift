@@ -5,6 +5,22 @@ import QuartzCore
   import AppKit
   public typealias ExactNativeView = NSView
 
+  /// Read the encoded bytes of a displayed app file or data URL on an export gesture.
+  /// Returns nil for a replaced file, a bundled asset, a symbol or a remote image.
+  @MainActor
+  public protocol ExactImageSource: AnyObject {
+    func originalImageData() -> Data?
+  }
+
+  /// A module can highlight selectable text without changing the user's selection or Copy.
+  @MainActor
+  public protocol ExactTextMark: AnyObject {
+    /// Count UTF-16 offsets in the visible text, which the view reports as its accessibility value.
+    /// An empty range removes the mark, also the one that a search without a match returns.
+    /// A range outside the text leaves the mark unchanged.
+    func markText(_ range: NSRange)
+  }
+
   /// Offer a context menu or selection popup to a loaded module in this window.
   /// Return false to leave tracking to AppKit. On acceptance, finish once
   /// with an original leaf item or nil on dismissal. Leave the menu intact.
@@ -267,7 +283,11 @@ open class ExactNativeInstance {
     fatalError("ExactNativeInstance subclasses must override var view")
   }
 
-  #if !os(macOS)
+  #if os(macOS)
+    /// The mounted view or its descendant to visit on Tab. Return nil to skip this instance.
+    /// The host reads this again on traversal, so a module can replace its document in place.
+    open var keyView: NSView? { nil }
+  #else
     /// UIKit can resize the container with its parent between scene layouts.
     /// The native view itself always fills the container.
     open var containerAutoresizingMask: UIView.AutoresizingMask { [] }

@@ -626,3 +626,64 @@ fn a_percentage_limit_counts_the_repeats_of_a_fitted_grid() {
         }
     }
 }
+
+/// The height of a grid counts its repeated rows, and items that flow by columns fill as many
+/// columns as that needs. The boxes are Chromium's.
+#[test]
+fn a_rows_height_counts_the_repeated_rows_of_a_grid_as_wide_as_its_content() {
+    for (height, width, last) in [(50., 60., [30., 0.]), (70., 30., [0., 40.])] {
+        for fit in [false, true] {
+            // Given to the grid itself, to the row that stretches it, or to the row around that.
+            for given in 0..3 {
+                let mut item = style(Display::Block);
+                item.size[0] = px(30.);
+                let mut grid = style(Display::Grid);
+                grid.grid_container.auto_flow.axis = GridFlowAxis::Column;
+                grid.grid_container.auto_repeat[1] = Some(GridAutoRepeat {
+                    at: 0,
+                    tracks: vec![GridTrackSize::Length(px(20.))],
+                    fit,
+                });
+                let mut row = style(Display::Flex);
+                let mut outer = style(Display::Flex);
+                [&mut grid, &mut row, &mut outer][given].size[1] = px(height);
+                let grid = node(grid, (0..3).map(|_| node(item.clone(), vec![])).collect());
+                let [x, y] = last;
+                assert_boxes(
+                    node(outer, vec![node(row, vec![grid])]),
+                    &[
+                        [0., 0., 320., height],
+                        [0., 0., width, height],
+                        [0., 0., width, height],
+                        [0., 0., 30., 20.],
+                        [0., 20., 30., 20.],
+                        [x, y, 30., 20.],
+                    ],
+                );
+            }
+        }
+    }
+}
+
+/// The `1fr` has a share of 42.99px, and is 43px wide with what the rounded track before it
+/// leaves. An item that needs 43px holds it at that width, and the other tracks share the rest
+/// (CSS Grid 2 §12.7.1), as in Chromium.
+#[test]
+fn a_minimum_over_an_exact_share_holds_its_track() {
+    for display in [Display::Grid, Display::GridLanes] {
+        let mut grid = style(display);
+        grid.grid.columns = [2., 1., 2.].map(GridTrackSize::Fr).to_vec();
+        grid.gap[0] = px(2.);
+        grid.size[0] = px(14013. / 64.);
+        let mut item = style(Display::Block);
+        item.padding[1] = px(3.);
+        let empty = || node(style(Display::Block), vec![]);
+        let last = |path: &str, tree: &CanonicalTree| {
+            let boxes = boxes(tree);
+            assert_eq!(boxes[3][2], 5503. / 64., "{display:?} {path} {boxes:?}");
+        };
+        let root = node(grid, vec![empty(), text(item), empty()]);
+        last("general", &solve(&root, 1));
+        last("cold", &solve(&root, u32::MAX));
+    }
+}

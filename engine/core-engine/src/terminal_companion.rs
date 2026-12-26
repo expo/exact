@@ -9,6 +9,7 @@ use alloc::borrow::Cow;
 use alloc::sync::Arc;
 use exact_core::scene_delta::columns::Value as Column;
 pub use exact_core_plan::terminal_surface::Sample as TerminalSurfaceSample;
+use exact_core_plan::BindingKey;
 use exact_engine_api::FieldAction;
 use exact_schema::{AxisOffer, OverflowWrap, TextMeasureRequest, WhiteSpace};
 
@@ -29,14 +30,23 @@ pub struct FieldPreferences {
     pub placeholder_colour: Option<[u32; 2]>,
 }
 
-fn preferences(row: &TextNode, colour: Option<[u32; 2]>) -> Option<Box<FieldPreferences>> {
+fn preferences(
+    row: &TextNode,
+    control: Option<&str>,
+    colour: Option<[u32; 2]>,
+) -> Option<Box<FieldPreferences>> {
     let prefs = FieldPreferences {
         autofocus: carried_bool(row, PropId::Autofocus),
         autocorrect: carried_str(row, PropId::Autocorrect),
         spellcheck: carried_str(row, PropId::Spellcheck).and_then(|v| v.parse().ok()),
         text_replacement: row.properties.flag(PropId::TextReplacement as u16),
         input_mode: carried_str(row, PropId::InputMode),
-        max_length: carried_int(row, PropId::Maxlength).and_then(|n| u32::try_from(n).ok()),
+        max_length: carried_int(row, PropId::Maxlength).and_then(|n| {
+            let bound = carried_str(row, PropId::Type);
+            let ty = bound.as_deref().or(control).unwrap_or("text");
+            let limit = exact_schema::control::text_maxlength(&ty.to_ascii_lowercase(), n)?;
+            u32::try_from(limit).ok()
+        }),
         capitalization: carried_str(row, PropId::Autocapitalize),
         completion: carried_str(row, PropId::Autocomplete),
         enter_key: carried_str(row, PropId::EnterKeyHint),
@@ -123,15 +133,23 @@ fn navigation(row: &TextNode) -> Option<Box<NavigationFacts>> {
     Some(Box::new(NavigationFacts { bar, scroll }))
 }
 
-fn tint(row: &TextNode, paint: &exact_core_plan::paint::PaintInputs<'_>) -> Option<[u32; 2]> {
+fn tint(
+    row: &TextNode,
+    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
+    source: Option<&str>,
+) -> (Option<[u32; 2]>, Option<u8>) {
     use exact_core_plan::paint::Tint;
-    match paint.tint? {
-        Tint::Pair(pair) => Some(pair),
-        Tint::Current => {
-            let l = row.layout?;
-            (l.text.colour() && !l.text.role_ink()).then(|| l.text.ink(l.color, l.dark))
+    match paint
+        .and_then(|p| p.tint)
+        .map(|t| crate::border::resolved_tint(row, t))
+    {
+        Some(Tint::Pair(pair)) => (Some(pair), None),
+        // A symbol takes its ink from its artwork row, which a colour change repaints alone.
+        Some(Tint::Role(id)) => {
+            let picture = source.is_some_and(|source| !source.starts_with("symbol:"));
+            (None, picture.then_some(id))
         }
-        Tint::Role(_) => None,
+        Some(Tint::Current) | None => (None, None),
     }
 }
 
@@ -170,7 +188,10 @@ fn presentation<const SPARSE: bool>(
     meta.text_overflow = style.text_overflow();
     // A field needs the type for its placeholder and editor. An empty run can give its
     // paragraph the line height, and a paragraph of runs its wrapping.
-    if let Some(layout) = row.layout.filter(|_| !SPARSE || typed || row.text != "") {
+    if let Some(layout) = row
+        .layout
+        .filter(|l| !SPARSE || typed || row.text != "" || l.parent.is_none() && l.text.directed())
+    {
         let text = layout.text;
         let size = text.size(layout.font_size);
         let typo = style.measurement_typography().unwrap_or_default();
@@ -204,18 +225,28 @@ pub struct TerminalNodeMeta {
     pub translation: Option<[f32; 2]>,
     pub scale: Option<f32>,
     pub controls: Option<String>,
+    /// The id of the hint that hover or keyboard focus opens.
+    pub interest: Option<String>,
+    /// The ids of the elements whose text describes this one.
+    pub described_by: Option<String>,
     pub navigation: Option<Box<NavigationFacts>>,
     pub background_material: Option<String>,
     pub glass_tint: Option<[u32; 2]>,
     pub tint: Option<[u32; 2]>,
+    pub tint_role: Option<u8>,
     pub placeholder: Option<String>,
     pub preferences: Option<Box<FieldPreferences>>,
     pub destructive: bool,
     pub popover: Option<Box<terminal_menus::Popover>>,
+    /// A popover can name this box.
+    pub anchor_name: bool,
     #[cfg(feature = "shortcut-menu")]
     pub context_popover: Option<String>,
     #[cfg(feature = "shortcut-menu")]
     pub auto_menu: bool,
+    /// A `contextmenu` action.
+    #[cfg(feature = "shortcut-menu")]
+    pub has_context: bool,
     pub dialog_command: Option<(String, String)>,
     pub toggle: bool,
     pub value: Option<String>,
@@ -228,6 +259,7 @@ pub struct TerminalNodeMeta {
     pub aria_busy: bool,
     pub markup_markdown: bool,
     pub has_press: bool,
+    pub mouse_press: bool,
     pub has_hover: bool,
     pub sticky: bool,
     pub has_key: bool,
@@ -464,6 +496,8 @@ fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> bool {
         return false;
     }
     meta.controls = carried_str(row, PropId::AccessibilityControls);
+    meta.interest = carried_str(row, PropId::Interestfor);
+    meta.described_by = carried_str(row, PropId::AccessibilityDescribedBy);
     #[cfg(feature = "shortcut-menu")]
     {
         meta.context_popover = carried_str(row, PropId::ContextPopover);
@@ -490,8 +524,6 @@ fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> bool {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Construct a `CoreEngine` configured for a terminal plan using
     /// `exact_core_link::terminal()` (`StyleColumn::Terminal` + cell-quantized layout).
@@ -720,7 +752,9 @@ where
             };
             let frame = reader.host_frame(row);
             let paint = reader.paint(site.declaration, row, [frame[2], frame[3]]);
-            if preferences(row, paint.as_ref().and_then(|p| p.placeholder)) != prev.preferences
+            let control = self.view.sites.control(site);
+            let colour = paint.as_ref().and_then(|p| p.placeholder);
+            if preferences(row, control, colour) != prev.preferences
                 || carried::markdown_in(row.properties.carried().as_deref()) != prev.markup_markdown
                 || navigation(row) != prev.navigation
                 || carried_str(row, PropId::HeadTitle) != prev.head_title
@@ -735,7 +769,8 @@ where
                 || paint.as_ref().map_or(0, |p| p.object_fit) != prev.object_fit
                 || carried_str(row, PropId::BackgroundMaterial) != prev.background_material
                 || paint.as_ref().and_then(|p| p.glass_tint) != prev.glass_tint
-                || paint.as_ref().and_then(|p| tint(row, p)) != prev.tint
+                || tint(row, paint.as_ref(), prev.image_source.as_deref())
+                    != (prev.tint, prev.tint_role)
                 || paint.as_ref().and_then(|p| p.colour_scope()) != previous.scopes.get(&node_num).copied()
                 || reader.reader_extended(row.id).and_then(|e| e.content_insets()) != previous.insets.get(&node_num).copied()
                 || carried_bool(row, PropId::Destructive) != prev.destructive
@@ -780,10 +815,14 @@ where
                 let (name, args) = match cmd {
                     #[cfg(exact_mac_text_export)]
                     TextExport(..) => continue,
-                    #[cfg(all(exact_native, exact_android_frames))]
-                    ReloadFrame(_) => continue,
+                    #[cfg(all(exact_native, any(exact_android_frames, exact_mac_frames)))]
+                    Frame(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_audio_reports))]
-                    SeekAudio(..) => continue,
+                    SeekMedia(..) => continue,
+                    #[cfg(any(not(exact_core_product), exact_video_picture))]
+                    FloatVideo(_) => continue,
+                    #[cfg(any(not(exact_core_product), exact_reveal_results))]
+                    RevealTicket(..) => continue,
                     // The terminal collects its own scroll commands.
                     Share(_) | SetPageZoom(_) | RevealInsets(..) | TextRange(..)
                     | RemoveAllRanges | ScrollBy(..) | Reveal(..) => continue,
@@ -795,8 +834,8 @@ where
                         ("setWindowOpacity", alloc::vec![value])
                     }
                     Focus(id) => ("focus", text(&id)),
-                    ReplaceText(..) => {
-                        unreachable!("range replacement is only drained on Apple hosts")
+                    ReplaceText(..) | Format(..) => {
+                        unreachable!("text edits are only drained on Apple hosts")
                     }
                     SelectText(id) => ("selectText", text(&id)),
                     Blur => ("blur", Vec::new()),
@@ -934,8 +973,9 @@ where
         };
         let reader = session.reader();
         let mut claimed = alloc::collections::BTreeSet::new();
+        // `eligible` judges inertness, because only the host's companion knows the open dialogs.
         scene
-            .reading_order()
+            .all_reading_order()
             .into_iter()
             .filter_map(|node| {
                 let slot = self.view.numbers.resolve(&reader, node)?;
@@ -944,7 +984,7 @@ where
                 let shortcuts = carried_str(&row, PropId::AccessibilityKeyShortcuts);
                 let help = carried_str(&row, PropId::Title);
                 let command = placement.is_some() || shortcuts.is_some() || help.is_some();
-                if !command || !eligible(node) {
+                if !command || scene.navigation_covered(node) || !eligible(node) {
                     return None;
                 }
                 let item = scene.item(node)?.node;
@@ -976,8 +1016,10 @@ where
     /// Percentages count as none.
     pub fn terminal_padding(&self, node: u32) -> Option<[f32; 4]> {
         let (session, slot) = self.mounted_node(node)?;
-        let style = session.style_reader().computed_style(slot)?.padding;
-        Some(style.map(|edge| crate::carried::spacing(edge).unwrap_or(0.)))
+        let reader = session.style_reader();
+        let style = reader.computed_style(slot)?;
+        let layout = session.core().layout_driver();
+        Some(crate::carried::padding(&style, layout, slot).map(Option::unwrap_or_default))
     }
 
     /// Resolve one current scene node through its compiled declaration.
@@ -1035,7 +1077,8 @@ where
             (Swipeleft | Swiperight | Longpress, [])
             | (Dblclick, [Value::Record(_)])
             | (Transformrelease, [_, _, _, _, _, _])
-            | (Detentrelease | Heightrelease | Panrelease, [_, _]) => {
+            | (Panrelease, [_, _, Value::Record(_)])
+            | (Detentrelease | Heightrelease, [_, _]) => {
                 self.companion_dispatch(node, event, None, args)
             }
             _ => Err("invalid companion gesture".into()),
@@ -1063,7 +1106,7 @@ where
             return Ok(());
         };
         let route = self
-            .focus_route(id, entered)
+            .focus_route(id, entered, None)
             .map_err(|e| format!("invalid focus target: {e:?}"))?;
         for (slot, event, payload) in route {
             if self.focus_listener_live(slot) {
@@ -1206,6 +1249,7 @@ where
         let reader = session.style_reader();
         let raw_reader = session.reader();
         let mut sheets = Vec::new();
+        let mut named = Vec::new();
         let mut last = BTreeMap::<u32, Arc<TerminalNodeMeta>>::new();
         let plain = TerminalNodeMeta::plain();
         use exact_scene::Kind;
@@ -1230,6 +1274,12 @@ where
             }
             meta.href = href(row);
             let carried = carried_metadata(row, &mut meta);
+            if carried {
+                let columns = row.properties.carried();
+                let names = columns.and_then(|c| crate::anchors::names(c.as_ref()));
+                meta.anchor_name = names.as_ref().is_some_and(|[name, _]| name.is_some());
+                named.extend(names.map(|names| (node_num, slot_id, names)));
+            }
             meta.placeholder = string(row, StringProperty::Placeholder);
             meta.value = string(row, StringProperty::Value);
             meta.image_source = string(row, StringProperty::ImageSource);
@@ -1262,11 +1312,20 @@ where
                                 site: site.declaration,
                                 target,
                                 hide,
-                                right: declaration.bindings.iter().any(|id| {
-                                    let b = self.plan.binding(id);
-                                    b.kind == exact_plan::BindingKind::Style
-                                        && b.id == exact_schema::StyleId::PositionArea as u16
-                                }),
+                                anchor: None,
+                                area: declaration
+                                    .bindings
+                                    .iter()
+                                    .find_map(|id| {
+                                        let b = self.plan.binding(id);
+                                        if !b.is_style(exact_schema::StyleId::PositionArea) {
+                                            return None;
+                                        }
+                                        exact_schema::PositionArea::from_name(
+                                            b.direct_text(&self.plan)?.trim(),
+                                        )
+                                    })
+                                    .unwrap_or_default(),
                             }));
                         }
                         meta.has_gesture = meta.dataset.is_some()
@@ -1274,8 +1333,17 @@ where
                     }
                     for h in declaration.handlers.iter() {
                         match self.plan.handler(h).event {
-                            EventKind::Press => meta.has_press = true,
+                            EventKind::Press => {
+                                meta.has_press = true;
+                                meta.mouse_press |= self.plan.takes_record(
+                                    std::iter::once(self.plan.handler(h)),
+                                    0,
+                                    |_| true,
+                                );
+                            }
                             EventKind::Hover => meta.has_hover = true,
+                            #[cfg(feature = "shortcut-menu")]
+                            EventKind::Contextmenu => meta.has_context = true,
                             EventKind::Key => meta.has_key = true,
                             EventKind::Submit => meta.has_submit = true,
                             _ => {}
@@ -1301,7 +1369,7 @@ where
             }
             meta.navigation = navigation(row);
             if meta.has_gesture {
-                meta.scale = paint.as_ref().and_then(|p| p.scale);
+                meta.scale = paint.as_ref().and_then(|p| p.scale).map(|[x, _]| x);
                 let pixel_translation = paint.as_ref().is_none_or(|p| {
                     p.translate_percent.unwrap_or_default() == [0., 0.]
                         && p.translate_z.unwrap_or_default() == 0.
@@ -1313,10 +1381,11 @@ where
             }
             meta.object_fit = paint.as_ref().map_or(0, |p| p.object_fit);
             meta.glass_tint = paint.as_ref().and_then(|p| p.glass_tint);
-            meta.tint = paint.as_ref().and_then(|p| tint(row, p));
+            (meta.tint, meta.tint_role) = tint(row, paint.as_ref(), meta.image_source.as_deref());
             let colour = paint.as_ref().and_then(|p| p.placeholder);
             if carried || colour.is_some() {
-                meta.preferences = preferences(row, colour);
+                let control = site_info.and_then(|(_, site)| self.view.sites.control(site));
+                meta.preferences = preferences(row, control, colour);
             }
             if let Some(opacity) = paint.and_then(|p| p.opacity) {
                 meta.opacity = opacity;
@@ -1364,6 +1433,26 @@ where
                 .and_then(|s| self.view.numbers.held(s))
             {
                 sheets.push(owner);
+            }
+        }
+        let named = named.iter().map(|(node, slot, names)| {
+            let around = exact_core_plan::native_tables::invocation_scope(session.core(), *slot);
+            (*node, names, around)
+        });
+        let parent = |&node: &u32| {
+            let slot = raw_reader.with_resolved(node, |row| row.layout?.parent)??;
+            self.view.numbers.held(slot)
+        };
+        let above = |node| {
+            core::iter::successors(parent(&node), parent).find(|n| {
+                let tag = |m: &Arc<TerminalNodeMeta>| m.semantic_tag.as_deref() == Some("dialog");
+                companion.menu_root(*n) || companion.nodes.get(n).is_some_and(tag)
+            })
+        };
+        for (popover, anchor) in crate::anchors::resolve(&named.collect::<Vec<_>>(), above) {
+            if let Some(meta) = companion.nodes.get_mut(&popover) {
+                let popover = Arc::make_mut(meta).popover.as_mut();
+                popover.into_iter().for_each(|p| p.anchor = Some(anchor));
             }
         }
         for owner in sheets {

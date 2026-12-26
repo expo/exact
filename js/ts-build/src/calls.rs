@@ -67,6 +67,33 @@ pub fn compile(
         build_mode(release),
         env,
         Publication::Shared,
+        None,
+    )
+    .map(|(bytes, _)| bytes)
+}
+
+/// As [`compile`], for a hostless session with a secret store: the bytecode carries the
+/// `secret.keep` lines that neither `auth_secret` nor a `{secret:name}` header reserves.
+pub fn compile_keeping_secrets(
+    dir: &Path,
+    declarations: &str,
+    sources: &[String],
+    env: &PublicEnv,
+    auth_secret: Option<String>,
+    header_secrets: std::collections::BTreeSet<String>,
+) -> Result<Vec<u8>, String> {
+    let reserved = exact_js_admit::secrets::Reservations {
+        auth: auth_secret,
+        headers: header_secrets,
+    };
+    app_bytecode_with_env(
+        dir,
+        declarations,
+        sources,
+        build_mode(false),
+        env,
+        Publication::Shared,
+        Some(&reserved),
     )
     .map(|(bytes, _)| bytes)
 }
@@ -86,6 +113,7 @@ pub fn compile_windows(
         build_mode(release),
         env,
         Publication::Shared,
+        None,
     )?;
     let manifest: BundleManifest = serde_json::from_str(&manifest).map_err(|e| e.to_string())?;
     if manifest.exports.iter().any(|name| name == local::PUMP) {
@@ -101,15 +129,15 @@ pub fn compile_app(
     sources: &[String],
     release: bool,
     env: &PublicEnv,
-    actor: Option<&str>,
+    actor: &[String],
 ) -> Result<Vec<u8>, String> {
-    let publication = if let Some(name) = actor {
-        if !sources.iter().any(|s| s == name) {
-            return Err(format!("dataActor requires app.ts to own `{name}`. Remove the native provider for this source."));
-        }
-        Publication::Actor
-    } else {
+    if let Some(name) = actor.iter().find(|name| !sources.contains(name)) {
+        return Err(format!("dataActor requires app.ts to own `{name}`. Remove the native provider for this source."));
+    }
+    let publication = if actor.is_empty() {
         Publication::Stateless
+    } else {
+        Publication::Actor
     };
     app_bytecode_with_env(
         dir,
@@ -118,6 +146,7 @@ pub fn compile_app(
         build_mode(release),
         env,
         publication,
+        None,
     )
     .map(|(bytes, _)| bytes)
 }

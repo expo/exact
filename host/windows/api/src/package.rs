@@ -1,16 +1,31 @@
 //! `app.exact`: a SHA-256 of the rest, one line of JSON, the plan, its functions, then
 //! its pictures and drawings (LLP 1271.000 D2).
 use crate::{admit, art, protocol, Art, Refusal};
+use exact_core_plan::native_tables::plan_uses_menu_placement;
 use exact_plan::Plan;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-/// A window's content size in layout units.
+/// What kind of window an app opens.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WindowKind {
+    /// A frame that the person can move and resize.
+    #[default]
+    #[serde(skip)]
+    Framed,
+    /// No frame, above every other window and over all displays.
+    Overlay,
+}
+
+/// The sizes are those of the content of a framed window, in layout units.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Window {
+    #[serde(skip_serializing_if = "framed")]
+    pub kind: WindowKind,
     pub width: f64,
     pub height: f64,
     pub min_width: f64,
@@ -19,9 +34,18 @@ pub struct Window {
     pub keep_running: bool,
 }
 
+fn unset(delays: &exact_linux_api::hints::Delays) -> bool {
+    *delays == [None; 2]
+}
+
+fn framed(kind: &WindowKind) -> bool {
+    *kind == WindowKind::Framed
+}
+
 impl Default for Window {
     fn default() -> Self {
         Self {
+            kind: WindowKind::Framed,
             width: 960.,
             height: 720.,
             min_width: 320.,
@@ -32,6 +56,19 @@ impl Default for Window {
 }
 
 impl Window {
+    /// Read `host.windows.window`.
+    fn read(value: &Value) -> Result<Self, String> {
+        let window: Self = serde_json::from_value(value.clone())
+            .map_err(|e| format!("host.windows.window: {e}"))?;
+        let mut sizes = ["width", "height", "minWidth", "minHeight"].into_iter();
+        match sizes.find(|name| !framed(&window.kind) && value.get(name).is_some()) {
+            Some(name) => Err(format!(
+                "Remove host.windows.window.{name}. A window of the kind `overlay` covers all displays."
+            )),
+            None => window.checked(),
+        }
+    }
+
     fn checked(mut self) -> Result<Self, String> {
         for (name, value) in [
             ("width", self.width),
@@ -68,6 +105,9 @@ pub struct App {
     /// Sample rows that the installed copy can edit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local: Option<exact_linux_api::Binding>,
+    /// How long the pointer and the focus rest on a button before its hint opens.
+    #[serde(default, skip_serializing_if = "unset")]
+    pub hints: exact_linux_api::hints::Delays,
     /// The app has functions in app.ts.
     #[serde(default)]
     pub script: bool,
@@ -137,9 +177,7 @@ pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
         return Err("app.name needs 1 to 100 printable characters".into());
     }
     let window = match json.pointer("/host/windows/window") {
-        Some(value) => serde_json::from_value::<Window>(value.clone())
-            .map_err(|e| format!("host.windows.window: {e}"))?
-            .checked()?,
+        Some(value) => Window::read(value)?,
         None => Window::default(),
     };
     let local = match json.pointer("/host/windows/local") {
@@ -157,6 +195,7 @@ pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
         version: json["app"]["version"].as_str().unwrap_or("0.0.0").into(),
         start: json["start_url"].as_str().unwrap_or("/").into(),
         window,
+        hints: exact_linux_api::hints::declared(&json)?,
         dev,
         script: root.join("app.ts").is_file(),
         module: Vec::new(),
@@ -186,8 +225,8 @@ fn device(stem: &str) -> bool {
         || matches!(port, Some("¹" | "²" | "³"))
 }
 
-/// Whether the app needs a folder. Its processes then share one at a time. A window
-/// that a person closed has no taskbar button, so a second start has to find it.
+/// Whether the app needs a folder. Its processes then share one at a time. An overlay and a
+/// window that a person closed have no taskbar button, so a second start has to find them.
 pub fn keeps(app: &App, plan: &Plan) -> bool {
     // A native module can write files of its own there.
     #[cfg(feature = "modules")]
@@ -195,6 +234,8 @@ pub fn keeps(app: &App, plan: &Plan) -> bool {
     #[cfg(not(feature = "modules"))]
     let modules = false;
     app.window.keep_running
+        || !framed(&app.window.kind)
+        || plan_uses_menu_placement(plan, "status")
         || app.local.is_some()
         || modules
         || plan.root_settings_required()
@@ -216,6 +257,9 @@ fn first(refusals: Vec<Refusal>) -> String {
 
 pub fn encode(app: &App, plan: &Plan, art: &Art) -> Result<Vec<u8>, String> {
     let runner = admit(plan, app).map_err(first)?;
+    if app.id == UNNAMED && exact_core_link::reader::web_pages(plan) {
+        return Err("Set app.id in app.json, so that the cookies of the web pages in this app's iframe are its own.".into());
+    }
     let encoded = plan.encode();
     let header = Header {
         protocol: protocol(runner),

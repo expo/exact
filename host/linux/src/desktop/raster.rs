@@ -18,7 +18,7 @@ enum Asset {
 impl Asset {
     fn dimensions(&self) -> (f32, f32) {
         match self {
-            Self::Pixels(p) => (p.width as f32, p.height as f32),
+            Self::Pixels(p) => (p.natural.0 as f32, p.natural.1 as f32),
             #[cfg(feature = "canvas-trial")]
             Self::Canvas(p) => (p.width as f32, p.height as f32),
             Self::Illustration(size, _) => *size,
@@ -30,6 +30,16 @@ enum State {
     Pending(u64),
     Ready(Asset),
     Failed,
+    /// A HEIC or AVIF that this computer cannot decode. Its place stays empty.
+    Undecoded,
+}
+
+/// What became of a picture that was read or fetched.
+pub(super) enum Loaded {
+    /// The pixels, and the upright size of the file they come from.
+    Ready(api::Raster, (u32, u32)),
+    Failed,
+    Undecoded,
 }
 
 #[derive(Clone)]
@@ -56,6 +66,9 @@ pub(super) struct Opening {
     aliases: HashMap<String, String>,
     pub(super) inputs: api::Images,
     items: HashMap<String, Arc<Decoded>>,
+    /// The nodes of pictures in status items.
+    #[cfg(feature = "tray")]
+    icons: Vec<u32>,
 }
 
 impl From<api::Images> for Opening {
@@ -85,6 +98,16 @@ impl From<api::Images> for Opening {
 }
 
 impl Opening {
+    /// The page's paint takes the pixels of a photograph, so the cache keeps a
+    /// status item's own photograph under another name.
+    fn source<'a>(&self, row: &'a ImageNodeRow) -> Name<'a> {
+        #[cfg(feature = "tray")]
+        if self.icons.contains(&row.node) {
+            return format!("{ICON}{}", raster_key(&self.aliases, &row.source)).into();
+        }
+        row.source.as_str().into()
+    }
+
     pub(super) fn prepare(images: api::Images, plan: &exact_plan::Plan, scale: i32) -> Self {
         use exact_core_plan::{direct, literal_value};
         use exact_plan::{BindingKind, BindingsRow, Opcode, StrId};
@@ -125,7 +148,10 @@ impl Opening {
             let (w, h) = (side(StyleId::Width)?, side(StyleId::Height)?);
             let plain = unique && bindings().filter(|b| b.kind == BindingKind::Style).count() == 2;
             if node.arm.is_some() {
-                if plain && !path.ends_with(".svg") && !path.starts_with("symbol:") {
+                let baked = !path.ends_with(".svg")
+                    && !path.starts_with("symbol:")
+                    && !api::heif(inputs.files.get(path)?);
+                if plain && baked {
                     let bytes = inputs.files.remove(path)?;
                     opening
                         .conditional
@@ -154,6 +180,7 @@ pub(super) struct Cache {
     events: Sender<Action>,
     serial: u64,
     pending: usize,
+    codec: heif::Codec,
 }
 
 pub(super) struct Photo {
@@ -161,6 +188,14 @@ pub(super) struct Photo {
     pub(super) failed: bool,
     fit: u32,
 }
+
+#[cfg(feature = "tray")]
+type Name<'a> = std::borrow::Cow<'a, str>;
+#[cfg(not(feature = "tray"))]
+type Name<'a> = &'a str;
+
+/// No source starts with this.
+const ICON: char = '\0';
 
 // Alias only the stored pixels. Nodes and results keep the source from the plan.
 fn raster_key<'a>(aliases: &'a HashMap<String, String>, source: &'a str) -> &'a str {
@@ -179,7 +214,26 @@ impl Cache {
             events,
             serial: 0,
             pending: 0,
+            codec: Default::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub fn with_codec(
+        inputs: impl Into<Opening>,
+        events: Sender<Action>,
+        codec: heif::Codec,
+    ) -> Self {
+        Self {
+            codec,
+            ..Self::new(inputs, events)
+        }
+    }
+
+    #[cfg(feature = "tray")]
+    pub fn icons<'a>(&mut self, nodes: impl Iterator<Item = &'a u32>) {
+        self.opening.icons.clear();
+        self.opening.icons.extend(nodes);
     }
 
     #[cfg(feature = "commands")]
@@ -217,10 +271,10 @@ impl Cache {
             let loaded = if row.kind == 2 {
                 drawings.contains_key(&row.node)
             } else {
-                let source = raster_key(&self.opening.aliases, &row.source);
-                match self.current.get(source) {
+                let source = self.opening.source(row);
+                match self.current.get(raster_key(&self.opening.aliases, &source)) {
                     Some(State::Ready(_)) => true,
-                    Some(State::Failed) => false,
+                    Some(State::Failed | State::Undecoded) => false,
                     _ => continue,
                 }
             };
@@ -244,10 +298,17 @@ impl Cache {
         changes
     }
 
-    pub fn finish(&mut self, url: String, serial: u64, image: Option<api::Raster>) {
+    pub fn finish(&mut self, url: String, serial: u64, image: Loaded) {
         self.pending -= 1;
         if matches!(self.current.get(&url),Some(State::Pending(s)) if *s==serial) {
-            let state = self.decoded(image.map(Decoded::new));
+            let state = match image {
+                Loaded::Ready(raster, natural) => {
+                    let pixels = (raster.width, raster.height, prepare(raster.rgba));
+                    self.decoded(Some(Decoded::sized(pixels, natural)))
+                }
+                Loaded::Failed => State::Failed,
+                Loaded::Undecoded => State::Undecoded,
+            };
             self.current.insert(url, state);
         }
     }
@@ -272,16 +333,20 @@ impl Cache {
     }
 
     fn start(&mut self, http: &impl Http, url: &str, scratch: &mut Option<ImageSurface>) {
-        let url = raster_key(&self.opening.aliases, url);
-        if self.current.contains_key(url) {
+        let key = raster_key(&self.opening.aliases, url);
+        if self.current.contains_key(key) {
             return;
         }
-        let initial = self.opening.items.remove(url).or_else(|| {
+        let own = key.strip_prefix(ICON).filter(|_| cfg!(feature = "tray"));
+        let url = own.unwrap_or(key);
+        let prepared = own.is_none().then(|| self.opening.items.remove(url));
+        let initial = prepared.flatten().or_else(|| {
             self.opening
                 .inputs
                 .take_initial_pixels(url, None, prepare)
                 .map(Decoded::native)
         });
+        let packaged = self.opening.inputs.files.get(url);
         let state = if let Some(image) = initial {
             let state = self.decoded(Some(image));
             if let (true, State::Ready(Asset::Pixels(p))) = (self.opening.fixed_tree, &state) {
@@ -294,7 +359,7 @@ impl Cache {
         } else if let Some((fit, bytes)) = self.opening.conditional.get(url) {
             let small = Decoded::conditional(bytes, *fit, scratch);
             self.decoded(small.or_else(|| Decoded::installed(bytes)))
-        } else if let Some(data) = self.opening.inputs.files.get(url) {
+        } else if let Some(data) = packaged.filter(|data| !api::heif(data)) {
             if url.ends_with(".svg") {
                 api::illustration(data).map_or(State::Failed, |(size, record)| {
                     let graphic = vector::Graphic::illustration(record);
@@ -303,27 +368,31 @@ impl Cache {
             } else {
                 self.decoded(Decoded::installed(data))
             }
-        } else if self.permits(url) {
+        } else if packaged.is_some() || self.permits(url) {
             if self.pending >= 4 {
                 return;
             }
             self.serial += 1;
             let serial = self.serial;
-            let tx = self.events.clone();
-            let name = url.to_owned();
-            let receive = move |image| {
-                let _ = tx.send(Action::Image(name, serial, image));
+            let load = heif::Load {
+                source: key.to_owned(),
+                serial,
+                codec: self.codec.clone(),
+                events: self.events.clone(),
             };
+            let held = packaged.cloned().map(|bytes| {
+                let read: heif::Read = Box::new(move || Some(bytes));
+                (api::PACKAGED_EDGE, read)
+            });
             #[cfg(feature = "commands")]
-            let started = if let Some(preview) = self.imports.previews.get(url).cloned() {
-                thread::Builder::new()
-                    .spawn(move || receive(preview.decode()))
-                    .is_ok()
-            } else {
-                http.image(url.to_owned(), Box::new(receive))
+            let held = held.or_else(|| {
+                let preview = self.imports.previews.get(url)?.clone();
+                Some((heif::EDGE, Box::new(move || preview.read()) as _))
+            });
+            let started = match held {
+                Some((edge, read)) => load.spawn(edge, read),
+                None => http.image(url.to_owned(), Box::new(move |bytes| load.fetched(bytes))),
             };
-            #[cfg(not(feature = "commands"))]
-            let started = http.image(url.to_owned(), Box::new(receive));
             if started {
                 self.pending += 1;
                 State::Pending(serial)
@@ -333,7 +402,7 @@ impl Cache {
         } else {
             State::Failed
         };
-        self.current.insert(url.to_owned(), state);
+        self.current.insert(key.to_owned(), state);
     }
 
     pub fn resolve(
@@ -345,14 +414,20 @@ impl Cache {
     ) -> (HashMap<u32, Photo>, Vec<ImageSize>) {
         let mut held = rows
             .iter()
-            .map(|r| raster_key(&self.opening.aliases, &r.source))
+            .map(|row| -> Name {
+                #[cfg(feature = "tray")]
+                if self.opening.icons.contains(&row.node) {
+                    return self.opening.source(row);
+                }
+                raster_key(&self.opening.aliases, &row.source).into()
+            })
             .collect::<std::collections::HashSet<_>>();
         self.displayed.retain(|&(node, generation), _| {
             scene
                 .item(node)
                 .is_some_and(|it| it.node.generation == generation)
         });
-        held.extend(self.displayed.values().map(String::as_str));
+        held.extend(self.displayed.values().map(|url| Name::from(url.as_str())));
         self.current.retain(|url, _| held.contains(url.as_str()));
         let mut displayed = HashMap::new();
         let mut photos = HashMap::new();
@@ -365,8 +440,9 @@ impl Cache {
             let (width, height) = if row.kind == 2 {
                 (symbol, symbol)
             } else {
-                self.start(http, &row.source, &mut scratch);
-                let source = raster_key(&self.opening.aliases, &row.source);
+                let source = self.opening.source(row);
+                self.start(http, &source, &mut scratch);
+                let source = raster_key(&self.opening.aliases, &source);
                 let state = self.current.get(source);
                 let key = (row.node, item.node.generation);
                 // Keep the last good picture while its replacement is pending
@@ -439,6 +515,8 @@ type Prepared = (Option<ImageSurfaceDataOwned>, ImageSurfaceDataOwned, bool);
 struct Decoded {
     width: u32,
     height: u32,
+    /// The size of the file, which can be larger than its reduced pixels.
+    natural: (u32, u32),
     bytes: usize,
     pixels: Mutex<Option<Vec<u8>>>,
     encoded: Option<Arc<Vec<u8>>>,
@@ -459,18 +537,37 @@ impl Decoded {
             .map(Self::native)
     }
 
+    #[cfg(test)]
     fn new(p: api::Raster) -> Arc<Self> {
         Self::native((p.width, p.height, prepare(p.rgba)))
     }
 
-    fn native((width, height, data): (u32, u32, Vec<u8>)) -> Arc<Self> {
+    fn native(pixels: (u32, u32, Vec<u8>)) -> Arc<Self> {
+        let natural = (pixels.0, pixels.1);
+        Self::sized(pixels, natural)
+    }
+
+    fn sized((width, height, data): (u32, u32, Vec<u8>), natural: (u32, u32)) -> Arc<Self> {
         Arc::new(Self {
             width,
             height,
+            natural,
             bytes: data.len(),
             pixels: Mutex::new(Some(data)),
             ..Self::default()
         })
+    }
+
+    #[cfg(feature = "tray")]
+    fn copy(&self) -> Self {
+        Self {
+            width: self.width,
+            height: self.height,
+            natural: self.natural,
+            bytes: self.bytes,
+            pixels: Mutex::new(self.pixels.lock().unwrap().clone()),
+            ..Self::default()
+        }
     }
 
     // Return working pixels and mounted thumbnails to the kernel at last use.
@@ -517,6 +614,7 @@ impl Decoded {
         let image = Self {
             width,
             height,
+            natural: (width, height),
             bytes,
             encoded: Some(data.clone()),
             ..Self::default()
@@ -628,6 +726,15 @@ impl Decoded {
         let painted = hit.is_some_and(|s| paint(s).is_ok());
         source.preview.set(second);
         painted
+    }
+
+    /// Paint in the coordinates of the file, whose pixels can be fewer.
+    fn paint_natural(&self, cr: &Context, source: &Pattern) -> Result<(), Error> {
+        cr.scale(
+            f64::from(self.natural.0) / f64::from(self.width),
+            f64::from(self.natural.1) / f64::from(self.height),
+        );
+        self.paint(cr, source).map(|_| ())
     }
 
     fn paint<'a>(&self, cr: &Context, source: &'a Pattern) -> Result<&'a SurfacePattern, Error> {
@@ -777,7 +884,7 @@ impl Photo {
             cr.clip();
             match image {
                 Asset::Pixels(p) => {
-                    let _ = p.paint(cr, source.as_ref().unwrap());
+                    let _ = p.paint_natural(cr, source.as_ref().unwrap());
                 }
                 #[cfg(feature = "canvas-trial")]
                 Asset::Canvas(p) => {
@@ -794,9 +901,31 @@ impl Photo {
     }
 }
 
-#[cfg(feature = "wayland-desktop")]
+#[cfg(any(feature = "wayland-desktop", feature = "tray"))]
 impl Photo {
+    /// The whole picture in squares with these sides. The page's own paint takes
+    /// the pixels of a photograph, so this one needs a photograph of `icons`.
+    #[cfg(feature = "tray")]
+    pub fn icons(&self, sides: [i32; 2], dark: bool, ink: gdk::RGBA) -> Vec<tray::Pixels> {
+        let asset = match &self.asset {
+            Some(Asset::Pixels(p)) => Some(Asset::Pixels(Arc::new(p.copy()))),
+            other => other.clone(),
+        };
+        let whole = Self {
+            asset,
+            failed: self.failed,
+            fit: 2,
+        };
+        let mut sources = Sources::default();
+        let mut one = |side| {
+            let size = (side, side);
+            tray::pixels(whole.compose(size, size, &mut sources, dark, ink)?)
+        };
+        sides.into_iter().filter_map(&mut one).collect()
+    }
+
     /// Both would paint the same pixels at the same size.
+    #[cfg(feature = "wayland-desktop")]
     pub fn same(&self, other: &Self) -> bool {
         let shared = match (&self.asset, &other.asset) {
             (Some(Asset::Pixels(a)), Some(Asset::Pixels(b))) => Arc::ptr_eq(a, b),
@@ -832,7 +961,7 @@ impl Photo {
             cr.rectangle(0., 0., iw, ih);
             cr.clip();
             match asset {
-                Asset::Pixels(p) => drop(p.paint(&cr, &sources.for_image(p, device)).ok()?),
+                Asset::Pixels(p) => p.paint_natural(&cr, &sources.for_image(p, device)).ok()?,
                 #[cfg(feature = "canvas-trial")]
                 Asset::Canvas(_) => return None,
                 Asset::Illustration(_, graphic) => graphic.draw(&cr, iw, ih, dark, ink).ok()?,

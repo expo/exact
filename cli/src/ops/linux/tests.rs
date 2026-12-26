@@ -127,8 +127,11 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         Regions,
         Script,
         MotionWindow(Window::Script),
+        ScriptHttp,
+        MotionWindow(Window::ScriptHttp),
         Facts,
         TimedFacts,
+        TimedCommands,
         Queries,
         Activities,
         ActivityQueries,
@@ -185,6 +188,7 @@ fn seeded_dev_closes_a_window_that_saves_before_it_opens_the_next() {
     use crate::ops::stage::Product as _;
     for keeps in [false, true] {
         let product = super::Product {
+            read: Default::default(),
             dir: tempfile::tempdir().unwrap(),
             package: None,
             provider: exact_linux_api::Provider::Script,
@@ -204,6 +208,36 @@ fn seeded_account_notes_uses_checked_typescript_imports() {
     notebook_script("release", "exact-linux-account-script");
 }
 
+#[test]
+fn seeded_a_package_that_sends_from_typescript_needs_certificates() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name, text| std::fs::write(dir.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.sends","name":"Sends"}}"#,
+    );
+    write(
+        "app.contract",
+        "component App:\n  mutation reply as shape string\n  action go:\n    send reply = ask()\n  view:\n    button \"Ask\" press=go\n",
+    );
+    for (code, sends) in [
+        ("export const ask = (): string => \"\";", false),
+        (
+            "import { fetch } from \"exact:http\";\nexport const grants = \"net.fetch https://a.test\";\nexport const ask = (): string => String(fetch(\"https://a.test/\", {}).status);",
+            true,
+        ),
+    ] {
+        write("app.ts", code);
+        let (app, plan, _) = super::compile(dir.path(), false, None).unwrap();
+        assert_eq!(app.provider(&plan).app_http(), sends);
+        let depends = super::debian_dependencies(&app, &plan, false);
+        assert_eq!(depends.contains("ca-certificates"), sends, "{depends}");
+    }
+}
+
 fn notebook_script(path: &str, runner: &str) {
     use std::fs;
     let dir = tempfile::tempdir().unwrap();
@@ -220,13 +254,10 @@ fn notebook_script(path: &str, runner: &str) {
         )
         .replace("    column gap=8:", "    column gap=8:\n      text summary");
     fs::write(root.join("app.contract"), &source).unwrap();
-    fs::write(
-        root.join("app.ts"),
-        r#"import type { TypeScriptSources } from "./app.contract";
+    let script = r#"import type { TypeScriptSources } from "./app.contract";
 import { preview } from "./preview";
-export const heading: TypeScriptSources["heading"] = preview;"#,
-    )
-    .unwrap();
+export const heading: TypeScriptSources["heading"] = preview;"#;
+    fs::write(root.join("app.ts"), script).unwrap();
     let build = || super::compile(root, false, None);
     let module = root.join("preview.ts");
     let preview = "export const preview = (s: string) => s.trim();";
@@ -244,6 +275,13 @@ export const heading: TypeScriptSources["heading"] = preview;"#,
     assert_eq!(presenter.runner(), runner);
     assert!(super::needs_verification(presenter, false));
     assert!(!super::can_prelaunch(presenter));
+    let sends = r#"import { fetch } from "exact:http";
+export const grants = "net.fetch https://a.test";
+export const heading = (s: string) => s + fetch("https://a.test/", {}).status;"#;
+    fs::write(root.join("app.ts"), sends).unwrap();
+    let refusal = build().err().unwrap();
+    assert!(refusal.contains("without a collection"), "{refusal}");
+    fs::write(root.join("app.ts"), script).unwrap();
     fs::write(
         &module,
         "export const preview = (s: string): string => s.length;",
@@ -366,6 +404,26 @@ fn seeded_collection_reminder_checks_menus_and_shortcuts() {
 }
 
 #[test]
+fn seeded_an_app_with_a_native_module_may_have_context_menus() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("app.json"), r#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#).unwrap();
+    std::fs::write(
+        root.join("app.contract"),
+        r#"use cancelLocal from "@exact/notifications"
+component Notes:
+  action clear:
+    cancelLocal(id="one")
+  view:
+    text "Reminder" contextmenu=clear
+"#,
+    )
+    .unwrap();
+    let (app, plan, _) = super::compile(root, false, None).unwrap();
+    assert_eq!(app.provider(&plan), super::api::Provider::Providers);
+}
+
+#[test]
 fn seeded_linux_reminder_presenters_match_the_sdk() {
     use std::fs;
     for (collection, script, lock) in [
@@ -439,4 +497,48 @@ fn seeded_linux_reminder_presenters_match_the_sdk() {
             );
         }
     }
+}
+
+#[test]
+fn seeded_only_a_package_with_a_photo_recommends_its_decoders() {
+    let mut images = exact_linux_api::Images::default();
+    images.files.insert("assets/a.png".into(), vec![]);
+    assert_eq!(super::recommends(&images), "");
+    images.files.insert("assets/a.heic".into(), vec![]);
+    let line = super::recommends(&images);
+    assert!(line.starts_with("Recommends: heif-gdk-pixbuf, ") && line.ends_with('\n'));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn seeded_the_debian_package_has_the_rust_providers() {
+    let made = tempfile::tempdir().unwrap();
+    let library = "exact_module_meter.so";
+    for file in ["app", "app.exact", library] {
+        std::fs::write(made.path().join(file), file).unwrap();
+    }
+    let app = exact_linux_api::App {
+        id: "example.meter".into(),
+        name: "Meter".into(),
+        dev: false,
+        world: None,
+        regions: None,
+        workspace: None,
+        binding: None,
+        payload: None,
+        images: Default::default(),
+        vectors: Default::default(),
+        hint_delays: Default::default(),
+    };
+    let package = super::debian(made.path(), &app, "1", "libc6", false).unwrap();
+    let list = std::process::Command::new("dpkg-deb")
+        .arg("--contents")
+        .arg(package)
+        .output()
+        .unwrap();
+    let list = String::from_utf8(list.stdout).unwrap();
+    assert!(
+        list.contains(&format!("/example.meter/{library}")),
+        "{list}"
+    );
 }

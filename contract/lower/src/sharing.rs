@@ -45,6 +45,7 @@ impl Hasher for FnvHasher {
 pub(crate) const MAX_SHARED_DEPTH: usize = 48;
 
 pub(super) struct Sharing<'a> {
+    pub(super) mutation_arms: BTreeSet<u32>,
     pub(super) state_owners: &'a [Owner],
     thunks: &'a [Thunk],
     by_inst_span: HashMap<(u32, Span), Vec<usize>, FnvBuildHasher>,
@@ -52,9 +53,11 @@ pub(super) struct Sharing<'a> {
     rows: Vec<Option<(DerivesId, Ty, usize)>>,
     active: BTreeSet<usize>,
     body_depths: Vec<usize>,
+    pub properties: crate::var_tokens::Properties,
     pub root_scope: Scope,
     pub arm: Option<ArmsId>,
     pub instance: u32,
+    instances: &'a [contract_syntax::inline::Instance],
     pub regions: BTreeMap<u32, u32>,
     parents: Vec<Option<u32>>,
     pub(super) svg_arm_owners: BTreeSet<u32>,
@@ -102,6 +105,7 @@ impl<'a> Sharing<'a> {
         let max_bucket = by_inst_span.values().map(Vec::len).max().unwrap_or(0);
         Self {
             svg_fold: SvgFold::default(),
+            mutation_arms: BTreeSet::new(),
             state_owners: &ex.owners,
             thunks,
             by_inst_span,
@@ -109,9 +113,11 @@ impl<'a> Sharing<'a> {
             rows: vec![None; thunks.len()],
             active: BTreeSet::new(),
             body_depths: Vec::new(),
+            properties: Default::default(),
             root_scope: Scope::default(),
             arm: None,
             instance: 0,
+            instances: &ex.instances,
             regions: ex.region_instances.clone(),
             parents: ex.instances.iter().map(|i| i.parent).collect(),
             svg_arm_owners: ex
@@ -130,6 +136,12 @@ impl<'a> Sharing<'a> {
             },
         }
     }
+
+    /// Where a message places the node being lowered: `` in `Name` ``.
+    pub fn component(&self) -> String {
+        let component = self.instances.get(self.instance as usize);
+        component.map_or(String::new(), |i| format!(" in `{}`", i.component))
+    }
 }
 
 enum Placed {
@@ -142,11 +154,11 @@ enum Placed {
 }
 
 // A later header can be first only if the preceding siblings can all be empty.
-fn always_has_content(node: &Node) -> bool {
-    let content = |nodes: &[Node]| nodes.iter().any(always_has_content);
+fn always_has_content(node: &Node, components: &crate::components::Compiled<'_>) -> bool {
+    let content = |nodes: &[Node]| nodes.iter().any(|n| always_has_content(n, components));
     match node {
         Node::Element { .. } => !crate::warnings::metadata(node),
-        Node::Use { .. } => true,
+        Node::Use { name, .. } => components.view(name).is_none_or(content),
         Node::WithStyle { body, .. } | Node::Let { body, .. } => content(body),
         Node::When {
             then, otherwise, ..
@@ -240,7 +252,7 @@ impl Lowerer<'_> {
     fn pass_bar(&mut self, previous: &Node) -> bool {
         match &mut self.nav_place {
             crate::routes::NavPlace::InRoute { bar_child, .. }
-                if *bar_child && always_has_content(previous) =>
+                if *bar_child && always_has_content(previous, &self.components) =>
             {
                 *bar_child = false;
                 true

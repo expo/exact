@@ -317,6 +317,32 @@ pub struct OperationDecl {
     pub doc: String,
 }
 
+impl OperationDecl {
+    /// An operation that a resource can repeat, and that asks for nothing.
+    pub fn reading(name: &str, slice: &str, args: Vec<FieldDecl>, result: TypeRef) -> Self {
+        Self {
+            name: name.into(),
+            slice: slice.into(),
+            args,
+            result,
+            affinity: ExecutionAffinity::Pool,
+            read_only: true,
+            contention: ContentionPolicy::Busy,
+            sync_from_owner: false,
+            requires_foreground: false,
+            requires_user_activation: false,
+            retain_lease_across_callbacks: false,
+            durable: None,
+            errors: vec![],
+            resources: vec![],
+            coordinators: vec![],
+            callbacks: vec![],
+            grants: vec![],
+            doc: String::new(),
+        }
+    }
+}
+
 const fn default_contention() -> ContentionPolicy {
     ContentionPolicy::Queue
 }
@@ -343,6 +369,17 @@ pub struct StreamDecl {
     pub grants: Vec<GrantSpec>,
     #[serde(default)]
     pub doc: String,
+}
+
+impl StreamDecl {
+    /// The stream as a call. It answers with the last value when the stream ends.
+    pub fn call(&self) -> OperationDecl {
+        let (args, item) = (self.args.clone(), self.item.clone());
+        OperationDecl {
+            grants: self.grants.clone(),
+            ..OperationDecl::reading(&self.name, &self.slice, args, item)
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -450,13 +487,11 @@ pub enum BundleContribution {
         name: String,
         value: String,
     },
-    AndroidActivity {
-        name: String,
-        config_changes: Option<String>,
-        launch_mode: Option<String>,
-        theme: Option<String>,
+    /// An attribute of the application element, such as its layout direction.
+    AndroidApplication {
+        attribute: String,
+        value: String,
     },
-    AndroidSupportsRtl,
     AndroidComponent(android::Component),
     AndroidForegroundService {
         service_type: String,
@@ -1123,7 +1158,7 @@ impl ModuleSchema {
     ) {
         let mut vseen = BTreeSet::new();
         for v in &self.views {
-            let tag = self.kind == ModuleKind::AppLocal && v.name.contains('-') && is_slug(&v.name);
+            let tag = v.name.contains('-') && is_slug(&v.name);
             if !(is_ident(&v.name) || tag) || !vseen.insert(v.name.as_str()) {
                 errors.push(SchemaError {
                     code: "module.schema.view",

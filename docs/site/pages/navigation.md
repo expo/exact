@@ -56,10 +56,14 @@ component Mail:
               text m.subject
 
 component Message(id: string):
+  action leave:
+    nav = back(nav)
   view:
     column testId="message" position="absolute" inset=0:
-      header padding="8px 16px":
-        text "Message" role="heading" aria-level=2
+      header display="flex" align-items="center" gap=8 padding="8px 16px":
+        button id="back" press=leave aria-label="Back" testId="back":
+          image "symbol:back"
+        text "Message" role="heading" aria-level=2 flex=1
       for m in mails().filter(x => x.id == id) key=m.id:
         text `${m.from}: ${m.subject}` padding=16 testId="body"
 
@@ -98,28 +102,107 @@ Put a `header` first in the route's component, after an optional `head`. Give it
 | In the header | On iOS and macOS |
 | --- | --- |
 | The heading | The title. On iOS, `aria-level=1` is a large title and any other level a small one. macOS has one size. |
-| Buttons and links before the heading | Items on the leading side |
+| On a pushed screen, the control that [`navigationBack`](#going-back) names | The platform's Back button, which presses that control. With no such control, the platform adds its own. |
+| Other buttons and links before the heading | Items on the leading side |
 | The same after the heading | Items on the trailing side |
 | `role="status"` text | An item on the corresponding side on iOS. The Mac toolbar skips it. |
-| The first other text after the heading | The subtitle on iOS 26 and later |
+| The first other text after the heading | The subtitle, on macOS and on iOS 26 and later |
 | The first `input type="search"` | The search field |
 | The first `role="tablist"` | A segmented control in place of the title |
 
-The web keeps the header at the top of the page, and Android and Linux draw it as you wrote it.
+The web keeps the header at the top of the page, and Android and Linux draw it as you wrote it. None of them adds a Back button, so write one in each pushed screen, as `Message` does above. Without it, a person on Android has only the system gesture. Beside the inbox in a wide window, the same control closes the message.
 
 - `exact check` warns [`lower-header-unplaced`](#warnings-and-refusals) for anything else in the header, such as a second search field. iOS leaves it out.
 - To let a large title shrink as the list scrolls, set `navigationScroll` on the route's outer element to the `id` of the `scroll` or `list`.
-- A pushed screen with no `header` still gets a bar with a Back button. The first screen of a stack gets none.
+- In an iOS app with `viewport-fit="cover"`, a vertical `scroll` or `list` that reaches under the bar starts its content below it, and a short page bounces. Content exactly as tall as its `scroll`, for example with `min-height="100%"`, starts under the bar. Set `navigationScroll` to move it below.
+- To be told when a refactor takes the bar away, add `requires="navigation-bar"` to the `header`, for example in a component that your screens share. `exact check` then refuses the header with the reason, such as a view that comes before it. The attribute adds nothing to the app.
+- On iOS and macOS, a pushed screen with no `header` still gets a bar with a Back button. The first screen of a stack gets none.
+- A `header` in the navigation root, beside the screens, is no bar. Every host draws it as you wrote it, and it stays when the screen changes. On iOS, it starts below the navigation bar of the current screen. With `viewport-fit="cover"` on the root, or `navigationBar="transparent"` on that screen, the bar takes no space from the root, so a header at the top overlaps it. To show only the shared header, set `navigationBar="none"` on the screens.
+
+### Offer recent searches on macOS
+
+Write `-exact-menu="search"` on a button to list it in the menu of the search field's magnifying glass. The app keeps the list of queries, so it decides what is worth repeating:
+
+```contract
+routes nav:
+  home "/"
+
+component App:
+  state query = ""
+  state recent: string[10] = []
+  action find(value: string):
+    query = value
+  action search:
+    if query.trim() != "":
+      recent = recent.filter(q => q != query).prepend(query, 10)
+  action forget:
+    recent = []
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationBar="auto":
+          header:
+            h1 "Cards"
+            input type="search" value=query input=find submit=search aria-label="Search cards" placeholder="Search"
+            for q in recent key=q:
+              button q -exact-menu="search" press=find(q)
+            if recent.length > 0:
+              button "Clear Recent Searches" -exact-menu="separator search" press=forget
+          text `Cards matching ${query}`
+```
+
+On macOS, a button in the `header` shows only in that menu, and a button in the page shows in both places. The other hosts draw the buttons where you write them. For an app that also runs on a phone, put them in the page, for example while the query is empty.
+
+### Put actions and search at the bottom
+
+On iOS, the buttons of a toolbar row at the end of the route become the platform's bottom toolbar. Put an `input type="search"` between them to choose where search goes:
+
+```contract
+routes nav:
+  home "/"
+
+component App:
+  state query = ""
+  state filtered = false
+  action search(value: string):
+    query = value
+  action filter:
+    filtered = !filtered
+  action add:
+    query = ""
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationScroll="cards" flex=1 min-height=0:
+          header:
+            h1 "Cards"
+          scroll id="cards" flex=1 min-height=0:
+            text `Cards matching ${query}`
+          row role="toolbar" toolbarPlacement="bottom" aria-label="Card actions":
+            button "Filter" press=filter aria-pressed=filtered
+            input type="search" value=query input=search aria-label="Search cards" placeholder="Search"
+            button "Add" press=add
+```
+
+On iOS 26 and later, an iPhone shows search as a field or a button to fit the width. The other actions leave while a person searches and return on Cancel. On iPad, inside a tab and on earlier versions, the search field is in the navigation bar and the buttons stay at the bottom.
+
+The row must be the last child of the route's outer element, and the screen needs a navigation bar. Use one search field for each screen, here or in the `header`. The web, macOS and Android draw the row where you wrote it. Linux and Windows refuse `toolbarPlacement`.
 
 ### Hide the bar or make it clear
 
-`navigationBar` on the route's outer element takes one of three values:
+`navigationBar` on the route's outer element takes one of five values:
 
 | Value | Result |
 | --- | --- |
 | `auto` | The platform's bar. This is the default. |
 | `none` | No bar. iOS and Android draw your `header` in the page, and the iOS edge swipe still goes back. Linux hides the `header`. |
-| `transparent` | A clear bar over the top of the scrolling content, for a screen that starts with a photo. |
+| `transparent` | A clear bar over the top of the scrolling content, for a screen that starts with a photo. The background returns as the content scrolls. |
+| `clear` | The title and buttons without a background, also while the content scrolls behind them, for a reading screen. |
+| `opaque` | A background behind the title and buttons, also at the top of the content. |
+
+From iOS 26 an `opaque` bar has no background behind a large title, because UIKit would draw it over the title. It appears when the title shrinks. For a background from the start, give the heading a small title, such as `aria-level=2`.
+
+`clear` and `opaque` change the iOS bar. Android, the web and macOS show your `header` as with `auto`, and Linux draws it without its background for `clear`.
 
 A `chrome` block in the route's component sets the same things in one place:
 
@@ -171,9 +254,48 @@ component Albums:
 
 `title` is the document's title, `bar` is `navigationBar`, and `tab-bar = false` hides the tabs while this screen shows. `scroll-edge = primary` names the screen's first vertical `scroll` or `list` as its `navigationScroll`.
 
+### Grow a screen out of what was pressed
+
+On iOS 18 and later and on Android, a new screen can grow out of the photo or card that opened it. Set `navigationSource` on the route's outer element to the `id` of that element:
+
+```contract
+routes nav:
+  home "/" Photos
+  photo "/photo/:id" Photo
+
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%" position="relative":
+      outlet
+
+component Photos:
+  view:
+    column position="absolute" inset=0:
+      header padding=16:
+        text "Photos" role="heading" aria-level=1
+      for n in ["1", "2", "3", "4"] key=n:
+        link `Photo ${n}` id=`photo-${n}` href=path("photo", n) width="8rem" height="6rem"
+
+component Photo(id: string):
+  action leave:
+    nav = back(nav)
+  view:
+    column navigationSource=`photo-${id}` position="absolute" inset=0:
+      header display="flex" align-items="center" gap=8 padding=16:
+        button id="back" press=leave aria-label="Back":
+          image "symbol:back"
+        text `Photo ${id}` role="heading" aria-level=2 flex=1
+```
+
+The element must be on the screen right below. On iOS, Back returns the screen to it, and a person can also pinch the screen or drag it down. On Android, Back moves as it does everywhere else.
+
+A screen opens as usual when the element is missing or when the person has asked for less motion. On Android this also goes for an element that is scrolled out of sight, and for a screen with a text field, a video or a native view. On iOS, a screen whose element is out of sight zooms from the middle, and a `modal` zooms only the screens after its first. The web, macOS, Linux and Windows open every screen as usual.
+
 ### Going back
 
 Back removes the top screen and does nothing on the first one. iOS adds the edge swipe, macOS a toolbar button, Android its system gesture, and Linux the Back key, Alt+Left and Escape.
+
+A screen under another one stays mounted and its values stay up to date. Nobody can press or type there, but a [module's view](../../@main/modules/AUTHORING.md#build-a-widget) on it can still send its events.
 
 `navigationBack="back"` on the root names a control by its `id`. While that control is on screen, Back presses it instead, so Back and Cancel do the same thing in the example's compose screen. The value is an `id`, not the name of an action: `lower-navigation-back-id` warns when nothing has it.
 
@@ -181,7 +303,13 @@ On Android, Back on the first screen of any tab leaves the app.
 
 On the web, Back and Forward put the page and each `scroll`, `list` or `overflow="auto"` box where the reader left it. Write `scroll-restoration="manual"` on a box that your app places itself, such as a carousel with a bound `scrollLeft`.
 
-On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. The Linux host refuses the word. On the other platforms it changes nothing.
+Within the same web document, Back and Forward also return focus to the control that had it, such as the link that opened the next page. If that control is gone, hidden or disabled, focus moves to the page's first heading.
+
+To link to a part of a page, give the part an `id`, as in `h2 "Install" id="install"`, and write `link "Install" href="/guide#install"`. On a standalone web page or an embedded app with document history, the link scrolls the window and any scroll box around the part, if the part is there when the page opens. For a part that appears later, such as with its data, read `fragment(top(nav))` in the view. The page then scrolls when the part appears, unless the reader clicks, types or scrolls first.
+
+Back and Forward within the same document use the reader's saved position instead of the part. A reload does too, unless the app reads `fragment(top(nav))`: it then goes to the part again.
+
+On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. On the other platforms the word changes nothing.
 
 ## Tabs
 
@@ -197,12 +325,15 @@ A tab bar is native on iOS and on macOS, but each asks for different content:
 | macOS | A row of at least two text-only tabs becomes an `NSSegmentedControl` when the row and its buttons have no background, border, key action or hover action. |
 | Web, Android, Linux | Never. The row is drawn as you wrote it. |
 
-So the example has a native tab bar on iOS and a drawn row on the Mac. Without the images it is the other way around. On an iPad the tabs stay in a bar: there is no sidebar.
+So the example has a native tab bar on iOS and a drawn row on the Mac. Without the images it is the other way around.
 
 - Text inside a box in a tab, such as `row: text "3"`, is its badge on iOS.
 - `rel="search"` marks one tab as the search tab on iOS 18 and later.
 - `appearance="none"` on the `tablist` keeps your own drawing on iOS.
+- `toolbarPlacement="sidebar-adaptable"` on the `tablist` lets a person turn the tab bar of a wide iPad window into a sidebar and back, on iOS 18 and later. iPadOS picks the one that shows first. The selected tab and the screens in it stay, also if other tabs come, go or change their names. A narrow window and an iPhone keep the ordinary bar.
 - To hide a tab, set `display="none"` on it. An `if` around it changes which tabs exist.
+
+A sidebar needs iOS. The Mac accepts the word and keeps the row. The web, Android, Linux and Windows refuse it, so an app for them too writes `toolbarPlacement=(page.platform == "ios" ? "sidebar-adaptable" : "")`, with `page` from `exactPage()`.
 
 [Recipe: tabs](../../@main/contract/reference/docs/recipes/tabs.md) has a tab bar that shrinks as the page scrolls.
 
@@ -251,22 +382,79 @@ settings "/settings" modal detents="medium,large" Settings
 
 In a browser narrower than 840 pixels, `medium` opens halfway up the window. `large` leaves a gap at the top. `fit-content` fits the contents up to that same limit. With two stops, press Resize or drag the handle to switch heights. From 840 pixels on, the sheet is a centered card.
 
-The browser names the dialog after its heading and moves focus inside. Escape and a press on the dimmed page use the sheet's Back control, if present. Going back returns focus to the opener. Opening the address directly or reloading it shows a full page, so include a way back such as Cancel.
+The browser names the dialog after its heading and moves focus inside. Escape and a press on the dimmed page use the sheet's Back control, if present. Going back returns focus to the opener. In a browser, a modal route is a sheet only over a page that was already on the screen.
+
+Otherwise it shows as a full page, so include a way back such as Cancel. For example, this happens when:
+
+- Someone opens the address directly or reloads it.
+- An action starts a new stack with the modal route, as in `nav = reset(nav, path("login"))` after a sign-out.
+- An action uses `open` to show the modal route together with a parent page that was not on the screen.
+- A guard redirects to the modal route, and no page that was on the screen is left under it.
 
 On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. Keep `navigationDetent` for dialogs and popovers. On a route, iOS, macOS, Android and Linux refuse it.
 
-Two other route options change the presentation.
+Three other route options change the presentation.
 
 - `fullscreen` covers the whole window.
 - `modal-on-compact` is a sheet below 600 pixels and an ordinary pushed screen above that.
+- `inspector` is a column at the trailing edge, beside the page it belongs to. macOS and iOS 26 or later show the column when that page is the second column of a `split` and the window has room. Everywhere else the route is a sheet, as with `modal`. Nest it under the route of that page.
 
 [Recipe: edit in a sheet](../../@main/contract/reference/docs/recipes/edit-sheet.md) fills a form from a row and saves it.
+
+### Close, Cancel and Done with the system's words
+
+On iOS and macOS, a button directly in a route's `header` can say what it is for, and the system names it. Give it `-exact-button-role` and leave out the title and the image.
+
+```contract
+routes nav:
+  home "/":
+    editor "/editor" modal
+
+component App:
+  state draft = ""
+  action edit:
+    draft = ""
+    nav = push(nav, "/editor")
+  action leave:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="leave" position="absolute" inset=0:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          if e.name == "home":
+            button "Edit" press=edit
+          else:
+            header:
+              if draft == "":
+                button id="leave" -exact-button-role="close" press=leave
+              else:
+                button id="leave" -exact-button-role="cancel" commandfor="discard" command="show-modal"
+              h1 "Editor"
+              button press=leave disabled=(draft == "") -exact-button-role="confirm" -exact-return-presses="default"
+            input bind=draft aria-label="Name"
+            dialog id="discard" role="alertdialog" aria-label="Discard changes?":
+              button "Keep Editing" commandfor="discard" command="close"
+              button "Discard Changes" destructive=true commandfor="discard" command="close" press=leave
+```
+
+| Role | iOS 26 and later | Earlier iOS | macOS |
+| --- | --- | --- | --- |
+| `close` | An × | An × in a circle | "Close" |
+| `cancel` | An × | "Cancel" | "Cancel" |
+| `confirm` | A prominent checkmark | A bold "Done" | "Done" |
+
+- The words are in the app's language, on the button, in VoiceOver and in the overflow menu.
+- A title replaces what the button shows, as in `button "Save Deck" press=save -exact-button-role="confirm"`. Without a title, an `aria-label` such as "Close Preview" keeps the symbol on iOS and gives the button that name in VoiceOver and in the overflow menu. The Mac shows it.
+- The `header` must be the navigation bar of a route in `routes`. If the compiler cannot confirm that, it refuses the role as `lower-route-bar` and says why, for example a second heading or a condition before the `header`.
+- The role changes no behaviour. Your `press` or command still closes the sheet, asks or saves.
+- Write the role as one of the three words. When it depends on state, put one button in each arm of an `if`, as above.
+- The web, Android, Linux and Windows refuse the attribute. `exact check` names the line to change.
 
 ## Test it
 
 Save this test in `app.test.contract` beside the mail app and run `exact test`. The `size` step sets the window width and height.
 
-```contract
+```contract-test
 test "a wide window shows the list, then the message beside it":
   size 1200x800
   clock settle
@@ -285,6 +473,7 @@ test "a wide window shows the list, then the message beside it":
 | --- | --- |
 | `lower-header-unplaced` | The bar has no place for something in the `header`. |
 | `lower-header-no-bar` | The `header` has two headings, or content and no heading, so there is no bar. |
+| `lower-route-bar` | The compiler cannot confirm that a `header` with `requires="navigation-bar"`, or with a button that has a role, becomes the bar, or `navigationBar` is on an element that is not a route, such as the navigation root. |
 | `lower-back-twice` | A pushed screen draws its own Back button and gets the bar's too. |
 | `lower-screen-by-state` | Screens are switched with `if`. Use routes, so Back and links work. |
 | `lower-route-place` | A pane is not directly inside the navigation root, or a tab has no matching `aria-controls`. |

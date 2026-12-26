@@ -155,9 +155,19 @@ fn a_position_key_over_rows_that_hold_nothing_is_not_named() {
         keyed("for p, i in posts key=i\n  row class=moving\n    text p.id"),
         1
     );
+    for overflow in ["overflow", "overflow-x", "overflow-y"] {
+        assert_eq!(
+            keyed(&format!(
+                "for p, i in posts key=i\n  row {overflow}=\"scroll\"\n    text p.id"
+            )),
+            1,
+            "{overflow}"
+        );
+    }
+    // How text wraps is not a scroll offset, though its name starts the same.
     assert_eq!(
-        keyed("for p, i in posts key=i\n  row overflow=\"scroll\"\n    text p.id"),
-        1
+        keyed("for p, i in posts key=i\n  text p.id overflow-wrap=\"break-word\""),
+        0
     );
     assert_eq!(
         keyed("for p, i in posts key=i\n  row tabindex=0\n    text p.id"),
@@ -217,6 +227,15 @@ fn a_row_that_walks_its_own_list_is_named() {
         "{}",
         w.message
     );
+    // Sixteen rows walked sixteen times stay far within the limit.
+    let few = |rows: &str| {
+        let view = "for p in few key=p.id\n  text `${few.map(q => q.id).indexOf(p.id)}`";
+        own(&app(view).replace(
+            "  view\n",
+            &format!("  state few: Post[{rows}] = []\n  view\n"),
+        ))
+    };
+    assert_eq!((few("16").len(), few("5000").len()), (0, 1));
     // Not also `lower-row-lookup`, which names another list.
     assert!(warnings.iter().all(|w| w.id != "lower-row-lookup"));
     // Through a `fn` that walks its parameter, as a prefix's length does.

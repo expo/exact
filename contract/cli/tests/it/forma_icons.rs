@@ -523,6 +523,43 @@ fn an_sf_name_draws_its_role_or_its_icon_and_says_so() {
 }
 
 #[test]
+fn an_icon_token_in_data_is_known_by_the_design() {
+    let design = "  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n";
+    let view = "component App\n  derive icons = [\"symbol:icon.reply\", \"symbol:icon.replay\", \"symbol:sf/bubble.left\", \"symbol:sf/flag.checkered\"]\n  view\n    column\n      for i in icons key=i\n        image i\n";
+    let path = app("in-data", "\"ios\": {}, \"web\": {}", design, view);
+    let (plan, warnings) = contract::compile_path_all_warned(&path, false);
+    plan.unwrap_or_else(|e| panic!("{e:?}"));
+    let said: Vec<(&str, &str)> = warnings
+        .iter()
+        .map(|w| (w.id.as_str(), w.message.split('`').nth(1).unwrap()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("lower-symbol-unknown", "icon.replay"),
+            ("lower-symbol-alias", "sf/bubble.left"),
+            ("lower-symbol-platform", "sf/flag.checkered"),
+        ]
+    );
+    // An app refused before lowering has not read its icons or a package's, so none is unknown.
+    let broken = view
+        .replace("image i\n", "image i\n      button \"Go\" press=icons\n")
+        .replace("symbol:icon.replay", "symbol:reading.reply");
+    let path = app(
+        "in-data-broken",
+        "\"ios\": {}, \"web\": {}",
+        design,
+        &broken,
+    );
+    let (plan, warnings) = contract::compile_path_all_warned(&path, false);
+    assert_eq!(plan.err().unwrap()[0].id, "analyze-unknown-action");
+    assert!(
+        warnings.iter().all(|w| w.id != "lower-symbol-unknown"),
+        "{warnings:?}"
+    );
+}
+
+#[test]
 fn a_computed_source_keeps_every_icon_and_the_runner_resolves_it() {
     let design = "  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n  icon.flag = icon(sf \"flag\", svg \"icons/reply.svg\")\n";
     let view =
@@ -1123,4 +1160,18 @@ fn a_style_block_is_no_template_but_the_web_and_linux_draw_the_file() {
     for p in [web, linux, ios] {
         let _ = std::fs::remove_dir_all(p.parent().unwrap());
     }
+}
+
+/// A face's icon is a value that only the running app has.
+#[test]
+fn atom_faces_keep_every_icon_they_can_name() {
+    let path = app(
+        "faces",
+        "\"ios\": {}",
+        "  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n",
+        "atom rank link=\"rank:\"\ncomponent App\n  derive faces = [AtomFace(source=\"[1](rank:key)\", label=\"\", icon=\"symbol:icon.reply\", title=\"\", color=\"\", backgroundColor=\"\", direction=\"\", ariaLabel=\"\")]\n  view\n    text \"[1](rank:key)\" markup=\"markdown\" atoms=\"rank\" atomFaces=faces\n",
+    );
+    let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(plan.icons.len(), 1);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }

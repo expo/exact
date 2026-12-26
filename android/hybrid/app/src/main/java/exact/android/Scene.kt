@@ -18,6 +18,9 @@ const val KIND_SVG = 8
 const val KIND_NATIVE_VIEW = 9
 const val KIND_PROGRESS = 10
 const val KIND_FRAME = 11
+const val KIND_CHECKBOX = 12
+const val KIND_SWITCH = 13
+const val KIND_RANGE = 14
 
 const val FLAG_PRESSABLE = 1 shl 0
 const val FLAG_EDITABLE = 1 shl 1
@@ -36,6 +39,13 @@ const val FLAG_FIELD_SUBMIT = 1 shl 16
 const val FLAG_FIELD_BARE = 1 shl 17
 const val FLAG_LAYOUT_RTL = 1 shl 18
 const val FLAG_FIELD_MULTILINE = 1 shl 19
+/** On a box: a `label`. */
+const val FLAG_TOGGLE_LABEL = FLAG_FIELD_MULTILINE
+/** On a text: a long press selects a word of it. */
+const val FLAG_SELECTABLE = FLAG_FIELD_LITERAL
+/** On a scroller: its drag hides the software keyboard, or takes it along. */
+const val FLAG_KEYBOARD_ON_DRAG = FLAG_FIELD_LITERAL
+const val FLAG_KEYBOARD_FOLLOWS = FLAG_FIELD_COMPUTED
 const val FLAG_AX_SELECTED = 1 shl 20
 const val FLAG_AX_CHECKED = 1 shl 21
 const val FLAG_AX_PRESSED = 1 shl 22
@@ -109,7 +119,7 @@ const val MASK_CHILDREN = 1 shl 5
 const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
 
-class SceneState : ProgressOwner() {
+class SceneState : SelectionOwner() {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
     internal val gradients = ExactGradients()
@@ -280,9 +290,13 @@ class SceneState : ProgressOwner() {
 
     private fun recycleNode(node: SceneNode) {
         if (PROGRESS && node.kind == KIND_PROGRESS) trackRing(node, false)
+        if (TOGGLES) forgetToggle(node)
+        if (SLIDERS) forgetSlider(node)
         if (STATUS_BAR_STYLE) removeStatus(node)
         if (BOX_SHADOWS) removeShadow(node)
+        if (BORDER_PATTERNS) removeBorderPattern(node)
         if (HIT_SLOP) removeHitSlop(node)
+        if (PRESS_FEEDBACK) removePress(node)
         if (nodePool.size < 512) {
             node.reset(0)
             node.renderNode = null
@@ -746,7 +760,9 @@ class SceneState : ProgressOwner() {
                 node.placeholder = readUtf8(buf)
                 if (STATUS_BAR_STYLE) readStatus(node, buf)
                 if (BOX_SHADOWS) readShadow(node, buf)
+                if (BORDER_PATTERNS) readBorderPattern(node, buf)
                 if (HIT_SLOP) readHitSlop(node, buf)
+                if (PRESS_FEEDBACK) readPress(node, buf)
                 if (DATE_PICKERS) removePicker(id)
                 if (SELECT_MENUS) removeSelect(id)
                 node.fieldHints = if (FIELD_LENGTH && buf.hasLimit()) buf.readLimitedField() else when (val tag = buf.get().toInt() and 0xFF) {
@@ -759,7 +775,7 @@ class SceneState : ProgressOwner() {
                     }
                     4 -> FieldHints(0, 0, buf.float, buf.float, buf.float, buf.float)
                     8 -> if (SELECT_MENUS) readSelect(node, buf) else error("unexpected select")
-                    else -> error("unexpected field_hints tag $tag")
+                    else -> if (SLIDERS && tag == 10) readSlider(node, buf) else error("unexpected field_hints tag $tag")
                 }
             }
 
@@ -915,6 +931,7 @@ class SceneState : ProgressOwner() {
 
             val visualChanged = isNew || scrolled ||
                 (PROGRESS && node.kind == KIND_PROGRESS && ((oldFlags xor node.flags) and FLAG_AX_VALUED) != 0) ||
+                (TOGGLES && node.isToggle && ((oldFlags xor node.flags) and FLAG_AX_CHECKED) != 0) ||
                 oldKind != node.kind ||
                 ((oldFlags xor node.flags) and VISUAL_FLAGS_MASK) != 0 ||
                 oldW != node.width ||
@@ -947,6 +964,7 @@ class SceneState : ProgressOwner() {
 
             if (visualChanged) {
                 if (PROGRESS && (node.kind == KIND_PROGRESS || oldKind == KIND_PROGRESS)) trackRing(node, true)
+                if (TOGGLES) trackToggle(node)
                 node.renderDirty = true
                 dirtyVisual.add(id)
             } else if (oldX != node.x || oldY != node.y) {
@@ -1280,6 +1298,7 @@ class SceneState : ProgressOwner() {
                     entries.add(entry)
                     if (nodeId != 0) entryByNode[nodeId] = entry
                 }
+                if (ROUTE_ZOOM) readRouteSources(buf)
             } else {
                 buf.position(pos)
             }

@@ -1,4 +1,4 @@
-use super::{finding, finding_sites, run};
+use super::{finding, finding_sites, run, Files};
 
 #[test]
 fn native_targets_report_each_unlinked_gap_at_its_authored_span() {
@@ -32,6 +32,109 @@ fn native_targets_report_each_unlinked_gap_at_its_authored_span() {
             assert_eq!(outcome.exit_code, 0, "{command}");
         }
     }
+}
+
+#[test]
+fn native_targets_shrink_one_line_of_plain_text() {
+    let source = |view: &str| format!("component App:\n  view:\n    {view}\n");
+    let line = source(r#"text "A" white-space="nowrap" text-fit="shrink 90%""#);
+    let title = source(r#"button "A" white-space="nowrap" text-fit="shrink 90%""#);
+    for host in ["ios", "android", "macos", "linux", "windows"] {
+        let check = |source: &str| {
+            run(
+                &format!("exact check {host}"),
+                &[("app.contract", source.as_bytes())],
+            )
+            .0
+        };
+        let out = check(&line);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        let out = check(&title);
+        let [error] = &out.findings[..] else {
+            panic!("{host}: {:?}", out.findings)
+        };
+        let range = error.range.as_ref().unwrap();
+        assert_eq!(&title[range.start..range.end], "text-fit", "{host}");
+        let repair = error.expected.as_deref().unwrap_or(&error.message);
+        assert!(repair.contains("text-overflow"), "{host}: {repair}");
+    }
+}
+
+#[test]
+fn the_choice_guides_checklist_passes_the_ios_check() {
+    let guide = include_str!("../../../contract/cli/src/vocab/concepts.md");
+    let (_, example) = guide.split_once("A checklist every host accepts:").unwrap();
+    let example = example.split("```").nth(1).unwrap();
+    let example = example.strip_prefix("contract\n").unwrap();
+    let manifest = br#"{"app":{"id":"org.example.checklist","name":"Checklist"}}"#;
+    let files = [
+        ("app.contract", example.as_bytes()),
+        ("app.json", manifest.as_slice()),
+    ];
+    let mut refused = Vec::new();
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
+        let command = format!("exact check {host}");
+        let out = run(&command, &files).0;
+        if out.exit_code != 0 {
+            refused.push((host, out.findings));
+        }
+    }
+    assert!(refused.is_empty(), "{refused:?}");
+    let plain = "component App:\n  state on = false\n  action set(v: bool):\n    on = v\n  view:\n    input type=\"checkbox\" checked=on change=set aria-label=\"Milk\"\n";
+    let out = run("exact check ios", &[("app.contract", plain.as_bytes())]).0;
+    assert_ne!(out.exit_code, 0);
+}
+
+#[test]
+fn a_line_is_cut_in_its_middle_where_the_target_can_draw_it() {
+    let source = |view: &str| {
+        format!("component App:\n  view:\n    {view} overflow=\"hidden\" text-overflow=\"-exact-middle\"\n")
+    };
+    let line = source(r#"text "lesson-01.pdf" white-space="nowrap""#);
+    let paragraph = source(r#"text "lesson-01.pdf" line-clamp=1"#);
+    let title = source(r#"button "lesson-01.pdf" white-space="nowrap""#);
+    let nowrap = r#"`white-space="nowrap"`"#;
+    let other = "a `text` of its own";
+    for (host, line_repair, repair) in [
+        ("ios", None, nowrap),
+        ("macos", None, nowrap),
+        ("android", None, nowrap),
+        ("linux", None, nowrap),
+        ("windows", Some(other), other),
+        ("web", Some(other), other),
+    ] {
+        for (source, repair) in [
+            (&line, line_repair),
+            (&paragraph, Some(repair)),
+            (&title, Some(repair)),
+        ] {
+            let command = format!("exact check {host}");
+            let out = run(&command, &[("app.contract", source.as_bytes())]).0;
+            let Some(repair) = repair else {
+                assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+                continue;
+            };
+            let [error] = &out.findings[..] else {
+                panic!("{host}: {:?}", out.findings)
+            };
+            let range = error.range.as_ref().unwrap();
+            assert_eq!(&source[range.start..range.end], "text-overflow", "{host}");
+            assert!(error.message.contains(repair), "{host}: {}", error.message);
+        }
+    }
+    // A value that is only known at run time can become this one.
+    let open = r#"component App:
+  state cut = "-exact-middle"
+  action typed(value: string):
+    cut = value
+  view:
+    column:
+      input value=cut input=typed aria-label="Cut"
+      text "lesson-01.pdf" white-space="nowrap" overflow="hidden" text-overflow=cut
+"#;
+    let out = run("exact check windows", &[("app.contract", open.as_bytes())]).0;
+    let refused = out.findings.iter().any(|f| f.message.contains(other));
+    assert!(refused, "{:?}", out.findings);
 }
 
 #[test]
@@ -102,6 +205,25 @@ fn ios_accepts_intersection_list_edges_and_offsets() {
         let (ios, _) = run("exact check ios", &[("app.contract", repair.as_bytes())]);
         assert_eq!(ios.exit_code, 0, "{:?}", ios.findings);
     }
+}
+
+#[test]
+fn ios_accepts_the_measured_size_of_a_container_and_a_label() {
+    let source = r#"component App:
+  state w = 0
+  state tab = 0
+  action sized(width: number, height: number):
+    w = width
+  action labelled(width: number, height: number):
+    tab = width
+  view:
+    column resize=sized:
+      text `${w}`
+      text "Today" align-self="flex-start" resize=labelled
+      view width=tab height=2 background-color="AccentColor"
+"#;
+    let (ios, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
+    assert_eq!(ios.exit_code, 0, "{:?}", ios.findings);
 }
 
 #[test]
@@ -206,7 +328,7 @@ fn refused_touch_action_keeps_the_controls_own_error() {
 "#;
     let (out, _) = run("exact check ios", &[("app.contract", app)]);
     assert!(finding(&out, "host.ios.node.0.style.touch_action").is_some());
-    assert!(finding(&out, "host.ios.time-precision").is_some());
+    assert!(finding(&out, "host.ios.time-step").is_some());
 }
 
 #[test]
@@ -481,7 +603,8 @@ export const grants = "net.fetch https://api.example.test";"#;
     ] {
         let (out, _) = run(cmd, files);
         assert_eq!(out.exit_code, 0, "{cmd}: {:?}", out.findings);
-        let skipped = cmd == "exact check ios" && exact_js_ts_build::Tools::resolve().is_err();
+        let skipped =
+            cmd.starts_with("exact check") && exact_js_ts_build::Tools::resolve().is_err();
         assert_eq!(
             finding(&out, "contract-ts-tools-missing").is_some(),
             skipped
@@ -747,6 +870,160 @@ fn location_answers_on_supported_hosts() {
     );
 }
 
+pub(super) const ACCOUNT: Files = &[
+    (
+        "app.json",
+        include_bytes!("../../../modules/packages/passkeys/tests/account/app.json"),
+    ),
+    (
+        "app.contract",
+        include_bytes!("../../../modules/packages/passkeys/tests/account/app.contract"),
+    ),
+    (
+        "app.test.contract",
+        include_bytes!("../../../modules/packages/passkeys/tests/account/app.test.contract"),
+    ),
+];
+
+#[test]
+fn passkeys_answer_on_apple_hosts_android_and_the_web() {
+    fn says(op: &str, files: Files, correction: &str) {
+        let (out, _) = run(op, files);
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(correction)),
+            "{op}: {:?}",
+            out.findings
+        );
+    }
+    let whole = String::from_utf8_lossy(ACCOUNT[0].1);
+    let without = whole.replace(r#"{"passkeys.rpId": "example.org"}"#, "{}");
+    assert_ne!(whole, without);
+    let page = [("app.json", without.as_bytes()), ACCOUNT[1]];
+    for (op, files) in [
+        ("exact check ios", ACCOUNT),
+        ("exact check macos", ACCOUNT),
+        ("exact check web", ACCOUNT),
+        ("exact check android", ACCOUNT),
+        // Only an Apple app names its domain.
+        ("exact check web", &page),
+        ("exact check android", &page),
+        ("exact test", ACCOUNT),
+    ] {
+        let (out, _) = run(op, files);
+        assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+    }
+    for host in ["linux", "windows"] {
+        let op = format!("exact check {host}");
+        says(&op, ACCOUNT, "Offer another way to sign in");
+    }
+    for (from, to, correction) in [
+        (r#"["passkeys"]"#, "[]", "[manifest-grant-missing]"),
+        ("example.org", "", "[manifest-config-missing]"),
+        ("example.org", "https://example.org", "without https://"),
+    ] {
+        let manifest = whole.replace(from, to);
+        assert_ne!(whole, manifest);
+        let files = [("app.json", manifest.as_bytes()), ACCOUNT[1]];
+        for host in ["ios", "macos"] {
+            says(&format!("exact check {host}"), &files, correction);
+        }
+    }
+}
+
+/// A derived value is the person's secret, also in the report of a failing test.
+#[test]
+fn a_failing_test_reports_no_derived_value() {
+    let secret = "PRFMARKER";
+    let mut tests =
+        r#"answer fetch "https://example.org/passkeys/" with 200 {"options":"{}"}"#.to_string();
+    // The second reply does not fit the declared shape.
+    for status in ["completed", "other"] {
+        tests.push_str(&format!(
+            r#"
+
+test "{status}":
+  answer call "get" with {{"status":"{status}","credential":"{{}}","prf":{{"enabled":true,"first":"{secret}","second":null}},"message":null}}
+  clock settle
+  tap "get"
+  expect text "signed" == "cancelled"
+"#
+        ));
+    }
+    let files = [
+        ACCOUNT[0],
+        ACCOUNT[1],
+        ("app.test.contract", tests.as_bytes()),
+    ];
+    let (out, _) = run("exact test", &files);
+    let report = format!("{:?} {}", out.findings, out.result);
+    assert!(report.contains("cancelled") && report.contains("other"));
+    assert!(!report.contains(secret), "{report}");
+}
+
+#[test]
+fn local_auth_answers_on_supported_hosts() {
+    let entry = include_bytes!("../../../modules/packages/local-auth/tests/unlock/app.contract");
+    let manifest = include_bytes!("../../../modules/packages/local-auth/tests/unlock/app.json");
+    let tests =
+        include_bytes!("../../../modules/packages/local-auth/tests/unlock/app.test.contract");
+    let files = [
+        ("app.json", &manifest[..]),
+        ("app.contract", &entry[..]),
+        ("app.test.contract", &tests[..]),
+    ];
+    for op in [
+        "exact check ios",
+        "exact check android",
+        "exact check macos",
+        "exact test",
+    ] {
+        let (out, _) = run(op, &files);
+        assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+    }
+    for host in ["web", "linux", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        let id = "contract-module-target-unsupported";
+        // The web names the finding itself; the other hosts report the compiler's.
+        let refused =
+            out.findings.iter().any(|f| f.id == id) || finding(&out, &format!("[{id}]")).is_some();
+        assert!(refused, "{host}: {:?}", out.findings);
+    }
+    // Touch ID needs no explanation.
+    let silent = String::from_utf8_lossy(manifest)
+        .replace("NSFaceIDUsageDescription", "NSCameraUsageDescription");
+    let (out, _) = run(
+        "exact check macos",
+        &[("app.json", silent.as_bytes()), files[1]],
+    );
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    for (host, from, to, code) in [
+        ("ios", r#"["local-auth"]"#, "[]", "manifest-grant-missing"),
+        (
+            "ios",
+            "NSFaceIDUsageDescription",
+            "NSCameraUsageDescription",
+            "manifest-usage-description-missing",
+        ),
+        (
+            "android",
+            "android.permission.USE_BIOMETRIC",
+            "android.permission.CAMERA",
+            "manifest-android-permission-missing",
+        ),
+    ] {
+        let lacking = String::from_utf8_lossy(manifest).replace(from, to);
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.json", lacking.as_bytes()), files[1]],
+        );
+        assert!(
+            finding(&out, &format!("[{code}]")).is_some(),
+            "{host} {code}: {:?}",
+            out.findings
+        );
+    }
+}
+
 #[test]
 fn compositionend_requires_an_editor_with_a_commit_signal() {
     let app = include_bytes!("../../../apple/tool/tests/fields/composition.contract");
@@ -773,7 +1050,7 @@ fn compositionend_requires_an_editor_with_a_commit_signal() {
 }
 
 #[test]
-fn markdown_block_moves_need_a_web_entry() {
+fn markdown_block_moves_need_a_web_or_apple_entry() {
     let source = br#"component App:
   state body = "top\n\nbottom"
   action up:
@@ -790,6 +1067,10 @@ fn markdown_block_moves_need_a_web_entry() {
     for host in ["ios", "macos", "android", "linux"] {
         let (out, _) = run(&format!("exact check {host}"), &files);
         let key = "command.format";
+        if matches!(host, "ios" | "macos") {
+            assert!(out.findings.is_empty(), "{host} {:?}", out.findings);
+            continue;
+        }
         assert_eq!(out.findings.len(), 1, "{host} {:?}", out.findings);
         assert_eq!(
             finding_sites(&out, key),
@@ -798,7 +1079,30 @@ fn markdown_block_moves_need_a_web_entry() {
             out.findings
         );
         let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
-        assert!(hint.contains("web") && hint.contains("Remove"));
+        assert!(hint.contains("web, iOS or macOS") && hint.contains("Remove"));
+    }
+}
+
+#[test]
+fn block_handles_need_a_host_that_offers_the_moves() {
+    let source = br#"component App:
+  state body = "top"
+  view:
+    textarea aria-label="Draft" markup="markdown" bind=body -exact-block-handles=true
+"#;
+    for host in ["ios", "macos", "android", "linux"] {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.contract", &source[..])],
+        );
+        let refused = (out.findings.iter()).any(|f| f.message.contains("-exact-block-handles"));
+        assert_eq!(refused, !matches!(host, "ios" | "macos"), "{host}");
+        assert_eq!(
+            refused,
+            !out.findings.is_empty(),
+            "{host} {:?}",
+            out.findings
+        );
     }
 }
 
@@ -828,12 +1132,7 @@ fn markdown_format_keeps_other_linux_refusals() {
         hint.contains("web") && !hint.contains("moveBlock"),
         "{hint}"
     );
-    assert!(
-        out.findings
-            .iter()
-            .any(|f| f.message.contains("prop.wakelock")),
-        "{out:?}"
-    );
+    assert_eq!(finding_sites(&out, "prop.wakelock"), [("app.contract", 5)]);
 
     let origin = include_str!("../../../contract/corpus/origin-collection.contract")
         .replace("    draft = v", r#"    format("draft", "moveBlockUp")"#);

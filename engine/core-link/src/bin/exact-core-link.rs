@@ -9,6 +9,7 @@ const QUERIES: &[&str] = &[
     "--has-audio",
     "--has-backdrop-blur",
     "--has-background-playback=<app.json>",
+    "--has-border-patterns",
     "--has-box-shadows",
     "--has-bundle-version",
     "--has-caret-color",
@@ -27,6 +28,7 @@ const QUERIES: &[&str] = &[
     "--has-frames",
     "--has-gradients",
     "--has-haptic-commands",
+    "--has-head",
     "--has-hit-slop",
     "--has-hrefs",
     "--has-image-events",
@@ -34,21 +36,27 @@ const QUERIES: &[&str] = &[
     "--has-images",
     "--has-inline-controls",
     "--has-invokers",
+    "--has-keyboard-dismissal",
     "--has-layout-motion",
     "--has-link-role",
     "--has-list-placement",
     "--has-list-reveals",
     "--has-markdown",
+    "--has-media-artwork",
     "--has-page",
     "--has-pan",
     "--has-paragraphs",
+    "--has-player-events",
     "--has-popovers",
     "--has-press-detail",
+    "--has-press-feedback",
     "--has-progress",
     "--has-reduced-motion",
+    "--has-resize",
     "--has-root-settings",
     "--has-rounded-clips",
     "--has-route-sheets",
+    "--has-route-zoom",
     "--has-routes",
     "--has-scene-overflow",
     "--has-scroll-snap",
@@ -56,10 +64,14 @@ const QUERIES: &[&str] = &[
     "--has-set-scheme",
     "--has-share",
     "--has-sizing-titles",
+    "--has-slider",
+    "--has-sounds=<app.json>",
     "--has-status-bar-style",
     "--has-text-box",
     "--has-text-decoration",
+    "--has-text-selection",
     "--has-tier2",
+    "--has-toggles",
     "--has-transforms",
     "--has-vectors",
     "--has-video",
@@ -96,7 +108,10 @@ fn main() {
                 "--has-share" => exact_core_plan::share_required(&plan),
                 "--has-wakelock" => exact_core_plan::wakelock_required(&plan),
                 "--has-root-settings" => plan.root_settings_required(),
-                "--has-clock" => !exact_core_plan::never_wakes(&plan),
+                "--has-clock" => {
+                    // A sound has a time on the session's clock.
+                    !exact_core_plan::never_wakes(&plan) || exact_core_plan::sounds_required(&plan)
+                }
                 "--has-catalogs" => plan.locale.is_some(),
                 "--has-wall-clock" => exact_origin_state::time::reads_wall_clock(&plan),
                 "--has-frames" => exact_core_link::reader::selected(&plan),
@@ -110,6 +125,7 @@ fn main() {
                     exact_core_link::app_background_playback(&plan, path)
                         .unwrap_or_else(|e| fail(e))
                 }
+                "--has-media-artwork" => exact_core_link::plan_uses_media_artwork(&plan),
                 "--has-audio" => native_tables::uses_audio(&plan),
                 "--has-transforms" => exact_core_link::plan_uses_android_transforms(&plan),
                 "--has-gradients" => exact_core_link::plan_uses_gradient(&plan),
@@ -117,12 +133,14 @@ fn main() {
                 "--has-status-bar-style" => {
                     bindings.iter().any(|b| b.is_prop(PropId::StatusBarStyle))
                 }
+                "--has-border-patterns" => exact_core_link::plan_uses_border_patterns(&plan),
                 "--has-box-shadows" => exact_core_link::plan_uses_box_shadow(&plan),
                 "--has-hit-slop" => exact_core_link::plan_uses_hit_slop(&plan),
+                "--has-press-feedback" => exact_core_link::plan_uses_press_feedback(&plan),
                 "--has-scene-overflow" => exact_core_link::plan_uses_android_overflow(&plan),
                 "--has-rounded-clips" => exact_core_link::plan_uses_android_rounded_clips(&plan),
                 "--has-scroll-snap" => native_tables::uses_scroll_snap(&plan),
-                "--has-press-detail" => plan.takes_mouse_record(),
+                "--has-press-detail" => plan.reads_mouse_record(),
                 "--has-list-placement" => exact_core_plan::lists::places(&plan),
                 "--has-layout-motion" => exact_core_plan::presentation::uses_layout_motion(&plan),
                 "--has-list-reveals" => exact_core_link::plan_uses_element_scroll(&plan),
@@ -137,8 +155,15 @@ fn main() {
                 "--has-vectors" => exact_core_link::plan_uses_vectors(&plan),
                 "--has-fonts" => exact_core_link::plan_uses_custom_fonts(&plan),
                 "--has-font-typography" => exact_core_link::plan_uses_android_typography(&plan),
+                "--has-text-selection" => exact_core_plan::uses_text_selection(&plan),
                 "--has-text-decoration" => exact_core_link::plan_uses_text_decoration(&plan),
                 "--has-text-box" => bindings.iter().any(|b| b.is_style(StyleId::TextBoxTrim)),
+                flag if flag.starts_with("--has-sounds=") => {
+                    let path = std::path::Path::new(flag.split_once('=').unwrap().1);
+                    let session = exact_core_link::app_sound_session(&plan, path);
+                    answers.push(session.unwrap_or_else(|e| fail(e)).unwrap_or("0".into()));
+                    continue;
+                }
                 "--material-sp" => {
                     answers.push(material_sp(&plan));
                     continue;
@@ -146,27 +171,37 @@ fn main() {
                 "--has-color-scheme" => exact_core_link::plan_uses_color_scheme(&plan),
                 "--has-caret-color" => bindings.iter().any(|b| b.is_style(StyleId::CaretColor)),
                 "--has-accent-color" => exact_core_link::plan_uses_accent_color(&plan),
+                "--has-head" => exact_core_link::plan_uses_head(&plan),
                 "--has-colour-roles" => exact_core_link::plan_uses_android_palette(&plan),
                 "--has-progress" => exact_core_link::plan_uses_android_progress(&plan),
                 "--has-select" => exact_core_link::plan_uses_select(&plan),
+                "--has-toggles" => exact_core_plan::needs_toggle(&plan),
+                "--has-slider" => exact_core_plan::needs_slider(&plan),
                 "--has-sizing-titles" => exact_core_plan::sizing_titles(&plan),
                 "--has-date-picker" => exact_core_plan::needs_date_picker(&plan),
                 "--has-invokers" => native_tables::uses_invokers(&plan),
+                "--has-keyboard-dismissal" => exact_core_plan::keyboard_dismissal(&plan),
                 "--has-dialogs" => {
                     exact_core_link::plan_uses_dialogs(&plan)
                         || exact_core_link::plan_uses_route_sheets(&plan)
                 }
                 "--has-route-sheets" => exact_core_link::plan_uses_route_sheets(&plan),
+                "--has-route-zoom" => {
+                    plan.router.is_some()
+                        && bindings.iter().any(|b| b.is_prop(PropId::NavigationSource))
+                }
                 "--has-popovers" => bindings.iter().any(|b| b.is_prop(PropId::Popover)),
                 "--has-composition-end" => exact_core_link::plan_uses_composition_end(&plan),
                 "--has-field-sizing" => exact_core_link::plan_uses_growing_textarea(&plan),
                 "--has-paragraphs" => exact_core_link::plan_uses_paragraphs(&plan),
+                "--has-player-events" => native_tables::uses_player_events(&plan),
                 "--has-inline-controls" => exact_core_link::plan_uses_inline_controls(&plan),
                 "--has-markdown" => native_tables::node_has(&plan, NodeType::Text, PropId::Markup),
                 "--has-routes" => plan.router.is_some(),
                 "--has-bundle-version" => exact_core_plan::host_facts::reads_bundle_version(&plan),
                 "--has-page" => exact_core_plan::host_facts::reads_window_visibility(&plan),
                 "--has-reduced-motion" => exact_core_link::plan_uses_reduced_motion(&plan),
+                "--has-resize" => exact_core_link::plan_uses_resize(&plan),
                 "--has-tier2" => exact_core_link::plan_needs_tier2_text(&plan),
                 "--tier2-text" => {
                     let promotions = exact_core_link::plan_tier2_text_promotions(&plan);

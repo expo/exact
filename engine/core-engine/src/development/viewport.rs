@@ -45,8 +45,6 @@ fn aligned(
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// An authored engine leaves editor and window focus requests in action
     /// order. Window opens, including links, have already become intents.
@@ -55,6 +53,7 @@ where
         for (name, args) in session.commands() {
             match name.as_str() {
                 "focus" if args.is_empty() => return Some("focus()"),
+                "format" => return Some("format"),
                 method if exact_core_plan::text_method(method).is_some() => return Some(method),
                 _ => {}
             }
@@ -81,11 +80,12 @@ where
 
     fn settle_authored(&mut self, writes: &mut Vec<Write>) -> Result<(), Verdict> {
         let mut image_rounds = 0;
+        let mut followed = Vec::new();
         // Allow even a chain that mounts one listener at each level. A cyclic
         // size binding must fail the test instead of hanging the test worker.
         for _ in 0..=exact_core::layout_seam::MAX_LAYOUT_DEPTH {
             self.settle_offline_images(writes, &mut image_rounds)?;
-            self.apply_authored_offsets();
+            self.reveal_rows(&mut followed);
             if let Some(mut sizes) = self.inspect.dev.as_mut().unwrap().sizes.take() {
                 let resized = self.resize_listeners(&mut sizes, writes);
                 self.inspect.dev.as_mut().unwrap().sizes = Some(sizes);
@@ -94,14 +94,13 @@ where
                 }
             }
             let session = self.session.as_mut().expect("open test");
-            let commands =
-                session.drain_command_overloads(|name, n| name == "scrollIntoView" && n == 4);
-            if commands.is_empty() && !self.settle_focus(writes)? {
+            let commands = session.drain_command_overloads(|name, n| {
+                name == "scrollIntoView" && n == 4 || name.starts_with(exact_plan::REVEAL_THEN)
+            });
+            if commands.is_empty() && followed.is_empty() && !self.settle_focus(writes)? {
                 return Ok(());
             }
-            for (_, args) in commands {
-                self.reveal_element(&args, writes)?;
-            }
+            self.reveal_elements(commands, &mut followed, writes)?;
         }
         self.log.refused.push((
             self.recorded(),
@@ -181,7 +180,12 @@ where
         Ok(changed)
     }
 
-    fn reveal_element(&mut self, args: &[Value], writes: &mut Vec<Write>) -> Result<(), Verdict> {
+    /// The scrollers that a reveal moved, or `None` for a target that is not shown.
+    pub(super) fn reveal_element(
+        &mut self,
+        args: &[Value],
+        writes: &mut Vec<Write>,
+    ) -> Result<Option<Vec<SlotId>>, Verdict> {
         let [name, block, inline, _] = args else {
             return Err(Verdict::AppRefused);
         };
@@ -200,9 +204,9 @@ where
                     && self.shown_mount(&reader, &shown, row.id).is_some()
             });
         let Some((row, _)) = target else {
-            return Ok(());
+            return Ok(None);
         };
-        self.reveal_mount(row.id, block, inline, writes)
+        self.reveal_mount(row.id, block, inline, writes).map(Some)
     }
 
     /// A synthetic touch needs pointer handlers or a complete view fixture.
@@ -277,7 +281,8 @@ where
         block: u8,
         inline: u8,
         writes: &mut Vec<Write>,
-    ) -> Result<(), Verdict> {
+    ) -> Result<Vec<SlotId>, Verdict> {
+        let mut moved = Vec::new();
         let session = self.session.as_ref().unwrap();
         let reader = session.reader();
         let row = reader.get(id).ok_or(Verdict::Dropped)?;
@@ -313,6 +318,9 @@ where
                 else {
                     break;
                 };
+                if pos.offset != if horizontal { left } else { top } {
+                    moved.push(id);
+                }
                 // The frame is local to the document. Only the actual clamped movement
                 // of this clip changes the rectangle its parent must reveal.
                 if horizontal {
@@ -324,6 +332,6 @@ where
             x += f64::from(layout.rect.x) / 64.;
             y += f64::from(layout.rect.y) / 64.;
         }
-        Ok(())
+        Ok(moved)
     }
 }

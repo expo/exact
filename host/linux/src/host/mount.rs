@@ -39,8 +39,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// Inspect a plan once for all windows opened from the result.
     pub fn admit(plan: impl IntoPlan, mut links: Links) -> Result<Admitted<DATA, SELECT>, String> {
@@ -91,12 +89,18 @@ where
         (calls, http): (C, H),
         size: (u32, u32),
     ) -> Self {
+        let clicks = engine.plan().reads_mouse_record().then(Box::default);
         Self {
+            #[cfg(feature = "status-item")]
+            placed: status::uses(engine.plan()).then(Default::default),
             engine,
             #[cfg(all(target_os = "linux", feature = "signed-live"))]
             delivery: None,
+            windowed: false,
             #[cfg(feature = "contrast")]
             contrast: None,
+            #[cfg(feature = "clear-ground")]
+            clear: false,
             #[cfg(feature = "toggles")]
             opened: None,
             #[cfg(feature = "place")]
@@ -157,6 +161,10 @@ where
             native_aim: None,
             #[cfg(feature = "range-text")]
             replacement: None,
+            #[cfg(feature = "pages")]
+            asks: Vec::new(),
+            #[cfg(feature = "pages")]
+            entry: Default::default(),
             editor: None,
             blur: None,
             closed: false,
@@ -179,6 +187,7 @@ where
             slop: TOUCH_SLOP,
             pressed: None,
             click_canceled: false,
+            clicks,
             #[cfg(feature = "slider")]
             slider: None,
             #[cfg(feature = "places")]

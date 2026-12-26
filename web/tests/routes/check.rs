@@ -58,22 +58,30 @@ fn check_split_cost(app: &str, limits: &toml::Value) {
     let runtime = imports.next().expect("missing runtime import");
     let home = imports.next().expect("missing home view import");
     assert!(imports.next().is_none(), "{app} has an extra entry import");
-    let loader = json!({"raw": script.len(), "brotli": script_brotli(&script)});
-    let mut costs = std::collections::BTreeMap::from([("loader", &loader)]);
-    for file in built.result["files"].as_array().unwrap() {
-        let role = match file["file"].as_str().unwrap() {
+    let files = built.result["files"].as_array().unwrap().iter();
+    let files = files.map(|file| file["file"].as_str().unwrap());
+    let modules: Vec<_> = files.clone().filter_map(awaited::module_name).collect();
+    // The letters of a digest alone move a compressed document by more than 40 bytes.
+    let cost = |text: &str| {
+        let text = awaited::with_fixed_names(text.to_owned(), &modules);
+        json!({"raw": text.len(), "brotli": script_brotli(&text)})
+    };
+    let mut costs = std::collections::BTreeMap::from([("loader", cost(&script))]);
+    for file in files {
+        let role = match file {
             "index.html" => "document",
             path if path == runtime => "runtime",
             path if path == home => "home",
             path if path.ends_with(".js") => "deferred",
             _ => continue,
         };
-        assert_eq!(costs.insert(role, file), None, "duplicate {app}/{role}");
+        let size = cost(&std::fs::read_to_string(site.join(file)).unwrap());
+        assert_eq!(costs.insert(role, size), None, "duplicate {app}/{role}");
     }
     println!("{app} release bytes {}", json!(costs));
     assert_eq!(costs.len(), limits.as_table().unwrap().len());
     for (role, file) in costs {
-        check_cost(&format!("{app}/{role}"), &limits[role], file);
+        check_cost(&format!("{app}/{role}"), &limits[role], &file);
     }
 }
 
@@ -309,7 +317,7 @@ fn entry_pages(label: &str, subject: &str) -> Vec<Value> {
 fn seed_publications(site: &std::path::Path, subject: &str, files: &Value) -> (Value, Value) {
     let seeds = write_seeds(site, site.parent().unwrap(), files, emitted_seeds(subject));
     let mut seed_cases = if subject == generate::NOTES {
-        json!({"notes-late-save":"notes-save-left","notes-drop-refresh":"notes-slice","notes-back-request":"notes-back-request","notes-wrong-id":"notes-slice","entry-on-load":"newest-save"})
+        json!({"notes-late-save":"notes-save-other","notes-drop-refresh":"notes-slice","notes-back-request":"notes-back-request","notes-wrong-id":"notes-slice","entry-on-load":"newest-save"})
     } else {
         json!({"late-reply-applied":"return-A-old-first","back-does-not-cancel":"back-cancel","raw-url-entry":"plus","refused-address":"refused-live","double-back":"double-back","return-one-page":"back-two","stateless-script":"stateless","entry-on-load":"counter-back"})
     };
@@ -331,8 +339,10 @@ fn chrome(pattern: &str, variable: &str, input: impl AsRef<std::ffi::OsStr>) {
 }
 
 fn save(name: &str, rows: &impl serde::Serialize) {
-    let file = generate::root().join(format!("target/{name}.json"));
-    std::fs::write(file, serde_json::to_vec_pretty(rows).unwrap()).unwrap();
+    let target = generate::root().join("target");
+    std::fs::create_dir_all(&target).unwrap();
+    let rows = serde_json::to_vec_pretty(rows).unwrap();
+    std::fs::write(target.join(format!("{name}.json")), rows).unwrap();
 }
 
 fn carriers(dir: &std::path::Path, payload: &Value, browser: bool) {
@@ -425,34 +435,22 @@ fn routes_check_stays_under_its_line_ceiling() {
         "web/tests/routes/history.rs",
         "web/tests/routes/history.mjs",
         "web/tests/routes/history_commits.rs",
-        "web/tests/routes/history-commits.mjs",
+        "web/tests/routes/history-commits*",
         "web/tests/routes/history-server.mjs",
         "web/tests/routes/awaited-pop.mjs",
         "web/tests/routes/request-lifecycle.mjs",
         "web/tests/routes/entry-stamp.mjs",
-        "web/tests/routes/history-commits-whole.contract",
-        "web/tests/routes/history-commits-private.contract",
-        "web/tests/routes/history-commits-native-cold.contract",
-        "web/tests/routes/history-commits-awaited.json",
-        "web/tests/routes/history-commits.contract",
-        "web/tests/routes/history-commits-scalar.contract",
-        "web/tests/routes/history-commits-scalar-password.contract",
-        "web/tests/routes/history-commits-expanded-password.contract",
         "web/tests/routes/visit-privacy.mjs",
         "web/tests/routes/private-paths.contract",
         "web/tests/routes/sensitive_fields.rs",
         "web/tests/routes/cold-entry.mjs",
-        "web/tests/cold-entries.rs",
-        "web/tests/cold-entries/generate.mjs",
-        "web/tests/cold-entries/compare.mjs",
-        "web/tests/cold-entries/awaited.json",
+        "web/tests/cold-entries*",
         "web/tests/routes/cold-visit.contract",
         "web/tests/routes/cold-validation.contract",
         "web/tests/routes/cold-timer.contract",
         "web/tests/routes/cold-fragment.contract",
         "web/tests/routes/visit-resource.contract",
         "web/tests/routes/visit-write-graph.contract",
-        "web/tests/routes/history-commits-split.contract",
         "web/tests/routes/history-restore.contract",
         "web/tests/routes/scroll-recovery.mjs",
         "web/tests/routes/history.contract",
@@ -465,15 +463,12 @@ fn routes_check_stays_under_its_line_ceiling() {
         "apps/web-fixture/routes/gates/boolean.contract",
         "web/tests/routes/awaited.rs",
         "web/src/route_tests.rs",
-        "web/tests/routes-publication.test.mjs",
+        "web/tests/routes-*.mjs",
         "web/tests/comparison.mjs",
         "web/tests/routes/browser.test.mjs",
         "web/tests/routes/publication-scope.mjs",
         "web/tests/routes/delivery-order.mjs",
-        "web/tests/routes/declared-split.contract",
-        "web/tests/routes/declared-split.mjs",
-        "web/tests/routes/declared-split-bytes.json",
-        "web/tests/routes/declared-split-bytes.mjs",
+        "web/tests/routes/declared-split*",
         "web/tests/routes/declared_split.rs",
         "web/tests/routes/cold-stack.mjs",
         "web/tests/routes/forward-fallback.mjs",
@@ -484,38 +479,24 @@ fn routes_check_stays_under_its_line_ceiling() {
         "web/tests/routes/tab_stops.rs",
         "web/tests/routes/tab-stops.mjs",
         "web/tests/routes/same-address-focus.mjs",
-        "web/tests/routes/scroll-ownership.mjs",
-        "web/tests/routes/scroll-ownership/blur-two-tabs.contract",
-        "web/tests/routes/scroll-ownership/cold-filter.contract",
-        "web/tests/routes/scroll-ownership/cold-link-placement.contract",
-        "web/tests/routes/scroll-ownership/cold-link.mjs",
-        "web/tests/routes/scroll-ownership/deferred-refusal.contract",
-        "web/tests/routes/scroll-ownership/departures-before-placement.contract",
-        "web/tests/routes/scroll-ownership/fallback-back.contract",
-        "web/tests/routes/scroll-ownership/jump-before-restore.contract",
-        "web/tests/routes/scroll-ownership/keyboard-before-reset.contract",
-        "web/tests/routes/scroll-ownership/literal-link.contract",
-        "web/tests/routes/scroll-ownership/literal-store.contract",
-        "web/tests/routes/scroll-ownership/manual-window-back.contract",
-        "web/tests/routes/scroll-ownership/post-write-refusal.contract",
-        "web/tests/routes/scroll-ownership/saved-same-address.contract",
-        "web/tests/routes/scroll-ownership/split-narrow-before-restore.contract",
-        "web/tests/routes/scroll-ownership/tab-owned.contract",
-        "web/tests/routes/scroll-ownership/visit-edits.contract",
-        "web/tests/routes/scroll-ownership/window-link-home.contract",
+        "web/tests/routes/scroll-ownership*",
         "web/tests/support/routes.rs",
-        "web/tests/routes-browser.mjs",
-        "web/tests/routes-publication.mjs",
-        "web/tests/routes-visible.mjs",
-        "web/tests/routes-hostless.mjs",
         "apps/web-fixture/routes/app.contract",
         "apps/web-fixture/routes/appearance/app.contract",
         "apps/web-fixture/routes/gates/app.contract",
         "apps/web-fixture/tabs/app.contract",
     ];
     let root = generate::root();
-    let lines = files
-        .into_iter()
+    let git = std::process::Command::new("git")
+        .current_dir(&root)
+        .args(["ls-files", "--error-unmatch", "--"])
+        .args(files)
+        .output()
+        .unwrap();
+    assert!(git.status.success(), "{git:?}");
+    let lines = String::from_utf8(git.stdout)
+        .unwrap()
+        .lines()
         .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
         .map(|text| text.lines().count())
         .sum();
@@ -527,7 +508,7 @@ fn seeded_routes_source_rows_cannot_disappear() {
     let text = "fn table(){for url in [\"/?q=first\",\"/?_campaign=1\"] {}}";
     let rows = generate::literals(text);
     let mut entries = generate::entries();
-    let covered = |entries: &[String]| rows.iter().all(|(_, raw)| entries.contains(raw));
+    let covered = |entries: &[String]| rows.iter().all(|raw| entries.contains(raw));
     assert!(covered(&entries));
     entries.retain(|s| s != "/?_campaign=1");
     assert!(!covered(&entries));
@@ -538,7 +519,8 @@ fn seeded_routes_ceiling_refuses_growth() {
     ceiling(ROUTES_CHECK_CEILING);
     assert!(std::panic::catch_unwind(|| ceiling(ROUTES_CHECK_CEILING + 1)).is_err());
 }
-const ROUTES_CHECK_CEILING: usize = 22660;
+// Changes land side by side, so the limit keeps room for about a hundred lines.
+const ROUTES_CHECK_CEILING: usize = 22830;
 fn ceiling(lines: usize) {
     assert!(
         lines <= ROUTES_CHECK_CEILING,

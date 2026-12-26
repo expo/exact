@@ -1,6 +1,16 @@
 //! Authored tests: a `test` block and its steps (LLP 1017 P7).
 use crate::{Expr, Span, TapForm};
 
+/// A synthetic credential. Diagnostic dumps must omit the literal.
+#[derive(Clone, PartialEq)]
+pub struct SecretValue(pub String);
+
+impl std::fmt::Debug for SecretValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<secret>")
+    }
+}
+
 /// A delivery to one subscription in an authored test.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamEvent {
@@ -74,7 +84,16 @@ macro_rules! concat_words {
 }
 
 failure_words!(FetchFailure { Timeout => "timeout", Refused => "refused", Status => "status", Decode => "decode" });
-failure_words!(CallFailure { UnknownSource => "unknown-source", BadArguments => "bad-arguments", Unavailable => "unavailable" });
+failure_words!(CallFailureKind { UnknownSource => "unknown-source", BadArguments => "bad-arguments", Unavailable => "unavailable" });
+
+/// A failed app call, either a protocol failure or an application error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallFailure {
+    /// A failure with no application code.
+    Kind(CallFailureKind),
+    /// The code of a thrown Error.
+    Error(String),
+}
 
 /// `test "name"` with steps: the agent API's own operations (LLP 1012) and
 /// `expect` lines that read their replies — compiled to a script the agent
@@ -106,6 +125,30 @@ macro_rules! steps {
 }
 
 impl Step {
+    /// The hostless step and declared name, safe to show in a refusal.
+    pub fn secret_step(&self) -> Option<(&'static str, &str)> {
+        match self {
+            Self::StoredSecret { name, .. } => Some(("stored secret", name)),
+            Self::ExpectStoredSecret { name, .. } => Some(("expect stored secret", name)),
+            Self::FailSecret { name, .. } => Some(("fail secret", name)),
+            _ => None,
+        }
+    }
+
+    /// Why a hostless fixture cannot run on `host`. Never quote a stored secret.
+    pub fn host_refusal(&self, host: &str) -> Option<String> {
+        let word = match self {
+            Self::Burst { .. } => return Some(format!(
+                "{host} tests do not support `burst`. Remove any `on` list and run `exact test` without a host, on macOS or Linux, to hold replies between inputs."
+            )),
+            Self::FailCall { .. } if host != "web" => "fail call",
+            _ => self.secret_step()?.0,
+        };
+        Some(format!(
+            "{host} tests do not support `{word}`. Run this case with `exact test` without a host."
+        ))
+    }
+
     /// Separate the launch lines from later steps, including faults changed mid-test.
     pub fn split_launch(steps: &[Step]) -> (&[Step], &[Step]) {
         let leading = steps.iter().take_while(|s| crate::is_launch(s)).count();
@@ -117,7 +160,9 @@ impl Step {
         match self {
             Step::AnswerFetch { prefix, .. }
             | Step::FailFetch { prefix, .. }
-            | Step::PassFetch { prefix, .. } => Some(prefix),
+            | Step::PassFetch { prefix, .. }
+            | Step::DeferFetch { prefix, .. }
+            | Step::ReleaseFetch { prefix, .. } => Some(prefix),
             Step::ExpectFetch { assertion, .. } => Some(&mut assertion.prefix),
             Step::ExpectRequest { url, .. } => Some(url),
             _ => None,
@@ -229,6 +274,22 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// Seed the case's secret store before launch.
+    StoredSecret {
+        /// Kept name.
+        name: String,
+        /// Synthetic credential.
+        value: SecretValue,
+        /// Where.
+        span: Span,
+    },
+    /// Check that the store no longer holds a credential.
+    ExpectStoredSecret {
+        /// Kept name.
+        name: String,
+        /// Where.
+        span: Span,
+    },
     /// `epoch "2026-09-21T12:00:00Z"` (or Unix milliseconds, or `now`): the
     /// date at the session clock's zero, the driver's `--epoch`.
     Epoch {
@@ -334,6 +395,14 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// Fail the next admitted `exact:secrets` operation on a declared name without changing
+    /// its value.
+    FailSecret {
+        /// The declared secret name.
+        name: String,
+        /// Where.
+        span: Span,
+    },
     /// Keep a mutation's replies pending until `release send`.
     DeferSend {
         /// The mutation name in the app.
@@ -345,6 +414,67 @@ pub enum Step {
     ReleaseSend {
         /// The mutation name in the app.
         slot: String,
+        /// Where.
+        span: Span,
+    },
+    /// `emit "testId" event with JSON`: the native view sends one of its declared events.
+    /// `defer emit … as name` keeps the event for the mount that exists at this step.
+    Emit {
+        /// The view, by `testId`.
+        target: String,
+        /// The event its module declares.
+        event: String,
+        /// The payload as JSON text. None for an event without one.
+        payload: Option<String>,
+        /// The name `release emit` takes. None sends the event now.
+        held: Option<String>,
+        /// `expect refusal`: the event must be refused or dropped.
+        refused: bool,
+        /// Where.
+        span: Span,
+    },
+    /// `release emit name`: the mount of the `defer emit` sends its event.
+    ReleaseEmit {
+        /// The name in the `defer emit`.
+        name: String,
+        /// `expect refusal`: the event must be refused or dropped.
+        refused: bool,
+        /// Where.
+        span: Span,
+    },
+    /// Keep replies to matching requests pending until `release fetch`.
+    DeferFetch {
+        /// Prefix of the released request URL.
+        prefix: String,
+        /// Optional method restriction.
+        method: Option<String>,
+        /// Where.
+        span: Span,
+    },
+    /// Land the live replies that the same selector deferred, in readiness order.
+    ReleaseFetch {
+        /// The prefix of the `defer fetch`.
+        prefix: String,
+        /// The method of the `defer fetch`.
+        method: Option<String>,
+        /// How many of the oldest replies land while the deferral stays; `None` ends it.
+        times: Option<u32>,
+        /// Where.
+        span: Span,
+    },
+    /// Keep replies to calls of an app source or package operation pending until `release call`.
+    DeferCall {
+        /// The declared name.
+        source: String,
+        /// Where.
+        span: Span,
+    },
+    /// Land the live replies that `defer call` holds under this name, in readiness order.
+    ReleaseCall {
+        /// The declared name.
+        source: String,
+        /// How many of the oldest replies land while the deferral stays; `None` ends it.
+        times: Option<u32>,
         /// Where.
         span: Span,
     },
@@ -820,8 +950,14 @@ impl Step {
             } => Some(format!(
                 "fail call {} as {} times {times}",
                 quote(source),
-                kind.word()
+                match kind {
+                    CallFailure::Kind(kind) => kind.word().to_owned(),
+                    CallFailure::Error(code) => format!("error {}", quote(code)),
+                }
             )),
+            Self::FailSecret { name, .. } => {
+                Some(format!("fail secret {} as unavailable", quote(name)))
+            }
             _ => None,
         }
     }

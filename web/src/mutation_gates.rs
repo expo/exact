@@ -12,23 +12,18 @@ pub(crate) fn guarded(plan: &Plan, root: Option<exact_plan::Code>) -> bool {
 
 fn arithmetic(plan: &Plan) -> bool {
     let mut codes = if plan.facts.route_arms.is_some() {
-        let mut roots = crate::regions::codes(plan);
-        if !plan.mutation_failures.is_empty() {
-            roots.extend(plan.mutation_actions().map(|id| plan.action(id).body));
-        }
-        roots
+        crate::regions::codes(plan)
     } else {
         let mut roots: Vec<_> = plan.view_bindings().map(|b| b.expr).collect();
         roots.extend(plan.regions.iter().flat_map(|r| [r.subject, r.key]));
         for h in plan.view_handlers() {
             roots.extend(crate::active::handler_codes(plan, &h));
         }
-        crate::active::extend_async_inputs(plan, &mut roots);
         roots
     };
-    for d in plan.derives.iter().filter(|d| d.owner.is_none()) {
-        codes.push(d.body);
-    }
+    crate::active::extend_async_inputs(plan, &mut codes);
+    let derives = plan.derives.iter().filter(|d| d.owner.is_none());
+    codes.extend(derives.map(|d| d.body));
     crate::derive::summarize(plan, codes).arithmetic
 }
 
@@ -132,14 +127,16 @@ pub(crate) fn guard_gates(plan: &Plan, mut runtime: String, keyed: bool) -> Chec
     Ok(runtime)
 }
 
-/// A resource row's `gate` property, called as its method. A component-owned
-/// resource's second gate entry says whether its instance is mounted (LLP
-/// 1191 S4b): while it is false the row shows `stand_in` again, as the
-/// runner's does, so an instance mounted again shows none of the old one's
-/// answer. Closing the gate already lets the request go. A row with one
-/// entry, or none, keeps its arrow and its bytes.
+/// A resource row's `gate` property, called as its method. While a second gate
+/// entry is false the row shows `stand_in` again, as the runner's does: the gate
+/// itself for an app's own source (LLP 1161.002 D2), else whether the owning
+/// component is mounted (LLP 1191 S4b). Closing the gate already lets the request
+/// go. A row with one entry, or none, keeps its arrow and its bytes.
 pub(crate) fn resource_gate(gates: &[String], stand_in: &str) -> String {
     match gates {
+        [gate, shown] if gate == shown => {
+            format!("function(){{return({gate})||(this.value={stand_in},false)}}")
+        }
         [gate, mounted] => {
             format!("function(){{if(!({mounted}))this.value={stand_in};return {gate}}}")
         }
@@ -225,7 +222,7 @@ component App:
             let commits = [false, true].map(|journal| {
                 plan.facts.cache_journal.set(journal);
                 let turn = crate::mutation::route_turn(
-                    &plan, crate::mutation::full_transaction(), false, false,
+                    &plan, crate::mutation::full_transaction(), [false; 2], false,
                 ).unwrap();
                 let (_, tail) = turn.split_once("commitView();").unwrap();
                 let (accept, _) = tail.split_once("/*mode.accept*/").unwrap();
@@ -340,12 +337,7 @@ if(!head||feed.active!==head||!moduleRow.pending)throw Error('transient module g
                 crate::derive::equality()
             ));
         }
-        let output = crate::tests::bun::run(&script);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        crate::tests::run_js(&script);
     }
 
     #[test]

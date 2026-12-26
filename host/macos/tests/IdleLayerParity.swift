@@ -90,7 +90,7 @@ struct MacGroupedLines {
 }
 
 struct MacPointerTarget {
-  var listens = false
+  var takesDrag = false
   var hits = false
 }
 
@@ -100,13 +100,21 @@ enum NativeGradient {
   static func clear(_ view: NSView) {}
 }
 
+struct MacSmoothing: Hashable { func apply(to _: CGContext?) {} }
 struct MacInlineRuns: Hashable {
   var joined: String? = nil
+  var hasPills: Bool { false }
   func attributed(_ style: NSMutableParagraphStyle, _ color: Any, _ dark: Bool)
     -> NSAttributedString?
   { nil }
 }
 
+extension SceneTextView {
+  func drawPills(
+    _: MacLabel, _: NSAttributedString, _: [CTLine], _: [CGPoint], shortened: Bool, height: CGFloat,
+    dark: Bool, in: CGContext
+  ) {}
+}
 struct MacInlineToolTips {
   func textChanged(_ view: SceneTextView) {}
   func sync(_ view: SceneTextView) {}
@@ -124,10 +132,13 @@ protocol MacAccessibilityLeaf: AnyObject {
   var axHidden: Bool { get set }
 }
 
+typealias MacLinkControl = SceneControlView
 typealias MacInterestControl = SceneBoxView
 
 let macHasTabRanks = false
 let macosHasTypography = false
+let macosHasMiddleEllipsis = false
+let macosHasInlinePills = false
 let macosHasScroll = false
 typealias MacTextBase = SceneBitmapView
 extension SceneTextView {
@@ -138,7 +149,6 @@ func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int? { nil }
 func macRetainsFocus(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 func forwardBoxWheelToScrollOwner(_ view: NSView, _ event: NSEvent) -> Bool { false }
 func removeAppMaterialFromBox(_ view: SceneBoxView) {}
-func macGlassContent(_ view: NSView) -> NSView? { nil }
 func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? { nil }
 func appContextClick(_ box: SceneBoxView) -> Bool { false }
 func appContextTextHit(_ text: SceneTextView, _ point: NSPoint) -> Bool { false }
@@ -164,11 +174,23 @@ func macTextDecoration(_ d: UInt32) -> [NSAttributedString.Key: Any] { [:] }
   _ draw: () -> CGImage?, centered: Bool = false
 ) -> CGImage? { draw() }
 
-final class Snapshot { func node(_ id: UInt32) -> ExactSceneNode? { nil } }
+struct ExactSceneText { var selectable: UInt32 }
+enum SceneTable { case text }
+final class Snapshot {
+  var selectable: UInt32 = 1
+  func node(_ id: UInt32) -> ExactSceneNode? { id == 17 ? ExactSceneNode(node: id) : nil }
+  func row(_ id: UInt32, _ table: SceneTable) -> ExactSceneText? {
+    ExactSceneText(selectable: selectable)
+  }
+}
 
 final class SessionView: NSView {
+  var editorData: SessionView { self }
+  weak var glyphAnchor: MacGlyphTextView?
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: NSView] = [:]
+  var blocked = false
+  func acceptsMacEditor(_ node: ExactSceneNode, _ scene: Snapshot) -> Bool { !blocked }
   var font = NSFont.systemFont(ofSize: 13)
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(font).toOpaque() }
   override var isFlipped: Bool { true }
@@ -347,6 +369,65 @@ private func checkAlphabeticEnd() {
   }
 }
 
+/// Room goes between lines only, and every line keeps the height that it has without the room.
+@MainActor
+private func checkLineRoom() {
+  let room: CGFloat = 4
+  for (text, size, count) in [
+    ("山", 13, 1), ("山\n川\n海", 13, 3), ("山\n川\n海", 28, 3), ("Daily goal", 40, 2),
+  ] {
+    let bytes = Array(text.utf8)
+    var run = ExactSceneMeasureRun()
+    run.text_count = UInt32(bytes.count)
+    run.style.size = Float(size)
+    let view = SceneTextView(frame: NSRect(x: 0, y: 0, width: 160, height: 300))
+    view.wantsLayer = true
+    let texts: [(Int, Bool, CGFloat?)] = [
+      (0, false, nil), (2, false, nil), (0, true, nil), (0, false, 50), (2, false, 50),
+      (0, true, 50),
+    ]
+    for (clamp, trim, line) in texts {
+      func lines(_ height: CGFloat?) -> (ExactSceneMetrics, [CGFloat]) {
+        var paragraph = ExactSceneMeasureParagraph()
+        (paragraph.strut.size, paragraph.clamp, paragraph.whitespace) = (
+          Float(size), UInt32(clamp), 3
+        )
+        paragraph.strut.line_height_set = height == nil ? 0 : 1
+        paragraph.strut.line_height = Float(height ?? 0)
+        if trim {
+          paragraph.trim = SceneKernelTextBoxTrim.trimend.rawValue
+          paragraph.edge = SceneKernelTextBoxEdge.textalphabetic.rawValue
+        }
+        var result = ExactSceneMetrics()
+        measureStyledTextMac(&run, 1, &paragraph, bytes, bytes.count, 160, &result)
+        view.configure(
+          text: text, font: .systemFont(ofSize: CGFloat(size)), lightInk: 0, darkInk: 0,
+          hasInk: false,
+          alignment: .left, decoration: 0, spacing: 0, lineHeight: height, clamp: clamp,
+          ellipsis: false, whitespace: 3)
+        view.setFrameSize(NSSize(width: 160, height: CGFloat(result.height)))
+        let label = view.label!
+        return (result, view.textLines(label, view.readerText(label)).1.map(\.y))
+      }
+      let bits = UInt32((line ?? 0) * 64) << 15 | UInt32(room * 64)
+      let ((own, closed), (open, opened)) = (
+        lines(line), lines(CGFloat(-Float(bitPattern: bits)))
+      )
+      let shown = clamp == 0 ? count : min(count, clamp)
+      precondition(closed.count == shown && opened.count == shown, "\(text) has \(shown) lines")
+      precondition(
+        abs(CGFloat(open.height - own.height) - room * CGFloat(shown - 1)) < 0.01
+          && open.baseline == own.baseline,
+        "\(text) of \(size) is \(open.height) high with room, \(own.height) without")
+      for i in 0..<shown {
+        precondition(
+          abs(opened[i] - closed[i] - room * CGFloat(i)) < 0.01,
+          "line \(i) of \(text) is at \(opened[i]), without room at \(closed[i])")
+      }
+    }
+  }
+}
+
 private final class BorderBox: SceneBoxView {
   private(set) var updates = 0
 
@@ -371,6 +452,101 @@ private func roundedBorder(_ width: Float, color: UInt32 = .max, radius: Float =
     top_dark: color, right_dark: color, bottom_dark: color, left_dark: color,
     top_left_x: radius, top_left_y: radius, top_right_x: radius, top_right_y: radius,
     bottom_right_x: radius, bottom_right_y: radius, bottom_left_x: radius, bottom_left_y: radius)
+}
+
+@MainActor
+private func checkGlyphSelection(_ host: SessionView) {
+  let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 220, height: 40))
+  host.addSubview(scroll)
+  defer { scroll.removeFromSuperview() }
+  let label = MacGlyphTextView(frame: NSRect(x: 0, y: 0, width: 540, height: 160))
+  scroll.documentView = label
+  func show(_ text: String, in view: MacGlyphTextView) {
+    view.apply(
+      wire: makeWire(text, font: host.font), lightInk: 0x1111_11ff, darkInk: 0x1111_11ff,
+      hasInk: true, host: host)
+  }
+  let sample = "Select this word"
+  show(sample, in: label)
+  func point(
+    _ offset: Int, clicks: Int = 1, shift: Bool = false, drag: Bool = false,
+    in view: MacGlyphTextView? = nil, y: CGFloat = 8
+  ) {
+    let target = view ?? label
+    var x: CGFloat?
+    target.decodedLines[0].visitSpans { span in
+      if span.start == offset { x = clicks > 1 ? span.right - 0.1 : span.left + 0.1 }
+    }
+    let event = NSEvent.mouseEvent(
+      with: drag ? .leftMouseDragged : .leftMouseDown,
+      location: target.convert(NSPoint(x: x!, y: y), to: nil),
+      modifierFlags: shift ? [.shift] : [], timestamp: 0,
+      windowNumber: host.window!.windowNumber, context: nil, eventNumber: 1,
+      clickCount: clicks, pressure: 0.5)!
+    if drag { target.mouseDragged(with: event) } else { target.mouseDown(with: event) }
+  }
+  let storage = NSMutableAttributedString(string: sample)
+  let selected = NSRange(location: 7, length: 4)
+  let longer = NSAttributedString(string: sample + " now")
+  precondition(
+    replaceParagraph(longer, in: storage, keeping: selected, keepOnAppend: true) == selected)
+  point(10, clicks: 2)
+  point(4, shift: true)
+  precondition(label.selectedRange == 4..<11, "a Shift-click dropped the selected word")
+  point(10, clicks: 2)
+  precondition(label.selectedRange == 7..<11, "double click selected the whole label")
+  point(14, drag: true)
+  precondition(label.selectedRange == 7..<16)
+  point(2, drag: true)
+  precondition(label.selectedRange == 0..<11)
+  point(4, shift: true)
+  precondition(label.selectedRange == 4..<11)
+  point(14, shift: true)
+  precondition(label.selectedRange == 11..<14)
+  show(sample + " now", in: label)
+  precondition(label.selectedRange == 11..<14)
+  point(15, shift: true)
+  precondition(label.selectedRange == 11..<15)
+  show("Change this word", in: label)
+  precondition(label.selectedRange == nil)
+
+  for parts in [
+    ["don't", "  ", "stop", "!"], ["file_name.txt", " ", "3.14"],
+    ["Cafe\u{301}", " ", "naïve", " ", "한국어"],
+  ] {
+    show(parts.joined(), in: label)
+    var start = 0
+    for part in parts {
+      let end = start + part.utf8.count
+      point(start, clicks: 2)
+      precondition(label.selectedRange == start..<end, part)
+      start = end
+    }
+  }
+
+  show("Cafe", in: label)
+  point(2, clicks: 2)
+  show("Cafe\u{301}", in: label)
+  precondition(label.selectedRange == nil, "selection split a composed character")
+
+  show("one\ntwo words\nthree", in: label)
+  point(9, clicks: 3)
+  precondition(label.selectedRange == 4..<13)
+  point(1, drag: true)
+  precondition(label.selectedRange == 0..<13)
+  point(16, drag: true)
+  precondition(label.selectedRange == 4..<19)
+
+  let other = MacGlyphTextView(frame: label.frame)
+  host.addSubview(other)
+  defer { other.removeFromSuperview() }
+  show(sample, in: other)
+  point(1, in: other)
+  point(5, shift: true)
+  precondition(label.selectedRange == nil, "another label took the anchor")
+  let before = scroll.contentView.bounds.minY
+  point(8, drag: true, y: 70)
+  precondition(scroll.contentView.bounds.minY > before, "drag did not scroll")
 }
 
 @MainActor
@@ -410,6 +586,7 @@ private func checkGlyphHits(_ host: SessionView, _ wire: String) {
 private func checkIdleLayerParity() {
   _ = NSApplication.shared
   checkAlphabeticEnd()
+  checkLineRoom()
   let rect = NSRect(x: 0, y: 0, width: 640, height: 240)
   let window = ParityWindow(
     contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
@@ -469,6 +646,7 @@ private func checkIdleLayerParity() {
   let glyph = MacGlyphTextView(frame: NSRect(x: 0, y: 56, width: 520, height: 24))
   let wire = makeWire("Cafe\u{301} — shaped label", font: font)
   checkGlyphHits(host, wire)
+  checkGlyphSelection(host)
   glyph.apply(wire: wire, lightInk: 0x1122_33ff, darkInk: 0xeeff_ddff, hasInk: true, host: host)
   panel.addSubview(glyph)
   precondition(glyph.wantsUpdateLayer, "MacGlyphTextView must use wantsUpdateLayer")
@@ -663,8 +841,81 @@ private func checkIdleLayerParity() {
         let selDirect = pixels(glyph, scale: scale, space: space, direct: true)
         precondition(selLayer != layerPixels, "selection highlight missing")
         precondition(selLayer == selDirect, "selected MacGlyphTextView layer/draw RGBA mismatch")
+        // Look at the ground between glyphs. Opaque ink must stay opaque.
+        let background = stride(from: 3, to: selLayer.count, by: 4).filter {
+          layerPixels[$0] == 0 && selLayer[$0] != 0
+        }
+        precondition(
+          !background.isEmpty && background.allSatisfy { selLayer[$0] < 255 },
+          "the selection hid the background")
+        if profile == .sRGB {
+          let pixel = background.max { selLayer[$0] < selLayer[$1] }!
+          let alpha = Int(selLayer[pixel])
+          precondition(name == .darkAqua ? alpha == 204 : (153...204).contains(alpha))
+          host.appearance!.performAsCurrentDrawingAppearance {
+            let tint = NSColor.selectedTextBackgroundColor.usingColorSpace(.sRGB)!
+            for (i, component) in [tint.blueComponent, tint.greenComponent, tint.redComponent]
+              .enumerated()
+            {
+              let expected =
+                name == .darkAqua ? component * 204 : max(0, component * 255 - CGFloat(255 - alpha))
+              precondition(abs(Int(selLayer[pixel - 3 + i]) - Int(expected.rounded())) <= 1)
+            }
+          }
+        }
+        for byte in stride(from: 3, to: selLayer.count, by: 4) where layerPixels[byte] == 255 {
+          precondition(selLayer[(byte - 3)...byte] == layerPixels[(byte - 3)...byte])
+        }
+        host.views[17] = glyph
+        glyph.textMark.bind(17)
+        let marking: any ExactTextMark = glyph
+        let all = NSRange(location: 0, length: glyph.sourceText.utf16.count)
+        marking.markText(all)
+        glyph.updateLayer()
+        precondition(
+          glyph.selectedRange != nil && pixels(glyph, scale: scale, space: space) == selLayer)
+        marking.markText((glyph.sourceText as NSString).range(of: "label"))
+        glyph.updateLayer()
+        precondition(
+          pixels(glyph, scale: scale, space: space) == selLayer, "an overlap was filled twice")
+        marking.markText(NSRange())
+        precondition(glyph.selectedRange != nil)
+        glyph.resetForRecycle(keeping: wire)
+        glyph.textMark.bind(17)
+        host.snapshot!.selectable = 0
+        marking.markText(all)
+        precondition(glyph.textMark.range == nil)
+        host.snapshot!.selectable = 1
+        marking.markText(all)
+        glyph.updateLayer()
+        precondition(
+          glyph.selectedRange == nil && pixels(glyph, scale: scale, space: space) == selLayer)
+        marking.markText(NSRange(location: NSNotFound, length: 1))
+        glyph.updateLayer()
+        precondition(pixels(glyph, scale: scale, space: space) == selLayer)
+        let suffix = (glyph.sourceText as NSString).range(of: "label")
+        marking.markText(suffix)
+        glyph.updateLayer()
+        let partial = pixels(glyph, scale: scale, space: space)
+        precondition(partial != layerPixels && partial != selLayer)
+        host.blocked = true
+        marking.markText(all)
+        precondition(glyph.document.text(in: glyph.textMark.range) == "label")
+        marking.markText(NSRange())
+        host.blocked = false
+        glyph.updateLayer()
+        precondition(pixels(glyph, scale: scale, space: space) == layerPixels)
+        marking.markText(all)
+        glyph.apply(
+          wire: makeWire("Next", font: font), lightInk: 0, darkInk: 0, hasInk: false, host: host)
+        precondition(glyph.textMark.range == nil)
+        glyph.apply(
+          wire: wire, lightInk: 0x1122_33ff, darkInk: 0xeeff_ddff, hasInk: true, host: host)
+        glyph.textMark.bind(17)
+        marking.markText(all)
         glyph.resetForRecycle(keeping: wire)
         glyph.updateLayer()
+        precondition(pixels(glyph, scale: scale, space: space) == layerPixels)
       }
     }
   }

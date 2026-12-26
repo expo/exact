@@ -1288,7 +1288,15 @@ Each `frames[]` entry pairs its tick, phase and digest with `gpu_timings`. Ident
 
 On Apple GPUs, wgpu times each render pass from the start of vertex processing to the end of fragment processing. These intervals can overlap. Compare the same pass across runs, since adding durations can double-count shared time.
 
-A null duration has a `status`. `unsupported` means the device ran without timestamp queries, `unavailable` means it returned no usable duration, and `missing` means the reply had not arrived by capture. When all eight wgpu timing slots are busy, the next draw continues with `unavailable` durations.
+On wgpu, each frame records the timing pool just before submission. `busy_slots` counts slots still held for sampling or readback. `slot_capacity` starts at eight and falls if a failed resolve or map retires a slot. `completed_submission` is the highest timed submission in this generation that a poll has confirmed complete, or `null` before the first confirmation. This lower bound can lag the GPU. On Metal, a completed draw can still hold a slot while its counters resolve. Executors without pool diagnostics omit these fields.
+
+A null duration has a `status`.
+
+- `unsupported` means the device ran without timestamp queries.
+- `missing` means the reply had not arrived by capture.
+- `unavailable` carries a `reason`. With `slots_exhausted`, the draw continued without a free slot. With `unusable_result`, the reply supplied no usable duration, for example after a counter error or a failed readback.
+
+A full pool explains a skipped sample. It cannot tell you what caused a slow host frame.
 
 The host polls normally between captures, without extra screenshots or waits. At capture it allows up to 100 ms for outstanding work after the pixels arrive. Timing adds GPU work and report storage proportional to the passes drawn. Pass durations exclude simulation, display pacing and screenshot readback.
 
@@ -1296,4 +1304,4 @@ The host polls normally between captures, without extra screenshots or waits. At
 
 From a standalone game on macOS, run `./game ship --mac`. It tests and proves the game, verifies the Metal shaders and renders the signed app at tick 2. The last lines give the preview and zip paths. Each success creates a new directory so a failed edit leaves the previous game playable. The app is signed for local testing without notarization.
 
-Keep the starter’s `TheGame`, `SEED`, default arguments and `exact_game_native::run` entry. Use the same producers on the page and in the player. The command packages compiled game data and the registered shaders. Games that load external files or change producers after startup need their own packaging. Check later scenes by playing the extracted app or using its held inputs.
+Keep the starter’s `TheGame`, `SEED`, default arguments and `exact_game_native::run` entry. Use the same producers on the page and in the player. The command packages compiled game data and the registered shaders. Keep local Cargo packages in the game’s directory and name them by relative paths. Draw part of the game by tick 2, because a preview of one colour is refused. Games that load external files or change producers after startup need their own packaging. Check later scenes by playing the extracted app or using its held inputs.

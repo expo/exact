@@ -389,13 +389,17 @@ def stage_mac_sources(core):
         "apple/vectors/swift/VectorRecord.swift", "apple/clipboard/ClipboardCommands.swift",
         "modules/packages/webview/swift/ExactWebView.swift",
         "modules/packages/webview/swift/BrowserProvider.swift",
+        "modules/packages/barcode-scanner/swift/*.swift",
         "modules/packages/maps/swift/*.swift",
+        "modules/packages/device/swift/*.swift",
         "modules/packages/in-app-browser/swift/Browser.swift",
+        "modules/packages/local-auth/swift/*.swift",
         "modules/packages/location/swift/Location.swift",
         "modules/packages/media/swift/ExactMedia.swift",
         "modules/packages/media/swift/RecordingProvider.swift",
         "modules/packages/media/swift/RecordingLevel.swift",
         "modules/packages/notifications/swift/*.swift",
+        "modules/packages/passkeys/swift/*.swift",
         "modules/packages/translation/swift/*.swift",
     ):
         for source in ROOT.glob(pattern):
@@ -492,7 +496,9 @@ def stage_android(core, directory, commit):
         dest.mkdir(parents=True)
         shutil.copyfile(kit / "libexact_android.so", dest / "libexact_android.so")
     for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh",
-                 "android/hybrid/plan-features.sh",
+                 "android/hybrid/host-products.sh", "android/hybrid/plan-features.sh",
+                 "android/hybrid/play-input.sh", "android/hybrid/consumer_rules.py",
+                 "android/hybrid/rust-modules.sh", "android/hybrid/sounds.sh",
                  "android/hybrid/compile/ExactProtocol.kt",
                  "android/hybrid/compile/ImageResultsStub.kt",
                  "modules/packages/clipboard/android/ClipboardText.kt"):

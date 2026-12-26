@@ -8,6 +8,7 @@ use super::{
 };
 use crate::ast::vnext::{EnumMatchArm, MatchPattern, OutcomeSubject, ViewMatchArm};
 use crate::normalize_vnext::sizing;
+use crate::scope::local_ids;
 use crate::{Attr, Expr, File, Node, Span, SyntaxError};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -83,6 +84,7 @@ pub(super) fn inline_non_compiled_body_uses(
     let mut instances = BTreeMap::new();
     // Expand each body as the root without injecting the app's router slot.
     let routes = called.routes.take();
+    let folds = !flags.1.owning();
     let needs_expansion = |view: &[Node]| {
         let mut expand = false;
         let mut pending = vec![(view, false)];
@@ -94,6 +96,10 @@ pub(super) fn inline_non_compiled_body_uses(
                     Node::Use { name, span, .. } => {
                         expand |= !compiled.contains(name)
                             || sites.is_some_and(|keep| !keep(name, *span, popover));
+                        popover
+                    }
+                    Node::When { cond, .. } => {
+                        expand |= folds && super::arms::settled(cond).is_some();
                         popover
                     }
                     _ => popover,
@@ -242,7 +248,10 @@ pub(super) fn inline_element(
             }]
         })
     } else {
-        inline_nodes(children, subst, ctx)
+        let in_element = std::mem::replace(&mut ctx.in_element, true);
+        let children = inline_nodes(children, subst, ctx);
+        ctx.in_element = in_element;
+        children
     };
     let mut children = children?;
     // The list measures one flow element. A retained component call has no element
@@ -285,6 +294,61 @@ pub(super) fn inline_element(
     Ok(())
 }
 
+/// Inline a default `children` or named `@slot` fill in its own stack frame so
+/// `inline_nodes` stays well within the 2 MiB debug stack budget.
+#[inline(never)]
+pub(super) fn inline_fill(
+    slot_name: Option<&str>,
+    span: crate::Span,
+    ctx: &mut Ctx<'_>,
+    out: &mut Vec<Node>,
+) -> Result<(), SyntaxError> {
+    let Some(fill) = ctx.fill.clone() else {
+        let msg = match slot_name {
+            None => "`children` belongs in a component that declares `slot`".to_string(),
+            Some(name) => format!("`@{name}` belongs in a component that declares `slot {name}`"),
+        };
+        ctx.refuse("syntax-children-without-slot", msg, span);
+        return Ok(());
+    };
+    if fill.unknown {
+        out.push(Node::Children { span });
+        return Ok(());
+    }
+    let Some(nodes) = slot_name.map_or(Some(&fill.nodes), |name| fill.named.get(name)) else {
+        return Ok(());
+    };
+    if ctx.overdrawn(fill.instance, nodes) {
+        return Ok(());
+    }
+    let hidden = ctx.provides.split_off(fill.provider_depth);
+    if slot_name.is_none() {
+        ctx.provides.extend_from_slice(&fill.exposes);
+    }
+    let outer_fill = std::mem::replace(&mut ctx.fill, fill.outer.clone());
+    let outer_instance = std::mem::replace(&mut ctx.instance, fill.instance);
+    let outer_path = std::mem::replace(&mut ctx.path, fill.path.clone());
+    let mut site = Subst::new(&fill.subst, ctx.records)
+        .with_value_only(&fill.value_only)
+        .with_resources(&fill.resources);
+    let mut copy;
+    let nodes = if fill.local_ids {
+        copy = nodes.clone();
+        local_ids::qualify_fill(&mut copy, ctx.instances.len(), &ctx.slot_keys);
+        &copy
+    } else {
+        nodes
+    };
+    let body = inline_nodes(nodes, &mut site, ctx);
+    ctx.provides.truncate(fill.provider_depth);
+    ctx.provides.extend(hidden);
+    ctx.fill = outer_fill;
+    ctx.instance = outer_instance;
+    ctx.path = outer_path;
+    out.extend(body?);
+    Ok(())
+}
+
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn inline_compiled_use(
@@ -300,8 +364,10 @@ pub(super) fn inline_compiled_use(
     ctx.instances.push(Instance {
         component: name.to_owned(),
         parent: Some(ctx.instance),
+        call: span,
         span: ctx.capture_callers.then_some(span),
     });
+    let written = args;
     let mut args: Vec<Attr> = args
         .iter()
         .map(|a| Attr {
@@ -333,7 +399,8 @@ pub(super) fn inline_compiled_use(
             });
         });
     }
-    let children = if children.is_empty() {
+    // A body that draws no `children` needs no fill, as in the inlined form.
+    let mut children = if children.is_empty() || ctx.discarded_slots.contains(name) {
         Vec::new()
     } else {
         let before = ctx.lifted_work();
@@ -341,6 +408,17 @@ pub(super) fn inline_compiled_use(
         ctx.check_fill(name, span, before);
         fill
     };
+    if ctx.shows(name, true) {
+        // The fill stands beside the copy, and `children` in it, as this call mounts the fill.
+        let copy = Node::Use {
+            name: name.to_owned(),
+            args: written.to_vec(),
+            children: Vec::new(),
+            span,
+        };
+        ctx.copied = true;
+        children.extend(super::use_node::inline_use(&copy, subst, ctx)?);
+    }
     out.push(Node::Use {
         name: name.to_owned(),
         args,
@@ -363,8 +441,10 @@ pub(super) fn inline_let(
 ) -> Result<(), SyntaxError> {
     let value = subst_expr(value, subst);
     ctx.binders.push(name.to_owned());
+    ctx.lets.push((name.to_owned(), value));
     let body = inline_nodes(body, subst, ctx);
     ctx.binders.pop();
+    let (_, value) = ctx.lets.pop().expect("pushed above");
     let body = body?;
     out.push(Node::Let {
         name: name.to_owned(),
@@ -543,6 +623,15 @@ fn arm_gate(
     }
 }
 
+/// The fresh name of a loop's or a `match` arm's binder. One that shadows a name of its view
+/// differs from it, since a state can take the outer `let` with it ([`super::use_node`]).
+pub(super) fn view_binder(name: &str, map: &BTreeMap<String, String>, n: u32) -> String {
+    match map.get(name) {
+        Some(outer) => format!("{outer}'"),
+        None => format!("{name}#view{n}"),
+    }
+}
+
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn rename_match_arms(
@@ -555,7 +644,7 @@ pub(super) fn rename_match_arms(
     n: u32,
     discarded_slots: &BTreeSet<String>,
 ) -> Node {
-    let binder = |name: &str| format!("{name}#view{n}");
+    let binder = |name: &str| view_binder(name, map, n);
     Node::MatchArms {
         tag,
         subject: renamed_locals(subject, map),

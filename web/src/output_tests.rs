@@ -89,6 +89,31 @@ fn only_unnamed_symbols_in_controls_are_decorative_by_default() {
 }
 
 #[test]
+fn a_symbol_alias_in_data_draws_its_role() {
+    let source = r#"component App:
+  derive icons = ["symbol:mic", "symbol:heart"]
+  view:
+    column:
+      for i in icons key=i:
+        image i alt=""
+"#;
+    let drawn = |source: &str| -> Vec<String> {
+        let html = crate::expr_tests::build(source).unwrap();
+        let markup = html.split("<script").next().unwrap();
+        let svgs = markup.split("<svg ").skip(1);
+        svgs.map(|svg| svg.split_once("</svg>").unwrap().0.into())
+            .collect()
+    };
+    let alias = drawn(source);
+    assert_eq!(alias.len(), 2);
+    assert!(alias.iter().all(|svg| svg.contains("<path d=")));
+    assert_eq!(
+        alias,
+        drawn(&source.replace("symbol:mic", "symbol:microphone"))
+    );
+}
+
+#[test]
 fn symbol_needs_a_named_widget_to_hide() {
     use crate::projection::props::artwork::{symbol_control, SymbolControl};
     let raw = contract::compile(
@@ -351,93 +376,58 @@ fn unicode_case_aliases_cannot_replace_referenced_assets() {
 }
 
 fn refuse_asset_overlap(name: &str, route: &str, alias: Option<&str>, reason: &str) {
+    let extra = alias.map_or_else(String::new, |name| {
+        format!("      image \"assets/{name}\" alt=\"Alias\"\n")
+    });
+    let view = format!(
+        r#"    column
+      image "assets/{name}" alt="Item"
+      text top(nav).url
+{extra}"#
+    );
+    check_overlap(&format!("assets/{name}"), alias, route, &view, reason);
+}
+
+fn refuse_asset_overlapping_a_route(path: &str) {
+    check_overlap(
+        path,
+        None,
+        "  item \"/Assets/item\" render=build\n",
+        &format!("    image \"{path}\" alt=\"Item\"\n"),
+        &format!("Generated document overlaps referenced asset {path}"),
+    );
+}
+
+fn check_overlap(path: &str, alias: Option<&str>, route: &str, view: &str, reason: &str) {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
-    let asset = app.join("assets").join(name);
+    let asset = app.join(path);
     std::fs::create_dir_all(asset.parent().unwrap()).unwrap();
     std::fs::write(&asset, "referenced bytes").unwrap();
-    let extra_view = alias.map_or_else(String::new, |alias| {
+    if let Some(alias) = alias {
         std::fs::write(app.join("assets").join(alias), "referenced bytes").unwrap();
-        format!("      image \"assets/{alias}\" alt=\"Alias\"\n")
-    });
+    }
     std::fs::write(
         app.join("app.json"),
         r#"{"name":"Collision","app":{"id":"dev.exact.collision","name":"Collision"}}"#,
     )
     .unwrap();
-    std::fs::write(
-        app.join("app.contract"),
-        format!(
-            r#"routes nav
+    let source = format!(
+        r#"routes nav
   home "/" render=build
 {route}component App
   view
-    column
-      image "assets/{name}" alt="Item"
-      text top(nav).url
-{extra_view}"#
-        ),
-    )
-    .unwrap();
+{view}"#
+    );
+    std::fs::write(app.join("app.contract"), source).unwrap();
     let out = dir.path().join("uncreated/dist");
-    let result = crate::build(&crate::Build {
-        app,
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let result = crate::build(&crate::tests::options(&app, &out));
     assert_eq!(result.exit_code, 1, "{:?}", result.findings);
     assert!(
         result
             .findings
             .iter()
             .any(|finding| finding.message.contains(reason)),
-        "{:?}",
-        result.findings
-    );
-    assert!(!out.parent().unwrap().exists());
-    assert_eq!(std::fs::read_to_string(asset).unwrap(), "referenced bytes");
-}
-
-fn refuse_asset_overlapping_a_route(path: &str) {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path().join("app");
-    let asset = app.join(path);
-    std::fs::create_dir_all(asset.parent().unwrap()).unwrap();
-    std::fs::write(&asset, "referenced bytes").unwrap();
-    std::fs::write(
-        app.join("app.json"),
-        r#"{"name":"Collision","app":{"id":"dev.exact.collision","name":"Collision"}}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        app.join("app.contract"),
-        format!(
-            r#"routes nav
-  home "/" render=build
-  item "/Assets/item" render=build
-component App
-  view
-    image "{path}" alt="Item"
-"#
-        ),
-    )
-    .unwrap();
-    let out = dir.path().join("uncreated/dist");
-    let result = crate::build(&crate::Build {
-        app,
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 1, "{:?}", result.findings);
-    assert!(
-        result
-            .findings
-            .iter()
-            .any(|finding| finding.message.contains(&format!(
-                "Generated document overlaps referenced asset {path}"
-            ))),
         "{:?}",
         result.findings
     );
@@ -658,7 +648,7 @@ fn seeded_static_host_canonicalizes_like_route_admission() {
         .iter()
         .map(|raw| (raw, exact_route::canonical(raw)))
         .collect();
-    let output = crate::tests::bun::run(&format!(
+    crate::tests::run_js(&format!(
         r#"
 import {{canonical}} from './serve/route-pattern.js';
 for (const [raw, rust] of {}) {{
@@ -667,11 +657,6 @@ for (const [raw, rust] of {}) {{
 "#,
         serde_json::to_string(&pairs).unwrap()
     ));
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 /// The reviewed cases and the first generated rows of the differential check;
@@ -868,13 +853,8 @@ if ({browser}) {{
         serde_json::json!(paths.exact),
         serde_json::to_string(&cases).unwrap()
     );
-    let output = crate::tests::bun::run(&script);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    println!("{}", String::from_utf8_lossy(&output.stdout));
+    let output = crate::tests::run_js(&script);
+    println!("{}", String::from_utf8_lossy(&output));
 }
 
 #[path = "refusal_tests.rs"]
@@ -1001,7 +981,8 @@ component App:
         );
         let catalog = read(regions["templates"]["catalog"].as_str().unwrap());
         if helpers.is_empty() {
-            assert!(!read("catalog/index.html").contains("<script"));
+            let catalog = read("catalog/index.html").replace(crate::native_route::RELOAD, "");
+            assert!(!catalog.contains("<script"));
         }
         assert!(!home.contains("Refresh"));
         assert!(home.contains(r"/*\u003ctx.art>*/"));
@@ -1097,12 +1078,7 @@ const out={}, serve=staticPublication(out);
 "#,
         serde_json::json!(dir.path().join("out"))
     );
-    let output = crate::tests::bun::run(&js);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&js);
 }
 
 #[test]

@@ -1,7 +1,21 @@
 use super::{swift, SwiftHooks, SwiftSource};
 use std::fmt::Write;
 
-pub fn text_input_hints(selection: bool) -> String {
+/// `UIKit` has no trait for `-exact-text-replacement`.
+const SMART_TYPING: &str = r"  private func applySmartTyping(_ input: TextInputView, _ off: UInt32) -> Bool {
+    let quotes: UITextSmartQuotesType = off & 1 == 0 ? .default : .no
+    let dashes: UITextSmartDashesType = off & 2 == 0 ? .default : .no
+    guard input.smartQuotesType != quotes || input.smartDashesType != dashes else { return false }
+    if let field = input as? UITextField {
+      (field.smartQuotesType, field.smartDashesType) = (quotes, dashes)
+    } else if let area = input as? UITextView {
+      (area.smartQuotesType, area.smartDashesType) = (quotes, dashes)
+    }
+    return input.isFirstResponder
+  }
+";
+
+pub fn text_input_hints(selection: bool, smart_typing: bool) -> String {
     let mut out = r#"  func applyTextInputHints(_ id: UInt32, _ input: TextInputView) -> Bool {
     guard let snapshot, let r: ExactSceneFieldHints = snapshot.row(id, .fieldhints) else { return false }
 "#.to_owned();
@@ -16,14 +30,20 @@ pub fn text_input_hints(selection: bool) -> String {
     var keyboard = field_keyboard(r.keyboard)
     var correction: UITextAutocorrectionType = r.correction_off != 0 ? .no : .default
     if let field = input as? UITextField { searchKeyboardDefaults(field, &keyboard, &correction) }
-    return input.textInputApplyTraits(
+";
+    out += swift(
+        smart_typing,
+        "    let typing = applySmartTyping(input, r.substitutions_off)\n    return ",
+        "    return ",
+    );
+    out += r"input.textInputApplyTraits(
       field_capitalization(r.capitalization),
       r.keyboard == 1 ? UIView(frame: .zero) : nil, keyboard,
       field_returnkey(r.returnkey), fieldContent(r.content),
       correction, r.spelling_off != 0 ? .no : .default,
-      r.secure != 0)
-  }
-";
+      r.secure != 0)";
+    out += swift(smart_typing, " || typing\n  }\n", "\n  }\n");
+    out.when(smart_typing, SMART_TYPING);
     out
 }
 
@@ -38,28 +58,67 @@ pub const HEADER_SELECTION: &str = r"extension SearchClear {
 pub(crate) const NO_SELECTION: &str =
     "struct TextAreaSelections { @inline(__always) func observe(_ area: TextInputView) {} }\n";
 
+/// `UIKit` commits what fits of a composition in this editor.
+pub fn length_override(editor: &str) -> String {
+    format!(
+        "{editor} {{
+  override func unmarkText() {{
+    limitMark {{ super.setMarkedText($0, selectedRange: $1) }}
+    super.unmarkText()
+  }}
+}}
+"
+    )
+}
+
 pub fn standalone_search_hooks(padded_fields: bool) -> String {
     let hooks = SwiftHooks {
+        field_length: true,
         field: true,
         search_field: true,
         padded_fields,
         alerts: true,
         ..SwiftHooks::default()
     };
-    let hints = text_input_hints(false);
+    let hints = text_input_hints(false, false);
     let mut out = format!("import UIKit\nextension SessionView {{\n{hints}}}\n{NO_SELECTION}");
     hooks.emit_control_hooks(&mut out);
     out
 }
 
 impl SwiftHooks {
+    /// The class of a pressable row and of a label in an app without appearance styles.
+    pub(super) fn plain_control(&self) -> &'static str {
+        swift(self.switch_control, "SwitchHolder", "SceneControlBase")
+    }
+
+    /// Every editor shortens a composition before `UIKit` commits it (LLP 1172.015).
+    fn emit_length_overrides(&self, out: &mut String) {
+        let editors = [
+            (self.textarea, "extension SceneTextArea"),
+            (self.padded_fields, "extension InsetTextField"),
+            (
+                !self.padded_fields,
+                "final class LimitedTextField: UITextField",
+            ),
+            (
+                self.search_field && self.padded_fields,
+                "extension InsetSearchTextField",
+            ),
+            (
+                self.search_field && !self.padded_fields,
+                "final class LimitedSearchField: UISearchTextField",
+            ),
+        ];
+        for (_, editor) in editors.into_iter().filter(|(linked, _)| *linked) {
+            *out += &length_override(editor);
+        }
+    }
+
     pub(super) fn emit_press_activation(&self, out: &mut String) {
         return_if!(!self.press_detail);
-        let control = swift(
-            self.appearance,
-            "extension SceneControl",
-            "final class PressControl: SceneControlBase",
-        );
+        let press = format!("final class PressControl: {}", self.plain_control());
+        let control = swift(self.appearance, "extension SceneControl", &press);
         for declaration in [
             Some(control),
             self.button.then_some("extension SceneButton"),
@@ -109,7 +168,8 @@ impl SwiftHooks {
             |name, value| format!("@inline(__always) func links{name}() -> Bool {{ {value} }}\n");
         swift_sources! { out;
             self.file_picker => [&flag("FileCancel", self.file_cancel)];
-            self.slider => [&flag("SliderText", self.slider_text)];
+            self.slider || self.stepper => [&flag("SliderText", self.slider_text)];
+            self.slider => [&flag("SliderNeutral", self.slider_neutral)];
             self.select_control => [&flag("LiveOptions", self.live_options)];
             self.radio_segments && self.scroll_touch => ["extension RadioSegments: SceneTapTarget {}\n"];
             !self.radio_segments => [r#"struct RadioGroups {
@@ -139,9 +199,9 @@ impl SwiftHooks {
                 ""
             };
             let deliver = if self.captured_shown || self.canvas_field_events {
-                "guard let shown = snapshot.shown(target) else { return false }; var t = shown.target; var queued = false; let ok = Array(value.utf8).withUnsafeBufferPointer { exact_session_text(session, &t, shown.authority.raw, $0.baseAddress, $0.count, &queued) }; if !ok { refuse(sessionError()) }; if queued { runPosted(shown: true, completion: completion) }\n    return queued"
+                "guard let shown = snapshot.shown(target) else { return false }; var t = shown.target; var queued = false; let ok = Array(value.utf8).withUnsafeBufferPointer { exact_session_text(session, &t, shown.authority.raw, $0.baseAddress, $0.count, &queued) }; if !ok { refuse(sessionError()) }; if queued { runPosted(shown: true, activation: true, completion: completion) }\n    return queued"
             } else {
-                "var t = target; let ok = Array(value.utf8).withUnsafeBufferPointer { exact_session_text(session, &t, $0.baseAddress, $0.count) }; if !ok { refuse(sessionError()) }; runPosted(completion: completion)\n    return true"
+                "var t = target; let ok = Array(value.utf8).withUnsafeBufferPointer { exact_session_text(session, &t, $0.baseAddress, $0.count) }; if !ok { refuse(sessionError()) }; runPosted(activation: true, completion: completion)\n    return true"
             };
             let _ = writeln!(
                 out,
@@ -160,11 +220,19 @@ impl SwiftHooks {
             (self.vectors, "svg", "VectorView", None, View),
             (self.button, "button", "Button", system, View),
             (self.slider, "range", "Slider", None, Control),
+            (self.stepper, "stepper", "Stepper", None, Control),
             (self.select_control, "select", "Select", system, Control),
             (self.switch_control, "switch", "Switch", Some(""), Control),
             (self.file_picker, "file", "FilePicker", None, Picker),
             (self.date_picker.day, "date", "DatePicker", None, Picker),
             (self.date_picker.time, "time", "TimePicker", None, Picker),
+            (
+                self.date_picker.date_time,
+                "datetimelocal",
+                "DateTimePicker",
+                None,
+                Picker,
+            ),
         ];
         let mut types = String::new();
         let mut factories = String::new();
@@ -214,6 +282,12 @@ impl SwiftHooks {
             } else {
                 base
             };
+            let base = if self.field_atoms {
+                let _ = writeln!(out, "typealias AtomTextAreaBase = {base}");
+                swift(self.field_presses, "PressTextArea", "AtomTextArea")
+            } else {
+                base
+            };
             if self.textarea && self.markdown {
                 let _ = writeln!(out, "typealias MarkdownTextAreaBase = {base}");
             }
@@ -229,8 +303,17 @@ impl SwiftHooks {
                 );
             }
             out.push_str("}\n");
-            swift_sources! { out;
-                self.search_field && !self.padded_fields => ["extension SessionView { typealias PlatformSearchField = UISearchTextField }\n"];
+            let search = self.search_field && !self.padded_fields;
+            out.when(
+                search && self.field_length,
+                "extension SessionView { typealias PlatformSearchField = LimitedSearchField }\n",
+            );
+            out.when(
+                search && !self.field_length,
+                "extension SessionView { typealias PlatformSearchField = UISearchTextField }\n",
+            );
+            if self.field_length {
+                self.emit_length_overrides(out);
             }
             swift_sources! { types;
                 self.search_field && self.alerts => ["    if view.adoptedPromptFields.contains(node.node), let prompt = view.views[node.node] { return type(of: prompt) }\n"];
@@ -269,12 +352,17 @@ pub(crate) fn markdown_source(plan: &exact_plan::Plan, textarea: bool, reloadabl
 
 pub(crate) fn link_markdown(
     markdown: bool,
+    moves: bool,
     sources: &mut Vec<std::path::PathBuf>,
     header: &mut String,
 ) {
     if markdown {
         sources.push(crate::root().join("apple/selection/MarkdownEdit.swift"));
         sources.push(crate::root().join("apple/swift/MarkdownMenu.swift"));
+        if moves {
+            sources.push(crate::root().join("apple/selection/BlockMove.swift"));
+            sources.push(crate::root().join("apple/swift/BlockMoves.swift"));
+        }
         header.push_str(include_str!("../../../include/Markdown.h"));
     }
 }

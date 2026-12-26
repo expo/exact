@@ -5,7 +5,10 @@ use super::*;
 use std::borrow::Cow;
 
 mod refusals;
+mod shared_reads;
 use refusals::{refuse_missing_injects, refuse_missing_props, refuse_recursion};
+pub(super) use shared_reads::Reader;
+use shared_reads::{computed, share_instance_props, shared_props};
 
 /// Only substitution can trigger another expansion. A constant written in
 /// the view keeps both arms, and an empty excluded arm saves no work.
@@ -158,6 +161,25 @@ fn value_names(c: &Component) -> BTreeSet<String> {
         .collect()
 }
 
+/// `expr`, which the root evaluates, inside the view `let`s that it reads.
+fn with_lets(mut expr: Expr, lets: &[(String, Expr)]) -> Expr {
+    // The type of a state is read from the outermost expression.
+    if let Expr::Typed(value, ty, span) = expr {
+        return Expr::Typed(Box::new(with_lets(*value, lets)), ty, span);
+    }
+    for (name, value) in lets.iter().rev() {
+        if expr_mentions_free(&expr, &BTreeSet::from([name.as_str()])) {
+            expr = Expr::Let {
+                name: name.clone(),
+                value: Box::new(value.clone()),
+                span: expr.span(),
+                body: Box::new(expr),
+            };
+        }
+    }
+    expr
+}
+
 /// Protect file data only where the destination would capture its name.
 fn data_reads(c: &Component, span: crate::Span, ctx: &Ctx<'_>) -> BTreeMap<String, Expr> {
     let file = ctx.file;
@@ -217,7 +239,9 @@ pub(super) fn inline_use(
     let mut child = Subst::new(&prepared.subst, records)
         .with_value_only(&prepared.value_only)
         .with_resources(&prepared.resources);
+    let in_element = std::mem::replace(&mut ctx.in_element, false);
     let body = inline_nodes(&prepared.view, &mut child, ctx);
+    ctx.in_element = in_element;
     ctx.path.pop();
     ctx.depth -= 1;
     ctx.provides.truncate(outer_provides);
@@ -351,6 +375,7 @@ fn prepare_use<'a>(
     else {
         unreachable!("prepare_use only receives uses")
     };
+    let unknown = std::mem::take(&mut ctx.copied);
     if ctx.depth > 32 {
         ctx.refuse(
             "syntax-inline-depth",
@@ -442,9 +467,13 @@ fn prepare_use<'a>(
     let n = *ctx.counter;
     let owner = ctx.arms.last().copied().unwrap_or(Owner::Instance);
     let instance = ctx.instances.len() as u32;
+    if unknown {
+        ctx.bodies.insert(instance);
+    }
     ctx.instances.push(Instance {
         component: name.clone(),
         parent: Some(ctx.instance),
+        call: *span,
         span: ctx.capture_callers.then_some(*span),
     });
     for prop in c
@@ -523,7 +552,9 @@ fn prepare_use<'a>(
             .is_some_and(|ty| super::is_callback(ty, &ctx.file.shapes));
         let used = is_action
             && !crate::HOST_COMMANDS.contains(&prop.name.as_str())
-            && c.actions.iter().any(|a| commands(&a.body, &prop.name));
+            && c.actions
+                .iter()
+                .any(|a| super::names_action(&a.body, &prop.name));
         let Some(value) = child_subst.get(&prop.name).filter(|_| used) else {
             continue;
         };
@@ -852,6 +883,8 @@ fn prepare_use<'a>(
             .with_resources(&lifted_resources)
             .into_calls(&scope);
         let mut held = BTreeMap::new();
+        // An action that names a sibling for later supplies its captures too.
+        let continues = c.actions.iter().any(|a| super::continues(&a.body));
         for a in &c.actions {
             // A parameter hides a component name only in the caller.
             let body = if a.params.iter().any(|p| scope.contains_key(&p.name)) {
@@ -873,6 +906,9 @@ fn prepare_use<'a>(
             let mut reads = BTreeSet::new();
             if !captures.is_empty() {
                 derives::stmt_reads(&body, &mut reads);
+                if continues {
+                    reads.extend(captures.iter().map(|(p, ..)| p.name.as_str()));
+                }
             }
             let mut params = Vec::new();
             let mut args = Vec::new();
@@ -926,7 +962,7 @@ fn prepare_use<'a>(
         && ctx.gates.iter().any(|g| matches!(g, Gate::Row))
         && !ctx.gates.iter().any(|g| matches!(g, Gate::Local))
         && c.supports_frame_tasks(true);
-    if row_task {
+    if row_task || (!c.tasks.is_empty() && !c.mutations.is_empty() && owned::keyed_mount(ctx)) {
         ctx.task_frames.entry(c.name.clone()).or_insert(*span);
     }
     let lift_tasks = !c.tasks.is_empty() && !row_task && !owned::keyed_mount(ctx);
@@ -970,7 +1006,7 @@ fn prepare_use<'a>(
         }
     }
     for st in &c.states {
-        let expr = subst_expr(&st.expr, &mut child);
+        let expr = with_lets(subst_expr(&st.expr, &mut child), &ctx.lets);
         if state_owner != owner {
             super::owned::refuse_framed_state(c, &expr, st, ctx);
         }
@@ -994,6 +1030,7 @@ fn prepare_use<'a>(
     let fill = (c.slot && !ctx.discarded_slots.contains(name)).then(|| {
         let (default_nodes, named) = split_slot_children(children);
         Rc::new(Fill {
+            unknown,
             local_ids: Node::has_local_id_calls(children)
                 || ctx.fill.as_ref().is_some_and(|f| f.local_ids),
             nodes: default_nodes,
@@ -1046,229 +1083,6 @@ fn prepare_use<'a>(
         instance,
         provides,
     })
-}
-
-/// The computed props and injects whose reads one evaluation can share. A prop that
-/// reads the clock is left to each read.
-fn shared_props(
-    c: &Component,
-    child_subst: &BTreeMap<String, Expr>,
-    ctx: &Ctx<'_>,
-) -> BTreeSet<String> {
-    c.props
-        .iter()
-        .chain(&c.injects)
-        .filter(|p| !p.ty.as_ref().is_some_and(is_action))
-        .filter(|p| computed(&child_subst[&p.name]))
-        .filter(|p| {
-            let readers = ctx.clock_readers.get_or_init(|| clock_readers(ctx.file));
-            !reads(&child_subst[&p.name]).any(|r| readers.contains(&r))
-        })
-        .map(|p| p.name.clone())
-        .collect()
-}
-
-/// Share the instance's repeated computed prop and inject reads in its
-/// renamed view (`share_view_props`).
-fn share_instance_props(
-    c: &Component,
-    view: &mut Cow<'_, [Node]>,
-    charged: &BTreeSet<&str>,
-    derives: &[(&Binding, Expr)],
-    shared: &BTreeSet<String>,
-    ctx: &Ctx<'_>,
-) -> Result<(), SyntaxError> {
-    if shared.is_empty() {
-        return Ok(());
-    }
-    let derive_map = derives
-        .iter()
-        .map(|(d, e)| (d.name.clone(), e.clone()))
-        .collect();
-    let readers = derives
-        .iter()
-        .filter_map(|(d, e)| expr_mentions_free(e, charged).then_some(d.name.as_str()));
-    let readers: BTreeSet<_> = readers.chain(charged.iter().copied()).collect();
-    let shared_refs = shared.iter().map(String::as_str).collect();
-    let place = |e: &Expr| {
-        let expanded = subst_values(e, &derive_map);
-        if !expr_mentions_free(&expanded, &shared_refs) {
-            return Ok(e.clone());
-        }
-        // Check the whole binding, including reads through derives. A callback can
-        // repeat a load, and two readers can spend the same prop's list steps.
-        // Keep the enclosing let in those cases. Otherwise leave the derive by name.
-        let bound = derives::share_props(&expanded, shared, &c.name)?;
-        let mut uses = e
-            .walk()
-            .filter(|v| matches!(v, Expr::Ident(n, _) if readers.contains(n.as_str())));
-        if derives.is_empty()
-            || (uses.nth(1).is_some()
-                && bound.walk().any(
-                    |v| matches!(v, Expr::Let { name, .. } if charged.contains(name.as_str())),
-                ))
-            || e.walk().any(|v| matches!(v, Expr::Arrow { .. }))
-        {
-            Ok(bound)
-        } else if expr_mentions_free(e, &shared_refs) {
-            derives::share_props(e, shared, &c.name)
-        } else {
-            Ok(e.clone())
-        }
-    };
-    let actions = c
-        .actions
-        .iter()
-        .map(|a| a.name.clone())
-        .chain(
-            c.props
-                .iter()
-                .chain(&c.injects)
-                .filter(|p| p.ty.as_ref().is_some_and(is_action))
-                .map(|p| p.name.clone()),
-        )
-        .collect();
-    share_view_props(view.to_mut(), &place, &actions, ctx)
-}
-
-fn computed(mut e: &Expr) -> bool {
-    while let Expr::Typed(inner, _, _) = e {
-        e = inner;
-    }
-    !matches!(
-        e,
-        Expr::Ident(..) | Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(_)
-    )
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Reader<'a> {
-    Call(&'a str),
-    Derive(&'a str),
-}
-
-fn reads(e: &Expr) -> impl Iterator<Item = Reader<'_>> {
-    e.walk().filter_map(|e| match e {
-        Expr::Call(name, _, _) => Some(Reader::Call(name)),
-        Expr::Ident(name, _) => Some(Reader::Derive(name)),
-        _ => None,
-    })
-}
-
-/// Follow dependencies from the clock to its readers once per expansion.
-fn clock_readers(file: &File) -> BTreeSet<Reader<'_>> {
-    use Reader::{Call, Derive};
-    let fns = file.fns.iter().map(|f| (Call(&f.name), &f.body));
-    let derives = &file.components[0].derives;
-    let mut declared = BTreeSet::new();
-    let mut users: BTreeMap<_, Vec<_>> = BTreeMap::new();
-    for (name, expr) in fns.chain(derives.iter().map(|d| (Derive(&d.name), &d.expr))) {
-        if declared.insert(name) {
-            for read in reads(expr) {
-                users.entry(read).or_default().push(name);
-            }
-        }
-    }
-    let mut readers = BTreeSet::new();
-    let mut pending = vec![Call("performanceNow")];
-    while let Some(name) = pending.pop() {
-        readers.insert(name);
-        pending.extend(users.remove(&name).unwrap_or_default());
-    }
-    readers
-}
-
-/// A forwarded argument keeps its local bindings. Handlers retain their event-time
-/// reads, and an action reference keeps the shape its callee calls.
-fn share_view_props(
-    nodes: &mut [Node],
-    place: &impl Fn(&Expr) -> Result<Expr, SyntaxError>,
-    actions: &BTreeSet<String>,
-    ctx: &Ctx<'_>,
-) -> Result<(), SyntaxError> {
-    let names_action =
-        |e: &Expr| matches!(e, Expr::Ident(n, _) | Expr::Call(n, _, _) if actions.contains(n));
-    for node in nodes {
-        let mut refused = None;
-        let mut share = |e: &Expr| {
-            place(e).unwrap_or_else(|error| {
-                refused.get_or_insert(error);
-                e.clone()
-            })
-        };
-        match node {
-            Node::Element {
-                tag,
-                positional,
-                attrs,
-                ..
-            } => {
-                for e in positional {
-                    *e = map_positional(tag, e, &mut share);
-                }
-                for attr in attrs {
-                    if names_action(&attr.value) {
-                        continue;
-                    }
-                    attr.value = map_attr_value(attr, &mut share);
-                }
-            }
-            Node::When { cond, .. } => *cond = share(cond),
-            Node::Each { list, key, .. } => {
-                *list = share(list);
-                *key = share(key);
-            }
-            Node::Match { subject, .. } => *subject = share(subject),
-            Node::MatchArms {
-                subject, outcome, ..
-            } => {
-                *subject = share(subject);
-                if let Some(o) = outcome {
-                    if let Some(g) = &mut o.gate {
-                        **g = share(g);
-                    }
-                }
-            }
-            Node::Let { value, .. } => *value = share(value),
-            Node::WithStyle { attrs, .. } => {
-                for attr in attrs {
-                    attr.value = map_attr_value(attr, &mut share);
-                }
-            }
-            Node::Section { attrs, when, .. } => {
-                for attr in attrs {
-                    attr.value = share(&attr.value);
-                }
-                if let Some(w) = when {
-                    *w = share(w);
-                }
-            }
-            Node::Use { name, args, .. } => {
-                let callee = ctx
-                    .component_index
-                    .get(name.as_str())
-                    .map(|&idx| &ctx.file.components[idx]);
-                for arg in args {
-                    let value = callee.is_some_and(|c| {
-                        c.props
-                            .iter()
-                            .any(|p| p.name == arg.name && !p.ty.as_ref().is_some_and(is_action))
-                    });
-                    if value && !names_action(&arg.value) {
-                        arg.value = share(&arg.value);
-                    }
-                }
-            }
-            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
-        }
-        if let Some(error) = refused {
-            return Err(error);
-        }
-        for children in node.child_lists_mut() {
-            share_view_props(children, place, actions, ctx)?;
-        }
-    }
-    Ok(())
 }
 
 impl Component {

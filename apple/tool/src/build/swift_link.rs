@@ -1,9 +1,13 @@
 //! Swift compiler invocation assembly, linker flags, and executable verification
 //! helpers extracted from `build.rs`.
 use super::*;
-use exact_core_plan::{handles, BindingKey};
-use exact_plan::Plan;
+use exact_core_plan::{handles, BindingKey, Mounts};
+use exact_plan::{NodesRow, Plan};
 use exact_schema::StyleId::{FontFamily, FontSize, LineHeight, TextBoxTrim};
+
+mod macos_release;
+pub use macos_release::compile_macos_release;
+use macos_release::*;
 
 impl crate::admit::Playback {
     pub(super) fn now_playing(self) -> bool {
@@ -12,9 +16,9 @@ impl crate::admit::Playback {
 
     pub fn swift(self) -> String {
         // AVPlayer's automatic policy can continue an audio-only file in a video element.
-        let video_policy = self.video_policy || self.background;
-        let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioTicks = {}\n}}\n",
-            self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_ticks);
+        let video_policy = self.video_policy || self.background || self.picture;
+        let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioTicks = {}\n  static let videoTicks = {}\n}}\n",
+            self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_ticks, self.video_ticks);
         crate::swift_sources! { out;
             self.now_playing() => [include_str!("../../../video/NowPlaying.swift")]
             else "import AVFoundation
@@ -23,6 +27,12 @@ struct StoryPlayback {
   func follow(_ player: AVPlayer?) {}
 }
 ";
+            self.now_playing() && self.artwork => [include_str!("../../../video/NowPlayingArtwork.swift")];
+            self.now_playing() && !self.artwork => ["import MediaPlayer
+struct NowPlayingArtwork {
+  func at(_ address: String, loaded: () -> Void) -> MPMediaItemArtwork? { nil }
+}
+"];
         }
         out
     }
@@ -33,6 +43,14 @@ impl swift_hooks::SwiftHooks {
         if self.popover_side {
             *bridge += "#define EXACT_POPOVER_SIDE 1\n";
             sources.swift(self.alerts, "swift/PopoverSide");
+            sources.swift(self.alerts && self.popover_anchor, "controls/PopoverAnchor");
+        }
+    }
+
+    pub(super) fn link_background_layers(&self, bridge: &mut String, sources: &mut Vec<PathBuf>) {
+        if self.background_layers {
+            *bridge += "#define EXACT_BACKGROUND_LAYERS 1\n";
+            sources.swift(!self.canvas, "gradient/BackgroundLayers");
         }
     }
 
@@ -100,8 +118,10 @@ impl swift_hooks::SwiftHooks {
         let enabled = required
             || self.colour_scopes
             || self.hover
+            || self.context_events
             || self.material
             || self.transform
+            || self.gestures
             || selection::appearance(plan);
         sources.swift(enabled, "swift/Style");
         sources.swift(enabled && self.scroll_edge, "scroll-edge/ScrollGround");
@@ -133,20 +153,35 @@ pub(super) fn select_system_bars(sources: &mut Vec<PathBuf>, plan: &Plan, reload
 }
 
 // The system face fits in 1.2 em. A named face can supply different metrics at
-// runtime. A pixel height inherited by a child can meet a different font size.
-fn needs_ink_edges(plan: &Plan) -> bool {
+// runtime. A length inherited by a child, or by a run of a text with a size of its own, can meet a
+// different font size.
+fn needs_ink_edges(plan: &Plan, mounts: &Mounts) -> bool {
     use exact_core_link::parse_style;
-    use exact_core_plan::StyleValue::{Auto, Factor, Length};
+    use exact_core_plan::StyleValue::{Auto, Em, Factor, Length};
     use exact_core_plan::{binding_closed_values, literal_value, node_bindings, Declaration::Set};
+    let is_text = |node: &NodesRow| node.node_type == exact_schema::NodeType::Text as u8;
+    let sized_run = plan.nodes.iter().any(|node| {
+        let inside_text = || {
+            mounts
+                .ancestors(&node)
+                .iter()
+                .any(|&id| is_text(&plan.node(id)))
+        };
+        is_text(&node) && node_bindings(plan, &node).any(|b| b.is_style(FontSize)) && inside_text()
+    });
     let custom = plan.bindings.iter().any(|b| b.is_style(FontFamily));
     let fits = |ratio: f32| (!custom && ratio >= 1.2).then_some(());
     plan.nodes.iter().any(|node| {
+        let keeps = is_text(&node) && !sized_run;
         let styles = |id| node_bindings(plan, &node).filter(move |b| b.is_style(id));
         styles(LineHeight).any(|b| {
             binding_closed_values(plan, &b, |v| match parse_style(plan, &b, &v)? {
                 Set(Auto) => Some(()),
                 Set(Factor(bits)) => fits(f32::from_bits(bits)),
-                Set(Length(height)) if node.node_type == exact_schema::NodeType::Text as u8 => {
+                // Room between lines, which keep the height of their font.
+                Set(Length(room)) if room < 0 => Some(()),
+                Set(Em(bits)) if keeps => fits(f32::from_bits(bits)),
+                Set(Length(height)) if keeps => {
                     let mut sizes = styles(FontSize);
                     let size = sizes.next()?;
                     let value = literal_value(plan, &size)?;
@@ -174,18 +209,27 @@ pub(super) fn text_sources(
         let measuring = ["TextStyle", "TextMeasurement", "FittingWidth", sizing];
         sources.group("swift", &measuring);
     }
+    let mut cache = Default::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    let pressed = exact_core_plan::atom_press(plan);
     if typography {
         let markdown = reloadable || selection::markdown_labels(plan);
         let trim = reloadable || plan.bindings.iter().any(|b| b.is_style(TextBoxTrim));
         sources.push(root().join("apple/swift/Typography.swift"));
         sources.swift(markdown, "scene/MarkdownWire");
         sources.swift(markdown, "fonts/MarkdownText");
-        sources.swift(reloadable || needs_ink_edges(plan), "fonts/LineHeight");
+        if exact_core_plan::atom_faces(plan) {
+            sources.group("fonts", &["AtomPill", "AtomText"]);
+            sources.push(root().join(ATOM_PRESS[usize::from(pressed)]));
+        }
+        sources.swift(
+            reloadable || needs_ink_edges(plan, &mounts),
+            "fonts/LineHeight",
+        );
         sources.swift(trim, "swift/TextBox");
+        sources.swift(reloadable || selection::line_room(plan), "fonts/LineRoom");
     }
-    let inline = reloadable || exact_core_link::plan_uses_inline_controls(plan);
-    let mut cache = Default::default();
-    let mounts = exact_core_plan::Mounts::new(plan, &mut cache);
+    let inline = reloadable || pressed || exact_core_link::plan_uses_inline_controls(plan);
     let text = exact_schema::NodeType::Text as u8;
     let standalone = reloadable
         || plan.nodes.iter().any(|node| {
@@ -197,14 +241,43 @@ pub(super) fn text_sources(
                     .all(|&id| plan.node(id).node_type != text)
         });
     sources.swift(standalone, "controls/TextControl");
-    if inline {
-        sources.push(root().join("apple/selection/InlineControls.swift"));
-        let layout = root().join("apple/swift/TextSelectionLayout.swift");
-        if !sources.contains(&layout) {
-            sources.push(layout);
-        }
+    let pills = reloadable || selection::appkit::inline_pills(plan);
+    sources.swift(pills, "fonts/InlinePill");
+    sources.swift(inline, "selection/InlineControls");
+    sources.swift(pressed, "selection/AtomControl");
+    if inline || pills {
+        link_label_layout(sources);
     }
     (inline, standalone)
+}
+
+/// What a pill's row says of a press, without and with an app that hears one.
+const ATOM_PRESS: [&str; 2] = [
+    "apple/fonts/NoAtomPress.swift",
+    "apple/fonts/AtomPress.swift",
+];
+
+fn link_label_layout(sources: &mut Vec<PathBuf>) {
+    let layout = root().join("apple/swift/TextSelectionLayout.swift");
+    if !sources.contains(&layout) {
+        sources.push(layout);
+    }
+}
+
+/// Links the sender of `contextmenu`, with a text layout only for an app that reads the character.
+pub(super) fn context_sources(
+    sources: &mut Vec<PathBuf>,
+    hooks: &swift_hooks::SwiftHooks,
+    character: bool,
+    tier2: bool,
+) {
+    sources.swift(hooks.context_events, "swift/ContextClick");
+    sources.swift(hooks.context_events && hooks.gestures, "motion/OwnHold");
+    if hooks.context_events && character {
+        sources.swift(true, "swift/CharacterRange");
+        sources.swift(tier2, "selection/GlyphCharacter");
+        link_label_layout(sources);
+    }
 }
 
 pub(super) const REFRESH_HOOKS: &str = "\
@@ -235,7 +308,12 @@ pub(super) fn switch_hooks(colour_scopes: bool) -> String {
 
 impl swift_hooks::SwiftHooks {
     pub(super) fn needs_shown_input(&self, dialogs: bool) -> bool {
-        dialogs || self.native_views || self.playback.audio_reports
+        dialogs
+            || self.native_views
+            || self.playback.audio_reports
+            || self.playback.video_reports
+            || self.playback.picture
+            || self.context_events
     }
 
     /// Presenters on the main thread read rows of the native scene catalogue.
@@ -244,6 +322,7 @@ impl swift_hooks::SwiftHooks {
             || self.alerts
             || self.hrefs
             || self.hover
+            || self.context_events
             || self.refresh
             || self.box_shadow
             || self.motion
@@ -255,6 +334,7 @@ impl swift_hooks::SwiftHooks {
             || self.video
             || self.select_control
             || self.slider
+            || self.stepper
             || self.switch_control
             || self.file_picker
             || self.date_picker.any()
@@ -294,6 +374,10 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.audio, "video/AudioPlayer");
     sources.swift(own.config.playback.audio_reports, "video/AudioReports");
     sources.swift(video, "video/VideoView");
+    sources.swift(own.config.playback.video_seek, "video/VideoSeek");
+    sources.swift(own.config.playback.video_reports, "video/VideoReports");
+    sources.swift(own.config.playback.picture, "video/VideoPicture");
+    sources.swift(own.config.playback.picture, "video/VideoPictureUIKit");
     sources.swift(controls, "video/PlaybackControls");
     let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");
@@ -304,6 +388,8 @@ pub(super) fn select_opt_in_hosts(
         video,
         playback: own.config.playback,
         popover_side: own.config.popover_side,
+        popover_anchor: own.config.popover_anchor,
+        background_layers: own.config.background_layers,
         button,
         app_accent,
         window_tint: reloadable || app_accent.is_some(),
@@ -312,6 +398,7 @@ pub(super) fn select_opt_in_hosts(
         select_control: selection::select_control(plan, canvas, reloadable),
         live_options: reloadable || exact_core_plan::select_mounts(plan).next().is_some(),
         slider: selection::slider(plan, canvas, reloadable),
+        stepper: selection::stepper(plan, canvas, reloadable),
         control_label: reloadable || selection::control_label(plan),
         switch_control: selection::switch_control(plan, canvas, reloadable),
         file_picker: selection::file_picker(plan, canvas, reloadable),
@@ -328,8 +415,12 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.hatches, "native-views/HatchHost");
     sources.swift(hooks.select_control, "swift/Select");
     sources.swift(hooks.slider, "swift/Slider");
-    hooks.slider_text = hooks.slider && (reloadable || exact_core_plan::needs_slider_text(plan));
+    sources.swift(hooks.stepper, "swift/Stepper");
+    hooks.slider_text =
+        (hooks.slider || hooks.stepper) && (reloadable || exact_core_plan::needs_slider_text(plan));
+    hooks.slider_neutral = hooks.slider && (reloadable || exact_core_plan::slider_neutral(plan));
     sources.swift(hooks.switch_control, "swift/Switch");
+    sources.swift(hooks.switch_control, "controls/SwitchSurround");
     sources.swift(
         hooks.file_picker || hooks.date_picker.any(),
         "swift/PickerButton",
@@ -342,7 +433,8 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.file_picker, "swift/FilePicker");
     sources.swift(hooks.date_picker.any(), "scene/PickerValue");
     sources.swift(hooks.date_picker.day, "swift/DatePicker");
-    sources.swift(hooks.date_picker.time, "swift/TimePicker");
+    sources.swift(hooks.date_picker.wall_time(), "swift/TimePicker");
+    sources.swift(hooks.date_picker.date_time, "swift/DateTimePicker");
     sources.swift(
         button || hooks.material || (hooks.radio_segments && hooks.window_tint),
         "glass/ButtonConfiguration",
@@ -381,8 +473,12 @@ pub(super) fn select_opt_in_hosts(
     hooks.font_lines =
         reloadable || !hooks.app_fonts.is_empty() || link::plan_uses_custom_fonts(plan);
     hooks.custom_fonts = hooks.font_lines || link::plan_uses_font_typography(plan);
+    hooks.middle_ellipsis = reloadable || selection::middle_ellipsis(plan);
+    hooks.line_room = reloadable || selection::line_room(plan);
     sources.swift(hooks.refresh, "refresh/RefreshHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
+    let sidebar = hooks.native_tab_bar && (reloadable || link::plan_uses_sidebar_tabs(plan));
+    sources.swift(sidebar, "tabs/SidebarTabs");
     sources.swift(hooks.custom_fonts, "fonts/FontsHost");
     sources.swift(hooks.font_lines, "fonts/NormalLine");
     Ok(hooks)
@@ -488,7 +584,7 @@ pub(super) struct SwiftFlags {
 }
 
 pub(super) struct SwiftLinkInputs<'a> {
-    pub share_bytecode: Option<&'a [u8]>,
+    pub share_code: Option<&'a share_target::ShareCode>,
     pub shared_host: bool,
     pub app: &'a str,
     pub app_dir: &'a Path,
@@ -598,6 +694,7 @@ pub(super) fn compile_and_link(
         bridge += "#define EXACT_NO_FIELD_LENGTH\n";
     }
     hooks.link_popover_side(&mut bridge, &mut sources);
+    hooks.link_background_layers(&mut bridge, &mut sources);
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }
@@ -774,7 +871,11 @@ pub(super) fn compile_and_link(
             ctx.sdk,
             ctx.triple,
             development,
-            ctx.shared_host || ctx.own.config.vector_clips,
+            [
+                ctx.shared_host || ctx.own.config.vector_clips,
+                ctx.shared_host || ctx.own.config.vector_gradients,
+            ],
+            &hooks.vector_colours,
             ctx.swift_cache_root,
             separate.then_some(&mut args),
         )?;
@@ -924,45 +1025,6 @@ pub(super) fn compile_and_link(
     )
 }
 
-/// Compile the macOS host object and retain its DWARF for dsymutil.
-pub fn compile_macos_release(
-    packages: &native_views::local::Packages,
-    has_launch_parts: bool,
-    unsigned: bool,
-    work: &Path,
-    mut args: Vec<String>,
-    package_links: &[String],
-) -> Result<Vec<String>> {
-    let app_swift = has_app_swift(packages, has_launch_parts);
-    let obj_dir = work.join("obj");
-    if obj_dir.exists() {
-        fs::remove_dir_all(&obj_dir)?;
-    }
-    fs::create_dir_all(&obj_dir)?;
-    let object = obj_dir.join("host_swift.o");
-    // The separate object build must resolve each provider's imported SDKs.
-    for pair in package_links.windows(2) {
-        if matches!(pair[0].as_str(), "-I" | "-F" | "-Xcc") {
-            args.extend_from_slice(pair);
-        }
-    }
-    args.extend(macos_release_swift_flags(app_swift));
-    args.extend(["-o".into(), object.display().to_string()]);
-    run_swift(&args, work)?;
-
-    let mut inputs = packages.provider_archives(work);
-    if app_swift {
-        inputs.push(object.clone());
-    }
-    let mut link = macos_release_link_flags(unsigned, &inputs)?;
-    link.push(object.display().to_string());
-    Ok(link)
-}
-
-fn has_app_swift(packages: &native_views::local::Packages, launch: bool) -> bool {
-    launch || !packages.legacy.is_empty()
-}
-
 pub(super) fn embedded_release_flags() -> &'static [&'static str] {
     &[
         "-Xfrontend",
@@ -970,75 +1032,6 @@ pub(super) fn embedded_release_flags() -> &'static [&'static str] {
         "-Xfrontend",
         "-mergeable-traps",
     ]
-}
-
-fn macos_release_swift_flags(app_swift: bool) -> Vec<String> {
-    let mut compile: Vec<_> =
-        swift_args("-Xfrontend", ["-internalize-at-link", "-mergeable-traps"]).collect();
-    // `-conditional-runtime-records` must stay out: it leaves a private class with an
-    // Objective-C superclass out of the class list, and the runtime then aborts the app when
-    // UIKit or AppKit looks the class up.
-    // App code can inspect stored fields with Mirror.
-    if !app_swift {
-        compile.extend(swift_args("-Xfrontend", ["-disable-reflection-metadata"]));
-    }
-    compile
-}
-
-fn macos_release_link_flags(unsigned: bool, inputs: &[PathBuf]) -> Result<Vec<String>> {
-    let mut link = release_link_flags(unsigned, Some(inputs))?.0;
-    link.extend(strings(&["-Xlinker", "-dead_strip_dylibs"]));
-    Ok(link)
-}
-
-fn release_link_flags(
-    unsigned: bool,
-    export_inputs: Option<&[PathBuf]>,
-) -> Result<(Vec<String>, Vec<String>)> {
-    let mut link = strings(&["-no-stdlib-rpath"]);
-    link.extend(strings(&["-Xlinker", "-no_function_starts"]));
-    // An unsigned arm64 build still needs the linker's ad hoc signature to launch.
-    if !unsigned {
-        link.extend(strings(&["-Xlinker", "-no_adhoc_codesign"]));
-    }
-
-    let mut exported = Vec::new();
-    if let Some(inputs) = export_inputs {
-        exported.extend(macos_swift_exports(inputs)?);
-        if exported.is_empty() {
-            link.extend(strings(&["-Xlinker", "-no_exported_symbols"]));
-        } else {
-            for symbol in exported.iter().map(String::as_str).chain(["_main"]) {
-                link.extend(swift_args("-Xlinker", ["-exported_symbol", symbol]));
-            }
-        }
-    }
-    Ok((link, exported))
-}
-
-// Let Swift resolve conditional compilation and visibility. Only public C
-// functions can be app hooks. The two AppKit callbacks belong to the host.
-fn macos_swift_exports(inputs: &[PathBuf]) -> Result<std::collections::BTreeSet<String>> {
-    return_if!(inputs.is_empty() => Ok(Default::default()));
-    let mut args = strings(&["-gUm"]);
-    args.extend(inputs.iter().map(|p| p.display().to_string()));
-    let symbols = run("/usr/bin/nm", &args)?;
-    Ok(symbols
-        .lines()
-        .filter_map(|line| {
-            let (_, definition) = line.split_once("(__TEXT,__text) external ")?;
-            // nm can print attributes such as [no dead strip] before the name.
-            let symbol = definition.split_whitespace().next_back()?;
-            let name = symbol.strip_prefix('_')?;
-            return_if!(matches!(
-                name,
-                "main" | "exact_mac_bundled_plan" | "exact_mac_probe_failure"
-            ) => None);
-            let valid = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
-            valid.then(|| symbol.to_owned())
-        })
-        .collect())
 }
 
 pub(super) fn sites_symbol(
@@ -1055,6 +1048,9 @@ fn dsym_path(executable: &Path) -> PathBuf {
     path.push(".dSYM");
     PathBuf::from(path)
 }
+
+/// A development build of any app keeps the empty `syncListSelection`.
+const SELECTION_GESTURE: &str = "SelectionPan";
 
 fn link_and_finalize(
     ctx: &SwiftLinkInputs<'_>,
@@ -1239,7 +1235,7 @@ fn link_and_finalize(
         "an app without images reaches {image_roots:?}; select the image catalogue and Swift sources by use");
     let hooks = &ctx.hooks;
     macro_rules! check_hosts {
-        ($($selected:expr, $feature:literal, $source:literal => [$($root:literal),+];)+) => {
+        ($($selected:expr, $feature:literal, $source:literal => [$($root:expr),+];)+) => {
             $(
                 if !$selected {
                     let roots = index.matching(&[$($root),+]);
@@ -1250,26 +1246,31 @@ fn link_and_finalize(
         };
     }
     check_hosts! {
-        ctx.own.config.geometry_observers, "intersect", "GeometryObservers.swift" => ["GeometryObservers"];
+        ctx.own.config.geometry_observers, "resize or intersect", "GeometryObservers.swift" => ["GeometryObservers"];
         ctx.manifest.json.get("controls").is_some(), "controls", "RecordingIntent.swift" => ["RecordAudio", "RecordingAttributes"];
         ctx.manifest.json.get("share_target").is_some(), "share_target", "Inbox.swift and Receive.swift" => ["ShareInbox", "receiveSharedText"];
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap", "UIUpdateLink"];
         hooks.select_control, "<select>", "Select.swift" => ["SceneSelect"];
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
+        hooks.stepper, "a stepper", "Stepper.swift" => ["SceneStepper"];
         hooks.field_decorations, "field decorations", "DecoratedTextArea.swift" => ["DecoratedTextArea", "ExactSceneFieldSpan", "ExactSceneFieldDecorations"];
-        hooks.switch_control, "a switch", "Switch.swift" => ["SceneSwitch"];
+        ctx.own.config.inline_atoms, "atom faces", "AtomText.swift and AtomCopy.swift" => ["AtomPill"];
+        hooks.switch_control, "a switch", "Switch.swift and SwitchSurround.swift" => ["SceneSwitch", "SwitchSurround", "SwitchHolder"];
         hooks.file_picker, "file inputs", "FilePicker.swift" => ["SceneFilePicker"];
         hooks.date_picker.day, "date inputs", "DatePicker.swift" => ["SceneDatePicker"];
-        hooks.date_picker.time, "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
+        hooks.date_picker.wall_time(), "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
+        hooks.date_picker.date_time, "date and time inputs", "DateTimePicker.swift" => ["SceneDateTimePicker"];
         hooks.video, "video", "VideoView.swift and AVFoundation" => ["SceneVideoView", "AVQueuePlayer", "AVPlayerLooper"];
-        hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.packages.picked_files, "images, video, audio or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
+        hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.packages.picked_files || hooks.app_upload, "images, video, audio, uploads or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
+        hooks.app_upload, "an uploaded app file", "HttpUpload.swift" => ["HttpUpload"];
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost", "UIGlassEffect", "UIGlassContainerEffect"];
         hooks.progressive_blur, "a progressive blur", "ProgressiveBlur.swift" => ["ProgressiveBlur"];
-        hooks.box_shadow, "box-shadow", "BoxShadowHost.swift" => ["BoxShadowHost"];
+        hooks.box_shadow, "shadows", "BoxShadowHost.swift" => ["BoxShadowHost"];
+        hooks.alpha_shadow, "alpha shadows", "AlphaShadows.swift" => ["alphaShadow", "AlphaShadow.update"];
         hooks.transform, "box transforms", "TransformHost.swift" => ["TransformHost"];
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
-        ctx.own.config.list_selection, "list selection", "ListSelection.swift" => ["SelectionPan", "syncListSelection"];
+        ctx.own.config.list_selection, "list selection", "ListSelection.swift" => [SELECTION_GESTURE];
         hooks.refresh, "pull-to-refresh", "RefreshHost.swift" => ["RefreshHost", "UIRefreshControl"];
         hooks.motion, "press feedback or keyframe animations", "MotionHost.swift, MotionKeyframes.swift, and MotionWire.swift" => ["MotionHost", "MotionPose", "MotionWire"];
         hooks.native_tab_bar, "native tab bar", "TabBarHost.swift" => ["TabBarHost", "UITabAccessory"];
@@ -1334,13 +1335,19 @@ fn link_and_finalize(
     if !entitlements.application_groups.is_empty() {
         share_target::package(ctx, &opts, &entitlements)?;
     }
+    watch::package(ctx, &opts)?;
     let product = publication::finalize_bundle(
         ctx.out,
         ctx.bundle.to_path_buf(),
         ctx.executable.to_path_buf(),
         ctx.identifier.to_owned(),
         &plist,
-        (!simulator).then_some((entitlements, ctx.manifest)),
+        (!simulator).then(|| {
+            let reads = ctx
+                .share_code
+                .is_some_and(share_target::ShareCode::reads_secrets);
+            (entitlements, ctx.manifest, reads)
+        }),
         exported_hooks,
     )?;
     delivery::record_links(&product, ctx.delivery_json, delivery_links)?;

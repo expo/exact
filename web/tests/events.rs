@@ -17,6 +17,12 @@ mod control_emission;
 #[allow(dead_code)]
 #[path = "../src/events.rs"]
 mod events;
+/// No plan here scrolls its page.
+mod page_scroll {
+    pub(crate) fn events(_: &exact_plan::Plan) -> String {
+        String::new()
+    }
+}
 #[allow(dead_code)]
 #[path = "support/records.rs"]
 mod recorded;
@@ -227,6 +233,122 @@ fn event_payloads_only_require_a_picker_for_a_drop_that_takes_files() {
     let html = std::fs::read_to_string(out.join("index.html")).unwrap();
     assert!(html.contains("dragover"));
     assert!(!html.contains("exact-modules."));
+}
+
+#[test]
+fn event_payloads_of_a_drag_need_a_drop_action() {
+    let entry = root().join("apps/web-fixture/events/app.contract");
+    let source = |events: &str| {
+        format!(
+            r#"component App:
+  state over = false
+  action enter:
+    over = true
+  action leave:
+    over = false
+  view:
+    column {events}:
+      text `${{over}}`
+"#
+        )
+    };
+    let drag = "dragenter=enter dragleave=leave";
+    let findings = exact_static_web::check_source(&entry, &source(&format!("{drag} drop=leave")));
+    assert!(findings.is_empty(), "{findings:?}");
+    let findings = exact_static_web::check_source(&entry, &source(drag));
+    for event in ["dragenter", "dragleave"] {
+        let reason = format!("{event} needs a `drop` action");
+        assert!(
+            findings
+                .iter()
+                .any(|d| d.message.contains(&reason) && d.range.is_some()),
+            "{findings:?}"
+        );
+    }
+    // Files over one element never reach a drop target beside it.
+    let zones = |around: &str, inside: &str, beside: &str| {
+        format!(
+            r#"component App:
+  state over = false
+  action enter:
+    over = true
+  action got:
+    over = false
+  view:
+    column:
+      column{around}:
+        Zone():
+          text `${{over}}` dragenter=enter
+      column{beside}:
+        text "Other"
+component Zone:
+  slot
+  state taken = false
+  action got:
+    taken = true
+  view:
+    column{inside}:
+      children
+"#
+        )
+    };
+    for (around, inside, beside, heard) in [
+        (" drop=got", "", "", true),
+        ("", " drop=got", "", true),
+        ("", "", " drop=got", false),
+    ] {
+        let findings = exact_static_web::check_source(&entry, &zones(around, inside, beside));
+        assert_eq!(findings.is_empty(), heard, "{findings:?}");
+    }
+    // A page that only takes files carries none of the tracking.
+    let html = published_html(&source("drop=leave"));
+    assert!(html.contains("dragover") && !html.contains("dragenter"));
+}
+
+#[test]
+fn event_payloads_of_a_paste_need_a_picker_only_for_files() {
+    let entry = root().join("apps/web-fixture/events/app.contract");
+    let source = |field: &str, event: &str| {
+        format!(
+            r#"component App:
+  state seen = ""
+  action pasted(e: ClipboardEvent):
+    seen = {event}
+  view:
+    column:
+      {field} paste=pasted aria-label="Note"
+      text seen
+"#
+        )
+    };
+    let findings = |field, event| exact_static_web::check_source(&entry, &source(field, event));
+    for field in ["textarea", "input", "input type=\"email\""] {
+        let findings = findings(field, "e.text");
+        assert!(findings.is_empty(), "{field}: {findings:?}");
+    }
+    for field in ["input type=\"password\"", "input type=\"search\"", "column"] {
+        let findings = findings(field, "e.text");
+        assert!(
+            findings
+                .iter()
+                .any(|d| d.message.contains("paste needs a `textarea`") && d.range.is_some()),
+            "{field}: {findings:?}"
+        );
+    }
+    let html = published_html(&source("textarea", "e.text"));
+    assert!(html.contains("attachPaste("));
+    assert!(!html.contains("html.length"));
+    assert!(!html.contains("filePaste("));
+    let (_temp, result) = build_source(&source("textarea", "e.files.join(\",\")"));
+    assert!(
+        result
+            .findings
+            .iter()
+            .any(|d| d.message.contains("a paste action reading `files`")
+                && d.message.contains("pickFiles")),
+        "{:?}",
+        result.findings
+    );
 }
 
 #[test]
@@ -639,6 +761,7 @@ fn cases() -> serde_json::Value {
         include_str!("fixtures/gestures-extra.contract"),
         include_str!("fixtures/pointer-rows.contract"),
         include_str!("fixtures/selection-popover.contract"),
+        include_str!("fixtures/atom-press.contract"),
     ] {
         let (_, result) = build_source(source);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);

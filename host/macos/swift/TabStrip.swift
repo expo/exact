@@ -15,6 +15,8 @@ final class MacTabStrip: NSSegmentedControl {
   private var selection = -1
   private var segments: [(tab: Bool, id: String)] = []
 
+  override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
+
   var selectedNode: UInt32? {
     buttons.indices.contains(selection) ? buttons[selection].nodeId : nil
   }
@@ -77,8 +79,9 @@ final class MacTabStrip: NSSegmentedControl {
     -> (buttons: [SceneControlView], selection: Int, radio: Bool)?
   {
     let role = snapshot.role(group.nodeId)
-    guard macTabContainer(role), !group.hasAuthoredPaint, !group.isPressable,
-      !group.pointerEventsNone
+    let own: ExactSceneAuthored? = snapshot.row(group.nodeId, .authored)
+    guard macTabContainer(role), (own?.state ?? 0) & macCustomSegmentsMask == 0,
+      !group.hasAuthoredPaint, !group.isPressable, !group.pointerEventsNone
     else { return nil }
     let radio = role == .radiogroup
     let itemRole: SceneRole = radio ? .radio : .tab
@@ -97,9 +100,11 @@ final class MacTabStrip: NSSegmentedControl {
         let authored: ExactSceneAuthored = snapshot.row(child, .authored)
       else { return nil }
       let labels = snapshot.children(child)
-      guard labels.count == 1, let label = snapshot.node(labels[0]),
-        label.kind == SceneKind.text.rawValue, label.width == 0,
-        !button.axLabel.isEmpty, button.axLabel == snapshot.text(labels[0])
+      // AppKit draws a segment's template in its own ink. Another picture stays a button.
+      guard labels.count == 1, let label = snapshot.node(labels[0]), label.width == 0,
+        !button.axLabel.isEmpty,
+        label.kind == SceneKind.text.rawValue
+          ? button.axLabel == snapshot.text(labels[0]) : radio && button.symbol?.isTemplate == true
       else { return nil }
       if let previous = tabs.last?.frame {
         guard abs(previous.maxX - button.frame.minX) <= 1, previous.minY == button.frame.minY,
@@ -136,7 +141,12 @@ final class MacTabStrip: NSSegmentedControl {
     let width = min(row.width, max(0, group.bounds.maxX - row.minX))
     let scale = width / row.width
     for (i, button) in tabs.enumerated() {
-      if label(forSegment: i) != button.axLabel { setLabel(button.axLabel, forSegment: i) }
+      let symbol = button.symbol
+      // AppKit names a segment that has no label by its image.
+      symbol?.accessibilityDescription = button.axLabel
+      if image(forSegment: i) !== symbol { setImage(symbol, forSegment: i) }
+      let title = symbol == nil ? button.axLabel : ""
+      if label(forSegment: i) != title { setLabel(title, forSegment: i) }
       if toolTip(forSegment: i) != button.toolTip {
         setToolTip(button.toolTip, forSegment: i)
       }
@@ -248,7 +258,9 @@ final class MacTabStrip: NSSegmentedControl {
 }
 
 // AppKit installs the glass cutout on flush. It erases even the selected label in a bitmap.
-@MainActor func cacheMacDisplay(_ host: SessionView, _ view: NSView, _ bitmap: NSBitmapImageRep) {
+@MainActor func cacheMacDisplay(
+  _ host: SessionView, _ view: NSView, _ area: NSRect, _ bitmap: NSBitmapImageRep
+) {
   var cutouts: [CALayer] = []
   func visit(_ layer: CALayer) {
     if layer.compositingFilter as? String == "destOut" { cutouts.append(layer) }
@@ -258,6 +270,6 @@ final class MacTabStrip: NSSegmentedControl {
     if let layer = MacTabStrip.inGroup(group)?.layer { visit(layer) }
   }
   for layer in cutouts { layer.isHidden = true }
-  view.cacheDisplay(in: view.bounds, to: bitmap)
+  view.cacheDisplay(in: area, to: bitmap)
   for layer in cutouts { layer.isHidden = false }
 }

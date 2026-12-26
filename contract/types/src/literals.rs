@@ -75,12 +75,46 @@ pub(crate) fn digits_argument(
     )
 }
 
+/// The value of a number written as a literal, with its sign.
+pub(crate) fn number_literal(e: &Expr) -> Option<f64> {
+    match e {
+        Expr::Number(v, _) => Some(*v),
+        Expr::Unary(UnOp::Neg, inner, _) => match &**inner {
+            Expr::Number(v, _) => Some(-v),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A count written as a literal is a whole number. The runner truncates a computed one.
+pub(crate) fn whole_count(name: &str, i: usize, arg: &Expr) -> Result<(), TypeError> {
+    match number_literal(arg) {
+        Some(v) if v.fract() != 0.0 => err(
+            "type-argument",
+            format!(
+                "{} is a count, so it is a whole number; given `{v}`",
+                contract_syntax::idioms::argument(name, i)
+            ),
+            arg.span(),
+        ),
+        _ => Ok(()),
+    }
+}
+
 /// `formatNumber`'s third argument, a currency's ISO 4217 code, is written
 /// with `"currency"` and only with it (@ref LLP 1116 D8): the code picks the
 /// symbol and the fraction digits, and no other style has one. A fraction
 /// digit count is written with `"decimal"` or `"percent"`.
 pub(crate) fn currency_code(args: &[Expr], span: Span) -> Result<(), TypeError> {
     let style = |s: &str| matches!(args.get(1), Some(Expr::Str(style, _)) if style == s);
+    if let (true, Some(extra)) = (style("file"), args.get(2)) {
+        return err(
+            "type-format-style",
+            "`formatNumber(bytes, \"file\")` takes no argument 3: the unit decides the fraction digits, as in `999 KB`, `1.5 MB` and `1.23 GB`",
+            extra.span(),
+        );
+    }
     if let Some(digits @ Expr::Number(..)) = args.get(2) {
         return if style("decimal") || style("percent") {
             Ok(())

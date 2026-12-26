@@ -4,11 +4,41 @@ import UIKit
 // collection does not replace the bar button or interrupt its presentation.
 @MainActor
 func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? {
-  guard menuTarget(host.snapshot, id) != nil else { return nil }
+  guard let scene = host.snapshot, let target = menuTarget(scene, id) else { return nil }
+  orderBarMenu(scene, id, item)
   let deferred = UIDeferredMenuElement.uncached { [weak host, weak item] complete in
     complete(barMenuElements(host, id, item))
   }
-  return UIMenu(children: [deferred])
+  return UIMenu(title: menuTitle(scene, target), children: [deferred])
+}
+
+/// Which touch opens the button's menu, beside the flags of its row. A change makes a new item.
+@MainActor
+func barMenuFlag(_ host: SessionView, _ id: UInt32) -> UInt32 {
+  guard let scene = host.snapshot, menuTarget(scene, id) != nil else { return 0 }
+  return holdMenu(scene, id) == nil ? barMenuTap : 1 << 31
+}
+
+@MainActor
+private func orderBarMenu(_ scene: Snapshot, _ id: UInt32, _ item: UIBarButtonItem) {
+  let order = menuElementOrder(scene, id)
+  if item.preferredMenuElementOrder != order { item.preferredMenuElementOrder = order }
+}
+
+// A bar item stays while its menu's title or order changes.
+@MainActor
+func refreshBarMenus(_ host: SessionView) {
+  guard let scene = host.snapshot else { return }
+  for (id, item) in host.projectedBarItems {
+    guard let menu = item.menu else { continue }
+    guard let target = menuTarget(scene, id) else {
+      item.preferredMenuElementOrder = .automatic
+      continue
+    }
+    let titled = menu.titled(menuTitle(scene, target))
+    if titled !== menu { item.menu = titled }
+    orderBarMenu(scene, id, item)
+  }
 }
 
 @MainActor

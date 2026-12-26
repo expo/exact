@@ -965,11 +965,15 @@ fn canonical_format_keeps_a_json_answer_on_its_line() {
         "test \"it loads\":\n",
         "  request POST \"/items\" {\"title\":\"Milk\"} as grace expect 201\n",
         "  tap \"reload\"\n",
+        "  defer emit \"pad\" done with {\"text\":\"Hi\"} as first\n",
+        "  emit \"pad\" done with {\"text\":\"Hi\"} expect refusal\n",
+        "  release emit first\n",
     );
     let canonical = format_canonical(source).unwrap();
     assert_eq!(
         canonical,
         source
+            .replace("{\"text\":\"Hi\"}", "{ \"text\": \"Hi\" }")
             .replace("{\"title\":\"Breakfast\"}", "{ \"title\": \"Breakfast\" }")
             .replace("{\"ok\":true}", "{ \"ok\": true }")
             .replace("{\"count\":1}", "{ \"count\": 1 }")
@@ -989,6 +993,13 @@ fn canonical_format_keeps_a_json_answer_on_its_line() {
         formatted_route.contains("answer \"/a\":"),
         "{formatted_route}"
     );
+}
+
+#[test]
+fn a_route_named_like_a_test_step_gets_its_colon() {
+    let route = "routes nav\n  emit \"/a with b\"\n    child \"/c\"\n\ncomponent App\n  view\n    text \"hi\"\n";
+    let canonical = format_canonical(route).unwrap();
+    assert!(canonical.contains("emit \"/a with b\":\n"), "{canonical}");
 }
 
 #[test]
@@ -1040,4 +1051,34 @@ fn an_optional_header_slot_keeps_its_mark_on_its_name() {
     // An optional type keeps its own `?` as before.
     let typed = format!("component Card(title: string?, @footer?: view){body}");
     assert_eq!(format(&typed).unwrap(), typed);
+}
+
+#[test]
+fn wrapping_a_line_leaves_the_styles_it_lists_in_place() {
+    let styles = "style Control:\n  font-size=16\n  min-height=38\n\n\
+        style Wide:\n  color=\"red\"\n  border=\"0\"\n  padding=\"0 10px\"\n";
+    let app = |line: &str| {
+        format!("component App:\n  state web = true\n  view:\n    column:\n      input {line}\n      text \"Time\"\n")
+    };
+    for list in [
+        "Control, web ? Wide : none",
+        "web ? Control : none",
+        "Control, Wide",
+        "Control",
+    ] {
+        let attrs = [
+            "type=\"time\"",
+            "value=\"\"",
+            "aria-label=\"Time of the catch, in the zone of the harbour\"",
+        ];
+        let head = format!("style=[{list}]");
+        let long = app(&format!("{head} {}", attrs.join(" ")));
+        let wrapped = app(&format!("{head}\n        {}", attrs.join("\n        ")));
+        for (source, expected) in [
+            (format!("{styles}\n{long}"), format!("{styles}\n{wrapped}")),
+            (format!("{long}\n{styles}"), format!("{wrapped}\n{styles}")),
+        ] {
+            assert_eq!(preserved(&source), expected);
+        }
+    }
 }

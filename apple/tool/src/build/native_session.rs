@@ -10,7 +10,7 @@
 //! did not declare. It neither binds nor refuses a presenter that [Host] has no method
 //! for, such as a select, slider, switch, picker, video or motion. Your host admits only
 //! plans without them, observes wall-clock changes if a plan reads the time, and checks
-//! the final link.
+//! the final link. It refuses `format`, since it does not bind the Markdown editor.
 //!
 //! Compile the presenters with [Bindings::required_sources] and
 //! [Bindings::required_flags].
@@ -122,6 +122,7 @@ impl Host {
         button => "Use native buttons. [Native hints](Self::native_hints) supply authored face overrides.",
         field => "Compile Field.swift and KeyboardHost.swift.",
         padded_fields => "Use InsetTextField for fields with padding or borders.",
+        spaced_fields => "Draw the letter spacing of one-line fields.",
         field_input => "Deliver edits from [fields](Self::field).",
         field_keys => "Link hardware keys, including capture and bubble handlers.",
         textarea => "Use native text areas.",
@@ -143,7 +144,7 @@ impl Host {
         fold_env => "Use the host's fold environment.",
         clock => "Wake the view for session deadlines.",
         alerts => "Use native alerts.",
-        gestures => "Compile GestureBridge.swift. Custom haptic resources require the product builder.",
+        gestures => "Compile GestureBridge.swift. Boxes without paint receive touches through [appearance](Self::appearance). Custom haptic resources require the product builder.",
         gesture_commits => "Deliver commits through the [gesture bridge](Self::gestures).",
     }
 
@@ -168,6 +169,11 @@ impl Host {
             .any(|node| super::bridge_events(plan, &node).next().is_some());
         let commands = sharing::select(plan, false, false, false)
             .map_err(|(_, reason)| Failure::check(reason))?;
+        if exact_core_plan::any_command(plan, |name, _| name == "format") {
+            return Err(Failure::check(
+                "command.format requires the product builder, which links the Markdown editor",
+            ));
+        }
         let mut owner = swift_hooks::owner_policy(plan);
         need.fold_env = owner.select_geometry(plan, false, false, false);
         let dialogs = DialogEntries::for_plan(plan, false, false, false);
@@ -201,6 +207,7 @@ impl Host {
         need.alerts = dialog_commands || selection::alerts(plan);
         need.field_keys = selection::window_keys(plan);
         need.padded_fields = selection::field_insets(plan);
+        need.spaced_fields = selection::spaced_field(plan);
         need.growing_textarea = selection::growing_textarea(plan);
         need.field_input =
             length || flags.field_change || composition || selection::field_handles(plan, Input);
@@ -211,7 +218,9 @@ impl Host {
         let router = plan.router.is_some();
         need.textarea = selection::textarea(plan) || need_or_host(&need, |h| h.growing_textarea);
         need.field = commands.field
-            || need_or_host(&need, |h| h.textarea || h.padded_fields || h.field_input);
+            || need_or_host(&need, |h| {
+                h.textarea || h.padded_fields || h.spaced_fields || h.field_input
+            });
         need.transform |= need_or_host(&need, |h| h.layout_pan.is_some());
         need.gestures |= need_or_host(&need, |h| h.gesture_commits);
         need.text_styles = selection::text_styles(plan) || need_or_host(&need, |h| h.typography);
@@ -243,7 +252,7 @@ impl Host {
         let drains = commands.field_drain
             || commands.share
             || commands.open_url
-            || commands.seek
+            || commands.player
             || owner.element_scroll
             || scheme;
 
@@ -255,6 +264,7 @@ impl Host {
             button => "apple/swift/Button.swift with BUTTON",
             field => "apple/swift/Field.swift with FIELD",
             padded_fields => "apple/swift/InsetTextField.swift",
+            spaced_fields => "apple/swift/FieldSpacing.swift",
             field_input => "FIELD_INPUT",
             field_keys => "apple/keyboard/FieldKeys.swift with FIELD_KEYS",
             textarea => "apple/swift/TextArea.swift",
@@ -312,6 +322,11 @@ impl Host {
         let hooks = &mut self.hooks;
         hooks.layout_pan = swift_hooks::layout_pan(plan).or(hooks.layout_pan);
         hooks.tap_positions = plan.uses_tap_positions();
+        hooks.percent_knees = exact_core_plan::presentation::percent_knees(plan);
+        hooks.field_length = selection::field_length(plan);
+        hooks.smart_typing = hooks.field && selection::smart_typing(plan);
+        hooks.middle_ellipsis = selection::middle_ellipsis(plan);
+        hooks.line_room = selection::line_room(plan);
         let carrier = CapturedInputs::CLOCK_SHOWN;
         hooks.captured_shown = carrier.shown;
         hooks.captured_clock = hooks.clock;
@@ -342,6 +357,8 @@ impl Host {
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
         files.swift(hooks.button, "glass/ButtonConfiguration");
+        files.swift(hooks.alerts, "swift/AlertUpdate");
+        files.swift(hooks.line_room, "fonts/LineRoom");
         if let Some(pan) = hooks.layout_pan {
             pan.companions(files);
         }
@@ -370,16 +387,19 @@ impl Host {
         let commands = Commands {
             field_drain: hooks.field,
             // The declared drain links even before the plan has a command.
-            seek: self.command_drain,
+            player: self.command_drain,
             ..commands
         };
+        let answers = commands.reveal_results;
         sharing::emit(Some(carrier), commands, files, header, swift);
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);
-        let native = receiver || keys || hooks.hover || hooks.alerts || composition;
+        let native = receiver || keys || hooks.hover || hooks.alerts || composition || answers;
         captured_inputs::add_event_sources(files, plan, hooks.field, false, native);
         if hooks.field {
-            files.swift(selection::field_length(plan), "controls/FieldLength");
+            files.swift(hooks.field_length, "controls/FieldLength");
+            let refuses = hooks.field_length || selection::field_refuses(plan);
+            files.swift(refuses, "controls/FieldPaste");
             let fields = FieldEntries {
                 selected: Some(carrier),
                 submit,

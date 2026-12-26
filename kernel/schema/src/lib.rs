@@ -52,7 +52,9 @@ mod node;
 pub mod paint_order;
 pub mod rotation;
 pub mod safe_area;
+pub mod scale;
 mod scroll_edge;
+pub mod spacing;
 mod symbols;
 pub mod text;
 

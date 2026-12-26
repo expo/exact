@@ -274,47 +274,168 @@ fn bundled_page_refuses_navigation_without_changing_its_sandbox() {
 }
 
 #[test]
-fn android_links_refuse_navigation_on_a_passive_frame() {
-    let plan = contract::compile(
-        r#"component App
+fn android_frames_report_navigation_and_refuse_a_veto() {
+    let source = r#"component App
   state last = ""
   action went(e: FrameNavigation)
     last = e.destination
+  action moved(e: FrameNavigation)
+    last = e.url
   view
-    iframe "data:text/html,Hello" sandbox="" navigate=went
-"#,
-    )
-    .unwrap();
+    iframe "data:text/html,Hello" sandbox="allow-scripts" navigate=went currententrychange=moved navigatesuccess=moved navigateerror=moved
+"#;
+    let vetoed = source.replace("    last = e.destination", "    preventDefault()");
+    let [plan, vetoed] = [source, &vetoed].map(|src| contract::compile(src).unwrap());
     for target in android_targets() {
-        let error = require_presenters(&plan, Some(target)).unwrap_err();
+        require_presenters(&plan, Some(target)).unwrap();
+        let error = require_presenters(&vetoed, Some(target)).unwrap_err();
         assert!(
-            error.contains("`navigate=`") && error.contains("iframe"),
+            error.contains("`preventDefault()`") && error.contains("iframe"),
             "{error}"
         );
     }
 }
 
 #[test]
-fn android_links_refuse_range_inputs_even_without_explicit_bounds() {
-    let plan = contract::compile(
-        r#"component App:
-  view:
-    input type="range" aria-label="Level"
-"#,
-    )
-    .unwrap();
-    for host in [AdmissionHost::AndroidCanvas, AdmissionHost::AndroidHybrid] {
-        let target = NativeTarget {
-            host,
-            scene_admission: None,
-        };
-        let error = emit_for(&plan, false, false, false, Some(target), false, false)
-            .expect_err("Android has no range presenter");
-        assert!(
-            error.contains("range") && error.contains("button"),
-            "{error}"
-        );
+fn android_refuses_a_frame_command_in_an_app_without_an_iframe() {
+    // A computed id and a shared component keep the compiler from naming the iframe.
+    let plan = |command: &str, frame: &str| {
+        contract::compile(&format!(
+            r#"component App
+  state tab = "tab"
+  action go
+    {command}
+  action pick
+    tab = "other"
+  view
+    column
+      button "Go" press=go
+      button "Pick" press=pick
+      Row(label="a")
+      Row(label="b")
+{frame}
+component Row
+  props
+    label: string
+  view
+    row
+      text label
+      text "more"
+"#
+        ))
+        .unwrap()
+    };
+    let frame = "      iframe id=tab src=\"data:text/html,Hello\" height=20\n";
+    for command in [
+        r#"navigate(tab, "https://example.com/")"#,
+        "traverseHistory(tab, -1)",
+        "stopLoading(tab)",
+    ] {
+        let name = command.split('(').next().unwrap();
+        for target in android_targets() {
+            let error = require_presenters(&plan(command, ""), Some(target)).unwrap_err();
+            assert!(
+                error.contains(&format!("`{name}` needs an `iframe`")),
+                "{error}"
+            );
+            require_presenters(&plan(command, frame), Some(target)).unwrap();
+        }
     }
+}
+
+#[test]
+fn android_links_a_range_and_refuses_the_inputs_it_cannot_draw() {
+    for (kind, repair) in [
+        ("range", None),
+        ("radio", Some("button")),
+        ("time", Some("select")),
+        ("datetime-local", Some("type=\"date\"")),
+        ("color", Some("text field")),
+        ("month", Some("text field")),
+        ("week", Some("text field")),
+    ] {
+        let source =
+            format!("component App:\n  view:\n    input type=\"{kind}\" aria-label=\"Level\"\n");
+        let plan = contract::compile(&source).unwrap();
+        for target in android_targets() {
+            let linked = emit_for(&plan, false, false, false, Some(target), false, false);
+            let Some(repair) = repair else {
+                linked.unwrap();
+                continue;
+            };
+            let error = linked.expect_err("Android has no presenter for this control");
+            assert!(error.contains(kind) && error.contains(repair), "{error}");
+        }
+    }
+}
+
+#[test]
+fn two_scale_factors_link_in_a_box_and_only_where_keyframes_play_them() {
+    use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, UIKit};
+
+    let keyframes = r#"keyframes shrink:
+  to scale="0.4 0.55" opacity=0
+component App:
+  view:
+    box animation="shrink 200ms" -exact-exit-animation="shrink 200ms"
+"#;
+    let scaled = "component App:\n  view:\n    box scale=\"0.4 0.55\"\n";
+    for (source, everywhere) in [(keyframes, false), (scaled, true)] {
+        let plan = contract::compile(source).unwrap();
+        for (name, host, plays) in [
+            ("iOS", UIKit, true),
+            ("macOS", AppKit, true),
+            ("Android canvas", AndroidCanvas, false),
+            ("Android hybrid", AndroidHybrid, false),
+        ] {
+            let target = NativeTarget {
+                host,
+                scene_admission: plays.then_some(true),
+            };
+            let linked = emit_for(&plan, false, false, false, Some(target), plays, false);
+            assert_eq!(
+                linked.is_ok(),
+                plays || everywhere,
+                "{name}: {:?}",
+                linked.err()
+            );
+        }
+    }
+}
+
+#[test]
+fn android_admits_sounds_and_app_json_names_their_session() {
+    let app = |command: &str| {
+        contract::compile(&format!(
+            "component App:\n  action go:\n    {command}\n  view:\n    button \"Go\" press=go\n"
+        ))
+        .unwrap()
+    };
+    let plan = app("stopSounds()");
+    let links = crate::dynamic(StyleColumn::Ios);
+    for (name, host, missing) in [
+        ("Android", AdmissionHost::AndroidCanvas, None),
+        ("hybrid", AdmissionHost::AndroidHybrid, None),
+        ("Linux", AdmissionHost::Gtk, Some(1)),
+    ] {
+        let report = links.admit_on(host, &plan, |_, _| {}).unwrap();
+        let found = report.missing.get("command.stopSounds").copied();
+        assert_eq!(found, missing, "{name}");
+    }
+
+    let manifest = std::env::temp_dir().join(format!("exact-sounds-{}.json", std::process::id()));
+    let session = |plan: &Plan, fields: &str| {
+        let text = format!(r#"{{"id":"org.exact.pad","name":"Pad"{fields}}}"#);
+        std::fs::write(&manifest, text).unwrap();
+        let session = crate::app_sound_session(plan, &manifest);
+        std::fs::remove_file(&manifest).unwrap();
+        session
+    };
+    let playback = r#","audio_session":"playback""#;
+    assert_eq!(session(&plan, ""), Ok(Some("ambient".into())));
+    assert_eq!(session(&plan, playback), Ok(Some("playback".into())));
+    assert!(session(&plan, r#","audio_session":"loud""#).is_err());
+    assert_eq!(session(&app("haptic(\"success\")"), playback), Ok(None));
 }
 
 #[test]
@@ -332,7 +453,6 @@ fn android_links_refuse_missing_canvas_effects() {
             "opacity",
         ),
         ("transition=timing", "literal"),
-        (r#"border-right-style="dashed""#, "solid"),
         (r#"-exact-hit-slop="8px 1rem""#, "in px"),
         (r#"-exact-hit-slop="calc(4px + 4px)""#, "in px"),
         (r#"-exact-hit-slop=(on ? "8px" : "0px")"#, "in px"),
@@ -557,6 +677,113 @@ fn only_a_heading_beside_a_named_family_links_its_text_style_weight() {
             enable_plan_updates(&mut links);
             assert_eq!(links.matches(FAMILY_HEADINGS).count(), 1, "{body}");
         }
+    }
+}
+
+#[test]
+fn only_an_app_that_writes_or_shows_times_links_the_chosen_hours() {
+    use exact_plan::code_links::FORMAT_HOURS;
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../semantics/corpus/localized-formats/app.contract");
+    let clock = "  resource clock = exactTime()\n";
+    for (state, text, linked) in [
+        ("", r#"formatDate("2026-12-24", 0, "weekday")"#, false),
+        ("", r#"formatNumber(1, "decimal")"#, false),
+        (clock, "clock.resolvedLocale", false),
+        ("", r#"formatTime(0, 0, "short")"#, true),
+        ("", r#"formatDay(0, 0, 0, "list")"#, true),
+        (clock, "clock.formatLocale", true),
+    ] {
+        let source = format!("component App:\n{state}  view:\n    text {text}\n");
+        let plan = contract::compile_path_source(&app, &source).unwrap();
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(FORMAT_HOURS), linked, "{text}");
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(FORMAT_HOURS).count(), 1, "{text}");
+    }
+}
+
+#[test]
+fn only_an_app_that_reads_the_first_day_of_the_week_has_it() {
+    use exact_plan::code_links::{Archive, FIRST_DAY};
+    let source =
+        "component App:\n  resource clock = exactTime()\n  view:\n    text `${clock.FIELD}`\n";
+    for (field, linked) in [("utcOffset", false), ("firstDayOfWeek", true)] {
+        let plan = contract::compile(&source.replace("FIELD", field)).unwrap();
+        let clock = plan.resources[0].ty;
+        assert_eq!(plan.field_index(clock, "firstDayOfWeek").is_some(), linked);
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(FIRST_DAY), linked, "{field}");
+        let archive = crate::archive_code(&plan).to_string();
+        assert_eq!(Archive::parse(&archive).unwrap().links(FIRST_DAY), linked);
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(FIRST_DAY).count(), 1, "{field}");
+    }
+}
+
+#[test]
+fn only_an_app_that_chooses_its_language_links_the_choice() {
+    use exact_plan::code_links::{Archive, LOCALE_CHOICE};
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../semantics/corpus/localized/texts.contract");
+    let source = "component App:\n  state n = 0\n  action go:\n    STEP\n  view:\n    button t(\"plain\") press=go\n";
+    for (step, linked) in [("n = 1", false), ("setLocale(\"fr\")", true)] {
+        let plan = contract::compile_path_source(&app, &source.replace("STEP", step)).unwrap();
+        assert_eq!(plan.root_settings_required(), linked, "{step}");
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(LOCALE_CHOICE), linked, "{step}");
+        let archive = crate::archive_code(&plan).to_string();
+        assert_eq!(
+            Archive::parse(&archive).unwrap().links(LOCALE_CHOICE),
+            linked
+        );
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(LOCALE_CHOICE).count(), 1, "{step}");
+    }
+}
+
+#[test]
+fn only_an_app_that_prints_a_whole_date_with_its_weekday_links_that_form() {
+    use exact_plan::code_links::{Archive, DATE_STYLES, FULL_DATES};
+    for (style, names, full) in [
+        ("medium", false, false),
+        ("weekday-short", true, false),
+        ("full", true, true),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    text formatDate(\"2026-12-24\", 0, \"{style}\")\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(DATE_STYLES), names, "{style}");
+        assert_eq!(links.contains(FULL_DATES), full, "{style}");
+        let archive = crate::archive_code(&plan).to_string();
+        assert_eq!(Archive::parse(&archive).unwrap().links(FULL_DATES), full);
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(FULL_DATES).count(), 1, "{style}");
+    }
+}
+
+#[test]
+fn only_an_app_that_prints_a_file_size_links_its_units() {
+    use exact_plan::code_links::{Archive, FILE_SIZES};
+    for (call, used) in [
+        ("formatNumber(1500000, \"decimal\")", false),
+        ("formatNumber(1500000, \"currency\", \"USD\")", false),
+        (
+            "[\"file\", \"\", formatNumber(1, \"percent\")].join(\"\")",
+            false,
+        ),
+        ("formatNumber(1500000, \"file\")", true),
+    ] {
+        let source = format!("component App:\n  view:\n    text {call}\n");
+        let plan = contract::compile(&source).unwrap();
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(FILE_SIZES), used, "{call}");
+        let archive = crate::archive_code(&plan).to_string();
+        assert_eq!(Archive::parse(&archive).unwrap().links(FILE_SIZES), used);
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(FILE_SIZES).count(), 1, "{call}");
     }
 }
 
@@ -807,7 +1034,17 @@ component App:
     check(&plan, [0xffffff80, 0x000000ff]);
     update(&mut plan, "rgba(1, 2, 3, .5)");
     check(&plan, [0x01020380; 2]);
-    for bad in ["oklch(bad)", "-exact-label", "currentcolor", ""] {
+    // A role has a pair on UIKit. One that follows the tint has none.
+    update(&mut plan, "-exact-label");
+    let links = emit_uikit(&plan, false, false, true, false).unwrap();
+    assert!(links.contains("PaintOp::background([255, 4294967295])"));
+    for bad in [
+        "oklch(bad)",
+        "AccentColor",
+        "-exact-link",
+        "currentcolor",
+        "",
+    ] {
         update(&mut plan, bad);
         assert!(emit_uikit(&plan, false, false, true, false)
             .unwrap_err()
@@ -958,21 +1195,55 @@ fn inline_sides_link_only_for_logical_edges_or_replacement_plans() {
 }
 
 #[test]
-fn only_a_row_template_or_a_replaceable_plan_selects_the_row_reader() {
-    use exact_plan::code_links::GRID_ROWS;
-    for axis in ["rows", "columns"] {
+fn a_plan_or_its_replacement_selects_the_row_and_order_readers_it_declares() {
+    use exact_plan::code_links::{GRID_ROWS, ITEM_ORDER};
+    for (attrs, declared) in [
+        (r#"grid-template-rows="1fr max-content""#, Some(GRID_ROWS)),
+        (r#"grid-template-columns="1fr max-content""#, None),
+        ("order=-1", Some(ITEM_ORDER)),
+    ] {
         let plan = contract::compile(&format!(
-            r#"component App:
-  view:
-    view display="grid" grid-template-{axis}="minmax(0, 1fr) max-content"
-"#
+            "component App:\n  view:\n    view display=\"grid\" {attrs}\n"
         ))
         .unwrap();
         for emit in [emit_uikit, emit_appkit] {
             let mut links = emit(&plan, false, false, true, false).unwrap();
-            assert_eq!(links.contains(GRID_ROWS), axis == "rows");
+            for marker in [GRID_ROWS, ITEM_ORDER] {
+                assert_eq!(links.contains(marker), declared == Some(marker), "{attrs}");
+            }
             enable_plan_updates(&mut links);
-            assert_eq!(links.matches(GRID_ROWS).count(), 1);
+            for marker in [GRID_ROWS, ITEM_ORDER] {
+                assert_eq!(links.matches(marker).count(), 1, "{attrs}");
+            }
+        }
+    }
+}
+
+#[test]
+fn only_a_shrinking_text_or_a_replaceable_plan_selects_text_fit() {
+    use exact_plan::code_links::TEXT_FIT;
+    for (style, measures, shrinks) in [
+        ("", false, false),
+        (r#"white-space="nowrap""#, true, false),
+        (r#"white-space="nowrap" text-fit="shrink 90%""#, true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    text \"Wednesday\" {style}\n"
+        ))
+        .unwrap();
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(TEXT_FIT), shrinks);
+            assert_eq!(
+                links.contains("exact_core_layout::with_text_fit"),
+                shrinks,
+                "{links}"
+            );
+            // An update can bring a text that shrinks. A product that measures no typography
+            // refuses `white-space`, which such a text needs.
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(TEXT_FIT).count(), 1);
+            assert_eq!(links.contains("exact_core_layout::with_text_fit"), measures);
         }
     }
 }
@@ -998,5 +1269,58 @@ component App:
             enable_plan_updates(&mut links);
             assert!(links.contains(exact_plan::code_links::REREADS));
         }
+    }
+}
+
+#[test]
+fn only_two_resources_that_call_one_function_link_shared_answers() {
+    for (call, expected) in [("day(shown)", true), ("other(shown)", false)] {
+        let source = format!(
+            r#"source day(n: number) -> string:
+  url "https://diary.example/day"
+source other(n: number) -> string:
+  url "https://diary.example/other"
+component App:
+  state shown = 1
+  resource next = day(shown + 1) as shape string
+  resource selected = {call} as shape string
+  view:
+    text next + selected
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(crate::archive_code(&plan).shared_answers, expected);
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            let marker = exact_plan::code_links::SHARED_ANSWERS;
+            assert_eq!(links.contains(marker), expected);
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(marker).count(), 1);
+        }
+    }
+}
+
+/// `RingProgress` is not here: no native host links its computed `stroke-dasharray`.
+#[test]
+fn a_summary_card_and_a_done_mark_link_for_every_native_host() {
+    use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, UIKit};
+
+    let source = r#"use SummaryCard, DoneMark from "exact:content"
+
+component Week:
+  view:
+    column:
+      SummaryCard(label="Water", value="100,749 ml", detail="", progress=some(1), symbol=none)
+      DoneMark(caption="Monday", done=true)
+"#;
+    let plan = contract::compile_path_source(std::path::Path::new("app.contract"), source).unwrap();
+    for host in [UIKit, AppKit, AndroidCanvas, AndroidHybrid, Gtk] {
+        let apple = matches!(host, UIKit | AppKit);
+        let target = NativeTarget {
+            host,
+            scene_admission: apple.then_some(true),
+        };
+        let linked = emit_for(&plan, false, true, false, Some(target), apple, false);
+        assert!(linked.is_ok(), "{:?}", linked.err());
     }
 }

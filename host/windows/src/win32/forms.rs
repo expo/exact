@@ -11,7 +11,7 @@ use crate::{
 use display::Rect;
 use exact_windows_editor::{
     draft::{Draft, Published},
-    tsf::{Line, Parked, Typeface},
+    tsf::{EditTarget, Line, Parked, Typeface},
     Edit, Field,
 };
 use std::{
@@ -82,6 +82,9 @@ pub(super) struct Editor {
     busy: Cell<bool>,
     /// The last press on the page, in case it gives a field the focus.
     click: Cell<Option<(i32, i32)>>,
+    /// The focused field and its selection when the Edit menu opened.
+    #[cfg(feature = "tray")]
+    target: Cell<Option<(HWND, EditTarget)>>,
 }
 
 struct Window<'a> {
@@ -222,8 +225,51 @@ impl Editor {
         }
         control.finish_input(&window)?;
         let repeat = msg.lParam & (1 << 30) != 0;
-        port.post_field(port.targets.field_key(control.id, name, held, repeat))?;
+        #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
+        let mut message = port.targets.field_key(control.id, name, held, repeat);
+        // A shortcut presses its button, which can save a file or copy text.
+        #[cfg(feature = "copy-text")]
+        if !repeat {
+            message.press = Some(port.targets.copies.lock().unwrap().interval());
+        }
+        port.post_field(message)?;
         Ok(true)
+    }
+
+    /// The Edit menu's commands, and whether the focused field accepts each one now.
+    #[cfg(feature = "tray")]
+    pub unsafe fn edits(&self, port: &Port) -> Vec<(usize, String, bool)> {
+        self.target.take();
+        let window = Window { port, editor: self };
+        let open = self.current().filter(|open| {
+            let ready = open.control.prepare_command(&window);
+            ready.unwrap_or(false)
+        });
+        if let Some(control) = open.as_ref().map(|open| &open.control) {
+            let target = control.store().edit_target();
+            self.target.set(target.map(|t| (control.hwnd, t)));
+        }
+        let store = open.as_ref().map(|open| open.control.store());
+        let private = open.as_ref().is_some_and(|o| o.control.is_private());
+        let store = store.as_ref().map(|s| s.get());
+        let items = Control::edit_items(store, private, || window.can_paste());
+        // Delete has no key of its own here. The field's menu shows it.
+        let items = items.into_iter().filter(|item| item.0 != WM_CLEAR);
+        items
+            .map(|(id, text, _, on)| (id as usize, text.to_string().unwrap_or_default(), on))
+            .collect()
+    }
+
+    /// Run a command of the Edit menu, if the field is still as the menu showed it.
+    #[cfg(feature = "tray")]
+    pub unsafe fn edit(&self, port: &Port, id: u32) -> Result<()> {
+        let (Some(open), Some((hwnd, target))) = (self.current(), self.target.take()) else {
+            return Ok(());
+        };
+        let (window, control) = (Window { port, editor: self }, &open.control);
+        let same = || control.hwnd == hwnd && control.store().edit_target() == Some(target);
+        control.menu_with(&window, LPARAM(-1), |_, _| if same() { id } else { 0 })?;
+        self.settle(port, &open)
     }
 
     /// The window has already stopped handling messages.
@@ -403,6 +449,26 @@ impl Editor {
     }
 }
 
+/// Show only `clip` of the window at `area`, without what the page draws over it.
+pub(super) unsafe fn cut(hwnd: HWND, area: Rect, clip: Rect, covers: &[Rect]) -> Result<()> {
+    let part = |r: Rect| {
+        let (x, y) = (r.x - area.x, r.y - area.y);
+        CreateRectRgn(x, y, x + r.w, y + r.h)
+    };
+    let region = part(clip);
+    for &cover in covers {
+        let cover = part(cover);
+        CombineRgn(Some(region), Some(region), Some(cover), RGN_DIFF);
+        let _ = DeleteObject(cover.into());
+    }
+    // The window owns the region from here.
+    if SetWindowRgn(hwnd, Some(region), true) == 0 {
+        let _ = DeleteObject(region.into());
+        return Err(E_FAIL.into());
+    }
+    Ok(())
+}
+
 impl Active {
     /// Whether a press here belongs to this field.
     fn takes(&self, (x, y): (i32, i32)) -> bool {
@@ -437,27 +503,7 @@ impl Open {
             control.store().set_typeface(Some(typeface(next)?))?;
         }
         if !placed || (now.face.area, now.clip, &now.covers) != (area, next.clip, &next.covers) {
-            let shift = |r: Rect| {
-                (
-                    r.x - area.x,
-                    r.y - area.y,
-                    r.x + r.w - area.x,
-                    r.y + r.h - area.y,
-                )
-            };
-            let (l, t, r, b) = shift(next.clip);
-            let region = CreateRectRgn(l, t, r, b);
-            for &cover in &next.covers {
-                let (l, t, r, b) = shift(cover);
-                let cover = CreateRectRgn(l, t, r, b);
-                CombineRgn(Some(region), Some(region), Some(cover), RGN_DIFF);
-                let _ = DeleteObject(cover.into());
-            }
-            // The window owns the region from here.
-            if SetWindowRgn(hwnd, Some(region), true) == 0 {
-                let _ = DeleteObject(region.into());
-                return Err(E_FAIL.into());
-            }
+            cut(hwnd, area, next.clip, &next.covers)?;
         }
         let bounds = RECT {
             left: area.x,

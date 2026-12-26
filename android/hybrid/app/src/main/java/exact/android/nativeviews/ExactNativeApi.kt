@@ -189,6 +189,10 @@ class ExactModuleContext internal constructor(
     internal var permission: (suspend (String) -> Boolean)? = null
     internal var launch: (suspend (Intent) -> ExactActivityResult)? = null
 
+    /** The screen that asked is gone. Only a call that presents ends with it. */
+    @Volatile internal var orphaned = false
+    @Volatile internal var orphan: (() -> Unit)? = null
+
     /** Only a foreground present operation can request an app-approved module permission. */
     suspend fun requestPermission(name: String): Boolean =
         checkNotNull(permission) { "No permission request slot" }(name)
@@ -656,6 +660,9 @@ class ExactNativeEvents internal constructor(
         const val WIRE_LOAD = 21
         const val WIRE_MESSAGE = 22
         const val WIRE_SUBMIT = 23
+
+        /** What a view sends on its own, also while another page covers it. */
+        val REPORTS = WIRE_LOAD..WIRE_MESSAGE
     }
 }
 

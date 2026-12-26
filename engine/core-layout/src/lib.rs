@@ -25,13 +25,18 @@ use exact_core::{
 use exact_layout::no_std_collections::HashMap;
 use exact_layout::*;
 
+#[macro_use]
+mod selected;
+
 mod aside;
+mod captions;
 mod convert;
 mod drivers;
 mod inline;
 mod leaf;
 pub mod math;
 mod modal;
+system_spacing! { mod spacing; }
 mod state;
 mod table;
 pub mod templates;
@@ -45,12 +50,12 @@ pub use inline::{
     driver_block_with_inline,
 };
 use leaf::auto_ratio;
-pub use leaf::with_typography;
 #[cfg(test)]
 use leaf::CoreLeaf;
-pub use math::{with_math, MathResolver};
+pub use leaf::{with_text_fit, with_typography};
+pub use math::{with_lines, with_math, MathResolver};
 use modal::{refused, viewport_style};
-use state::{FlushMarks, PublishedDelta, Receipts, RootMeta};
+use state::{FlushMarks, PublishedDelta, RootMeta};
 pub use terminal::driver_terminal;
 use text_edit::{DriverText, TextEdit};
 pub use text_root::driver_text_root;
@@ -142,7 +147,7 @@ pub struct CoreLayoutDriver {
     abs_nodes: BTreeSet<SlotId>,
     buttons: Option<ButtonMap>,
     measurer: Rc<RefCell<TextSource>>,
-    asked: Rc<Cell<u64>>,
+    asked: Rc<leaf::Asked>,
     txn_active: bool,
     rollback_count: Option<usize>,
     /// Recheck these boxes even without a solver receipt. A new leaf can move
@@ -178,6 +183,8 @@ pub struct CoreLayoutDriver {
     env: Option<Box<exact_core::layout_seam::LayoutEnv>>,
     env_before: Option<Option<Box<exact_core::layout_seam::LayoutEnv>>>,
     covered: BTreeSet<SlotId>,
+    #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+    spacing: Option<Box<spacing::Spacing>>,
     asides: Vec<aside::Aside>,
     math: Option<Box<math::BoxMath>>,
     math_slot: Option<(SlotId, bool)>,
@@ -195,6 +202,8 @@ pub struct CoreLayoutDriver {
     /// Button owners whose caption subtree or style changed and need one coalesced leaf rebuild
     /// inside `flush_at` after `TextSource` is installed.
     dirty_buttons: BTreeSet<SlotId>,
+    /// The distances on both sides of a button's title, in 1/64 px.
+    title_insets: i32,
     /// An unmount some of whose box's children are still to be made roots.
     unmounting: Option<unmount::Unmounting>,
     tracks: Option<templates::Tracks>,
@@ -252,6 +261,11 @@ impl CoreLayoutDriver {
             arena.retire_values(inline.lines);
             arena.retire_values(inline.run_children);
         }
+        system_spacing! {
+            if let Some(spacing) = self.spacing.take() {
+                arena.retire_values(spacing.taken);
+            }
+        }
         self.meta_saved.reclaim(arena);
         self.text_saved.reclaim(arena);
         self.dirty_seen.reclaim(arena);
@@ -280,6 +294,10 @@ impl CoreLayoutDriver {
         }
         self.styled
             .drain(..self.styled.len().saturating_sub(KEPT_STYLES));
+        // The turn's end can release a calculation that only such a style names.
+        let calc = self.job.tree().calc_table();
+        self.styled
+            .retain(|(_, _, solved)| !calc.can_release(solved));
         if self.styled.capacity() > KEPT_STYLES * 2 {
             self.styled.shrink_to(KEPT_STYLES);
         }
@@ -415,10 +433,16 @@ impl CoreLayoutDriver {
             DriverUndo::Covered(slot, was) => {
                 set_member(&mut self.covered, slot, was);
             }
+            #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+            DriverUndo::Spaced(slot, old) => {
+                restore(&mut self.spacing.as_mut().unwrap().taken, slot, old);
+            }
             DriverUndo::Asides(old) => self.asides = old,
             DriverUndo::DirtyButton(slot, was) => {
                 set_member(&mut self.dirty_buttons, slot, was);
             }
+            #[cfg(any(target_os = "ios", test))]
+            DriverUndo::TitleInsets(old) => self.title_insets = old,
             DriverUndo::Keyed(key) => {
                 self.key_to_slot.remove(&key);
             }
@@ -455,7 +479,7 @@ impl CoreLayoutDriver {
             abs_nodes: BTreeSet::new(),
             buttons,
             measurer: Rc::new(RefCell::new(TextSource::default())),
-            asked: Rc::new(Cell::new(0)),
+            asked: Rc::default(),
             txn_active: false,
             rollback_count: None,
             releafed: Vec::new(),
@@ -479,6 +503,8 @@ impl CoreLayoutDriver {
             env: None,
             env_before: None,
             covered: BTreeSet::new(),
+            #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+            spacing: None,
             asides: Vec::new(),
             math: None,
             math_slot: None,
@@ -490,92 +516,13 @@ impl CoreLayoutDriver {
             terminal_tables: false,
             native_button_sizing: false,
             dirty_buttons: BTreeSet::new(),
+            title_insets: flush::title_insets(0.),
             unmounting: None,
             tracks: None,
             typography: None,
             late_shaper: None,
             inline: None,
         }
-    }
-
-    /// Find the native button or pop-up whose size depends on this caption.
-    fn owning_button_slot(&self, mut slot: SlotId) -> Option<SlotId> {
-        loop {
-            let meta = self.nodes.find(&slot_key(slot))?;
-            if !meta.is_caption {
-                return meta.owns_caption().then_some(slot);
-            }
-            slot = meta.parent?;
-        }
-    }
-
-    /// Record a native button owner whose caption text or style changed (`LLP 1258.003` D1).
-    fn mark_button_dirty(&mut self, slot: SlotId) {
-        if !self.native_button_sizing {
-            return;
-        }
-        let Some(button) = self.owning_button_slot(slot) else {
-            return;
-        };
-        if self.dirty_buttons.insert(button) && self.txn_active {
-            self.undo.push(DriverUndo::DirtyButton(button, false));
-        }
-    }
-
-    fn collect_button_caption(
-        &self,
-        owner: &NodeMeta,
-        label: &mut String,
-        first_caption_font: &mut Option<exact_core::layout_seam::FontSize>,
-        symbol: &mut Option<SlotId>,
-        custom_caption: &mut bool,
-    ) {
-        let Some(children) = &owner.captions else {
-            return;
-        };
-        for &child in children.iter() {
-            let Some(meta) = self.nodes.find(&slot_key(child)) else {
-                continue;
-            };
-            if meta.style.display == exact_core::style_ir::Display::None {
-                continue;
-            }
-            #[cfg(exact_button_metrics)]
-            if leaf::button::has_custom_caption_style(&meta.style) {
-                *custom_caption = true;
-            }
-            if matches!(meta.kind, LayoutKind::Text | LayoutKind::AbsentText) {
-                let text = meta.text.trim();
-                let listed = self.looks_for_titles() && self.reservations.contains_key(&child);
-                if first_caption_font.is_none() && (listed || !text.is_empty()) {
-                    *first_caption_font = Some(font_size(meta.kind, &meta.style));
-                }
-                if !text.is_empty() {
-                    if !label.is_empty() {
-                        label.push(' ');
-                    }
-                    label.push_str(text);
-                }
-            }
-            if meta.kind == LayoutKind::Image && symbol.is_none() {
-                if !label.is_empty() {
-                    *custom_caption = true;
-                }
-                *symbol = Some(child);
-            }
-            self.collect_button_caption(meta, label, first_caption_font, symbol, custom_caption);
-        }
-    }
-
-    fn captions_mut(&mut self, holder: SlotId) -> Result<&mut Vec<SlotId>, CoreFault> {
-        self.save_meta(holder);
-        let parent = self
-            .nodes
-            .find_mut(&slot_key(holder))
-            .ok_or(CoreFault::StaleSlot)?;
-        Ok(Rc::make_mut(
-            parent.captions.get_or_insert_with(Default::default),
-        ))
     }
 
     /// A box of the solvers for a slot: under `parent`, or a root in a viewport of its
@@ -608,57 +555,6 @@ impl CoreLayoutDriver {
             self.update_button_registration(key, kind, &box_style);
         }
         Ok((key, viewport, shared))
-    }
-
-    /// A caption that leaves its button becomes a box of the solvers: a root in a
-    /// viewport of its own, or a child of `parent`. Its own captions follow it unless
-    /// it is itself a native button.
-    fn uncaption(&mut self, slot: SlotId, parent: Option<NodeKey>) -> Result<(), CoreFault> {
-        let Some(meta) = self
-            .nodes
-            .get(&slot_key(slot))
-            .filter(|meta| meta.is_caption)
-        else {
-            return Ok(());
-        };
-        let (kind, style, text) = (meta.kind, meta.style.clone(), meta.text.clone());
-        let space = meta.root_space().unwrap_or_default();
-        let markdown = meta.markdown;
-        self.save_meta(slot);
-        let (key, viewport, shared) =
-            self.new_box(slot, kind, &style, &text, markdown, parent, space)?;
-        self.key_to_slot.insert(key, slot);
-        if self.txn_active {
-            self.undo.push(DriverUndo::Keyed(key));
-        }
-        let is_leaf = self.uses_measured_leaf(kind, &style);
-        let meta = self.nodes.find_mut(&slot_key(slot)).unwrap();
-        (meta.key, meta.is_caption, meta.style) = (Some(key), false, shared);
-        if is_leaf {
-            self.releafed.push(slot);
-        }
-        if parent.is_none() {
-            meta.parent = None;
-        }
-        if viewport.is_some() {
-            meta.root_mut().viewport = viewport;
-            if !self.roots.contains(&slot) {
-                self.roots.push(slot);
-                if self.txn_active {
-                    self.undo.push(DriverUndo::RootAdded(slot));
-                }
-            }
-        }
-        let owner = meta.parent;
-        if !captions_children(kind) && !matches!(kind, LayoutKind::Text | LayoutKind::AbsentText) {
-            if let Some(children) = meta.captions.take() {
-                for &caption in children.iter() {
-                    self.uncaption(caption, Some(key))?;
-                }
-            }
-        }
-        self.table_on_mount(slot, owner, kind);
-        Ok(())
     }
 
     /// Keep a box's record as it stood before the turn first changed it. A box the turn
@@ -698,23 +594,6 @@ impl CoreLayoutDriver {
         }
     }
 
-    fn set_button_entry(&mut self, key: NodeKey, entry: Option<(bool, Solver)>) {
-        let Some(map) = &self.buttons else { return };
-        if entry.is_none() && map.borrow().is_empty() {
-            return;
-        }
-        let old = {
-            let mut m = map.borrow_mut();
-            match entry {
-                Some(v) => m.insert(key, v),
-                None => m.remove(&key),
-            }
-        };
-        if old != entry && self.txn_active {
-            self.undo.push(DriverUndo::ButtonChanged { key, old });
-        }
-    }
-
     pub(crate) fn viewport_box_style(&mut self, space: Constraints) -> Rc<BoxStyle> {
         if space == Constraints::default() {
             self.default_viewport
@@ -733,8 +612,7 @@ impl CoreLayoutDriver {
         space: Constraints,
     ) -> Result<Option<BoxStyle>, CoreFault> {
         self.math_slot = Some((id, style.direction == exact_core::style_ir::Direction::Rtl));
-        let is_math = self.math.is_some() && math::has_math(style);
-        self.set_math_tracked(id, is_math);
+        let is_math = self.track_math(id, style);
         if !self.covered.is_empty() && self.covered.contains(&id) {
             return Ok(Some(BoxStyle {
                 display: Display::None,
@@ -743,7 +621,11 @@ impl CoreLayoutDriver {
         }
         let (policy, padding, _) = style.safe_area_policy();
         let expansion = self.observe_expansion(id, policy);
+        let symbol = kind == LayoutKind::Image
+            && (exact_core::style_ir::ANDROID_IMAGE_SIZES || self.intrinsic.contains_key(&id))
+            && matches!(self.nodes.find(&slot_key(id)), Some(m) if m.text.starts_with("symbol:"));
         if !(kind.is_top_layer()
+            || symbol
             || expansion.is_some()
             || padding.is_some()
             || style.reads_controller_margins()
@@ -753,6 +635,12 @@ impl CoreLayoutDriver {
             return Ok(None);
         }
         let mut solved = self.box_style(kind, style)?;
+        // A symbol's natural size is definite, as on a page, so nothing stretches it.
+        let symbol = symbol && solved.flex_grow == 0.;
+        let auto = |size: &&mut LengthValue| symbol && **size == LengthValue::Auto;
+        for size in solved.size.iter_mut().filter(auto) {
+            *size = LengthValue::Keyword(SizeKeyword::MaxContent);
+        }
         if let Some(edges) = padding {
             for (side, edge) in solved.padding.iter_mut().zip(edges) {
                 if edge != 0 {
@@ -762,7 +650,7 @@ impl CoreLayoutDriver {
             }
         }
         if kind.is_top_layer() {
-            Self::fit_top_layer(&mut solved, kind, space);
+            self.fit_top_layer(&mut solved, kind, space)?;
         } else if let Some(expansion) = expansion {
             self.expand_box(&mut solved, style, expansion)?;
         }
@@ -778,6 +666,7 @@ impl CoreLayoutDriver {
         let (Some(key), kind, style) = (meta.key, meta.kind, meta.style.clone()) else {
             return Ok(false);
         };
+        system_spacing! { let style = self.spaced(id, style); }
         let space = meta.root_space().unwrap_or_default();
         let mut solved = self.solve_uncached(id, kind, &style, space)?;
         if self.tables.is_some() && kind.is_table_part() {
@@ -800,7 +689,8 @@ impl CoreLayoutDriver {
                 next
             }
         };
-        self.job.txn_set_shared_style(key, next);
+        self.update_button_registration(key, kind, &next);
+        self.set_solver_style(key, next);
         Ok(true)
     }
 
@@ -860,27 +750,6 @@ impl CoreLayoutDriver {
             }
         }
         self.styled_cached(kind, style, None)
-    }
-
-    /// A button box's rule, read from the box its solver places it in: its parent, or
-    /// a root's viewport, a block.
-    fn update_button_registration(&mut self, key: NodeKey, kind: LayoutKind, box_style: &BoxStyle) {
-        if self.buttons.is_none() {
-            return;
-        }
-        if kind == LayoutKind::ButtonBox {
-            let tree = self.job.tree();
-            let parent_disp = tree.parent(key).map(|pk| tree.style(pk).display);
-            let fits = exact_layout_block::button_fits(box_style, parent_disp);
-            let inner = match box_style.display {
-                Display::Flex => Solver::Flex,
-                Display::Grid => Solver::Grid,
-                _ => Solver::Block,
-            };
-            self.set_button_entry(key, Some((fits, inner)));
-        } else {
-            self.set_button_entry(key, None);
-        }
     }
 }
 
@@ -1042,12 +911,14 @@ impl LayoutDriver for CoreLayoutDriver {
                 self.mark_button_dirty(id);
             }
             self.table_on_mount(id, parent, kind);
+            system_spacing! { self.mark_spacing(id); }
         }
         Ok(true)
     }
 
     fn unmount(&mut self, id: SlotId) -> Result<bool, CoreFault> {
         text_edit_call!(self, "unmount");
+        system_spacing! { self.unmount_spacing(id); }
         self.unmount_step(id)
     }
 
@@ -1104,6 +975,7 @@ impl LayoutDriver for CoreLayoutDriver {
         };
         if post_removal_idx != old_idx {
             self.job.txn_reparent(key, parent_key, post_removal_idx);
+            system_spacing! { self.mark_spacing(id); }
         }
         Ok(())
     }
@@ -1140,36 +1012,25 @@ impl LayoutDriver for CoreLayoutDriver {
                 || auto_ratio(kind, &meta.style) != auto_ratio(kind, style)
                 || font_size(kind, &meta.style) != font_size(kind, style)
                 || if self.typography.is_some() {
-                    meta.style.measurement_typography() != style.measurement_typography()
+                    !meta.style.measures_text_as(style)
                 } else {
                     matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
                         && meta.style.text_transform() != style.text_transform()
                 });
         self.save_meta(id);
+        // Once for the column that the old style made, and once for the new one's.
+        system_spacing! { self.mark_spacing(id); }
         let (shared, box_style) = self.restyle_reader(id, kind, style)?;
         self.nodes.find_mut(&slot_key(id)).unwrap().style = shared.clone();
+        system_spacing! { self.mark_spacing(id); }
         self.update_button_registration(key, kind, &box_style);
         let old = self.job.tree().style(key);
         let redisplayed = old.display != box_style.display;
         let contained = |style: &BoxStyle| (style.position, style.contains_fixed);
         let renested = redisplayed || contained(&old) != contained(&box_style);
-        self.job.txn_set_shared_style(key, box_style);
+        self.set_solver_style(key, box_style);
         if !was_baseline && style.align == exact_core::style_ir::Align::Baseline {
             self.releaf_stale_children(key);
-        }
-        if redisplayed && self.buttons.is_some() {
-            // A button box is sized by a rule its parent's display selects.
-            let child_count = self.job.tree().children(key).len();
-            for idx in 0..child_count {
-                let child = self.job.tree().children(key)[idx];
-                let slot = self.key_to_slot.find(&child);
-                let button = slot.and_then(|slot| self.nodes.find(&slot_key(*slot)));
-                if button.is_some_and(|meta| meta.kind == LayoutKind::ButtonBox) {
-                    let style = self.job.tree().style(child).clone();
-                    self.update_button_registration(child, LayoutKind::ButtonBox, &style);
-                    self.job.mark_dirty(child);
-                }
-            }
         }
         if switched {
             self.switch_paragraph(id, key, kind, style)?;
@@ -1198,12 +1059,19 @@ impl LayoutDriver for CoreLayoutDriver {
         let Some(meta) = self.nodes.find(&slot_key(id)) else {
             return Ok(false);
         };
-        if !meta.is_caption || meta.kind != LayoutKind::Image || &*meta.text == source {
+        let symbol = |source: &str| source.starts_with("symbol:");
+        let measured = meta.is_caption || symbol(source) || symbol(&meta.text);
+        if !measured || meta.kind != LayoutKind::Image || &*meta.text == source {
             return Ok(false);
         }
+        let key = meta.leaf_key()?;
         self.save_meta(id);
         self.nodes.find_mut(&slot_key(id)).unwrap().text = DriverText::from_owned(source.into());
-        self.mark_button_dirty(id);
+        match key {
+            Some(key) => self.refresh_leaf(id, key),
+            None => self.mark_button_dirty(id),
+        }
+        self.restyle_slot(id)?;
         Ok(true)
     }
 
@@ -1270,6 +1138,7 @@ impl LayoutDriver for CoreLayoutDriver {
         meta.leaf_stale = false;
         self.releafed.push(id);
         self.table_on_kind(id, old_kind, kind);
+        system_spacing! { self.mark_spacing(id); }
         Ok(())
     }
 
@@ -1344,7 +1213,11 @@ impl LayoutDriver for CoreLayoutDriver {
 
     fn set_root_font(&mut self, body: exact_core::style_ir::BodyFont) -> Result<bool, CoreFault> {
         unmounted!(self, "set_root_font");
-        self.update_root_font(body)
+        #[cfg(target_os = "ios")]
+        let retitled = self.set_title_insets(flush::title_insets(body.points()));
+        #[cfg(not(target_os = "ios"))]
+        let retitled = false;
+        Ok(self.update_root_font(body)? | retitled)
     }
     fn set_env(&mut self, env: &exact_core::layout_seam::LayoutEnv) -> Result<(), CoreFault> {
         unmounted!(self, "set_env");
@@ -1381,7 +1254,10 @@ impl LayoutDriver for CoreLayoutDriver {
 
     #[cfg(any(exact_host_appkit, exact_button_metrics))]
     fn remeasure_text(&mut self) {
+        #[cfg(exact_host_appkit)]
+        system_spacing! { self.mark_all_spacing(); }
         self.refresh_text_leaves();
+        self.restyle_lines();
     }
 
     fn set_native_button_sizing(&mut self, enabled: bool) {
@@ -1394,9 +1270,11 @@ impl LayoutDriver for CoreLayoutDriver {
             return Ok(());
         };
         if meta.parent.is_some() {
-            // A promoted top-layer child already had its own solver viewport.
+            // A promoted top-layer child already had its own solver viewport. Its place was
+            // told from the boxes around it, which can go without a box laid out anew.
             self.save_meta(id);
             self.nodes.find_mut(&slot_key(id)).unwrap().parent = None;
+            self.releafed.push(id);
         } else if meta.root_space() == Some(space) {
             return Ok(());
         }
@@ -1451,6 +1329,7 @@ impl LayoutDriver for CoreLayoutDriver {
 
     fn set_env_revision(&mut self, rev: u64) {
         self.set_inline_env_revision(rev);
+        self.restyle_lines();
     }
 
     fn tight_text_width(&mut self, id: SlotId, max_width: i32, precision: i32) -> Option<i32> {

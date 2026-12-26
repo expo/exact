@@ -6,10 +6,16 @@ use std::path::{Path, PathBuf};
 
 #[path = "../../packages/in-app-browser/src/identity.rs"]
 pub mod browser;
+#[path = "../../packages/device/src/identity.rs"]
+pub mod device;
+#[path = "../../packages/local-auth/src/identity.rs"]
+pub mod local_auth;
 #[path = "../../packages/location/src/identity.rs"]
 pub mod location;
 #[path = "../../packages/media/src/identity.rs"]
 pub mod media;
+#[path = "../../packages/passkeys/src/identity.rs"]
+pub mod passkeys;
 #[path = "../../packages/notifications/src/test_permission.rs"]
 pub mod test_permission;
 
@@ -18,11 +24,15 @@ pub use apple::{
     apple_access, apple_provider, check_ios_background, ios_background_audio, ios_calls_requested,
     requests_background_audio, AppleAccess, AppleAccessError, AppleProvider,
 };
+mod info_keys;
+pub use info_keys::info_keys;
 pub mod install;
+pub mod linked;
 mod linux;
 pub use linux::{linux_access, LinuxAccess};
 mod parse;
 mod release;
+pub mod rust;
 #[cfg(test)]
 use release::release_for;
 pub use release::{
@@ -57,6 +67,8 @@ struct Interface {
 
 #[path = "../../packages/maps/src/schema.rs"]
 pub mod maps;
+#[path = "../../packages/barcode-scanner/src/schema.rs"]
+pub mod scanner;
 #[path = "../../packages/translation/src/schema.rs"]
 pub mod translation;
 pub use maps::PACKAGE_ID as MAPS;
@@ -64,6 +76,67 @@ pub use maps::PACKAGE_ID as MAPS;
 pub mod webview;
 pub const BROWSER_PROVIDER: &str = "local/@exact/webview";
 pub const MAPS_PROVIDER: &str = "local/@exact/maps";
+pub const SCANNER_PROVIDER: &str = "local/@exact/barcode-scanner";
+
+/// A standard view whose plan row pins the package's declaration as `schema:<slice>:<digest>`.
+/// The map has prefixes of its own, which also say whether its layers are linked.
+pub struct StandardView {
+    pub package: &'static str,
+    pub provider: &'static str,
+    pub slice: &'static str,
+    pub name: &'static str,
+}
+
+const STANDARD_VIEWS: [StandardView; 2] = [
+    StandardView {
+        package: webview::PACKAGE_ID,
+        provider: BROWSER_PROVIDER,
+        slice: webview::BROWSER,
+        name: webview::VIEW,
+    },
+    StandardView {
+        package: scanner::PACKAGE_ID,
+        provider: SCANNER_PROVIDER,
+        slice: "core",
+        name: "barcode-scanner",
+    },
+];
+
+/// The standard view of a package, by its public or its provider name.
+pub fn standard_view(id: &str) -> Option<&'static StandardView> {
+    STANDARD_VIEWS
+        .iter()
+        .find(|v| v.package == provider_interface(id))
+}
+
+impl StandardView {
+    pub fn request(&self, digest: &str) -> String {
+        format!("schema:{}:{digest}", self.slice)
+    }
+
+    pub fn digest<'a>(&self, request: &'a str) -> Option<&'a str> {
+        let pinned = request.strip_prefix("schema:")?;
+        pinned.strip_prefix(self.slice)?.strip_prefix(':')
+    }
+
+    /// Whether the plan places the view, and it and its commands pin this declaration.
+    fn placed(&self, plan: &exact_plan::Plan, declaration: &[u8]) -> bool {
+        let expected = self.request(&crate::digest::sha256_hex(declaration));
+        let mut views = plan
+            .views
+            .iter()
+            .filter(|v| plan.str(v.package) == self.provider);
+        let mut calls = plan
+            .modules
+            .iter()
+            .filter(|m| plan.str(m.package) == self.provider);
+        views.next().is_some_and(|v| {
+            plan.str(v.extension) == expected
+                && plan.str(v.tag) == view_tag(self.provider, self.name)
+        }) && views.next().is_none()
+            && calls.all(|m| plan.str(m.request) == expected && m.send && !m.live)
+    }
+}
 
 /// A stored plan may reach staging without source admission. An unbound browser
 /// operation would otherwise disappear when the host selects local providers.
@@ -86,7 +159,7 @@ pub fn provider_ids(plan: &exact_plan::Plan) -> impl Iterator<Item = &str> {
 }
 
 pub const PUSH_REQUIREMENT: &str = "requires notifications.push";
-pub const PUSH_REFUSAL: &str = "Push registration events for app-owned modules are deferred to 1.0. Remove `requires notifications.push` from the module. On iOS, call `subscribePush()` from `@exact/notifications` for one registration result.";
+pub const PUSH_REFUSAL: &str = "Push registration events for app-owned modules are deferred to 1.0. Remove `requires notifications.push` from the module. On iOS and Android, call `subscribePush()` from `@exact/notifications` for one registration result.";
 
 pub fn refuses_local_push(target: &str) -> bool {
     matches!(target, "ios" | "macos" | "android")
@@ -94,7 +167,7 @@ pub fn refuses_local_push(target: &str) -> bool {
 
 /// Map a local export to a host tag without collisions between hyphenated slugs.
 pub fn view_tag(id: &str, declared: &str) -> String {
-    if matches!(id, MAPS_PROVIDER | BROWSER_PROVIDER) {
+    if matches!(id, MAPS_PROVIDER | BROWSER_PROVIDER | SCANNER_PROVIDER) {
         return format!("exact-{}", declared.to_ascii_lowercase());
     }
     let slug = id.strip_prefix("local/").unwrap_or(id);
@@ -290,6 +363,14 @@ fn source_files(
             consulted.insert(child(modules, "Package.resolved")?);
         }
     }
+    // A provider in the host's own folder comes first, so each host can have its own language.
+    if paths.is_empty() && !matches!(target, Target::Tvos | Target::Web) {
+        let library = rust::inputs(root)?;
+        if !library.is_empty() {
+            consulted.extend(library.into_iter().filter(|path| path.is_file()));
+            paths.push(rust::ENTRY.into());
+        }
+    }
     paths.sort();
     Ok(paths)
 }
@@ -338,6 +419,13 @@ fn provider_files(
         {
             tree_inputs(&dir, &name, consulted, 0, target)?;
         }
+        if target.is_apple() && (name.ends_with(".metal") || name.ends_with(".h")) {
+            let path = child(&dir, &name)?;
+            if !path.is_file() {
+                return Err(format!("invalid Metal input {name:?}"));
+            }
+            consulted.insert(path);
+        }
         if target == Target::Android
             && (name == "AndroidManifest.xml" || name.ends_with(".aar") || name.ends_with(".jar"))
         {
@@ -371,7 +459,10 @@ fn add_sources(
         let mut refusal = None;
         // A declaration lists every host. Preserve a broken adapter's
         // diagnostic there until the corresponding target is selected.
-        let files = if let Some(st) = schema.streams.iter().find(|st| !st.args.is_empty()) {
+        // The adapters of Linux and tvOS do not read them.
+        let mut keyed = schema.streams.iter().filter(|st| !st.args.is_empty());
+        let keyed = keyed.find(|_| matches!(target, Target::Linux | Target::Tvos));
+        let files = if let Some(st) = keyed {
             refusal = Some(format!(
                 "`{}` cannot take stream arguments on {}. Replace it with a parameterless revision stream and a keyed `read`.",
                 st.name, target.as_str()
@@ -400,15 +491,18 @@ fn add_sources(
             binding,
             refusal_reason: refusal.or_else(|| {
                 (!supported).then(|| {
+                    let slug = &schema.package_id[6..];
                     let file = match target {
-                        Target::Linux | Target::Windows => "lib.rs",
-                        _ => "",
+                        Target::Tvos | Target::Web => String::new(),
+                        Target::Linux | Target::Windows => {
+                            format!("lib.rs or modules/{slug}/{}", rust::ENTRY)
+                        }
+                        _ => format!(" or modules/{slug}/{}", rust::ENTRY),
                     };
                     format!(
-                        "{} needs a {} implementation under modules/{}/{}/{file}",
+                        "{} needs a {} implementation under modules/{slug}/{}/{file}",
                         schema.package_id,
                         target.as_str(),
-                        &schema.package_id[6..],
                         target.as_str()
                     )
                 })
@@ -436,6 +530,7 @@ struct Workspace {
     stack: Vec<String>,
     consulted: BTreeSet<PathBuf>,
     cache: BTreeMap<String, Interface>,
+    bound: Option<PathBuf>,
 }
 
 /// The shapes a value of `ty` needs, with the entity of each `Id` that `shapes` declares.
@@ -487,7 +582,15 @@ impl Workspace {
         id: &str,
         targets: &[Target],
     ) -> Result<(Interface, Vec<PathBuf>), String> {
-        let app = app.canonicalize().map_err(|e| e.to_string())?;
+        Self::read_within(app, id, targets, None)
+    }
+    fn read_within(
+        app: &Path,
+        id: &str,
+        targets: &[Target],
+        bound: Option<&Path>,
+    ) -> Result<(Interface, Vec<PathBuf>), String> {
+        let app = dunce::canonicalize(app).map_err(|e| e.to_string())?;
         let file = child(&app, "app.json")?;
         let manifest = serde_json::from_slice(&fs::read(&file).map_err(|e| e.to_string())?)
             .map_err(|e| format!("app.json: {e}"))?;
@@ -497,6 +600,7 @@ impl Workspace {
             stack: vec![],
             consulted: BTreeSet::new(),
             cache: BTreeMap::new(),
+            bound: bound.map(Path::to_owned),
         };
         ws.visit(id)?;
         let mut unit = ws.cache.remove(id).unwrap();
@@ -537,7 +641,7 @@ impl Workspace {
             return Err("module type import depth exceeds 64".into());
         }
         self.stack.push(id.to_string());
-        let root = child(&child(&self.app, "modules")?, slug)?;
+        let root = linked::module(&self.app, slug, self.bound.as_deref())?;
         let file = child(&root, "module.contract")?;
         self.consulted.insert(file.clone());
         let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -603,7 +707,16 @@ pub fn declaration(app: &Path, package_id: &str) -> Result<String, String> {
 
 /// Includes the imported interfaces even for type-only dependencies.
 pub fn inputs(app: &Path, package_id: &str) -> Result<Vec<PathBuf>, String> {
-    Workspace::read(app, package_id).map(|(_, files)| files)
+    inputs_within(app, package_id, None)
+}
+
+/// The [`inputs`] for a reader that stays in the folder `bound`, which holds the app.
+pub fn inputs_within(
+    app: &Path,
+    package_id: &str,
+    bound: Option<&Path>,
+) -> Result<Vec<PathBuf>, String> {
+    Workspace::read_within(app, package_id, &Target::ALL, bound).map(|(_, files)| files)
 }
 
 /// Only the app root can authorize a selected Android library.
@@ -637,6 +750,28 @@ pub fn android_permissions(
         }
     }
     Ok(names)
+}
+
+/// The archive entries that the app approves in `android.contributions`: each with the Maven
+/// coordinate of its library, or the library's path in its module.
+pub fn android_contributions(app: &Path) -> Result<BTreeSet<(String, String)>, String> {
+    let file = child(app, "app.json")?;
+    let manifest: Value = serde_json::from_slice(&fs::read(file).map_err(|e| e.to_string())?)
+        .map_err(|e| format!("app.json: {e}"))?;
+    let entries = &manifest["android"]["contributions"];
+    if entries.is_null() {
+        return Ok(BTreeSet::new());
+    }
+    let entries: BTreeMap<String, Vec<String>> =
+        serde_json::from_value(entries.clone()).map_err(|e| {
+            format!(
+                "app.json android.contributions: {e}. List the approved entries of each library."
+            )
+        })?;
+    Ok(entries
+        .into_iter()
+        .flat_map(|(owner, names)| names.into_iter().map(move |name| (owner.clone(), name)))
+        .collect())
 }
 
 pub fn approved_android_permissions(
@@ -746,9 +881,9 @@ pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
     })
 }
 
-const SCHEDULE: &str = "scheduleLocal";
+pub const SCHEDULE: &str = "scheduleLocal";
 const CANCEL: &str = "cancelLocal";
-const SUBSCRIBE: &str = "subscribePush";
+pub const SUBSCRIBE: &str = "subscribePush";
 const UNSUBSCRIBE: &str = "unsubscribePush";
 
 /// A scoped name after `local/` is reserved for a linked provider.
@@ -762,7 +897,11 @@ pub fn provider_interface(id: &str) -> &str {
             | MAPS
             | webview::PACKAGE_ID
             | browser::PACKAGE_ID
+            | device::PACKAGE_ID
+            | local_auth::PACKAGE_ID
             | location::PACKAGE_ID
+            | passkeys::PACKAGE_ID
+            | scanner::PACKAGE_ID
             | translation::PACKAGE_ID),
         ) => name,
         _ => id,
@@ -780,9 +919,12 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
         let id = plan.str(m.package);
         let name = plan.str(m.declared);
         match provider_interface(id) {
-            browser::PACKAGE_ID | location::PACKAGE_ID | translation::PACKAGE_ID => {
-                Some((name, id))
-            }
+            browser::PACKAGE_ID
+            | device::PACKAGE_ID
+            | local_auth::PACKAGE_ID
+            | location::PACKAGE_ID
+            | passkeys::PACKAGE_ID
+            | translation::PACKAGE_ID => Some((name, id)),
             media::PACKAGE_ID if media::VIDEO_CALLS.contains(&name) => Some((name, id)),
             _ => None,
         }
@@ -817,17 +959,22 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
         let linked = match (m.package.as_str(), slice, m.declared.as_str()) {
             (media::PACKAGE_ID, media::VIDEO, name) => ios && media::VIDEO_CALLS.contains(&name),
             (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
-            | (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
+            | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
+            | (device::PACKAGE_ID, device::CORE, _)
+            | (local_auth::PACKAGE_ID, local_auth::CORE, _)
+            | (passkeys::PACKAGE_ID, _, _) => {
                 matches!(target, "ios" | "macos" | "android")
             }
-            (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
             (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
                 matches!(target, "ios" | "android")
             }
+            (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
             (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
-            (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos" | "linux"),
-            (NOTIFICATIONS, "dismiss", CANCEL) => target == "linux",
-            (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
+            (NOTIFICATIONS, "local", SCHEDULE) => {
+                matches!(target, "ios" | "macos" | "android" | "linux")
+            }
+            (NOTIFICATIONS, "dismiss", CANCEL) => matches!(target, "android" | "linux"),
+            (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
             _ => false,
         };
         if linked {
@@ -850,6 +997,34 @@ pub fn browser_provider(
     )
 }
 
+pub fn device_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(device::CORE, device::CALLS)],
+        include_bytes!("../../registry/declarations/device.json"),
+    )
+}
+
+pub fn local_auth_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(local_auth::CORE, local_auth::CALLS)],
+        include_bytes!("../../registry/declarations/local-auth.json"),
+    )
+}
+
 pub fn location_provider(
     plan: &exact_plan::Plan,
     id: &str,
@@ -861,6 +1036,38 @@ pub fn location_provider(
         schema,
         &[(location::CORE, &[location::POSITION, location::PERMISSION])],
         include_bytes!("../../registry/declarations/location.json"),
+    )
+}
+
+pub fn passkeys_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(passkeys::CORE, passkeys::CALLS)],
+        include_bytes!("../../registry/declarations/passkeys.json"),
+    )
+}
+
+pub fn reminder_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[
+            ("local", &[SCHEDULE]),
+            ("dismiss", &[CANCEL]),
+            ("push", &[SUBSCRIBE, UNSUBSCRIBE]),
+        ],
+        include_bytes!("../../registry/declarations/notifications.json"),
     )
 }
 

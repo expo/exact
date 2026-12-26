@@ -85,7 +85,7 @@ component App:
         let message = &out.findings[0].message;
         for detail in [
             "local/recorder -> AndroidManifest.xml",
-            "application/service example.RecorderService",
+            "the service example.RecorderService in the module's package",
             "LLP 1172.008.003 D2–D3",
         ] {
             assert!(message.contains(detail), "{command}: {message}");
@@ -155,7 +155,7 @@ component App:
           text e.name
 "#;
 
-fn run_app(command: &str, source: &str) -> exact_op::Envelope {
+pub(super) fn run_app(command: &str, source: &str) -> exact_op::Envelope {
     run(
         command,
         &[
@@ -170,7 +170,7 @@ fn run_app(command: &str, source: &str) -> exact_op::Envelope {
 }
 
 #[test]
-fn android_locates_range_inputs_and_accepts_buttons_for_the_same_action() {
+fn android_accepts_sliders_and_a_label_around_one() {
     let source = r#"component App:
   state level = 3
   action update(value: number):
@@ -178,11 +178,44 @@ fn android_locates_range_inputs_and_accepts_buttons_for_the_same_action() {
   view:
     column:
       text `Level ${level}`
-      button "Set seven" press=update(7)
       input type="range" min=0 max=10 step=1 value=level input=update aria-label="Level"
-      input type="range" bind=level aria-label="Other level"
+      label:
+        text "Other level"
+        input type="range" bind=level
 "#;
-    let (buttons, _) = source.split_once("      input").unwrap();
+    for command in [
+        "exact check android --strict",
+        "exact build android --profile app-drop --plan",
+        "exact check ios",
+        "exact check web",
+    ] {
+        let out = run_app(command, source);
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn android_locates_radio_inputs_and_accepts_the_choices_it_can_show() {
+    let source = r#"component App:
+  state size = "s"
+  state many = false
+  action pick(value: string):
+    size = value
+  view:
+    column:
+      text size
+      input type="radio" value="s" checked=(size == "s") change=pick aria-label="Small"
+      if many:
+        input type="radio" value="l" change=pick aria-label="Large"
+"#;
+    let (shown, _) = source.split_once("      input").unwrap();
+    let choices = r#"      select value=size change=pick aria-label="Size":
+        option "Small" value="s"
+      row role="radiogroup" aria-label="Size":
+        button "Small" role="radio" aria-checked=(size == "s") press=pick("s")
+      input type="checkbox" checked=many aria-label="Many"
+"#;
+    let key = "host.android.unpresented-control.radio";
     for command in [
         "exact check android --strict",
         "exact build android --profile app-drop --plan",
@@ -190,17 +223,40 @@ fn android_locates_range_inputs_and_accepts_buttons_for_the_same_action() {
         let out = run_app(command, source);
         assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
         assert_eq!(
-            finding_sites(&out, "input.range"),
-            [("app.contract", 9), ("app.contract", 10)]
+            finding_sites(&out, key),
+            [("app.contract", 9), ("app.contract", 11)]
         );
-        let issue = finding(&out, "input.range").unwrap();
-        assert!(issue.expected.as_deref().unwrap().contains("button"));
-        let fixed = run_app(command, buttons);
+        let issue = finding(&out, key).unwrap();
+        assert!(issue.expected.as_deref().unwrap().contains("select"));
+        let fixed = run_app(command, &(shown.to_owned() + choices));
         assert_eq!(fixed.exit_code, 0, "{command}: {:?}", fixed.findings);
     }
-    for command in ["exact check ios", "exact check web"] {
-        let other = run_app(command, source);
-        assert_eq!(other.exit_code, 0, "{command}: {:?}", other.findings);
+}
+
+#[test]
+fn android_locates_each_input_type_it_cannot_draw() {
+    let types = ["time", "datetime-local", "color", "month", "week"];
+    let app = |types: &[&str]| {
+        let mut app = String::from(
+            "component App:\n  state v = \"\"\n  action edit(text: string):\n    v = text\n  view:\n    column:\n",
+        );
+        for ty in types {
+            app += &format!("      input type=\"{ty}\" value=v change=edit aria-label=\"Value\"\n");
+        }
+        app
+    };
+    for command in [
+        "exact check android --strict",
+        "exact build android --profile app-drop --plan",
+    ] {
+        let out = run_app(command, &app(&types));
+        assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
+        for (i, ty) in types.iter().enumerate() {
+            let key = format!("host.android.unpresented-control.{ty}");
+            assert_eq!(finding_sites(&out, &key), [("app.contract", 7 + i)]);
+        }
+        let drawn = run_app(command, &app(&["date", "text", "password", "number"]));
+        assert_eq!(drawn.exit_code, 0, "{command}: {:?}", drawn.findings);
     }
 }
 
@@ -302,7 +358,7 @@ fn route_detents_are_clean_on_every_host() {
 }
 
 #[test]
-fn check_and_build_locate_unplayed_transitions_and_patterned_borders() {
+fn check_and_build_locate_unplayed_transitions() {
     let source = r##"component App:
   state on = false
   action flip:
@@ -312,13 +368,9 @@ fn check_and_build_locate_unplayed_transitions_and_patterned_borders() {
       button "Flip" press=flip
       view gesture="pan" translate=(on ? "240px 0px" : "0px 0px") transition="translate 3000ms linear"
       view gesture="pan" opacity=(on ? 0.1 : 1) transition="opacity 3000ms linear"
-      view border-width=3 border-style="dashed" border-color="#ffffff"
       view scale=1.25 transition="scale 150ms ease"
       view gesture="pan" transition="scale 150ms ease, opacity 1s linear"
-      view border-top-style=(on ? "dotted" : "solid") border-top-color="#ffffff"
-      view border="1px solid #ffffff"
-      view border-left="1px dashed #ffffff"
-      text "Turn" rotate=(on ? "180deg" : "0deg") transition="rotate 200ms ease"
+      view gesture="pan" rotate=(on ? "180deg" : "0deg") transition="rotate 200ms ease"
       view transform-origin="top left" scale=(on ? 1.2 : 1) transition="translate 300ms"
       view transform-origin="left top" scale=1.25 transition="scale 200ms, translate 300ms"
 "##;
@@ -343,27 +395,21 @@ fn check_and_build_locate_unplayed_transitions_and_patterned_borders() {
         };
         check(
             "host.android.transition.translate",
-            &[8, 17, 18],
+            &[8, 13, 14],
             "transition",
             "translate",
         );
         check(
             "host.android.transition.opacity",
-            &[9, 12],
+            &[9, 11],
             "transition",
             "opacity",
         );
         check(
             "host.android.transition.rotate",
-            &[16],
+            &[12],
             "transition",
             "rotate",
-        );
-        check(
-            "host.android.border-pattern",
-            &[10, 13, 15],
-            "border-style",
-            "solid",
         );
     }
     let (ios, _) = run("exact check ios", &files);
@@ -380,8 +426,11 @@ fn immediate_changes_and_played_timings_pass() {
       view translate=(on ? "50% 0px" : "0px 0px") opacity=(on ? 0.1 : 1) transition="opacity 1s, translate -exact-spring()"
       view scale=1.25 transition="scale 150ms ease" -exact-layout-transition="200ms linear"
       view transition="opacity 1s, opacity 0s, translate 0s"
-      text "Turn" rotate=(on ? "180deg" : "0deg") transition="rotate 1s, rotate 0s"
+      text "Turn" rotate=(on ? "180deg" : "0deg") transition="rotate 200ms ease"
+      text "Spin" rotate=(on ? "360deg" : "0deg") scale=(on ? 1.2 : 1) transition="scale 1s, rotate -exact-spring()"
       view transition="none" border-style=(on ? "solid" : "none") border-color="#ffffff"
+      view border-width=3 border-style="dashed" border-color="#ffffff"
+      view border-top-style=(on ? "dotted" : "solid") border-top-color="#ffffff"
 "##;
     let (out, _) = run("exact check android", &[("app.contract", source)]);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
@@ -424,6 +473,9 @@ fn android_and_preview_admit_open_url_without_a_reply() {
         "{:?}",
         world.findings
     );
+    // The build looks the package up before it compiles anything.
+    let missing = "\"game\" was not found in app Cargo.toml";
+    assert!(world.findings.iter().any(|f| f.message.contains(missing)));
 }
 
 #[test]
@@ -566,7 +618,12 @@ fn android_paint_diagnostics_point_to_the_literal_and_leave_open_values_to_the_r
             let ok = run_app("exact check android", &repaired);
             assert_eq!(ok.exit_code, 0, "{:?}", ok.findings);
         }
-        let open = run_app("exact check android", &source("`0.${n}`"));
+        let open = if property == "z-index" {
+            "`${n}`"
+        } else {
+            "`0.${n}`"
+        };
+        let open = run_app("exact check android", &source(open));
         assert_eq!(open.exit_code, 0, "{:?}", open.findings);
     }
 }
@@ -658,7 +715,7 @@ fn android_checks_system_colours_in_caret_color_and_reads_open_values() {
 }
 
 #[test]
-fn native_checks_explain_how_to_omit_picture_in_picture() {
+fn native_checks_explain_how_to_float_a_video_or_omit_it() {
     let source = r#"component App:
   state status = "Inline"
   action start:
@@ -678,7 +735,17 @@ fn native_checks_explain_how_to_omit_picture_in_picture() {
       button "Stop" press=stop
       text status
 "#;
-    for host in ["ios", "android", "macos", "linux"] {
+    let floats = br#"{"app":{"id":"org.example.film","name":"Film"},"host":{"ios":{"backgroundModes":["audio"]}}}"#;
+    let app: (&str, &[u8]) = ("app.contract", source.as_bytes());
+    let (out, _) = run("exact check ios", &[app, ("app.json", floats)]);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let (out, _) = run("exact check ios", &[app]);
+    assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
+    let error = finding(&out, "host.ios.backgroundModes").unwrap();
+    assert!(error.message.contains(r#""backgroundModes": ["audio"]"#));
+    let (out, _) = run("exact check macos", &[app]);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    for host in ["android", "linux"] {
         let check = |src: &str| {
             run(
                 &format!("exact check {host}"),
@@ -839,6 +906,7 @@ component App:
             }
             for value in [
                 r#""wiggle 5s 1200ms infinite""#,
+                r#"(open ? "wiggle 5s 1200ms infinite" : "wiggle 5s 1200ms infinite")"#,
                 r#"(delay == 1200 ? "wiggle 5s 1200ms" : "none")"#,
             ] {
                 let out = run_app(command, &source.replace("VALUE", value));
@@ -879,6 +947,33 @@ fn android_check_warns_about_each_keyboard_event_it_does_not_send() {
 }
 
 #[test]
+fn android_check_names_a_keyboard_event_once_with_its_places() {
+    let source = r#"component App:
+  state code = ""
+  action type(v: string):
+    code = v
+  action named(k: string):
+    code = k
+  view:
+    column keyup=named:
+      Field(name="One", value=code, type=type, named=named)
+      Field(name="Two", value=code, type=type, named=named)
+      input value=code input=type keydown=named aria-label="Place"
+component Field(name: string, value: string, type: action(string), named: action(string)):
+  view:
+    input value=value input=type keydown=named aria-label=name
+"#;
+    let out = run_app("exact check android", source);
+    let lines = |f: &exact_diag::Diagnostic| -> Vec<usize> {
+        let places = f.range.iter().chain(f.related.iter().map(|loc| &loc.range));
+        places.map(|range| range.line).collect()
+    };
+    let found: Vec<_> = out.findings.iter().map(lines).collect();
+    // A component used twice is written in one place.
+    assert_eq!(found, [vec![8], vec![11, 14]], "{:?}", out.findings);
+}
+
+#[test]
 fn android_check_warns_about_each_animation_it_does_not_play() {
     let source = r#"keyframes pulse:
   from opacity=0.4
@@ -908,4 +1003,33 @@ component App:
     assert_eq!(warned("exact check android"), [12, 15]);
     // The animated text plays on a host with keyframes.
     assert!(warned("exact check macos").is_empty());
+}
+
+#[test]
+fn linux_locates_independent_refusals_beside_a_video() {
+    let source = br#"component App:
+  state draft = ""
+  action done(value: string):
+    draft = value
+  action send:
+    share(text="Hi")
+  action full:
+    requestFullscreen("player")
+  view:
+    column:
+      video "/clip.mp4" id="player"
+      input bind=draft compositionend=done aria-label="Draft"
+      button "Send" press=send
+      button "Full" press=full
+"#;
+    let (out, _) = run("exact check linux", &[("app.contract", source)]);
+    assert_eq!(out.findings.len(), 4, "{:?}", out.findings);
+    for (key, line) in [
+        ("command.share", 6),
+        ("command.requestFullscreen", 8),
+        ("node.video", 11),
+        ("handlers.event.compositionend", 12),
+    ] {
+        assert_eq!(finding_sites(&out, key), [("app.contract", line)]);
+    }
 }

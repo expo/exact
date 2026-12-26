@@ -408,6 +408,7 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
         "ExactSceneScrollPosition",
         "NSWorkspace.shared.open(",
         "let macChoiceMask:",
+        "let macExpandedMask:",
         "MacDialogHost(",
         "MacMenuHost(",
         "MacToolbarHost(",
@@ -1097,7 +1098,7 @@ fn macos_wave5_dogfood_regressions_hold() {
     assert!(scroll.contains(
         "let originClamped = abs(clamped.x - cur.x) > 0.5 || abs(clamped.y - cur.y) > 0.5"
     ));
-    assert!(scroll.contains("leaveHover { hovered in"));
+    assert!(read("swift/ScrollReports.swift").contains("leaveHover { hovered in"));
     assert!(applier.contains("appRowRecycleContainsOld(recyclePlan, hov)"));
 
     // 5. Preserve toolbar hit testing and the content size across toolbar changes.

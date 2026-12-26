@@ -575,23 +575,93 @@ impl LayoutJob {
 
     /// That walk for a box a revalidation would isolate, a charge for each `LEVELS`
     /// levels of it.
-    pub(super) async fn isolates(&self, node: NodeKey, slices: &LayoutCheckpoints) -> bool {
+    pub(super) async fn isolates(&mut self, node: NodeKey, slices: &LayoutCheckpoints) -> bool {
         let Some(obs) = self.state.caches.observation(&node) else {
             return false;
         };
         let mut at = (node, obs, obs.several_layouts());
         let mut walked = 0;
-        loop {
+        // The nearest box whose widths were read without a record of the boxes inside.
+        let mut widths_of = None;
+        let asked = loop {
             match self.asked_above(at, true) {
                 Ok(above) => at = above,
-                Err(asked) => {
-                    return asked && (!self.state.txn.moved || self.contained(node, slices).await)
-                }
+                Err(asked) => break asked,
+            }
+            if widths_of.is_none() && at.1.unrecorded_widths() {
+                widths_of = Some(at.0);
             }
             walked += 1;
             if walked % super::LEVELS == 0 {
                 slices.charge().await;
             }
+        };
+        if !asked || self.state.txn.moved && !self.contained(node, slices).await {
+            return false;
+        }
+        let Some(above) = widths_of else {
+            return true;
+        };
+        self.hides_widths(node, above, slices).await || self.keeps_widths(node)
+    }
+
+    /// Whether `node`, or a box between it and `above`, is as wide for the boxes around it
+    /// whatever it holds. A box whose style changes in the turn can have had another width.
+    async fn hides_widths(
+        &self,
+        node: NodeKey,
+        above: NodeKey,
+        slices: &LayoutCheckpoints,
+    ) -> bool {
+        let mut next = Some(node).filter(|_| !self.state.txn.other_dirty);
+        let mut walked = 0;
+        while let Some(at) = next.filter(|at| *at != above) {
+            if self.tree.style(at).hides_content_width() {
+                return true;
+            }
+            next = self.tree.parent(at);
+            walked += 1;
+            if walked % super::LEVELS == 0 {
+                slices.charge().await;
+            }
+        }
+        false
+    }
+
+    /// Whether the edits of this turn left a leaf the intrinsic widths that the boxes around it
+    /// read. A minimum that is not in its memo was read by none. The box above it can then be
+    /// isolated too: one beside it whose widths changed has queued that box, and the leaf is not
+    /// isolated below a queued box.
+    fn keeps_widths(&mut self, node: NodeKey) -> bool {
+        let (memos, tree) = (&mut self.state.leaf_memos, &self.tree);
+        let accepted = self
+            .state
+            .caches
+            .observation(&node)
+            .and_then(|o| o.accepted());
+        let (Some(&old), Some(accepted)) = (memos.get(&node), accepted) else {
+            return false;
+        };
+        if self.state.txn.other_dirty
+            || old.epoch == tree.epoch(node)
+            || old.epoch != self.state.arena.with(accepted, |f| f.key.1)
+            || old.max_w == crate::NO_LEAF_UNIT
+        {
+            return false;
+        }
+        let Some(source) = tree.measured_leaf(node) else {
+            return false;
+        };
+        if old.min_w == crate::NO_LEAF_UNIT {
+            let new = crate::measure_leaf_natural(tree, node, source.as_ref(), old.env, memos);
+            matches!(new, Ok(Some((_, max, height, _)))
+                if [max.raw(), height.raw()] == [old.max_w, old.nat_h])
+        } else {
+            // Below zero, a leaf is asked for both.
+            let every = LayoutUnit::from_raw(-1);
+            crate::measure_leaf_over(tree, node, source.as_ref(), old.env, every, memos)
+                .is_some_and(|(min, max)| [min.raw(), max.raw()] == [old.min_w, old.max_w])
+                && memos.get(&node).is_some_and(|new| new.nat_h == old.nat_h)
         }
     }
 
@@ -623,6 +693,26 @@ impl LayoutJob {
             }
         }
         true
+    }
+
+    /// The box to lay out again for a change of `node`: the one that asked it or, since a turn
+    /// that moves boxes may have taken `node` from it, the one that will ask it now.
+    pub(super) async fn asker(&self, node: NodeKey, slices: &LayoutCheckpoints) -> Option<NodeKey> {
+        let asked_by = (self.state.caches.observation(&node)).and_then(ObservedNode::parent);
+        if asked_by.is_some() && !self.state.txn.moved {
+            return asked_by;
+        }
+        let position = self.tree.style(node).position;
+        let positioned = matches!(position, Position::Absolute | Position::Fixed);
+        let mut above = self.tree.parent(node)?;
+        while positioned && !self.tree.style(above).contains_positioned(position) {
+            slices.charge().await;
+            let Some(next) = self.tree.parent(above) else {
+                break;
+            };
+            above = next;
+        }
+        Some(above)
     }
 
     /// One level of the walk: the box above `node`, its record and whether it gave several
@@ -696,7 +786,34 @@ impl LayoutJob {
                 .map(|c| c.fragment)
                 .find(|&c| arena.with(c, |f| f.node) == node)
         });
-        slot.is_some_and(|held| held == layout || live)
+        // A text that kept its size is not in `patched_live`: it is placed where its last
+        // answer to the same question was.
+        let same_question = |held| {
+            self.tree.has_measured_leaf(node)
+                && arena.with_pair(held, layout, |a, b| a.key.0 == b.key.0)
+        };
+        slot.is_some_and(|held| held == layout || live || same_question(held))
+    }
+
+    /// Before an edit hides `node` or moves it to another parent: each containing block that
+    /// may have laid out `node`, or a positioned box inside it, can lose that box. A box that
+    /// is still shown needs no mark when its containing block changes: the new one asks it.
+    pub(super) fn leaves_containing_blocks(&mut self, node: NodeKey) {
+        let mut at = Some(node);
+        while let Some(key) = at {
+            at = self.tree.parent(key);
+            let style = self.tree.style(key);
+            let last = style.contains_fixed && key != node;
+            if (at.is_none() || style.contains_positioned(Position::Absolute))
+                && self.state.caches.observation(&key).is_some()
+            {
+                self.state.save_observed_for_txn(key);
+                self.state.caches.observation_mut(&key).unwrap().set_left();
+            }
+            if last {
+                break;
+            }
+        }
     }
 
     // The tree parent a box moves away from asks it no more. A containing block above

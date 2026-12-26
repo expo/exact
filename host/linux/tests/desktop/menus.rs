@@ -102,7 +102,10 @@ fn seeded_unsupported_menu_placement_refused_on_reload() {
     let app = describe(root.path(), &plan, false).unwrap();
     decode(&encode(&app, &plan).unwrap()).unwrap();
     for (before, after) in [
-        ("right span-bottom", "top"),
+        (
+            r#""right span-bottom""#,
+            r#"(ticks == 0 ? "top" : "bottom")"#,
+        ),
         ("popover=\"auto\"", "popover=\"manual\""),
         (
             "popovertargetaction=\"hide\"",
@@ -326,4 +329,189 @@ component App:
         host.key(exact_linux::Key::Named("Escape")).unwrap();
         press(&mut host, &format!("next-{page}"));
     }
+}
+
+#[test]
+fn an_open_menu_tracks_logical_alignment() {
+    let source = r#"component App:
+  state rtl = false
+  action turn:
+    rtl = !rtl
+  view:
+    column width="100%" align-items="center" direction=(rtl ? "rtl" : "ltr"):
+      button "Open" direction="ltr" popovertarget="panel" testId="open" width=80 height=40
+      column id="panel" popover="auto" role="menu" position="absolute" position-area="block-end span-inline-end" width=180 height=80:
+        button "Turn" direction="ltr" role="menuitem" press=turn testId="turn" width=180 height=80
+"#;
+    let mut host = menu_host(source, (640, 480));
+    let open = host.find("open").unwrap();
+    let turn = host.find("turn").unwrap();
+    host.press(open).unwrap();
+    for rtl in [false, true, false] {
+        host.frame().unwrap();
+        let stage = host.stage();
+        let rect = |node| stage.controls.iter().find(|c| c.node == node).unwrap().rect;
+        let (button, menu) = (rect(open), rect(turn));
+        assert_eq!(menu.y, button.y + button.h);
+        assert_eq!(menu.x, button.x + if rtl { button.w - menu.w } else { 0 });
+        host.press(turn).unwrap();
+    }
+}
+
+#[test]
+fn a_menu_opens_at_the_box_that_position_anchor_names() {
+    let source = include_str!("anchors.contract");
+    let page = "column width=400 height=400";
+    assert!(source.contains(page));
+    let mirrored = source.replace(page, &format!("{page} direction=\"rtl\""));
+    for (source, rtl) in [(source, false), (&mirrored, true)] {
+        let mut host = menu_host(source, (400, 400));
+        // The place of a button from the edge where a line starts.
+        let place = |host: &Host, name: &str| {
+            let node = host.find(name).unwrap();
+            let stage = host.stage();
+            let rect = stage.controls.iter().find(|c| c.node == node).unwrap().rect;
+            (if rtl { 400 - rect.x - rect.w } else { rect.x }, rect.y)
+        };
+        let press = |host: &mut Host, name: &str| {
+            host.press(host.find(name).unwrap()).unwrap();
+            host.frame().unwrap();
+        };
+        for (row, y) in [("A", 40), ("B", 80), ("A", 40)] {
+            press(&mut host, &format!("open-{row}"));
+            assert_eq!(place(&host, &format!("item-{row}")), (0, y));
+            host.key(exact_linux::Key::Named("Escape")).unwrap();
+            host.frame().unwrap();
+        }
+        press(&mut host, "open-late");
+        assert_eq!(place(&host, "item-late"), (90, 120));
+        // Without its box the open menu goes to the button.
+        press(&mut host, "item-late");
+        assert_eq!(place(&host, "item-late"), (0, 120));
+        // A box outside its scroll port does not show.
+        press(&mut host, "open-below");
+        let (x, y) = place(&host, "open-below");
+        assert_eq!(place(&host, "item-below"), (x, y + 40));
+        host.key(exact_linux::Key::Named("Escape")).unwrap();
+        host.frame().unwrap();
+        // The box can lie in the button itself.
+        press(&mut host, "open-inside");
+        assert_eq!(place(&host, "item-inside"), (100, y + 80));
+    }
+}
+
+#[test]
+fn seeded_context_menus_are_admitted_where_a_window_draws_them() {
+    let (dir, _) = super::app("hello");
+    let source = SOURCE.replace(
+        "text chosen testId=\"selection\"",
+        "text chosen testId=\"selection\" contextmenu=tick contextPopover=\"layout\"",
+    );
+    assert_ne!(source, SOURCE);
+    let plan = contract::compile(&source).unwrap();
+    let app = describe(&dir, &plan, false).unwrap();
+    decode(&encode(&app, &plan).unwrap()).unwrap();
+
+    // Only the window with commands carries the code. An older presenter would never run the action.
+    let header = |source: &str| {
+        let source = source.replace(" aria-keyshortcuts=\"Escape\"", "");
+        let plan = contract::compile(&source).unwrap();
+        let app = describe(&dir, &plan, false).unwrap();
+        let bytes = encode(&app, &plan).unwrap();
+        let protocol = bytes[32..].split(|b| *b == b'\n').next().unwrap();
+        let protocol = String::from_utf8(protocol.to_vec()).unwrap();
+        (app.provider(&plan), protocol.contains("-context\""))
+    };
+    let action = source.replace(" contextPopover=\"layout\"", "");
+    assert_eq!(header(SOURCE), (Provider::Plain, false));
+    assert_eq!(header(&action), (Provider::Commands, true));
+    assert_eq!(header(&source), (Provider::Commands, true));
+}
+
+#[test]
+fn a_hint_is_admitted_with_its_delays() {
+    let source = r#"component App:
+  view:
+    column:
+      button "Save" interestfor="tip" aria-describedby="tip"
+      text "Saves a copy" id="tip" role="tooltip" popover="hint" position-area="top"
+      button "Layout" popovertarget="menu"
+      column id="menu" popover="auto" role="menu":
+        button "Small" role="menuitem"
+"#;
+    let root = tempfile::tempdir().unwrap();
+    let describe = |source: &str, tooltips: &str| {
+        let json = format!(r#"{{"app":{{"id":"org.example.hints","name":"Hints"}}{tooltips}}}"#);
+        std::fs::write(root.path().join("app.json"), json).unwrap();
+        let plan = contract::compile(source).unwrap();
+        describe(root.path(), &plan, false).map(|app| (app, plan))
+    };
+    let delays = r#","web_tooltips":{"hover_delay_ms":200}"#;
+    let (app, plan) = describe(source, delays).unwrap();
+    let read = decode(&encode(&app, &plan).unwrap()).unwrap().0;
+    assert_eq!(read.hint_delays, [Some(200), None]);
+    describe(&source.replace(r#""hint""#, r#""manual""#), "").unwrap();
+    let refused = |source: &str, tooltips: &str| describe(source, tooltips).unwrap_err();
+    let error = refused(source, r#","web_tooltips":{"focus_delay_ms":65536}"#);
+    assert!(error.contains("web_tooltips.focus_delay_ms"), "{error}");
+    for settings in ["\"bad\"", "null", "[]"] {
+        let error = refused(source, &format!(r#","web_tooltips":{settings}"#));
+        assert!(error.contains("Check web_tooltips in app.json"), "{error}");
+    }
+    let named = source.replace("\"Layout\"", "\"Layout\" anchor-name=\"--layout\"");
+    describe(&named, "").unwrap();
+    let hint = named.replace(
+        r#"popover="hint""#,
+        r#"popover="hint" position-anchor="--layout""#,
+    );
+    let error = refused(&hint, "");
+    assert!(error.contains("Remove position-anchor"), "{error}");
+    let target = |value: &str| {
+        let source = source.replace("popovertarget=\"menu\"", &format!("popovertarget={value}"));
+        source.replace("  view:\n", "  state n = 0\n  view:\n")
+    };
+    describe(&target(r#"(n == 0 ? "menu" : "other")"#), "").unwrap();
+    for (value, why) in [
+        (r#""tip""#, "only `interestfor` opens a hint"),
+        (
+            r#"(n == 0 ? "menu" : "tip")"#,
+            "only `interestfor` opens a hint",
+        ),
+        ("`menu${n}`", "can name a hint"),
+    ] {
+        let error = refused(&target(value), "");
+        assert!(
+            error.contains("popovertarget") && error.contains(why),
+            "{error}"
+        );
+    }
+
+    // An app without a hint carries no delays.
+    let plain = source.replace(r#" interestfor="tip""#, "");
+    let plain = plain.replace(r#" popover="hint" position-area="top""#, "");
+    let (app, _) = describe(&plain, delays).unwrap();
+    assert!(!serde_json::to_string(&app).unwrap().contains("hint_delays"));
+}
+
+#[test]
+fn seeded_only_an_app_with_a_status_item_can_hide_its_window() {
+    let (dir, _) = super::app("hello");
+    let source = |item: &str| {
+        format!(
+            "component App:\n  action away:\n    hideWindow()\n  view:\n    column:\n      button{item} \"Away\" press=away\n"
+        )
+    };
+    let read = |item: &str| {
+        let plan = contract::compile(&source(item)).unwrap();
+        describe(&dir, &plan, false).map(|app| (app, plan))
+    };
+    let refusal = read("").err().unwrap();
+    assert!(
+        refusal.contains("put -exact-menu=\"status\" on a button"),
+        "{refusal}"
+    );
+    assert!(read(" -exact-menu=\"file\"").is_err());
+    let (app, plan) = read(" -exact-menu=\"status\"").unwrap();
+    assert_eq!(app.provider(&plan).runner(), "exact-linux-commands");
+    decode(&encode(&app, &plan).unwrap()).unwrap();
 }

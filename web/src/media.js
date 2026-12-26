@@ -114,19 +114,64 @@ function mediaSeek([id, seconds], key) {
 }
 /*}else{*//*}media.seek*/
 
+/*media.background{*/
+// A player that nobody can hear stops when the page is hidden.
+function mediaContinues(el) {
+  return !el.muted && el.volume > 0 && (/*media.sounds*/mediaStates.get(el)?.props.policy === 'continuesIfPossible');
+}
+/*}else{*//*}media.background*/
+
+/*media.session{*/
+// The system's controls name the audible player that started last.
+let mediaShown, mediaWords;
+function mediaShow(el, st) {
+  const heard = !el.paused && !el.muted && el.volume > 0;
+  const started = heard && !st.heard;
+  st.heard = heard;
+  const { metadata } = st.props, words = JSON.stringify(metadata);
+  if (!navigator.mediaSession || (el === mediaShown ? words === mediaWords : !started)) return;
+  [mediaShown, mediaWords] = [el, words];
+  let info = null;
+  if (metadata) {
+    const { artwork, ...rest } = metadata;
+    try {
+      info = new MediaMetadata({ ...rest, artwork: artwork ? [{ src: artwork }] : [] });
+    } catch {
+      // The address is not a URL.
+      info = new MediaMetadata(rest);
+    }
+  }
+  navigator.mediaSession.metadata = info;
+}
+/*}else{*//*}media.session*/
+
 function mediaInactive(el) {
-  return mediaHidden/*picture{*/ && el !== currentPicture()/*}else{*//*}picture*/ || !el.isConnected || !!el.closest('[inert],[hidden],[data-route-top="false"]');
+  return mediaHidden/*picture{*/ && el !== currentPicture()/*}else{*//*}picture*//*media.background{*/ && !mediaContinues(el)/*}else{*//*}media.background*/ || !el.isConnected || !!el.closest('[inert],[hidden],[data-route-top="false"]');
 }
 
 function mediaEmitError(el, code) {
   el._mediaError?.({ target: el, mediaError: code, stopPropagation() {} });
 }
 
-// A turn found the value. Its error waits for the end of that turn, which would find it again,
-// and lapses when the element has another value by then.
+/*media.routes{*/
+// A route can paint both a proposed page and the restored page before history refuses it.
+let mediaBatch;
+/*}else{*//*}media.routes*/
 function mediaInvalid(el, name, value) {
+  /*media.routes{*/
+  if (mediaBatch !== undefined) {
+    (mediaBatch ??= []).push([el, name, value]);
+    return;
+  }
+  /*}else{*//*}media.routes*/
+  const st = mediaStates.get(el);
+  if (!st || st.retired) return;
+  // A later command can return to the same invalid value before this task ends.
+  const errors = st.errors ??= {};
+  const revision = errors[name] = (errors[name] ?? 0) + 1;
   queueMicrotask(() => {
-    if (el.isConnected && mediaSame(mediaStates.get(el)?.applied[name], value)) mediaEmitError(el, 'invalid-value');
+    if (errors[name] === revision && !st.retired && el.isConnected && mediaSame(st.applied[name], value))
+      mediaEmitError(el, 'invalid-value');
   });
 }
 
@@ -151,6 +196,9 @@ function mediaState(el) {
     };
     el.addEventListener('loadedmetadata', st.onMeta);
     mediaStates.set(el, st);
+    /*media.session{*/
+    for (const type of ['play', 'pause', 'volumechange']) el.addEventListener(type, () => st.retired || mediaShow(el, st));
+    /*}else{*//*}media.session*/
     /*picture{*/
     if (el.localName === 'video') {
       const pictureChanged = event => {
@@ -321,8 +369,9 @@ function mediaSync(el, props = {}) {
     // A replayed update can describe an old position. Only a new source or a later command
     // should move a player again.
     else /*media.times{*/if (srcChanged || !el._load?.moves && props.currentTime !== el._early) /*}else{*//*}media.times*/{
-      if (!el.readyState) st.seek = v;
-      else mediaSet(el, 'currentTime', v);
+      // `durationchange` can choose a time before `loadedmetadata` applies the one that waits.
+      st.seek = v;
+      if (el.readyState) st.onMeta();
     }
   }
   /*media.early{*/
@@ -337,6 +386,7 @@ function mediaSync(el, props = {}) {
   if (begun) el._load.plays = 0;
   /*}else{*//*}media.early*/
   st.applied = { ...props };
+  /*media.session{*/mediaShow(el, st);/*}else{*//*}media.session*/
 }
 
 function mediaSyncAll() {
@@ -348,6 +398,12 @@ function mediaUnmount(node) {
   // A closing picture keeps its entry until the browser returns the window.
   if (st/*picture{*/ && !st.retired/*}else{*//*}picture*/) {
     st.retired = true;
+    /*media.session{*/
+    if (node === mediaShown) {
+      mediaShown = null;
+      navigator.mediaSession.metadata = null;
+    }
+    /*}else{*//*}media.session*/
     st.observer?.disconnect();
     node.removeEventListener('loadedmetadata', st.onMeta);
     /*picture{*/

@@ -27,12 +27,23 @@ mod clock_real_tests;
 mod clock_until_tests;
 #[path = "test_driver_tests/controls_tests.rs"]
 mod controls_tests;
+#[path = "test_driver_tests/defer_fetch_tests.rs"]
+mod defer_fetch_tests;
+
+#[path = "test_driver_tests/date_input_tests.rs"]
+mod date_input_tests;
 #[path = "test_driver_tests/defer_send_tests.rs"]
 mod defer_send_tests;
+#[path = "test_driver_tests/emit_tests.rs"]
+mod emit_tests;
 #[path = "test_driver_tests/expect_no_failures_tests.rs"]
 mod expect_no_failures_tests;
+#[path = "test_driver_tests/focus_tests.rs"]
+mod focus_tests;
 #[path = "test_driver_tests/host_styles_tests.rs"]
 mod host_styles_tests;
+#[path = "test_driver_tests/inert_dialog_tests.rs"]
+mod inert_dialog_tests;
 #[path = "test_driver_tests/live_read_tests.rs"]
 mod live_read_tests;
 #[path = "test_driver_tests/menu_tests.rs"]
@@ -43,6 +54,8 @@ mod mutation_guide_tests;
 mod off_screen_tests;
 #[path = "test_driver_tests/script_http_tests.rs"]
 mod script_http_tests;
+#[path = "test_driver_tests/script_secrets_tests.rs"]
+mod script_secrets_tests;
 #[path = "test_driver_tests/source_error_code_tests.rs"]
 mod source_error_code_tests;
 #[path = "test_driver_tests/state_literal_tests.rs"]
@@ -62,6 +75,8 @@ mod scrollend_tests;
 
 #[path = "test_driver_tests/authored_scroll_tests.rs"]
 mod authored_scroll_tests;
+#[path = "test_driver_tests/long_reply_tests.rs"]
+mod long_reply_tests;
 #[path = "test_driver_tests/refusal_tests.rs"]
 mod refusal_tests;
 #[path = "test_driver_tests/select_text_tests.rs"]
@@ -128,6 +143,14 @@ fn verification_replay_opens_the_origin_notes_collection() {
         call(&client, check).unwrap(),
         Answer::TestMatches(Err(_))
     ));
+    let mount = Op::TestViewMount {
+        node: find(&client, "add").unwrap().unwrap(),
+        event: "press".into(),
+    };
+    let Answer::TestViewMount(Err(why)) = call(&client, mount).unwrap() else {
+        panic!("a replay must refuse a view's mount");
+    };
+    assert!(why.contains("requires an authored test session"), "{why}");
     let wait = Step::Clock {
         arg: "until state draft == null within 1".into(),
         span: Default::default(),
@@ -264,9 +287,7 @@ test "fresh":
 
 #[test]
 fn data_wait_does_not_advance_the_virtual_clock() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let outcome = run_fixture(
         r#"component App:
   state phase = "ready"
   action finish:
@@ -276,10 +297,6 @@ fn data_wait_does_not_advance_the_virtual_clock() {
   view:
     text phase testId="phase"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"test "wait without firing the timer":
   clock data
   clock +99
@@ -287,9 +304,7 @@ fn data_wait_does_not_advance_the_virtual_clock() {
   clock +1
   expect text "phase" == "done"
 "#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    );
     assert!(outcome.findings.is_empty(), "{:?}", outcome.findings);
     assert_eq!(outcome.text, "1 tests, 0 failed");
 }
@@ -633,6 +648,19 @@ fn exact_test(cwd: &Path, file: &str) -> exact_op::Outcome {
     crate::cli::authored_test(&request(cwd, file))
 }
 
+fn run_fixture(app: &str, tests: &str) -> exact_op::Outcome {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(dir.0.join("app.contract"), app).unwrap();
+    std::fs::write(dir.0.join("app.test.contract"), tests).unwrap();
+    exact_test(&dir.0, "app.test.contract")
+}
+
+fn run_inline(app: &str) -> exact_op::Outcome {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(dir.0.join("app.contract"), app).unwrap();
+    exact_test(&dir.0, "app.contract")
+}
+
 fn card_app(card: &str) -> Dir {
     let dir = Dir::fresh().unwrap();
     std::fs::write(dir.0.join("app.contract"), BESIDE).unwrap();
@@ -759,11 +787,7 @@ fn seeded_standalone_refusals_outside_an_app_name_their_own_cause() {
             "components/Card.contract",
             "`Card` takes props (`id`)",
         ),
-        (
-            broken.as_str(),
-            "components/Card.contract",
-            "components/Card.contract: ",
-        ),
+        (broken.as_str(), "components/Card.contract", "[syntax-"),
         (
             CARD,
             "components/Gone.contract",
@@ -775,11 +799,12 @@ fn seeded_standalone_refusals_outside_an_app_name_their_own_cause() {
         let outcome = exact_test(&dir.0, file);
         assert!(outcome.result.is_null(), "{file}: {:?}", outcome.result);
         let finding = &outcome.findings[0];
-        assert_eq!(
-            finding.id,
-            exact_diag::ids::SESSION_REFUSED.name,
-            "{says}: {finding:?}"
-        );
+        if card == broken {
+            assert_eq!(finding.id, "check.finding");
+            assert_eq!(finding.range.as_ref().unwrap().file, file);
+        } else {
+            assert_eq!(finding.id, "session.refused");
+        }
         assert!(
             finding.message.contains(says),
             "{says:?}: {}",
@@ -836,7 +861,9 @@ fn hostless_test_runs_type_and_request_assertions_on_notes() {
         "apps/notes tests must pass under exact test: {:?}",
         outcome.findings
     );
-    assert_eq!(outcome.text, "5 tests, 0 failed");
+    let source = std::fs::read_to_string(notes.join("app.test.contract")).unwrap();
+    let tests = source.lines().filter(|l| l.starts_with("test ")).count();
+    assert_eq!(outcome.text, format!("{tests} tests, 0 failed"));
 }
 
 #[test]
@@ -1234,184 +1261,6 @@ test "second"
         refused.findings[0].message.contains("missing items.ts"),
         "{refused:?}"
     );
-}
-
-#[test]
-fn hostless_test_reads_and_types_date_and_time_inputs() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.json"),
-        r#"{"app":{"id":"com.example.sample","name":"Sample"},"host":{"ios":{}}}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
-        r#"component App:
-  state day = "2026-12-06"
-  state liveDay = "2026-12-06"
-  state log = ""
-  state meal = "12:30"
-  action pick(value: string):
-    day = value
-  action edit(value: string):
-    liveDay = value
-    log = "input " + value
-  action commit(value: string):
-    log = log + " change " + value
-  action pickMeal(value: string):
-    meal = value
-  view:
-    column:
-      input type="date" value=day min="2026-01-01" max="2026-12-31" change=pick aria-label="Day" testId="day"
-      input type="date" value=liveDay input=edit change=commit aria-label="Live day" testId="live-day"
-      input type="date" value=day disabled=true change=pick aria-label="Disabled day" testId="disabled-day"
-      input type="date" value=day readonly=true change=pick aria-label="Readonly day" testId="readonly-day"
-      input type="time" value=meal change=pickMeal aria-label="Meal" testId="meal"
-      text log testId="log"
-"#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
-        r#"test "Read the date":
-  expect state day == "2026-12-06"
-  expect text "day" == "2026-12-06"
-  expect text "meal" == "12:30"
-
-test "Change the date":
-  type "day" "2026-12-07"
-  expect state day == "2026-12-07"
-  expect text "day" == "2026-12-07"
-  type "day" ""
-  expect state day == ""
-  expect text "day" == ""
-  type "live-day" "2026-12-08"
-  expect state liveDay == "2026-12-08"
-  expect text "live-day" == "2026-12-08"
-  expect text "log" == "input 2026-12-08 change 2026-12-08"
-  type "meal" "08:45"
-  expect state meal == "08:45"
-  expect text "meal" == "08:45"
-"#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
-    assert!(
-        outcome.findings.is_empty(),
-        "date and time hostless tests must pass: {:?}",
-        outcome.findings
-    );
-    assert_eq!(outcome.text, "2 tests, 0 failed");
-
-    // Invalid dates, out-of-range dates, disabled, and readonly date controls are refused.
-    std::fs::write(
-        dir.0.join("app.test.contract"),
-        r#"test "invalid leap day":
-  type "day" "2026-02-29"
-
-test "past max":
-  type "day" "2027-01-01"
-
-test "disabled date":
-  type "disabled-day" "2026-12-07"
-
-test "readonly date":
-  type "readonly-day" "2026-12-07"
-"#,
-    )
-    .unwrap();
-    let refused = exact_test(&dir.0, "app.test.contract");
-    assert_eq!(refused.text, "4 tests, 4 failed", "{:?}", refused.findings);
-    assert_eq!(refused.findings.len(), 4, "{:?}", refused.findings);
-    for finding in &refused.findings {
-        assert!(
-            finding
-                .message
-                .contains("the Contract test's Type was refused"),
-            "unexpected finding: {finding:?}"
-        );
-    }
-}
-
-#[test]
-fn date_input_commit_survives_checkpoint_reopen_when_change_refuses() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
-        r#"component App:
-  state day = "2026-12-06"
-  state n = 1
-  state log = ""
-  action edit(v: string):
-    day = v
-    n = 0.5
-  action commit(parts: string, v: string):
-    log = parts + v
-  view:
-    input type="date" value=day input=edit change=commit(range(n).join(",")) aria-label="Day" testId="day"
-"#,
-    )
-    .unwrap();
-    let test = parse(
-        &dir.0,
-        "test \"boot\":\n  expect state day == \"2026-12-06\"\n",
-        CompileMode::Authored,
-    )
-    .unwrap()
-    .remove(0);
-    run(
-        &dir.0,
-        crate::built_carrier(),
-        &test,
-        CompileMode::Authored,
-        |client, result| {
-            assert!(
-                result.assertions.is_empty() && result.failures.is_empty(),
-                "{result:?}"
-            );
-            let before = client.checkpoint();
-            let node = find(client, "day")?.expect("date node");
-            assert!(matches!(
-                call(
-                    client,
-                    Op::Input(Event::Text {
-                        node,
-                        text: "2026-12-07".into()
-                    })
-                )?,
-                Answer::Verdict(Verdict::Accepted)
-            ));
-            let after = client.checkpoint();
-            assert_ne!(after, before, "committed input must advance the checkpoint");
-            assert!(matches!(
-                call(client, Op::Reopen(after.clone()))?,
-                Answer::Url(_)
-            ));
-            assert_eq!(client.checkpoint(), after);
-            assert!(matches!(
-                call(client, Op::TestValue("day".into()))?,
-                Answer::TestValue(Ok(crate::api::TestValue::Text(ref s))) if s == "2026-12-07"
-            ));
-            assert!(matches!(
-                call(client, Op::TestValue("n".into()))?,
-                Answer::TestValue(Ok(crate::api::TestValue::Number(v))) if (v - 0.5).abs() < 1e-9
-            ));
-            assert!(matches!(
-                call(client, Op::TestValue("log".into()))?,
-                Answer::TestValue(Ok(crate::api::TestValue::Text(ref s))) if s.is_empty()
-            ));
-            assert!(matches!(
-                call(client, Op::Reopen(before.clone()))?,
-                Answer::Url(_)
-            ));
-            assert!(matches!(
-                call(client, Op::TestValue("day".into()))?,
-                Answer::TestValue(Ok(crate::api::TestValue::Text(ref s))) if s == "2026-12-06"
-            ));
-            Ok(())
-        },
-    )
-    .unwrap();
 }
 
 #[test]

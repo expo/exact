@@ -192,6 +192,8 @@ impl Recipe {
             (shared || app.button_hints, "exact_advisory"),
             (shared || app.press_detail, "exact_press_detail"),
             (shared || app.popover_side, "exact_popover_side"),
+            (shared || app.popover_anchor, "exact_popover_anchor"),
+            (shared || app.background_layers, "exact_background_layers"),
             (true, "exact_scene_admission"),
             (canvas, "exact_canvas_draw"),
             (canvas, "exact_apple_canvas"),
@@ -202,6 +204,7 @@ impl Recipe {
             (!canvas, "exact_switch_control"),
             (!canvas, "exact_grouped_rows"),
             (!canvas, "exact_key_routes"),
+            (!canvas, "exact_context_events"),
             (!canvas || app.localized, "exact_wall_clock"),
             (!canvas || app.localized, "exact_localized"),
             (self.kind.calls(), "exact_app_calls"),
@@ -209,11 +212,16 @@ impl Recipe {
             (development && canvas, "exact_canvas_measure"),
             (development, IOS_DEVELOPMENT),
             (app.app_http || self.live, "exact_app_http"),
+            (app.app_upload || self.live, "exact_app_upload"),
             (self.live, "exact_root_settings"),
             (app.images, "exact_canvas_images"),
             (app.field_events, "exact_canvas_field_events"),
             (app.field_keys, "exact_key_routes"),
             (app.clock, "exact_canvas_seek"),
+            (
+                !(shared || development || app.system_spacing),
+                super::NO_SYSTEM_SPACING,
+            ),
         ])
         .collect();
         format!("['{}']", flags.join("','"))

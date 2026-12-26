@@ -80,39 +80,31 @@ pub(super) fn place_simple_abs_children(
             }
             // An automatic width with an automatic inset shrinks to fit the content.
             if abs.shrinks {
-                let question = QuestionKind::Intrinsic(abs.space.intrinsic_input(cinfo.epoch));
+                // A minimum within the room does not show (CSS 2 §10.3.7).
+                let (input, room) = (abs.space.intrinsic_input(cinfo.epoch), abs.room[0]);
                 let child = ctx.cold_child(ch);
-                let answer = cold.try_answer(
-                    cs.display.child_solver(),
-                    &question,
-                    &child,
-                    None,
-                    depth,
-                    budget,
-                )?;
-                let Ok(FrameAnswer::Intrinsic(sizes)) = answer else {
-                    return None;
-                };
+                let sizes = cold.try_widths(cs.display, input, room, &child, depth, budget)?;
                 abs.space.available[0] = Available::Definite(sizes.fit(abs.space.available[0]));
             }
             let prev_slot = prev.map(|pf| (pf, slot));
             let asked = (ch, &cinfo);
-            let (cid, child_run, in_slot) =
-                match cold.reuse_child(ctx, prev_slot, asked, &abs.space) {
-                    Ok((cid, in_slot)) => (cid, 0, in_slot),
-                    Err(earlier) => {
-                        let (cid, run) =
-                            cold.ask_child(ctx, asked, abs.space, earlier, depth, budget)?;
-                        (cid, run, false)
-                    }
-                };
+            let (cid, child_run, in_slot) = match cold
+                .reuse_child(ctx, prev_slot, asked, &abs.space)
+            {
+                Ok((cid, in_slot)) => (cid, 0, in_slot),
+                Err(earlier) => {
+                    let solved = cold.ask_child(ctx, asked, abs.space, earlier, depth, budget);
+                    let (cid, run) = cold.or_general(asked, &abs.space, solved, depth, budget)?;
+                    (cid, run, false)
+                }
+            };
             (cid, child_run, in_slot, ctx.arena.read_child(cid, cs)?)
         } else {
             if abs.shrinks && sized_by_tracks(cs)[0]
                 || tree.text_style(ch).properties.is_some()
                 || cinfo.has_leaf
                     && (!allow_leaf
-                        || cs.leaf_sizing.is_replaced()
+                        || cs.leaf_sizing.is_replaced() && !cs.has_given_sizes()
                         || matches!(cs.leaf_sizing, LeafSizing::Block { .. }))
             {
                 return None;

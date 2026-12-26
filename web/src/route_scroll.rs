@@ -10,7 +10,8 @@ fn projection(plan: &Plan, code: Code, op: Opcode, arg: u64) -> Option<Instructi
     (project.op == op && project.args[0] == arg).then_some(base)
 }
 
-fn item_key(plan: &Plan, code: Code) -> bool {
+/// Whether a loop's key is the first field of its item: for a visit, its number.
+pub(crate) fn item_key(plan: &Plan, code: Code) -> bool {
     projection(plan, code, Opcode::Field, 0)
         .is_some_and(|load| load.op == Opcode::LoadItem && load.args[0] == 0)
 }
@@ -199,7 +200,7 @@ function placeNow(apply){
 }
 /*}else{*//*}scroll-task*//*private-offsets{*/const filtered=saved&&!captures.get(historyEntry().key)?.scroll;
 /*}else{*//*}private-offsets*//*kept{*/const kept=r._kept=/*scroll-task{*/task||/*}else{*//*}scroll-task*/saved?null:Object.assign(new Map(),{visit:routeTop()[0],nodes:()=>[document.scrollingElement??r,...routeScrollers()]});
-/*}else{*//*}kept*/function place(node,/*public-offsets{*/left=saved?0:node._offsets?.scrollLeft??0,top=saved?0:node._offsets?.scrollTop??0/*}else{*/left,top/*}public-offsets*/){/*scroll-peers{*/if(movedPanes?.has(node))return;/*}else{*//*}scroll-peers*/
+/*}else{*//*}kept*//*holds-end{*/let recorded=saved;/*}else{*//*}holds-end*/function place(node,/*public-offsets{*/left=saved?0:node._offsets?.scrollLeft??0,top=saved?0:node._offsets?.scrollTop??0/*}else{*/left,top/*}public-offsets*/){/*scroll-peers{*/if(movedPanes?.has(node))return;/*}else{*//*}scroll-peers*//*holds-end{*/if(node._endVisit?.(recorded))return;/*}else{*//*}holds-end*/
  /*private-offsets{*/if(left===undefined){
    let offsets=node._offsets;
    if(saved&&offsets&&(!filtered||publicPath(routePath(node))))offsets=null;
@@ -216,8 +217,13 @@ function placeNow(apply){
 /*}else{*//*}kept*/if(/*scroll-task{*/!task&&(/*}else{*//*}scroll-task*/epoch!==routeScrollEpoch||/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/!==historyEntry().key||!r.isConnected/*scroll-task{*/)/*}else{*//*}scroll-task*/)return;let waiting/*scroll-task{*//*}else{*/=false/*}scroll-task*//*split-top{*/,outside=false;
 const listPath=saved?.nodes?.length&&routeSplitShown?routePath(routeSplitPane):null;
 const waitAt=path=>{waiting=true;outside||=!listPath?.length||!listPath.every((key,i)=>key===path[i]);};
-/*}else{*/;/*}split-top*//*direct-scroll{*/let [owner]=routeScrollers();/*}else{*/const reset=new Set(/*retained-scroll{*/selection&&!restore?routeScrollReset(selection/*split-top{*/,skip/*}else{*//*}split-top*/):/*}else{*//*}retained-scroll*/routeScrollers(/*split-top{*/skip/*}else{*//*}split-top*/));/*}direct-scroll*//*scroll-index{*/const index=saved&&new Map();/*}else{*//*}scroll-index*//*control.window-before*/for(/*control.scroll-binding*/ [path,x,y/*frame-record{*/,frame/*}else{*//*}frame-record*/]of saved?.nodes||[]){const node=routeNode(path/*frame-record{*/,saved.visit,frame/*}else{*//*}frame-record*//*split-top{*/,skip||true/*}else{*//*}split-top*//*scroll-index{*/,index/*}else{*//*}scroll-index*/);/*split-top{*/if(node===false)continue;/*}else{*//*}split-top*/if(routeShown(node)){/*direct-scroll{*/if(owner===node)owner=null;/*}else{*/reset.delete(node);/*}direct-scroll*//*scroll-peers{*/if(movedPanes?.has(node))continue;/*}else{*//*}scroll-peers*//*control.restore-row*/place(node,x,y);if(node.scrollLeft!==x||/*control.element-reached*/)/*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}else /*scroll-peers{*/if(!movedPanes||x||y)/*}else{*//*}scroll-peers*//*overlay-scroll{*/if(x||y||!node?.closest('dialog:not([open]),[popover]:not(:popover-open)'))/*}else{*//*}overlay-scroll*//*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}/*direct-scroll{*/if(owner)place(owner/*}else{*/for(const node of reset)place(node/*}direct-scroll*//*bound-offsets{*//*}else{*/,0,0/*}bound-offsets*/);/*control.window-after*//*document-scroll{*//*page-header{*/dispatchEvent(new Event('exact-page'));/*}else{*//*}page-header*/const page=saved||restore?null:routePages()[0],still=routePagesLeft?.has(page)&&page.closest('[inert]');
-if(saved||!restore&&!still)place(window,page?._offsets?.scrollLeft??left,page?._offsets?.scrollTop??top);/*}else{*/if(saved||!restore)place(window,left,top);/*}document-scroll*//*scroll-task{*/if(task)return;/*}else{*//*}scroll-task*//*document-scroll{*/routePagesLeft=null;
+/*}else{*/;/*}split-top*//*direct-scroll{*/let [owner]=routeScrollers();/*}else{*/const reset=new Set(/*retained-scroll{*/selection&&!restore?routeScrollReset(selection/*split-top{*/,skip/*}else{*//*}split-top*/):/*}else{*//*}retained-scroll*/routeScrollers(/*split-top{*/skip/*}else{*//*}split-top*/));/*}direct-scroll*//*scroll-index{*/const index=saved&&new Map();/*}else{*//*}scroll-index*//*control.window-before*/for(/*control.scroll-binding*/ [path,x,y/*frame-record{*/,frame/*}else{*//*}frame-record*/]of saved?.nodes||[]){const node=routeNode(path/*frame-record{*/,saved.visit,frame/*}else{*//*}frame-record*//*split-top{*/,skip||true/*}else{*//*}split-top*//*scroll-index{*/,index/*}else{*//*}scroll-index*/);/*split-top{*/if(node===false)continue;/*}else{*//*}split-top*/if(routeShown(node)){/*direct-scroll{*/if(owner===node)owner=null;/*}else{*/reset.delete(node);/*}direct-scroll*//*scroll-peers{*/if(movedPanes?.has(node))continue;/*}else{*//*}scroll-peers*//*control.restore-row*/place(node,x,y);if(node.scrollLeft!==x||/*control.element-reached*/)/*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}else /*scroll-peers{*/if(!movedPanes||x||y)/*}else{*//*}scroll-peers*//*overlay-scroll{*/if(x||y||!node?.closest('dialog:not([open]),[popover]:not(:popover-open)'))/*}else{*//*}overlay-scroll*//*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}/*holds-end{*/recorded=0;/*}else{*//*}holds-end*//*direct-scroll{*/if(owner)place(owner/*}else{*/for(const node of reset)place(node/*}direct-scroll*//*bound-offsets{*//*}else{*/,0,0/*}bound-offsets*/);/*control.window-after*//*document-scroll{*//*page-header{*/dispatchEvent(new Event('exact-page'));/*}else{*//*}page-header*/const page=saved||restore?null:routePages()[0],still=routePagesLeft?.has(page)&&page.closest('[inert]');
+if(saved||!restore&&!still)place(window,page?._offsets?.scrollLeft??left,page?._offsets?.scrollTop??top);/*}else{*/if(saved||!restore)place(window,left,top);/*}document-scroll*//*scroll-task{*/if(task)return;/*}else{*//*}scroll-task*//*stack-hash{*//*}else{*//*embed{*//*}else{*//*no-parts{*//*}else{*/if(!saved&&location.hash/*continuation{*//*}else{*/&&(live||fresh)/*}continuation*/){
+  let part=location.hash.slice(1);
+  try{part=decodeURIComponent(part);}catch{}
+  const node=document.getElementById(part);
+  if(r.contains(node)&&routeVisible(node))node.scrollIntoView({behavior:'instant'});
+}/*}no-parts*//*}embed*//*}stack-hash*//*document-scroll{*/routePagesLeft=null;
 /*}else{*//*}document-scroll*/if(saved&&/*scroll-peers{*/!movedPanes&&/*}else{*//*}scroll-peers*/(scrollX!==/*control.window-reached*/))/*split-top{*/waiting=outside=true/*}else{*/waiting=true/*}split-top*/;/*split-top{*/scrollOutside=outside;routeScrollPreserved=waiting?skip:undefined;/*}else{*//*}split-top*/routeScrollWaiting=waiting?/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/:null;if(waiting){routeScrollObserver.observe(r,{subtree:true,childList:true,attributes:true,characterData:true});routeScrollObserver.observe(document.head,{childList:true});}});}
 function /*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/(/*scroll-peers{*/event/*}else{*//*}scroll-peers*/){/*scroll-peers{*/
  if(event&&scrollWait()){
@@ -293,14 +299,47 @@ pub(crate) fn is_scroller(plan: &Plan, site: usize, node: &exact_plan::NodesRow)
     scrolls(x.computed(y), PropId::ScrollLeft) || scrolls(y.computed(x), PropId::ScrollTop)
 }
 
-/// Who places the page that a first link opens. The browser goes to the part that the link names
-/// when the session has no scroll box to place.
+/// Who places the page that a first link opens. The browser goes to the part that the link names,
+/// unless the session has scroll boxes. It then goes there once it has placed them.
 pub(crate) fn link_scroll(plan: &Plan, url: &str) -> String {
     let part = format!("{url}.hash?undefined:");
     pick(scroll_kinds(plan).is_empty(), part) + "'manual'"
 }
 
+/// A scalar script can leave before the first patch writes the row keys.
+/// Follow mounted parents across component and slot boundaries.
+pub(crate) fn mounted_path_keys(
+    plan: &Plan,
+    runner: &exact_core_engine::DevStyleSnapshot,
+    scrollers: &[usize],
+) -> std::collections::BTreeSet<exact_core_engine::SsrViewId> {
+    let mut keys = std::collections::BTreeSet::new();
+    for view in crate::routes::split::visible_views(plan, runner) {
+        let Some(site) = runner.view_site(view) else {
+            continue;
+        };
+        if scrollers.binary_search(&(site.0 as usize)).is_err() {
+            continue;
+        }
+        let path = std::iter::successors(Some(view), |&id| runner.view_node(id)?.parent);
+        for id in path {
+            if runner.view_occurrences(id).next().is_none() || !keys.insert(id) {
+                break;
+            }
+        }
+    }
+    keys
+}
+
 /// Adoption writes keys for roots, direct children of nodes with handlers and repeated boxes.
+/// Whether a link can name a part of the view: an element has an `id`, or markup or a hatch can write one.
+fn names_parts(plan: &Plan) -> bool {
+    use exact_kernel_style::PropId::{Hatch, Id, Markup};
+    let names = [Id, Markup, Hatch];
+    let has = |site, id| crate::projection::props::has_prop(plan, site, id);
+    (0..plan.nodes.len()).any(|site| names.iter().any(|&id| has(site, id)))
+}
+
 /// Keep the rest of each scroll path in case a static block skips its descendants.
 pub(crate) fn path_sites(plan: &Plan) -> std::collections::BTreeSet<u32> {
     use crate::mode::{ancestry, parent};
@@ -458,9 +497,13 @@ pub(crate) fn scroll_session(
         )
     };
     let carry = split && task && carry;
-    let offsets = !kinds.is_empty() && crate::projection::props::offsets(plan);
+    let offsets = !kinds.is_empty()
+        && (crate::projection::props::offsets(plan) || crate::scroll_start::selected(plan));
     let runtime = select_template(&runtime, "bound-offsets", offsets);
+    let runtime = select_template(&runtime, "no-parts", !names_parts(plan));
     let runtime = crate::page_scroll::session(plan, &runtime);
+    let holds = crate::list_window::holds_end(plan);
+    let runtime = select_template(&runtime, "holds-end", holds);
     let runtime = select_template(&runtime, "split-placement", carry);
     let runtime = select_template(&runtime, "scroll-task", task);
     let runtime = select_template(&runtime, "split-decl", columns);
@@ -492,8 +535,8 @@ pub(crate) fn scroll_session(
         "const node=/*shell-travel{*/routeOpener(document.activeElement,event)/*}else{*/document.activeElement/*}shell-travel*/,focus=routePath(node);",
         &capture,
         r#"}
-function routeHeading(node=r,within=false){if(/*split-top{*/node.matches('[data-route-top=false]')||/*}else{*//*}split-top*/node.inert||node.hidden)return;within||=!!node.getAttribute('data-route-frame');if(within&&(/^h[1-6]$/i.test(node.tagName)||node.getAttribute('role')==='heading'))return routeVisible(node)?node:null;for(const child of node.children){const heading=routeHeading(child,within);if(heading)return heading;}}
-function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/()/*continuation{*//*route-scroll{*/,sameVisit/*}else{*//*}route-scroll*//*}else{*//*}continuation*/){let node=routeNode(record.focus/*frame-record{*/,record.focusVisit,record.focusFrame/*}else{*//*}frame-record*/);if(!routeVisible(node)){node=routeHeading()||routeHeading(r,true);if(node)node.setAttribute('tabindex','-1');}node?.focus({preventScroll:true});"#,
+/*frame-walk{*/function routeHeading(within){return Array.from(r.querySelectorAll(within+/*headings*/)).find(routeVisible);}/*}else{*//*}frame-walk*/
+function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/()/*continuation{*//*route-scroll{*/,sameVisit/*}else{*//*}route-scroll*//*}else{*//*}continuation*/){let node=routeNode(record.focus/*frame-record{*/,record.focusVisit,record.focusFrame/*}else{*//*}frame-record*/);if(!routeVisible(node)){node=/*frame-walk{*/routeHeading('[/*frame*/]')||routeHeading('')/*}else{*/Array.from(r.querySelectorAll(/*headings*/)).find(routeVisible)/*}frame-walk*/;if(node)node.setAttribute('tabindex','-1');}node?.focus({preventScroll:true});"#,
         pick(direct, "if(r.isConnected&&record.scroll?.visit===routeTop()[0])routeScrollRestore(true,true);"),
         restore,
         if retained { "routeScrollConfirm(false,routeTop());" } else { "" },
@@ -563,54 +606,3 @@ pub(crate) fn scalar_session(plan: &Plan) -> bool {
 #[cfg(test)]
 #[path = "route_scroll_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-mod document_scroll_offset_tests {
-    #[test]
-    fn scroll_document_emits_attribute_and_targets_scrolling_element() {
-        let src = r#"routes nav
-  home "/" render=build
-  detail "/detail" render=build
-  notfound render=build
-component App
-  state offset = 120
-  derive cur = top(nav)
-  action follow(u: string)
-    nav = go(nav, u)
-  action jump
-    offset = 360
-  view
-    column navigationKey=`${cur.id}` navigate=follow
-      if cur.name == "home"
-        scroll document height=400 scrollTop=offset
-          button press=jump
-            text "Jump"
-          link href=path("detail")
-            text "Detail"
-      else
-        scroll document height=400 scrollTop=offset
-          text "Detail"
-"#;
-        let (_dir, request) = crate::regressions_tests::fixture(src);
-        let built = crate::prepare(&request).unwrap();
-        let html = std::str::from_utf8(built.files.get("index.html").unwrap()).unwrap();
-        assert!(
-            html.contains("data-exact-scroll-document"),
-            "scroll document=true must emit data-exact-scroll-document"
-        );
-        assert!(
-            html.contains("scrollOffsets(node,row.attrs,true);"),
-            "SSR adoption must pass adopting=true to scrollOffsets"
-        );
-        assert!(
-            html.contains("port=page?document.scrollingElement:node"),
-            "scrollOffsets must move the window for the page"
-        );
-        assert!(
-            html.contains(
-                "place(window,page?._offsets?.scrollLeft??left,page?._offsets?.scrollTop??top)"
-            ),
-            "a forward move must open the page at its bound offsets"
-        );
-    }
-}

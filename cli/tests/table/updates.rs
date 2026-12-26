@@ -591,7 +591,7 @@ component App:
 }
 
 #[test]
-fn seeded_linux_reminder_destination_needs_a_host_that_delivers_it() {
+fn seeded_reminder_destination_needs_a_host_that_delivers_it() {
     let source = br#"use scheduleLocal as post from "@exact/notifications"
 component Notes:
   action remind:
@@ -605,11 +605,15 @@ component Notes:
         "permissions":{"android.permission.POST_NOTIFICATIONS":"Show reminders"}
     })
     .to_string();
-    for host in ["ios", "macos", "android", "web"] {
+    for host in ["android", "ios", "macos", "web"] {
         let (out, _) = run(
             &format!("exact check {host}"),
             &[("app.contract", source), ("app.json", manifest.as_bytes())],
         );
+        if host == "android" {
+            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+            continue;
+        }
         assert_ne!(out.exit_code, 0, "{host}");
         assert!(
             out.findings.iter().any(|e| e.message.contains("tapUrl")),
@@ -617,4 +621,19 @@ component Notes:
             out.findings
         );
     }
+}
+
+#[test]
+fn linux_names_the_served_collection_before_decoding_its_pages() {
+    let source = include_bytes!("../../../engine/origin/tests/fixtures/paged_served.contract");
+    let (out, _) = run("exact check linux", &[("app.contract", source)]);
+    let [issue] = out.findings.as_slice() else {
+        panic!("{:?}", out.findings);
+    };
+    assert!(
+        issue.message.contains("items") && issue.message.contains("origin"),
+        "{issue:?}"
+    );
+    let range = issue.range.as_ref().unwrap();
+    assert!(source[range.start..].starts_with(b"collection items"));
 }

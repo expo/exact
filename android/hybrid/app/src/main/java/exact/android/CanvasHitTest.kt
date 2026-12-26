@@ -8,7 +8,7 @@ internal typealias ListLanding = () -> Pair<Float, Float>?
 internal class CanvasHitResult(
     private val rootOverride: Int = 0,
     private val wheel: Boolean = false,
-) : CanvasHitState() {
+) : ToggleHit() {
     var pressableId = 0
     var pressableGen = 0
     var pressableX = 0f
@@ -21,6 +21,7 @@ internal class CanvasHitResult(
     val scrollables = ArrayList<Int>(4)
     val gestures = ArrayList<Int>(4)
     var fieldId: Int = 0
+    var textId = 0
     var nativeViewId: Int = 0
     var videoTap: VideoTouch? = null
     var hitAny: Boolean = false
@@ -57,6 +58,7 @@ internal class CanvasHitResult(
 
     // The hit unwinds from child to parent. An outer policy cannot revoke an inner pan.
     fun include(node: SceneNode) {
+        if (TOGGLES) meet(node)
         val touch = if (CANVAS_SCROLL && wheel) 0 else node.motion?.touch ?: 0
         axes = axes and when (touch) {
             1 -> 0
@@ -162,6 +164,7 @@ internal fun hitTestScene(
                 fieldPath = fieldPath,
             )
         }
+        if (TOGGLES && !wheel) result.pressToggle(scene, renderRootOverride, xDp, yDp, transformFor)
         return result
     }
     for (i in scene.roots.size - 1 downTo 0) {
@@ -184,6 +187,7 @@ internal fun hitTestScene(
             break
         }
     }
+    if (TOGGLES && !wheel) result.pressToggle(scene, 0, xDp, yDp, transformFor)
     return result
 }
 
@@ -197,8 +201,7 @@ internal inline fun GestureTransform.localPoint(
     val rad = -rotateDeg * (Math.PI / 180.0)
     val c = cos(rad).toFloat()
     val s = sin(rad).toFloat()
-    val sc = if (EXACT_NATIVE_VIEWS_ENABLED) scale else scale.coerceAtLeast(0.05f)
-    receive((dx * c - dy * s) / sc + cx, (dx * s + dy * c) / sc + cy)
+    receive((dx * c - dy * s) / scale + cx, (dx * s + dy * c) / scaleY + cy)
 }
 
 private inline val SceneNode.hitPolicy: Int
@@ -237,7 +240,7 @@ private fun hitTestNode(
     val dxNode = node.shownX + scene.transforms.dx(node)
     val dyNode = node.shownY + scene.transforms.dy(node)
     if (gt != null && gt.hasNonIdentity()) {
-        if (EXACT_NATIVE_VIEWS_ENABLED && gt.scale <= 0f) return false
+        if (gt.collapsed) return false
         gt.localPoint(localX - dxNode - colX, localY - dyNode, node.shownWidth, effH) { x, y ->
             nx = x
             ny = y
@@ -336,17 +339,24 @@ private fun hitTestNode(
         out.include(node)
         return true
     }
+    if (TEXT_SELECTION && node.isSelectable) {
+        out.textId = node.id
+        out.hitAny = true
+        out.include(node)
+        return true
+    }
+    val pressable = (node.isPressable || SLIDERS && node.kind == KIND_RANGE) && !node.isDisabled
     if (!node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
         node.bgColor == 0 && (!EXACT_GRADIENTS_ENABLED || !scene.gradients.isPainted(node.id)) &&
-        (!node.isPressable || node.isDisabled) && node.hitPolicy == 0) return false
+        !pressable && node.hitPolicy == 0 && !(TOGGLES && node.isToggleLabel)) return false
     if ((WEB_FRAMES || (EXACT_NATIVE_VIEWS_ENABLED && nativeViewsEnabled)) &&
         !node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
-        (!node.isPressable || node.isDisabled) && node.hitPolicy == 0 &&
+        !pressable && node.hitPolicy == 0 &&
         node.shownWidth > 0f && effH > 0f && !pointInsideRoundedNativeNode(node, nx, ny, effH)
     ) return false
     if (EXACT_NATIVE_VIEWS_ENABLED) out.hitAny = true
     out.include(node)
-    if (node.isPressable && !node.isDisabled && !node.isPointerNone && out.pressableId == 0) {
+    if (pressable && !node.isPointerNone && out.pressableId == 0) {
         out.press(node, sx, sy, nx, ny, effH)
         return true
     }

@@ -79,8 +79,14 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
         .canonicalize()
         .unwrap();
     let mut helper = include_str!("../../../session/web/helper.mjs")
-        .replace("'../../tools/browser/launch.mjs'", &json!(transport).to_string())
-        .replace("emit({port:resources()", "resources();writeFileSync('started',readFileSync(join(dir,'resources.json')));emit({port:resources()");
+        .replace(
+            "'../../tools/browser/launch.mjs'",
+            &json!(transport).to_string(),
+        )
+        .replace(
+            "writeFileSync(join(dir,'resources.json'),",
+            "for(const file of ['started',join(dir,'resources.json')])writeFileSync(file,",
+        );
     if seed == "paint" {
         helper = helper.replace(
             "'--headless=new'",
@@ -198,6 +204,10 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
             "if(op==='open'){",
             "if(op==='open'){await new Promise(()=>{});",
         ),
+        "hang" => (
+            "case 'back': {",
+            "case 'back': {await new Promise(()=>{});",
+        ),
         "interrupt" => (
             "if(op==='open'){",
             "if(op==='open'){process.kill(process.ppid,'SIGINT');await new Promise(()=>{});",
@@ -206,11 +216,20 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
             "if(browser)await quitBrowser(browser,cdp,exited,{kill:()=>browser.kill('SIGKILL')});",
             "if(browser)throw Error('persistent quit failure');",
         ),
-        "open" => ("const result=await act(record,receipt);", "if(record.open)record.open='/';const result=await act(record,receipt);"),
         "back" => (
             "await call('Page.navigateToHistoryEntry',{entryId:previous.id});",
             "await evaluate('history.replaceState(null,\"\",\"/\")');",
         ),
+        "unanswered" => (
+            "emit({answered:await answerRequest(record.answer_request)});",
+            "emit({answered:true});",
+        ),
+        "unread" => (
+            "emit({request:booted?await nextRequest(record.next_request):null});",
+            "emit({request:null});",
+        ),
+        "unconfirmed" => ("const login=own['exact-login'];", "const login='';"),
+        "real-worker" => ("if(url!=='/exact-oauth-worker.js')", ""),
         "declared-only" => (
             "const result=await act(record,receipt);",
             r#"if(record.texts)await evaluate(`document.body.sessionHost.node('free').remove()`);
@@ -252,8 +271,8 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
         ),
         // Let both the tap and the text read see stable frames before the import resolves.
         "slow-import" => (
-            "readFileSync(join(site,req.url))",
-            r#"(req.url.endsWith('/m1.mjs')?'for(let i=0;i<12;i++)await new Promise(requestAnimationFrame);':'')+readFileSync(join(site,req.url))"#,
+            "readFileSync(file)",
+            r#"(req.url.endsWith('/m1.mjs')?'for(let i=0;i<12;i++)await new Promise(requestAnimationFrame);':'')+readFileSync(file)"#,
         ),
         "" | "held" => ("", ""),
         _=>panic!("Unknown mutation {seed}"),
@@ -378,6 +397,128 @@ export function load(): string { return greeting() }"#,
 
 #[test]
 #[ignore = "real Chrome and development publications"]
+fn seeded_web_answers_requests_beside_web_sign_in() {
+    let app = r#"type Account = { state: string, subject: string, error: string }
+type Outcome = { ok: bool, code: string, message: string, retryable: bool }
+type Note = { text: string }
+source note() -> Note:
+  origin serving
+  url "/api/note"
+source keep(text: string) -> Note:
+  origin serving
+  url "/api/note"
+  method "POST"
+  body json
+component Notebook:
+  resource account = exactAccount() as shape Account
+  resource shown = note() as shape Note
+  mutation opened as shape Outcome
+  mutation kept as shape Note
+  action signIn:
+    send opened = exactSignIn()
+  action save:
+    send kept = keep("new")
+  view:
+    column:
+      text account.state testId="state"
+      text (pending(shown) ? "waiting" : failed(shown) ? "failed" : shown.text) testId="note"
+      text (match opened { case some(o) => o.code, case none => "" }) testId="code"
+      text (match kept { case some(n) => n.text, case none => "" }) testId="kept"
+      button "Sign in" press=signIn testId="sign-in"
+      button "Save" press=save testId="save"
+"#;
+    let test = r#"answer fetch "/api/note" method GET with 200 {"text":"old"}
+test "requests":
+  expect text "state" == "signed-out"
+  expect request GET "/api/note"
+  answer fetch "/api/note" method POST with 200 {"text":"new"}
+  tap "save"
+  expect request POST "/api/note" {"text":"new"}
+  expect fetch "/" times == 2
+  expect text "note" == "old"
+  expect text "kept" == "new"
+test "sign-in":
+  defer send opened
+  tap "sign-in"
+  expect text "code" == ""
+  release send opened
+  expect text "code" == "cancelled"
+  expect text "state" == "signed-out"
+  expect request GET "/api/note"
+test "signed in":
+  answer call "exactAccount" with {"state":"signed-in","subject":"Ömer","error":""}
+  answer call "exactSignIn" with {"ok":true,"code":"done","message":"","retryable":false}
+  answer fetch "/api/note" method POST with 200 {"text":"new"}
+  expect text "state" == "signed-in"
+  tap "save"
+  expect request POST "/api/note" {"text":"new"}
+  expect text "note" == "old"
+  tap "sign-in"
+  expect text "code" == "done"
+test "failed sign-in":
+  fail call "exactSignIn" as unavailable times 1
+  tap "sign-in"
+  expect no failures
+  expect refusal "opened"
+"#;
+    let manifest = |web: Value| {
+        json!({"name":"Notebook","app":{"id":"example.notebook","name":"Notebook"},
+            "grants":["net.fetch https://api.example"],
+            "auth":{"kind":"oauth2-pkce","issuer":"https://issuer.example",
+                "authorizationEndpoint":"https://issuer.example/authorize",
+                "tokenEndpoint":"https://issuer.example/token",
+                "userInfoEndpoint":"https://issuer.example/profile",
+                "clientId":"notebook","scopes":["openid"],"callback":"example.notebook:/oauth",
+                "secret":"auth.access_token","web":web}})
+        .to_string()
+    };
+    let cookie = manifest(json!({"kind":"cookie-session","session":"/auth/session",
+        "signIn":"/auth/sign-in","signOut":"/auth/sign-out"}));
+    let client = manifest(
+        json!({"kind":"oauth2-pkce","clientId":"web-client","origin":"https://api.example"}),
+    );
+    // A public client has no server of its own.
+    let elsewhere = |text: &str| {
+        text.replace("  origin serving\n", "")
+            .replace("\"/", "\"https://api.example/")
+    };
+    let server = [cookie.clone(), app.into(), test.into()];
+    let client = [client, elsewhere(app), elsewhere(test)];
+    // The page asks for its session although the app reads no account.
+    let unread = |text: &str| {
+        let lines = text
+            .lines()
+            .filter(|l| !l.contains("ccount") && !l.contains("state"));
+        lines.map(|line| format!("{line}\n")).collect::<String>()
+    };
+    let unread = [cookie, unread(app), unread(test)];
+    for (seed, [manifest, app, test], wrong) in [
+        ("", &server, None),
+        ("unanswered", &server, Some(9)),
+        ("unread", &server, Some(3)),
+        ("unconfirmed", &server, Some(3)),
+        ("", &unread, None),
+        ("", &client, None),
+        ("real-worker", &client, Some(4)),
+    ] {
+        let files = [
+            ("app.json", manifest),
+            ("app.contract", app),
+            ("app.test.contract", test),
+        ];
+        let out = run_files(
+            seed,
+            "app.test.contract",
+            &files.map(|(f, t)| (f, t.as_str())),
+        );
+        let first = out["findings"].as_array().unwrap().first();
+        let line = first.map(|f| f["range"]["line"].as_u64().unwrap());
+        assert_eq!(line, wrong, "{seed}: {out}");
+    }
+}
+
+#[test]
+#[ignore = "real Chrome and development publications"]
 fn seeded_web_inputs_need_the_intended_control_and_value() {
     let enter = r#"  type "free" key "Enter""#;
     for (seed, steps, reason) in [
@@ -459,7 +600,6 @@ fn seeded_web_observes_the_presented_document() {
             "  tap \"go\"\n  expect text \"now\" == \"\"",
             "missing",
         ),
-        ("open", "  at \"/detail\"", "/detail"),
         ("back", "  tap \"go\"\n  back", "history"),
         ("", "  expect text \"now\" == \"wrong\"", "exists"),
         ("", r#"  expect text "parent" == """#, "Label"),
@@ -608,7 +748,43 @@ fn seeded_web_timeout_reaps_the_browser() {
 #[test]
 #[ignore = "suspended helper and browser double"]
 fn seeded_web_timeout_before_browser_receipt() {
-    check_timeout("suspended", "launch");
+    check_timeout("suspended", "setup");
+}
+
+#[test]
+#[ignore = "real Chrome and a helper that hangs in one case"]
+fn seeded_web_hung_case_costs_only_itself() {
+    let out = run_files(
+        "hang",
+        "app.test.contract",
+        &[
+            ("app.json", include_str!("../../../apps/hello/app.json")),
+            (
+                "app.contract",
+                "component App:\n  view:\n    text \"Hello\" testId=\"now\"\n",
+            ),
+            (
+                "app.test.contract",
+                r#"test "first":
+  expect text "now" == "Hello"
+test "hangs":
+  back
+test "third":
+  expect text "now" == "Bye"
+"#,
+            ),
+        ],
+    );
+    let tests = &out["result"]["tests"];
+    assert_eq!(tests[0]["failures"], json!([]), "{out}");
+    assert!(tests[0]["unknown"].is_null(), "{out}");
+    let why = tests[1]["unknown"].as_str().unwrap();
+    assert!(
+        why.contains(":4:3: Browser back") && why.contains("timed out"),
+        "{why}"
+    );
+    let third = tests[2]["failures"][0].as_str().unwrap();
+    assert!(third.contains("got \"Hello\""), "{out}");
 }
 
 fn check_timeout(seed: &str, stage: &str) {

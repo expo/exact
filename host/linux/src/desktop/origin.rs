@@ -62,6 +62,7 @@ fn run_presenter(provider: api::Provider, commands: bool) -> Result<(), String> 
         options.prepare_direct(plan.plan(), &app.id);
     }
     options.entry = entry;
+    options.hint_delays = app.hint_delays;
     window(app.name.clone(), options, move |font, channels| {
         run(
             data_dir(&app)?,
@@ -262,6 +263,7 @@ pub(super) struct Display {
     media: Option<Box<crate::host::Media>>,
     companion: TerminalCompanion,
     nav: Navigation,
+    menus: exact_core_engine::terminal_menus::Menus,
     presented: Option<Painted>,
     typed: HashMap<u32, String>,
     scroll: HashMap<u32, f32>,
@@ -413,7 +415,7 @@ impl Display {
             view: View {
                 snapshot: &self.scene,
                 companion: &self.companion,
-                menus: None,
+                menus: Some(&self.menus),
                 scroll: &self.scroll,
                 #[cfg(feature = "pointing")]
                 across: None,
@@ -492,7 +494,7 @@ impl Display {
                     if self.scene.item(t.node).is_none_or(|i| {
                         i.node.generation != t.generation
                             || i.node.flags & exact_scene::flag::DISABLED != 0
-                    }) || self.scene.authored_inert(t.node)
+                    }) || companion.authored_inert(&self.scene, t.node)
                         || self.nav.covered(&self.scene, t.node)
                     {
                         self.editor = None;
@@ -527,6 +529,11 @@ impl Display {
                     self.dirty = true;
                 }
             }
+            if self.menus.hint.is_some() && self.dirty {
+                self.menus.refresh(&self.scene, &self.companion, |n| {
+                    self.nav.covered(&self.scene, n)
+                });
+            }
             #[cfg(feature = "commands")]
             for (id, edit) in engine.take_editor_commands() {
                 if let Some(node) = crate::host::editor_node(&self.companion, &id) {
@@ -554,6 +561,7 @@ impl Display {
         engine: &mut Collecting,
         button: Option<(Target, &str)>,
         name: &str,
+        release: Option<exact_engine_api::MouseRelease>,
     ) -> Result<(), String> {
         let Some(dialog) = self.companion.nodes.iter().find_map(|(&node, meta)| {
             (meta.id.as_deref() == Some(name) && meta.semantic_tag.as_deref() == Some("dialog"))
@@ -571,6 +579,7 @@ impl Display {
             .map(|(t, _)| (t.node, t.generation))
             .unwrap_or((dialog, generation));
         let input = exact_engine_api::DialogInput {
+            release,
             dialog,
             generation,
             name: name.into(),
@@ -631,16 +640,8 @@ impl Display {
         if !engine.engine().posted_is_empty() {
             return Ok(false);
         }
-        let Some(file) = engine.engine().picker(target.node).and_then(|p| p.file) else {
-            return Ok(false);
-        };
-        let selection = exact_engine_api::FileSelection {
-            accept: file.accept,
-            multiple: file.multiple,
-            wire: wire.to_owned(),
-        };
         let before = engine.next_turn_index();
-        self.shown_field(engine, target, FieldAction::Files(Box::new(selection)))?;
+        self.shown_field(engine, target, FieldAction::Files(wire.to_owned()))?;
         // run() can return an unrelated timer refusal. Only this input's
         // recorded disposition permits the worker to publish the copies.
         engine.run();
@@ -678,6 +679,15 @@ impl Display {
                 self.dirty = true;
                 return Ok(());
             }
+            Action::Hint(opener) => {
+                self.menus.hint = opener.and_then(|t| {
+                    self.companion
+                        .hint_binding(&self.scene, t.node, |n| self.nav.covered(&self.scene, n))
+                        .map(Box::new)
+                });
+                self.dirty = true;
+                return Ok(());
+            }
             #[cfg(feature = "notifications")]
             Action::Reminder(url) => {
                 reminders::open(engine, &url);
@@ -693,7 +703,7 @@ impl Display {
                 }
                 if let Some(id) = modal {
                     #[cfg(feature = "commands")]
-                    return self.dialog(engine, None, id);
+                    return self.dialog(engine, None, id, None);
                     #[cfg(not(feature = "commands"))]
                     {
                         engine.close_terminal_modal_silently(id);
@@ -717,7 +727,12 @@ impl Display {
             {
                 return self.field(engine, t, FieldAction::Hover(entered));
             }
-            Action::Press(t) => {
+            Action::Click(t, _) | Action::Press(t) => {
+                let (event, release) = if let Action::Click(_, sample) = action {
+                    (sample.press(t.node), Some(sample))
+                } else {
+                    (Event::Press { node: t.node }, None)
+                };
                 #[cfg(feature = "commands")]
                 if let Some(meta) = self
                     .companion
@@ -727,7 +742,7 @@ impl Display {
                 {
                     // A shortcut can run its declared press handler, never the default link action.
                     return if meta.has_press {
-                        self.shown(engine, t.generation, Event::Press { node: t.node })
+                        self.shown(engine, t.generation, event)
                     } else {
                         Ok(())
                     };
@@ -739,9 +754,12 @@ impl Display {
                     .get(&t.node)
                     .and_then(|meta| meta.dialog_command.as_ref())
                 {
-                    return self.dialog(engine, Some((t, cmd)), id);
+                    return self.dialog(engine, Some((t, cmd)), id, release);
                 }
-                Event::Press { node: t.node }
+                if release.is_some() && self.identity.is_some() {
+                    return self.shown(engine, t.generation, event);
+                }
+                event
             }
             #[cfg(feature = "commands")]
             Action::Control(t, edit) => {

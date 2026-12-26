@@ -155,7 +155,7 @@ final class SplitHost {
       let visible = view.columnStack(stack, on: nav, column: col)
       guard nav.viewControllers != visible else { continue }
       if canAnimate, col != 0, let entry = entries.last, entry.column == col,
-        let current = view.settledTop(nav)
+        let current = view.movableTop(nav)
       {
         if view.stagePop(visible, on: nav, from: current, outlet: outlet) { continue }
         if let destination = view.singlePush(visible, on: nav), destination === stack.last {
@@ -163,7 +163,7 @@ final class SplitHost {
           continue
         }
       }
-      if nav.topViewController == nil, resizingColumns(view),
+      if nav.topViewController == nil, publishesLayout(view),
         hidesNavigationBar(view, entries.filter { $0.column == col })
       {
         nav.isNavigationBarHidden = true
@@ -190,7 +190,7 @@ final class SplitHost {
 
   func layoutColumns(_ view: SessionView, outlet: UInt32) {
     if let split = compactPrimary(view, outlet) {
-      if split.view.frame != view.bounds { split.view.frame = view.bounds }
+      if split.view.frame != view.bounds { joinLayout(view) { split.view.frame = view.bounds } }
       return
     }
     let secondary = nav(outlet: outlet, column: 1)
@@ -252,8 +252,10 @@ final class SplitHost {
       guard let nav = nav(outlet: outlet, column: col, in: view) else { continue }
       let host = columnNavs[key(outlet, col)]?.host ?? columnContainer(nav)
       if host.view.frame != frame {
-        host.view.frame = frame
-        host.view.layoutIfNeeded()
+        joinLayout(view) {
+          host.view.frame = frame
+          host.view.layoutIfNeeded()
+        }
       }
     }
   }
@@ -320,7 +322,8 @@ final class SplitHost {
   }
 }
 
-private func resizingColumns(_: some UIView) -> Bool { false }
+private func publishesLayout(_: some UIView) -> Bool { false }
+private func joinLayout(_: some UIView, _ change: () -> Void) { change() }
 private func emptyDetailFrames<T: UIView>(
   _ host: T, outlet: UInt32, searching: Bool, projected: () -> [CGRect]
 ) -> [CGRect]? { nil }

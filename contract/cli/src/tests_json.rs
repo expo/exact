@@ -253,6 +253,13 @@ fn step_json(step: &Step, s: &mut String) {
             s.push_str(",\"value\":");
             s.push_str(value);
         }
+        Step::StoredSecret { .. } | Step::ExpectStoredSecret { .. } => {
+            let (op, name) = step.secret_step().unwrap();
+            s.push_str(r#"{"op":"#);
+            q(op, s);
+            s.push_str(r#","name":"#);
+            q(name, s);
+        }
         Step::Epoch { value, .. } => {
             s.push_str("{\"op\":\"epoch\",\"value\":");
             q(value, s);
@@ -382,8 +389,18 @@ fn step_json(step: &Step, s: &mut String) {
             s.push_str("{\"op\":\"fail-call\",\"source\":");
             q(source, s);
             s.push_str(",\"kind\":");
-            q(kind.word(), s);
+            match kind {
+                contract_syntax::CallFailure::Kind(kind) => q(kind.word(), s),
+                contract_syntax::CallFailure::Error(code) => {
+                    s.push_str("\"error\",\"code\":");
+                    q(code, s);
+                }
+            }
             s.push_str(&format!(",\"times\":{times}"));
+        }
+        Step::FailSecret { name, .. } => {
+            s.push_str("{\"op\":\"fail-secret\",\"name\":");
+            q(name, s);
         }
         Step::DeferSend { slot, .. } | Step::ReleaseSend { slot, .. } => {
             let op = if matches!(step, Step::DeferSend { .. }) {
@@ -393,6 +410,63 @@ fn step_json(step: &Step, s: &mut String) {
             };
             s.push_str(&format!(r#"{{"op":"{op}","slot":"#));
             q(slot, s);
+        }
+        Step::Emit {
+            target,
+            event,
+            payload,
+            held,
+            refused,
+            ..
+        } => {
+            let op = if held.is_some() { "defer-emit" } else { "emit" };
+            s.push_str(&format!(r#"{{"op":"{op}","target":"#));
+            q(target, s);
+            s.push_str(",\"event\":");
+            q(event, s);
+            for (key, text) in [("payload", payload), ("as", held)] {
+                if let Some(text) = text {
+                    s.push_str(&format!(",\"{key}\":"));
+                    q(text, s);
+                }
+            }
+            if *refused {
+                s.push_str(",\"expectRefusal\":true");
+            }
+        }
+        Step::ReleaseEmit { name, refused, .. } => {
+            s.push_str("{\"op\":\"release-emit\",\"as\":");
+            q(name, s);
+            if *refused {
+                s.push_str(",\"expectRefusal\":true");
+            }
+        }
+        Step::DeferFetch { prefix, method, .. } => {
+            s.push_str("{\"op\":\"defer-fetch\",\"prefix\":");
+            fetch_filter(prefix, method, s);
+        }
+        Step::ReleaseFetch {
+            prefix,
+            method,
+            times,
+            ..
+        } => {
+            s.push_str("{\"op\":\"release-fetch\",\"prefix\":");
+            fetch_filter(prefix, method, s);
+            if let Some(times) = times {
+                s.push_str(&format!(",\"times\":{times}"));
+            }
+        }
+        Step::DeferCall { source, .. } => {
+            s.push_str("{\"op\":\"defer-call\",\"source\":");
+            q(source, s);
+        }
+        Step::ReleaseCall { source, times, .. } => {
+            s.push_str("{\"op\":\"release-call\",\"source\":");
+            q(source, s);
+            if let Some(times) = times {
+                s.push_str(&format!(",\"times\":{times}"));
+            }
         }
         Step::PassFetch { prefix, .. } => {
             s.push_str("{\"op\":\"pass-fetch\",\"prefix\":");

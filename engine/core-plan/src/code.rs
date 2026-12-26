@@ -69,6 +69,8 @@ pub fn native_action_entries(
     plan: &exact_plan::Plan,
 ) -> impl Iterator<Item = exact_plan::ActionsId> + '_ {
     let mut seen = alloc::collections::BTreeSet::new();
+    let reveals = crate::REVEAL_RESULTS.then_some(plan).into_iter();
+    let reveals = reveals.map(exact_plan::Plan::reveal_actions);
     plan.handlers
         .iter()
         .map(|h| h.action)
@@ -79,6 +81,7 @@ pub fn native_action_entries(
         .chain(plan.sequences.iter().filter_map(|s| s.ended))
         .chain(plan.mutations.iter().filter_map(|m| m.then))
         .chain(plan.mutation_failures.iter().map(|m| m.action))
+        .chain(reveals.flatten())
         .filter(move |action| seen.insert(*action))
 }
 
@@ -696,13 +699,12 @@ mod domain {
                     op,
                     Opcode::LoadSlot
                         | Opcode::LoadDerive
-                        | Opcode::PendingMutation
-                        | Opcode::FailedMutation
                         | Opcode::LoadItem
                         | Opcode::LoadIndex
                         | Opcode::LoadBound
                         | Opcode::LoadParam
-                ) || exact_core_eval::local_expression(op)
+                ) || (op.reads_mutation() && op != Opcode::FailureMutation)
+                    || exact_core_eval::local_expression(op)
                     || exact_core_eval::ResourcePart::from_opcode(op).is_some()
                     || (jump
                         && at < arg

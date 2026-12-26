@@ -98,11 +98,17 @@ fn schema_text_and_helpers_match_exact_kernel_style_and_invariants() {
     let lines = vec!["First line".to_owned(), "Second line".to_owned()];
     assert_eq!(
         exact_schema::confirmation::alert_text(Some("Title"), &lines),
-        (Some("Title".to_owned()), Some("First line\nSecond line".to_owned()))
+        (
+            Some("Title".to_owned()),
+            Some("First line\nSecond line".to_owned())
+        )
     );
     assert_eq!(
         exact_schema::confirmation::alert_text(None, &lines),
-        (Some("First line".to_owned()), Some("Second line".to_owned()))
+        (
+            Some("First line".to_owned()),
+            Some("Second line".to_owned())
+        )
     );
 
     // Paint order & button policy.
@@ -114,6 +120,7 @@ fn schema_text_and_helpers_match_exact_kernel_style_and_invariants() {
         z: Some(5),
         policy: false,
         outside: false,
+        order: 0,
     };
     let own_b = exact_schema::paint_order::Own {
         positioned: false,
@@ -121,10 +128,12 @@ fn schema_text_and_helpers_match_exact_kernel_style_and_invariants() {
         z: None,
         policy: false,
         outside: false,
+        order: 0,
     };
     let pot_b = exact_schema::paint_order::Potentials {
         z: false,
         level0: true,
+        ordered: false,
     };
     let decided = exact_schema::paint_order::decide(&[(own_a, Default::default()), (own_b, pot_b)]);
     assert_eq!(decided.len(), 2);

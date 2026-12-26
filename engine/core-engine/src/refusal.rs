@@ -1,6 +1,6 @@
 //! A refusal belongs to the recorded turn. An action keeps the evaluator's diagnostic,
 //! including the operand and byte offset when the fault came from its body.
-use crate::{data::DataPath, CoreEngine};
+use crate::CoreEngine;
 use alloc::{format, string::String};
 use exact_core::{layout_seam::LayoutRefusalKey, CoreFault};
 use exact_core_plan::{ActionError, ReadSite, Trap};
@@ -37,13 +37,25 @@ pub struct ActionRefusal {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// The refusal of the last resize, by the solver's name and with its fix, if it was
     /// refused so: as `open` refuses the same layout at boot.
     pub fn resize_refusal(&self) -> Option<Refusal> {
         self.log.resize_refusal()
+    }
+
+    /// Keep why a measurement was refused, for a development host to display.
+    pub(super) fn explain_measure(&mut self, _error: ActionError) {
+        #[cfg(exact_names_issuers)]
+        {
+            use exact_core::{CoreVerdict, RefusalCause};
+            self.log.measure_error = Some(match _error {
+                ActionError::Core(CoreVerdict::Refused(RefusalCause::Fault(
+                    CoreFault::LayoutRefused(key),
+                ))) => format!("{}: {}", key.key(), key.fix()),
+                error => ActionRefusal::new(None, error, false).message(&self.plan),
+            });
+        }
     }
 
     /// The diagnostic key for a recorded action or layout refusal.
@@ -74,12 +86,32 @@ where
         })
     }
 
+    /// Why the last turn refused the payload of a module's view event.
+    pub fn view_event_refusal(&self) -> Option<&str> {
+        match &self.action_refusal(self.recorded().checked_sub(1)?)?.error {
+            ActionError::Event(exact_core_plan::EventError::ViewPayload(why)) => Some(why),
+            _ => None,
+        }
+    }
+
     /// Display a refused input after rollback, even when the host has no turn inspector.
     pub fn turn_error(&self, verdict: Verdict) -> String {
+        #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+        if let Some(why) = self.view_event_refusal() {
+            return why.into();
+        }
         let styles = SELECT & (exact_core_plan::MOUNTED_STYLE | exact_core_plan::BOUND_STYLE) != 0;
         if verdict == Verdict::CommitRefused {
             if let Some(error) = self.inset_error() {
                 return error;
+            }
+        }
+        if DATA && verdict == Verdict::CommitRefused {
+            use exact_core::{CoreVerdict::Refused, RefusalCause::Fault};
+            let last = self.action_refusal(self.recorded().saturating_sub(1));
+            let error = last.map(|r| &r.error);
+            if let Some(ActionError::Core(Refused(Fault(CoreFault::SendsWaiting)))) = error {
+                return "The action did not run. 64 of its calls or requests still wait for an answer.".into();
             }
         }
         if (styles || cfg!(not(exact_literal_timers))) && verdict == Verdict::CommitRefused {

@@ -8,7 +8,7 @@
 //!
 //! A record is one string, its fields in [`FIELDS`] order and separated by
 //! U+001E; a list's items by U+001F, and an item's parts by U+001D. The
-//! runner's `format::locale` and the JS target's `format-locale.js` read it. In a
+//! evaluator and web publisher read it through `format::locale`. In a
 //! template, `{#}` is a number's digits, `{¤}` its currency symbol, `{D}`
 //! and `{T}` a date and a time; `{y}` the year, `{yy}` its last two digits,
 //! `{M}` `{MM}` the month, `{N}` its name, `{d}` `{dd}` the day, `{E}` the
@@ -37,12 +37,38 @@
 //! | `weekdayLabels` | `"section"`'s weekdays, Sunday's first, with a capital |
 //! | `monthDay` | `formatDate`'s `"month-day"` (`{ month: "short", day: "numeric" }`): a template, then its month names |
 //! | `time2Digit`, `time2Digit12`, `time2Digit23` | `formatTime`'s `"2-digit"` (`{ hour: "2-digit", minute: "2-digit" }`), as `time`: a locale's own pattern and day periods, not the short time's hour padded |
-//! | `weekdaysNarrow` | Sunday first, only when `"weekday-narrow"` is used |
+//! | `weekdaysNarrow`, `months`, `monthsShort`, `weekdaysShort` | Standalone names, January or Sunday first. Unused fields are empty and trailing empty fields are omitted. |
+//! | `ranges` | `formatDateRange`'s forms, only when it is used: `"medium"`, `"month-year"` and `"month-day"`, each for two dates in one month, in one year and in two years; a template for the first date and one for the second, with the month names of the style |
+//! | `full` | `formatDate`'s `"full"`, only when it is used: a template, then its twelve month names and its seven weekday names, Sunday's first |
+//! | `fileSizes` | the units of `formatNumber`'s `"file"`, only when it is used: the plural category letters of 0–199 up to the last that is not `x`, then the forms of a byte, KB, MB, GB, TB and PB. A form is `other`'s, then each category's own that differs, after its letter. English writes `KB`; the rest is CLDR's |
+//! | `durations` | `formatDuration`'s units, only when it is used: the letters as in `fileSizes`, then twice, short and long, the forms of an hour, a minute and a second, and the text between two parts, between the first two of three and between the last two of three. Short English has a space there, where CLDR has a comma |
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 pub use tzdb::TZ_NAMES;
+
+impl super::Lowerer<'_> {
+    /// All calls on a web page read one keyboard, including calls inside components.
+    pub(crate) fn keyboard(&mut self) -> Result<exact_plan::ResourcesId, super::LowerError> {
+        use exact_plan::page::{KEYBOARD, SOURCE};
+        let plan = self.b.plan();
+        if let Some(i) = plan
+            .resources
+            .iter()
+            .position(|r| plan.str(r.name) == KEYBOARD)
+        {
+            return Ok(exact_plan::ResourcesId(i as u32));
+        }
+        let declared = plan.sources.iter().any(|s| plan.str(s.name) == SOURCE);
+        let text = self.ty_id(&contract_types::Ty::String)?;
+        let ty = self.b.record(KEYBOARD, &[(KEYBOARD, text)]);
+        if !declared {
+            self.b.source(SOURCE, &[], ty);
+        }
+        Ok(self.b.resource(KEYBOARD, SOURCE, &[], ty, None))
+    }
+}
 
 pub(crate) fn time_zones(
     builder: &mut exact_plan::builder::PlanBuilder,
@@ -67,7 +93,7 @@ pub(crate) fn time_zones(
 }
 
 /// The record's fields, in order.
-pub const FIELDS: [&str; 39] = [
+pub const FIELDS: [&str; 46] = [
     "digits",
     "decimal",
     "group",
@@ -107,7 +133,41 @@ pub const FIELDS: [&str; 39] = [
     "time2Digit23",
     "time2Digit23Periods",
     "weekdaysNarrow",
+    "months",
+    "monthsShort",
+    "weekdaysShort",
+    "ranges",
+    "full",
+    "fileSizes",
+    "durations",
 ];
+
+/// The fields after `time2Digit23Periods` that the app's calls read.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct UsedFields {
+    narrow: bool,
+    pub styles: u8,
+    pub ranges: bool,
+    pub file_sizes: bool,
+    pub durations: bool,
+}
+
+impl UsedFields {
+    const ALL: Self = Self {
+        narrow: true,
+        styles: (1 << exact_plan::DATE_STYLES.len()) - 1,
+        ranges: true,
+        file_sizes: true,
+        durations: true,
+    };
+
+    pub fn select(&mut self, style: &str) {
+        self.narrow |= style == "weekday-narrow";
+        if let Some(i) = exact_plan::DATE_STYLES.iter().position(|&s| s == style) {
+            self.styles |= 1 << i;
+        }
+    }
+}
 
 type Locales = BTreeMap<String, serde_json::Map<String, serde_json::Value>>;
 
@@ -175,20 +235,33 @@ fn join(value: &serde_json::Value, depth: usize, out: &mut String) {
 /// The record a table named `tag` formats with: its locale's, or `en`'s
 /// when CLDR lists none of its prefixes.
 pub fn record(tag: &str) -> String {
-    record_for(tag, true)
+    record_for(tag, UsedFields::ALL)
 }
 
-fn record_for(tag: &str, narrow_weekdays: bool) -> String {
+fn record_for(tag: &str, selected: UsedFields) -> String {
     let fields = fields(lookup(tag).unwrap_or("en"));
     let mut out = String::new();
-    for (i, name) in FIELDS.iter().enumerate() {
-        if *name == "weekdaysNarrow" && !narrow_weekdays {
-            break;
-        }
+    // The last style, "full", has its form after the ranges.
+    let style = |i: usize| selected.styles & 1 << i != 0;
+    let wanted = [
+        selected.narrow,
+        style(0),
+        style(1),
+        style(2),
+        selected.ranges,
+        style(3),
+        selected.file_sizes,
+        selected.durations,
+    ];
+    let optional = FIELDS.len() - wanted.len();
+    let count = optional + wanted.iter().rposition(|&used| used).map_or(0, |i| i + 1);
+    for (i, name) in FIELDS[..count].iter().enumerate() {
         if i > 0 {
             out.push('\u{1e}');
         }
-        join(&fields[*name], 0, &mut out);
+        if i < optional || wanted[i - optional] {
+            join(&fields[*name], 0, &mut out);
+        }
     }
     out
 }
@@ -197,14 +270,14 @@ fn record_for(tag: &str, narrow_weekdays: bool) -> String {
 /// otherwise than `en`, which the runner's own `en-US` forms print
 /// (LLP 1054.000.003 D6); `None` when none does.
 pub fn records<'a>(tables: impl IntoIterator<Item = &'a str>) -> Option<Vec<String>> {
-    records_for(tables, true)
+    records_for(tables, UsedFields::ALL)
 }
 
 pub(crate) fn records_for<'a>(
     tables: impl IntoIterator<Item = &'a str>,
-    narrow_weekdays: bool,
+    selected: UsedFields,
 ) -> Option<Vec<String>> {
-    let record = |tag| record_for(tag, narrow_weekdays);
+    let record = |tag| record_for(tag, selected);
     let all: Vec<String> = tables.into_iter().map(record).collect();
     all.first()?;
     let en = record("en");

@@ -38,7 +38,7 @@ pub(super) fn run(
     if requests
         && (target(step).is_some() || matches!(step, Step::Back { .. } | Step::Burst { .. }))
     {
-        take_requests(client)?;
+        take_requests(client, faults)?;
     }
     let mut send = |input: &Step, wait| {
         let case = case.as_mut().map(|(root, result)| (*root, &mut **result));
@@ -106,15 +106,21 @@ pub(super) fn post(client: &Client, step: &Step, event: Event, wait: bool) -> Re
             ))
         }
         // Only a refused commit ties a recorded cause to this input.
-        (_, Answer::Verdict(Verdict::CommitRefused)) => {
-            match recorded(client, Range::Last)?.as_slice() {
-                [Recorded {
-                    commit: Commit::Refused { cause },
-                    ..
-                }] => Err(format!("{} ({cause})", refused())),
-                _ => Err(refused()),
-            }
-        }
+        (_, Answer::Verdict(Verdict::CommitRefused)) => Err(match refusal_cause(client)? {
+            Some(cause) => format!("{} ({cause})", refused()),
+            None => refused(),
+        }),
         _ => Err(refused()),
     }
+}
+
+/// Why the last turn's commit was refused.
+pub(super) fn refusal_cause(client: &Client) -> Result<Option<String>, String> {
+    Ok(match recorded(client, Range::Last)?.pop() {
+        Some(Recorded {
+            commit: Commit::Refused { cause },
+            ..
+        }) => Some(cause.to_string()),
+        _ => None,
+    })
 }

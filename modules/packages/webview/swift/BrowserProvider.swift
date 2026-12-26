@@ -10,8 +10,19 @@ final class ExactWebviewModule: ExactModule {
   }
 }
 
-final class BrowserTab: ExactWebview_Browser {
-  private let page = BrowserPage(frame: .zero, configuration: webConfiguration(scripts: true))
+/// Compose a private tab inside an app-owned view. The caller owns its lifetime
+/// and retains the download delegate for as long as it accepts transfers.
+@MainActor public func makeBrowser(
+  src: String, events: ExactNativeEvents, downloads: WKDownloadDelegate? = nil
+) throws -> (instance: ExactNativeInstance, page: WKWebView) {
+  let tab = BrowserTab(events: events)
+  tab.page.downloads = downloads
+  try tab.update(.init(src: src))
+  return (tab, tab.page)
+}
+
+private final class BrowserTab: ExactWebview_Browser {
+  let page = BrowserPage(frame: .zero, configuration: webConfiguration(scripts: true))
   private var supplied: String?
   private var observations: [NSKeyValueObservation] = []
   private var last: BrowserState?
@@ -22,10 +33,11 @@ final class BrowserTab: ExactWebview_Browser {
 
   override func update(_ props: Props) throws {
     guard !closed else { throw ModuleCallError.cancelled(requestId: 0) }
-    guard props.src != supplied else { return }
+    // Swift compares by canonical equivalence; two spellings of a path can be two pages.
+    if let supplied, supplied.utf8.elementsEqual(props.src.utf8) { return }
     supplied = props.src
     guard !props.src.isEmpty else { return }
-    guard props.src.utf8.count <= 8192, let url = URL(string: props.src),
+    guard let url = URL(string: props.src), url.absoluteString.utf8.count <= 8192,
       let host = url.host, !host.isEmpty,
       let origin = ExactWebViewPolicy.origin(url, httpsOnly: host != "127.0.0.1")
     else {
@@ -104,6 +116,7 @@ final class BrowserTab: ExactWebview_Browser {
     closed = true
     observations.removeAll()
     page.owner = nil
+    page.downloads = nil
     page.stopLoading()
     page.navigationDelegate = nil
     page.removeFromSuperview()
@@ -112,6 +125,7 @@ final class BrowserTab: ExactWebview_Browser {
 
 private final class BrowserPage: WKWebView, WKNavigationDelegate {
   weak var owner: BrowserTab?
+  weak var downloads: WKDownloadDelegate?
   var origins: Set<String> = []
   private(set) var document = 0
   private(set) var icon = ""
@@ -133,13 +147,31 @@ private final class BrowserPage: WKWebView, WKNavigationDelegate {
       }
       return .cancel
     }
-    return action.shouldPerformDownload ? .cancel : .allow
+    guard action.shouldPerformDownload else { return .allow }
+    return downloads != nil && action.targetFrame?.isMainFrame == true ? .download : .cancel
   }
 
   func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async
     -> WKNavigationResponsePolicy
   {
-    allows(response.response.url) && response.canShowMIMEType ? .allow : .cancel
+    guard allows(response.response.url) else { return .cancel }
+    let disposition = (response.response as? HTTPURLResponse)?.value(
+      forHTTPHeaderField: "Content-Disposition")?.prefix { $0 != ";" }
+      .trimmingCharacters(in: CharacterSet(charactersIn: " \t\"")).lowercased()
+    if response.canShowMIMEType && disposition != "attachment" { return .allow }
+    return response.isForMainFrame && downloads != nil ? .download : .cancel
+  }
+
+  func webView(
+    _ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload
+  ) {
+    download.delegate = downloads
+  }
+
+  func webView(
+    _ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload
+  ) {
+    download.delegate = downloads
   }
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -149,10 +181,9 @@ private final class BrowserPage: WKWebView, WKNavigationDelegate {
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-    let token = document
     evaluateJavaScript(
       "document.querySelector('link[rel~=icon i]')?.href ?? ''", in: nil, in: .defaultClient
-    ) { [weak self] result in
+    ) { [weak self, token = document] result in
       guard let self, document == token, case .success(let value) = result,
         let address = value as? String, allows(URL(string: address))
       else { return }
@@ -162,6 +193,9 @@ private final class BrowserPage: WKWebView, WKNavigationDelegate {
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    let failure = error as NSError
+    let interrupted = failure.code == WebKitErrorFrameLoadInterruptedByPolicyChange
+    if interrupted && failure.domain == "WebKitErrorDomain" { return }
     if (error as? URLError)?.code != .cancelled { owner?.failure(error) }
   }
 
@@ -169,7 +203,7 @@ private final class BrowserPage: WKWebView, WKNavigationDelegate {
     _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
     withError error: Error
   ) {
-    if (error as? URLError)?.code != .cancelled { owner?.failure(error) }
+    self.webView(webView, didFail: navigation, withError: error)
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

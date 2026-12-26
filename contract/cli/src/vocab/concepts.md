@@ -40,8 +40,9 @@ component App
   where it is, and `inline` (`"start"`, `"center"`, `"end"`, default `"nearest"`) places it
   across a horizontal strip: ``scrollIntoView(`icon-${i}`, block="nearest", inline="start")``.
 - A virtualized `list` (rows not built yet) scrolls to a row by its key:
-  `scrollIntoView("list-id", key, block="center")`. A chat opens at its newest row with
-  `scroll-start="end"` on a `list virtualized=true` on iOS, and `scrollFollowEnd=true` keeps it
+  `scrollIntoView("list-id", key, block="center")`. The list's id is any string, so a component
+  can take it as a prop. A chat opens at its newest row with
+  `scroll-start="end"` on a `list virtualized=true`, and `scrollFollowEnd=true` keeps it
   there as messages arrive, while the reader is at the end (`chat-thread`).
   With `listStyle="inset-grouped"`, `"grouped"` or `"plain"`, repeat one `section` per key.
   The list mounts whole sections. Use the section key to scroll and give
@@ -49,10 +50,64 @@ component App
   To restore after remount, save `ScrollEvent.firstVisibleKey` and
   `firstVisibleOffset` in the app, then call `scrollIntoView("list-id", key, offset=within)`.
   The optional key is text; the offset is signed CSS pixels into the row on the list's axis.
+- On iOS and macOS, `then=finished(ticket)` runs `action finished(ticket: number, outcome:
+  string)` once when the scroll is over. The outcome is `"arrived"`, `"unchanged"`,
+  `"interrupted"`, `"superseded"` or `"removed"`.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
   nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`).
+- To rest on a card or a page, use `scroll-snap-type` and `scroll-snap-align`
+  (`contract vocab snap`).
 
 More: docs/contract-grammar.md#host-commands (`scrollIntoView`)
+
+## snap: a scroller that comes to rest on a card or a page
+names: snapping, scroll-snap, paging, pager, carousel
+
+Put `scroll-snap-type` on the `scroll` and `scroll-snap-align` on each element it can rest on.
+
+```contract
+component App
+  view
+    scroll display="flex" flex-direction="row" gap=12 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" aria-label="Cards"
+      for name in ["Monday", "Tuesday", "Wednesday"] key=name
+        column width="80%" height=160 flex-shrink=0 padding=16 background-color="-exact-fill" scroll-snap-align="center"
+          text name
+```
+
+- `"x mandatory"`, `"y mandatory"` and `"both mandatory"` always rest on an element. `"x"`,
+  `"y"` and `"both"` do so only near one.
+- `scroll-snap-align` is `"start"`, `"center"` or `"end"`. `scroll-padding` moves the edges.
+- `scroll-snap-stop="always"` stops a flick at the next element: the web, iOS and Android.
+  `exact check` refuses it for macOS, Linux and Windows, which take the other two.
+
+## rich-text: a highlighted or pressable word in a paragraph
+names: runs, highlight, attributed-string, inline-link
+
+Put `text` inside a `text`. Each inner one keeps its own font, colour and action, and the
+words wrap as one paragraph. A `button` or `link` cannot go there.
+
+```contract
+component App
+  state shown = false
+  action show
+    shown = !shown
+  view
+    column padding=16 gap=12
+      text
+        text "Read the "
+        text "rules" role="link" color="LinkText" press=show
+        text " and fill in the "
+        text "marked" background-color="light-dark(#ffe58f, #5c4a00)"
+        text " fields."
+      if shown
+        text "No shoes on the mats."
+```
+
+- `press` needs a `role`. With `role="link"` it works on the web, iOS, Android and macOS; macOS
+  ignores a click on a word with `role="button"`. For a location, write `href` in its place.
+- On Linux and Windows a word in a paragraph takes no press. Put a `button` beside the text.
+- macOS and the Linux desktop do not draw a word's `background-color`. Set its `color` or
+  `font-weight` too.
 
 ## loading: what shows before the data, and while it loads
 names: spinner, skeleton, baked, bake, first-frame
@@ -117,8 +172,12 @@ component App
       text `${spots} ${spots == 1 ? "spot" : "spots"} left` testId="spots"
 ```
 
-Contract has no `Intl.PluralRules`: a language with more forms gets its strings from the
-data module.
+With translated text, write each language's forms in its catalog and call `t("due", count=due)`.
+`strings/en.json` has CLDR's categories (`one`, `few`, …) or whole numbers, and `*` for the rest:
+
+```json
+{ "due": ".input {$count :number} .match $count one {{1 card due}} * {{{count} cards due}}" }
+```
 
 ## choice: one value from two to five (a preset, units, a period)
 names: segment, segments, radiogroup, radio, segmented, segmented-control, segmentedcontrol, UISegmentedControl, checklist, multi-select, multiselect
@@ -149,12 +208,31 @@ component App
   `border-radius`, LLP 1104 D2) makes the group your drawn control on every host, keys
   and all; `appearance="none"` on the `radiogroup` says so whatever the radios write. Six or more options, or labels that do not fit side by side at the largest text size (verify reads it): a `select` (`contract vocab select`). A setting on or off: `input
   type="checkbox" switch`.
-- An item checked off (a to-do, a shopping list) is a plain `input type="checkbox"`: on iOS
-  the checklist's circle, as Reminders draws it, never a switch. Several of a fixed set (a
-  recipe's tags) is a list row each, a `button role="checkbox" aria-checked=…` that ends, when
+- An item checked off (a to-do, a shopping list) is a `button role="checkbox"` that draws its
+  own circle, as below, never a switch. iOS refuses a plain `input type="checkbox"`; the other
+  hosts draw their own checkbox for it. Several of a fixed set (a recipe's tags) is a list row each, a `button role="checkbox" aria-checked=…` that ends, when
   chosen, in `image "symbol:checkmark"` under an `if`: UIKit's checkmark. A state is the
   control's, never its label's (`✓ Dinner`).
 - `state tip = 18 persist` keeps the choice across launches.
+
+A checklist every host accepts:
+
+```contract
+component App
+  state items = ["Milk", "Bread"]
+  state done: string[] = []
+  action toggle(item: string)
+    done = done.includes(item) ? done.filter(d => d != item) : done.concat([item])
+  view
+    column padding=16 gap=8
+      for item in items key=item
+        button role="checkbox" aria-checked=done.includes(item) press=toggle(item) aria-label=item appearance="none" display="flex" align-items="center" gap=12 min-height=44 testId=item
+          if done.includes(item)
+            image "symbol:select-fill" width=24 height=24
+          else
+            image "symbol:circle" width=24 height=24
+          text item
+```
 
 More: docs/recipes/persisted-setting.md
 
@@ -267,8 +345,9 @@ component App
 - A route's first child, a `header` holding one heading, is iOS's navigation bar: an
   `aria-level=1` heading is its large title, a lower level the inline title. A pushed route
   has the platform's Back button and edge swipe with nothing written; a control whose `id`
-  is the root's `navigationBack` runs your action and titles the button. Draw neither
-  (docs/contract-for-agents.md, the table of what each host draws).
+  is the root's `navigationBack` runs your action and titles the button. Android, Linux and
+  the web add no Back button and draw that control in the `header`, so write one there:
+  `button id="back" press=back aria-label="Back"` with `image "symbol:back"`.
 - The Back button's title: exact3 leaves UIKit's default back button, which on iOS 26 and
   later is a bare chevron. For "‹ Settings", put a
   `button id="back" press=back` with `text "Settings"` (no `‹`: iOS draws it) in the pushed
@@ -418,9 +497,14 @@ component App
   not Escape, as AppKit's does), a tap beside it does nothing. Leave
   `closedby` unwritten; `closedby="any"` asks for the platform's dismissible form in its place
   (an action sheet on an iPhone, a dialog a click outside closes on the web).
-- Several actions and no `text` make an action sheet (an "Open in…" chooser): from the
-  bottom of an iPhone, its Cancel drawn, when it has a Cancel; a popover at its invoker
-  when it has none.
+- Leave `press` off Cancel. With one it is another action, and a dialog with no cancel is not an
+  alert: iOS shows a sheet of actions, which a tap beside it closes. To act on a cancel, use the
+  dialog's `close=`. It runs after every way to close, so let each action's `press` set a state
+  that `close=` reads.
+- Several actions and no `text` make an action sheet (an "Open in…" chooser). An iPhone
+  opens it at its button, or from the bottom before iOS 26. A tap outside closes it. If you
+  write no Cancel, iOS and the Mac add one in the person's language; it runs `cancel`,
+  then `close`, like a tap outside on the web.
 
 More: docs/recipes/navigation-stack.md, docs/recipes/error-alert.md
 
@@ -428,10 +512,12 @@ More: docs/recipes/navigation-stack.md, docs/recipes/error-alert.md
 names: day, today, clock, time, Date, exactTime
 
 With `resource time = exactTime()`, read `time.epochAtZero + performanceNow()` when
-writing an entry. A display clock can be a minute behind at midnight. For an imported
-UTC timestamp, `utcOffsetAt(at, time.timeZone)` gives the reader’s offset at that
-instant in minutes east of UTC. It returns `none` for an unknown zone or invalid instant.
-Use the result in `formatDate(at, offset, "iso")` for a day key such as `"2026-03-14"`.
+writing an entry. A display clock can be a minute behind at midnight. `time.utcOffset`
+is the offset now. For a stored or imported time, `utcOffsetAt(at, time.timeZone)` gives
+the reader’s offset at that instant in minutes east of UTC, so a time in July reads the
+same in December. It returns `none` for an unknown zone or invalid instant. Use the
+result in `formatTime(at, offset, "short")`, and in `formatDate(at, offset, "iso")` for
+a day key such as `"2026-03-14"`.
 
 ```contract
 component App
@@ -491,6 +577,94 @@ component App
   keeps it across runs with the same `--storage s1` (on the web, with `--keep-storage` too).
 
 More: docs/recipes/persisted-setting.md
+
+## form: keep what a person typed, and only for that person
+names: forms, draft, drafts, unsaved, wizard
+
+A form is a route, and its component holds the text. On the web a reload, Back and Forward
+bring the text back. Another item or the next person starts empty, because each visit has its
+own state. State in the root does the opposite: a reload loses it and a sign-out leaves it.
+
+```contract
+routes nav
+  notes "/" Notes
+    note "/new" NewNote
+
+component App
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
+      outlet
+
+component Notes
+  view
+    link "New note" href=path("note") testId="new"
+
+component NewNote
+  state body = ""
+  view
+    column gap=8 padding=16
+      h1 "New note"
+      textarea bind=body aria-label="Note" testId="body"
+```
+
+- Give each step of a form its own route, so the browser's Back shows the step before.
+- In an app with a sign-in, guard the form's route and `reset` on sign-out (`contract vocab guard`).
+- To keep a form after the app closes, `persist` one record in the root that holds the owner:
+  `derive draft = kept.by == me ? kept : Draft(by=me, body="")`. Clear it on sign-out too.
+- On the web, a password field anywhere in the app turns the kept text off for every screen
+  (`web.kept-values-disabled`). Use the record there.
+
+More: docs/site/pages/forms.md
+
+## guard: a screen only for signed-in people
+names: sign-in, signin, login, log-in, sign-out, signout, logout, auth, protected route, route guard
+
+The sign-in is a route. `when … else redirect …` under another route opens it instead
+while nobody is signed in. The guarded screen draws nothing and makes no request.
+
+```contract
+routes nav
+  home "/" Home
+    when signedIn else redirect login
+  login "/login" Login
+
+component App
+  state me = "" persist
+  derive signedIn = me != ""
+  provide
+    signIn
+    signOut
+  action signIn(name: string)
+    me = name
+    nav = reset(nav, path("home"))
+  action signOut
+    me = ""
+    nav = reset(nav, path("login"))
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      outlet
+
+component Login
+  inject
+    signIn: action(string)
+  view
+    button press=signIn("Kit") testId="sign-in"
+      text "Sign in as Kit"
+
+component Home
+  inject
+    signOut: action()
+  view
+    button press=signOut testId="sign-out"
+      text "Sign out"
+```
+
+- A guard also covers the routes indented under its route.
+- `reset` ends every visit, so the browser's Back opens none of the last person's screens.
+
+More: docs/site/pages/sign-in.md
 
 ## swipe: a list row's swipe actions
 names: delete, swipe-actions, swipeActions, swipe-to-delete, swipeleft, swipeContent, swipeLeading, swipeTrailing, swipe actions
@@ -627,7 +801,8 @@ names: sources, fetch, load, useEffect, useQuery, query, transient, no-store, vo
 `resource name = source(args) as shape T else empty()` reads a declared Contract `source` or
 collection, a named export in `app.ts`, or a Rust source; arguments are state, so a change asks
 again. Until answered it is `else empty()`. `pending(name)`: in flight; `failed(name)`: no answer;
-`current(name)`: matches current args. `when cond` skips while false. Root only.
+`current(name)`: matches current args. `when cond` skips while false. Root only. It never retries
+or polls: use `refresh name`, a mutation's `refreshes name` or a `live` source.
 
 ```contract
 component App
@@ -642,8 +817,8 @@ component App
 ```
 
 - Ladder (`Contract → .ts → Rust`): prefer declared `source`/collections; export one named function
-  per source in `app.ts` when JS logic is needed; use Rust only when necessary. Answers match the
-  shape strictly; `refresh name` re-reads. `transient` skips launch caching.
+  per source in `app.ts` for JS logic; use Rust only when necessary. Answers match the shape
+  strictly. `transient` skips launch caching.
 
 More: docs/recipes/fetch-loading-error.md
 
@@ -680,8 +855,10 @@ component App
   that a source can override or clear with `refusal none`. Without a matching string,
   `code` is `"error"` and `reason` is `""`.
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
-  second, unseen unless the answer differs. The source only reads, and its resource has no `for`
-  or `pages`.
+  second, unseen unless the answer differs, and after each `send` over a declared source. Another
+  `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. A server that
+  sends an `ETag` and honors `Prefer: wait=7` answers when the answer changes instead. The source
+  only reads, and its resource has no `for` or `pages`.
 - `timeout 20000` fails a request with `timeout` after that many milliseconds. A source clears
   its `api`'s with `timeout none`.
 - For a GraphQL error in a 2xx reply, check the first error's `extensions.code`,
@@ -956,15 +1133,16 @@ component App
 - An action reads the state it started with: bind a value with `let` to read it after writing it.
 
 ## stepper: an editable count with plus and minus buttons
-names: UIStepper, NSStepper, quantity, spin-button, increment, counter
+names: quantity, spin-button, increment, counter
 
 On iOS and macOS, `input type="number"` is an editable field without a stepper.
+Their own is a control beside it: `contract vocab native-stepper`.
 Width, `min`, `max` and `step` do not add buttons.
 On the web, browsers may show spin buttons that change the value by `step`
 (default 1). Use `appearance="textfield"` to hide them.
 
-For steps of 5 without opening the keyboard, add buttons. Enable them
-only for multiples of 5 and stop at 5 and 30.
+For steps of 5 on every host, add buttons. Enable them only for multiples
+of 5 and stop at 5 and 30.
 
 ```contract
 component App:
@@ -982,7 +1160,26 @@ component App:
         text "+"
 ```
 
-In a test, `tap "more"` changes 10 to 15.
+## native-stepper: the platform's plus and minus buttons on iOS and macOS
+names: UIStepper, NSStepper, -exact-stepper
+
+`appearance="-exact-stepper"` draws an `input type="range"` as `UIStepper` or
+`NSStepper`. Its value is a number from `min` to `max`. A press moves it by `step`,
+and holding a button repeats until the last step. VoiceOver reads the name and the
+value, and adjusts it. The control shows no number, so show it beside:
+
+```contract
+component App:
+  state perDay = 10
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row:
+          text `New cards per day: ${perDay}`
+          input type="range" appearance="-exact-stepper" min=5 max=30 step=5 bind=perDay aria-label="New cards per day" testId="perDay"
+```
+
+The web, Android, Linux and Windows refuse this `appearance`. Remove it there for a slider.
 
 ## gradients: CSS backgrounds and masks
 names: background-image, mask-image, repeating-linear-gradient
@@ -998,6 +1195,10 @@ CSS specifies once the box size is known. Conic stops take percentages or angles
 Percentages outside 0–100%, negative radial lengths, other length units,
 `calc()`, colour hints, repeating radial/conic gradients, `url()`, `image-set()`
 and `cross-fade()` remain refused.
+
+On iOS and macOS, each `background-image` layer on a view can be linear or radial, with
+percentage stops. Conic and repeating layers and px stops need the web. Android takes one
+linear gradient with percentage stops.
 
 ```contract
 component Hatch
@@ -1045,7 +1246,8 @@ component App
       text picked testId="picked"
 ```
 
-- The menu's title is the popover column's `aria-label` (iOS: `UIMenu(title:)`).
+- The menu's title is the popover column's `aria-label` (iOS: `UIMenu(title:)`). A submenu's
+  title is the name of the button that opens it.
 - A checkmark: `role="menuitemradio" aria-checked=(sortKey == "name")` on the row (a toggle:
   `role="menuitemcheckbox"`).
 - A row's second `text`, under the first (a block `button`, or `flex-direction="column"`), is
@@ -1057,10 +1259,12 @@ component App
   Windows a title row. The web draws the group as written, so to show the title there too,
   write it inside as `text "Your presets" id="mine"` and name it with `aria-labelledby="mine"`
   in place of `aria-label`: the native menus take that text as the title, not as a row.
+- A button that acts on a tap and shows a menu on a hold keeps its `press` and names the menu
+  in `contextPopover`, without `contextmenu`. iOS takes it in a `header` and in the page.
 - iOS puts the first row nearest the finger, so a menu opening upward from near the bottom
   of the screen shows its rows last first. `menuOrder="fixed"` on the trigger keeps them as
   written; `"priority"` always puts the first row nearest the finger.
-- On web, iOS and macOS, `e.offsetX` and `e.offsetY` give the point inside the button
+- On all six hosts, `e.offsetX` and `e.offsetY` give the point inside the button
   from its padding edge, even over a child. A key or assistive press gives zero for both
   offsets and for `e.detail`, the click count.
 - To open a menu at the viewport point, the button's `press` action takes
@@ -1118,7 +1322,8 @@ component App
 The same field queries a server when a `resource` takes the query as its argument: each
 change asks again (`contract vocab resource`), and the list shows the answer. To ask only on
 the keyboard's Search key (Return on the web and the Mac), as for a slow or costly server,
-the field's `submit` copies the query into the state the resource reads:
+the field's `submit` copies the query into the state the resource reads. `blur()` then closes
+the keyboard, so that it does not cover the answer:
 
 ```contract
 routes nav
@@ -1137,6 +1342,7 @@ component App
     query = v
   action ask
     asked = query.trim()
+    blur()
   view
     main navigationKey=`${top(nav).id}` width="100%" height="100%"
       for e in stack(nav) key=e.id
@@ -1216,6 +1422,35 @@ component App
 
 More: docs/recipes/tabs.md
 
+## keyboard: close the keyboard after a submit, or keep it open
+names: dismiss keyboard, hide keyboard, close keyboard, keyboard dismiss, Keyboard.dismiss, resignFirstResponder, endEditing, hideSoftInputFromWindow, blurOnSubmit, submitBehavior
+
+A field keeps the focus after its `submit`, as in a browser, so the keyboard stays open for
+the next message or guest. After a search or the last field of a form, call `blur()` in that
+action to close it. On iOS, Return also closes the keyboard of a field without a `submit`.
+
+```contract
+component App
+  state query = ""
+  state asked = ""
+  state draft = ""
+  state sent = ""
+  action ask
+    asked = query.trim()
+    blur()
+  action post
+    sent = draft
+    draft = ""
+  view
+    column padding=16 gap=12
+      input type="search" bind=query submit=ask aria-label="Search" testId="search"
+      text `Results for ${asked}`
+      input bind=draft submit=post aria-label="Message" testId="message"
+      text sent
+```
+
+More: docs/recipes/keyboard-and-focus.md, docs/recipes/chat-thread.md
+
 ## menubar: adding commands to the Mac and iPad menu bars
 names: -exact-menu, -exact-menu-remove, -exact-menu-keys
 
@@ -1257,6 +1492,9 @@ supported shortcut.
 
 On Mac, the placement also accepts `dock` beside a menu id or alone. A `status` hint
 must stand alone (`lower-menu-status`, LLP 1133.025). iPad ignores these hints.
+Windows ignores `dock`. `status` puts the button in the notification area, and any
+menu adds the button to the window's menu bar, with `app` in File and `about` in Help
+(LLP 1271.005 D7, D8). Write `Mod` in the shortcut, because Windows keeps `Meta`.
 The agent taps the button. On Mac a root
 `-exact-menu-remove="show-tab-bar autofill close-all"` removes selected
 standard items and their menu equivalents. The fixed ids are `close-all`, `autofill`, `show-tab-bar`, `show-all-tabs`, `enter-full-screen`,
@@ -1265,7 +1503,7 @@ standard items and their menu equivalents. The fixed ids are `close-all`, `autof
 Develop menu; its chords stay), `paste-and-match-style`, `find`,
 `spelling-and-grammar`, `substitutions`, `transformations`, `app-help` (Help ▸
 *App* Help), `actual-size`, `zoom-in`, `zoom-out`, and `status-quit` (the
-host's Quit ending a status item's menu).
+host's Quit ending a status item's menu, on Windows its Exit).
 The whitespace-separated list must be literal; unknown ids and nested use fail
 with `lower-menu-remove`, naming the set. Empty removes nothing; duplicates
 are harmless. The view’s root is a node, not a conditional. Root replacement and
@@ -1291,6 +1529,61 @@ component App
       button "Check for Updates…" -exact-menu="app" press=checkUpdates testId="updates"
       text message
 ```
+
+## selection-menu: an app action beside Copy
+names: selection menu, edit menu, text selection menu, UIEditMenuInteraction, editMenuForTextIn
+
+On iOS and macOS, `-exact-menu="selection"` adds a button to the menu that the system shows for
+selected text. Write the button directly after its `input` or `textarea`, give the field a literal
+`id`, and name it with `aria-controls`. Several actions can follow one field. They come after the
+system's commands and Markdown's Format, in document order. The button also stays in the page, where
+the keyboard and assistive technology reach it.
+
+The menu offers the action while the field has one unbroken selection and no input method is
+composing. Choosing it runs `press` if the field still has the same text and selection.
+`selectionchange` gives the selected range in UTF-16 offsets.
+
+A prompt can stay open while the text or the app's own annotations change. Count both kinds of
+change, keep the counts with the prompt, and compare them before saving. Here a newer reading or an
+edit elsewhere wins over the prompt:
+
+```contract
+type Prompt = { start: number, end: number, edits: number, readings: number }
+component App
+  state word = "生と生"
+  state edits = 0
+  state reading = ""
+  state readings = 0
+  state start = 0
+  state end = 0
+  state prompt = Prompt(start=0, end=0, edits=0, readings=0)
+  state asking = false
+  action edit(value: string)
+    word = value
+    edits = edits + 1
+  action select(e: InputEvent)
+    start = e.selectionStart
+    end = e.selectionEnd
+  action ask
+    prompt = Prompt(start=start, end=end, edits=edits, readings=readings)
+    asking = true
+  action save(value: string)
+    if prompt.edits == edits && prompt.readings == readings
+      reading = `${prompt.start}–${prompt.end}: ${value}`
+      readings = readings + 1
+    asking = false
+  view
+    column
+      input id="word" value=word input=edit selectionchange=select aria-label="Word"
+      button "Edit Reading" aria-controls="word" -exact-menu="selection" press=ask
+      if asking
+        input submit=save aria-label="Reading"
+      text reading
+```
+
+Other hosts refuse the value with `lower-menu-placement`. A search field, a password field, a
+field with `multiple` and a field whose `type` is not a literal take no action. Put an ordinary button beside the field there.
+
 ## ::placeholder: a text field's placeholder colour
 names: placeholder, placeholder-color, -exact-placeholder-color, placeholderTextColor, ::before, ::after
 
@@ -1534,8 +1827,12 @@ names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker
 `share(title=, text=, html=, url=, files=)` opens the system share sheet. Pass
 `text=` for a message or `url=` for a link. On iOS and macOS, each
 `"#id"` in `files=` shares a picture of that element as it appears on
-screen. The web and Android reject `files=` outside
+screen. The web and Android reject a picture outside
 `if page.canSharePictures`, where `page` is an `exactPage()` resource.
+On the web, `files=` takes the `app:/` paths of files that the app holds:
+enable `app-sources` in `app.json` and export `shareFiles(paths)` from
+`app.ts`, which returns a `File` for each path. Its `name` is what the
+receiver sees. Share files only where `page.canShareFiles` is true.
 `html=` beside `text=` is a formatted version of the same text, for
 receivers such as Mail and Notes. The web and Android share `text=` only.
 
@@ -1553,13 +1850,18 @@ component App:
       button "Share Link" press=shareLink
 ```
 
-On iOS and macOS, `exactPage().canShareFiles` is false even with an
-`fs.read` grant. The host check rejects a literal `app:/` path in
-`files=`. If a computed entry is a path, the host refuses the whole
-request at run time.
+A browser can lack a share sheet. Show the button where the `canShare` field
+of `exactPage()` is true, and a `copyText` button elsewhere. When a host
+refuses a share, nothing opens and its log says why. Closing the sheet is
+not an error.
+
+On iOS, macOS and Android, `exactPage().canShareFiles` is false even with
+an `fs.read` grant. The host check rejects a literal `app:/` path in
+`files=` outside `if page.canShareFiles`. If a computed entry is a path,
+iOS and macOS refuse the whole request at run time.
 
 ## use: an app in several `.contract` files
-names: import, imports, export, exports, require, include, multiple files, several files, split
+names: import, imports, export, exports, require, include, multiple files, several files, split, by platform, platform-specific file
 
 A file's names are its own declarations and those its `use` lines list: `use A, B as C from
 "./file.contract"`. Any component, shape, `fn`, style, keyframes or timeline can be named;
@@ -1583,6 +1885,15 @@ component App
   view
     Tag(label="New")
 ```
+
+`use Sections from "./sections.contract" by platform` lets one target load its own file: a
+build for iOS reads `sections.ios.contract` when it exists beside the named file, and
+`sections.contract` when it does not. The suffix is `ios`, `macos`, `tvos`, `android`, `web`,
+`linux` or `windows`; a check without a target reads the named file. Only the chosen file's own
+`use` lines load, so another target needs no stub for a `local/` package it does not use. The
+named file must exist. Its components are the interface: the chosen file declares each one the
+line names with the same props, callbacks and slot, and may add a prop that has a default. Put
+shared types and functions in a file both `use`.
 
 More: docs/contract-grammar.md (`use`, its paths and packages)
 
@@ -1620,6 +1931,49 @@ component TypingRow
 ```
 
 More: docs/contract-grammar.md (members files)
+
+## camera: the live camera, and reading a QR code or barcode
+names: qr, qr code, qr-code, qrcode, barcode, barcodes, scan, scanner, webcam, take a picture, getUserMedia, media.camera
+
+Contract has no camera tag. A camera is a native module in the app.
+
+- For a live picture on iOS, macOS and the web, run `exact module install camera`. It adds
+  `requestCamera()` and the view `camera-preview` as `local/camera`.
+- To read a QR code or barcode from the live picture, copy `modules/camera` from
+  `apps/stocktake`. It works on iOS, macOS, Android, the web and Linux, and also needs the
+  libraries that the README there names.
+- To read codes from the bytes of a picture on iOS and macOS, run
+  `exact module install scanner` and call `readBarcodes(image=)`.
+- To show a QR code, copy `modules/labels` from `apps/stocktake`.
+
+List the grant `media.camera` in `app.json`, and a sentence for `NSCameraUsageDescription`
+under `apple.permissions`. On Android, also list `android.permission.CAMERA`.
+
+```text
+use { requestCamera, camera-box } from "local/camera"
+
+component App
+  state live = false
+  state code = ""
+  mutation allowed as shape bool then opened
+  action scan
+    send allowed = requestCamera()
+  action opened
+    live = allowed ?? false
+  action scanned(value: string)
+    code = value
+    live = false
+  action unavailable(reason: string)
+    live = false
+  view
+    column
+      button "Scan" press=scan
+      if live
+        camera-box width="100%" height=300 scanned=scanned unavailable=unavailable presentationFailed=unavailable
+      text code
+```
+
+More: docs/examples/stocktake, modules/AUTHORING.md (Install a device module)
 
 ## svg: a vector drawing (an icon, a chart, a QR code)
 names: Svg, vector, SvgXml, Path, Circle, Rect, drawing
@@ -1705,11 +2059,13 @@ its first box pads `var(--exact-safe-area-inset-top)` itself. Names starting wit
 See https://exact.expo.dev/docs/reference/pitfalls/layout#a-safe-area-inset-is-zero-inside-a-route
 and https://exact.expo.dev/docs/learn/styles#safe-areas-and-layout-regions
 
-## var: a design token by CSS's `var(--name)`, and a stylesheet's custom properties
+## var: read an element's custom property or a design token
 names: var(), custom-property, custom-properties, tokens.css
 
-Write `--slider-progress=progress` on a built-in element that takes styles to publish a
-CSS custom property to a web stylesheet or the DOM. Children inherit it. Put it on `svg`
+Write `--slider-progress=progress` on a built-in element that takes styles. On every host,
+`var(--slider-progress)` reads the nearest declaration on the element itself or an ancestor.
+A slot's content sees the declarations around the slot. The web also publishes the
+property to stylesheets and the DOM. Put it on `svg`
 itself for SVG content. On an app-owned native view, `--accent` is a module prop.
 Use lowercase letters, digits and hyphens after `--`. Exact reserves `--exact-*`,
 `--x-*`, `--route-width`, `--sheet-width`,
@@ -1717,14 +2073,34 @@ Use lowercase letters, digits and hyphens after `--`. Exact reserves `--exact-*`
 blocks can nest up to 64 levels. A string can supply units such as `"42%"`. Numbers
 have no unit. Both can be optional, and `none` or `""` removes the declaration.
 Choose the value on the element, outside style, media and state blocks.
-Native hosts check the declaration and omit it from the plan.
+For example, the grid line below is one pixel wide during a drag.
 
-`var(--name)` in a style row is the token `name` of the app's design (`app.forma`, or a root
-`theme`), and compiles exactly as writing `name` does: folded, or on the web `var(--x-name)`
-where the token varies by an app mode. It is the build's reference, not the browser's: no
-stylesheet redefines it, and every host draws it. A name the design lacks is refused, naming
-the tokens the row could take, whether or not a fallback is written, so a misspelt name never
-ships the fallback; a declared name's fallback is ignored and warned (`forma-var-fallback`).
+```contract
+component App
+  state dragging = true
+  view
+    box --image-cropper-dragging=`${dragging ? 1 : 0}px`
+      box position="absolute" top=0 bottom=0 width="var(--image-cropper-dragging)"
+```
+
+A declaration reads names where it is written. To refer to another property,
+write the reference in a string literal, as in `--fill="var(--slider-progress)"` or
+`--fill="calc(var(--slider-progress) + 1px)"`. Exact refuses cycles, and a reference inside
+a computed value such as `? :` when a style row reads the property.
+
+Read an element property in the style row itself, or pass `"var(--slider-progress)"` as a
+component argument or prop default: the row that uses the prop reads it. A `derive`, state,
+function, `let` or `for` has no element to read it from, so Exact refuses a row that gets the
+reference from one. Text that no style row uses is left as written.
+
+When a declaration yields `none` or `""`, lookup continues
+outward, then tries a design token, then the fallback in
+`var(--slider-progress, 0%)`. With no value left the row clears. A name declared only
+in another branch needs a fallback or a token. Exact refuses a name that the app
+never declares, even with a fallback, to catch misspellings.
+
+A design token comes from `app.forma` or a root `theme`. A token alone compiles
+as its bare name does. Exact warns about its unused fallback (`forma-var-fallback`).
 
 ```contract
 theme
@@ -1751,22 +2127,29 @@ More: docs/recipes/forma.md, docs/recipes/theme.md
 ## media: a layout by width, where CSS has `@media`
 names: @media, responsive, media-query, media-queries, breakpoint, breakpoints, matchMedia, container-query
 
-There is no `@media` rule. Most layouts by width need none, as in CSS: a grid of
+A `style` or an element takes `@media (min-width: 640px):` and `@media (max-width: 480px):` with
+the rows for that window width, bounds included. An element's own attributes win over its style's
+`@media` rows. Many layouts need none, as in CSS: a grid of
 `repeat(auto-fill, minmax(min(100%, 12rem), 1fr))` columns, or flex items that wrap at a basis
-(`flex-wrap="wrap"` and `flex="1 1 280px"`), fit as many columns as the width holds. To choose by
-width, read the viewport and branch: `viewport.width >= 640` is `@media (width >= 640px)`. A
-rendered page that compares it carries the comparison as a media query, so a page waiting for the
-reader wakes where the width differs.
+(`flex-wrap="wrap"` and `flex="1 1 280px"`), fit as many columns as the width holds. To show
+other elements by width, read the viewport and branch: `viewport.width >= 640` is
+`@media (width >= 640px)`. A rendered page that compares it carries the comparison as a media query,
+so a page waiting for the reader wakes where the width differs.
 
 ```contract
 type Viewport = {
   width: number,
 }
 
+style Page
+  gap=16 padding=16
+  @media (max-width: 480px)
+    padding=8
+
 component App
   resource viewport = exactViewport() as shape Viewport
   view
-    column gap=16 padding=16
+    column class=Page
       column display="grid" grid-template-columns="repeat(auto-fill, minmax(min(100%, 12rem), 1fr))" gap=12
         for n in ["Bulbasaur", "Ivysaur", "Venusaur"] key=n
           text n testId=`card-${n}`

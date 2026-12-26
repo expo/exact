@@ -56,6 +56,8 @@ fn dev_ios(app: &Path, sim: &str) -> Command {
         .env_remove("EXACT_TOOLCHAIN_ROOT")
         .env("EXACT_APPLE_TOOLS", app)
         .env("CARGO_NET_OFFLINE", "true")
+        // An empty Cargo cache refuses the resident host build without Xcode or the network.
+        .env("CARGO_HOME", app.join(".exact/cargo"))
         .args(["dev", "ios", "--sim", sim, "--json"]);
     dev
 }
@@ -69,13 +71,7 @@ fn dev_ios_once_reaches_the_resident_build_for_a_native_drop_target() {
     let saved = app.join(".exact/simulator");
     fs::write(&saved, "previous\n").unwrap();
 
-    // Stop at the resident host build without requiring Xcode or the network.
-    let cache = TempDir::new().unwrap();
-    let output = dev_ios(app, "probe")
-        .env("CARGO_HOME", cache.path())
-        .arg("--once")
-        .output()
-        .unwrap();
+    let output = dev_ios(app, "probe").arg("--once").output().unwrap();
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(3), "{result}");
     let finding = &result["findings"][0];
@@ -128,6 +124,7 @@ fn dev_ios_selects_a_simulator_for_the_meter_provider() {
         assert_eq!(output.status.code(), Some(3), "{result}");
         let message = result["findings"][0]["message"].as_str().unwrap();
         assert!(message.contains("simulator matches `missing`"), "{message}");
+        assert!(!app.join(".exact/dev-web").exists()); // No web build.
     }
 }
 
@@ -136,9 +133,9 @@ fn dev_ios_selects_a_simulator_for_the_meter_provider() {
 fn dev_ios_identifies_both_web_build_results() {
     let dir = dev_ios_fixture();
     let app = dir.path();
-    // A missing simulator ends the foreground command after the first web report.
+    // The iOS host build ends the foreground command after the first web report.
     let check = |report: &str| {
-        let output = dev_ios(app, "missing")
+        let output = dev_ios(app, "probe")
             .args(["--port", "0"])
             .output()
             .unwrap();
@@ -854,140 +851,6 @@ fn mobile_plans_admit_the_source_without_running_a_builder() {
 }
 
 #[test]
-fn mobile_refuses_missing_producers_and_empty_pushes() {
-    let dir = TempDir::new().unwrap();
-    make_app(dir.path());
-    for args in [
-        "build android",
-        "build android --release",
-        "push",
-        "push --profile app-store",
-        "push --stage",
-        "push --candidate app.json",
-        "push --check --candidate app.json",
-        "push --check --recovery app.json",
-    ] {
-        let env = mobile(dir.path(), args, true);
-        assert_ne!(env["verdict"], "pass", "{args}: {env}");
-        assert_ne!(env["exit_code"], 4);
-        assert!(env["result"].is_null());
-    }
-}
-
-#[test]
-fn store_input_needs_an_independent_approval_and_matching_profile() {
-    let dir = TempDir::new().unwrap();
-    make_app(dir.path());
-    for args in [
-        "android --release --profile play --store-input prepared",
-        "android --release --profile play --expect abc",
-        "ios --release --profile app-store --store-input prepared --expect abc --unsigned",
-        "web --store-input prepared --expect abc",
-        "android --release --profile direct --store-input prepared --expect abc",
-    ] {
-        let env = mobile(dir.path(), &format!("build {args} --plan"), false);
-        assert_ne!(env["verdict"], "pass", "{args}: {env}");
-        assert_ne!(env["exit_code"], 4);
-        assert!(
-            env["findings"][0]["message"]
-                .as_str()
-                .unwrap()
-                .contains("--store-input"),
-            "{env}"
-        );
-    }
-}
-
-#[test]
-fn release_is_read_only_until_approval_and_a_fresh_destination() {
-    let dir = TempDir::new().unwrap();
-    make_app(dir.path());
-    for platform in ["android", "ios"] {
-        let command = format!("release {platform}");
-        let report = mobile(dir.path(), &command, false);
-        assert_eq!(report["verdict"], "pass", "{report}");
-        assert_eq!(report["result"]["target"], platform);
-        assert_eq!(report["result"]["state"], "inspection");
-        assert_eq!(report["result"]["signed"], false);
-        assert!(report["result"]["store"]["blockers"].is_array());
-        for flags in ["--out result", "--store-input source", "--expect abc"] {
-            let refused = mobile(dir.path(), &format!("{command} {flags}"), false);
-            assert_ne!(refused["verdict"], "pass", "{refused}");
-            assert_ne!(refused["exit_code"], 4, "{refused}");
-        }
-        assert!(!dir.path().join("result").exists());
-    }
-}
-
-#[test]
-fn release_stages_an_approved_export_without_signing_or_uploading() {
-    let dir = TempDir::new().unwrap();
-    let app = dir.path().join("app");
-    let export = dir.path().join("export");
-    fs::create_dir(&app).unwrap();
-    fs::create_dir(&export).unwrap();
-    make_app(&app);
-    let blob = b"approved package";
-    let mut files = serde_json::Map::new();
-    for name in ["app.ipa", "symbols.zip"] {
-        fs::write(export.join(name), blob).unwrap();
-        files.insert(
-            name.into(),
-            serde_json::json!({"bytes":blob.len(),"sha256":sha256_hex(blob)}),
-        );
-    }
-    let receipt = serde_json::to_vec(&serde_json::json!({
-        "platform":"ios", "product":"ios-archive", "schema":1, "rehearsal":false,
-        "id":"com.exact.hello", "version":"1.0", "build":"2", "team":"ABCDEFGHIJ",
-        "certificate":"a".repeat(64), "files":files,
-    }))
-    .unwrap();
-    fs::write(export.join("receipt.json"), &receipt).unwrap();
-    let destination = ios_destination("com.exact.hello");
-    fs::write(dir.path().join("destination.json"), destination.to_string()).unwrap();
-    let run = |flags: &str| -> serde_json::Value {
-        let output = Command::new(exact_bin())
-            .current_dir(&app)
-            .args([
-                "release",
-                "ios",
-                "--json",
-                "--expect",
-                &sha256_hex(&receipt),
-            ])
-            .args(flags.split_whitespace())
-            .output()
-            .unwrap();
-        serde_json::from_slice(&output.stdout).unwrap()
-    };
-    let flags = "--eas ../destination.json --from-export ../export";
-    for bad in [
-        "--from-export ../export",
-        "--eas ../destination.json",
-        &format!("{flags} --store-input ../export"),
-        &format!("{flags} --build-number 3"),
-    ] {
-        let refused = run(&format!("{bad} --out ../submit"));
-        assert_ne!(refused["verdict"], "pass", "{refused}");
-    }
-    let check = run(flags);
-    assert_eq!(check["result"]["state"], "inspection", "{check}");
-    assert_eq!(check["result"]["store"]["ready"], true);
-    assert!(!dir.path().join("submit").exists());
-    let stage = format!("{flags} --out ../submit");
-    let result = run(&stage);
-    assert_eq!(result["result"]["state"], "handoff", "{result}");
-    assert_eq!(result["result"]["signed"], false);
-    assert_eq!(result["artifacts"].as_array().unwrap().len(), 4);
-    assert_eq!(
-        result["result"]["store"]["argv"][6],
-        "--no-auto-testflight-setup"
-    );
-    assert_eq!(fs::read(dir.path().join("submit/app.ipa")).unwrap(), blob);
-    assert_ne!(run(&stage)["verdict"], "pass");
-}
-
-#[test]
 fn seeded_device_requires_external_signing_before_publication() {
     let app = TempDir::new().unwrap();
     let pack = TempDir::new().unwrap();
@@ -1295,6 +1158,8 @@ mod data_actor;
 
 #[path = "build_ios/protocol.rs"]
 mod protocol;
+#[path = "build_ios/release.rs"]
+mod release;
 
 fn frame_health_app(dir: &Path, mode: &str) {
     fs::write(
@@ -1377,6 +1242,64 @@ fn frame_health_selects_a_standalone_link_only_for_core() {
             assert!(err.outcome().findings[0].message.contains("frame_health"));
         }
     }
+}
+
+#[test]
+fn an_account_collection_needs_a_standalone_ios_link() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    let notes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/release");
+    for name in ["app.contract", "app.json"] {
+        fs::copy(notes.join(name), dir.join(name)).unwrap();
+    }
+    let plan = |args: &str| mobile(dir, &format!("build ios --plan {args}"), false);
+    for sdk in ["simulator", "device --unsigned"] {
+        let build = plan(&format!("--sdk {sdk}"));
+        assert_eq!(build["exit_code"], 0, "{build}");
+        assert_eq!(build["result"]["build_mode"], "local-xcode");
+        assert_eq!(build["findings"], serde_json::json!([]));
+    }
+    // A plain check also serves a store build, so it asks for no standalone link.
+    let checked = mobile(dir, "check ios --sdk device", false);
+    assert_eq!(checked["exit_code"], 0, "{checked}");
+    // No prebuilt host links sign-in, so naming one is refused before a build.
+    make_host_pack(&dir.join("pack"), SdkTarget::Simulator);
+    for verb in ["check", "build"] {
+        let args = format!("{verb} ios --host-pack pack --sdk simulator");
+        let packed = mobile(dir, &args, false);
+        assert_eq!(packed["exit_code"], 1, "{packed}");
+        let message = packed["findings"][0]["message"].as_str().unwrap();
+        assert!(message.contains("auth needs a standalone iOS"), "{message}");
+    }
+
+    // The app can carry a watch app, which gets no state from it.
+    let manifest = fs::read_to_string(dir.join("app.json")).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    let watch = "component Wrist\n  view\n    text \"Notes\"\n";
+    fs::write(dir.join("watch.contract"), watch).unwrap();
+    manifest["watch"] = serde_json::json!({"source": "watch.contract", "component": "Wrist"});
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    let build = plan("--sdk simulator");
+    assert_eq!(build["exit_code"], 0, "{build}");
+    let mut synced = manifest.clone();
+    synced["watch"]["sync"] = serde_json::json!({"state": ["selected"]});
+    fs::write(dir.join("app.json"), synced.to_string()).unwrap();
+    for refused in [mobile(dir, "check ios", false), plan("--sdk simulator")] {
+        assert_eq!(refused["exit_code"], 1, "{refused}");
+        let message = refused["findings"][0]["message"].as_str().unwrap();
+        assert!(message.contains("remove watch.sync"), "{message}");
+    }
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+
+    // Without its account partition the app is refused as `exact check ios` refuses it.
+    let source = fs::read_to_string(dir.join("app.contract")).unwrap();
+    let shared = source.replace("  partition account keep-sealed\n", "");
+    assert_ne!(shared, source);
+    fs::write(dir.join("app.contract"), shared).unwrap();
+    let refused = plan("--sdk simulator");
+    assert_eq!(refused["exit_code"], 1, "{refused}");
+    let message = refused["findings"][0]["message"].as_str().unwrap();
+    assert!(message.contains("account"), "{message}");
 }
 
 #[test]

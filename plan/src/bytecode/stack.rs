@@ -559,6 +559,11 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                     stack.truncate(stack.len().checked_sub(n as usize)?);
                     continue;
                 }
+                #[cfg(exact_send_keys)]
+                Op::SendKey if TRACE => {
+                    stack.pop()?;
+                    continue;
+                }
                 Op::Refresh | Op::RetryResource | Op::MoreResource if TRACE => continue,
                 Op::NativeProps if TRACE => {
                     stack.truncate(stack.len().checked_sub(2 * arg as usize)?);
@@ -685,7 +690,8 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                         | Stdlib::SharedFiles
                         | Stdlib::ElementFromPoint
                         | Stdlib::ElementsFromPoint
-                        | Stdlib::QuerySelectorAll => return None,
+                        | Stdlib::QuerySelectorAll
+                        | Stdlib::ScrollMetrics => return None,
                         _ => {}
                     }
                     self.call(plan, call, &mut stack)?
@@ -761,6 +767,11 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                     (Optional, Failure)
                 }
                 Op::PendingMutation | Op::FailedMutation if producer => (Bool, Plain),
+                #[cfg(exact_send_keys)]
+                Op::PendingKey if producer => {
+                    stack.pop()?;
+                    (Bool, Plain)
+                }
                 Op::Field if !producer && target => return None,
                 _ => {
                     let next = ops.peek()?.as_ref().ok()?;

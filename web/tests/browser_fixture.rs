@@ -142,7 +142,7 @@ fn layout_defaults_site(site: &std::path::Path) {
 :where(#mount [data-testid=embed-heading]){{margin-block:12px}}
 :where(#mount [data-testid=embed-button]){{box-sizing:border-box}}
 :where(#mount [data-testid=spaced]){{margin-block:32px}}
-</style><div id="mount"><h2 id="ordinary" data-layout="h">Ordinary HTML</h2>{fragment}</div>"#
+</style><h2 id="ordinary" data-layout="h">Ordinary HTML</h2><div id="mount">{fragment}</div>"#
             ),
         )
         .unwrap();
@@ -719,12 +719,12 @@ fn seeded_exact_render_admission() {
         exact_static_web::build(&support::options(&app, &temp.path().join("control"))).exit_code,
         0
     );
-    // PressScale is Behaviour: it needs the host's held-press state.
+    // PressOpacity is Behaviour: it needs the host's held-press state.
     std::fs::write(
         app.join("app.contract"),
         source.replace(
             "text \"Hello world\"",
-            "text \"Hello world\"\n      :active\n        scale=0.9",
+            "text \"Hello world\" -exact-press-opacity=0.9",
         ),
     )
     .unwrap();
@@ -734,7 +734,7 @@ fn seeded_exact_render_admission() {
     let refusal = &result.findings[0];
     assert_eq!(refusal.id, "web.static-required");
     assert!(
-        refusal.message == "The web publisher cannot emit the press_scale style",
+        refusal.message == "The web publisher cannot emit the press_opacity style",
         "{refusal:?}"
     );
     assert_eq!(

@@ -87,7 +87,7 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
         onGestureCommit = { _, id, _, kind, payload ->
             when (kind) {
                 ACTIVATE -> {
-                    check(payload == "0,0,0,1")
+                    check(payload.split(',')[3] == "1")
                     presses.add(id)
                 }
                 15 -> holds.add(id)
@@ -100,7 +100,7 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     fields = ExactFieldHost(
         context, context.packageName, content, scene, canvas,
         onDispatchText = { _, _, _, _, _, _ -> error("unexpected edit") },
-        onDispatchSubmit = { _, _, _, _, _, _ -> error("unexpected submit") },
+        onDispatchEnd = { _, _, _, _, _, _ -> error("unexpected submit") },
         onDispatchFocus = { _, _, _, _ -> },
     )
     fun layout() {

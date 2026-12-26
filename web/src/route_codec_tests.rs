@@ -23,15 +23,9 @@ component App:
     // in the shared list, which would admit the home query on the item route.
     spec.shared_queries.clear();
     // Exercise two destination parameters bound to the same source capture.
-    spec.redirects.push(StaticRedirect {
-        from_pattern: "/legacy/:oldId".into(),
-        to_route: "item".into(),
-        param_map: vec![
-            ("id".into(), "oldId".into()),
-            ("offset".into(), "oldId".into()),
-        ],
-        status: 308,
-    });
+    let captures = [["id", "oldId"], ["offset", "oldId"]];
+    let redirect = json!([["legacy", ":oldId"], "item", captures, 308]);
+    spec.redirects.push(redirect);
     spec
 }
 
@@ -89,7 +83,8 @@ fn resolve_rich_url(
 #[test]
 fn browser_urls_keep_pluses_distinct_from_encoded_spaces() {
     let mut spec = rich_codec_spec();
-    spec.routes[0].types.remove("tab").unwrap();
+    let types = spec.routes[0].row["types"].as_object_mut().unwrap();
+    types.remove("tab").unwrap();
     let raw = "/?tab=a+b%2Bc%20d";
     let result = eval_js_codec(&emit_codec(&spec), &[(raw, true), (raw, false)]);
     assert_eq!(result[0]["url"], "/?tab=a%2Bb%2Bc%20d");
@@ -112,14 +107,7 @@ console.log(JSON.stringify(out));
 "#,
         cases_json = serde_json::to_string(cases).unwrap(),
     );
-    let output = crate::tests::bun::run(&script);
-    assert!(
-        output.status.success(),
-        "bun failed: {}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout).expect("json output from bun")
+    serde_json::from_slice(&crate::tests::run_js(&script)).expect("json output from bun")
 }
 
 #[test]
@@ -145,6 +133,9 @@ fn compiled_codec_matches_location_for_fragments_typed_params_scoped_queries_and
         ("/?tab=bad", false),
         ("/items/1/2?tab=Open", false),
         ("/items/1/2?tab=Open", true),
+        ("/items/1/2?_gl=1*a&mode=Read&_=%ZZ&_ga&_contextual=1", true),
+        ("/items/1/2?_context=%2F", true),
+        ("/items/1/2?_outlet.side=%2F", true),
         ("/legacy/99?mode=Read#jump", false),
         ("/legacy/notanumber", false),
         ("/admin/users?role=Staff#row-1", false),
@@ -242,12 +233,7 @@ s0 = true;
 if (routeAdmit(page) !== page) throw Error('admit');
 "#
         );
-        let result = crate::tests::bun::run(&script);
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+        crate::tests::run_js(&script);
     }
 }
 
@@ -312,7 +298,8 @@ component NotFound:
     assert!(spec.has_route_scoped_queries());
     assert_eq!(spec.redirects.len(), 1);
     assert_eq!(plan.route_guards.len(), 1);
-    assert_eq!(spec.identity_queries, vec!["rev".to_string()]);
+    let note = spec.routes.iter().find(|r| r.name == "note").unwrap();
+    assert_eq!(note.row["idQ"], json!([["rev", ""]]));
 
     let codec_js = emit_for_plan(&plan);
     let reached = crate::resource::slots(&plan);
@@ -372,14 +359,8 @@ console.log(JSON.stringify({{
 }}));
 "#
     );
-    let output = crate::tests::bun::run(&guard_script);
-    assert!(
-        output.status.success(),
-        "bun failed: {}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let res: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let res: serde_json::Value =
+        serde_json::from_slice(&crate::tests::run_js(&guard_script)).unwrap();
     assert_eq!(res["pureWhenSignedOut"]["route"], "note");
     assert_eq!(res["pureWhenSignedOut"]["url"], "/notes/42");
     assert_eq!(res["blocked"]["route"], "login");
@@ -474,14 +455,8 @@ console.log(JSON.stringify({{ v1, frag1, v1Same, frag2, v1NewRev, v2, depthBefor
     );
     let session_script =
         format!("const openSession = {session_script}; openSession('/notes/1'); openSession('/');");
-    let out2 = crate::tests::bun::run(&session_script);
-    assert!(
-        out2.status.success(),
-        "bun session failed: {}{}",
-        String::from_utf8_lossy(&out2.stdout),
-        String::from_utf8_lossy(&out2.stderr)
-    );
-    let sres: serde_json::Value = serde_json::from_slice(&out2.stdout).unwrap();
+    let sres: serde_json::Value =
+        serde_json::from_slice(&crate::tests::run_js(&session_script)).unwrap();
     assert_eq!(sres["frag1"], "h1");
     assert_eq!(
         sres["v1Same"], sres["v1"],
@@ -521,7 +496,7 @@ fn tabs_without_query_keys_encode_just_the_checked_context() {
         ("/items/7", false),
         ("/items/7?_context=%2F", false),
         ("/items/7?_context=%2Fother#part", false),
-        ("/items/7?extra=1&_context=%2Fother", true),
+        ("/items/7?_gl=1&_ga&_context=%2Fother", true),
         ("/items/7?extra=1", false),
         ("/items/7?id=8", false),
         ("/items/7?_context=%2F&_context=%2Fother", false),
@@ -602,14 +577,8 @@ console.log(JSON.stringify(out));
 "#,
         cases_json = serde_json::to_string(&cases).unwrap()
     );
-    let out = crate::tests::bun::run(&script);
-    assert!(
-        out.status.success(),
-        "bun difftest failed: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let js_results: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    let js_results: Vec<serde_json::Value> =
+        serde_json::from_slice(&crate::tests::run_js(&script)).unwrap();
     for (raw, js_res) in cases.iter().zip(&js_results) {
         let rust_res = crate::routes::address(&plan, raw);
         match (rust_res, js_res.get("ok").and_then(|v| v.as_str())) {
@@ -755,12 +724,7 @@ const edits = [];
 "#
         ));
     }
-    let output = crate::tests::bun::run(&script);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&script);
 }
 
 #[test]
@@ -850,14 +814,7 @@ console.log(JSON.stringify({{
 }}));
 }})();"#,
     );
-    let out = crate::tests::bun::run(&script);
-    assert!(
-        out.status.success(),
-        "bun fallback test failed: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let res: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let res: serde_json::Value = serde_json::from_slice(&crate::tests::run_js(&script)).unwrap();
     assert_eq!(res["bootUrl"], "/login");
     assert_eq!(res["genBefore"], "0");
     assert_eq!(res["staged"], serde_json::json!(["0", false]));
@@ -880,7 +837,7 @@ console.log(JSON.stringify({{
 fn numbered_queries_preserve_values_and_keep_other_names_closed() {
     let mut spec = rich_codec_spec();
     spec.shared_queries.push("tag".into());
-    spec.numbered_queries.push("tag".into());
+    spec.options.numbered_queries.push("tag".into());
     let js = emit_codec(&spec);
     let cases = [
         ("/?tag-327=%26&tag-1=one", true),
@@ -923,12 +880,7 @@ try{routePathname(item,{id:'new'});}catch(error){refused=error;}
 if(refused?.reason!=='UnknownRoute'||refused.detail!=='item')throw Error('shadowed destination');
 "#,
     );
-    let output = crate::tests::bun::run(&js);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&js);
 }
 
 #[test]
@@ -951,7 +903,7 @@ component App:
     let plain_params = super::super::location_params(&plain_plan);
     let plain_rows = super::super::location_rows(&plain_plan, &plain_params);
     assert!(exact_location::Routes::new(&plain_rows).is_err());
-    assert!(!CodecSpec::from_plan(&plain_plan).reserve_literals);
+    assert!(!CodecSpec::from_plan(&plain_plan).options.reserve_literals);
     assert!(!emit_for_plan(&plain_plan).contains("reservedPaths"));
 
     // With web_routes.reserved_literals enabled, literal wins its exact URL, shadowed capture
@@ -959,7 +911,7 @@ component App:
     // shadowed ancestor for /items/new/edit while keeping it for /items/newer/edit).
     let mut plan = Plan::new(&compiled);
     read_options(&mut plan, &json!({"web_routes":{"reserved_literals":true}})).unwrap();
-    assert!(CodecSpec::from_plan(&plan).reserve_literals);
+    assert!(CodecSpec::from_plan(&plan).options.reserve_literals);
     let params = super::super::location_params(&plan);
     let rows = super::super::location_rows(&plan, &params);
     let table = exact_location::Routes::with_reserved_literals(&rows, []).unwrap();
@@ -1037,13 +989,7 @@ console.log(JSON.stringify({
 }));
 "#,
     );
-    let output = crate::tests::bun::run(&js);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let parsed: Json = serde_json::from_slice(&output.stdout).unwrap();
+    let parsed: Json = serde_json::from_slice(&crate::tests::run_js(&js)).unwrap();
     let to_pairs = |key: &str| -> Vec<(String, String)> {
         parsed[key]
             .as_array()
@@ -1100,12 +1046,7 @@ try{routePathname(category,{category:'bookmarks'});}catch(error){refused=error;}
 if(refused?.reason!=='UnknownRoute'||refused.detail!=='category')throw Error('shadowed destination');
 "#,
     );
-    let output = crate::tests::bun::run(&js);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&js);
 }
 
 #[test]
@@ -1339,12 +1280,7 @@ async function check(patterns,rows,open,construct,cases){
             json!(cases)
         ));
     }
-    let output = crate::tests::bun::run(&js);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&js);
     println!(
         "{accepted} accepted and {refused} refused tables, {} paths each",
         urls.len()

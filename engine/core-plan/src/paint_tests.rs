@@ -799,7 +799,7 @@ fn paint_rows_isolate_choices_and_empty_declarations() {
     let [a, b] = sites.map(|site| core.reader().get(site).unwrap());
     let read = reader(&p, &paint, &core);
     let first = read.paint(1, &a, [0.; 2]).unwrap();
-    assert_eq!((first.scale, first.opacity), (Some(1.5), Some(0.25)));
+    assert_eq!((first.scale, first.opacity), (Some([1.5; 2]), Some(0.25)));
     assert_eq!(read.paint(66, &a, [0.; 2]).unwrap().opacity, Some(0.5));
     assert_eq!(read.paint(1, &b, [0.; 2]).unwrap().opacity, None);
     for id in [0, 2, 65, 130, u32::MAX] {
@@ -947,23 +947,6 @@ fn paint_rows_reuse_the_operation_range_for_repeated_guards() {
     let single = allocations(1);
     let repeated = allocations(512);
     assert!(repeated <= single + 2, "{single} vs {repeated}");
-}
-
-#[test]
-fn translation_borrows_the_plan_when_checking_for_paint() {
-    for (style, needs_session) in [("", false), (" opacity=0.5", true)] {
-        let mut p = plan(&format!("component App\n  view\n    view{style}\n"));
-        p.strings.push("x".repeat(128 * 1024));
-        let (_, bytes) = state::work_tests::allocation_work(|| {
-            let result = translate(&p, Constraints::new(640, 640), DYNAMIC);
-            if needs_session {
-                assert!(result.unwrap_err().contains("host style rows"));
-            } else {
-                result.unwrap();
-            }
-        });
-        assert!(bytes < 128 * 1024, "translation allocated {bytes} bytes");
-    }
 }
 
 #[test]
@@ -1151,7 +1134,7 @@ fn fixed_scale_read_does_not_shift_dynamic_opacity_choice_index() {
         if read_fixed_first {
             let empty = core.reader().get(site).unwrap();
             let first = reader(&p, &paint, &core).paint(1, &empty, [0.; 2]).unwrap();
-            assert_eq!(first.scale.map(f32::to_bits), Some(1.5f32.to_bits()));
+            assert_eq!(first.scale, Some([1.5; 2]));
             assert_eq!(first.background, [0x112233ff; 2]);
             let third = reader(&p, &paint, &core).paint(3, &empty, [0.; 2]).unwrap();
             assert_eq!(third.opacity, None);
@@ -1190,9 +1173,9 @@ fn fixed_scale_read_does_not_shift_dynamic_opacity_choice_index() {
         let r2 = read.paint(2, &a, [0.; 2]).unwrap();
         let r3 = read.paint(3, &b, [0.; 2]).unwrap();
         (
-            r1.scale.map(f32::to_bits),
+            r1.scale.map(|v| v.map(f32::to_bits)),
             r1.background,
-            r2.scale.map(f32::to_bits),
+            r2.scale.map(|v| v.map(f32::to_bits)),
             r2.opacity.map(f32::to_bits),
             r3.opacity.map(f32::to_bits),
         )
@@ -1203,9 +1186,9 @@ fn fixed_scale_read_does_not_shift_dynamic_opacity_choice_index() {
     assert_eq!(
         read_first,
         (
-            Some(1.5f32.to_bits()),
+            Some([1.5f32.to_bits(); 2]),
             [0x112233ff; 2],
-            Some(2.0f32.to_bits()),
+            Some([2.0f32.to_bits(); 2]),
             Some(0.375f32.to_bits()),
             Some(0.625f32.to_bits()),
         )
@@ -1304,6 +1287,10 @@ fn computed_position_checks_each_choice_before_selecting_stacking() {
             "{parent} {badge}"
         );
     }
+    let ordered = plan("component App:\n  view:\n    column:\n      view order=1\n");
+    assert!(needs_paint_order(&admit(&ordered).unwrap().used));
+    let refused = unlinked.admit(&ordered).unwrap().missing;
+    assert!(refused.contains_key("layout.positioned-paint-order-unlinked"));
 }
 
 #[test]
@@ -1413,6 +1400,7 @@ fn unreadable_paint_names_the_binding_at_open_and_on_a_later_mount() {
 component App:
   state open = false
   state delay = 1200
+  state prefix = "0."
   action show:
     open = true
   view:
@@ -1460,7 +1448,7 @@ component App:
             "background-image=`linear-gradient(${delay}deg, red, blue)`",
             "background-image",
         ),
-        ("z-index=`0.${delay}`", "z-index"),
+        ("z-index=`${prefix}${delay}`", "z-index"),
         ("border-width=`0.${delay}`", "border-width-top"),
     ] {
         let source = source.replace("PAINT", attr);

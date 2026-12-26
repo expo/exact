@@ -10,6 +10,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 fn before(op: Opcode) -> &'static [u8] {
     use Opcode::*;
     match op {
+        SendKey | PendingKey => &[Unit as u8],
         StoreSlot | Some | Field | Concat | Eq | Map | Send | Command => &[Unit as u8, Unit as u8],
         Number | Bool | Str | None | Unit | LoadSlot | LoadDerive | LoadResource | LoadParam
         | LoadItem | LoadBound | Record | List | Add | Sub | Mul | Div | Rem | Neg | Ne | Lt
@@ -125,7 +126,7 @@ fn every_table_operand_traps_as_malformed_at_its_position() {
     let (failures, trapped) = failures(lower);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     // Three invalid values per indexed operand.
-    assert_eq!(trapped, 26 * 3);
+    assert_eq!(trapped, 28 * 3);
 }
 
 /// A function call inside a list callback takes its arguments from the

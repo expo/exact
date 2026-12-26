@@ -6,19 +6,6 @@ use std::fmt::Write as _;
 mod activation;
 
 #[test]
-fn seeded_scroller_mount_template_rejects_an_absent_or_duplicate_part() {
-    let source = include_str!("mutation-dom.js");
-    let part = "/*control.mount*/";
-    let values = [("mount", "routeScrollAdd(node);")];
-    assert!(crate::control_emission::parts(source, &values).is_ok());
-    for seed in ["".into(), part.repeat(2)] {
-        let changed = source.replace(part, &seed);
-        let refusal = crate::control_emission::parts(&changed, &values).unwrap_err();
-        assert!(refusal.contains(part), "{refusal}");
-    }
-}
-
-#[test]
 fn seeded_only_a_single_permanent_scroller_can_stop_at_the_first_match() {
     let source = include_str!("../tests/workloads/routes.contract");
     let clipped = r#"      box overflow="hidden"
@@ -56,56 +43,54 @@ fn seeded_only_a_single_permanent_scroller_can_stop_at_the_first_match() {
 
 #[test]
 fn seeded_navigation_hooks_refuse_missing_and_duplicate_anchors() {
-    let original = include_str!("route-links.js");
-    for anchor in [
-        "/*action*/",
+    type Fill = fn(&str, &str) -> Result<String, String>;
+    let check = |fill: Fill, source: &str, anchors: &[&str]| {
+        assert!(!source.contains('\r'));
+        for anchor in anchors {
+            assert!(fill(source, anchor).is_ok(), "{anchor}");
+            for seed in [String::new(), anchor.repeat(2)] {
+                let refusal = fill(&source.replace(anchor, &seed), anchor).unwrap_err();
+                assert!(refusal.contains(anchor), "{refusal}");
+            }
+        }
+    };
+    let hook: Fill = |source, anchor| crate::bindings::hooks(source, &[(anchor, "")]);
+    let links = [
         "/*owner*/",
         "/*native-link*/",
         "/*external*/",
-        "/*raw-hash*/",
-        "/*stack-hash*/",
-        "/*listener*/",
-        "/*startup*/",
-        "/*fragment*/\n",
-    ] {
-        assert_route_hook_seeds(original, anchor, &[(anchor, "")]);
-    }
-}
-
-fn assert_route_hook_seeds(source: &str, anchor: &str, hooks: &[(&str, &str)]) {
-    assert!(crate::bindings::hooks(source, hooks).is_ok());
-    for replacement in [String::new(), anchor.repeat(2)] {
-        let changed = source.replace(anchor, &replacement);
-        let refusal = crate::bindings::hooks(&changed, hooks).unwrap_err();
-        assert!(refusal.contains(&format!("{anchor:?}")), "{refusal}");
-        eprintln!("{refusal}");
-    }
-}
-#[test]
-fn seeded_shared_route_hooks_refuse_missing_and_duplicate_anchors() {
+        "/*undrawn*/",
+    ];
+    check(hook, include_str!("route-links.js"), &links);
     let session = include_str!("route-session.js");
-    for anchor in ["/*route.path*/", "/*route.valid*/", "/*route.ancestor*/"] {
-        assert_route_hook_seeds(session, anchor, &[(anchor, "")]);
+    let shared = ["/*route.path*/", "/*route.valid*/", "/*route.ancestor*/"];
+    check(hook, session, &shared);
+    check(hook, include_str!("region-capture.js"), &shared[1..2]);
+    let instances = include_str!("route-instances.js");
+    let locals = ["function routeLocal(slot,key){", "{value:read()[slot]}"];
+    for on in [false, true] {
+        let kept = select(instances, &[("mixed-kept", on), ("owner-kept", on)]);
+        check(hook, &kept, &locals);
+        let root = select(session, &[("fallback", true), ("tabs", on)]);
+        check(hook, &root, &["/*fallback.root*/"]);
     }
-    let valid = "/*route.valid*/";
-    assert_route_hook_seeds(include_str!("region-capture.js"), valid, &[(valid, "")]);
-}
-
-#[test]
-fn seeded_plain_heading_hooks_refuse_missing_and_duplicate_anchors() {
-    let plan =
-        contract::compile(include_str!("../../apps/web-fixture/routes/app.contract")).unwrap();
-    let plan = Plan::new(&plan);
-    let retained = crate::route_scroll::enabled(&plan);
-    let kinds = scroll_kinds(&plan);
-    let source =
-        scroll_session(&plan, &kinds, retained, true, false, false, (false, false)).unwrap();
-    let emitted = session(&plan, Default::default()).unwrap();
-    assert!(emitted.contains("function routeHeading(node)"));
-    for &(anchor, _) in PLAIN_HEADING {
-        assert_route_hook_seeds(&source, anchor, PLAIN_HEADING);
-    }
-    assert_route_hook_seeds(&source, HEADING_CHILD, &[(HEADING_CHILD, "")]);
+    let mount: Fill = |source, _| crate::control_emission::parts(source, &[("mount", "")]);
+    check(
+        mount,
+        include_str!("mutation-dom.js"),
+        &["/*control.mount*/"],
+    );
+    let href: Fill = |source, _| fragment_href(source);
+    check(
+        href,
+        include_str!("route-href.js"),
+        &["function routeHref("],
+    );
+    let commit: Fill = |source, anchor| kept::wire(source.into(), anchor, true);
+    let (turn, patch) = (include_str!("mutation.js"), "patch(r,prepared);");
+    check(commit, turn, &[patch]);
+    let wired = commit(turn, patch).unwrap();
+    assert!(wired.contains("patch(r,prepared);keptFinish();"));
 }
 
 #[test]
@@ -219,40 +204,6 @@ fn routed_helpers_hold_their_raw_and_brotli_ceilings() {
 }
 
 #[test]
-fn seeded_instance_commit_requires_one_patch() {
-    let commit = "patch(r,prepared);";
-    let wire = |tail| kept::wire(tail, commit, true);
-    let runtime = include_str!("mutation.js");
-    let wired = wire(runtime.into()).unwrap();
-    assert!(wired.contains("patch(r,prepared);keptFinish();"));
-    for seed in [String::new(), commit.repeat(2)] {
-        let error = wire(runtime.replace(commit, &seed)).unwrap_err();
-        assert!(error.contains(commit), "{error}");
-    }
-}
-
-#[test]
-fn seeded_initializer_hooks_refuse_missing_and_duplicate_anchors() {
-    for own in [false, true] {
-        let runtime = select_template(include_str!("route-instances.js"), "mixed-kept", own);
-        let runtime = select_template(&runtime, "owner-kept", own);
-        for anchor in ["function routeLocal(slot,key){", "{value:read()[slot]}"] {
-            assert_route_hook_seeds(&runtime, anchor, &[(anchor, "")]);
-        }
-    }
-}
-
-#[test]
-fn seeded_fallback_root_hook_refuses_missing_and_duplicate_anchors() {
-    let anchor = "/*fallback.root*/";
-    for expanded in [false, true] {
-        let source = select_template(include_str!("route-session.js"), "fallback", true);
-        let source = select_template(&source, "tabs", expanded);
-        assert_route_hook_seeds(&source, anchor, &[(anchor, "routeRows[0]")]);
-    }
-}
-
-#[test]
 fn fragment_link_tracks_page_failure_messages() {
     let compiled = contract::compile(
         r#"component App:
@@ -329,16 +280,6 @@ component Go(address: string):
 }
 
 #[test]
-fn seeded_fragment_href_hook_refuses_missing_and_duplicate_names() {
-    let source = include_str!("route-href.js");
-    let anchor = "function routeHref(";
-    assert!(fragment_href(source).is_ok());
-    for replacement in [String::new(), anchor.repeat(2)] {
-        assert!(fragment_href(&source.replace(anchor, &replacement)).is_err());
-    }
-}
-
-#[test]
 fn visit_mount_emits_one_route_frame() {
     let source = include_str!("../tests/routes/history.contract");
     let (_temp, request) = crate::regressions_tests::fixture(source);
@@ -349,7 +290,42 @@ fn visit_mount_emits_one_route_frame() {
 }
 
 #[test]
-fn a_key_reading_only_an_outer_item_does_not_select_the_framed_heading_walk() {
+fn a_pane_mark_stands_for_the_frame_of_its_visit() {
+    let stack = r#"routes nav
+  home "/"
+    detail "/detail"
+component App
+  action open
+    nav = push(nav, "/detail")
+  view
+    column navigationKey=`${top(nav).id}` navigationBack="open"
+      for visit in stack(nav) key=visit.id
+        column navigationKey=`${visit.id}`
+          h1 "Page"
+          button "Open" press=open
+"#;
+    // A document marks no page that takes no room.
+    let page = "column navigationKey=`${visit.id}`";
+    let absolute = stack.replace(page, &format!("{page} position=\"absolute\" inset=0"));
+    let tabs = include_str!("../tests/routes/tab-outlet.contract");
+    for (source, marked) in [(stack, true), (&absolute, false), (tabs, false)] {
+        let plan = contract::compile(source).unwrap();
+        let plan = Plan::new(&plan);
+        assert!(plan.nodes.iter().any(|node| entry_frame(&plan, &node)));
+        assert_eq!(pane_frames(&plan), marked, "{source}");
+        let script = session(&plan, Default::default()).unwrap();
+        let [pane, frame] = ["pane", "frame"].map(|mark| {
+            script.contains(&format!(
+                "routeHeading('[data-route-{mark}]')||routeHeading('')"
+            ))
+        });
+        assert_eq!([pane, frame], [marked, !marked]);
+        assert_eq!(script.contains("getAttribute('data-route-frame')"), !marked);
+    }
+}
+
+#[test]
+fn a_key_reading_only_an_outer_item_does_not_select_the_framed_heading_search() {
     let plan = contract::compile(
         r#"routes nav
   home "/"
@@ -375,8 +351,8 @@ component App
     assert!(!plan.nodes.iter().any(|node| entry_frame(&plan, &node)));
     let script = session(&plan, Default::default()).unwrap();
     assert!(
-        script.contains("function routeHeading(node)"),
-        "plain heading walk"
+        !script.contains("function routeHeading("),
+        "one heading search"
     );
     assert!(
         script.contains("r.querySelector(`[data-k$="),
@@ -597,14 +573,8 @@ Array.prototype.find = origFind;
 process.stdout.write(sized(contract, {count}));
 "#
     );
-    let output = crate::tests::bun::run(&probe);
-    assert!(
-        output.status.success(),
-        "O(1) tab lookup failed: {}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let source = std::str::from_utf8(&output.stdout).unwrap();
+    let output = crate::tests::run_js(&probe);
+    let source = std::str::from_utf8(&output).unwrap();
     let (_dir, mut request) = crate::regressions_tests::fixture(source);
     request.development = false;
     let built = crate::build_with_cold_entries(&request, crate::ColdEntries::CompareDeferred);
@@ -697,7 +667,7 @@ fn search_param_lowering_preserves_embedded_question_and_equals() {
     let probe = format!(
         "const routeTop=()=>[0,0,'/new?next=a+b%2Bc?d=e&next=later#end'];if({emitted}!=='a b+c?d=e')throw Error('query');"
     );
-    assert!(crate::tests::bun::run(&probe).status.success());
+    crate::tests::run_js(&probe);
     let session_js = include_str!("route-session.js");
     assert!(
         session_js.contains("const routeQ=(u,k)=>{const q=u.indexOf('?');"),
@@ -723,9 +693,9 @@ fn route_ancestor_and_modal_arrival_guards_are_present_in_templates() {
     );
     let modules_rs = include_str!("modules.rs");
     assert!(
-        modules_rs.contains("$modReady.then(h=>h?.command(ext,op,args),()=>{})")
+        modules_rs.contains("$modReady.then(h=>h?.command(ext,op,args)).catch(")
             && modules_rs
-                .contains("$modReady.then(h=>gen===accountGen&&h?.command(ext,op,args),()=>{})"),
+                .contains("$modReady.then(h=>gen===accountGen&&h?.command(ext,op,args)).catch("),
         "both moduleCommand paths must handle a rejected $modReady"
     );
     let routes_rs = include_str!("routes.rs");

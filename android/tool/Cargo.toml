@@ -6,13 +6,18 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-pkg-device = { path = "../../modules/packages/device" }
 exact-pkg-in-app-browser = { path = "../../modules/packages/in-app-browser" }
+exact-pkg-local-auth = { path = "../../modules/packages/local-auth" }
 exact-pkg-location = { path = "../../modules/packages/location" }
+exact-pkg-notifications = { path = "../../modules/packages/notifications" }
+exact-pkg-passkeys = { path = "../../modules/packages/passkeys" }
 exact-toolchain-api = { path = "../../toolchain/api" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-origin-state = { path = "../../engine/origin-state" }
 exact-delivery = { path = "../../delivery" }
+exact-native-cache = { path = "../../js/native-cache" }
 exact-js-ibex = { path = "../../js/ibex" }
 exact-loader = { path = "../../loader" }
 exact-pkg-media = { path = "../../modules/packages/media" }
@@ -34,7 +39,6 @@ contract = { path = "../../contract/cli", default-features = false }
 [dev-dependencies]
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 ring = "0.17"
-exact-pkg-notifications = { path = "../../modules/packages/notifications" }
 
 [target.'cfg(windows)'.dependencies]
 dunce = "1"

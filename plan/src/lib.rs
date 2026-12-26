@@ -32,6 +32,7 @@
 extern crate alloc;
 
 use alloc::{borrow::Cow, collections::BTreeMap, string::String, vec, vec::Vec};
+mod answers;
 mod components;
 mod defaults;
 mod family_name;
@@ -40,6 +41,7 @@ mod functions;
 mod lives;
 mod mutation_failures;
 mod sheets;
+mod sources;
 mod timeouts;
 mod timers;
 
@@ -64,6 +66,12 @@ pub use family_name::is_css_family_name;
 pub use units::Units;
 pub use unsettled::is_literal;
 
+/// Whether the product prints `formatDate`'s `"full"`, the last of [`DATE_STYLES`].
+pub const FULL_DATES: bool = cfg!(all(exact_date_styles, exact_full_dates));
+
+/// Whether the product prints `formatNumber`'s `"file"`.
+pub const FILE_SIZES: bool = cfg!(exact_file_sizes);
+
 impl Plan {
     /// Whether any code counts the scalars of a string.
     pub fn counts_scalars(&self) -> bool {
@@ -76,11 +84,43 @@ impl Plan {
             false
         }
     }
+
+    /// Whether any code uses `formatDate`'s `"full"`, the last of [`DATE_STYLES`].
+    pub fn has_full_dates(&self) -> bool {
+        #[cfg(exact_date_styles)]
+        {
+            let full = 1 << (DATE_STYLES.len() - 1);
+            self.date_styles.iter().any(|row| row.mask & full != 0)
+        }
+        #[cfg(not(exact_date_styles))]
+        {
+            false
+        }
+    }
+
+    /// Whether any code uses one of [`DATE_STYLES`].
+    pub fn has_date_styles(&self) -> bool {
+        #[cfg(exact_date_styles)]
+        {
+            !self.date_styles.is_empty()
+        }
+        #[cfg(not(exact_date_styles))]
+        {
+            false
+        }
+    }
 }
 
 /// Static routes store this sentinel in `routes.pages` (LLP 1235 D2).
 /// `routes.pages_args` holds a `Value::List` of strings. Authored identifiers exclude `@`.
 pub const STATIC_PAGES: &str = "@static";
+
+/// Begins the command that follows a reveal with `then=`. The action's name completes it, and the
+/// held values are its arguments (LLP 1070.000 §1).
+pub const REVEAL_THEN: &str = "@then/";
+
+/// Commands drained together after a successful turn (LLP 1096).
+pub const SOUND_COMMANDS: [&str; 4] = ["playSound", "playSounds", "stopSounds", "setSounds"];
 
 /// Prefix of the trailing argument that identifies a declared view event.
 pub const EVENT_MARKER: &str = "exact:event:";
@@ -354,7 +394,7 @@ pub enum PlanError {
     TimerDelay {
         timer: u32,
     },
-    /// A mutation's result slot must have at most one live owner.
+    /// A mutation needs a valid arm chain and separate status slots for repeated owners.
     MutationSlotOwned {
         mutation: u32,
         slot: u32,
@@ -501,6 +541,8 @@ impl Plan {
     pub fn validate_semantics(&self) -> Result<(), PlanError> {
         let mut code = self.code.reader();
         self.validate_base_semantics_in(&mut code)?;
+        #[cfg(exact_send_keys)]
+        self.validate_send_keys_in(&mut code)?;
         self.validate_mutation_failures()?;
         self.validate_resource_pages_in(&mut code)?;
         #[cfg(exact_functions)]
@@ -992,7 +1034,7 @@ impl Plan {
     pub fn validate_mutation_slot(&self, mutation: MutationsId) -> Result<(), PlanError> {
         let row = self.mutation(mutation);
         let slot = self.slot(row.slot);
-        if !self.single_mutation_owner(slot.owner) {
+        if !self.valid_mutation_owner(mutation.0 as usize, slot.owner) {
             return Err(PlanError::MutationSlotOwned {
                 mutation: mutation.0,
                 slot: row.slot.0,
@@ -1088,93 +1130,10 @@ impl core::fmt::Display for PlanError {
 
 impl core::error::Error for PlanError {}
 
-/// Sources answered by the runner, with a result shape selected by each reader.
-pub const RUNNER_OWNED_SOURCES: &[&str] = &[
-    "exactDelivery",
-    "exactViewport",
-    "exactGeometry",
-    "exactNativeChain",
-    "exactPage",
-    "exactSurface",
-    "exactCanvasPerformance",
-    "exactTime",
-    "exactTransport",
-    "exactMIDI",
-    "exactActivities",
-    "startActivity",
-    "updateActivity",
-    "endActivity",
-];
-
-/// Whether the source is supplied by the host's account subsystem.
-pub fn is_account_source(name: &str) -> bool {
-    matches!(name, "exactAccount" | "exactSignIn" | "exactSignOut")
-}
-
-pub use is_account_source as account_source;
-
-/// Whether the runner answers `name` ([`RUNNER_OWNED_SOURCES`]).
-pub fn runner_owned_source(name: &str) -> bool {
-    RUNNER_OWNED_SOURCES.contains(&name)
-}
-
-/// Whether a host supplies this source outside the app's data module.
-pub fn host_owned_source(name: &str) -> bool {
-    runner_owned_source(name) || is_account_source(name)
-}
-
-/// An admitted resource's answer boundary.
-#[derive(Clone, Copy, Debug)]
-pub enum ResourceSource {
-    /// An ordinary app or declared source.
-    Ordinary,
-    /// A fact the runner itself answers.
-    Runner,
-    /// A fact the account host answers.
-    Account,
-    /// A declared fetch that can carry credentials.
-    CredentialedFetch,
-    /// An answer whose request reads account-scoped state.
-    AccountDependent {
-        /// Whether the dependent answer still comes from the host.
-        host_owned: bool,
-    },
-}
-
-impl ResourceSource {
-    /// Classify a source name whose plan has no account-scoped resources.
-    pub fn unscoped(name: &str) -> Self {
-        if runner_owned_source(name) {
-            Self::Runner
-        } else {
-            Self::Ordinary
-        }
-    }
-
-    /// Whether this answer belongs to the running host.
-    pub fn host_owned(self) -> bool {
-        matches!(
-            self,
-            Self::Runner | Self::Account | Self::AccountDependent { host_owned: true }
-        )
-    }
-
-    /// Whether this answer belongs to the current account.
-    pub fn account_scoped(self) -> bool {
-        matches!(
-            self,
-            Self::Account | Self::CredentialedFetch | Self::AccountDependent { .. }
-        )
-    }
-}
-
-/// The public fields a host may project from `exactAccount()`.
-pub fn account_field(name: &str) -> Option<TypeKind> {
-    match name {
-        "state" | "subject" | "error" => Some(TypeKind::String),
-        _ => None,
-    }
-}
+pub use sources::{
+    account_field, account_source, host_owned_source, is_account_source, runner_owned_source,
+    ResourceSource, RUNNER_OWNED_SOURCES,
+};
 
 impl Plan {
     /// The bit a platform holds in a `hatches` row's mask (LLP
@@ -1403,6 +1362,31 @@ impl Plan {
         self.fetch_parts[start..start + range.len as usize]
             .iter()
             .map(|p| (self.str(p.name), self.str(p.value)))
+    }
+
+    /// The action that a command following a reveal names ([`REVEAL_THEN`]).
+    pub fn reveal_action(&self, command: &str) -> Option<ActionsId> {
+        let name = command.strip_prefix(REVEAL_THEN)?;
+        let at = self.actions.iter().position(|a| self.str(a.name) == name)?;
+        Some(ActionsId(at as u32))
+    }
+
+    /// Every action that a reveal's `then=` can run, once.
+    pub fn reveal_actions(&self) -> Vec<ActionsId> {
+        let mut found = Vec::new();
+        // Without such a name there is no such command, and no need to read the code.
+        if self.strings.iter().any(|s| s.starts_with(REVEAL_THEN)) {
+            self.each_code(&mut |code| {
+                for op in bytecode::instructions(&self.code_at(code)).flatten() {
+                    if op.op == Opcode::Command {
+                        found.extend(self.reveal_action(self.str(StrId(op.args[0] as u32))));
+                    }
+                }
+            });
+            found.sort_unstable();
+            found.dedup();
+        }
+        found
     }
 
     /// The native module row of source `name`, when a module answers it

@@ -58,6 +58,8 @@ const SCALE_ORIGIN_HINT: &str = "Remove `transform-origin` from this node. For a
 
 pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular or large on a native button.";
 
+pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` that has a literal `white-space="nowrap"` and no elements inside it. Any other text and the title of a `button` keep their font size: cut a long line off with `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
+
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
@@ -72,8 +74,12 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("value.style.rotate", ROTATION_HINT),
         ("value.style.transform_origin", SCALE_ORIGIN_HINT),
         ("value.style.control_size", CONTROL_SIZE_HINT),
+        ("value.style.shadow_pair", "UIKit draws one alpha shadow per element. To combine filter and text-shadow, put the shadow on an element around it."),
+        ("value.style.shadow_clip", "UIKit clips drop-shadow() and text-shadow when overflow is hidden or clip. Keep overflow visible or put the shadow on an element around it."),
+        ("value.style.fit", TEXT_FIT_HINT),
         (FILTER_VALUE, link::UIKIT_FILTER_REPAIR),
-        ("value.style.background_image", r#"Use a literal linear gradient on a view, as in background-image="linear-gradient(white, black)"."#),
+        ("value.style.background_image", r#"On iOS and macOS, use one to four literal linear or radial gradients on a view, with percentage stops. On Android, use one linear gradient, as in background-image="linear-gradient(white, black)"."#),
+        ("value.style.text_shadow", "Apply `text-shadow` to a single text label. Use `drop-shadow()` on a container."),
         ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a textarea with `value` and an `input` handler that updates it, or use fixed sizing"),
         ("value.style.resize", "use literal `resize=\"none\"` on a textarea or omit `resize` to leave sizing to layout"),
         ("value.style.scroll_behavior", r#"On iOS, set `scroll-behavior` to the literal "auto" or "smooth" on a `scroll`."#),
@@ -82,9 +88,11 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("list.window-insets", "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"),
         ("handlers.contextmenu-conditional", "AppKit must decide whether to show the text menu before `contextmenu` runs. Move `preventDefault()` before any branch or omit it."),
         ("handlers.event.intersect", "Build a standalone UIKit app for visibility events. For paging, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. To read offsets, put `scroll=` on the scroller."),
+        ("handlers.event.resize", "Build a standalone UIKit app to hear the size of an element. For the size of the window, read `exactViewport()`."),
         ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
-        ("handlers.player-target", "On iOS, only `audio` reports its playback. Remove this handler from the `video`."),
+        ("handlers.player-target", "Put this handler on a `video` or an `audio`."),
+        ("handlers.picture-target", "Put this handler on a `video`."),
         ("handlers.refresh-target", "attach `refresh=` only on `<scroll>` or `<list>` nodes"),
         ("value.prop.navigationDetent", "use ascending space-separated sheet heights such as `medium large`, `45% large`, `300 large` or `fit-content large` in every branch"),
         ("value.prop.navigationGrabber", "choose `visible`, `hidden` or `auto` in every branch"),
@@ -195,13 +203,80 @@ fn minute_picker_supported(plan: &Plan, node: &NodesRow) -> bool {
         None => Some(fallback),
         Some(b) => exact_core_plan::clock_minutes(&single_constant_word(plan, &b)?),
     };
-    last_prop(plan, node, PropId::Step).is_none()
-        && matches!((bound(PropId::Min, 0), bound(PropId::Max, 1439)), (Some(min), Some(max)) if min <= max)
+    matches!((bound(PropId::Min, 0), bound(PropId::Max, 1439)), (Some(min), Some(max)) if min <= max)
         && [PropId::Value, PropId::Start].into_iter().all(|id| {
             last_prop(plan, node, id)
                 .and_then(|b| single_constant_word(plan, &b))
                 .is_none_or(|v| exact_core_plan::clock_minutes(&v).is_some())
         })
+}
+
+pub const DATE_TIME_REPAIR: &str =
+    "Write literal values as YYYY-MM-DDTHH:mm and put min before max.";
+
+/// Each literal of a local date and time must be written `YYYY-MM-DDTHH:mm`, and the bounds must
+/// be in order.
+pub fn date_time_picker_supported(plan: &Plan, node: &NodesRow) -> bool {
+    let stamp = |word: &str| {
+        let (day, time) = word.split_once('T')?;
+        Some((
+            exact_stdlib::time::iso_day(day)?,
+            exact_core_plan::clock_minutes(time)?,
+        ))
+    };
+    let literals = [PropId::Min, PropId::Max, PropId::Value, PropId::Start].map(|id| {
+        last_prop(plan, node, id)
+            .and_then(|b| single_constant_word(plan, &b))
+            .filter(|word| !word.is_empty())
+            .map(|word| stamp(&word))
+    });
+    !literals.contains(&Some(None)) && !matches!(literals, [Some(min), Some(max), ..] if min > max)
+}
+
+/// A `step` that no system picker can keep.
+pub struct UnkeptStep {
+    pub binding: exact_plan::BindingsId,
+    /// The last part of the finding's key.
+    pub key: &'static str,
+    pub reason: &'static str,
+    pub repair: &'static str,
+}
+
+/// The pickers offer every day, and count minutes from the hour.
+pub fn unkept_step(plan: &Plan, node: &NodesRow) -> Option<UnkeptStep> {
+    let ids = node.bindings.iter();
+    let binding = ids
+        .filter(|&id| plan.binding(id).is_prop(PropId::Step))
+        .last()?;
+    let step = single_constant_word(plan, &plan.binding(binding)).and_then(|s| s.parse().ok());
+    match exact_scene::kind_of_schema(NodeType::Control, selection::control_kind(plan, node))? {
+        Kind::Date => (step != Some(1)).then_some(UnkeptStep {
+            binding,
+            key: "date-step",
+            reason: "date inputs offer every day, so they cannot keep a step of days",
+            repair: "Remove `step`. Check the chosen day in the action, or offer the days in a `select`.",
+        }),
+        Kind::Time | Kind::DateTimeLocal => {
+            let min = match last_prop(plan, node, PropId::Min) {
+                None => Some(0),
+                Some(b) => single_constant_word(plan, &b)
+                    .and_then(|word| exact_core_plan::clock_minutes(word.rsplit('T').next()?)),
+            };
+            let kept = step.is_some_and(|step: u32| {
+                (60..3600).contains(&step)
+                    && step % 60 == 0
+                    && 3600 % step == 0
+                    && min.is_some_and(|min| u32::from(min) * 60 % step == 0)
+            });
+            (!kept).then_some(UnkeptStep {
+                binding,
+                key: "time-step",
+                reason: "inputs with a time count whole minutes from the hour, so they cannot keep this step",
+                repair: "Divide the hour into whole minutes, such as `step=\"900\"` for 15 minutes, and start at a literal `min` on a step.",
+            })
+        }
+        _ => None,
+    }
 }
 
 /// A site under a fixed, unselected arm cannot request a native presentation.
@@ -269,15 +344,47 @@ pub(crate) fn fresh_entry(
         .map_err(|error| format!("/start_url {error}"))
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Playback {
     pub audio: bool,
     /// The app follows or moves the player, which then watches its item.
     pub audio_reports: bool,
     pub audio_ticks: bool,
+    pub video_seek: bool,
+    pub video_reports: bool,
+    pub video_ticks: bool,
     pub video_policy: bool,
+    /// A video can float above other apps, for the app's command or the system's own button.
+    pub picture: bool,
     pub background: bool,
     pub exclusive: bool,
+    /// A player can name a picture for the system's controls.
+    pub artwork: bool,
+}
+
+impl Playback {
+    /// Whether an action moves a video or hears of its playback.
+    pub(crate) fn drives_video(self) -> bool {
+        self.video_seek || self.video_reports
+    }
+
+    /// Whether a host that several apps share lacks this playback.
+    pub(crate) fn needs_own_app(self) -> bool {
+        self.audio || self.video_policy || self.picture || self.drives_video()
+    }
+}
+
+/// Why a video of this app cannot float for one of its commands.
+pub fn picture_refusal(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    let calls = |wrong: fn(&str, u64) -> bool| exact_core_plan::any_command(plan, wrong);
+    let repair = if calls(|name, args| name == "requestPictureInPicture" && args != 1) {
+        "Pass requestPictureInPicture the id of a video alone. Remove the image window options."
+    } else if !link::plan_uses_video(plan) && calls(|name, _| name.ends_with("PictureInPicture")) {
+        "Give requestPictureInPicture the id of a video."
+    } else {
+        return None;
+    };
+    Some(("command.requestPictureInPicture", repair))
 }
 
 pub(crate) fn playback(
@@ -285,7 +392,10 @@ pub(crate) fn playback(
     manifest: &serde_json::Value,
     standalone: bool,
 ) -> Result<Playback, (&'static str, &'static str)> {
-    use exact_apple_stamp::classify::{unlinked_audio, unlinked_video_policy};
+    use exact_apple_stamp::classify::{
+        unlinked_audio, unlinked_video_events, unlinked_video_picture, unlinked_video_policy,
+        unlinked_video_seek,
+    };
     let mode = modules::requests_background_audio(manifest);
     if mode && !standalone {
         return Err((
@@ -297,13 +407,30 @@ pub(crate) fn playback(
     let is_audio = |n: &_| exact_core_plan::native_tables::is_audio(plan, n);
     let players = || plan.nodes.iter().filter(is_audio);
     let seeks = exact_core_plan::any_command(plan, |name, _| name == "fastSeek");
-    reject_if!(seeks && (audio.is_none() || seeks_video(plan)) => (
+    let video_seek = unlinked_video_seek(plan);
+    reject_if!(seeks && audio.is_none() && video_seek.is_none() => (
         "command.fastSeek",
-        "Give fastSeek the id of an audio. Bind currentTime to move a video.",
+        "Give fastSeek the id of a video or an audio.",
     ));
     let policy = unlinked_video_policy(plan);
-    let_or_return!(Some(reason) = policy.or(audio) => Ok(Playback::default()));
-    reject_if!(!standalone => reason);
+    let events = unlinked_video_events(plan);
+    let picture = unlinked_video_picture(plan);
+    let button = mode && exact_core_plan::native_tables::picture_button(plan, false);
+    let reason = policy.or(audio).or(video_seek).or(events).or(picture);
+    reject_if!(!standalone && reason.is_some() => reason.unwrap_or_default());
+    if picture.is_some() {
+        picture_refusal(plan).map_or(Ok(()), Err)?;
+        reject_if!(!mode => (
+            "host.ios.backgroundModes",
+            r#"A floating video plays on behind other apps. Set "host": { "ios": { "backgroundModes": ["audio"] } } in app.json."#,
+        ));
+    }
+    let Some(reason) = reason else {
+        return Ok(Playback {
+            picture: button,
+            ..Default::default()
+        });
+    };
     if players().any(|n| !exact_core_plan::native_tables::foreground_audio(plan, &n)) {
         return Err(("node.Audio", "Use audio without controls. Bind src, paused, autoplay, loop, muted, volume, playbackRate or currentTime, and handle play, pause, ended, error, timeupdate or durationchange."));
     }
@@ -316,64 +443,22 @@ pub(crate) fn playback(
     if background && !(mode && matches!(session, Some("playback" | "playback-mix"))) {
         return Err((reason.0, "For background audio or audiovisualBackgroundPlaybackPolicy set to continuesIfPossible, set audio_session to playback or playback-mix and include audio in host.ios.backgroundModes."));
     }
+    let ticks = |n: &_| exact_core_plan::handles(plan, n, exact_plan::EventKind::Timeupdate);
     Ok(Playback {
         audio: audio.is_some(),
-        audio_reports: seeks
+        audio_reports: seeks && audio.is_some()
             || players().any(|n| {
                 !n.handlers.is_empty() || last_prop(plan, &n, PropId::CurrentTime).is_some()
             }),
-        audio_ticks: players()
-            .any(|n| exact_core_plan::handles(plan, &n, exact_plan::EventKind::Timeupdate)),
+        audio_ticks: players().any(|n| ticks(&n)),
+        video_seek: video_seek.is_some(),
+        video_reports: events.is_some(),
+        video_ticks: plan.nodes.iter().any(|n| !is_audio(&n) && ticks(&n)),
         video_policy: policy.is_some(),
+        picture: picture.is_some() || button,
         background,
         exclusive: mode && session == Some("playback"),
-    })
-}
-
-/// Whether a `fastSeek` starts with the literal `id` of a video. Only an audio takes it here.
-fn seeks_video(plan: &Plan) -> bool {
-    use exact_plan::{bytecode::instructions_of, bytecode::Instruction, Opcode as O, StrId};
-    let names_video = |id: &str| {
-        plan.nodes.iter().any(|n| {
-            n.node_type == NodeType::Video as u8
-                && !exact_core_plan::native_tables::is_audio(plan, &n)
-                && exact_core_plan::literal_text(plan, &n, PropId::Id) == Some(id)
-        })
-    };
-    // `a && b` and `a || b` bind `a`, and drop it again where it is the answer.
-    let joined = |ops: &[Instruction]| {
-        let branch = ops.iter().skip(2).find(|op| op.op != O::Not)?;
-        let kept = ops.iter().position(|op| op.pc as u64 == branch.args[0])?;
-        let drops = ops.get(kept + 1)?.op == O::DropLocal;
-        (branch.op == O::JumpIfFalse && ops[kept].op == O::LoadLocal && drops)
-            .then_some(ops[kept + 1].pc)
-    };
-    plan.actions.iter().any(|action| {
-        let ops: Vec<_> = instructions_of(plan.code_at(action.body))
-            .flatten()
-            .collect();
-        // The text that the running statement, or its last branch, starts with.
-        let (mut first, mut starts, mut answer) = (None, true, None);
-        ops.iter().enumerate().any(|(at, ins)| {
-            if ins.op == O::BindLocal && answer.is_none() {
-                answer = joined(&ops[at..]);
-            }
-            if let Some(pc) = answer {
-                answer = Some(pc).filter(|pc| ins.pc < *pc);
-                return false;
-            }
-            let word = || plan.str(StrId(ins.args[0] as u32));
-            if ins.op == O::Str && starts {
-                first = Some(word());
-            }
-            let ends = matches!(
-                ins.op,
-                O::Command | O::Send | O::StoreSlot | O::Pop | O::BindLocal | O::DropLocal
-            );
-            starts = ends || matches!(ins.op, O::Jump | O::JumpIfFalse);
-            let target = if ends { first.take() } else { None };
-            ins.op == O::Command && word() == "fastSeek" && target.is_some_and(names_video)
-        })
+        artwork: link::plan_uses_media_artwork(plan),
     })
 }
 
@@ -469,12 +554,17 @@ pub fn check_ios_plan(
     if canvas || has_world {
         check(exact_apple_stamp::classify::unlinked_list_selection(plan));
     }
+    if standalone && tier2 {
+        check(exact_apple_stamp::classify::tier2_atom_faces(plan));
+    }
     if !standalone {
-        check(exact_apple_stamp::classify::unlinked_intersect(plan));
+        check(exact_apple_stamp::classify::unlinked_geometry(plan));
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));
+        check(exact_apple_stamp::classify::unlinked_sounds(plan));
         check(exact_apple_stamp::classify::unlinked_field_decorations(
             plan,
         ));
+        check(exact_apple_stamp::classify::unlinked_atom_faces(plan));
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
         refusals.extend(
             exact_module_schema::local::standalone_ios_refusals(plan)
@@ -568,18 +658,21 @@ pub fn check_ios_plan(
         Ok(elements) if background => modules::ios_background_audio(
             &manifest.json,
             modules::provider_ids(plan),
-            elements.audio || elements.video_policy,
+            elements.audio || elements.video_policy || elements.picture,
         )
         .err(),
         Ok(_) => None,
     };
-    if let Some(message) = mode_error {
-        refusals.push(app_error(
-            Some("host.ios.backgroundModes".into()),
-            message,
-            None,
-        ));
-        // Package resolution would report the invalid mode again. Check links
+    let info_keys = modules::info_keys(&manifest.json, exact_module_schema::Target::Ios);
+    let invalid = [
+        ("host.ios.backgroundModes", mode_error),
+        ("host.ios.infoPlist", info_keys.err()),
+    ];
+    if invalid.iter().any(|(_, message)| message.is_some()) {
+        for (key, message) in invalid {
+            refusals.extend(message.map(|m| app_error(Some(key.into()), m, None)));
+        }
+        // Package resolution would report the invalid setting again. Check links
         // with the same provider declarations as the iOS build plan.
         if let Err(message) = exact_apple_stamp::classify::check_protocols(app_dir, &manifest, plan)
         {
@@ -617,9 +710,12 @@ pub fn check_ios_plan(
         if let Err(message) = link::check_uikit_decorations(plan) {
             refusals.push(app_error(Some("prop.decorations".into()), message, None));
         }
+        if let Err(message) = link::check_atoms(plan) {
+            refusals.push(app_error(Some("prop.atomFaces".into()), message, None));
+        }
     }
     return_if!(is_origin || !check_links => refusals.is_empty().then_some(omitted).ok_or(refusals));
-    let images = selection::native(plan, "Image") || selection::native(plan, "Svg");
+    let images = build::images::uses_images(plan) || selection::native(plan, "Svg");
     let scene_admission = selection::native(plan, "Head")
         || selection::landmarks(plan)
         || selection::colour_scopes(plan)
@@ -628,7 +724,7 @@ pub fn check_ios_plan(
     // every presenter that the linker requires on UIKit.
     let native_hints = scene_admission
         || selection::native_hints(plan)
-        || exact_apple_stamp::classify::unlinked_intersect(plan).is_some();
+        || exact_apple_stamp::classify::unlinked_geometry(plan).is_some();
 
     let mut paint_gaps = link::ProductGaps::default();
     if let Err(raw) = link::emit_apple_with_sites(
@@ -717,6 +813,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     }
     let select_control = selection::select_control(plan, canvas, false);
     let slider = selection::slider(plan, canvas, false);
+    let stepper = selection::stepper(plan, canvas, false);
     let switch_control = selection::switch_control(plan, canvas, false);
     let file_picker = selection::file_picker(plan, canvas, false);
     let date_picker = selection::date_picker(plan, canvas, false);
@@ -782,11 +879,14 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
             }
             let has_value_or_start = last_prop(plan, &node, PropId::Value).is_some()
                 || last_prop(plan, &node, PropId::Start).is_some();
-            let is_switch = role_binding
-                .as_ref()
-                .is_some_and(|b| all_closed_words(plan, b, |r| r == "switch"));
-            let role_hint = is_switch.then_some("switch");
-            let mut has_time = false;
+            // These roles choose the control. A role chosen at run time does not.
+            let role_hint = ["switch", "spinbutton"].into_iter().find(|hint| {
+                role_binding
+                    .as_ref()
+                    .is_some_and(|b| all_closed_words(plan, b, |r| r == *hint))
+            });
+            let is_switch = role_hint == Some("switch");
+            let (mut has_time, mut has_date_time) = (false, false);
             let mut bad_type: Option<String> = None;
             let ty = last_prop(plan, &node, PropId::Type);
             let type_ok = ty.is_some_and(|tb| {
@@ -801,12 +901,14 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                     .is_some_and(|k| {
                         // These controls and their implicit roles live in the native catalogue.
                         has_time |= k == Kind::Time;
+                        has_date_time |= k == Kind::DateTimeLocal;
                         let linked = match k {
                             Kind::Select => select_control,
                             Kind::Range => slider,
+                            Kind::Stepper => stepper,
                             Kind::Switch => switch_control,
                             Kind::File => file_picker,
-                            Kind::Date | Kind::Time => date_picker,
+                            Kind::Date | Kind::Time | Kind::DateTimeLocal => date_picker,
                             _ => return k.presented(Host::Uikit),
                         };
                         native_role = Some(k.role());
@@ -818,11 +920,32 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                     presented
                 })
             });
+            if let Some(step) = unkept_step(plan, &node).filter(|_| type_ok) {
+                if !inactive_site(plan, node_id) {
+                    refusals.push(IosAdmissionRefusal {
+                        key: Some(format!("host.ios.{}", step.key)),
+                        message: format!("UIKit {}", step.reason),
+                        guidance: Some(step.repair.into()),
+                        nodes: vec![node_id],
+                        binding: Some(step.binding),
+                        ..Default::default()
+                    });
+                }
+                continue;
+            }
             if type_ok && has_time && !minute_picker_supported(plan, &node) {
                 refuse(
                     "host.ios.time-precision".into(),
                     "UIKit time inputs use minute precision and same-day bounds".into(),
-                    "use HH:mm, omit step, and specify constant min and max in chronological order",
+                    "use HH:mm, and specify constant min and max in chronological order",
+                );
+                continue;
+            }
+            if type_ok && has_date_time && !date_time_picker_supported(plan, &node) {
+                refuse(
+                    "host.ios.time-precision".into(),
+                    "UIKit inputs for a date and time use minute precision".into(),
+                    DATE_TIME_REPAIR,
                 );
                 continue;
             }
@@ -848,7 +971,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                         .as_deref()
                         == Some("bottom")
                 }
-                Role::Combobox | Role::Slider => native_role == Some(role),
+                Role::Combobox | Role::Slider | Role::Spinbutton => native_role == Some(role),
                 Role::Menu | Role::Menuitem | Role::Menuitemradio | Role::Menuitemcheckbox => {
                     role.presented(Host::Uikit) && popovers.menus.contains(&node_id)
                 }

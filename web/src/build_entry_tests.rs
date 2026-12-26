@@ -97,6 +97,21 @@ fn published(out: &Path) -> String {
     text
 }
 
+/// A turn before the opening would start the work of `/`, whatever page the test opens.
+#[test]
+fn a_tested_page_takes_its_language_without_a_turn() {
+    let source = "component App:\n  view:\n    text t(\"hi\")\n";
+    let (_dir, request) = crate::regressions_tests::fixture(source);
+    let strings = request.app.join("strings");
+    fs::create_dir(&strings).unwrap();
+    fs::write(strings.join("en.json"), r#"{"hi":"Hello"}"#).unwrap();
+    fs::write(strings.join("fr.json"), r#"{"hi":"Bonjour"}"#).unwrap();
+    let hooked = build_with_test_hooks(&request);
+    assert_eq!(hooked.exit_code, 0, "{:?}", hooked.findings);
+    let page = published(&request.out);
+    assert!(page.contains("if(globalThis.__exactTest?.staging){s0=l;}else turn("));
+}
+
 #[test]
 fn test_hooks_reach_only_the_development_build_that_asks() {
     let temp = tempfile::tempdir().unwrap();
@@ -139,4 +154,40 @@ fn test_hooks_reach_only_the_development_build_that_asks() {
     fragment.fragment = Some("left".into());
     assert_eq!(build_with_test_hooks(&fragment).exit_code, 2);
     assert!(!fragment.out.exists());
+}
+
+/// A stored page would hide the edits of a development session (LLP 1172.011 E13).
+#[test]
+fn only_a_build_to_publish_installs_the_offline_worker() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"name":"Field","app":{"id":"test.field","name":"Field"},"host":{"web":{"offline":true}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component App\n  view\n    text \"Ready\"\n",
+    )
+    .unwrap();
+    let options = |out: &str| Build {
+        app: app.clone(),
+        out: temp.path().join(out),
+        development: true,
+        fragment: None,
+    };
+    let installs = |out: &str| {
+        let site = temp.path().join(out);
+        let page = fs::read_to_string(site.join("index.html")).unwrap();
+        let worker = site.join(crate::offline::WORKER).exists();
+        assert_eq!(page.contains("serviceWorker"), worker);
+        worker
+    };
+    assert_eq!(build_unmeasured(&options("built")).exit_code, 0);
+    assert!(installs("built"));
+    let session = build_dev(&options("dev"), &mut DevSession::default());
+    assert_eq!(session.exit_code, 0, "{:?}", session.findings);
+    assert!(!installs("dev"));
 }

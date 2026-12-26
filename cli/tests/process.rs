@@ -763,6 +763,18 @@ fn web_check_uses_the_selected_entry_and_unsaved_source() {
         .0
     );
     assert_eq!(unsaved["findings"][0]["range"]["file"], "new.contract");
+    // Without --stdin, a saved file would be checked in place of the text on stdin.
+    for args in [
+        &["app.contract", "--stdin-as", "editor.contract"][..],
+        &["editor.contract", "--stdin-as", "app.contract"],
+        &["--stdin-as", "app.contract"],
+    ] {
+        let (ok, unread) = run(args, "editor.contract");
+        assert!(!ok, "{unread}");
+        assert_eq!(unread["findings"][0]["id"], "cli.argument-malformed");
+        let message = unread["findings"][0]["message"].as_str().unwrap();
+        assert!(message.contains("Add --stdin"), "{unread}");
+    }
     let child = dir.join("sections");
     std::fs::create_dir(&child).unwrap();
     std::fs::write(
@@ -900,6 +912,15 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     };
     prepared();
     std::fs::rename(platform, sdk.join("platforms/android-37")).unwrap();
+    assert_eq!(prepared()["findings"], serde_json::json!([]));
+    // A newer NDK serves in place of the one that setup names. An older one does not.
+    let ndk = sdk.join("ndk");
+    let (newer, older) = (ndk.join("28.2.13676358"), ndk.join("26.3.11579264"));
+    std::fs::rename(ndk.join("27.1.12297006"), &older).unwrap();
+    let setup = run(&["setup", "--check"]).1;
+    let remedy = &setup["result"]["targets"]["android"]["remedy"];
+    assert!(remedy.to_string().contains("ndk;27.1.12297006"), "{setup}");
+    std::fs::rename(older, newer).unwrap();
     assert_eq!(prepared()["findings"], serde_json::json!([]));
     #[cfg(unix)]
     assert!(direct_build_warnings(scratch.path()).is_empty());

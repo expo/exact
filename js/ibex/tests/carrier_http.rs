@@ -2,19 +2,28 @@
 //! sending only while an action's `send` runs its declared operation.
 use exact_engine_api::{reply_authority::ReplyEpoch, Call, CapabilityInfo, Recovery, Reply};
 use exact_js_api::EngineConfig;
-use exact_js_ibex::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
+use exact_js_ibex::capsec_carriers::{
+    CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport,
+};
 use exact_js_ibex::IbexAppCarrier;
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
 use exact_plan::{TypeKind, Value};
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+#[cfg(unix)]
+#[path = "carrier_http/upload.rs"]
+mod upload;
 
 #[derive(Default)]
 struct Recorded {
     requests: Mutex<Vec<HttpRequest>>,
     resolutions: Mutex<Vec<String>>,
 }
+
+const SHORT_LIMIT: Duration = Duration::from_millis(300);
 
 /// Every byte value, so a lossy text conversion anywhere on the way changes it.
 fn every_byte() -> Vec<u8> {
@@ -33,6 +42,9 @@ impl HttpTransport for Recorded {
         _: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
     ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
         self.requests.lock().unwrap().push(req.clone());
+        if req.url.ends_with("/slow/blob") {
+            std::thread::sleep(2 * SHORT_LIMIT);
+        }
         if !req.url.ends_with("/blob") {
             return Ok(HttpResponse {
                 status: 200,
@@ -129,6 +141,10 @@ function spoof(url) {
 export { label, save, sneak, upload, parts, spoof };"#;
 
 fn carrier(grants: &[&str]) -> (IbexAppCarrier, Arc<Recorded>) {
+    carrier_with(grants, EngineConfig::default())
+}
+
+fn carrier_with(grants: &[&str], config: EngineConfig) -> (IbexAppCarrier, Arc<Recorded>) {
     let mut b = PlanBuilder::new(0, 0);
     let text = b.primitive(TypeKind::String);
     b.source("label", &[], text);
@@ -168,7 +184,7 @@ fn carrier(grants: &[&str]) -> (IbexAppCarrier, Arc<Recorded>) {
     let lines: Vec<String> = grants.iter().map(|g| g.to_string()).collect();
     let bytes = module.with_fetch_grants(&lines).bytes;
     let transport = Arc::new(Recorded::default());
-    let carrier = IbexAppCarrier::from_plan(plan, bytes, EngineConfig::default())
+    let carrier = IbexAppCarrier::from_plan(plan, bytes, config)
         .unwrap()
         .with_http_transport(transport.clone())
         .unwrap();
@@ -231,6 +247,19 @@ fn the_declared_operation_sends_exactly_one_request() {
     assert_eq!(*transport.resolutions.lock().unwrap(), ["api.example.test"]);
     assert_eq!(seen[0].method.as_str(), "POST");
     assert_eq!(seen[0].url, "https://api.example.test/items");
+}
+
+/// The limit stops a script that never ends. A server may take longer to answer.
+#[test]
+fn a_slow_server_does_not_use_up_the_scripts_time() {
+    let config = EngineConfig {
+        runaway_timeout_ms: SHORT_LIMIT.as_millis() as u64,
+        ..Default::default()
+    };
+    let (mut carrier, _) = carrier_with(&["net.fetch https://api.example.test"], config);
+    let url = Value::str("https://api.example.test/slow/blob");
+    let reply = call(&mut carrier, "uploaded", "upload", vec![url]);
+    assert!(reply.starts_with("201|"), "{reply}");
 }
 
 /// The mutation keeps permission across a microtask. A direct call has no issued target.
@@ -404,7 +433,6 @@ fn the_request_must_fit_before_the_first_hop() {
 
 #[test]
 fn retirement_during_preparation_never_resumes_the_task() {
-    use exact_js_ibex::capsec_carriers::HttpCalls;
     use std::sync::mpsc::channel;
 
     for close in [false, true] {
@@ -441,9 +469,66 @@ fn retirement_during_preparation_never_resumes_the_task() {
     }
 }
 
+/// Starts each hop as a host's sender does, and never answers it.
+struct Unanswered {
+    calls: std::sync::Weak<HttpCalls<()>>,
+    sent: std::sync::mpsc::Sender<()>,
+}
+
+impl HttpTransport for Unanswered {
+    fn resolve_ips(&self, _: &str) -> Result<Vec<IpAddr>, String> {
+        Ok(vec![Ipv4Addr::new(93, 184, 216, 34).into()])
+    }
+
+    fn send_hop(
+        &self,
+        _: &HttpRequest,
+        _: IpAddr,
+        reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+    ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
+        let (task, events) = std::sync::mpsc::sync_channel(1);
+        let hop = HttpCalls::start(&self.calls, || task, |_| self.sent.send(()).unwrap())
+            .map_err(CarrierError::Transport)?;
+        hop.response(events, reserve)
+    }
+}
+
+/// The time limit does not count the wait, so a reset or a closed session has to end it.
+#[test]
+fn a_reset_ends_a_function_that_waits_in_fetch() {
+    use std::sync::mpsc::channel;
+
+    for close in [false, true] {
+        let owner = Arc::new(HttpCalls::default());
+        owner.issue(1, ());
+        let calls = Arc::downgrade(&owner);
+        let (sent, waits) = channel();
+        let (ended, end) = channel();
+        std::thread::spawn(move || {
+            HttpCalls::enter(&calls, 1);
+            let (carrier, _) = carrier(&["net.fetch https://api.example.test"]);
+            let transport = Arc::new(Unanswered { calls, sent });
+            let mut carrier = carrier.with_http_transport(transport).unwrap();
+            let url = Value::str("https://api.example.test/items");
+            let reply = call(&mut carrier, "uploaded", "upload", vec![url]);
+            ended.send(reply).unwrap();
+        });
+        let bound = Duration::from_secs(20);
+        waits.recv_timeout(bound).expect("the request leaves");
+        assert!(end.try_recv().is_err());
+        if close {
+            drop(owner);
+        } else {
+            owner.retain(|_| false);
+        }
+        let reply = end.recv_timeout(bound).expect("the function ends");
+        assert!(reply.starts_with("refused:"), "{reply}");
+    }
+}
+
 #[test]
 fn a_stream_owns_the_task_and_reports_a_lost_reply_after_partial_data() {
-    use exact_js_ibex::capsec_carriers::{HttpCalls, HttpEvent};
+    use exact_js_ibex::capsec_carriers::HttpEvent;
     use std::io::Read;
 
     let owner = Arc::new(HttpCalls::default());
@@ -467,4 +552,106 @@ fn a_stream_owns_the_task_and_reports_a_lost_reply_after_partial_data() {
     assert_eq!(data, b"partial");
     drop(response);
     assert!(live.upgrade().is_none());
+}
+
+#[test]
+fn seeded_actor_shares_one_fetch_and_rejects_late_replies() {
+    use exact_js_api::ExecutionMode;
+    use exact_js_ibex::IbexActorRuntime;
+    let mut plan = PlanBuilder::new(0, 0);
+    let text = plan.primitive(TypeKind::String);
+    plan.source("session", &[text], text);
+    let source = r#"import { fetch } from "exact:http";
+let rotation, count = 0;
+try { fetch("https://api.example.test/open", {}); } catch {}
+async function rotate(url) {
+    const headers = {Authorization:"Bearer demo"};
+    const r = await fetch(url, {method:"POST", headers, body:new Uint8Array([0,255])});
+    return [++count, r.status, r.headers["content-type"], new Uint8Array(r.body)[255]].join("/");
+}
+async function session(url) {
+    if (url === "overlap") {
+        try { await rotate("https://api.example.test/blob"); return "sent"; }
+        catch (e) { return e.message; }
+    }
+    if (!rotation) rotation = rotate(url).finally(() => { rotation = undefined; });
+    try { return await rotation; } catch (e) { return e.reason || e.message; }
+}
+export { session };"#;
+    let range = source.rfind("export").unwrap()..source.len();
+    let names = [("session".into(), "session".into())];
+    let input = exact_js_ibex_compile::BundleInput::admit(source, range.clone(), &names)
+        .unwrap()
+        .with_http();
+    let code = exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(range))
+        .unwrap()
+        .with_fetch_grants(&["net.fetch https://api.example.test".into()]);
+    let transport = Arc::new(Recorded::default());
+    let app = IbexAppCarrier::from_plan(plan.finish().unwrap(), code.bytes, Default::default())
+        .unwrap()
+        .with_http_transport(transport.clone())
+        .unwrap();
+    let mut actor =
+        IbexActorRuntime::new(Default::default(), 0, ExecutionMode::StatefulActor, []).unwrap();
+    actor.enable_http();
+    let start = |actor: &mut IbexActorRuntime, url: &str| {
+        let args = Value::list(vec![Value::str(url)]).to_bytes();
+        actor
+            .start_local_call(&actor.instance(), &app, "session", &args)
+            .unwrap()
+    };
+    let allowed = "https://api.example.test/blob";
+    let first = start(&mut actor, allowed);
+    let pending = actor.take_fetch().unwrap();
+    let second = start(&mut actor, allowed);
+    assert!(actor.take_replies().is_empty());
+    let answer = |s: &str| Reply::Called(Ok(Value::str(s).to_bytes()));
+    let overlap = start(&mut actor, "overlap");
+    assert_eq!(
+        actor.take_replies(),
+        [(
+            overlap,
+            answer("Await the pending actor fetch before starting another")
+        )]
+    );
+    assert!(actor.take_fetch().is_none());
+    actor.complete_fetch(pending.send(transport.clone()));
+    let ok = answer("1/201/application/octet-stream/255");
+    assert_eq!(
+        actor.take_replies(),
+        [(first, ok.clone()), (second, ok.clone())]
+    );
+    {
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].body, [0, 255]);
+        assert_eq!(
+            requests[0].headers,
+            [("Authorization".into(), "Bearer demo".into())]
+        );
+    }
+    let denied = start(&mut actor, "https://outside.example.test");
+    actor.complete_fetch(actor.take_fetch().unwrap().send(transport.clone()));
+    assert_eq!(actor.take_replies(), [(denied, answer("outside_grant"))]);
+    assert_eq!(transport.resolutions.lock().unwrap().len(), 1);
+
+    let next = start(&mut actor, allowed);
+    actor.complete_fetch(actor.take_fetch().unwrap().send(transport.clone()));
+    assert_eq!(
+        actor.take_replies(),
+        [(next, answer("2/201/application/octet-stream/255"))]
+    );
+
+    start(&mut actor, allowed);
+    let late = actor.take_fetch().unwrap().send(transport.clone());
+    actor.retire();
+    assert!(matches!(
+        actor.take_replies().as_slice(),
+        [(_, Reply::Called(Err(_)))]
+    ));
+    let fresh = start(&mut actor, allowed);
+    actor.complete_fetch(late);
+    assert!(actor.take_replies().is_empty());
+    actor.complete_fetch(actor.take_fetch().unwrap().send(transport));
+    assert_eq!(actor.take_replies(), [(fresh, ok)]);
 }

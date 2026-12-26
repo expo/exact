@@ -166,7 +166,7 @@ function record(l) {
     let out = "", names = [], days = [];
     for (const p of f.formatToParts(UTC(2026, 9, 5, 13, 2))) {
       const v = toAscii(p.value);
-      if (p.type === "literal") out += literal(p.value);
+      if (p.type === "literal" || p.type === "era") out += literal(p.value);
       else if (p.type === "year") out += v === "2026" ? "{y}" : v === "26" ? "{yy}" : fail(`year ${v}`);
       else if (p.type === "day") out += v === "5" ? "{d}" : v === "05" ? "{dd}" : fail(`day ${v}`);
       // A numeric month only when every month is written in September's digits: `dz` writes December's `12` in
@@ -181,6 +181,43 @@ function record(l) {
       } else fail(`date part ${p.type}`);
     }
     return [out, days.length ? [...(names.length ? names : Array(12).fill("")), ...days] : names];
+  };
+  // `formatDateRange` in the style `o`, whose dates have the form `own` and `names`: for dates in one month, in one year
+  // and in two years, the text up to the last field of the first date alone, and the rest. The form is empty where one
+  // date says it all. `mn` numbers a range's months in Roman letters, and `dz` writes December in ASCII beside `༩`:
+  // `rangeMonths` holds such names (`{R}`).
+  let rangeMonths = [];
+  const ranges = (o, [own, names]) => {
+    const parts = (dates) => dtf(o).formatRangeToParts(...dates), next = (m) => (m % 12) + 1;
+    return [
+      [(m) => [UTC(2026, m, 5), UTC(2026, m, 7)], UTC(2026, 9, 6)],
+      [(m) => [UTC(2026, next(m), 5), UTC(2026, m, 7)], UTC(2026, 10, 6), UTC(2026, 11, 5)],
+      [(m) => [UTC(2025, m, 5), UTC(2026, m, 7)], UTC(2025, 9, 6), UTC(2025, 11, 5), UTC(2024, 9, 5)],
+    ].map(([pair, ...others]) => {
+      const dates = pair(9), whole = parts(dates);
+      // The parts' own `source` is wrong for `fa`.
+      const cut = Math.max(...others.map((first) =>
+        parts([first, dates[1]]).findLastIndex((p, i) => p.value !== whole[i].value))) + 1;
+      const template = (p, i) => {
+        const side = +(i >= cut), v = toAscii(p.value), at = dates[side];
+        if (p.type === "literal" || p.type === "era") return literal(p.value);
+        if (p.type === "year") return v === String(at.getUTCFullYear()) ? "{y}" : fail(`year ${v}`);
+        if (p.type === "day") return { [at.getUTCDate()]: "{d}", [`0${at.getUTCDate()}`]: "{dd}" }[v] ?? fail(`day ${v}`);
+        const months = [];
+        for (let m = 1; m <= 12; m++) months[pair(m)[side].getUTCMonth()] = literal(parts(pair(m))[i].value);
+        const ascii = (n) => /^[0-9]+$/.test(n);
+        const numeric = [["{M}", 1], ["{MM}", 2]].find(([, w]) => months.every((n, i) =>
+          ascii(n) === ascii(months[8]) && toAscii(n) === String(i + 1).padStart(w, "0")));
+        if (numeric) return numeric[0];
+        if (same(months, names)) return "{N}";
+        if (!rangeMonths.length) rangeMonths = months;
+        return same(months, rangeMonths) ? "{R}" : fail(`months of a range ${months}`);
+      };
+      if (whole.map((p) => p.value).join("") === dtf(o).format(dates[1])) return "";
+      const form = whole.map(template);
+      const sides = [form.slice(0, cut).join(""), form.slice(cut).join("")];
+      return sides.some((s) => s.includes("{N}") && s.includes("{R}")) ? fail("two names of a month") : sides;
+    });
   };
   // A time of the options `o` (`timeStyle: "short"`, or a two-digit hour), in the hour cycle `tag` forces.
   const time = (tag, o = { timeStyle: "short" }) => {
@@ -220,6 +257,11 @@ function record(l) {
     const f = dtf({ weekday });
     return [0, 1, 2, 3, 4, 5, 6].map((i) => literal(f.format(UTC(2026, 10, 4 + i))));
   };
+  // A month beside a day can have a different grammatical case.
+  const months = (month) => {
+    const f = dtf({ month });
+    return Array.from({ length: 12 }, (_, i) => literal(f.format(UTC(2026, i + 1, 1))));
+  };
   const long = weekdays("long");
   const at = UTC(2026, 9, 5, 13, 2);
   const both = dtf({ dateStyle: "medium", timeStyle: "short" }).format(at);
@@ -248,6 +290,50 @@ function record(l) {
   const twoDigit = { hour: "2-digit", minute: "2-digit" };
   const [plain2, h12_2, h23_2] = [time(l, twoDigit), time(`${l}-u-hc-h12`, twoDigit), time(`${l}-u-hc-h23`, twoDigit)];
   const monthDay = date({ month: "short", day: "numeric" });
+  // A unit's form for a fraction, or `other`'s for a unit that is only counted, then each plural category's of a whole
+  // number that differs, after its letter. Arabic writes one hour without a digit.
+  let used = "";
+  const unit = (unit, unitDisplay, counts) => {
+    const f = new Intl.NumberFormat(l, { style: "unit", unit, unitDisplay, maximumFractionDigits: 2 });
+    const form = (n) => {
+      const ps = parts(f, n), body = ps.filter((p) => BODY.has(p.type)).map((p) => p.value).join("");
+      const whole = ps.map((p) => p.value).join("");
+      return literal(body ? whole.replace(body, "\u0000") : whole).replace("\u0000", "{#}")
+        .replace(/ kB$/, english ? " KB" : "$&"); // As file managers write it in English.
+    };
+    const forms = {};
+    for (let n = 0; n < 200; n++) {
+      const c = CATEGORY[pr.select(n)], t = form(n);
+      if ((forms[c] ??= t) !== t) fail(`${unit} ${n}: ${t} against ${forms[c]}`);
+    }
+    const fractions = [...new Set([1.1, 1.5, 2.1, 1.23, 123.45].map(form))];
+    if (!counts && fractions.length > 1) fail(`fractions of a ${unit}: ${fractions}`);
+    const other = counts ? forms.x ?? Object.values(forms)[0] : fractions[0];
+    const rest = Object.entries(forms).filter(([, t]) => t !== other);
+    used += rest.map(([c]) => c).join("");
+    return [other, ...rest.map(([c, t]) => c + t).sort()];
+  };
+  // The plural category letters of 0–199 that a form above names, up to the last. The others are `x`.
+  const letters = () => {
+    let out = "";
+    for (let n = 0; n < 200; n++) out += used.includes(CATEGORY[pr.select(n)]) ? CATEGORY[pr.select(n)] : "x";
+    used = "";
+    return out.replace(/x+$/, "");
+  };
+  const english = /^en(-|$)/.test(l);
+  const sizes = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte", "petabyte"]
+    .map((name, i) => unit(name, i ? "short" : "long", !i));
+  const fileSizes = [letters(), ...sizes];
+  // Hours, minutes and seconds, then what stands between two of them, and between the first two and the last two of three.
+  const times = ["short", "long"].flatMap((style) => {
+    const between = (...items) => new Intl.ListFormat(l, { type: "unit", style }).formatToParts(items)
+      .reduce((out, p) => (p.type === "element" ? [...out, ""] : [...out.slice(0, -1), literal(p.value)]), []).slice(0, -1);
+    const joins = [...between("1", "2"), ...between("1", "2", "3")];
+    return [...["hour", "minute", "second"].map((name) => unit(name, style, true)),
+      // A short English length has no comma, as in `1 hr 1 min`.
+      ...joins.map((join) => (english && style === "short" ? " " : join))];
+  });
+  const durations = [letters(), ...times];
   return {
     digits: ascii ? "" : native.join(""),
     decimal: sym("decimal"),
@@ -279,6 +365,14 @@ function record(l) {
     time2Digit12: h12_2[0], time2Digit12Periods: h12_2[1],
     time2Digit23: h23_2[0], time2Digit23Periods: h23_2[1],
     weekdaysNarrow: weekdays("narrow"),
+    months: months("long"),
+    monthsShort: months("short"),
+    weekdaysShort: weekdays("short"),
+    ranges: [[{ dateStyle: "medium" }, medium], [{ month: "long", year: "numeric" }, monthYear], [{ month: "short", day: "numeric" }, monthDay]]
+      .flatMap(([o, own]) => ranges(o, own)).concat(rangeMonths),
+    full: date({ dateStyle: "full" }).flat(),
+    fileSizes,
+    durations,
   };
 }
 
@@ -351,6 +445,9 @@ function oracle() {
     [45000000, 0], [1800000, 0], [-62135596800000, 0], [253402300799999, 0], [951782400000, 0], [-1790000000000.7, 840],
     [1767225540000, 330], [1775000000000, 0], [1785000000000, 120], [1757000000000, -300],
   ];
+  // One day, one month, one year, two years, the same day a year later, and an end before the start.
+  const RANGES = [["2026-09-03", "2026-09-03"], ["2026-09-03", "2026-09-09"], ["2026-01-31", "2026-12-01"], ["2026-12-29", "2027-01-04"],
+    ["2025-09-03", "2026-09-03"], ["2026-09-09", "2026-09-03"], ["2027-01-04", "2026-12-29"]];
   const NUMBERS = [0, -0, 0.5, 1, 1.005, 2.5, 12.3456, 999.9995, 1234.5, -1234.5, 12345, 123456.789, 1234567, -9876543.21, 1e9, 0.0042, 1e21, 26, -0.001];
   const COMPACT = [0, -0, 0.29, 1, 999, 1000, 1250, 1999, 2000, 3000, 11000, 12345, 100000, 101000, 999999, 1234567, -1234567, 1e9, 2.5e9, 1e12, 1e15, 1.234e16, 3.5e19, 1e20, 4.56e22, 0.0012];
   const wallDate = (ms, off) => new Date(Math.trunc(ms) + off * 60000);
@@ -369,13 +466,9 @@ function oracle() {
       rows.push([l, "formatDate", [ms, off, "month-year"], dtf({ month: "long", year: "numeric" }).format(d)]);
       rows.push([l, "formatDate", [ms, off, "month-day"], dtf({ month: "short", day: "numeric" }).format(d)]);
     }
-    if (["en", "ja", "de", "ar"].includes(l)) {
-      for (const [style, weekday] of [["weekday", "long"], ["weekday-narrow", "narrow"]]) {
-        const f = dtf({ weekday });
-        for (let d = 3; d <= 9; d++) {
-          const day = UTC(2026, 9, d);
-          rows.push([l, "formatDate", [day.toISOString().slice(0, 10), 0, style], f.format(day)]);
-        }
+    for (const [from, to] of RANGES) {
+      for (const [style, o] of Object.entries({ "medium": { dateStyle: "medium" }, "month-year": { month: "long", year: "numeric" }, "month-day": { month: "short", day: "numeric" } })) {
+        rows.push([l, "formatDateRange", [from, to, style], dtf(o).formatRange(new Date(from), new Date(to))]);
       }
     }
     const rtf = new Intl.RelativeTimeFormat(l, { numeric: "auto" });
@@ -417,10 +510,46 @@ function oracle() {
     for (const code of Object.keys(CODES)) rows.push([l, "formatNumber", [-1234.5, "currency", code], nf({ style: "currency", currency: code }).format(-1234.5)]);
     for (const n of COMPACT) rows.push([l, "formatNumber", [z(n), "compact", ""], nf({ notation: "compact", roundingMode: "trunc", signDisplay: "negative" }).format(n)]);
   }
-  // Check a regional override and a label inherited unchanged from the parent.
-  for (const l of ["en-AU", "ht", "ht-HT"]) {
-    const f = new Intl.DateTimeFormat(l, { weekday: "narrow", timeZone: "UTC" });
-    rows.push([l, "formatDate", ["2026-09-03", 0, "weekday-narrow"], f.format(UTC(2026, 9, 3))]);
+  const labels = [...LOCALES, "cs", "en-AU", "ht", "ht-HT"];
+  for (const l of labels) {
+    const full = new Intl.DateTimeFormat(l, { dateStyle: "full", calendar: "gregory", timeZone: "UTC" });
+    for (let i = 1; i <= 12; i++) {
+      const d = UTC(2026, i, 2 * i);
+      rows.push([l, "formatDate", [d.toISOString().slice(0, 10), 0, "full"], full.format(d)]);
+    }
+    for (const [style, options] of [
+      ["month", { month: "long" }], ["month-short", { month: "short" }],
+      ["weekday", { weekday: "long" }], ["weekday-short", { weekday: "short" }],
+      ["weekday-narrow", { weekday: "narrow" }],
+    ]) {
+      const f = new Intl.DateTimeFormat(l, { ...options, calendar: "gregory", timeZone: "UTC" });
+      for (let i = 1; i <= (options.month ? 12 : 7); i++) {
+        const d = options.month ? UTC(2026, i, 1) : UTC(2026, 12, 20 + i);
+        rows.push([l, "formatDate", [d.toISOString().slice(0, 10), 0, style], f.format(d)]);
+      }
+    }
+  }
+  const BYTES = [0, 1, 2, 5, 42, 999, 1000, 1500, 1500000, 999499, 999999, 1230000000, 1e12, 2.5e15, 1.2345e18, -1, -1500000, 0.4, -0.4];
+  const LENGTHS = [0, 999, 1000, 42000, 60000, 119999.9, 3660000, 3602000, 7325000, 90000000, 4.5e9, -3660000, -500];
+  const SCALE = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte", "petabyte"], PLACES = [0, 0, 1, 2, 2, 2];
+  for (const l of LOCALES) {
+    const english = l.startsWith("en"), of = (unit, unitDisplay, digits) => new Intl.NumberFormat(l, { style: "unit", unit, unitDisplay, maximumFractionDigits: digits, signDisplay: "negative" });
+    for (const n of BYTES) {
+      const i = SCALE.findIndex((_, i) => i === 5 || +(Math.abs(n) / 1000 ** i).toFixed(PLACES[i]) < 1000);
+      const text = of(SCALE[i], i ? "short" : "long", PLACES[i]).format(n / 1000 ** i);
+      rows.push([l, "formatNumber", [n, "file", ""], english ? text.replace("kB", "KB") : text]);
+    }
+    for (const ms of LENGTHS) for (const style of ["short", "long"]) for (const units of ["", "hours-minutes-seconds", "minutes"]) {
+      const s = Math.trunc(Math.abs(ms) / 1000), last = units ? units === "minutes" ? 1 : 2 : 1;
+      const parts = [units === "minutes" ? 0 : Math.trunc(s / 3600), Math.trunc((units === "minutes" ? s : s % 3600) / 60), s % 60];
+      let shown = [0, 1, 2].filter((i) => i <= last && parts[i]);
+      if (!shown.length) shown = [s ? 2 : last];
+      const list = shown.map((i) => of(["hour", "minute", "second"][i], style, 0).format(parts[i]));
+      // rhg-BD alone gets invisible isolates around its parts; ours leaves them out.
+      const whole = english && style === "short" ? list.join(" ") : new Intl.ListFormat(l, { type: "unit", style }).format(list).replace(/[\u2068\u2069]/g, "");
+      const sign = new Intl.NumberFormat(l).formatToParts(-1).map((p) => (p.type === "integer" ? whole : p.value)).join("");
+      rows.push([l, "formatDuration", [ms, style, units], ms < 0 && s ? sign : whole]);
+    }
   }
   // Each locale's record as the compiler bakes it (contract/lower/src/formats.rs `record`), which the JS target's
   // test reads and the runner's test holds to the compiler's.
@@ -436,7 +565,7 @@ function oracle() {
   };
   const join = (v, depth) => (Array.isArray(v) ? v.map((x) => join(x, depth + 1)).join(depth ? "\u001d" : "\u001f") : v);
   const order = Object.keys(record("en"));
-  const records = Object.fromEntries(LOCALES.map((l) => { const f = fields(find(l)); return [l, order.map((k) => join(f[k], 0)).join("\u001e")]; }));
+  const records = Object.fromEntries(labels.map((l) => { const f = fields(find(l)); return [l, order.map((k) => join(f[k], 0)).join("\u001e")]; }));
   const out = resolve(dirname(OUT), "../../../engine/core-eval/tests/format_locales.json");
   writeFileSync(out, `{"_about":"Written by contract/lower/cldr/formats.mjs --oracle from Bun 1.4.2's Intl (ICU 78.1); do not edit. Each row: the format locale, the entry, its arguments, Intl's string. Each record: a table's format data as the compiler bakes it.",\n"records":${JSON.stringify(records)},\n"rows":[\n${rows.map((r) => JSON.stringify(r)).join(",\n")}\n]}\n`);
   console.error(`${rows.length} rows`);

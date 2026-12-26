@@ -4,6 +4,15 @@ use exact_plan::Plan;
 #[path = "date_time.rs"]
 mod date_time;
 
+#[path = "line_height.rs"]
+mod line_height;
+#[cfg(all(
+    target_vendor = "apple",
+    not(any(exact_host_appkit, exact_no_system_spacing))
+))]
+#[path = "system_spacing.rs"]
+mod system_spacing;
+
 #[test]
 fn a_passive_outline_keeps_the_scene_and_descendant_presses_across_remounts() {
     use exact_engine_api::Event;
@@ -159,8 +168,14 @@ fn a_missing_hidden_text_reader_is_refused_before_open() {
     assert!(error.contains("regions.arm-bindings"), "{error}");
 }
 
+#[path = "concentric.rs"]
+mod concentric;
 #[path = "field_decorations.rs"]
 mod field_decorations;
+#[path = "inline_atoms.rs"]
+mod inline_atoms;
+#[path = "text_fit.rs"]
+mod text_fit;
 
 const SHORT_SCROLL: &str = "scroll height=32";
 

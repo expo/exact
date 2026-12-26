@@ -1,4 +1,5 @@
 //! Focus uses the same site and row identities as the DOM projection.
+use crate::control::Inert;
 use crate::control_emission::choose;
 use crate::events::Template;
 use crate::{expr, plan::Plan, projection::props};
@@ -13,6 +14,16 @@ pub(crate) fn reachable(plan: &Plan, site: usize) -> bool {
             RegionKind::Each => row_count(plan, region) != Some(0),
             _ => true,
         })
+}
+
+/// Whether a constant condition leaves out an arm around `site`. Published plans hold no such arm
+/// around drawn children, but the census also checks the plan with every arm.
+pub(crate) fn left_out(plan: &Plan, site: usize) -> bool {
+    enclosing(plan, site).any(|(region, arm)| {
+        let region = plan.region(region);
+        crate::bindings::constant_condition(plan, region)
+            .is_some_and(|yes| region.arms.iter().nth(usize::from(!yes)) != Some(arm))
+    })
 }
 
 fn enclosing<'a>(
@@ -143,7 +154,7 @@ pub(crate) struct Pages {
     /// A page below the one on top. The list of a wide split stays visible there.
     under: &'static str,
     /// A page below another that is inert.
-    covered: &'static str,
+    pub(crate) covered: &'static str,
 }
 pub(crate) fn pages(plan: &Plan) -> Option<Pages> {
     let split = crate::routes::split::selected(plan);
@@ -173,8 +184,10 @@ pub(crate) fn runtime(
     select_text: bool,
     reveal: bool,
     geometry: bool,
+    metrics: bool,
     target_action: bool,
     pages: Option<Pages>,
+    inert: Inert,
 ) -> Result<String, String> {
     const APPLY: &str = "if(apply)return apply(node);";
     let covers = pages.is_some();
@@ -188,11 +201,12 @@ pub(crate) fn runtime(
         "return warnFocus(id,nodes.size?'ambiguous':'inert');",
         "return warnFocus(id,'ambiguous');",
     );
-    let (args, check_aria, action) = match (geometry, select_text || reveal || target_action) {
-        (true, _) => (",apply,includeAriaHidden", "!includeAriaHidden&&", APPLY),
-        (_, true) => (",apply", "", APPLY),
-        _ => ("", "", ""),
-    };
+    let (args, check_aria, action) =
+        match (geometry || metrics, select_text || reveal || target_action) {
+            (true, _) => (",apply,includeAriaHidden", "!includeAriaHidden&&", APPLY),
+            (_, true) => (",apply", "", APPLY),
+            _ => ("", "", ""),
+        };
     let refusal = |warning| if development { warning } else { "return;" };
     let missing = "const outside=r.ownerDocument.getElementById(id);return warnFocus(id,outside&&!r.contains(outside)?'outside the mount':'missing');";
     let mut target =
@@ -202,6 +216,12 @@ pub(crate) fn runtime(
             .replace("COVERED", pages.covered)
             .replace("UNDER", pages.under)
             .replace("PAGE", pages.page);
+    }
+    if let Inert::Modal(covered) = inert {
+        const INERT: &str = "parent.hasAttribute('inert')";
+        let covers = covered.map_or_else(String::new, |c| format!("||parent.matches('{c}')"));
+        let blocks = format!("{INERT}&&(parent===node.closest('[inert],dialog:modal'){covers})");
+        target = target.replace(INERT, &blocks);
     }
     let mut script = crate::control_emission::parts(
         target,

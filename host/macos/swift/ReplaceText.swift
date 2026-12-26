@@ -27,13 +27,15 @@ struct MacTextReplacement {
         generations[id] == node.generation
       else { return }
       let edit = edit.normalized(singleLine: field is NSTextField)
-      guard !edit.replaceSaved(host, field),
+      let format = edit.formats ? macMarkdownFormat(field, edit.text) : nil
+      guard edit.formats ? format != nil : !edit.replaceSaved(host, field),
         host.focusMacNodeById(id, notifyEngine: true), !host.retired,
         (appSearchField(host, id) ?? host.views[id]) === field,
         host.snapshot?.node(id)?.generation == node.generation,
         let editor = owner.firstResponder as? NSTextView, host.activeFocusedMacNodeId() == id,
         editor.isEditable, !editor.hasMarkedText()
       else { return }
+      if let format { return format() }
       edit.replaceFocused(host, field, editor)
     }
   }
@@ -48,7 +50,7 @@ extension TextReplacement {
     guard let edit = ranges(in: source, selected: selected), let target = project(edit.target)
     else { return false }
     editor.breakUndoCoalescing()
-    editor.insertText(text, replacementRange: target)
+    insertAppText(editor, text, target)
     editor.breakUndoCoalescing()
     editor.restoreSavedRange(project(edit.selection))
     return true

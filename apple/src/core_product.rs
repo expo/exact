@@ -61,10 +61,17 @@ const LINKS: exact_core_plan::Links =
         .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
         .with_wakelock(cfg!(exact_wakelock));
 #[cfg(any(not(exact_core_product), exact_apple_world))]
-pub(super) const LINKS: exact_core_plan::Links = exact_core_link::dynamic_window(COLUMN, true)
-    .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
-    .with_wakelock(cfg!(any(exact_wakelock, test)))
-    .with_orientationlock(cfg!(test));
+pub(super) const LINKS: exact_core_plan::Links = {
+    let mut links = exact_core_link::dynamic_window(COLUMN, true)
+        .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
+        .with_wakelock(cfg!(any(exact_wakelock, test)))
+        .with_orientationlock(cfg!(test));
+    // Hostless tests take the sound operations without a player.
+    if cfg!(not(exact_core_product)) {
+        links.native = Some(&exact_core_plan::native_tables::NativeTables::COMMAND_OBSERVER);
+    }
+    links
+};
 
 /// The session's engine: the core, with what this plan's links select and nothing else.
 #[cfg(all(exact_core_product, not(exact_apple_world)))]
@@ -221,8 +228,7 @@ fn product(
         any(test, exact_core_dynamic, exact_bundle_version)
     ))]
     if reads_version {
-        let info = core_foundation::bundle::CFBundle::main_bundle().info_dictionary();
-        engine.update_host_facts(|facts| set_bundle_version(&mut facts.delivery, &info));
+        engine.set_delivery(bundle_delivery());
     }
     prepare_apple(&mut engine);
     #[cfg(all(exact_grouped_rows, target_os = "ios"))]
@@ -409,7 +415,11 @@ fn wall_clock(
     #[cfg(target_vendor = "apple")]
     {
         let (zone, locale) = clock_place::device();
-        clock_place::apply(facts, &zone, &locale);
+        clock_place::apply(facts, (&zone, &locale, clock_place::first_weekday()));
+        if facts.seed == 0. {
+            // SAFETY: arc4random has no preconditions.
+            facts.seed = unsafe { libc::arc4random() }.into();
+        }
     }
     #[cfg(not(target_vendor = "apple"))]
     let _ = facts;
@@ -423,6 +433,18 @@ fn wall_clock(
 ))]
 #[path = "clock_place.rs"]
 pub(super) mod clock_place;
+
+#[cfg(all(
+    target_vendor = "apple",
+    not(exact_core_no_std),
+    any(test, exact_core_dynamic, exact_bundle_version)
+))]
+pub fn bundle_delivery() -> exact_core_plan::host_facts::DeliveryFacts {
+    let mut delivery = Default::default();
+    let info = core_foundation::bundle::CFBundle::main_bundle().info_dictionary();
+    set_bundle_version(&mut delivery, &info);
+    delivery
+}
 
 #[cfg(all(
     target_vendor = "apple",
@@ -451,6 +473,8 @@ fn prepare_apple(engine: &mut Interim) {
     #[cfg(any(exact_wall_clock, all(test, unix)))]
     engine.set_wall_clock(wall_clock);
     engine.set_native_button_sizing(true);
+    #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
+    engine.set_display_scale(crate::display::scale());
     // A newly constructed window is not key yet. Seed before the first open, including
     // secondary windows that run their launch actions inside the constructor.
     #[cfg(exact_host_appkit)]

@@ -37,6 +37,15 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
     any_native_tab_bar(p, |_| true)
 }
 
+/// Whether `p` can let a tab bar turn into a sidebar.
+pub fn plan_uses_sidebar_tabs(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        node_bindings(p, &n).any(|b| {
+            b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == "sidebar-adaptable")
+        })
+    })
+}
+
 /// Check individual lists because a page can also have text-only tabs.
 pub fn any_native_tab_bar(p: &Plan, include: impl Fn(exact_plan::NodesId) -> bool) -> bool {
     if p.routes.iter().filter(|r| r.tab).nth(1).is_none() {
@@ -185,6 +194,8 @@ pub fn plan_uses_android_progress(p: &Plan) -> bool {
 pub fn plan_uses_android_palette(p: &Plan) -> bool {
     plan_uses_colour_roles(p)
         || plan_uses_android_progress(p)
+        || exact_core_plan::needs_toggle(p)
+        || exact_core_plan::needs_slider(p)
         || p.bindings.iter().any(|b| {
             b.is_style(StyleId::CaretColor) && crate::style::caret_follows_host(p, &b)
                 || b.is_prop(PropId::ButtonStyle)
@@ -249,8 +260,10 @@ pub fn plan_uses_android_overflow(p: &Plan) -> bool {
 }
 
 fn field_command(name: &str, n: u64) -> bool {
-    matches!(name, "focus" | "blur" | "selectText" | "setRangeText")
-        || (name == "setSelectionRange" && n == 3)
+    matches!(
+        name,
+        "focus" | "blur" | "selectText" | "setRangeText" | "format"
+    ) || (name == "setSelectionRange" && n == 3)
 }
 
 /// UIKit can install field commands independently of app appearance.
@@ -296,6 +309,10 @@ pub fn plan_uses_accent_color(p: &Plan) -> bool {
     binds_style(p, &[StyleId::AccentColor])
 }
 
+pub fn plan_uses_head(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| n.node_type == NodeType::Head as u8)
+}
+
 pub fn plan_uses_hit_slop(p: &Plan) -> bool {
     use exact_core_plan::presentation::slop_edge;
     p.bindings
@@ -335,6 +352,48 @@ pub fn plan_paints_accent(p: &Plan) -> bool {
         guarded_forms::<{ crate::STYLE_CHOICES }>(p, &b, ios_literal)
             .is_some_and(|forms| forms.into_iter().any(|(_, d)| accent(d)))
     })
+}
+
+/// The system colours that backgrounds name, each one plus its role in the schema. Where state
+/// decides, these are the tokens of the design and the names in the expression. A role that the
+/// design replaces or that follows the tint is no system colour.
+pub fn system_backgrounds(p: &Plan) -> std::collections::BTreeSet<u8> {
+    use exact_core_plan::{guarded_forms, literal_value, paint::PaintValue, Declaration::Paint};
+    use exact_kernel_style::style::roles;
+    let read = |p: &Plan, b: &BindingsRow, v: &Value| crate::style::parse_with_roles(p, b, v, true);
+    let _batch = crate::style::theme_batch::enter(p);
+    let mut found = Vec::new();
+    for b in p.bindings.iter() {
+        if !b.is_style(StyleId::BackgroundColor) {
+            continue;
+        }
+        if let Some(v) = literal_value(p, &b) {
+            found.extend(read(p, &b, &v));
+        } else if let Some(forms) = guarded_forms::<{ crate::STYLE_CHOICES }>(p, &b, read) {
+            found.extend(forms.into_iter().map(|(_, form)| form));
+        } else {
+            let names = exact_core_plan::theme_css_colours(p);
+            found.extend(names.filter_map(|(name, _)| read(p, &b, &Value::str(name))));
+            let mut fallback = |_: &Value, form| {
+                found.push(form);
+                Some(())
+            };
+            crate::style::open_roles(p, &b, read, &mut fallback, false);
+        }
+    }
+    let role = |declaration| match declaration {
+        Paint(op) => match op.value {
+            PaintValue::Role(role) => Some(role),
+            _ => None,
+        },
+        _ => None,
+    };
+    let system = |&role: &u8| {
+        roles::role_of(role - 1).is_some_and(|row| {
+            !row.ios.starts_with('@') && crate::style::fixed_role_pair(p, row.name).is_none()
+        })
+    };
+    found.into_iter().filter_map(role).filter(system).collect()
 }
 
 fn each_expanded(p: &Plan, b: &BindingsRow, value: &Value, check: impl Fn(&Value) -> bool) -> bool {
@@ -412,7 +471,7 @@ pub fn plan_uses_border_patterns(p: &Plan) -> bool {
     p.bindings.iter().any(border_pattern(p))
 }
 
-pub(super) fn border_pattern(p: &Plan) -> impl FnMut(BindingsRow) -> bool + '_ {
+fn border_pattern(p: &Plan) -> impl FnMut(BindingsRow) -> bool + '_ {
     use crate::{Declaration::*, StyleValue::Keyword};
     use exact_scene::KernelBorderStyle as Style;
 
@@ -499,7 +558,11 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
                 }
             }
             Some(K::AccentColor) => return true,
-            Some(K::BoxShadow) if !all_closed::<0>(p, &b, true, &shadow) => return true,
+            Some(K::BoxShadow | K::TextShadow | K::Filter)
+                if !all_closed::<{ exact_core_plan::GUARD_CALLS }>(p, &b, true, &shadow) =>
+            {
+                return true
+            }
             _ => {}
         }
     }
@@ -604,6 +667,13 @@ pub fn android_background_playback(
     Ok(playback && (video || exact_core_plan::native_tables::uses_audio(plan)))
 }
 
+/// Whether a player can name a picture for the system's controls.
+pub fn plan_uses_media_artwork(p: &Plan) -> bool {
+    p.bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::MediaArtwork) && b.direct_text(p) != Some(""))
+}
+
 pub fn app_background_playback(plan: &Plan, path: &std::path::Path) -> Result<bool, String> {
     if !plan_uses_video(plan) && !exact_core_plan::native_tables::uses_audio(plan) {
         return Ok(false);
@@ -613,6 +683,20 @@ pub fn app_background_playback(plan: &Plan, path: &std::path::Path) -> Result<bo
         crate::native::app_manifest(path)?["audio_session"].as_str(),
     )
     .map_err(String::from)
+}
+
+/// The `audio_session` of an app whose sounds an Android host must play.
+pub fn app_sound_session(plan: &Plan, path: &std::path::Path) -> Result<Option<String>, String> {
+    if !exact_core_plan::sounds_required(plan) {
+        return Ok(None);
+    }
+    let manifest = crate::native::app_manifest(path)?;
+    match manifest["audio_session"].as_str().unwrap_or("ambient") {
+        session @ ("ambient" | "playback" | "playback-mix") => Ok(Some(session.into())),
+        other => Err(format!(
+            "audio_session in app.json is {other}. Use ambient, playback or playback-mix."
+        )),
+    }
 }
 
 /// Whether a video in `p` can ask a host for native playback controls (`P9`).
@@ -628,6 +712,12 @@ pub fn video_control_sites(p: &Plan) -> impl Iterator<Item = exact_core_plan::Ad
             exact_core_plan::native_tables::requests_playback_controls(p, &p.binding(id))
         })
         .map(exact_core_plan::AdmissionSite::Binding)
+}
+
+pub fn plan_uses_resize(p: &Plan) -> bool {
+    p.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Resize)
 }
 
 pub fn plan_uses_composition_end(p: &Plan) -> bool {

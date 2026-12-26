@@ -1,5 +1,16 @@
 use super::*;
 
+const MENU: &str = r#"column:
+      button "Add" popovertarget="picker"
+      column id="picker" popover="auto" role="menu":
+        button "Copy" press=copy popovertarget="picker" popovertargetaction="hide""#;
+const DIALOG: &str = r#"column:
+      button "Delete" commandfor="sure" command="show-modal"
+      dialog id="sure" role="alertdialog" aria-label="Delete it?":
+        button "Copy" press=copy commandfor="sure" command="close""#;
+const GUARD: &str = r#"main navigationKey="/" navigationBack="copy":
+      button "Copy" id="copy" press=copy"#;
+
 #[test]
 fn seeded_module_link_reports_missing_readers_on_current_and_older_hosts() {
     let app = TempDir::new().unwrap();
@@ -9,7 +20,10 @@ fn seeded_module_link_reports_missing_readers_on_current_and_older_hosts() {
     );
     let check = |view: &str, missing: Option<&str>| {
         let source = format!(
-            r#"component App:
+            r#"routes nav:
+  home "/"
+
+component App:
   action copy:
     copyText("Diary")
   action move(dx: number, dy: number):
@@ -27,6 +41,7 @@ fn seeded_module_link_reports_missing_readers_on_current_and_older_hosts() {
                 host.hosts[0].materials = template;
                 host.hosts[0].images = template;
                 host.hosts[0].custom_fonts = template;
+                host.hosts[0].plan_readers = template;
                 let mut wire = serde_json::to_value(&host).unwrap();
                 if !module {
                     wire["hosts"][0]
@@ -71,6 +86,10 @@ fn seeded_module_link_reports_missing_readers_on_current_and_older_hosts() {
       link "Read" href="https://example.org""#,
         Some("href_unsupported"),
     );
+    let dialogs = Some("dialogs_unsupported");
+    check(MENU, dialogs);
+    check(DIALOG, dialogs);
+    check(GUARD, Some("back_guards_unsupported"));
     for (attribute, kind) in [
         (
             r#"-exact-scroll-content-inset="12px""#,
@@ -129,6 +148,18 @@ component Card:
 }
 
 #[test]
+fn a_passkey_app_links_with_its_domain() {
+    let app =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/packages/passkeys/tests/account");
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let plan = classify_template(&app, sdk, &HostPackManifest::default_for(sdk));
+        assert!(plan.module_link, "{:?}", plan.native_reasons);
+        let entry = "<string>webcredentials:example.org</string>";
+        assert!(plan.entitlements.contains(entry), "{}", plan.entitlements);
+    }
+}
+
+#[test]
 fn old_module_sdk_names_the_http_source_without_its_url() {
     let app = TempDir::new().unwrap();
     write_hello_app(
@@ -163,6 +194,52 @@ component App:
             gap.detail.contains("HTTP source `weather`") && gap.detail.contains("Update the pack")
         );
         assert!(!gap.detail.contains("example.org"));
+    }
+}
+
+#[test]
+fn seeded_module_link_runs_app_code_only_with_the_carrier_and_the_code() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"org.example.copy","name":"Copy"},"grants":["clipboard.write"]}),
+    );
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  resource loud = shout("tea") as shape string
+  action copy:
+    copyText(loud)
+  view:
+    button "Copy" press=copy
+"#,
+    )
+    .unwrap();
+    let code = app.path().join("app.ts");
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        for (written, carrier) in [(true, true), (true, false), (false, true)] {
+            if written {
+                fs::write(&code, "export const shout = (word: string) => word;\n").unwrap();
+            } else {
+                fs::remove_file(&code).unwrap();
+            }
+            let mut wire = serde_json::to_value(HostPackManifest::default_for(sdk)).unwrap();
+            if !carrier {
+                let host = wire["hosts"][0].as_object_mut().unwrap();
+                host.remove("module_app_code").unwrap();
+            }
+            let result = classify_template(app.path(), sdk, &serde_json::from_value(wire).unwrap());
+            assert!(!result.stampable);
+            assert_eq!(result.module_link, written && carrier, "{sdk:?}");
+            let gap = result
+                .native_reasons
+                .iter()
+                .find(|r| r.kind == "app_code_unsupported");
+            assert_eq!(gap.is_some(), written && !carrier, "{sdk:?}");
+            assert!(gap.is_none_or(
+                |r| r.detail.contains("`app.ts`") && r.detail.contains("Update the pack")
+            ));
+        }
     }
 }
 
@@ -217,6 +294,48 @@ component App:
                 "{:?}",
                 result.native_reasons
             );
+        }
+    }
+}
+
+#[test]
+fn seeded_older_device_templates_refuse_menus_dialogs_guards_and_links() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"org.example.readers","name":"Readers"}}),
+    );
+    for (view, kind) in [
+        (r#"button "Copy" press=copy"#, None),
+        (MENU, Some("dialogs_unsupported")),
+        (DIALOG, Some("dialogs_unsupported")),
+        (
+            r#"link "Read" href="https://example.org""#,
+            Some("href_unsupported"),
+        ),
+        (GUARD, Some("back_guards_unsupported")),
+    ] {
+        let source = format!(
+            "routes nav:\n  home \"/\"\n\ncomponent App:\n  state copied = false\n  action copy:\n    copied = true\n  view:\n    {view}\n"
+        );
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+            let host = HostPackManifest::default_for(sdk);
+            assert!(classify_template(app.path(), sdk, &host).stampable);
+            let mut wire = serde_json::to_value(&host).unwrap();
+            let template = wire["hosts"][0].as_object_mut().unwrap();
+            template.remove("plan_readers");
+            let older = serde_json::from_value(wire).unwrap();
+            let result = classify_template(app.path(), sdk, &older);
+            // The Simulator template has always linked these readers.
+            let missing = kind.filter(|_| sdk == SdkTarget::Device);
+            let kinds: Vec<_> = result.native_reasons.iter().map(|r| &*r.kind).collect();
+            assert_eq!(kinds, Vec::from_iter(missing), "{sdk:?} {view}");
+            assert_eq!(result.stampable, missing.is_none());
+            assert!(result
+                .native_reasons
+                .iter()
+                .all(|r| r.detail.contains("template") && r.detail.contains("Update the pack")));
         }
     }
 }

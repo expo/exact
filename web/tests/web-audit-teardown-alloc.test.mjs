@@ -9,6 +9,21 @@ const motionRuntimeJs = readFileSync(resolve(root, 'web/src/motion-runtime.js'),
 const drawingWasmJs = readFileSync(resolve(root, 'web/src/drawing-wasm.js'), 'utf8');
 const worldJs = readFileSync(resolve(root, 'web/src/world.js'), 'utf8');
 
+// The build keeps one side of each marked block (web/src/control/alternatives.rs). An app with a
+// session on its own server and no other account feature keeps the second side of each. A block
+// can stand inside another, so the innermost ones are chosen first.
+function plainAuth() {
+  const text = '((?:(?!/\\*(?:[\\w-]+\\{|\\}[\\w-]+)).)*)';
+  const block = new RegExp(`/\\*([\\w-]+)\\{\\*/${text}/\\*\\}else\\{\\*/${text}/\\*\\}\\1\\*/`, 'gs');
+  let src = authJs;
+  for (let last = ''; src !== last; ) {
+    last = src;
+    src = src.replace(block, (_, name, first, second) => second);
+  }
+  expect(src).not.toMatch(/\/\*(?:[\w-]+\{|\}[\w-]+)\*\//);
+  return src;
+}
+
 function instantiateAuth({
   withPagehide = true,
   withReader = false,
@@ -37,7 +52,7 @@ function instantiateAuth({
   const r = {};
   let fetchCalled = 0;
 
-  const src = authJs
+  const src = plainAuth()
     .replace("/*account.app*/''", "'dev.exact.test'")
     .replace("/*account.issuer*/''", "'https://issuer.test'")
     .replace("/*account.session*/''", "'/auth/session'")
@@ -57,6 +72,7 @@ function instantiateAuth({
     'BroadcastChannel',
     'addEventListener',
     'crypto',
+    'location',
     `const read=()=>[],restore=()=>{},release=()=>{},navigator={locks:{request:()=>new Promise(()=>{})}};
      ${src}
      return {
@@ -88,7 +104,8 @@ function instantiateAuth({
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(fn);
     },
-    { randomUUID: () => 'tab-local-1', subtle: { digest: async () => new ArrayBuffer(32) } }
+    { randomUUID: () => 'tab-local-1', subtle: { digest: async () => new ArrayBuffer(32) } },
+    new URL('https://app.test/')
   );
 
   return {
