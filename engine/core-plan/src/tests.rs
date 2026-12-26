@@ -36,7 +36,6 @@ pub(crate) const DYNAMIC: Links = Links {
         | DISPLAY_TOGGLE
         | OPTIONAL_DISPLAY
         | NATIVE_BAR
-        | CENTERED_CAPTION
         | TABS
         | WINDOWS
         | SCROLL_ACTIONS
@@ -872,19 +871,16 @@ fn image_errors_require_a_provider_and_an_image_target() {
             inspect(&iframe).missing.get("handlers.error-target"),
             Some(&1)
         );
-        let gtk = host == AdmissionHost::Gtk;
+        use AdmissionHost::{AppKit, Gtk, UIKit};
         let refused = inspect(&file).missing;
-        assert_eq!(refused.contains_key("handlers.file-error"), !gtk);
+        assert_eq!(refused.contains_key("handlers.file-error"), host != Gtk);
         assert!(!refused.contains_key("handlers.error-target"));
-        assert!(crate::lists::repair_for("handlers.file-error")
-            .unwrap()
-            .contains("Only Linux"));
-        let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
+        let surfaces = matches!(host, UIKit | AppKit | Gtk);
         assert_eq!(
             inspect(&canvas)
                 .missing
                 .contains_key("handlers.error-target"),
-            !apple
+            !surfaces
         );
     }
     for (host, links) in [

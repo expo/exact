@@ -13,11 +13,12 @@ use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Packages {
     providers: Vec<Provider>,
     temporary_files: bool,
     pub picked_files: bool,
+    pub playback_level: bool,
     documents: bool,
     safari_services: bool,
     pub apple_sign_in: bool,
@@ -58,6 +59,7 @@ pub struct Packages {
     pub hatches: Vec<String>,
 }
 
+#[derive(Debug)]
 struct Provider {
     package: String,
     bindings: String,
@@ -325,8 +327,12 @@ fn resolve_packages(
         }
         let module = codegen::pascal_slug(&schema.package_id);
         let mut provider_type = codegen::swift_provider(&module);
-        if schema.package_id == local::media::PACKAGE_ID && !schema.streams.is_empty() {
-            provider_type.insert_str(0, "Metered");
+        if schema.package_id == local::media::PACKAGE_ID {
+            let reads = |name| schema.streams.iter().any(|stream| stream.name == name);
+            if reads(local::media::LEVEL) {
+                provider_type.insert_str(0, "Metered");
+            }
+            result.playback_level |= reads(local::media::PLAYBACK_LEVEL);
         }
         if let Some(first) = seen.insert(module.clone(), id) {
             return Err(format!("Swift target {module} belongs to both {first} and {id}").into());
@@ -874,6 +880,11 @@ impl Packages {
         !self.hatches.is_empty()
     }
 
+    /// Whether a provider runs at launch.
+    pub(in crate::build) fn launches(&self) -> bool {
+        !self.launch.is_empty()
+    }
+
     pub fn local_views(&self) -> bool {
         self.installed_abi || !self.bindings.is_empty()
     }
@@ -955,9 +966,23 @@ impl Packages {
 
     fn can_register(&self) -> bool {
         !self.temporary_files
+            && !self.playback_level
             && self.launch.is_empty()
             && self.legacy.is_empty()
             && self.legacy_root.is_none()
+    }
+
+    /// Whether the link takes the packages' files from these folders alone. A Swift package, a
+    /// Rust module or the `#include` of a shader can name files that neither folder has.
+    pub(in crate::build) fn reads_only(&self, folders: &[&Path]) -> bool {
+        let inside = |path: &PathBuf| folders.iter().any(|folder| path.starts_with(folder));
+        self.shares_compiler_work()
+            && self.graph.shaders.is_empty()
+            && self.providers.iter().all(|provider| {
+                provider.library.is_none()
+                    && inside(&provider.directory)
+                    && provider.sources.iter().all(inside)
+            })
     }
 
     /// SwiftPM keeps its own checkout and build directory with the app.
@@ -1233,6 +1258,9 @@ impl Packages {
             if self.picked_files {
                 runtime.push(sdk.join("ExactPickedFiles.swift"));
                 runtime.push(root().join("apple/image-pipeline/ExactAppFiles.swift"));
+            }
+            if self.playback_level {
+                runtime.push(sdk.join("ExactPlayback.swift"));
             }
             if self.documents {
                 runtime.push(sdk.join("ExactDocuments.swift"));

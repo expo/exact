@@ -24,6 +24,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_title_segments)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
+    println!("cargo:rustc-check-cfg=cfg(exact_access_sets)");
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     println!("cargo:rustc-check-cfg=cfg(exact_atom_press)");
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
@@ -44,6 +45,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_paste_html)");
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
+    println!("cargo:rustc-check-cfg=cfg(exact_audio_level)");
     println!("cargo:rustc-check-cfg=cfg(exact_media_seek)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
     println!("cargo:rustc-check-cfg=cfg(exact_reveal_results)");
@@ -191,6 +193,7 @@ fn sides_visit() -> String {
                 Some("audio") => "#[cfg(exact_audio)] ".into(),
                 Some("field_decorations") => "#[cfg(exact_field_decorations)] ".into(),
                 Some("hatches") => "#[cfg(exact_hatches)] ".into(),
+                Some("access_sets") => "#[cfg(exact_access_sets)] ".into(),
                 Some(other) => panic!("map the scene feature {other} to its selection"),
             }
         };

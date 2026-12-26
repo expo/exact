@@ -372,7 +372,8 @@ impl Launch {
             name: "notes",
         };
         let writer = Writer::launch(directory.clone(), Path::new("/notes"), partition).unwrap();
-        let mut home = Home::new(ExactApp::new(plan.plan().clone()), &plan).unwrap();
+        let app = ExactApp::new(plan.plan().clone());
+        let mut home = Home::new(app, &plan, writer.epoch()).unwrap();
         home.seed = seed;
         Self {
             bytes,
@@ -421,7 +422,7 @@ impl Launch {
 
     /// Call into a window as a host does: the released work is posted after the call.
     fn enter<T>(&mut self, id: u64, call: impl FnOnce(&mut Notes) -> T) -> T {
-        let answer = self.home.enter(id, call).expect("an open window");
+        let answer = call(self.home.engine(id).expect("an open window"));
         self.post();
         answer
     }
@@ -895,6 +896,26 @@ fn a_busy_window_does_not_hold_up_the_rows_of_another() {
     seeded(scenario, &[Seed::NoTurns]);
 }
 
+/// C opens while A keeps the writer busy. A host shows C as soon as its rows are there.
+#[test]
+fn a_windows_rows_land_whatever_another_waits_for() {
+    let mut launch = Launch::pair(Seed::None);
+    launch.add(A, "a");
+    assert!(launch.serve());
+    launch.open(C);
+    let mut waited = 0;
+    while !launch.home.read_landed(C) {
+        assert_eq!(launch.titles(C), [""; 0]);
+        waited += 1;
+        assert!(waited < 24, "the rows of C never land");
+        launch.enter(A, Notes::read_again);
+        launch.step();
+        launch.deliver(0);
+    }
+    assert_eq!(launch.titles(C), ["a"]);
+    assert!(waited > 1 && !launch.home.read_landed(A));
+}
+
 #[test]
 fn a_collection_that_a_source_serves_has_no_home() {
     let source = r#"type Product = {
@@ -920,7 +941,7 @@ component Products:
         panic!("the source declares a collection")
     };
     let plan = CollectionPlan::decode(&bytes, Admission::Open).unwrap();
-    let refused = Home::<Notes>::new(ExactApp::new(plan.plan().clone()), &plan).err();
+    let refused = Home::<Notes>::new(ExactApp::new(plan.plan().clone()), &plan, 1).err();
     assert!(refused.unwrap().contains("one window"));
 }
 
@@ -957,8 +978,7 @@ fn a_start_opens_two_windows_and_its_end_saves_their_edits() {
             };
             Notes(Collecting::new(&opened, id, Box::new(Fixed), DEFAULT_VIEWPORT, origin).unwrap())
         };
-        let (first, launched_at) = (window.clone(), Rc::new(Cell::new(0)));
-        let epoch = launched_at.clone();
+        let first = window.clone();
         let mut starting = exact_origin_start::start(
             CollectionLinks::FLAT,
             &bytes,
@@ -970,9 +990,9 @@ fn a_start_opens_two_windows_and_its_end_saves_their_edits() {
                 let _ = wake.send(());
             },
             move |launched, selected| {
-                epoch.set(launched.epoch);
                 let plan = selected.plan();
-                let mut home = Home::new(ExactApp::new(plan.plan().clone()), plan)?;
+                let app = ExactApp::new(plan.plan().clone());
+                let mut home = Home::new(app, plan, launched.epoch)?;
                 home.attach(A, first(A, launched.epoch));
                 Ok(home)
             },
@@ -986,12 +1006,12 @@ fn a_start_opens_two_windows_and_its_end_saves_their_edits() {
                 Progress::Refused(why) => panic!("{}", why.message()),
             }
         };
-        started.engine.attach(B, window(B, launched_at.get()));
+        let epoch = started.engine.epoch();
+        started.engine.attach(B, window(B, epoch));
         for id in [A, B] {
-            started.engine.enter(id, |notes| {
-                notes.0.open("/").unwrap();
-                notes.present();
-            });
+            let notes = started.engine.engine(id).unwrap();
+            notes.0.open("/").unwrap();
+            notes.present();
             started.post_released();
         }
         while started.outstanding > 0 {
@@ -1008,7 +1028,7 @@ fn a_start_opens_two_windows_and_its_end_saves_their_edits() {
         assert_eq!(shown(&started.engine, B), kept);
         if launch == 0 {
             for (id, title) in [(A, "a1"), (B, "b1"), (A, "a2")] {
-                started.engine.enter(id, |notes| notes.press("add", title));
+                started.engine.engine(id).unwrap().press("add", title);
                 started.post_released();
             }
         }
