@@ -2,11 +2,24 @@ import XCTest
 
 final class Observe: XCTestCase {
   /// The size UIKit gives the same button here, in the test's own process.
-  @MainActor private func natural(_ title: String, _ size: String, width: CGFloat = 4096)
-    -> CGSize
-  {
-    var config = UIButton.Configuration.plain()
+  @MainActor private func natural(
+    _ title: String, _ size: String, width: CGFloat = 4096, like id: String = "ltr"
+  ) -> CGSize {
+    var config: UIButton.Configuration
+    switch id {
+    case "prominent": config = .borderedProminent()
+    case "symbol": config = .bordered()
+    default: config = .plain()
+    }
     config.title = title
+    if id == "prominent" {
+      config.titleTextAttributesTransformer = .init {
+        var out = $0
+        out.font = .systemFont(ofSize: 15)
+        return out
+      }
+    }
+    if id == "symbol" { config.image = UIImage(systemName: "checkmark") }
     let button = UIButton(configuration: config)
     button.traitOverrides.preferredContentSizeCategory = .init(
       rawValue: "UICTContentSizeCategory\(size)")
@@ -25,23 +38,22 @@ final class Observe: XCTestCase {
       app.launch()
       defer { app.terminate() }
       XCTAssertTrue(app.buttons["ltr"].waitForExistence(timeout: 10), app.debugDescription)
-      /// Whether the whole title is inside the button.
+      /// Whether the button has the height that UIKit needs for the whole title at its width.
       func holdsTitle(_ id: String) -> Bool {
-        let (button, words) = (app.buttons[id], app.buttons[id].staticTexts.firstMatch)
-        XCTAssertTrue(words.exists, "\(id) \(size)")
-        print("WrappedTitle \(size) \(id) \(button.frame) \(words.frame)")
-        return button.frame.insetBy(dx: 0, dy: -0.34).contains(words.frame)
+        let button = app.buttons[id]
+        let needed = natural(button.label, size, width: button.frame.width, like: id)
+        print("WrappedTitle \(size) \(id) \(button.frame.size) \(needed)")
+        return button.frame.height >= needed.height - 2.5
       }
-      for id in ["ltr", "rtl", "normal"] {
-        let (button, narrow) = (app.buttons[id], natural(app.buttons[id].label, size, width: 160))
+      for (id, width) in [
+        ("ltr", 160), ("rtl", 160), ("normal", 160), ("prominent", 160), ("symbol", 180),
+      ] as [(String, CGFloat)] {
+        let button = app.buttons[id]
         XCTAssertTrue(holdsTitle(id), "\(id) \(size) cuts its title")
-        XCTAssertEqual(button.frame.width, 160, accuracy: 0.34, "\(id) \(size)")
-        XCTAssertGreaterThan(narrow.height, natural("Go on", size).height + 10)
-        XCTAssertEqual(button.frame.height, narrow.height, accuracy: 2.5, "\(id) \(size)")
-      }
-      for id in ["prominent", "symbol"] {
-        XCTAssertTrue(holdsTitle(id), "\(id) \(size) cuts its title")
-        XCTAssertGreaterThan(app.buttons[id].frame.height, 50, "\(id) \(size)")
+        XCTAssertEqual(button.frame.width, width, accuracy: 0.34, "\(id) \(size)")
+        let needed = natural(button.label, size, width: width, like: id)
+        XCTAssertGreaterThan(needed.height, natural("Go on", size, like: id).height + 10)
+        XCTAssertLessThan(button.frame.height, needed.height + 2.5, "\(id) \(size)")
       }
       let line = app.buttons["short"].frame.height
       XCTAssertEqual(line, natural("Go on", size).height, accuracy: 2.5)

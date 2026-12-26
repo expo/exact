@@ -247,6 +247,7 @@ impl CoreLeaf {
                             // Native titles round outward. A fractional button can round
                             // inward on the pixel grid and wrap even a single short word.
                             let [chrome_x, chrome_y, floor] = chrome_size;
+                            let exact_w = text_w;
                             if chrome.standard && exact {
                                 text_w = text_w.saturating_add(63) / 64 * 64;
                             }
@@ -271,7 +272,12 @@ impl CoreLeaf {
                             w = content_w.saturating_add(chrome_x).max(face_w);
                             h = content_h.saturating_add(chrome_y).max(min_h);
                             // A title on more lines keeps what the button has around one line.
-                            let beside = if chrome.column { chrome_x } else { w - text_w };
+                            let beside = match (chrome.column, face_w > 0) {
+                                (true, _) => chrome_x,
+                                // The host's face holds the title without the rounding above.
+                                (false, true) => w - exact_w,
+                                (false, false) => w - text_w,
+                            };
                             let room = known[0].filter(|offer| chrome.wraps && offer.raw() < w);
                             let room = room.map(|offer| offer.raw() - beside);
                             // UIKit measures one line where nothing is left for the title.
