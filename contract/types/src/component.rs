@@ -1021,7 +1021,11 @@ fn refine_element_handlers(
                     "reorderdrop" => {
                         let taken = ct.actions[ai].get(args.len()..).unwrap_or_default();
                         let keys = matches!(taken.first(), Some(Ty::List(_)));
-                        let item = if keys { Ty::List(Box::new(Ty::String)) } else { Ty::String };
+                        let item = if keys {
+                            Ty::List(Box::new(Ty::String))
+                        } else {
+                            Ty::String
+                        };
                         vec![item, Ty::Option(Box::new(Ty::String))]
                     }
                     _ => vec![],
