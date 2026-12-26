@@ -68,6 +68,27 @@ pub struct DevelopmentLaunch {
     pub watch_sends: bool,
 }
 
+/// Whether an action can read from the last layout at all, and whether it can read the
+/// language around an element.
+#[cfg(not(exact_core_no_std))]
+#[derive(Clone, Copy, Default)]
+pub struct LayoutReads {
+    pub any: bool,
+    pub langs: bool,
+}
+
+#[cfg(not(exact_core_no_std))]
+impl LayoutReads {
+    pub(super) fn of(used: &crate::Counts) -> Self {
+        let langs = used.contains_key("stdlib.langOf");
+        let frames = ["stdlib.frame", "stdlib.measure"];
+        Self {
+            any: langs || frames.iter().any(|read| used.contains_key(*read)),
+            langs,
+        }
+    }
+}
+
 /// A plan these links admitted under this selection, with the constructs admission
 /// counted. It boots that plan alone, under those links: admission is a function of the
 /// plan, the links and the selection, so a product that admitted its plan when it was

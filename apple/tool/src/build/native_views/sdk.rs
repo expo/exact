@@ -55,10 +55,7 @@ fn unique(map: &mut BTreeMap<String, PathBuf>, path: &Path, kind: &str) -> Resul
 // fields, including deployment requirements, participate in the comparison.
 fn library_manifest(mut manifest: serde_json::Value, name: &str) -> Option<String> {
     let empty = serde_json::Value::Array(Vec::new());
-    if manifest["dependencies"] != empty
-        || !manifest["cLanguageStandard"].is_null()
-        || !manifest["cxxLanguageStandard"].is_null()
-    {
+    if !manifest["cLanguageStandard"].is_null() || !manifest["cxxLanguageStandard"].is_null() {
         return None;
     }
     let [product] = manifest["products"].as_array()?.as_slice() else {
@@ -78,6 +75,9 @@ fn library_manifest(mut manifest: serde_json::Value, name: &str) -> Option<Strin
             || target["resources"] != empty
             || target["settings"] != empty
             || target["exclude"] != empty
+            || target
+                .get("pluginUsages")
+                .is_some_and(|used| used != &empty)
             || !target["publicHeadersPath"].is_null()
             || !target["path"].is_null()
             || !target["sources"].is_null()
@@ -91,15 +91,30 @@ fn library_manifest(mut manifest: serde_json::Value, name: &str) -> Option<Strin
     ))
 }
 
+/// The builder checks the graph out for each link, so the revisions in the lock name every
+/// source outside the library. A package at a path has no revision.
+fn pinned(dependencies: &serde_json::Value, lock: &Path) -> Option<()> {
+    let dependencies = dependencies.as_array()?;
+    return_if!(dependencies.is_empty() => Some(()));
+    let lock: serde_json::Value = serde_json::from_slice(&fs::read(lock).ok()?).ok()?;
+    let mut pins = lock["pins"].as_array()?.iter();
+    let known = dependencies
+        .iter()
+        .all(|dependency| dependency.get("sourceControl").is_some())
+        && pins.all(|pin| pin["state"]["revision"].is_string());
+    known.then_some(())
+}
+
 impl Graph {
     pub(super) fn has_packages(&self) -> bool {
         !self.packages.is_empty()
     }
 
-    /// Only a self-contained library can move with the provider. Leave the
-    /// original graph intact when SwiftPM needs inputs outside the snapshot.
+    /// Only a library with pinned dependencies can move with the provider. Leave the
+    /// original graph intact when SwiftPM needs other inputs outside the snapshot.
     pub(super) fn stage_library(
         &mut self,
+        lock: &Path,
         mut stage: impl FnMut(&Path, bool) -> crate::Result<PathBuf>,
     ) -> Option<String> {
         if self.packages.len() != 1 {
@@ -120,10 +135,9 @@ impl Graph {
                 ]),
             )
             .ok()?;
-            library_manifest(
-                serde_json::from_str(&output).ok()?,
-                dir.file_name()?.to_str()?,
-            )
+            let manifest: serde_json::Value = serde_json::from_str(&output).ok()?;
+            pinned(&manifest["dependencies"], lock)?;
+            library_manifest(manifest, dir.file_name()?.to_str()?)
         };
         let digest = inspect(package)?;
         let manifest = package.join("Package.swift");
@@ -593,10 +607,30 @@ fn seeded_simulator_library_needs_no_external_build_or_embedding_steps() {
         ("path", json!("../Other")),
         ("sources", json!([".hidden.swift"])),
         ("settings", json!(null)),
+        ("pluginUsages", json!([{"plugin":["Generate","tools"]}])),
     ] {
         let mut changed = manifest.clone();
         changed["targets"][0][name] = value;
         assert!(library_manifest(changed, "MeterKit").is_none(), "{name}");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_library_is_pinned_by_a_revision_for_each_git_package() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let lock = dir.path().join("Package.resolved");
+    let git = json!([{"sourceControl":[{"identity":"records"}]}]);
+    let local = json!([{"fileSystem":[{"identity":"other"}]}]);
+    assert!(pinned(&json!([]), &lock).is_some());
+    assert!(pinned(&git, &lock).is_none(), "no lock");
+    let revision = json!({"revision":"a1","version":"1.0.0"});
+    for (last, known) in [(&revision, true), (&json!({"version":"1.0.0"}), false)] {
+        let pins = json!({"pins":[{"state":revision},{"state":last}]});
+        fs::write(&lock, pins.to_string()).unwrap();
+        assert_eq!(pinned(&git, &lock).is_some(), known, "{last}");
+        assert!(pinned(&local, &lock).is_none());
     }
 }
 

@@ -1,6 +1,6 @@
-//! `lower-geometry-id`: a `frame`, `rangeFrame`, `measure` or `scrollMetrics` whose
-//! literal id no element in the view has. The read answers `unavailable` or `none`,
-//! which looks the same as a read before the first layout, so the mistake
+//! `lower-geometry-id`: a `frame`, `rangeFrame`, `measure`, `scrollMetrics` or `langOf` whose
+//! literal id no element in the view has. The read answers `unavailable`, `none` or the
+//! page's language, which looks the same as a read before the first layout, so the mistake
 //! shows only as a debugging session (`frame("root")` against
 //! `testId="root"`).
 //!
@@ -23,7 +23,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 /// The geometry reads that take an element's `id` as their first argument.
-const READS: [&str; 4] = ["frame", "rangeFrame", "measure", "scrollMetrics"];
+const READS: [&str; 5] = ["frame", "rangeFrame", "measure", "scrollMetrics", "langOf"];
 
 /// The commands that take an element's `id` as their first argument.
 const COMMANDS: &str = "blur captureScreenshot close fastSeek focus hidePopover load navigate \
@@ -70,7 +70,12 @@ pub(super) fn unnamed(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
         if view.has(&id) || own(&name) || !seen.insert(source) {
             continue;
         }
-        let (rule, so) = if READS.contains(&name.as_str()) {
+        let (rule, so) = if name == "langOf" {
+            (
+                "lower-geometry-id",
+                "the read answers the page's language on every host",
+            )
+        } else if READS.contains(&name.as_str()) {
             ("lower-geometry-id", "the read answers `unavailable` on every host (`none` from `scrollMetrics`), as it does before the first layout")
         } else {
             (

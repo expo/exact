@@ -185,6 +185,15 @@
         "NSCameraUsageDescription"
       ]
     },
+    "playback": {
+      "grants": [],
+      "linkUnit": "exact_pkg_media_playback",
+      "targetRefusals": {
+        "android": "Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app. Use playbackLevel only in a web app.",
+        "ios": "Use playbackLevel only in a web app.",
+        "macos": "Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app. Use playbackLevel only in a web app."
+      }
+    },
     "video": {
       "androidPermissions": [
         "android.permission.CAMERA",
@@ -202,8 +211,8 @@
       ],
       "linkUnit": "exact_pkg_media_video",
       "targetRefusals": {
-        "android": "Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app.",
-        "macos": "Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app.",
+        "android": "Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app. Use playbackLevel only in a web app.",
+        "macos": "Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app. Use playbackLevel only in a web app.",
         "web": "Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app."
       },
       "usageDescriptions": [
@@ -251,12 +260,48 @@
       },
       "name": "pcmTap",
       "slice": "audio"
+    },
+    "playbackLevel": {
+      "args": [
+        {
+          "doc": "The `id` of an `audio`.",
+          "name": "id",
+          "optional": false,
+          "type": {
+            "kind": "string",
+            "max_bytes": 1024
+          }
+        }
+      ],
+      "contract": {
+        "kind": "latest-value",
+        "window_ms": 60
+      },
+      "doc": "Linear peak amplitude of a playing `audio`, zero while it is silent.",
+      "grants": [],
+      "item": {
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "name": "playbackLevel",
+      "options": {
+        "id": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 1024
+          }
+        }
+      },
+      "slice": "playback"
     }
   },
   "targetRefusals": {
-    "linux": "No camera or microphone capture on this host. Record on iOS or take photos on the web.",
-    "tvos": "No camera or microphone capture on this host. Record on iOS or take photos on the web.",
-    "windows": "No camera or microphone capture on this host. Record on iOS or take photos on the web."
+    "linux": "No camera or microphone capture on this host. Record on iOS or take photos on the web. Use playbackLevel only in a web app.",
+    "tvos": "No camera or microphone capture on this host. Record on iOS or take photos on the web. Use playbackLevel only in a web app.",
+    "windows": "No camera or microphone capture on this host. Record on iOS or take photos on the web. Use playbackLevel only in a web app."
   },
   "version": "0.1.0",
   "views": {

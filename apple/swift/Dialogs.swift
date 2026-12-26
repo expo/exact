@@ -533,8 +533,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         }
       #endif
       for part in alertActions(id) where !add(part, to: alert, in: s) { return nil }
+      let closes = alert.actions.contains { r.kind == 0 || $0.style == .cancel }
+      if !closes { addCancel(id, to: alert) }
       if r.kind == 2 {
-        if !alert.actions.contains(where: { $0.style == .cancel }) { addCancel(id, to: alert) }
         configurePopoverAnchor(for: alert, in: host, container: host)
       }
       return alert

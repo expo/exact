@@ -1,5 +1,5 @@
 //! What a bake refuses in an app's `PIPELINES`, by place and line (LLP 1009).
-use exact_gpu_bake::bake_surface;
+use exact_gpu_bake::{Call, bake_surface};
 use exact_gpu_manifest::MetalTarget;
 use exact_gpu_surface::*;
 
@@ -70,15 +70,22 @@ surface!(Unbound, &[], pipeline(FILL, "tinted"));
 surface!(Copied, &[], COPIED);
 surface!(WrongStage, &[], WRONG_STAGE);
 surface!(
+    Settings,
+    &[Arg::string("frame"), Arg::number("font")],
+    pipeline(FILL, "fill")
+);
+surface!(
     Cells,
     &[],
     exact_gpu_cells::PIPELINES[0],
     exact_gpu_cells::PIPELINES[1]
 );
-surface!(Settings, &[Arg::number("size")], pipeline(FILL, "fill"));
 
+fn bake<S: Surface>(calls: &[Call<'_>]) -> Result<Vec<u8>, String> {
+    bake_surface::<S>("terminal", "terminal_view", MetalTarget::MacOs, calls)
+}
 fn refusal<S: Surface>() -> String {
-    bake_surface::<S>("terminal", "terminal_view", MetalTarget::MacOs).unwrap_err()
+    bake::<S>(&[]).unwrap_err()
 }
 
 #[test]
@@ -106,19 +113,31 @@ fn a_pipeline_names_the_entries_and_bindings_of_its_shader() {
 /// `textureLoad` does not filter, and a device takes either kind of texture for it.
 #[test]
 fn a_texture_that_is_read_without_a_filter_can_be_declared_as_either_kind() {
-    bake_surface::<Copied>("terminal", "terminal_view", MetalTarget::MacOs).unwrap();
+    bake::<Copied>(&[]).unwrap();
+}
+
+/// The refusals of [`exact_gpu_surface::check`], for each `canvas` that names the surface.
+#[test]
+fn a_canvas_passes_the_arguments_that_its_surface_declares() {
+    let right: Call = &[("font", "number"), ("frame", "string")];
+    bake::<Settings>(&[right]).unwrap();
+    for (call, expected) in [
+        (
+            &[("frame", "string"), ("fnt", "number")],
+            "surface terminal takes frame and font, not fnt.",
+        ),
+        (
+            &[("frame", "string"), ("font", "string")],
+            "surface terminal takes font as a number, not a string.",
+        ),
+    ] {
+        assert_eq!(bake::<Settings>(&[right, call]).unwrap_err(), expected);
+    }
 }
 
 #[test]
 fn a_grid_of_cells_bakes() {
     for target in [MetalTarget::MacOs, MetalTarget::Ios] {
-        bake_surface::<Cells>("terminal", "terminal_view", target).unwrap();
+        bake_surface::<Cells>("terminal", "terminal_view", target, &[]).unwrap();
     }
-}
-
-#[test]
-fn a_surface_with_arguments_is_refused() {
-    let expected =
-        "surface \"terminal\" cannot take arguments yet. Send the setting with postMessage.";
-    assert_eq!(refusal::<Settings>(), expected);
 }

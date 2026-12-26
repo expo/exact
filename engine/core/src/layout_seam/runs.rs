@@ -276,6 +276,7 @@ impl LayoutSeam {
                         letter_spacing: f32::from_bits(typography.spacing),
                         color_rgba,
                         decorations: run_decorations(&style),
+                        language: typography.language,
                         ..Default::default()
                     });
                 }

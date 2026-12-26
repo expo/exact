@@ -16,6 +16,12 @@ fn list_selection_tracks_keys_across_recycling() -> Result<()> {
 }
 
 #[test]
+#[ignore = "selects one row at a time with real touches on an owned iOS simulator"]
+fn one_optional_key_selects_one_row() -> Result<()> {
+    drag_test("gestures/one-key", "one-key", "testOneKey")
+}
+
+#[test]
 #[ignore = "reverses and completes keyboard dismissal with real touches on the iOS simulator"]
 fn textarea_dismisses_the_keyboard_on_short_and_long_notes() -> Result<()> {
     drag_test("s2_textarea", "textarea-dismissal", "testTextAreaDismissal")
@@ -129,6 +135,16 @@ fn a_pager_beside_a_safe_area_rests_on_its_pages() -> Result<()> {
         "side-pager",
         ["testPagerRests", "testSeededPagerRestsBetweenPages"],
         &["the pager rests between two pages".to_owned()],
+    )
+}
+
+#[test]
+#[ignore = "scrolls right-to-left rails to their ends with real touches on an owned simulator"]
+fn a_right_to_left_rail_reaches_its_last_card() -> Result<()> {
+    drag_test(
+        "gestures/right-to-left",
+        "right-to-left",
+        "testRightToLeftReachesItsEnd",
     )
 }
 

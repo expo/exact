@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 exact-pkg-contacts = { path = "../../modules/packages/contacts" }
 exact-pkg-device = { path = "../../modules/packages/device" }
 exact-pkg-in-app-browser = { path = "../../modules/packages/in-app-browser" }
@@ -38,6 +39,8 @@ toml = "1"
 contract = { path = "../../contract/cli", default-features = false }
 
 [dev-dependencies]
+# An app with an app.ts compiles only with this feature.
+contract = { path = "../../contract/cli", features = ["ts-imports"] }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 ring = "0.17"
 

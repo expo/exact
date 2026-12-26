@@ -306,6 +306,72 @@ export async function remind(): Promise<string> {
 }
 
 #[test]
+fn a_test_answers_clipboard_calls_from_either_language() {
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| fs::write(tmp.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.copy","name":"Copy"},"packages":["@exact/clipboard"],"grants":["clipboard.write"]}"#,
+    );
+    write(
+        "app.ts",
+        r#"import { writeHtml, writePng, writeText } from "@exact/clipboard"
+export async function copy(): Promise<string> {
+  try {
+    await writeText({ text: "a" })
+    await writePng({ png: new Uint8Array([1]) })
+    return await writeHtml({ html: "<b>a</b>" })
+  } catch (error) {
+    return (error as { code?: string }).code ?? "no code"
+  }
+}
+"#,
+    );
+    write(
+        "app.contract",
+        r#"use { writeHtml, writeText } from "@exact/clipboard"
+component App:
+  mutation copied as shape string
+  mutation direct as shape string
+  action note:
+    send copied = copy()
+  action straight:
+    writeText(text="a")
+    send direct = writeHtml(html="<b>a</b>")
+  view:
+    column:
+      button "Copy" press=note testId="note"
+      button "Straight" press=straight testId="straight"
+      text (match copied { case some(c) => c, case none => "none" }) testId="copied"
+      text (match direct { case some(c) => c, case none => "none" }) testId="direct"
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "copied":
+  answer call "writeText" with null
+  answer call "writePng" with null
+  answer call "writeHtml" with "clean"
+  tap "note"
+  expect text "copied" == "clean"
+test "refused":
+  fail call "writeText" as error "PERMISSION_DENIED" times 1
+  tap "note"
+  expect text "copied" == "PERMISSION_DENIED"
+test "from Contract":
+  answer call "writeHtml" with "clean"
+  tap "straight"
+  expect text "direct" == "clean"
+"#,
+    );
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let result = exact_cli::run(&["test".into()], tmp.path());
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+}
+
+#[test]
 fn typescript_calls_a_standard_package_with_a_test_answer() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
@@ -1027,49 +1093,51 @@ fn install_metro_map_with_a_live_route_only_on_web() {
 }
 
 #[test]
-fn inline_translation_preserves_the_sentence_and_refuses_other_hosts() {
-    let reader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../modules/packages/translation/tests/reader");
-    let app = tempfile::tempdir().unwrap();
-    for file in ["app.contract", "app.json", "app.test.contract"] {
-        fs::copy(reader.join(file), app.path().join(file)).unwrap();
-    }
-    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
-        let result = exact_cli::run(&["check".into(), host.into()], app.path());
-        if matches!(host, "ios" | "macos") {
-            assert_eq!(result.exit_code, 0, "{host}: {:?}", result.findings);
-            let inspect = exact_cli::run(
-                &["module".into(), "inspect".into(), host.into()],
-                app.path(),
-            );
-            let receipt: exact_module_schema::local::Release =
-                serde_json::from_value(inspect.result["surface"].clone()).unwrap();
-            assert_eq!(receipt.surface.entries.len(), 3);
-            assert!(receipt
-                .surface
-                .entries
-                .iter()
-                .all(|e| e.package_id == "@exact/translation"));
-            assert!(!receipt.delivery_capabilities().is_empty());
-        } else {
-            assert_ne!(result.exit_code, 0);
-            assert!(
-                result
-                    .findings
-                    .iter()
-                    .any(|f| f.message.contains("@exact/translation")
-                        && f.message.contains("show the original text")),
-                "{host}: {:?}",
-                result.findings
-            );
+fn apple_only_packages_run_their_readers_and_refuse_other_hosts() {
+    let packages = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages");
+    for (name, calls, instead) in [
+        ("translation", 3, "show the original text"),
+        ("dictionary", 2, "link to a dictionary page"),
+    ] {
+        let package = format!("@exact/{name}");
+        let app = tempfile::tempdir().unwrap();
+        for file in ["app.contract", "app.json", "app.test.contract"] {
+            let reader = packages.join(name).join("tests/reader");
+            fs::copy(reader.join(file), app.path().join(file)).unwrap();
         }
+        for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+            let result = exact_cli::run(&["check".into(), host.into()], app.path());
+            if matches!(host, "ios" | "macos") {
+                assert_eq!(result.exit_code, 0, "{host}: {:?}", result.findings);
+                let inspect = exact_cli::run(
+                    &["module".into(), "inspect".into(), host.into()],
+                    app.path(),
+                );
+                let receipt: exact_module_schema::local::Release =
+                    serde_json::from_value(inspect.result["surface"].clone()).unwrap();
+                let entries = &receipt.surface.entries;
+                assert_eq!(entries.len(), calls);
+                assert!(entries.iter().all(|e| e.package_id == package));
+                assert!(!receipt.delivery_capabilities().is_empty());
+            } else {
+                assert_ne!(result.exit_code, 0);
+                assert!(
+                    result
+                        .findings
+                        .iter()
+                        .any(|f| f.message.contains(&package) && f.message.contains(instead)),
+                    "{host}: {:?}",
+                    result.findings
+                );
+            }
+        }
+        let result = exact_cli::run(&["test".into()], app.path());
+        assert_eq!(
+            result.exit_code, 0,
+            "{:?} {}",
+            result.findings, result.result
+        );
     }
-    let result = exact_cli::run(&["test".into()], app.path());
-    assert_eq!(
-        result.exit_code, 0,
-        "{:?} {}",
-        result.findings, result.result
-    );
 }
 
 #[test]

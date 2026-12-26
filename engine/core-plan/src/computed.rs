@@ -20,6 +20,8 @@ pub enum Declaration {
     Clear,
     EmptyShadow,
     Palette(crate::paint::Palette),
+    #[cfg(any(not(exact_core_product), exact_vectors))]
+    Dashes(crate::paint::Dashes),
     Shadows(crate::paint::ShadowList),
     Gradient(Option<crate::paint::Gradient>),
     EmptyAnim(bool),
@@ -447,6 +449,33 @@ fn strip_unit<'a>(token: &'a str, expected: &str) -> Option<&'a str> {
     unit.eq_ignore_ascii_case(expected).then_some(number)
 }
 
+/// The numbers of a computed `stroke-dasharray`, as many dashes as gaps, one space apart.
+/// `None` is a solid stroke: `none`, lengths that add up to 0, and a list that CSS refuses.
+#[cfg(any(not(exact_core_product), exact_vectors))]
+fn dashes(css: &str) -> Option<crate::paint::Dashes> {
+    // As many as the compiler takes in a literal.
+    const MAX: usize = 64;
+    let (mut list, mut count, mut period) = (String::new(), 0, 0f32);
+    for group in css.split(',') {
+        let mut words = group.split_ascii_whitespace().peekable();
+        // A comma stands between two numbers.
+        words.peek()?;
+        for word in words {
+            let number = strip_unit(word, "px").unwrap_or(word);
+            period += exact_num::css_f32(number).filter(|n| *n >= 0.)?;
+            list.extend([if count == 0 { "" } else { " " }, number]);
+            count += 1;
+        }
+    }
+    if period <= 0. || !period.is_finite() || count > MAX {
+        return None;
+    }
+    if count % 2 == 1 {
+        list = format!("{list} {list}");
+    }
+    Some(list.into())
+}
+
 /// A direct binding can name a scalar that row mounting resolves through the theme.
 pub fn themed_line_height(p: &Plan, _: &BindingsRow, value: &Value) -> Option<Declaration> {
     let resolved = crate::theme::line_height(p, value);
@@ -749,6 +778,14 @@ fn parse_scalar(
                         _ => n,
                     };
                     return paint(PaintOp::vector_metric(i, n.to_bits()));
+                }
+                #[cfg(any(not(exact_core_product), exact_vectors))]
+                F::StrokeDasharray => {
+                    let list = match value {
+                        Value::Number(n) => dashes(&exact_num::Shortest(*n).to_string()),
+                        _ => dashes(value.as_str()?),
+                    };
+                    return Some(list.map_or(Clear, Declaration::Dashes));
                 }
                 F::ZIndex => {
                     let index = match value {
@@ -1319,8 +1356,10 @@ pub(crate) fn scalar_value(p: &Plan, expr: exact_plan::Code) -> Option<Value> {
     })
 }
 
+/// The controls, and the boxes whose direction they inherit. A host with `directed_buttons`
+/// reads the direction of a native button at each change.
 #[inline(never)]
-pub(crate) fn control_ancestors(p: &Plan) -> Vec<bool> {
+pub(crate) fn control_ancestors(p: &Plan, directed_buttons: bool) -> Vec<bool> {
     use crate::vocab::{NodeType, PropId};
     let mut ancestors = Vec::new();
     let parent = p.layout_parents();
@@ -1332,6 +1371,10 @@ pub(crate) fn control_ancestors(p: &Plan) -> Vec<bool> {
         if control {
             if ancestors.is_empty() {
                 ancestors.resize(p.nodes.len(), false);
+            }
+            if directed_buttons && crate::sites::button(p, &node) {
+                ancestors[i] = true;
+                continue;
             }
             let mut at = Some(exact_plan::NodesId(i as u32));
             while let Some(id) = at {

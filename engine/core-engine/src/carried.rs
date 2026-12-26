@@ -420,11 +420,9 @@ pub(super) fn button_face_row(
             face.inset_bottom,
             face.inset_left,
         ] = insets;
-        let (axis, prop) = match s.flex_direction {
-            FlexDirection::Column | FlexDirection::ColumnReverse => (0, P::ROW_GAP),
-            _ => (1, P::COLUMN_GAP),
-        };
-        if let Some(val) = spacing(s.gap[axis]).filter(|_| s.written(P::GAP) || s.written(prop)) {
+        let (column, gap) = s.caption_axis();
+        let prop = if column { P::ROW_GAP } else { P::COLUMN_GAP };
+        if let Some(val) = spacing(gap).filter(|_| s.written(P::GAP) || s.written(prop)) {
             face.image_padding = val;
             face.flags |= 1 << 4;
         }
@@ -834,10 +832,11 @@ pub(super) fn press_feedback_row(
         flags |= press_flag::HAS_OPACITY;
         opacity = mul.clamp(0.0, 1.0);
     }
-    if let Some(s) = paint
-        .press_scale
-        .filter(|v| exact_core_plan::paint::press_scale_active(*v))
-    {
+    // A child's scale replaces its own, so 1 can be a change.
+    if let Some(s) = paint.press_scale.filter(|v| {
+        exact_core_plan::paint::press_scale_active(*v)
+            || paint.press_owner.is_some() && v.is_finite()
+    }) {
         flags |= press_flag::HAS_SCALE;
         scale = s;
     }
@@ -1266,8 +1265,32 @@ mod cursor_tests;
 #[cfg(all(test, exact_native))]
 mod material_tests;
 
-#[cfg(exact_advisory)]
-pub(super) fn control_hint(
+/// The title of an element. AppKit also takes the description, which follows it after a NUL.
+#[cfg(any(
+    all(exact_native, not(exact_advisory)),
+    all(exact_advisory, exact_host_appkit)
+))]
+pub(super) fn advisory(
+    _: exact_scene::Kind,
+    _: u32,
+    set: Option<&dyn Set>,
+) -> Result<Option<String>, exact_core::CoreFault> {
+    let text = |id| -> Result<_, exact_core::CoreFault> {
+        let text = set.and_then(|s| column_text(s, id));
+        let text = text.map(|t| t.try_string()).transpose()?;
+        Ok(text.filter(|t| !t.is_empty()))
+    };
+    let title = text(PropId::Title)?;
+    #[cfg(exact_advisory)]
+    if let Some(hint) = text(PropId::AccessibilityHint)? {
+        return Ok(Some(title.unwrap_or_default() + "\0" + &hint));
+    }
+    Ok(title)
+}
+
+/// The description of an element. UIKit shows no title.
+#[cfg(all(exact_advisory, not(exact_host_appkit)))]
+pub(super) fn advisory(
     kind: exact_scene::Kind,
     role: u32,
     set: Option<&dyn Set>,
@@ -1294,6 +1317,7 @@ pub(super) fn display_fields(
     let mut fields = row.display_fields(
         kind == Kind::Text,
         matches!(kind, Kind::Field | Kind::Select)
+            || (exact_core_plan::COLOR_WELLS && kind == Kind::Color)
             || (cfg!(all(
                 exact_native,
                 any(not(exact_core_product), exact_date_input)

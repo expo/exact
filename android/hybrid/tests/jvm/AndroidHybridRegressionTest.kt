@@ -1,9 +1,13 @@
 package exact.android
 
+import android.content.res.Resources
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
 import android.text.TextPaint
 import android.view.Display
 import android.view.Window
-
 import com.sun.management.ThreadMXBean
 import exact.android.images.ImageCacheKey
 import exact.android.images.ImageStore
@@ -106,6 +110,7 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(null, exactProtocolRoute(raw, null, false), "unclaimed scheme")
         requireHybridEquals(null, exactProtocolRoute(raw, template, true), "restoration cannot replay a launch")
         testNativeButtonCaption()
+        testButtonCaptionPlaces()
         testPickerButtons { emptyScene().bytes() }
         testSelectMenus { emptyScene().bytes() }
         testToggles()
@@ -145,6 +150,7 @@ object AndroidHybridRegressionTest {
         testWorldHostDistinguishesUnattachedFromClosed()
         testFocusScopeAndCoverDetection()
         testScrollReportAxis()
+        testLeftwardScroll()
         testScrollSnap()
         testWheelScroll()
         testQuietScrollWakeSuppression()
@@ -537,6 +543,60 @@ object AndroidHybridRegressionTest {
         requireHybridEquals("", name.toString(), "field root excluded from descendant text")
     }
 
+    /** At 2 px per dp, "Save" is 40 by 16 px and its symbol 32 px in a button of 200 by 120 px. */
+    private fun testButtonCaptionPlaces() {
+        val scene = SceneState()
+        val button = SceneNode(1).apply { kind = KIND_BUTTON; children = intArrayOf(2, 3) }
+        scene.nodes[1] = button
+        scene.nodes[2] = SceneNode(2).apply {
+            kind = KIND_IMAGE
+            imageUrl = "exact-vec:0,0,24,24,1:"
+            fontSize = 16f
+        }
+        scene.nodes[3] = SceneNode(3).apply { kind = KIND_TEXT; text = "Save" }
+        val primitives = CanvasPrimitives(
+            2f,
+            TextMeasurer(2f),
+            ExactVectorRenderer(Resources.getSystem().assets),
+            ExactThemeState(),
+        )
+        val column = 3
+        val written = 16 shl 3
+        val start = 1 shl 10
+        val right = 1 shl (3 + 1)
+        fun places(traits: Int, gap: Float = 0f, flags: Int = 0, inset: Float = 0f): List<Float> {
+            button.flags = flags
+            button.fieldHints = FieldHints(traits, 0, right = inset, scrollMarginTop = gap)
+            val at = mutableListOf<Float>()
+            val canvas = object : Canvas() {
+                override fun drawText(text: String, x: Float, y: Float, paint: Paint) {
+                    requireHybridEquals("Save", text, "the title fits")
+                    at += listOf(x, y + paint.ascent())
+                }
+
+                override fun drawPath(path: Path, paint: Paint) {
+                    val values = FloatArray(9)
+                    @Suppress("DEPRECATION")
+                    Matrix().also { getMatrix(it) }.getValues(values)
+                    at += listOf(values[Matrix.MTRANS_X], values[Matrix.MTRANS_Y])
+                }
+            }
+            primitives.drawButtonCaption(canvas, scene, button, 200f, 120f, ExactSymbolRenderer(), -1)
+            return at
+        }
+        // The title's left and top, then the symbol's.
+        requireHybridEquals(listOf(96f, 52f, 64f, 44f), places(0), "no distance without a gap")
+        requireHybridEquals(listOf(102f, 52f, 58f, 44f), places(written, 6f), "the written gap")
+        requireHybridEquals(listOf(80f, 68f, 84f, 36f), places(column), "a column without a gap")
+        requireHybridEquals(listOf(80f, 74f, 84f, 30f), places(column or written, 6f), "a column with a gap")
+        requireHybridEquals(listOf(32f, 52f, 0f, 44f), places(start), "the start is the left side")
+        requireHybridEquals(
+            listOf(120f, 52f, 160f, 44f),
+            places(start or right, flags = FLAG_LAYOUT_RTL, inset = 4f),
+            "the start of a page from right to left is the right side",
+        )
+    }
+
     private fun testRecycledNodeDropsText() {
         val scene = SceneState()
         val old = SceneNode(1).apply { text = "Note" }
@@ -624,26 +684,32 @@ object AndroidHybridRegressionTest {
             text = "A line\nwith several words"
         }
         scene.nodes[1] = label
-        fun style(flags: Int, lines: Int = 0, spacing: Float = 0f, middle: Boolean = false) {
+        fun style(flags: Int, lines: Int = 0, spacing: Float = 0f, middle: Boolean = false, language: String = "") {
             label.singleLineState = 2
             val buf = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN)
             buf.putLong(1L).putInt(1).put(0.toByte())
             buf.putInt(1).putInt(1).putInt(0).putInt(0)
             buf.putInt(1).putInt(1).put(MASK_TEXT_STYLE.toByte())
             buf.putInt(0).putFloat(16f).putShort(400.toShort()).putFloat(24f)
-            val alignment = (if (spacing != 0f) 0x81 else 1) or (if (middle) 0x40 else 0)
+            val alignment = (if (spacing != 0f) 0x81 else 1) or (if (middle) 0x40 else 0) or
+                (if (language.isNotEmpty()) 0x20 else 0)
             buf.put(alignment.toByte()).put(flags.toByte()).putFloat(1f).put(0.toByte()).putShort(0.toShort())
             if (lines > 1) buf.putInt(lines)
             if (spacing != 0f) buf.putFloat(spacing)
+            if (language.isNotEmpty()) buf.putInt(language.length).put(language.toByteArray())
             repeat(4) { buf.putInt(0) }
             scene.applyDelta(buf.bytes())
             requireHybridEquals(1, label.textAlign, "keep centre alignment")
             requireHybridEquals(spacing, label.letterSpacing, "apply and clear spacing")
+            requireHybridEquals(language, label.language, "apply and clear a language")
             requireHybridEquals(middle, label.cutsMiddle, "place of the ellipsis")
             requireHybridEquals(if (label.singleLine) 1 else lines, label.maxLines, "line limit")
             requireHybridEquals(0, label.singleLineState, "discard the previous wrap decision")
         }
         style(0xcf, spacing = 6f, middle = true)
+        style(0xcf)
+        style(0xcf, spacing = 6f, language = "zh-Hans")
+        style(0xcf, language = "ja")
         style(0xcf)
         check(label.singleLine && label.ellipsize && label.italic && label.tabularNums)
         requireHybridEquals("A line with several words", label.layoutText(label.text), "single line")
@@ -1174,6 +1240,34 @@ object AndroidHybridRegressionTest {
         check(inert.inert && inert.reportsScrollX)
         inert.reset(2)
         check(!inert.inert && !inert.reportsScrollX)
+    }
+
+    // Content that continues to the left starts at the right end and keeps its distance from there.
+    private fun testLeftwardScroll() = with(ScrollFrames()) {
+        var revision = 0L
+        fun rail(
+            width: Float, flags: Int = FLAG_LAYOUT_RTL, left: Float? = null, whole: Boolean = false,
+        ) = publish(++revision, if (left == null) 2 else 6, left, null, whole || revision == 1L, flags = flags, width = width)
+        fun expect(x: Float, node: SceneNode) = requireHybridEquals(x, node.scrollX, "leftward offset")
+        expect(480f, rail(720f))
+        expect(600f, rail(840f))
+        val node = scene.nodes[1]!!
+        node.moveScroll(400f, 0f)
+        node.glideX = 0f // A fling starts.
+        expect(460f, rail(900f))
+        requireHybridEquals(60f, node.glideX, "a fling follows its content")
+        node.moveScroll(0f, 0f)
+        expect(0f, rail(900f, whole = true))
+        expect(60f, rail(960f, whole = true))
+        expect(620f, rail(960f, left = -100f))
+        expect(0f, rail(960f, left = -9999f))
+        expect(720f, rail(960f, left = 0f))
+        scene.nodes[1]!!.moveScroll(620f, 0f)
+        expect(100f, rail(960f, flags = 0, left = 0f))
+        expect(620f, rail(960f, left = 0f))
+        // A view that shows another visit starts at its own start.
+        scene.nodes[1]!!.resetScroll()
+        expect(720f, rail(960f))
     }
 
     private fun testQuietScrollWakeSuppression() {

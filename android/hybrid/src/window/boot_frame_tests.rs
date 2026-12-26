@@ -149,6 +149,89 @@ fn iframe_commands_and_reports_reach_a_page_behind_inert_content_and_a_dialog() 
 
 #[cfg(all(exact_native, exact_android_frames))]
 #[test]
+fn a_tab_states_its_storage_and_answers_the_message_by_its_id() {
+    let plan = contract::compile(
+        r#"component App:
+  state asked = ""
+  state seen = ""
+  action heard(e: FrameMessage):
+    asked = e.id
+    seen = e.origin + " " + e.data
+  action answer:
+    replyMessage(asked, "yes\né")
+  view:
+    column:
+      button "Answer" press=answer
+      text seen
+      iframe id="tab" src="https://example.com/" partition="persist:work" height=200 messageOrigins="https://pay.example.com" message=heard
+"#,
+    )
+    .unwrap();
+    let mut session = open_with_kept(&Store::default(), &plan, None);
+    let bytes = session.take_and_acknowledge_delta().unwrap();
+    let at = bytes.windows(4).position(|tag| tag == b"EXWF").unwrap();
+    let frame = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap());
+    assert_eq!(
+        &bytes[at + 8..at + 68],
+        b"\x41\x14\0\0\0https://example.com/\x04\0\0\0work\x17\0\0\0https://pay.example.com"
+    );
+    let hear = |session: &mut Session, value: &str| {
+        let revision = session.snapshot().header.revision;
+        let generation = session.snapshot().item(frame).unwrap().node.generation;
+        let kind = exact_scene::NativeEvent::Message as u32;
+        session.native_event(revision, frame, generation, kind, value.into(), 1);
+    };
+    let message = |source: &str| format!("{frame}.7\nhttps://pay.example.com\n{source}\npay\n12");
+    // Another source and a short report change nothing.
+    for refused in [&message("https://old.example.com/"), "short"] {
+        hear(&mut session, refused);
+        assert!(session.take_and_acknowledge_delta().is_none(), "{refused}");
+    }
+    hear(&mut session, &message("https://example.com/"));
+    press(&mut session, 1);
+    let shown = "https://pay.example.com pay\n12";
+    let snapshot = session.snapshot();
+    let tables = snapshot.tables();
+    assert!(tables.sides.texts.values().any(|(_, text)| text == shown));
+    drop(tables);
+    let mut sent = Vec::new();
+    while let Some(bytes) = session.take_and_acknowledge_delta() {
+        sent.extend_from_slice(bytes.as_ref());
+    }
+    let at = sent.windows(4).position(|tag| tag == b"EXWR").unwrap();
+    assert_eq!(sent[at + 4..at + 8], frame.to_le_bytes());
+    assert_eq!(
+        &sent[at + 8..at + 23],
+        b"\x04\x07\0\0\0\x06\0\0\0yes\n\xc3\xa9"
+    );
+}
+
+#[cfg(all(exact_native, exact_android_frames))]
+#[test]
+fn a_reply_to_anything_but_a_mounted_page_reaches_nobody() {
+    // No node, the button, a number that Android cannot hold, and no number.
+    for id in ["0.1", "2.1", "3000000000.1", "tab.1"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  action answer:
+    replyMessage("{id}", "yes")
+  view:
+    column:
+      button "Answer" press=answer
+      iframe id="tab" src="https://example.com/" height=200 partition="persist:work"
+"#
+        ))
+        .unwrap();
+        let mut session = open_with_kept(&Store::default(), &plan, None);
+        press(&mut session, 1);
+        while let Some(bytes) = session.take_and_acknowledge_delta() {
+            assert!(!bytes.windows(4).any(|w| w == b"EXWR"), "{id}");
+        }
+    }
+}
+
+#[cfg(all(exact_native, exact_android_frames))]
+#[test]
 fn a_command_to_an_iframe_that_left_reaches_nobody() {
     let plan = contract::compile(
         r#"component App:
@@ -223,4 +306,52 @@ fn iframe_reload_with_a_dynamic_non_frame_target_does_not_enter_the_field_tail()
     press(&mut session, 1);
     session.take_and_acknowledge_delta();
     assert!(session.take_delta().is_none());
+}
+
+#[cfg(all(exact_native, exact_android_frames))]
+#[test]
+fn a_frame_takes_the_height_of_its_document_and_keeps_its_cap() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      iframe src="data:text/html,A\nB" width=200 frame-sizing="content-height" max-height=300
+      iframe src="data:text/html,C" width=200 frame-sizing="auto"
+"#,
+    )
+    .unwrap();
+    let mut session = open_with_kept(&Store::default(), &plan, None);
+    let bytes = session.take_and_acknowledge_delta().unwrap();
+    let frames: Vec<_> = bytes
+        .windows(9)
+        .filter(|w| w.starts_with(b"EXWF"))
+        .map(|w| (u32::from_le_bytes(w[4..8].try_into().unwrap()), w[8]))
+        .collect();
+    let [(fits, 128), (plain, 0)] = frames[..] else {
+        panic!("{frames:?}")
+    };
+    let height = |session: &Session, id| session.snapshot().item(id).unwrap().node.height;
+    let report = |session: &mut Session, value: &str| {
+        let header = session.snapshot().header;
+        let generation = session.snapshot().item(fits).unwrap().node.generation;
+        let kind = exact_scene::NativeEvent::IntrinsicSize as u32;
+        session.native_event(header.revision, fits, generation, kind, value.into(), 1);
+        session.take_and_acknowledge_delta();
+    };
+    assert_eq!(height(&session, fits), 150.);
+    report(&mut session, "200.0\n240.5\ndata:text/html,A\nB");
+    assert_eq!(height(&session, fits), 240.5);
+    // Another source, another width, a height that is no number and a short report.
+    for refused in [
+        "200.0\n90.0\ndata:text/html,A",
+        "180.0\n90.0\ndata:text/html,A\nB",
+        "200.0\nNaN\ndata:text/html,A\nB",
+        "200.0\n90.0",
+    ] {
+        report(&mut session, refused);
+        assert_eq!(height(&session, fits), 240.5, "{refused}");
+    }
+    report(&mut session, "200.0\n480.0\ndata:text/html,A\nB");
+    assert_eq!(height(&session, fits), 300.);
+    assert_eq!(height(&session, plain), 150.);
 }

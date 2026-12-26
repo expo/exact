@@ -330,6 +330,7 @@ component Row
         r#"navigate(tab, "https://example.com/")"#,
         "traverseHistory(tab, -1)",
         "stopLoading(tab)",
+        r#"replyMessage(tab, "yes")"#,
     ] {
         let name = command.split('(').next().unwrap();
         for target in android_targets() {
@@ -340,6 +341,39 @@ component Row
             );
             require_presenters(&plan(command, frame), Some(target)).unwrap();
         }
+    }
+}
+
+#[test]
+fn android_moves_a_video_or_an_audio_and_refuses_fast_seek_without_one() {
+    // A computed id keeps the compiler from naming the player.
+    let plan = |player: &str| {
+        contract::compile(&format!(
+            r#"component App
+  state track = "one"
+  action go
+    fastSeek(track, 2)
+  action pick
+    track = "two"
+  view
+    column
+      button "Go" press=go
+      button "Pick" press=pick
+{player}"#
+        ))
+        .unwrap()
+    };
+    for target in android_targets() {
+        for player in ["audio \"song.mp3\"", "video \"clip.mp4\""] {
+            let plan = plan(&format!("      {player} id=track\n"));
+            require_presenters(&plan, Some(target)).unwrap();
+            let checked = crate::DYNAMIC
+                .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
+                .unwrap();
+            assert!(checked.missing.is_empty(), "{:?}", checked.missing);
+        }
+        let error = require_presenters(&plan(""), Some(target)).unwrap_err();
+        assert!(error.contains("`fastSeek` needs a `video`"), "{error}");
     }
 }
 
@@ -537,23 +571,22 @@ component App:
 }
 
 #[test]
-fn links_without_a_refresh_presenter_refuse_either_attribute_and_suggest_a_button() {
+fn a_link_without_a_target_refuses_either_refresh_attribute_and_suggests_a_button() {
     for owner in [
         "scroll height=120 refresh=reload",
         "list height=120 refreshing=false",
     ] {
         let plan = feedback_plan(owner);
-        let [canvas, hybrid] = android_targets();
-        for target in [Some(canvas), Some(hybrid), None] {
-            let error =
-                emit_for(&plan, false, false, false, target, false, false).expect_err(owner);
-            if target.is_none() {
-                assert!(error.contains("Table::Refresh"), "{error}");
-            }
-            assert!(
-                error.contains("Remove `refresh` and `refreshing`") && error.contains("button"),
-                "{error}"
-            );
+        for target in android_targets() {
+            emit_for(&plan, false, false, false, Some(target), false, false).expect(owner);
+        }
+        let error = emit_for(&plan, false, false, false, None, false, false).expect_err(owner);
+        for word in [
+            "Table::Refresh",
+            "Remove `refresh` and `refreshing`",
+            "button",
+        ] {
+            assert!(error.contains(word), "{error}");
         }
     }
 }
@@ -968,6 +1001,125 @@ fn android_frames_admit_only_served_pages_and_commands() {
     }
 }
 
+const TAB: &str = r#"component App
+  state last = ""
+  action heard(e: FrameMessage)
+    last = e.origin
+    replyMessage(e.id, "yes")
+  view
+    iframe id="tab" src="https://example.com/" partition="persist:work" messageOrigins="https://pay.example.com" message=heard
+"#;
+
+#[test]
+fn android_takes_a_kept_partition_and_messages_from_named_origins() {
+    let plan = |src: &str| contract::compile(src).unwrap();
+    let check = |src: &str| require_presenters(&plan(src), Some(android_targets()[0]));
+    let partition = r#"partition="persist:work""#;
+    let origins = r#"messageOrigins="https://pay.example.com""#;
+    let sandbox = r#"sandbox="allow-scripts""#;
+    let hears = format!(" {origins} message=heard");
+    let alone = TAB
+        .replace(&hears, "")
+        .replace("    replyMessage(e.id, \"yes\")\n", "");
+    let plain = alone.replace(partition, sandbox);
+    for (src, tabs) in [
+        (TAB, true),
+        (&alone, true),
+        (&TAB.replace(partition, sandbox), true),
+        (
+            &TAB.replace(
+                "pay.example.com",
+                "pay.example.com:8443 http://localhost:3000 http://localhost",
+            ),
+            true,
+        ),
+        (&plain, false),
+    ] {
+        check(src).unwrap();
+        assert_eq!(crate::reader::tabs(&plan(src)), tabs, "{src}");
+    }
+    for name in [
+        "work",
+        "persist:",
+        "persist:a b",
+        "persist:../a",
+        "persist:é",
+    ] {
+        let error = check(&TAB.replace("persist:work", name)).unwrap_err();
+        assert!(
+            error.contains(r#"partition="persist:work""#),
+            "{name}: {error}"
+        );
+    }
+    let long = "a".repeat(65);
+    assert!(check(&TAB.replace("work", &long)).is_err());
+    check(&TAB.replace("work", &long[1..])).unwrap();
+    for origin in [
+        "",
+        "*",
+        "https://*.example.com",
+        "https://pay.example.com/",
+        "https://pay.example.com/pay",
+        "https://Pay.example.com",
+        "https://pay.example.com:443",
+        "https://user@pay.example.com",
+        "http://pay.example.com",
+        "http://localhost.example.com",
+        "http://localhost:3000@example.com",
+        "https://a.example,https://b.example",
+        "https://ok.example.com pay.example.com",
+        "null",
+    ] {
+        let result = check(&TAB.replace("https://pay.example.com", origin));
+        let error = result.expect_err(origin);
+        assert!(
+            error.contains("each origin in `messageOrigins`"),
+            "{origin}: {error}"
+        );
+    }
+    let silent = TAB.replace(" message=heard", "");
+    let data = TAB.replace("https://example.com/", "data:text/html,Hello");
+    let data = data.replace(partition, sandbox);
+    let broken = TAB.replace("https://example.com/", r"https://example.com/\n");
+    for (src, says) in [
+        (TAB.replace("\"persist:work\"", "last"), "as a literal"),
+        (
+            TAB.replace("\"https://pay.example.com\"", "last"),
+            "as a literal",
+        ),
+        (silent, "Add `message=` or remove `messageOrigins`"),
+        (TAB.replace(partition, "sandbox=\"\""), "runs no script"),
+        (data, "Use an HTTPS address on one line."),
+        (broken, "Use an HTTPS address on one line."),
+    ] {
+        let error = check(&src).unwrap_err();
+        assert!(error.contains(says) && error.contains("iframe"), "{error}");
+    }
+}
+
+#[test]
+fn other_hosts_refuse_a_partition_and_message_origins_by_name() {
+    use exact_plan::EventKind::{Load, Message, Navigate};
+    let only = TAB.replace(r#"partition="persist:work""#, r#"sandbox="allow-scripts""#);
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (src, name) in [(TAB, "`partition`"), (&only, "`messageOrigins`")] {
+        let plan = contract::compile(src).unwrap();
+        let web = |moves| Some(crate::reader::Web { allows: &[], moves });
+        for (host, web) in [
+            ("macOS", None),
+            ("Windows", web(true)),
+            ("Linux", web(false)),
+        ] {
+            let heard = [Load, Navigate, Message];
+            let read = crate::reader::documents(&plan, app, false, host, &heard, web);
+            let error = read.unwrap_err();
+            assert!(error.contains(name) && error.contains(host), "{error}");
+        }
+        let error = crate::reader::bundled_entry(&plan).unwrap_err();
+        assert!(error.contains(name), "{error}");
+    }
+}
+
 #[test]
 fn ios_scroll_timeline_keeps_point_offsets_and_is_local_to_uikit() {
     let source = r#"keyframes fade
@@ -1241,6 +1393,28 @@ fn a_plan_or_its_replacement_selects_the_row_and_order_readers_it_declares() {
 }
 
 #[test]
+fn only_a_declared_language_or_a_replaceable_plan_selects_text_language() {
+    use exact_plan::code_links::TEXT_LANGUAGE;
+    for (attribute, selected) in [("", false), (r#"lang="ja""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    text \"骨\" {attribute}\n"
+        ))
+        .unwrap();
+        assert_eq!(crate::archive_code(&plan).links(TEXT_LANGUAGE), selected);
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(TEXT_LANGUAGE), selected);
+            assert_eq!(
+                links.contains("exact_core_layout::with_typography"),
+                selected
+            );
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(TEXT_LANGUAGE).count(), 1);
+        }
+    }
+}
+
+#[test]
 fn only_a_shrinking_text_or_a_replaceable_plan_selects_text_fit() {
     use exact_plan::code_links::TEXT_FIT;
     for (style, measures, shrinks) in [
@@ -1321,27 +1495,33 @@ component App:
     }
 }
 
-/// `RingProgress` is not here: no native host links its computed `stroke-dasharray`.
+/// Of the native hosts only iOS draws the ring and the system colours of `RingProgress`.
 #[test]
 fn a_summary_card_and_a_done_mark_link_for_every_native_host() {
     use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, UIKit};
 
-    let source = r#"use SummaryCard, DoneMark from "exact:content"
-
-component Week:
-  view:
-    column:
-      SummaryCard(label="Water", value="100,749 ml", detail="", progress=some(1), symbol=none)
+    let cards = r#"      SummaryCard(label="Water", value="100,749 ml", detail="", progress=some(1), symbol=none)
       DoneMark(caption="Monday", done=true)
 "#;
-    let plan = contract::compile_path_source(std::path::Path::new("app.contract"), source).unwrap();
-    for host in [UIKit, AppKit, AndroidCanvas, AndroidHybrid, Gtk] {
-        let apple = matches!(host, UIKit | AppKit);
-        let target = NativeTarget {
-            host,
-            scene_admission: apple.then_some(true),
-        };
-        let linked = emit_for(&plan, false, true, false, Some(target), apple, false);
-        assert!(linked.is_ok(), "{:?}", linked.err());
+    let ring = "      RingProgress(label=\"Focus\", value=\"17:30\", fraction=0.3, tint=none)\n";
+    for (parts, hosts) in [
+        (
+            cards,
+            &[UIKit, AppKit, AndroidCanvas, AndroidHybrid, Gtk][..],
+        ),
+        (ring, &[UIKit]),
+    ] {
+        let source = format!("use SummaryCard, DoneMark, RingProgress from \"exact:content\"\n\ncomponent Week:\n  view:\n    column:\n{parts}");
+        let plan =
+            contract::compile_path_source(std::path::Path::new("app.contract"), &source).unwrap();
+        for &host in hosts {
+            let apple = matches!(host, UIKit | AppKit);
+            let target = NativeTarget {
+                host,
+                scene_admission: apple.then_some(true),
+            };
+            let linked = emit_for(&plan, false, true, false, Some(target), apple, false);
+            assert!(linked.is_ok(), "{:?}", linked.err());
+        }
     }
 }

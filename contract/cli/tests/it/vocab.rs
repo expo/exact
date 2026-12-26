@@ -494,6 +494,7 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("text-transform", "input", "text-transform=\"uppercase\""),
         ("selectionchange", "view", "selectionchange=done"),
         ("beforeinput", "view", "beforeinput=done"),
+        ("compositionstart", "view", "compositionstart=got"),
         ("compositionend", "view", "compositionend=got"),
         ("name", "view", "name=\"station\""),
         ("markup", "view", "markup=\"markdown\""),
@@ -533,6 +534,11 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("rowspan", "view", "rowspan=2"),
         ("scope", "view", "scope=\"col\""),
         ("partition", "view", "partition=\"persist:work\""),
+        (
+            "messageOrigins",
+            "view",
+            r#"messageOrigins="https://pay.example.com""#,
+        ),
         ("zoom", "view", "zoom=1.5"),
         ("currententrychange", "view", "currententrychange=done"),
         ("navigatesuccess", "view", "navigatesuccess=done"),
@@ -714,7 +720,7 @@ fn no_name_prints_the_card_and_all_prints_every_table() {
         "persist",
         "negative `min` adds ± to `inputmode=\"decimal\"`",
         "symbol roles: back close",
-        "idioms (vocab <name>)",
+        "idioms (vocab)",
     ] {
         assert!(card.contains(want), "{want} missing:\n{card}");
     }
@@ -909,6 +915,7 @@ fn the_grammars_words_each_answer_in_under_a_kilobyte() {
         "mutation",
         "stepper",
         "native-stepper",
+        "color-picker",
         "notfound",
         "members",
     ] {

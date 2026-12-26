@@ -157,13 +157,15 @@ than the beta still needs that reason answered.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
 
-- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back camera in its page and receive the codes in the picture on iOS and the web, with Android and macOS to follow. Decoding a still image, and the text and face detectors of `@exact/vision`, stay out.
+- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS and the web, with Android and macOS to follow. Decoding a still image, and the text and face detectors of `@exact/vision`, stay out.
 
 - **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web, with iOS, macOS, Android and the desktops to follow. Textures as inputs, several passes and compute stay out.
 
 - **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
 
 - **`@exact/passkeys`** (LLP 1133.011, requested 2026-12-25). An app can register a passkey, sign in with it and derive a secret on iOS, macOS, Android 14 and the web. Conditional sign-in, security keys on Apple's systems, `largeBlob` and earlier Android stay out.
+
+- **`@exact/dictionary`** (LLP 1172.008.000 §3.7, the owner's standing waiver of 2026-12-23 for requested features). Study cards can check for a definition and show it in the system dictionary on iOS and macOS. Android, the web, Linux and Windows stay out, because they have no system dictionary to open.
 
 - **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit and on the web with MapLibre GL JS. Markers can show pictures of the app and give way to each other. MapKit offers its map types. The owner also released bottom camera padding for MapKit and both web maps.
 
@@ -207,8 +209,8 @@ than the beta still needs that reason answered.
 
 - **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
   The owner waiver of 2026-12-23 covers text, headers, binary bodies and
-  bodies read from an app file (LLP 1185.002 D4) on iOS, macOS, Android,
-  Linux and Windows.
+  bodies read from an app file, and replies written to one (LLP 1185.002 D4),
+  on iOS, macOS, Android, Linux and Windows.
   A Contract action may `send` a
   non-durable mutation whose TypeScript source uses `exact:http` only
   for origins in the app's `net.fetch` grants. The engine never retries
@@ -290,11 +292,12 @@ than the beta still needs that reason answered.
   and [money recipe](../contract/reference/docs/recipes/money.md).
 
 - **Formats in the app's language** (LLP 1060 §2). The owner waiver of 2026-12-23 covers
-  `formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime` and `formatNumber` with string
+  `formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime`, `formatNumber` and
+  `relativeTime` with string
   tables on every host and in live web pages. A weekly chart names its bars in Japanese with
   them, and a reading streak its first and last day. `formatNumber(bytes, "file")` answers a
   request from an app with offline downloads, and `formatDuration` one from a chart of time spent
-  reading.
+  reading. `relativeTime` answers one from a list of cards due for review.
 
 - **Manual iOS update checks** (LLP 1207 D8, LLP 1172.014 E8), granted 2026-12-18 under the owner's delegation, pending ratification.
   The food log settings screen can call `deliveryCheck()` when the app
@@ -344,8 +347,8 @@ than the beta still needs that reason answered.
   Shop item lookup may use app-local packages on web, iOS and Android.
   The owner waiver of 2026-12-23 covers simulator development with
   local Swift providers and executable reuse across compatible Contract
-  edits, including providers that import one self-contained Swift library
-  (LLP 1199 D3).
+  edits, including providers that import one Swift library, alone or
+  with pinned dependencies (LLP 1199 D3).
   Qualify macOS independently. Keep the standard package roster locked
   and require separate service and view evidence on each app host.
 
@@ -533,9 +536,9 @@ than the beta still needs that reason answered.
   preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`). Standalone iOS
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
   `currentTime` and `fastSeek`. A `video` in a standalone iOS or Mac app reports the same events, and
-  so do both elements in an Android app. `fastSeek` also moves a Web `video` or `audio` and a video of a
-  standalone iOS or Mac app, and such a video can float above other apps (picture in picture)
-  (owner waiver 2026-12-23).
+  so do both elements in an Android app. `fastSeek` also moves a `video` or `audio` on the Web and on
+  Android and a video of a standalone iOS or Mac app, which can float above other apps (picture in
+  picture) (owner waiver 2026-12-23).
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)

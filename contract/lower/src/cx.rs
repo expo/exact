@@ -28,11 +28,18 @@ pub enum StopMode {
     FirstRefusal,
 }
 
+/// The platform whose shortcut labels a plan without a host gives. No browser reports a keyboard, so
+/// `Mod` is Control as on one that is not Apple's.
+pub const HOSTLESS_KEYBOARD: &str = "linux";
+
 /// Optional controls passed into a lowering run (`LLP 1243.003` D1).
 #[derive(Clone, Default)]
 pub struct LowerOptions {
     /// The explicit publication target, absent for portable plans.
     pub shortcut_platform: Option<&'static str>,
+    /// The host that a check or a build names. Also set for the compile of the whole program,
+    /// which has no publication target.
+    pub named_host: Option<&'static str>,
     /// The plan runs without a host, so nothing in it may depend on the machine that compiles it.
     pub hostless: bool,
     /// True only for an explicit Android publication or check.
@@ -146,6 +153,7 @@ impl LowerReads {
 #[derive(Default)]
 pub(crate) struct LowerCx {
     pub shortcut_platform: Option<&'static str>,
+    pub named_host: Option<&'static str>,
     pub hostless: bool,
     pub android_target: bool,
     pub ios_target: bool,
@@ -161,6 +169,8 @@ pub(crate) struct LowerCx {
     pub icon_paths: Option<Vec<PathBuf>>,
     /// The files lowering read ([`LowerCapture::reads`]), when recorded.
     pub reads: Option<LowerReads>,
+    /// The manifest's `lang`.
+    pub page_language: Option<String>,
     /// Shipped targets for the app being lowered.
     pub targets: Vec<IconTarget>,
     /// Icons named by literal sources, and whether any `symbol:` source was computed.
@@ -230,6 +240,7 @@ impl LowerCx {
     pub(crate) fn from_options(options: LowerOptions) -> Self {
         Self {
             shortcut_platform: options.shortcut_platform,
+            named_host: options.named_host,
             hostless: options.hostless,
             android_target: options.android_target,
             ios_target: options.ios_target,

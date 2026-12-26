@@ -188,6 +188,47 @@ fn spacing_and_decoration_reach_the_canvas_and_clear_on_style_only_updates() {
     assert_eq!(mirror.nodes[&sale].text_flags & 0x0c, 0);
 }
 
+#[test]
+fn a_language_reaches_the_canvas_and_leaves_with_its_declaration() {
+    let plan = compile_plan(
+        r#"component App:
+  state tag = "ja"
+  action change(next: string):
+    tag = next
+  view:
+    column lang=tag:
+      text "骨" testId="inherits"
+      text "骨" lang="ko" testId="own"
+      button "Chinese" press=change("zh-Hans") testId="chinese"
+      button "None" press=change("") testId="none"
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    for (button, tag) in [
+        (None, "ja"),
+        (Some("chinese"), "zh-Hans"),
+        (Some("none"), ""),
+    ] {
+        if let Some(id) = button.map(|button| mirror.by_test_id(button).unwrap()) {
+            let revision = session.snapshot().header.revision;
+            assert!(session.press(revision, id, mirror.nodes[&id].generation, 1));
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        }
+        let language = |id| &mirror.nodes[&mirror.by_test_id(id).unwrap()].language;
+        let carried = cfg!(not(exact_native)) || cfg!(exact_text_language);
+        assert_eq!(language("inherits"), if carried { tag } else { "" });
+        assert_eq!(language("own"), if carried { "ko" } else { "" });
+    }
+}
+
 #[cfg(exact_typography)]
 #[test]
 fn a_line_cut_in_its_middle_reaches_the_canvas() {
@@ -1043,6 +1084,44 @@ fn press_style_carries_the_effective_scheme() {
     assert_eq!(frames.map(|n| n.press), [dark, light, dark]);
 }
 
+/// The canvas learns which control moves a child, however many boxes lie between them.
+#[test]
+#[cfg(all(exact_native, exact_scene_admission))]
+fn a_named_childs_press_arrives_with_its_control() {
+    let plan = compile_plan(
+        r##"component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    button press=toggle aria-label="Pick" testId="pick":
+      :active:
+        #dot:
+          scale=1
+          background-color="light-dark(#112233, #445566)"
+      view:
+        if open:
+          view#dot testId="dot" scale=0
+        else:
+          view:
+            view#dot testId="dot" scale=0.5
+"##,
+    );
+    let viewport = exact_engine_api::DEFAULT_VIEWPORT;
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut scene = wire::Mirror::default();
+    for step in 0..3 {
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        let pick = scene.by_test_id("pick").unwrap();
+        let dot = &scene.nodes[&scene.by_test_id("dot").unwrap()];
+        assert_eq!(dot.press, Some((0b1100, [1., 1.], 0xff112233)));
+        assert_eq!(dot.press_control, pick);
+        assert_eq!(scene.nodes[&pick].press, None);
+        assert!(session.press(scene.revision, pick, scene.nodes[&pick].generation, step));
+    }
+}
+
 #[test]
 #[cfg(all(exact_native, exact_scene_admission))]
 fn local_scheme_updates_auto_icons_and_shadow_ink() {
@@ -1153,9 +1232,66 @@ fn element_actions_follow_their_buttons() {
     }
 }
 
+/// The canvas reads the value of an own spinbutton from its text, and the range from both bounds.
+#[cfg(all(exact_native, exact_own_spinbutton))]
+#[test]
+fn a_spinbutton_hears_the_arrow_keys_and_publishes_its_value() {
+    let plan = compile_plan(
+        r#"component App:
+  state boxes = 2
+  action adjust(key: string):
+    boxes = key == "ArrowUp" ? boxes + 1 : boxes - 1
+  view:
+    column role="spinbutton" tabindex=0 keydown=adjust disabled=(boxes == 4) aria-label="Boxes" aria-valuenow=boxes aria-valuemin=0 aria-valuemax=(boxes == 4 ? "" : "9") aria-valuetext=(boxes == 2 ? "2 boxes" : "") testId="boxes":
+      text `${boxes}`
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let id = mirror.by_test_id("boxes").unwrap();
+    let mut key = |mirror: &mut wire::Mirror, key: &str, time| {
+        let generation = mirror.nodes[&id].generation;
+        let value = format!("{key}\n{key}\nfalse\nfalse");
+        let kind = exact_scene::NativeEvent::Key as u32;
+        let heard = session.native_event(mirror.revision, id, generation, kind, value, time);
+        if heard {
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        }
+        heard
+    };
+    let read = |mirror: &wire::Mirror| {
+        let node = &mirror.nodes[&id];
+        let keyed = flag::FIELDKEY | flag::FOCUSABLE;
+        let ranged = node.flags & exact_android::FLAG_AX_VALUED != 0;
+        assert_eq!((node.kind, node.flags & keyed), (0, keyed));
+        (
+            node.text.clone(),
+            ranged.then_some(node.ax_value),
+            node.flags & flag::DISABLED != 0,
+        )
+    };
+    assert_eq!(read(&mirror), ("2 boxes".into(), Some(222_222), false));
+    assert!(key(&mut mirror, "ArrowUp", 1));
+    assert_eq!(read(&mirror), ("3".into(), Some(333_333), false));
+    assert!(key(&mut mirror, "ArrowUp", 2));
+    assert_eq!(read(&mirror), ("4".into(), None, true));
+    assert!(!key(&mut mirror, "ArrowDown", 3));
+}
+
 #[path = "session/scheme.rs"]
 mod scheme;
 
 #[cfg(exact_native)]
 #[path = "session/scroll_end.rs"]
 mod scroll_end;
+
+#[cfg(all(exact_native, exact_dynamic_colours))]
+#[path = "session/swipe_toggle.rs"]
+mod swipe_toggle;

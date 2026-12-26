@@ -3,7 +3,7 @@ use crate::{
     delta::{push_str, push_u32, MASK_META_STR},
     Session,
 };
-use exact_core_engine::FrameCommand::{Navigate, Reload, Stop, Traverse};
+use exact_core_engine::FrameCommand::{Navigate, Reload, Reply, Stop, Traverse};
 use exact_core_engine::HostCommand::Frame;
 use exact_core_plan::{node_bindings, vocab::PropId, BindingKey, FRAME_EVENTS};
 use exact_scene::{Target, WebViewSource};
@@ -28,20 +28,31 @@ impl Session {
                 continue;
             };
             let node = plan.node(exact_plan::NodesId(site - 1));
-            let scripts = node_bindings(plan, &node).any(|b| {
-                b.is_prop(PropId::Sandbox) && b.direct_text(plan) == Some("allow-scripts")
-            });
+            let text = |prop| {
+                let mut bindings = node_bindings(plan, &node);
+                bindings.find(|b| b.is_prop(prop))?.direct_text(plan)
+            };
+            // Admission takes only a kept partition, which runs scripts as a browser tab does.
+            let partition = text(PropId::Partition).and_then(|name| name.strip_prefix("persist:"));
+            let origins = text(PropId::MessageOrigins);
+            let scripts = partition.is_some() || text(PropId::Sandbox) == Some("allow-scripts");
+            let tab = partition.is_some() || origins.is_some();
             buf.extend_from_slice(b"EXWF");
             push_u32(buf, id);
-            let mut flags = u8::from(scripts);
+            let fits = exact_core_plan::presentation::fits_document(plan, &node);
+            let mut flags = u8::from(scripts) | u8::from(fits) << 7;
             for id in node.handlers.iter() {
                 let event = plan.handler(id).event;
                 if let Some(row) = FRAME_EVENTS.iter().position(|e| *e == event) {
                     flags |= 2 << row;
                 }
             }
-            buf.push(flags);
+            buf.push(flags | if tab { 64 } else { 0 });
             push_str(buf, source);
+            if tab {
+                push_str(buf, partition.unwrap_or_default());
+                push_str(buf, origins.unwrap_or_default());
+            }
         }
         self.host_commands.retain(|command| {
             let Frame(id, command) = command else {
@@ -52,6 +63,7 @@ impl Session {
                 Navigate(url) => (1, 0, &**url),
                 Traverse(delta) => (2, *delta, ""),
                 Stop => (3, 0, ""),
+                Reply(message, text) => (4, *message, &**text),
             };
             buf.extend_from_slice(b"EXWR");
             push_u32(buf, *id);

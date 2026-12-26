@@ -1,7 +1,8 @@
 import {expect, test} from 'bun:test';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {prose, publishedPages} from './support/published-pages.mjs';
+import {staticPublication} from '../serve/static-publication.mjs';
+import {prose, publishedPages, requested, rows, sections} from './support/published-pages.mjs';
 
 const {publish, published} = publishedPages();
 
@@ -454,3 +455,102 @@ component App:
       await shows('/', 'root');
     }
   }, [], shell ? {'app.json': JSON.stringify({app: {id: 'test.paths', name: 'Paths'}, web_routes: {client_shell: true}})} : {});
+
+published('a link keeps a fragment that arrives through a prop',
+  'prop-fragment', `routes nav:
+  home "/"
+  item "/items/:id"
+  notfound render=build
+
+component App:
+  view:
+    column:
+      Go(to="/items/3#top", label="Three")
+      Go(to="/items/4#end", label="Four")
+      text top(nav).url testId="address"
+
+component Go(to: string, label: string):
+  view:
+    link label href=to
+`, '/',
+  async page => {
+    expect(await page.getByRole('link').evaluateAll(nodes => nodes.map(node => node.getAttribute('href'))))
+      .toEqual(['/items/3#top', '/items/4#end']);
+    await page.getByRole('link', {name: 'Three'}).click();
+    await page.waitForFunction(() => document.querySelector('[data-testid=address]')?.textContent === '/items/3');
+    expect(new URL(page.url()).hash).toBe('#top');
+  });
+
+test('a site of fixed pages answers its redirects and keeps its other addresses', async () => {
+  const source = `routes nav:
+  home "/" render=build:
+    guide "/guide" render=build
+    article "/articles/:slug" render=build pages=["intro"]
+    closed "/closed" render=build
+  redirect "/old" -> guide
+  redirect "/posts/:slug" -> article
+  notfound render=build
+
+component App:
+  view:
+    column:
+      text top(nav).name
+      if top(nav).name == "closed":
+        head status=410
+`;
+  for (const dev of [false, true]) {
+    const answer = staticPublication(publish('fixed-redirects', source, ...(dev ? ['--dev'] : [])).site);
+    const seen = [];
+    for (const target of ['/old?from=x', '/posts/intro?from=x', '/guide', '/guide/', '/guide/index.html',
+      '/articles/intro?from=x', '/articles/other', '/closed']) {
+      const {status, redirect, found} = await answer(target);
+      seen.push([status, redirect ?? found.route]);
+    }
+    expect(seen).toEqual([
+      [302, '/guide?from=x'], [302, '/articles/intro?from=x'], [200, '/guide/index.html'],
+      [200, '/guide/index.html'], [200, '/guide/index.html'], [200, '/articles/intro/index.html'],
+      [404, '/404.html'], [410, '/closed/index.html'],
+    ]);
+  }
+}, 120000);
+
+const marked = (routes, link, value = 'top(nav).fragment') => `routes nav:
+  home "/"${routes}
+  notfound render=build
+
+component App:
+  view:
+    column:
+      Mark(words=${value})
+      Mark(words="fixed")
+${link}
+component Mark(words: string):
+  view:
+    text words testId="mark"
+`;
+const marks = words => page => page.waitForFunction(words =>
+  [...document.querySelectorAll('[data-testid=mark]')].map(node => node.textContent).join() === words, words);
+
+published('a component shows the fragment of the address', 'shown-fragment',
+  marked(' render=build', ''), '/#part', marks('part,fixed'));
+
+published('a component shows the fragment beside a page that a server renders', 'shown-fragment-request',
+  marked(' render=build\n  other "/other" render=request', '      link "Other" href="/other"\n'),
+  '/#part', marks('part,fixed'));
+
+published('a component shows a query value', 'shown-query',
+  marked(' ?word: string = "none" render=build', '', 'searchParam(top(nav), "word")'),
+  '/?word=part', marks('part,fixed'));
+
+published('a component follows a press on a page that a server renders', 'opened-request',
+  requested + sections('', `        text \`\${count}\` testId="row"
+        Mark(words=\`\${count}\`)
+        Mark(words="still")`) + `component Mark(words: string):
+  view:
+    text words testId="row"
+`, '/second',
+  async page => {
+    await page.getByRole('button', {name: 'Next'}).click();
+    await page.getByTestId('row').filter({hasText: '1'}).first().waitFor();
+    expect(await rows(page)).toEqual(['1', '1', 'still']);
+  });

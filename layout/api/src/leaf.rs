@@ -366,6 +366,29 @@ pub fn measure_leaf_cached(
     ))
 }
 
+/// The content size of an image whose host gives its natural size and ratio. A size that is
+/// `None` follows from the other, or both are natural.
+#[cold]
+pub fn measure_image(src: &dyn MeasureLeaf, known: [Option<U>; 2]) -> Option<[U; 2]> {
+    let natural = src.measure([None; 2]).ok()?;
+    let (ratio, size) = (natural.ratio?, natural.size);
+    let parts = ratio_components(ratio, size)?;
+    let is_plain = natural.valid([None; 2])
+        && natural.has_natural_size
+        && natural.baseline.is_none()
+        && natural.contributions == size.map(MinMaxSizes::fixed);
+    if !is_plain {
+        return None;
+    }
+    let transfer = |axis, from| transfer_natural(ratio, Some(parts), axis, from).ok();
+    Some(match known {
+        [None, None] => size,
+        [Some(w), None] => [w, transfer(0, w)?],
+        [None, Some(h)] => [transfer(1, h)?, h],
+        [Some(w), Some(h)] => [w, h],
+    })
+}
+
 /// A `natural_block_is_final()` leaf's unconstrained `(min_w, max_w, nat_h, baseline)`,
 /// with `min_w` only when it is known without a host question: a source that answers
 /// `unwrapped_text()` is asked for no minimum, and an invalid answer refuses. Any other
@@ -849,6 +872,11 @@ fn answer_complex(
     // A default width gives an image a height, and that its width.
     let round_trip_default =
         cyclic_preferred && !answer.has_natural_size && style.size[0].is_percentage_in(calc);
+    // An image without a natural size fills its offer. One that has not loaded does not beside a
+    // percentage width: as an item it can then shrink to nothing.
+    let fills_offer = has_ratio
+        && !answer.has_natural_size
+        && (answer.size[0] != ZERO || !style.size[0].reads_basis(calc));
     if replaced && !answer.has_natural_size && has_ratio {
         answer.contributions[0].min_content = ZERO;
         if !style.size[0].reads_basis(calc) {
@@ -900,7 +928,7 @@ fn answer_complex(
             space.ignore_own_bounds[0],
         );
         let natural_block = || {
-            let inline = if ratio_only {
+            let inline = if fills_offer {
                 available_inline.unwrap_or(ZERO)
             } else {
                 answer.contributions[0].max_content
@@ -1076,13 +1104,24 @@ fn answer_complex(
                     size[0] = size[0].max(transfer(1, ZERO)?);
                 }
                 size[0] = clamp(0, size[0]);
-                size[1] = transfer(0, size[0])?;
+                // An image that no limit narrows keeps its natural size. That is what it counts for
+                // its container's content, and an item's width can come from either. A width that
+                // a limit gave follows the rounded height, as in Chromium.
+                let keeps_natural_size = authored.is_none()
+                    && answer.has_natural_size
+                    && known[0].is_none()
+                    && size[0] == answer.size[0];
+                size[1] = if keeps_natural_size {
+                    answer.size[1]
+                } else {
+                    transfer(0, size[0])?
+                };
                 let block = clamp(1, size[1]);
                 if known[0].is_none()
                     && (block != size[1]
                         || round_trip_default
                         || replaced
-                            && (authored.is_some() || !intrinsic_query)
+                            && (authored.is_some() || !intrinsic_query && !keeps_natural_size)
                             && (answer.has_natural_size || positioned))
                 {
                     size[0] = transfer(1, block)?;
@@ -1112,9 +1151,7 @@ fn answer_complex(
         [0, 1].map(|a| match space.available[a] {
             Available::MinContent => metrics.contributions[a].min_content,
             Available::MaxContent => metrics.contributions[a].max_content,
-            Available::Definite(_) if a == 0 && !metrics.has_natural_size && has_ratio => {
-                available_inline.unwrap()
-            }
+            Available::Definite(_) if a == 0 && fills_offer => available_inline.unwrap(),
             Available::Definite(_) if a == 0 && space.auto_inline == AutoInline::FitContent => {
                 available_inline
                     .unwrap()

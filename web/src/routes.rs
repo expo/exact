@@ -31,7 +31,7 @@ mod fragments;
 mod moves;
 use crate::sanitize::wrap_fragment_href as fragment_href;
 pub(crate) use fragments::{fragment_link, unmatched_link};
-pub(crate) use moves::{back_or_select, moves_router, operations, Operations};
+pub(crate) use moves::{back_or_select, declared, moves_router, operations, Operations};
 #[path = "route_requests.rs"]
 pub(crate) mod requests;
 #[path = "route_slide.rs"]
@@ -440,6 +440,23 @@ fn all_render(plan: &Plan, policy: RenderPolicy) -> bool {
     plan.routes.iter().all(|r| r.render == policy)
 }
 
+/// The declared redirects, for the server that reads `routes.json`.
+pub(crate) fn redirect_rows<'a>(plan: &'a Plan) -> impl Iterator<Item = serde_json::Value> + 'a {
+    plan.redirects.iter().filter_map(|rd| {
+        let target = plan.routes.get(rd.to_route.0 as usize)?;
+        let mut row = json!({
+            "pattern": plan.str(rd.from_pattern),
+            "redirect": plan.str(target.pattern),
+            "status": rd.status,
+        });
+        let param_map = plan.str(rd.param_map);
+        if !param_map.is_empty() {
+            row["param_map"] = json!(param_map);
+        }
+        Some(row)
+    })
+}
+
 pub(crate) fn documents(plan: &Plan, exact_paths: bool, written_notfound: bool) -> DocumentResult {
     let shell = plan.facts.route_options.client_shell;
     if shell
@@ -511,20 +528,7 @@ pub(crate) fn documents(plan: &Plan, exact_paths: bool, written_notfound: bool) 
         documents.push((sample, document.clone()));
         rows.push(json!({"pattern":pattern,"document":document}));
     }
-    for rd in &plan.redirects {
-        if let Some(target) = plan.routes.get(rd.to_route.0 as usize) {
-            let param_map = plan.str(rd.param_map);
-            let mut row = json!({
-                "pattern": plan.str(rd.from_pattern),
-                "redirect": plan.str(target.pattern),
-                "status": rd.status,
-            });
-            if !param_map.is_empty() {
-                row["param_map"] = json!(param_map);
-            }
-            rows.push(row);
-        }
-    }
+    rows.extend(redirect_rows(plan));
     if shell {
         documents.push(("/".into(), "index.html".into()));
         shells.insert("index.html".into());
@@ -1170,12 +1174,14 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     // A guard drops the refused visit before it opens the page that it names.
     let back = ops.back || split::has_route_modal(plan) || guarded;
     let source = select_template(&source, "back", back);
-    let source = select_template(&source, "guards", guarded);
     let source = select_template(&source, "asks", !sources::guard_sources(plan).is_empty());
-    let source = select_template(&source, "local-fence", guarded && ops.reset);
     let asked = options.data_module && plan.facts.route_options.client_shell;
     let source = select_template(&source, "asked", asked);
-    let source = select_template(&source, "auth-fence", guarded);
+    let fresh = plan.facts.route_options.fresh.is_some();
+    let source = select_template(&source, "fresh", fresh);
+    let source = select_template(&source, "guards", guarded);
+    let source = select_template(&source, "local-fence", (guarded || fresh) && ops.reset);
+    let source = select_template(&source, "auth-fence", guarded || fresh);
     let source = select_template(&source, "modal", split::has_presentation(plan));
     let source = select_template(&source, "sheets", split::declared_sheets(plan));
     let source = select_template(&source, "tab-contexts", tab_contexts(plan));

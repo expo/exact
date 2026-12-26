@@ -441,9 +441,10 @@ fn lower_expanded<'a>(
     };
     let mut expands = apart.clone();
     let admits = compile_components && origin.is_none();
+    let describes = crate::labelled_by::describes(options.shortcut_platform);
     let hidden = admits
         && crate::native_scene(profile, capture)
-        && crate::labelled_by::is_hidden(checked.file, full_ex);
+        && crate::labelled_by::is_hidden(checked.file, full_ex, describes);
     let whole = hidden
         .then(|| check_inline(checked, capture).ok())
         .flatten();
@@ -510,11 +511,15 @@ fn lower_expanded<'a>(
     let retry = (ordinary && excluded).then(|| options.clone());
     let undecided =
         |c: &contract_syntax::Component| crate::buttons::undecided(&c.view).next().is_some();
-    let refers = crate::labelled_by::has_reference(&full_ex.root.view);
+    let refers = crate::labelled_by::has_reference(&full_ex.root.view, describes);
     let again = (selective.as_ref())
         .filter(|p| refers || p.called.iter().skip(1).any(undecided))
         .map(|_| options.clone());
     let mut cx = LowerCx::from_options(options);
+    cx.page_language = manifest
+        .and_then(|manifest| manifest.get("lang")?.as_str())
+        .filter(|lang| !lang.is_empty())
+        .map(Into::into);
     let targets = crate::icons::targets(asset_root, manifest);
     if let Some(reads) = &mut cx.reads {
         reads.targets = targets.clone();

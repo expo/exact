@@ -52,8 +52,8 @@ pub use native::{
     emit_uikit_development, enable_plan_updates, length_refusals, linked_styles, paint_refusal,
     refused_filter, uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, AppkitGaps,
     IosArchive, PaintGap, PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal,
-    ProductGaps, ANDROID_FILTER_REPAIR, ANDROID_STYLES, COMPUTED, FILTER_VALUE,
-    UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
+    ProductGaps, ANDROID_FILTER_REPAIR, ANDROID_STYLES, COMPOSITION_START_REPAIR, COMPUTED,
+    FILTER_VALUE, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod post_stream;
@@ -132,6 +132,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         send_keys: plan.has_send_keys(),
         shared_derives: exact_core_eval::shares(plan),
         run_room: exact_core_plan::pads_runs(plan),
+        text_language: exact_core_plan::text_language(plan),
     }
 }
 
@@ -329,6 +330,9 @@ fn link_product<const EMIT: bool>(
     }
     if any || has("style.fit") {
         out.push_str(exact_plan::code_links::TEXT_FIT);
+    }
+    if reach == Reach::Development || exact_core_plan::text_language(p) {
+        out.push_str(exact_plan::code_links::TEXT_LANGUAGE);
     }
     let labels = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
     if labels && (reach == Reach::Development || exact_core_plan::pads_runs(p)) {
@@ -661,7 +665,8 @@ fn link_product<const EMIT: bool>(
         plan::SCROLL_ACTIONS,
         p.handlers
             .iter()
-            .any(|h| matches!(h.event, Scroll | Scrollend | Scrolldragstart)),
+            .any(|h| matches!(h.event, Scroll | Scrollend | Scrolldragstart))
+            || plan::presentation::has_swipe_toggles(p),
     );
     select(plan::DELIVERED, delivers);
     select(plan::PAINT_ORDER, plan::needs_paint_order(used));
@@ -677,10 +682,10 @@ fn link_product<const EMIT: bool>(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
-            || (android || apple) && (plan_uses_element_scroll(p) || leaves_app)
+            || (android || apple)
+                && (plan_uses_element_scroll(p) || leaves_app || has("command.fastSeek"))
             || apple
                 && [
-                    "command.fastSeek",
                     "command.requestPictureInPicture",
                     "command.exitPictureInPicture",
                     "send.commitTextRange",
@@ -688,7 +693,9 @@ fn link_product<const EMIT: bool>(
                 .into_iter()
                 .any(has)
             || host == AdmissionHost::AppKit
-                && (has("command.saveFile.text") || plan::document_commands_required(p)),
+                && (has("command.saveFile.text")
+                    || plan::document_commands_required(p)
+                    || plan::lists::uses_selection(p)),
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));
     let decoder = native::decoder_link(p, property_mask, reach);

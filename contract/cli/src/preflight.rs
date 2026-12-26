@@ -289,6 +289,16 @@ impl PackageRequirements {
         module.iter().map(|row| &row.operation).chain(interface)
     }
 
+    /// Whether the package's declaration refuses the slice on the target.
+    pub(crate) fn refuses(&self, slice: &str, target: &str) -> bool {
+        let Self::Module(module) = self else {
+            return false;
+        };
+        let slice = module.slices.get(slice);
+        module.target_refusals.contains_key(target)
+            || slice.is_some_and(|slice| slice.target_refusals.contains_key(target))
+    }
+
     fn config(&self) -> &LegacyConfig {
         match self {
             Self::Module(module) => &module.config,
@@ -305,7 +315,10 @@ pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
             && matches!(
                 (package, name),
                 (local::device::PACKAGE_ID, local::device::CHANGES)
-                    | (local::media::PACKAGE_ID, local::media::LEVEL)
+                    | (
+                        local::media::PACKAGE_ID,
+                        local::media::LEVEL | local::media::PLAYBACK_LEVEL
+                    )
                     | (local::NOTIFICATIONS, local::PUSH_EVENTS)
             )
 }
@@ -421,9 +434,10 @@ pub(crate) fn selected_targets<'a>(manifest: &Value, target: Option<&'a str>) ->
     )
 }
 
-/// Says that the `host` in the app's `app.json` names platforms and leaves out `target`.
-pub fn undeclared_host(app: &Path, target: &str) -> Option<String> {
-    let (manifest, ..) = Manifest::inspect(app);
+/// Says that the `host` in the `app.json` that `entry` compiles with names platforms and leaves
+/// out `target`.
+pub fn undeclared_host(entry: &Path, target: &str) -> Option<String> {
+    let (manifest, ..) = Manifest::inspect(&crate::app_root(entry).ok()?);
     let named = selected_targets(&manifest.json, None);
     (!named.is_empty() && !named.contains(&target)).then(|| {
         format!(
@@ -527,7 +541,7 @@ pub(crate) fn check_packages<'a>(
             {
                 let refused_everywhere = match metadata {
                     PackageRequirements::Module(module) => {
-                        module.operation_refused_on_all(&op.name, &targets)
+                        module.operation_refused_on_all(name, &op.name, &targets)
                     }
                     PackageRequirements::Interface(_) => false,
                 };
@@ -677,7 +691,7 @@ impl ModuleRequirements {
         )
     }
 
-    fn operation_refused_on_all(&self, op_name: &str, targets: &[&str]) -> bool {
+    fn operation_refused_on_all(&self, package: &str, op_name: &str, targets: &[&str]) -> bool {
         if targets.is_empty() {
             return false;
         }
@@ -690,6 +704,7 @@ impl ModuleRequirements {
         targets.iter().all(|target| {
             self.target_refusals.contains_key(*target)
                 || slice.target_refusals.contains_key(*target)
+                || crate::module_targets::clipboard_read_refusal(package, op_name, target).is_some()
         })
     }
 
@@ -745,6 +760,21 @@ impl ModuleRequirements {
                     format!("Remove {usage} for `{target}` or choose a supported target. {reason}")
                 };
                 issues.named("contract-module-target-unsupported", pointer, name, remedy);
+            }
+            for (operation, call) in &package.operations {
+                let refusal =
+                    crate::module_targets::clipboard_read_refusal(name, operation, target);
+                let Some(remedy) = refusal else {
+                    continue;
+                };
+                issues.diagnostics.push(PreflightDiagnostic {
+                    code: "contract-module-target-unsupported".into(),
+                    file: issues.path.into(),
+                    pointer: pointer.into(),
+                    remedy,
+                    name: Some(name.into()),
+                    call: call.map(|(file, span)| Box::new((file.into(), span))),
+                });
             }
         }
         let mut reached = BTreeSet::new();

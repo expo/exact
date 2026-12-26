@@ -65,6 +65,8 @@ pub struct Node {
     /// The buttons whose presses the element offers.
     pub actions: Vec<u32>,
     pub press: Option<(u8, [f32; 2], u32)>,
+    /// The control whose press the row shows, or zero for the node itself.
+    pub press_control: u32,
     pub backdrop: f32,
     pub solid: u32,
     pub radii: [f32; 4],
@@ -76,6 +78,7 @@ pub struct Node {
     pub text_align: u8,
     pub font_size: f32,
     pub letter_spacing: f32,
+    pub language: String,
     /// Whether a line that is too long keeps both of its ends.
     pub cuts_middle: bool,
     pub max_lines: u32,
@@ -134,6 +137,8 @@ pub struct Applied {
     pub video: Option<exact_android::video::VideoTail>,
     #[cfg(all(exact_native, exact_audio))]
     pub audio: Option<Vec<Audio>>,
+    /// The players that `fastSeek` moved, with the milliseconds.
+    pub seeks: Vec<(u32, u32)>,
 }
 
 /// The node table built from every delta applied in order.
@@ -258,6 +263,7 @@ impl Mirror {
                 video: None,
                 #[cfg(all(exact_native, exact_audio))]
                 audio: None,
+                seeks: Vec::new(),
             };
         }
         let whole = frame_kind != 0;
@@ -344,7 +350,7 @@ impl Mirror {
                 node.font_size = r.f32();
                 r.take(2 + 4);
                 let alignment = r.u8();
-                node.text_align = alignment & 0x3f;
+                node.text_align = alignment & 0x1f;
                 node.cuts_middle = alignment & 0x40 != 0;
                 node.text_flags = r.u8();
                 node.has_text_color = (node.text_flags & 16) != 0;
@@ -357,6 +363,11 @@ impl Mirror {
                     u32::from(node.text_flags & 0x40 != 0)
                 };
                 node.letter_spacing = if alignment & 0x80 != 0 { r.f32() } else { 0. };
+                node.language = if alignment & 0x20 != 0 {
+                    r.string()
+                } else {
+                    String::new()
+                };
             }
             if mask & MASK_CLIP != 0 {
                 let on = r.u8() != 0;
@@ -421,7 +432,9 @@ impl Mirror {
                     has_hints = r.u8();
                     context
                 });
-                node.press = (has_hints & 0xf0 == 0x10).then(|| {
+                let named = has_hints & 0xf0 == 0x30;
+                node.press_control = if named { r.u32() } else { 0 };
+                node.press = (named || has_hints & 0xf0 == 0x10).then(|| {
                     let flags = has_hints & 0x0f;
                     let press = (flags, [r.f32(), r.f32()], r.u32());
                     has_hints = r.u8();
@@ -664,6 +677,13 @@ impl Mirror {
                 assert_eq!(r.at, end, "the EXAU list has the length it names");
                 list
             });
+        let mut seeks = Vec::new();
+        if bytes[r.at..].starts_with(b"KSXE") {
+            let _ = r.u32();
+            let count = r.u32();
+            assert!(count > 0, "the EXSK tail has a move");
+            seeks.extend((0..count).map(|_| (r.u32(), r.u32())));
+        }
         if r.at + 4 <= bytes.len()
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == VECTOR_TAIL_MAGIC
         {
@@ -789,6 +809,7 @@ impl Mirror {
             video,
             #[cfg(all(exact_native, exact_audio))]
             audio,
+            seeks,
         }
     }
 

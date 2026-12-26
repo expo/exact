@@ -80,9 +80,10 @@ async function* liveValues(stream, signal) {
 // across the frame and yield to the browser even for an always-ready iterator.
 async function* latestValues(stream, clock, signal) {
   const reader = stream[Symbol.asyncIterator]();
-  let frame, wake, pending, done = false;
+  let frame, late, wake, pending, done = false;
   const cancel = () => {
     if (frame != null) clock.cancelAnimationFrame(frame);
+    clock.clearTimeout(late);
     frame = null;
     wake?.(null);
   };
@@ -94,7 +95,9 @@ async function* latestValues(stream, clock, signal) {
       let latest = step.value;
       const tick = new Promise(resolve => {
         wake = resolve;
-        frame = clock.requestAnimationFrame(() => { frame = null; resolve(null); });
+        frame = clock.requestAnimationFrame(cancel);
+        // A hidden page has no frames.
+        late = clock.setTimeout(cancel, 100);
       });
       for (let reads = 0; reads < 64 && !signal.aborted; reads++) {
         pending = reader.next();
@@ -324,7 +327,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     const fn = impl?.[op];
     if (Object.hasOwn(api.streams, op)) {
       if (!sample) throw Error("stream needs a resource");
-      const [type, delivery/*local{*/, fields/*}else{*//*}local*/] = api.streams[op], context = Object.freeze({signal});
+      const [type, delivery/*local{*/, fields/*}else{*//*}local*/] = api.streams[op], context = Object.freeze({signal/*keyed{*/, options/*}else{*//*}keyed*/});
       const stream = liveValues(/*local{*/fields ? fn.call(impl, mapFields(api, fields, options, false), context) : /*}else{*//*}local*/fn.call(impl, context), signal);
       const values = delivery.kind === "latest-value" ? latestValues(stream, doc?.defaultView ?? globalThis, signal) : stream;
       let seen = false, last;

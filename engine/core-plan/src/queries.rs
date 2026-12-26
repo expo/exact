@@ -11,6 +11,16 @@ pub fn any_command(plan: &Plan, mut pred: impl FnMut(&str, u64) -> bool) -> bool
     })
 }
 
+/// Whether an action moves a video or an audio with `fastSeek`.
+pub fn uses_media_seek(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == "fastSeek")
+}
+
+/// Whether an Android host links the key route and the elements that take keys.
+pub fn routes_keys(p: &Plan) -> bool {
+    crate::key_surfaces(p).next().is_some() || any_command(p, |name, _| name == "stopPropagation")
+}
+
 /// What an Android `iframe` reports. The page host has bit `n + 1` of its flags for row `n`.
 pub const FRAME_EVENTS: [EventKind; 5] = [
     EventKind::Load,
@@ -24,7 +34,10 @@ pub const FRAME_EVENTS: [EventKind; 5] = [
 pub fn frame_command(name: &str, arity: usize) -> bool {
     matches!(
         (name, arity),
-        ("navigate" | "traverseHistory" | "reload", 2) | ("stopLoading", 1)
+        (
+            "navigate" | "traverseHistory" | "reload" | "replyMessage",
+            2
+        ) | ("stopLoading", 1)
     )
 }
 

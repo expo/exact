@@ -277,10 +277,10 @@ fn browser_exports_replace_only_an_unbundled_default() {
     }
 }
 
-/// The file grant selects the host's file sender, so it travels only with a bundle that can
-/// send a file.
+/// A file grant selects what the host links or refuses, so it travels only with a bundle that
+/// names its option.
 #[test]
-fn a_file_grant_travels_with_a_bundle_that_sends_a_file() {
+fn a_file_grant_travels_with_a_bundle_that_names_its_option() {
     use exact_js_ts_build::build_with_default_tools;
     if resolve_tools_or_skip("file grant").is_none() {
         return;
@@ -298,6 +298,7 @@ fn a_file_grant_travels_with_a_bundle_that_sends_a_file() {
     let compiled = |statement: &str| {
         let source = format!(
             r#"export const grants = `fs.read app:/tmp
+fs.write app:/data
 net.fetch https://api.example.test`;
 import {{ fetch }} from "exact:http";
 export function send(path: string): number {{
@@ -317,4 +318,10 @@ export function send(path: string): number {{
     return fetch(url, { method: "PUT", exactBodyFrom: { path, start: 5 } }).status;"#,
     );
     assert!(file.ends_with(b"net.fetch https://api.example.test\nfs.read app:/tmp"));
+    let reply = compiled(
+        r#"// @ts-expect-error The option is a path.
+    fetch(url, { exactBodyTo: { path } });
+    return fetch(url, { exactBodyTo: path }).exactBodyTo?.bytes ?? 0;"#,
+    );
+    assert!(reply.ends_with(b"net.fetch https://api.example.test\nfs.write app:/data"));
 }

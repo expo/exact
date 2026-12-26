@@ -1,13 +1,17 @@
-use barcode-scanner, DetectedBarcode, ScannerRefusal from "@exact/barcode-scanner"
+use barcode-scanner, getSupportedFormats, BarcodeFormat, DetectedBarcode, ScannerRefusal from "@exact/barcode-scanner"
 
 component App:
   state open = false
   state lit = false
+  state front = false
+  resource formats = getSupportedFormats() as shape BarcodeFormat[]
   state status = "Scan a ticket"
   action start:
     open = true
   action light:
     lit = !lit
+  action turn:
+    front = !front
   action found(code: DetectedBarcode):
     status = code.rawValue
     open = false
@@ -15,7 +19,9 @@ component App:
     status = refusal.message
   view:
     column gap=12:
-      barcode-scanner active=open torch=lit formats=["qr_code", "ean_13"] detect=found unavailable=refuse width="100%" height=320 border-radius=24
+      barcode-scanner active=open facing=(front ? "user" : "environment") torch=lit formats=["qr_code", "ean_13"] detect=found unavailable=refuse width="100%" height=320 border-radius=24
       text status
+      text `Reads ${formats.length} formats`
       button "Scan" press=start
       button "Light" press=light
+      button "Turn the camera" press=turn

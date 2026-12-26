@@ -173,16 +173,7 @@ component Episode:
     else:
       text "Episode"
 "#;
-    let border = br#"component App:
-  view:
-    column border-top-style="solid":
-      video src="https://example.com/movie.mp4" poster="https://example.com/cover.jpg"
-"#;
-    for (source, missing_border) in [
-        (pruned.as_slice(), false),
-        (border, true),
-        (POSTER[0].1, false),
-    ] {
+    for source in [pruned.as_slice(), POSTER[0].1] {
         let files = &[("app.contract", source), POSTER[1]];
         let (check, _) = run("exact check macos", files);
         let (build, _) = run("exact build macos --unsigned", files);
@@ -193,12 +184,6 @@ component Episode:
         assert!(refused.range.is_some());
         assert_eq!(refused.range, expected.range);
         assert_eq!(refused.message, expected.message);
-        assert_eq!(
-            super::finding(&build, "paint.border-current-colour").is_some(),
-            missing_border,
-            "{:?}",
-            build.findings
-        );
         for f in &build.findings {
             assert!(f.fixes.iter().any(|fix| matches!(&fix.action,
                 exact_diag::Action::Command { argv } if argv == &["exact", "check", "macos", "--json"]

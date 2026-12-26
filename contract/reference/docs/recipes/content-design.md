@@ -21,6 +21,12 @@ Give a screen a clear focal point with native controls and the parts in `exact:c
   tracker, a timer): a focused column, centred, with a `max-width`. A list and its detail, or a
   dashboard of cards: two columns (`flex="1 1 320px"` in a
   wrapping row).
+- **Labels and titled groups are parts to copy.** `parts.contract` beside the
+  [dashboard pattern](../patterns/dashboard/parts.contract) has two. `IconLabels(items=stats)`
+  starts every title on one edge, whatever the shapes of the symbols. `GroupBox(title="Activity"):`
+  puts a heading over any controls, and a link inside keeps its own focus. Import the `IconLabel`
+  shape too, and build `stats` from it. Linux needs that list as a constant `derive`, or data
+  from a declared origin.
 - **A value is shown once:** a card with a number and a second, larger copy beside it is a slip.
 
 The centred column

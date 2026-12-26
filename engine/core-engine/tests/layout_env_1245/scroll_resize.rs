@@ -511,7 +511,8 @@ fn check_late_binding(plan: Plan) {
     );
 }
 
-#[cfg(exact_native)]
+// AppKit has no `scroll-snap-stop`.
+#[cfg(all(exact_native, not(exact_host_appkit)))]
 #[test]
 fn snap_stop_changes_without_moving_the_area() {
     let plan = compile(

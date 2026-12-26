@@ -1,14 +1,11 @@
-// The barcode-scanner view of `@exact/barcode-scanner` on the web.
+// The barcode-scanner view of `@exact/barcode-scanner` on the web. `FORMATS` comes from the schema.
 
 // The camera misses a code in some frames, so a code is gone only after this time.
 const ABSENCE = 1000;
 // Reading more often finds nothing sooner and costs battery.
 const PAUSE = 100;
-const FORMATS = [
-  'aztec', 'codabar', 'code_39', 'code_93', 'code_128', 'data_matrix', 'ean_8', 'ean_13', 'itf',
-  'pdf417', 'qr_code', 'upc_a', 'upc_e',
-];
-const PICTURE = { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } };
+// A plain `facingMode` is a wish: a device without that camera uses another one.
+const picture = (facingMode) => ({ facingMode, width: { ideal: 1280 }, height: { ideal: 720 } });
 
 // Chrome reads codes itself on some systems. It says so by the formats it lists.
 async function builtin(formats) {
@@ -65,7 +62,9 @@ function refusal(error) {
 class Scanner {
   active = false;
   shown = false;
+  // The camera that was asked for, or false.
   running = false;
+  mirrored = false;
   lit = false;
   // Tells the answers of this start from those of an earlier one.
   turn = 0;
@@ -96,14 +95,15 @@ class Scanner {
     this.setProps(props);
   }
 
-  setProps({ active, formats, torch }) {
+  setProps({ active, facing, formats, torch }) {
     this.active = active ?? true;
+    this.facing = facing ?? 'environment';
     this.torch = torch ?? false;
     const wanted = formats ?? FORMATS;
     if (String(wanted) !== String(this.formats)) this.closeReader();
     this.formats = wanted;
-    this.light();
     this.sync();
+    this.light();
   }
 
   destroy() {
@@ -117,12 +117,13 @@ class Scanner {
 
   sync() {
     const wanted = this.active && this.shown && !this.document.hidden &&
-      !this.element.closest('[inert],[hidden]');
+      !this.element.closest('[inert],[hidden]') && this.facing;
     if (wanted === this.running) return;
     this.running = wanted;
     this.turn++;
+    // Many phones open one camera at a time.
+    this.stop();
     if (wanted) this.start(this.turn);
-    else this.stop();
   }
 
   stop() {
@@ -130,6 +131,8 @@ class Scanner {
     this.lit = false;
     this.stream?.getTracks().forEach((track) => track.stop());
     this.stream = this.video.srcObject = null;
+    this.mirrored = false;
+    this.video.style.transform = '';
   }
 
   async start(turn) {
@@ -138,11 +141,15 @@ class Scanner {
     try {
       if (!isSecureContext) throw Error('Open this page over HTTPS to scan a code.');
       if (!navigator.mediaDevices?.getUserMedia) throw Error('This browser cannot open the camera.');
-      const stream = await navigator.mediaDevices.getUserMedia({ video: PICTURE });
+      const stream = await navigator.mediaDevices.getUserMedia({ video: picture(this.facing) });
       if (stopped()) return stream.getTracks().forEach((track) => track.stop());
       this.stream = this.video.srcObject = stream;
+      const [track] = stream.getVideoTracks();
+      // People expect a mirror. A webcam does not say which way it faces.
+      this.mirrored = this.facing === 'user' && track.getSettings?.().facingMode !== 'environment';
+      if (this.mirrored) this.video.style.transform = 'scaleX(-1)';
       const lost = new Promise((_, reject) => {
-        stream.getVideoTracks()[0].onended = () => reject(Error('The camera stopped.'));
+        track.onended = () => reject(Error('The camera stopped.'));
       });
       this.light();
       await Promise.race([lost, this.scan(stopped)]);
@@ -188,7 +195,7 @@ class Scanner {
     const track = this.stream?.getVideoTracks()[0];
     if (this.lit === this.torch || !track?.getCapabilities?.().torch) return;
     this.lit = this.torch;
-    track.applyConstraints({ ...PICTURE, advanced: [{ torch: this.torch }] }).catch(() => {});
+    track.applyConstraints({ advanced: [{ torch: this.torch }] }).catch(() => {});
   }
 
   // Reports the wanted codes that were not in the picture a moment ago.
@@ -208,7 +215,12 @@ class Scanner {
     for (const code of codes) {
       const { rawValue, format } = this.name(code);
       if (!this.formats.includes(format)) continue;
-      const cornerPoints = code.cornerPoints.map(({ x, y }) => ({ x: x * scale + left, y: y * scale + top }));
+      let cornerPoints = code.cornerPoints.map(({ x, y }) => ({ x: x * scale + left, y: y * scale + top }));
+      if (this.mirrored) {
+        cornerPoints = cornerPoints.map(({ x, y }) => ({ x: 2 * innerLeft + clientWidth - x, y }));
+        // The top right corner of an upright code is now at the top left.
+        if (cornerPoints.length === 4) cornerPoints = [1, 0, 3, 2].map((i) => cornerPoints[i]);
+      }
       const xs = cornerPoints.map((p) => p.x), ys = cornerPoints.map((p) => p.y);
       const x = Math.min(...xs), y = Math.min(...ys);
       const width = Math.max(...xs) - x, height = Math.max(...ys) - y;

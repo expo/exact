@@ -203,7 +203,9 @@ pub(super) fn plan_refusals(
             if native.is_some_and(|kind| !kind.appkit_supported()) {
                 literal_string(plan, b.expr).map(|word| ("control", word))
             } else if node.node_type == NodeType::TextInput as u8 {
-                unsupported_field_type(plan, &b).map(|word| ("field", word))
+                unsupported_field_type(plan, &b)
+                    .filter(|word| *word != "color")
+                    .map(|word| ("field", word))
             } else {
                 None
             }
@@ -276,6 +278,17 @@ pub(super) fn plan_refusals(
             "Page zoom requires a standalone AppKit session with window commands",
         ));
     }
+    if is_origin && !plan.selection_actions().is_empty() {
+        out.push(keyed(
+            "command.setSelectionRange.then",
+            "setSelectionRange with then= requires a standalone Mac app",
+        ));
+    } else if !plan.selection_actions().is_empty() && !selection::native(plan, "Field") {
+        out.push(keyed(
+            "command.setSelectionRange.then",
+            "setSelectionRange with then= needs an `input` or a `textarea` in the app",
+        ));
+    }
     if is_origin && !plan.reveal_actions().is_empty() {
         out.push(keyed(
             "command.scrollIntoView.then",
@@ -340,17 +353,20 @@ pub(super) fn plan_refusals(
             .err()
             .map(|message| keyed("prop.atomFaces", message)),
     );
-    if crate::build::app_has_worlds(app_dir).unwrap_or(false) {
-        let rows = contract::Manifest::read(app_dir).and_then(|manifest| {
+    let rows = if crate::build::app_has_worlds(app_dir).unwrap_or(false) {
+        contract::Manifest::read(app_dir).and_then(|manifest| {
             exact_apple_tool::build::check_worlds(app_dir, &manifest.json)
+                .map(|(rows, _)| rows)
                 .map_err(|finding| finding.message)
-        });
-        let why = rows.map_or_else(
-            |why| vec![why],
-            |(rows, _)| exact_apple_tool::build::canvas_refusals(plan, &rows),
-        );
-        out.extend(why.into_iter().map(|message| keyed("surfaces", message)));
-    }
+        })
+    } else {
+        Ok(Default::default())
+    };
+    let why = rows.map_or_else(
+        |why| vec![why],
+        |rows| exact_apple_tool::build::canvas_refusals(plan, &rows),
+    );
+    out.extend(why.into_iter().map(|message| keyed("surfaces", message)));
     for (required, key, missing, fix) in [
         (
             exact_core_plan::wakelock_required(plan),

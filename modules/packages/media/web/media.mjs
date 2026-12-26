@@ -9,7 +9,8 @@ import {
   MAX_RECORDING_DURATION_MS,
 } from "./audio.mjs";
 import { createCameraMediaSession } from "./camera.mjs";
-
+/*playback{*/import { createPlaybackSession } from "./playback.mjs";
+/*}else{*//*}playback*/
 export const PACKAGE_ID = "@exact/media";
 export {
   MAX_RECORDING_DURATION_MS,
@@ -29,7 +30,8 @@ export function createMediaSession(context = {}) {
 
   return {
     packageId: PACKAGE_ID,
-/*levels{*/    audioLevel: audio.audioLevel,/*}else{*//*}levels*/
+/*levels{*/    audioLevel: audio.audioLevel,/*}else{*//*}levels*//*playback{*/
+    playbackLevel: createPlaybackSession(context).playbackLevel,/*}else{*//*}playback*/
     async startAudioRecording() {
       return audio.startAudioRecording();
     },

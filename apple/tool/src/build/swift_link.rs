@@ -101,6 +101,8 @@ impl swift_hooks::SwiftHooks {
   view.nativeInput(target, .scrolldragstart)
 }
 "#];
+            self.scroll && self.scrolls_left => [include_str!("../../../swift/LeftwardScrolls.swift")]
+                else include_str!("../../../swift/NoLeftwardScrolls.swift");
             self.scroll && self.native_hints => [
                 include_str!("../../../swift/ScrollPositionAxes.swift"),
                 include_str!("../../../swift/ScrollPosition.swift")
@@ -349,6 +351,7 @@ impl swift_hooks::SwiftHooks {
             || self.select_control
             || self.slider
             || self.stepper
+            || self.color_well
             || self.switch_control
             || self.file_picker
             || self.date_picker.any()
@@ -414,6 +417,7 @@ pub(super) fn select_opt_in_hosts(
         live_options: reloadable || exact_core_plan::select_mounts(plan).next().is_some(),
         slider: selection::slider(plan, canvas, reloadable),
         stepper: selection::stepper(plan, canvas, reloadable),
+        color_well: selection::color_well(plan, canvas, reloadable),
         control_label: reloadable || selection::control_label(plan),
         switch_control: selection::switch_control(plan, canvas, reloadable),
         file_picker: selection::file_picker(plan, canvas, reloadable),
@@ -439,9 +443,11 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.switch_control, "swift/Switch");
     sources.swift(hooks.switch_control, "controls/SwitchSurround");
     sources.swift(
-        hooks.file_picker || hooks.date_picker.any(),
+        hooks.file_picker || hooks.date_picker.any() || hooks.color_well,
         "swift/PickerButton",
     );
+    sources.swift(hooks.color_well, "scene/ColorChoice");
+    sources.swift(hooks.color_well, "swift/ColorWell");
     hooks.file_cancel = hooks.file_picker
         && (reloadable
             || exact_core_plan::file_inputs(plan)
@@ -483,7 +489,7 @@ pub(super) fn select_opt_in_hosts(
     }
     hooks.refresh =
         host(link::plan_uses_refresh(plan), "pull-to-refresh")? || (!canvas && dynamic_core);
-    hooks.remote_tab_icons = !canvas && (resident || own.config.remote_tab_icons);
+    hooks.remote_tab_icons = !canvas && (resident || own.config.uikit.remote_tab_icons);
     let tabs = hooks.remote_tab_icons || link::plan_uses_native_tab_bar(plan);
     hooks.native_tab_bar = host(tabs, "native UITabBarController")? || (!canvas && dynamic_core);
     hooks.app_fonts = exact_apple_stamp::plist::collect_bundled_fonts(app_dir, plan);
@@ -498,6 +504,8 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.remote_tab_icons, "tabs/TabPhotos");
     let sidebar = hooks.native_tab_bar && (reloadable || link::plan_uses_sidebar_tabs(plan));
     sources.swift(sidebar, "tabs/SidebarTabs");
+    let inert = hooks.native_tab_bar && (reloadable || super::prebuilt::authored_inert(plan));
+    sources.swift(inert, "tabs/InertTabs");
     sources.swift(hooks.custom_fonts, "fonts/FontsHost");
     sources.swift(hooks.font_lines, "fonts/NormalBox");
     sources.swift(hooks.font_lines, "fonts/NormalLine");
@@ -640,6 +648,7 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub probe: Option<origin_product::Probe<'a>>,
     pub selected_inputs: Option<captured_inputs::CapturedInputs>,
     pub app_worlds: &'a BTreeMap<String, String>,
+    pub surface_calls: &'a surface::Calls,
     pub two_contacts: bool,
     pub delivery_json: Option<&'a [u8]>,
     pub auth: Option<&'a str>,
@@ -897,8 +906,8 @@ pub(super) fn compile_and_link(
             ctx.triple,
             development,
             [
-                ctx.shared_host || ctx.own.config.vector_clips,
-                ctx.shared_host || ctx.own.config.vector_gradients,
+                ctx.shared_host || ctx.own.config.uikit.vector_clips,
+                ctx.shared_host || ctx.own.config.uikit.vector_gradients,
                 ctx.shared_host || hooks.vector_motion,
             ],
             &hooks.vector_colours,
@@ -942,7 +951,7 @@ pub(super) fn compile_and_link(
     } else if per_app {
         let transport = sources.iter().any(|p| p.ends_with("TransportHost.swift"));
         let counted = ctx.probe.is_some_and(|p| p.name == "counted");
-        let lifecycle = ctx.own.config.wakelock || ctx.own.config.orientationlock;
+        let lifecycle = ctx.own.config.wakelock || ctx.own.config.uikit.orientationlock;
         args.extend(swift_defines(host_defines(&hooks, &ctx.flags)));
         args.extend(swift_defines([
             (ctx.piece == "image_reports", "IMAGE_REPORTS"),

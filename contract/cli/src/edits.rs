@@ -5,6 +5,7 @@
 //! revisions, `"text"` replacements, and kebab-case `"machine-applicable" | "possibly-wrong" | "none"`
 //! applicability) consumable directly by both `contract check --fix` and `exact fix`.
 
+mod picked_path;
 mod size_prop;
 mod slate_legacy;
 pub(crate) use slate_legacy::record_copy_replacement;
@@ -404,6 +405,13 @@ fn fixes_for_error_with_hole(
             });
             return fixes;
         }
+    }
+
+    let read_path = |range| {
+        picked_path::picked_path_fix(error, file_display, text, range, cache.revision(text))
+    };
+    if let Some(fix) = range.and_then(read_path) {
+        return vec![fix];
     }
 
     // Renamed element / style / event attributes via canonical `contract_lower::tags::renamed`.

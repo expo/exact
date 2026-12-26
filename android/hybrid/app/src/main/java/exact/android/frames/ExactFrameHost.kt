@@ -8,9 +8,11 @@ import android.net.Uri
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.webkit.*
 import android.widget.FrameLayout
 import java.nio.ByteBuffer
+import java.util.Random
 import java.util.UUID
 import kotlin.math.roundToInt
 
@@ -41,12 +43,14 @@ internal fun SceneState.readFrameTail(
         check(id > 0) { "invalid iframe id" }
         if (kind == EXWR) {
             val command = buf.get().toInt()
-            check(command in 0..3) { "invalid iframe command" }
+            check(command in 0..4) { "invalid iframe command" }
             commands.add(FrameCommand(id, command, buf.int, readUtf8(buf)))
         } else {
             val flags = buf.get().toInt()
-            check(flags in 0..63) { "invalid iframe flags" }
-            updates[id] = FrameDocument(readUtf8(buf), flags)
+            val source = readUtf8(buf)
+            val tab = flags and 64 != 0
+            val partition = if (tab) readUtf8(buf) else ""
+            updates[id] = FrameDocument(source, flags, partition, if (tab) readUtf8(buf) else "")
         }
     }
     pages.putAll(updates)
@@ -82,6 +86,9 @@ internal class ExactFrameHost(
     private val mounts = mutableMapOf<Int, Mount>()
     private val commands = mutableListOf<FrameCommand>()
 
+    // An id that the app kept from an earlier process names no message of this one.
+    private var lastMessage = Random().nextInt()
+
     init {
         val videos = canvas.videoAncestorCheck
         canvas.videoAncestorCheck = { id -> videos?.invoke(id) == true || hasFrameIn(id) }
@@ -112,7 +119,7 @@ internal class ExactFrameHost(
 
     fun pause(paused: Boolean) {
         for (mount in mounts.values) if (!mount.page.gone) {
-            if (paused) mount.web.onPause() else mount.web.onResume()
+            if (paused) mount.pause() else mount.web.onResume()
         }
     }
 
@@ -125,7 +132,10 @@ internal class ExactFrameHost(
         }
         for ((id, page) in pages) {
             val node = scene.nodes[id] ?: continue
-            val mount = mounts.getOrPut(id) { Mount(node, page) }
+            val mount = mounts[id] ?: Mount(node, page).also {
+                mounts[id] = it
+                it.open()
+            }
             if (mount.page.gone) continue
             val p = scene.projectFrame(
                 node, canvas.hiddenReorderRowId(), canvas.height / canvas.density, canvas::gestureTransform,
@@ -145,18 +155,32 @@ internal class ExactFrameHost(
         private val radii = FloatArray(8) { Float.NaN }
         private val next = FloatArray(8)
         val web = WebView(context)
+
+        // The profile goes first: WebView takes none once it is in use.
+        private val refusal = prepareTab(web, page, ::hear)
+        private val replies = object : LinkedHashMap<Int, (String) -> Unit>() {
+            override fun removeEldestEntry(eldest: Map.Entry<Int, (String) -> Unit>) = size > MESSAGES
+        }
         private val client = FrameClient(page, ::dispose, ::send)
         private var shown = ""
+        private val drag = if (page.fits) FrameDrag(canvas, web, node.id) else null
+        private var fitted = ""
 
         init {
-            addView(web)
+            // With this height WebView lays the document out for its content, not for the view.
+            val height = if (page.fits) LayoutParams.WRAP_CONTENT else LayoutParams.MATCH_PARENT
+            addView(web, LayoutParams(LayoutParams.MATCH_PARENT, height))
             root.addView(this, root.indexOfChild(canvas), LayoutParams(1, 1))
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+            canvas.nodeViews[idAtMount] = this
             canvas.acquireHardwareLayer()
             web.settings.apply {
                 allowFileAccess = false
                 allowContentAccess = false
                 setGeolocationEnabled(false)
-                setSupportMultipleWindows(true)
+                // A tab follows a link to a new window itself. Another frame opens nothing.
+                setSupportMultipleWindows(page.partition.isEmpty())
+                domStorageEnabled = page.partition.isNotEmpty()
                 javaScriptEnabled = page.scripts
             }
             web.webViewClient = client
@@ -170,13 +194,26 @@ internal class ExactFrameHost(
                     return true
                 }
             }
+        }
+
+        fun open() {
+            if (refusal != null) return refuse(refusal)
             if (page.canLoad) {
                 page.ask()
                 web.loadUrl(client.url)
             } else Log.w(TAG, "Blocked iframe source")
         }
 
+        private fun refuse(reason: String) {
+            Log.w(TAG, reason)
+            send(FrameDocument.FAILED, "NotSupportedError", reason)
+        }
+
         fun run(command: FrameCommand) {
+            if (refusal != null) {
+                if (command.kind < 3) refuse(refusal)
+                return
+            }
             when (command.kind) {
                 1 -> {
                     val url = command.url.trim { it <= ' ' }
@@ -184,8 +221,7 @@ internal class ExactFrameHost(
                     val host = Uri.parse("http://" + url.substringAfter(':').trimStart('/', '\\')).host
                     val opens = FrameDocument.link(Uri.parse(url).scheme) && host != ""
                     if (!opens && !url.equals("about:blank", true)) {
-                        Log.w(TAG, BLOCKED)
-                        return send(FrameDocument.FAILED, "NotSupportedError", "navigate takes an http or https address")
+                        return refuse("navigate takes an http or https address")
                     }
                     page.ask()
                     web.loadUrl(url)
@@ -194,6 +230,7 @@ internal class ExactFrameHost(
                     web.stopLoading()
                     if (page.stop()) send(FrameDocument.FAILED, "AbortError", "stopLoading")
                 }
+                4 -> replies[command.delta]?.invoke(command.url)
                 else -> {
                     if (command.delta != 0 && !web.canGoBackOrForward(command.delta)) {
                         return send(FrameDocument.FAILED, "InvalidStateError", "no history entry at ${command.delta}")
@@ -216,8 +253,7 @@ internal class ExactFrameHost(
         // Eight lines that the engine reads in `input/frames.rs`.
         private fun send(event: Int, error: String = "", message: String = "", destination: String = "") {
             if (!page.listens(event)) return
-            val target = scene.nodes[idAtMount]
-            if (target == null || !current() || mounts[idAtMount] !== this) return
+            val target = target() ?: return
             val rev = scene.revision
             if (event == FrameDocument.LOAD) return report(rev, idAtMount, target.generation, 21, page.source)
             val state = state()
@@ -228,22 +264,81 @@ internal class ExactFrameHost(
             report(rev, idAtMount, target.generation, 3, lines.joinToString("\n"))
         }
 
+        override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+            if (!page.fits) return super.onMeasure(widthSpec, heightSpec)
+            setMeasuredDimension(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec))
+            // Without a limit WebView asks for a new layout whenever the document changes its height.
+            web.measure(widthSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+            fit()
+        }
+
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+            // Under `max-height` the document is taller than the frame and scrolls in it.
+            if (page.fits) web.layout(0, 0, right - left, bottom - top)
+            else super.onLayout(changed, left, top, right, bottom)
+        }
+
+        // Three lines that the engine reads in `input/frames.rs`.
+        private fun fit() {
+            if (!page.loaded) return
+            val n = target() ?: return
+            // An animated frame passes through widths that the engine did not lay out.
+            if (web.measuredHeight <= 0 || measuredWidth != innerWidth(n, n.width)) return
+            val size = "${n.width}\n${web.measuredHeight / canvas.density}"
+            if (size == fitted) return
+            fitted = size
+            report(scene.revision, idAtMount, n.generation, 39, "$size\n${page.source}")
+        }
+
+        private fun innerWidth(n: SceneNode, width: Float) =
+            ((width - n.borderLeft - n.borderRight) * canvas.density).roundToInt().coerceAtLeast(1)
+
+        private fun target() = scene.nodes[idAtMount].takeIf { current() && mounts[idAtMount] === this }
+
+        // The platform gives the origin, and a reply that reaches only the document that asked.
+        private fun hear(text: String, origin: String, reply: (String) -> Unit) {
+            val target = target() ?: return
+            if (text.length > MESSAGE_LENGTH) {
+                Log.w(TAG, "Dropped an iframe message longer than $MESSAGE_LENGTH")
+                return
+            }
+            val number = ++lastMessage
+            replies[number] = reply
+            val message = "$idAtMount.$number\n$origin\n${page.source}\n$text"
+            report(scene.revision, idAtMount, target.generation, 22, message)
+        }
+
+        fun pause() {
+            web.onPause()
+            if (refusal == null) saveTab(page)
+        }
+
         fun current() = scene.nodes[idAtMount]?.inputToken === token
 
         fun dispose() {
+            drag?.cancel()
+            if (refusal == null) saveTab(page)
             visibility = View.INVISIBLE
             root.removeView(this)
+            canvas.nodeViews.remove(idAtMount, this)
             canvas.releaseHardwareLayer()
             canvas.invalidate()
             removeView(web)
             web.destroy()
         }
 
+        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(info)
+            canvas.nodeViews.join(idAtMount, this, info)
+        }
+
         fun resize(n: SceneNode, width: Float, height: Float) {
             val d = canvas.density
-            val w = ((width - n.borderLeft - n.borderRight) * d).roundToInt().coerceAtLeast(1)
+            val w = innerWidth(n, width)
             val h = ((height - n.borderTop - n.borderBottom) * d).roundToInt().coerceAtLeast(1)
             if (layoutParams.width == w && layoutParams.height == h) return
+            // The engine drops a report for a width that it has left.
+            if (layoutParams.width != w) fitted = ""
             layoutParams = LayoutParams(w, h)
             radii[0] = Float.NaN
         }
@@ -292,12 +387,16 @@ internal class ExactFrameHost(
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
             if (event.actionMasked == MotionEvent.ACTION_DOWN &&
                 !clip.contains(event.x.toInt(), event.y.toInt())) return false
-            return super.dispatchTouchEvent(event)
+            return drag?.dispatch(event) { super.dispatchTouchEvent(it) } ?: super.dispatchTouchEvent(event)
         }
     }
 }
 
 private const val TAG = "ExactFrame"
+
+// The messages of one page that the app can still answer.
+private const val MESSAGES = 64
+internal const val MESSAGE_LENGTH = 65536
 
 private class FrameClient(
     private val page: FrameDocument,
@@ -337,12 +436,14 @@ private class FrameClient(
     }
 
     override fun onPageCommitVisible(view: WebView, url: String) {
-        if (page.scripts && (!page.inline || url != this.url)) view.evaluateJavascript(LINK_POLICY, null)
+        if (page.scripts && page.partition.isEmpty() && (!page.inline || url != this.url)) view.evaluateJavascript(LINK_POLICY, null)
     }
 
     override fun onPageFinished(view: WebView, url: String) {
         val failure = page.finish(url, view.url) ?: return
         if (failure.isNotEmpty()) return failed(failure)
+        // The document can have reached its height before it loaded.
+        if (page.fits) view.requestLayout()
         send(FrameDocument.LOAD, "", "", "")
         send(FrameDocument.SUCCEEDED, "", "", "")
     }
