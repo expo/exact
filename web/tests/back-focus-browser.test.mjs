@@ -221,6 +221,9 @@ component App:
     nav = back(nav)
     focus("draft")
     setSelectionRange("draft", 1, 2)
+  action mark:
+    nav = back(nav)
+    selectText("draft")
   action find:
     nav = back(nav)
     focus("search")
@@ -244,11 +247,13 @@ component App:
           elif e.name == "picker":
             button "Leave picker" press=leave
             button "Write from picker" press=write
+            button "Mark from picker" press=mark
             input id="search" bind=search aria-label="Search"
             link "Tone" href="/tone"
           else:
             button \`Leave \${e.name}\` press=leave
             button \`Write from \${e.name}\` press=write
+            button \`Mark from \${e.name}\` press=mark
             button \`Find from \${e.name}\` press=find
 `, webPublisher(process.env.EXACT_WEB_PUBLISHER));
     expect(site.ok, JSON.stringify(site.findings)).toBe(true);
@@ -291,6 +296,15 @@ component App:
           await page.keyboard.type('X');
           const draft = page.getByRole('textbox', {name: 'Draft'});
           expect(await draft.inputValue()).toBe('AXC');
+          await draft.fill('ABC');
+        }
+        // `selectText` alone focuses its field too, and what is typed replaces the whole text.
+        for (const [link, name] of [['Emoji', 'picker'], ['Setup', 'setup']]) {
+          await visit(link, `/${name}`);
+          expect(await leave(`Mark from ${name}`, {at: 'Draft'}), name).toBe('Draft');
+          await page.keyboard.type('X');
+          const draft = page.getByRole('textbox', {name: 'Draft'});
+          expect(await draft.inputValue()).toBe('X');
           await draft.fill('ABC');
         }
         // An earlier request does not count for a later return.
