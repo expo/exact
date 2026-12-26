@@ -7,7 +7,7 @@ use std::fmt::Write;
 use std::rc::Weak;
 
 /// The values a box is styled with, and how it comes to them.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Motion {
     translate: Value,
     scale: Value,

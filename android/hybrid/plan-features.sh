@@ -28,6 +28,7 @@ plan_answers \
     --has-field-sizing \
     --has-font-typography \
     --has-fonts \
+    --has-frame-tabs \
     --has-frames \
     --has-gradients \
     --has-haptic-commands \
@@ -113,6 +114,7 @@ read -r \
     has_field_sizing \
     has_font_typography \
     has_fonts \
+    has_frame_tabs \
     has_frames \
     has_gradients \
     has_haptics \

@@ -208,7 +208,7 @@ than the beta still needs that reason answered.
 - **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
   The owner waiver of 2026-12-23 covers text, headers, binary bodies and
   bodies read from an app file (LLP 1185.002 D4) on iOS, macOS, Android,
-  Linux and Windows.
+  Linux and Windows, and replies written to an app file on Linux and Windows.
   A Contract action may `send` a
   non-durable mutation whose TypeScript source uses `exact:http` only
   for origins in the app's `net.fetch` grants. The engine never retries
