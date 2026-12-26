@@ -202,7 +202,7 @@ open class ExactActivity : AudioActivity() {
                 owner.execute {
                     val h = sessionHandle
                     if (h != 0L) {
-                        val changed = if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)
+                        val changed = wakeSession(h)
                         if (changed || APP_SCHEME) drainOwner()
                     }
                 }
@@ -275,6 +275,7 @@ open class ExactActivity : AudioActivity() {
                     }
                 }
                 sessionHandle = h
+                if (APP_HTTP) installAppHttp(h, waker)
                 run { reserved.join() }
                 drainOwner()
                 preloadCache.finishLaunch()
@@ -752,12 +753,18 @@ open class ExactActivity : AudioActivity() {
         }
     }
 
+    /** Take the answers of workers and the sign-in state of other windows. */
+    private fun wakeSession(h: Long): Boolean {
+        val answered = APP_HTTP && wakeAppHttp(h, nowMs())
+        return (if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)) || answered
+    }
+
     private fun syncAuthFenceAsync() {
         owner.execute {
             val h = sessionHandle
             if (h != 0L) {
                 try {
-                    val changed = if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)
+                    val changed = wakeSession(h)
                     if (changed) drainOwner()
                 } catch (_: UnsatisfiedLinkError) {
                 }
