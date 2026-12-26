@@ -325,7 +325,8 @@ pub(crate) fn project_plan<'p>(
         active,
         root_mode: crate::window_mode::initial(plan, runner),
         host_head: pick(census.prepare_requests, crate::head::METADATA_END).to_owned()
-            + &crate::commands::scheme_head(census.scheme_cookie.as_ref()),
+            + &crate::commands::scheme_head(census.scheme_cookie.as_ref())
+            + &crate::dial::head(plan, census).map_err(unsupported)?,
         ..Page::default()
     };
     if let Some(source) = page
@@ -427,8 +428,8 @@ pub(crate) fn project_plan<'p>(
     // A page with web sign-in is refused live or baked, so no page settled at build publishes
     // an account value without the account runtime.
     let auth = crate::admission::auth::refusal(plan, context.census, live);
-    if let Some(why) = auth {
-        context.census.refuse("plan:script", why);
+    if let Some(why) = &auth {
+        context.census.refuse("plan:script", why.as_ref());
     }
     if live {
         context.census.unreachable_destructive =
