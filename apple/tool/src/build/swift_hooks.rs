@@ -250,6 +250,27 @@ pub(super) fn fades_disabled(plan: &exact_plan::Plan) -> bool {
     })
 }
 
+/// The engine gives the next far rows of a new page to a take that finds nothing else. One
+/// take a frame lets a transition start, and run, between them. While rows wait, at most one
+/// take in a row finds nothing.
+const LATER_ROWS_HOOK: &str = r#"@MainActor final class LaterRows: NSObject {
+  private weak var view: SessionView?
+  private var empty = 0
+  init(_ view: SessionView) { self.view = view }
+  @objc func frame(_ link: CADisplayLink) {
+    guard let view, empty < 2 else { return link.invalidate() }
+    guard view.acknowledgement == nil else { return }
+    view.take()
+    empty = view.acknowledgement == nil ? empty + 1 : 0
+  }
+}
+@MainActor func takeLaterRowsHook(_ view: SessionView, _ revision: Revision) {
+  guard !revision.entries.isEmpty else { return }
+  CADisplayLink(target: LaterRows(view), selector: #selector(LaterRows.frame))
+    .add(to: .main, forMode: .common)
+}
+"#;
+
 /// Optional Swift host hooks emitted into generated `Links.swift`.
 ///
 /// Unselected features and acceptance suites compile to `@inline(__always)` empty
@@ -287,6 +308,9 @@ pub(super) struct SwiftHooks {
     pub field_selection: bool,
     pub smart_typing: bool,
     pub field_decorations: bool,
+    /// A field with a `paste` handler. `paste_html` also reads the HTML of the paste.
+    pub paste: bool,
+    pub paste_html: bool,
     pub field_atoms: bool,
     pub field_presses: bool,
     pub decoration_checks: bool,
@@ -310,6 +334,7 @@ pub(super) struct SwiftHooks {
     pub images: bool,
     pub image_companion: bool,
     pub image_events: super::images::ImageEvents,
+    pub later_rows: bool,
     pub image_data: bool,
     pub image_cache_only: bool,
     pub image_edges: bool,
@@ -807,11 +832,10 @@ struct HistoryPop {
         }
         if self.field {
             out.when(!self.spaced_fields, "  @inline(__always) func applyFieldSpacing(_ field: UITextField, _ id: UInt32) {}\n");
-            let limited = "  typealias PlatformTextField = LimitedTextField\n";
-            let plain = "  typealias PlatformTextField = UITextField\n";
-            out.when(
-                !self.padded_fields,
-                swift(self.field_length, limited, plain),
+            let _ = writeln!(
+                out,
+                "  typealias PlatformTextField = {}",
+                self.line_field().0
             );
             out.when(!self.padded_fields, "  @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}\n  @inline(__always) func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets { .zero }\n");
             let listens = self.field_input
@@ -1130,6 +1154,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.image_edges => [super::images::IMAGE_EDGES];
         }
         self.image_events.emit(out);
+        out.when(self.later_rows, LATER_ROWS_HOOK);
         out.when(self.worker_engine, row_raster::WORKER_ENGINE_HOOKS);
         if self.row_raster {
             row_raster::emit_row_raster_hooks(out, self);
