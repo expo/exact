@@ -17,6 +17,7 @@ internal object SharedElementsStub {
     fun read(scene: SceneState, node: SceneNode, buf: ByteBuffer) {}
     fun leave(scene: SceneState, ids: IntArray) {}
     fun commit(scene: SceneState, whole: Boolean) {}
+    fun settle(scene: SceneState) {}
     fun prune(scene: SceneState) {}
     fun land(scene: SceneState) {}
     fun hides(node: SceneNode) = false

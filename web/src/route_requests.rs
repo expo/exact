@@ -529,6 +529,8 @@ pub(crate) struct Transport {
     pub misfit: &'static str,
     pub account: bool,
     pub modules: bool,
+    /// Whether a mutation takes the answer of a view command.
+    pub command_answers: bool,
     /// Whether a mutation takes the outcome of a `share`.
     pub shares: bool,
     pub timeouts: bool,
@@ -964,6 +966,11 @@ pub(crate) fn wire_transport(
         format!("if(entry.request.module){{moduleStart(entry);continue;}}{send}")
     } else {
         send
+    };
+    let decode = if transport.command_answers {
+        format!("if(reply.kind==='targetGone')return {{failure:[reply.kind,reply.message,'']}};{decode}")
+    } else {
+        decode
     };
     let (send, decode) = if transport.shares {
         (format!("if(entry.request.share){{shareStart(entry);continue;}}{send}"),
