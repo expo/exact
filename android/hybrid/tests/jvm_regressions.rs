@@ -643,6 +643,7 @@ object PlainStubParityTest {
                 "NodeViewsStubKt",
                 "SpinbuttonStubKt",
                 "PressFeedbackStubKt",
+                "ScrollDragsStubKt",
                 "FieldCommandsStubKt",
                 "CompositionStubKt",
                 "CompositionNative",

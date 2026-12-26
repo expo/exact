@@ -613,6 +613,7 @@ internal fun OverScroller.releaseScroll(
     if (maximum <= minimum || (!coast && !SCROLL_SNAP)) return false
     val x = (node.scrollX * density).roundToInt()
     val y = (node.scrollY * density).roundToInt()
+    var moves = false
     if (coast) {
         val limit = (maximum * density).roundToInt()
         if (across) {
@@ -620,8 +621,10 @@ internal fun OverScroller.releaseScroll(
         } else {
             fling(x, y, 0, velocity.roundToInt(), x, x, (minimum * density).roundToInt(), limit)
         }
+        // A fling against an edge ends where it starts.
+        moves = if (across) finalX != x else finalY != y
     }
-    if (!SCROLL_SNAP) return coast
+    if (!SCROLL_SNAP) return moves
 
     // Choose in document points before rounding the destination to a display pixel.
     val projected = when {
@@ -630,7 +633,7 @@ internal fun OverScroller.releaseScroll(
         else -> finalY / density
     }
     val target = scene.keyboardMotion.settled { scene.snapTarget(node, across, projected) }
-    if (target == projected) return coast
+    if (target == projected) return moves
     val delta = (target * density).roundToInt() - (if (across) x else y)
     if (delta == 0) {
         if (coast) forceFinished(true)

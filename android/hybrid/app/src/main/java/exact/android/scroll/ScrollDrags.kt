@@ -1,7 +1,6 @@
 package exact.android
 
 import android.widget.OverScroller
-import kotlin.math.roundToInt
 
 internal const val SCROLL_DRAGS = true
 
@@ -31,19 +30,16 @@ internal class ScrollDrags(private val view: ExactCanvasView, private val scene:
         id = 0
         if (node == null) return
         val density = view.primitives.density
-        // Core can have moved the rows under this finger. The canvas's own offset follows later.
-        val shift = if (LIST_PLACEMENT) scene.placements.shownScrollY(scene, node) - node.scrollY else 0f
         var left = node.scrollX
         var top = node.scrollY
-        // A fling against an edge ends where it starts.
-        val settling = fling != null &&
-            if (across) fling.finalX != (left * density).roundToInt() else fling.finalY != (top * density).roundToInt()
-        if (settling) if (across) left = fling!!.finalX / density else top = fling!!.finalY / density
+        if (fling != null) if (across) left = fling.finalX / density else top = fling.finalY / density
+        // Core can have moved the rows under this finger. The canvas's own offset follows later.
+        if (LIST_PLACEMENT) top = scene.placements.shownScrollY(scene, node, top)
         // Zero, not minus zero, when the finger rests.
         val speed = velocity / density / 1000f + 0f
         val release = if (across) "$speed,0" else "0,$speed"
-        // Widened as a scroll report is, so that the offset at rest equals this one.
-        val target = "${left.toDouble()},${(top + shift).toDouble()}"
-        view.commitGesture(node.id, SCROLL_DRAG_END, "$release,$target,${if (settling) 1 else 0}")
+        // Bounded and widened as a scroll report is, so that the offset at rest equals this one.
+        val target = "${left.coerceIn(0f, node.maxScrollX).toDouble()},${top.coerceIn(0f, node.maxScrollY).toDouble()}"
+        view.commitGesture(node.id, SCROLL_DRAG_END, "$release,$target,${if (fling != null) 1 else 0}")
     }
 }

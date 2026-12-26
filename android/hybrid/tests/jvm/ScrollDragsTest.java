@@ -87,9 +87,24 @@ final class ScrollDragsTest {
             if (report.getCompleted()) heard.add("rest");
             return Unit.INSTANCE;
         }, node -> Unit.INSTANCE);
-        var mounts = ByteBuffer.allocate(20).putInt(0x504c5845).putInt(1).putInt(3).putInt(list.getGeneration()).putInt(0).flip();
-        scene.getPlacements$main().read(scene, mounts, new int[0]);
+        shiftRows(0);
+    }
+
+    // Core has moved the rows under the finger by this much. The canvas has not applied it yet.
+    private void shiftRows(float shift) {
+        var mounts = ByteBuffer.allocate(36).putInt(0x504c5845).putInt(1)
+                .putInt(3).putInt(list.getGeneration()).putInt(shift != 0 ? 7 : 0);
+        if (shift != 0) mounts.putInt(1).putInt(1).putInt(11).putFloat(shift);
+        scene.getPlacements$main().read(scene, mounts.flip(), new int[0]);
         scene.getPlacements$main().commit(scene);
+    }
+
+    // The one stop is at 100 points.
+    private void snap() {
+        scene.readSnap$main(3, 32, ByteBuffer.allocate(18).put((byte) 2).put((byte) 1)
+                .putFloat(0).putFloat(0).putFloat(0).putFloat(0).flip());
+        scene.readSnap$main(4, 64, ByteBuffer.allocate(23).putInt(3).put((byte) 0).put((byte) 1).put((byte) 0)
+                .putFloat(0).putFloat(100).putFloat(40).putFloat(40).flip());
     }
 
     private static ScrollDragsTest listening() {
@@ -122,7 +137,43 @@ final class ScrollDragsTest {
             cancelled.drag(40);
             cancelled.send(ACTION_CANCEL, 80, 344);
             cancelled.expect("start", "end 0,0.0,0.0,20.0,0", "rest");
+
+            // The finger reaches the first row and throws the list past it.
+            var top = listening();
+            top.list.setScrollY(20);
+            if (placed) top.place();
+            top.drag(-40);
+            top.lift(456, 800);
+            top.expect("start", "end 0,-0.4,0.0,0.0,0", "rest");
+            if (top.canvas.frameForTest != null) top.frame();
+            top.expect("start", "end 0,-0.4,0.0,0.0,0", "rest");
         }
+
+        // Rows above the finger left, and the list now ends above it. The fling goes 300 points back.
+        var shrunk = listening();
+        shrunk.list.setScrollY(1000);
+        shrunk.place();
+        shrunk.drag(40);
+        shrunk.list.setContentHeight(900);
+        shrunk.shiftRows(-300);
+        shrunk.lift(344, 2400);
+        shrunk.expect("start", "end 0,-1.2,0.0,420.0,1");
+
+        var snapped = listening();
+        snapped.snap();
+        snapped.drag(40);
+        snapped.lift(344, 0);
+        snapped.expect("start", "end 0,0.0,0.0,100.0,1");
+        snapped.frame();
+        snapped.expect("start", "end 0,0.0,0.0,100.0,1", "rest");
+
+        var wheel = listening();
+        var step = MotionEvent.obtain(1L, 20, ACTION_SCROLL, 80, 300, 0);
+        step.wheelForTest = -1;
+        if (!wheel.canvas.scrollByWheel$main(step, false)) throw new AssertionError("wheel step");
+        if (wheel.list.getScrollY() == 0) throw new AssertionError("the wheel moved nothing");
+        wheel.canvas.getWheelEnd$main().run();
+        wheel.expect("rest");
 
         var caught = listening();
         caught.drag(40);
