@@ -463,10 +463,8 @@ fn kept_conditional_304_promotes_current_zero_rewrite_and_scrubs_vary_star_or_no
     let scrubbed = vary_engine
         .take_kept()
         .expect("Vary: * must emit scrubbed kept image removing stale entry");
-    let decoded_scrubbed =
-        exact_core_plan::kept::KeptImage::decode(&plan, &scrubbed).expect("valid empty EXKP");
     assert!(
-        decoded_scrubbed.entries.is_empty(),
+        scrubbed.is_empty(),
         "stale entry must be scrubbed on Vary: *"
     );
 
@@ -547,12 +545,7 @@ fn kept_conditional_304_promotes_current_zero_rewrite_and_scrubs_vary_star_or_no
     let scrubbed_304 = c
         .take_kept()
         .expect("304 with no-store must scrub kept image");
-    assert!(
-        exact_core_plan::kept::KeptImage::decode(&plan, &scrubbed_304)
-            .unwrap()
-            .entries
-            .is_empty()
-    );
+    assert!(scrubbed_304.is_empty());
 
     // 4. W1 seed: unexpected 304 on cold boot (without kept validator) fails cleanly!
     let mut cold = CoreEngine::new(&plan, 24, test_host(vp)).unwrap();
@@ -705,8 +698,7 @@ component App:
             let (texts, buttons) = apply_and_texts(&mut engine, &mut scene);
             shows(&texts, &["login", "none", "stale"]);
             let image = engine.take_kept().expect("the kept answers are gone");
-            let image = exact_core_plan::kept::KeptImage::decode(&plan, &image).unwrap();
-            assert!(image.entries.is_empty());
+            assert!(image.is_empty());
             // Asking again brings back nothing while the answer is on its way.
             engine.post(Event::Press { node: buttons[0] });
             assert_eq!(engine.run(), Verdict::Accepted);
@@ -809,6 +801,9 @@ impl SignOut {
     /// The new image and the names of its answers, if the host has one to write.
     fn kept(&mut self, plan: &exact_plan::Plan) -> Option<(Vec<u8>, Vec<String>)> {
         let image = self.engine.take_kept()?;
+        if image.is_empty() {
+            return Some((image, Vec::new()));
+        }
         let kept = exact_core_plan::kept::KeptImage::decode(plan, &image).unwrap();
         Some((image, kept.entries.into_keys().collect()))
     }
@@ -925,5 +920,39 @@ fn a_resource_that_opens_after_a_reset_starts_without_a_kept_answer() {
         window.press(OPEN);
         let old = window.texts().iter().any(|t| t == "old");
         assert_eq!(old, case == "no reset", "{case}");
+    }
+}
+
+/// Any window can be the last one, so the one that resets hands its host an empty image.
+#[test]
+fn a_reset_in_a_second_window_ends_the_kept_answers_of_the_app() {
+    for (guards, main_open) in [(false, true), (false, false), (true, true), (true, false)] {
+        let case = format!("guards: {guards}, main window open: {main_open}");
+        let plan = SignOut::plan(guards);
+        let app = ExactApp::new(&plan);
+        let mut main = SignOut::open(&plan, 1, &[]);
+        main.engine.attach_app(app.clone(), true, || {});
+        main.answer(FIRST);
+        let (image, _) = main.kept(&plan).unwrap();
+        let mut other = SignOut::open(&plan, 2, &[]);
+        other.engine.attach_app(app, false, || {});
+        other.answer(FIRST);
+        main.press(AGAIN);
+        let late = main.engine.take_work();
+        assert_eq!(late.len(), 2, "{case}");
+        let mut main = main_open.then_some(main);
+
+        other.press(OUT);
+        assert_eq!(other.engine.take_kept(), Some(vec![]), "{case}");
+        let Some(main) = &mut main else { continue };
+        for ask in late {
+            main.engine.deliver(&ask.capability, response(FIRST));
+        }
+        assert_eq!(main.engine.take_kept(), Some(vec![]), "{case}");
+        main.press(ENTER);
+        main.answer(r#"{"admin":true,"signedIn":true,"title":"next"}"#);
+        let (next, names) = main.kept(&plan).unwrap();
+        assert!(names.iter().all(|name| name != "session"), "{case}");
+        assert_ne!(next, image, "{case}");
     }
 }

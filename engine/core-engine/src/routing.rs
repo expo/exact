@@ -1182,13 +1182,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.discard_window_launches();
         }
         self.drop_kept();
+        #[cfg(not(exact_core_no_std))]
+        if let Some(app) = &self.window.app {
+            self.window.seen_resets = 1 + app
+                .resets
+                .fetch_add(1, core::sync::atomic::Ordering::AcqRel);
+        }
         guarded
     }
 
     /// A `reset` ends a person's use of the app, so the next launch starts without kept answers.
+    /// The stored image can hold some that this window never had.
     pub(super) fn drop_kept(&mut self) {
-        if let Some(store) = &mut self.kept {
-            store.dirty |= !store.image.entries.is_empty();
+        if exact_core_plan::kept::has_kept_declared(&self.plan) {
+            let store = self.kept.get_or_insert_with(Default::default);
+            store.dirty = true;
             store.image.entries.clear();
         }
     }
