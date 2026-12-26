@@ -18,6 +18,7 @@ macro_rules! declarations {
 pub(super) const DECLARATIONS: &[(&str, &str)] = declarations![
     "auth-session",
     "background",
+    "barcode-scanner",
     "clipboard",
     "contacts",
     "device",

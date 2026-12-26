@@ -689,7 +689,7 @@ fn only_the_search_of_an_ios_header_opens_and_closes_apart_from_its_field() {
     close("q")
   view:
     column:
-      dialog id="q":
+      dialog id="q" aria-label="Find":
         button "Done" press=done
 component App:
   state pad = false
@@ -708,6 +708,15 @@ component App:
     column:
       button "Show" popovertarget="q"
       input id="q" popover="auto" aria-label="Find" toggle=changed
+"#,
+        r#"component App:
+  state open = false
+  action changed(e: ToggleEvent):
+    open = e.newState == "open"
+  view:
+    column:
+      button "Show" popovertarget="q"
+      input id="q" popover=(open ? "manual" : "auto") aria-label="Find" toggle=changed
 "#,
     ] {
         std::fs::write(&path, other).unwrap();

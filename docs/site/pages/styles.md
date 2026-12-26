@@ -365,7 +365,7 @@ This app passes `exact check` on the web, iOS, macOS and Android, so one style s
 | `:active` with `background-color` | Yes | Yes | Not yet | Yes | Refused |
 | `:active` with `opacity` or `scale` | Yes | Yes | Not yet | Yes | Refused |
 | `:active` with `color` or `cursor` | Yes | Refused | Refused | Refused | Refused |
-| `:active` with `#name:`, a child's rows | Yes | Refused | Not yet | Refused | Refused |
+| `:active` with `#name:`, a child's rows | Yes | Yes | Not yet | Yes | Refused |
 | `:disabled`, `:checked` on a literal, such as `disabled=true` | Yes | Yes | Yes | Yes | Yes |
 | `:disabled`, `:checked` on state, such as `aria-pressed=bold` | Refused | Yes | Yes | Yes | Yes |
 
@@ -395,9 +395,11 @@ component App:
 
 Each row restyles its own dot, and so does each use of a component. The child can be any depth inside the element, in an `if` too, but it is written in the same component and not in a `for` of its own. A name that isn't there is refused, with the names that are (`syntax-state`).
 
-A child takes the rows of `:hover`, `:focus-visible` and `:active` from the table above, as literals. `:disabled` and `:checked` are states your app knows, so choose the child's value there, as the dot's colour does here. If the child has the same state block itself, its own rows win. A native control's states restyle no child, a list's row takes `:active` only, and a named child can't be a native control, a run inside a paragraph or a shape in an `svg` (`lower-state-target`). Put one of those in a `view` with the name.
+A child takes the rows of `:hover`, `:focus-visible` and `:active` from the table above, as literals. `:disabled` and `:checked` are states your app knows, so choose the child's value there, as the dot's colour does here. If the child has the same state block itself, its own rows win on the web. A native control's states restyle no child, a list's row takes `:active` only, and a named child can't be a native control, a run inside a paragraph or a shape in an `svg` (`lower-state-target`). Put one of those in a `view` with the name.
 
 A component that you use more than once needs a name that nothing else refers to: an `id` that `aria-labelledby` or a link points at has to be the only one on the page.
+
+The child's `opacity` and `scale` replace the ones it rests at, so a dot with `scale=0` can appear when the row's `:active` says `scale=1`. iOS and Android play the press without running a line of your app. They show one press on an element, so `exact check` refuses `:active` rows of its own on a child that an element's `:active` names, and a child that two elements name. A child's pressed `scale` is one number from 0 up there.
 
 A press eases `opacity` and `scale` in and out over 120 ms, or changes them at once with reduced motion. On the web, a `transition` on the element replaces that timing.
 
@@ -600,7 +602,7 @@ button (revealed ? "Hide" : "Reveal character") press=toggle
   -exact-sizing-titles=["Hide", "Reveal character"]
 ```
 
-The button is as wide as the longest of these titles and its own, in its current font, style and control size. On iOS, macOS, Android and Windows its height comes from the tallest. On the web, every space in a named title counts. An authored `width` wins. `text-align` places the shown title, except on Windows, which centers it. VoiceOver, copy and Find read only the shown title. The button must show one `text`, itself or in an `if`. On the web, Android, Linux and Windows it can show one symbol beside the text, and the width holds the symbol and the `gap` you write once. The symbol has to stay the same: write the `image` outside every `if`, with one literal source. iOS and macOS refuse an `image` in such a button for now. A Linux button already has one size for every title, and iOS sizes a button in a native bar itself. See the [exercise row](../../@main/contract/reference/docs/recipes/content-design.md#keep-the-next-button-in-place). If the button can take all the remaining space in a full-width row, use `flex=1 min-width=0`.
+The button is as wide as the longest of these titles and its own, in its current font, style and control size. On iOS, macOS, Android and Windows its height comes from the tallest. On the web, every space in a named title counts. An authored `width` wins. `text-align` places the shown title, except on Windows, which centers it. VoiceOver, copy and Find read only the shown title. The button must show one `text`, itself or in an `if`. It can show one symbol beside the text, and the width holds the symbol and the `gap` you write once. The symbol has to stay the same: write the `image` outside every `if`, with one literal source. A Linux button already has one size for every title, and iOS sizes a button in a native bar itself. See the [exercise row](../../@main/contract/reference/docs/recipes/content-design.md#keep-the-next-button-in-place). If the button can take all the remaining space in a full-width row, use `flex=1 min-width=0`.
 
 ## Icons and symbols
 

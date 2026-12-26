@@ -1,0 +1,24 @@
+component App:
+  state selected: string[5] = []
+  state destination: number? = none
+  state query = "cards"
+  state heard = ""
+  action pressed(key: string):
+    heard = `page ${key}`
+  action inDecks(key: string, event: KeyboardEvent):
+    heard = `decks ${key}`
+    if key == "ArrowUp" && event.altKey:
+      preventDefault()
+    stopPropagation()
+  view:
+    column width="100%" height="100%" keydown=pressed:
+      input type="search" bind=query aria-label="Search" testId="search"
+      text selected.join(",") testId="selected"
+      text heard testId="heard"
+      text (match destination { case some(id) => `${id}`, case none => "-" }) testId="destination"
+      list virtualized=true bind=selected height=96 estimated-item-height=48 testId="cards":
+        for id in ["A", "B", "C", "D", "E"] key=id:
+          button id disabled=(id == "B") height=48 testId=id
+      list virtualized=true bind=destination keydown=inDecks height=144 estimated-item-height=48 testId="decks":
+        for i in range(40) key=i:
+          button `Deck ${i}` height=48 testId=`deck-${i}`

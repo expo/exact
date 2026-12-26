@@ -3,7 +3,7 @@
 //! keeps its own ticket and gate, and the last one to leave ends the call.
 use super::*;
 use exact_engine_api::{CallFailure, CallFailureKind};
-use exact_plan::Value;
+use exact_plan::{SlotsId, Value};
 
 /// A product whose plan has no such stream carries none of the sharing (P9).
 pub(super) const SHARED: bool = !cfg!(exact_no_shared_streams);
@@ -19,16 +19,19 @@ fn reads<const D: bool, const S: u32>(session: &Session<D, S>, reader: &Capabili
     matches!(session.work_state(reader.record), TicketState::Live)
 }
 
-struct Shared {
+pub(crate) struct Shared {
     source: String,
     args: Vec<u8>,
     /// The call that the provider answers. It outlives the resource that opened it.
-    call: Capability,
+    pub(crate) call: Capability,
     sequence: u64,
-    latest: Option<Value>,
+    pub(crate) latest: Option<Value>,
     /// Each resource and its ticket. One that has left stays until the next take, which tells a
     /// refresh from a new reader.
-    readers: Vec<(usize, Capability)>,
+    pub(crate) readers: Vec<(usize, Capability)>,
+    /// Readers that wait for `TestStream::Join` to give them the latest value.
+    #[cfg(exact_engine_development)]
+    pub(crate) joined: Vec<Capability>,
 }
 
 impl Shared {
@@ -39,13 +42,13 @@ impl Shared {
 
 #[derive(Default)]
 pub(crate) struct Streams {
-    shared: Vec<Shared>,
+    pub(crate) shared: Vec<Shared>,
     /// Provider calls that the host has yet to cancel.
     ended: Vec<Ticket>,
 }
 
 impl Streams {
-    fn answered_by(&self, cap: &Capability) -> Option<usize> {
+    pub(crate) fn answered_by(&self, cap: &Capability) -> Option<usize> {
         let shared = SHARED.then_some(&self.shared)?;
         shared.iter().position(|s| s.call.ticket() == cap.ticket())
     }
@@ -105,14 +108,38 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
         }
+        self.forget_left_readers();
+        out
+    }
+
+    /// The calls that a test answers. A resource that joins a stream with a value takes it from
+    /// `TestStream::Join`, because the session replays each turn from a recorded event.
+    #[cfg(exact_engine_development)]
+    pub fn take_test_calls(&mut self) -> Vec<Call<Capability>> {
+        let mut calls = self.issued_calls(false);
+        calls.retain(|(call, ..)| match self.join_stream(call) {
+            None => true,
+            Some(None) => false,
+            Some(Some((stream, _))) => {
+                let stream = &mut self.calls.streams.shared[stream];
+                stream.joined.push(call.capability.clone());
+                false
+            }
+        });
+        self.forget_left_readers();
+        calls.into_iter().map(|(call, ..)| call).collect()
+    }
+
+    fn forget_left_readers(&mut self) {
         let streams = &mut self.calls.streams;
         streams.end_unread(self.session.as_ref());
         if let Some(session) = &self.session {
             for stream in &mut streams.shared {
                 stream.readers.retain(|(_, r)| reads(session, r));
+                #[cfg(exact_engine_development)]
+                stream.joined.retain(|r| reads(session, r));
             }
         }
-        out
     }
 
     fn issued_calls(&mut self, activated: bool) -> Vec<IssuedCall> {
@@ -157,6 +184,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 sequence: 0,
                 latest: None,
                 readers: vec![reader],
+                #[cfg(exact_engine_development)]
+                joined: Vec::new(),
             });
             return None;
         };
@@ -170,6 +199,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let old = core::mem::replace(&mut stream.call, call.capability.clone());
         streams.ended.push(old.ticket());
         (stream.sequence, stream.latest) = (0, None);
+        #[cfg(exact_engine_development)]
+        stream.joined.clear();
         None
     }
 
@@ -276,9 +307,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.record_reply(reader, Some(Reply::Called(Err(failure))), arrival, false);
     }
 
-    /// Commit one value for every reader in one turn, so that nothing sees it at one of them and
-    /// not yet at another. If that turn is refused, each reader takes it alone. When some accept
-    /// it, one that cannot fails alone.
     fn land_sample(
         &mut self,
         readers: &[Capability],
@@ -290,43 +318,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .and(self.session.as_ref())
             .map(|session| session.due_for_clock(live));
         let now = arrival.map(Arrival::ms);
-        let (mut verdict, mut refused) = (Verdict::Cancelled, Vec::new());
-        let together = SHARED && readers.len() > 1 && {
-            let admitted = readers.iter().filter(|r| self.admit(r, None).is_ok());
-            let admitted: Vec<_> = admitted.map(|r| r.record).collect();
-            !admitted.is_empty()
-                && (self.session.as_mut()).is_some_and(|s| {
-                    s.publish_shared_value(&admitted, value.clone(), now)
-                        .is_ok()
-                })
-        };
-        if together {
-            verdict = Verdict::Accepted;
-        }
-        for reader in readers.iter().filter(|_| !together) {
-            // The turn of one reader can close the next.
-            let admitted = self.admit(reader, None);
-            let landed = admitted.and_then(|()| {
-                let session = self.session.as_mut().expect("admitted session");
-                (session.publish_module_value(reader.record, value.clone(), now))
-                    .map_err(|_| Verdict::CommitRefused)
-            });
-            match landed {
-                Ok(_) => verdict = Verdict::Accepted,
-                Err(refusal) => {
-                    if SHARED && refusal == Verdict::CommitRefused {
-                        refused.push(reader);
-                    }
-                    if verdict != Verdict::Accepted {
-                        verdict = refusal;
-                    }
-                }
-            }
-        }
+        let (verdict, refused) = self.take_sample(readers, value, now, &mut Vec::new());
         if verdict != Verdict::Accepted {
             return verdict;
         }
-        for reader in refused {
+        for (reader, _) in refused {
             self.refuse_sample(reader, arrival);
         }
         // Keep an unchanged host wake. A superseded wake must not consume its replacement.
@@ -337,5 +333,54 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.timing.arm.commit_arrival(arrival);
         self.view.status.changed(false);
         verdict
+    }
+
+    /// Commit one value for every reader in one turn, so that nothing sees it at one of them and
+    /// not yet at another. If that turn is refused, each reader takes it alone. When some accept
+    /// it, one that cannot fails alone. `changed` gets the writes.
+    pub(crate) fn take_sample<'r>(
+        &mut self,
+        readers: &'r [Capability],
+        value: &Value,
+        now: Option<f64>,
+        changed: &mut Vec<SlotsId>,
+    ) -> (Verdict, Vec<(&'r Capability, ActionError)>) {
+        let (mut verdict, mut refused) = (Verdict::Cancelled, Vec::new());
+        if SHARED && readers.len() > 1 {
+            let admitted = readers.iter().filter(|r| self.admit(r, None).is_ok());
+            let admitted: Vec<_> = admitted.map(|r| r.record).collect();
+            let session = self.session.as_mut().filter(|_| !admitted.is_empty());
+            let together =
+                session.and_then(|s| s.publish_shared_value(&admitted, value.clone(), now).ok());
+            if let Some(writes) = together {
+                changed.extend(writes);
+                return (Verdict::Accepted, refused);
+            }
+        }
+        for reader in readers {
+            // The turn of one reader can close the next.
+            let landed = self.admit(reader, None).map(|()| {
+                let session = self.session.as_mut().expect("admitted session");
+                session.publish_module_value(reader.record, value.clone(), now)
+            });
+            let refusal = match landed {
+                Ok(Ok(writes)) => {
+                    changed.extend(writes);
+                    verdict = Verdict::Accepted;
+                    continue;
+                }
+                Ok(Err(error)) => {
+                    if SHARED {
+                        refused.push((reader, error));
+                    }
+                    Verdict::CommitRefused
+                }
+                Err(refusal) => refusal,
+            };
+            if verdict != Verdict::Accepted {
+                verdict = refusal;
+            }
+        }
+        (verdict, refused)
     }
 }

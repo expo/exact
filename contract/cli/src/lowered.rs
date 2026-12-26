@@ -112,11 +112,11 @@ pub(crate) fn compile_path_warned_inline(
     .map(ordinary)
 }
 
-/// Whether a reply answers this operation of an Exact package in an authored test. A clipboard
-/// write is a command of the host, which has no reply.
-pub fn answers_in_tests(package: &str, declared: &str, request: &str) -> bool {
+/// Whether an authored test can answer this operation of an Exact package. Contract compiles
+/// `writeText` to a command, which a session runs itself.
+pub fn answers_in_tests(package: &str, operation: &str, request: &str) -> bool {
     package.starts_with("@exact/")
-        && (package, declared) != (clipboard::PACKAGE_ID, clipboard::WRITE_TEXT)
+        && (package, operation) != (clipboard::PACKAGE_ID, clipboard::WRITE_TEXT)
         && request.starts_with("schema:")
 }
 
@@ -404,8 +404,8 @@ fn compile_loaded_once(
             return Err(vec![sources.resolve(error.into())]);
         }
     }
-    if let Some(target @ ("ios" | "macos" | "android" | "linux")) = host {
-        if target == "linux" || file.collections().is_empty() {
+    if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web")) = host {
+        if matches!(target, "linux" | "web") || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
         }
     }
@@ -1274,8 +1274,28 @@ fn compile_file_as_shared<'a>(
             Err(with_lint(symbols::authored_action_hints(file, all)))
         }
     };
+    let calls = std::mem::take(&mut captured.unnamed_calls);
+    let included = |mut error: CompileError| {
+        if let (Some(element), Some(calls)) = (
+            contract_lower::undescribed(&error.id),
+            calls.get(&error.span),
+        ) {
+            let call = |&span| RelatedLocation {
+                span,
+                file: None,
+                note: format!("This call includes the {element}"),
+            };
+            error.related = calls.iter().map(call).collect();
+        }
+        error
+    };
+    let result = result.map_err(|errors| errors.into_iter().map(included).collect());
     if let Some(warned) = warned {
-        warned.extend(lower_warnings.into_iter().map(CompileError::warning));
+        warned.extend(
+            lower_warnings
+                .into_iter()
+                .map(|e| included(CompileError::warning(e))),
+        );
     }
     if let (Some(key), Ok((LoweredPlan::Ordinary(plan), sites))) = (cache_key, &result) {
         if let (Some(cache), Some(reads)) = (cx.cache.as_deref_mut(), captured.reads.take()) {

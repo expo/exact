@@ -72,7 +72,7 @@ fn a_symbol_tint_repair_keeps_params_in_expressions_classes_and_state_rows() {
 }
 
 fn app(image: &str) -> String {
-    format!("component App\n  view\n    column\n      {image}\n")
+    format!("component App\n  view\n    column\n      {image} alt=\"\"\n")
 }
 
 #[test]

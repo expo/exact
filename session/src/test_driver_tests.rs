@@ -62,6 +62,8 @@ mod script_actor_tests;
 mod script_http_tests;
 #[path = "test_driver_tests/script_secrets_tests.rs"]
 mod script_secrets_tests;
+#[path = "test_driver_tests/shared_stream_tests.rs"]
+mod shared_stream_tests;
 #[path = "test_driver_tests/source_error_code_tests.rs"]
 mod source_error_code_tests;
 #[path = "test_driver_tests/state_literal_tests.rs"]

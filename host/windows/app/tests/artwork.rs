@@ -169,6 +169,90 @@ fn seeded_a_plain_button_fits_its_caption_and_symbol() {
 }
 
 #[test]
+fn a_symbol_and_its_title_stand_where_layout_counts_them() {
+    let green = r##"image "symbol:add" -exact-tint-color="#008000""##;
+    let button = |name: &str, styles: &str, children: [&str; 2]| {
+        let [first, second] = children;
+        format!("        button testId=\"{name}\" aria-label=\"Add\" {styles}:\n          {first}\n          {second}\n")
+    };
+    let title = r#"text "Add""#;
+    let source = [
+        "component App:\n  view:\n    column width=300 align-items=\"start\":\n".to_owned(),
+        "      column align-items=\"start\":\n".to_owned(),
+        button("title", "", [title, ""]),
+        button("icon", "", [green, ""]),
+        button("row", "", [green, title]),
+        button("spaced", "gap=20", [green, title]),
+        button("after", "gap=20", [title, green]),
+        button("column", r#"flex-direction="column""#, [green, title]),
+        button("tall", r#"flex-direction="column" gap=10"#, [green, title]),
+        "      view direction=\"rtl\":\n".to_owned(),
+        button("mirrored", r#"text-align="center" gap=20"#, [green, title]),
+    ]
+    .concat();
+    let display = open(&source);
+    // The left and top of the ink inside the border, from the middle of the button.
+    let ink = |name: &str, symbol: bool| {
+        let [x, y, w, h] = bounds(&display, name);
+        let inked = |x, y| {
+            let [_, r, g, b] = pixel(&display, x, y).to_be_bytes();
+            r < 0x60 && b < 0x60 && (g >= r + 0x20) == symbol
+        };
+        let (xs, ys) = (x + 4..x + w - 4, y + 4..y + h - 4);
+        let left = xs.clone().find(|&x| ys.clone().any(|y| inked(x, y)));
+        let top = ys.clone().find(|&y| xs.clone().any(|x| inked(x, y)));
+        [left.unwrap() - x - w / 2, top.unwrap() - y - h / 2]
+    };
+    // How far each part stands from where it is alone in a button.
+    let moved = |name| {
+        [(true, "icon"), (false, "title")].map(|(symbol, alone)| {
+            let ([x, y], [from_x, from_y]) = (ink(name, symbol), ink(alone, symbol));
+            [x - from_x, y - from_y]
+        })
+    };
+    let width = bounds(&display, "title")[2] - 24;
+    let height = 2 * moved("column")[0][1].abs();
+    let near = |name, symbol: [i32; 2], title: [i32; 2]| {
+        let found = moved(name).concat();
+        let expected = [symbol, title].concat();
+        let off = found.iter().zip(&expected).map(|(a, b)| (a - b).abs());
+        assert!(off.max() <= Some(1), "{name}: {found:?}, not {expected:?}");
+    };
+    // The symbol is 16 pixels wide and high.
+    near("row", [-width / 2, 0], [8, 0]);
+    near("spaced", [-width / 2 - 10, 0], [18, 0]);
+    for name in ["after", "mirrored"] {
+        near(name, [width / 2 + 10, 0], [-18, 0]);
+    }
+    assert!((8..=24).contains(&height), "{height}");
+    near("column", [0, -height / 2], [0, 8]);
+    near("tall", [0, -height / 2 - 5], [0, 13]);
+}
+
+#[test]
+fn a_gap_that_changes_in_a_button_of_fixed_width_moves_the_symbol() {
+    let source = r##"component App:
+  state apart = false
+  action part:
+    apart = true
+  view:
+    button press=part testId="add" width=200 gap=(apart ? 40 : 0):
+      image "symbol:add"
+      text "Add"
+"##;
+    let mut display = open(source);
+    let left = |display: &Display<Standard>| {
+        let [x, y, w, h] = bounds(display, "add");
+        let ink = |x: i32| (y + 4..y + h - 4).any(|y| pixel(display, x, y) & 0xff < 0x60);
+        (x + 4..x + w - 4).find(|&x| ink(x)).unwrap()
+    };
+    let together = left(&display);
+    click(&mut display, "add");
+    show(&mut display);
+    assert!((left(&display) - (together - 20)).abs() <= 1);
+}
+
+#[test]
 fn a_button_keeps_the_width_of_the_longest_title_it_names() {
     let mut display = open(
         r##"component App:

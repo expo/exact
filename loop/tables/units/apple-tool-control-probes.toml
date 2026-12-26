@@ -9,7 +9,7 @@ check = """cargo test -p exact-apple-tool --test button_metrics --test clipboard
     ios_simulator_motion_host_runtime_probe ios_pull_to_refresh_runtime_probe \
     ios_scroll_edge_host_runtime_probe_on_simulator ios_scroll_edge_p9_linked_binary_symbol_gate \
     only_the_range_product_links_a_slider slider_delivers_snapped_input_then_one_change \
-    stepper_keeps_a_held_step_and_stops_at_the_last"""
+    stepper_previews_while_held_and_saves_on_release"""
 
 builds = "Compile Swift probes and link simulator products for the control and image tests."
 exclusive = ["simulator", "cache:apple-session", "target/skelios/simulator-hello-release"]

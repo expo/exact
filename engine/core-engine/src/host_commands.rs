@@ -42,6 +42,9 @@ pub enum FrameCommand {
     Traverse(i32),
     #[cfg(exact_android_frames)]
     Stop,
+    /// The answer to a message, by the number that the page host gave it.
+    #[cfg(exact_android_frames)]
+    Reply(i32, Box<str>),
     /// A text for a document of the app (LLP 1253.002 D4).
     #[cfg(exact_mac_frames)]
     Post(Box<str>),
@@ -181,6 +184,13 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         }
         #[cfg(all(exact_native, exact_android_frames))]
         ("stopLoading", []) => Some(Frame(id, FrameCommand::Stop)),
+        #[cfg(all(exact_native, exact_android_frames))]
+        ("replyMessage", [text]) => {
+            // The page host makes the id of a message from its `iframe` and a number.
+            let (node, message) = id.split_once('.')?;
+            let reply = FrameCommand::Reply(message.parse().ok()?, text.as_str()?.into());
+            Some(Frame(node.to_owned(), reply))
+        }
         ("focus", _) => Some(Focus(id)),
         #[cfg(exact_field_commands)]
         ("blur", []) => Some(BlurField(id)),
@@ -478,7 +488,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "removeAllRanges" => appkit,
             // Keep its place among the commands that show the window.
             "hideWindow" if cfg!(feature = "kept-window") => true,
-            "requestFullscreen" => appkit && n == 0,
+            "requestFullscreen" => n == 0 && (appkit || cfg!(feature = "full-screen")),
+            "exitFullscreen" if cfg!(feature = "full-screen") => true,
             _ => appkit && exact_core_plan::appkit_command(name),
         });
         let session_id = self.view.scene.session();
@@ -593,6 +604,37 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         #[cfg(any(not(exact_core_product), exact_text_ranges))]
         self.collect_range_commits();
+    }
+
+    /// Answer a key of a focused list and show the row that it reached.
+    #[cfg(exact_list_selection)]
+    pub(super) fn move_list_selection(
+        &mut self,
+        list: exact_core::SlotId,
+        key: u8,
+        writes: &mut Vec<Write>,
+    ) -> Option<Verdict> {
+        let session = self.session.as_ref().expect("mounted target");
+        let (kind, _) = self.view.sites.site(session.core(), list)?;
+        if kind != Kind::Scroll {
+            return None;
+        }
+        let now = self.prepare_input();
+        let session = self.session.as_mut().expect("mounted target");
+        let (changed, reached) = session.move_selection(list, key, now)?;
+        if let Some(row) = reached.filter(|_| changed.is_ok()) {
+            self.view.forget_frames();
+            if let Ok(Some(row)) = session.reveal_position(list, row) {
+                let nearest = RevealPosition::Align {
+                    block: 3,
+                    inline: 3,
+                    smooth: false,
+                };
+                let reveal = Reveal(RevealTarget::Row(row), nearest);
+                self.window.pending_host_commands.push(reveal);
+            }
+        }
+        Some(self.finish_input(list, exact_plan::EventKind::Change, None, changed, writes))
     }
 
     /// UIKit can apply the current snapshot at rest before taking another.
@@ -717,7 +759,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let command = match cmd {
                 Focus(id) => node(&id).map(Focus),
                 #[cfg(all(exact_native, any(exact_android_frames, exact_mac_frames)))]
-                Frame(id, command) => node(&id).map(|n| Frame(n, command)),
+                Frame(id, command) => match &command {
+                    #[cfg(exact_android_frames)]
+                    FrameCommand::Reply(..) => id.parse().ok().filter(|&n| {
+                        let scene = self.view.scene.snapshot();
+                        scene.row::<exact_scene::WebViewSource>(n).is_some()
+                    }),
+                    _ => node(&id),
+                }
+                .map(|n| Frame(n, command)),
                 #[cfg(exact_field_commands)]
                 BlurField(id) => node(&id).map(BlurField),
                 SelectText(id) => node(&id).map(SelectText),

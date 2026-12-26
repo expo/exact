@@ -434,7 +434,7 @@ extension SessionView {
         if stableTree && !gated && translated.contains(id) { continue }
       #endif
       let prev = trackViews ? views[id] : nil
-      let border = retainedBorder(id, whole: whole)
+      let border = whole ? 0 : scrollBorder(views[id])
       joining(joins && !arriving.contains(id)) {
         update(id, skipAccess: gated) { view in
           #if APPEARANCE
@@ -451,7 +451,7 @@ extension SessionView {
           replaced.append(id)
         }
       }
-      if border != retainedBorder(id, whole: whole) {
+      if border != (whole ? 0 : scrollBorder(views[id])) {
         geometry.append(id)
         geometry += snapshot.children(id)
       }
@@ -1175,7 +1175,6 @@ extension SessionView {
     if border != 0 { drawn = drawn.offsetBy(dx: -border, dy: -border) }
     return (resolved, drawn)
   }
-  private func retainedBorder<T>(_: T, whole: Bool) -> CGFloat { 0 }
   private func joining<T>(_ enabled: Bool, _ body: () -> T) -> T {
     let previous = joinsLayout
     joinsLayout = enabled

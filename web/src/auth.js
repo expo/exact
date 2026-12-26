@@ -1,9 +1,7 @@
 const accountApp=/*account.app*/'',accountIssuer=/*account.issuer*/'',accountSession=/*account.session*/'',accountRows=/*account.rows*/[],accountScoped=/*account.scoped*/[],accountSignIn=/*account.sign-in*/-1,accountSignOut=/*account.sign-out*/-1;
 const accountOrigin=new URL(accountSession,location.href).origin;
 const accountBlank=resources.map(row=>row.value),accountUnsent=mutations.map(m=>m.value);
-// Names this tab and the request session. Outside a secure context `randomUUID` is missing.
-function accountId(){return typeof crypto.randomUUID==='function'?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now().toString(36);}
-const accountTab=accountId();
+const accountTab=Math.random();
 // `accountLogin` is the session's generation (LLP 1172.009 E5, E15): 'none' signed out, null
 // until confirmed. It stays in this closure: never in storage, a URL, a message or a log.
 const initial=read(),loginHeader='Exact-Login',locks=navigator.locks;
@@ -34,7 +32,7 @@ function accountAcquire(logout){
       accountAsk();
       reader.ask=accountAsked;
     });
-  }):Promise.reject(Error('auth.web needs Web Locks'))).catch(error=>{
+  }):Promise.reject(Error('auth.web needs Web Locks: open this page over HTTPS'))).catch(error=>{
     if(reader!==accountLease)return;
     accountRelease();
     accountFenceTurn(error.message);

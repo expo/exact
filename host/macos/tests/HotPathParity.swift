@@ -228,6 +228,7 @@ final class SessionView: NSView {
 
 func macTabRank(_ s: Snapshot, _ id: UInt32) -> Int? { nil }
 func macRetainsFocus(_ s: Snapshot, _ id: UInt32) -> Bool { false }
+func focusMacList(_ row: SceneControlView) {}
 func forwardBoxWheelToScrollOwner(_ v: NSView, _ e: NSEvent) -> Bool { false }
 func removeAppMaterialFromBox(_ box: SceneBoxView, savingFor host: SessionView? = nil) {}
 func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? { nil }

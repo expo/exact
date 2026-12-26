@@ -266,6 +266,11 @@ private final class EventLog {
 private final class LogKey { static let token = LogKey() }
 
 extension SessionView {
+  func buttonSymbol(_ snapshot: Snapshot, _ ids: inout [UInt32]) -> (UInt32, UIImage)? {
+    guard let (id, source, style) = buttonSymbolEntry(snapshot, &ids) else { return nil }
+    return styledButtonSymbol(source, style).map { (id, $0) }
+  }
+
   private var logBox: EventLog {
     let key = Unmanaged.passUnretained(LogKey.token).toOpaque()
     if let existing = objc_getAssociatedObject(self, key) as? EventLog { return existing }
@@ -556,6 +561,17 @@ struct ImageLoadMain {
     view.displayedImage = UIGraphicsImageRenderer(size: CGSize(width: 9, height: 9)).image { _ in }
     rebind("heart", font: .systemFont(ofSize: 40))
     check(view.image?.isSymbolImage == true, "a vector for the leaving item's size stayed")
+    for font in [nil, UIFont.systemFont(ofSize: 24)] {
+      let heights = ["minus", "list.bullet"].map { name in
+        rebind(name, font: font)
+        return host.pendingImageSizes[last]!.0.height
+      }
+      let line = Float((font ?? .systemFont(ofSize: 17)).lineHeight)
+      check(
+        heights[0] == heights[1] && heights[0] >= line,
+        "symbols of one font took different heights: \(heights)")
+    }
+    check(view.contentMode == .scaleAspectFit, "a symbol was stretched")
     rebind("picture.png", kind: 1)
     check(view.image == nil, "a symbol showed in place of an unloaded picture")
   }

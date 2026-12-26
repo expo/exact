@@ -65,6 +65,8 @@ pub struct Node {
     /// The buttons whose presses the element offers.
     pub actions: Vec<u32>,
     pub press: Option<(u8, [f32; 2], u32)>,
+    /// The control whose press the row shows, or zero for the node itself.
+    pub press_control: u32,
     pub backdrop: f32,
     pub solid: u32,
     pub radii: [f32; 4],
@@ -421,7 +423,9 @@ impl Mirror {
                     has_hints = r.u8();
                     context
                 });
-                node.press = (has_hints & 0xf0 == 0x10).then(|| {
+                let named = has_hints & 0xf0 == 0x30;
+                node.press_control = if named { r.u32() } else { 0 };
+                node.press = (named || has_hints & 0xf0 == 0x10).then(|| {
                     let flags = has_hints & 0x0f;
                     let press = (flags, [r.f32(), r.f32()], r.u32());
                     has_hints = r.u8();

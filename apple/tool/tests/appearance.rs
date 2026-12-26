@@ -401,6 +401,8 @@ final class SessionView: UIView {
     let dialogues = DialogStub()
     let modals = ProbeSheets()
     var controllers = [UInt64: UIViewController]()
+    var contentRect: CGRect { bounds }
+    var viewport: CGSize { bounds.size }
     var entryByNode: [UInt32: ExactSceneEntry] { snapshot?.mounts ?? [:] }
     func finishSheetDismissal(_ group: UInt32, _ owner: (UInt64, UInt32, UInt32)) {
         fatalError("unexpected sheet dismissal")

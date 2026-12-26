@@ -84,7 +84,7 @@ import UIKit
 typealias SceneButtonBase = UIButton
 
 enum SceneTable: UInt32 {
-  case slop = 1, imagesource = 2, imagestyle = 3, textstyle = 4
+  case slop = 1, imagesource = 2, imagestyle = 3, textstyle = 4, covered = 5
 }
 enum SceneKind: UInt32 { case button = 3, text = 2, image = 4 }
 enum SceneFlag {
@@ -92,6 +92,7 @@ enum SceneFlag {
   static let layoutRtl: UInt32 = 1 << 1
   static let imageLazy: UInt32 = 1 << 2
 }
+struct ExactSceneCovered { var whole: UInt32 = 0 }
 struct ExactSceneHeader { var session: UInt64 = 7; var revision: UInt64 = 1; var generation: UInt32 = 1 }
 struct ExactSceneNode {
   var node: UInt32 = 0; var generation: UInt32 = 1; var kind: UInt32 = 3; var flags: UInt32 = 0
@@ -684,7 +685,7 @@ fn ios_button_face_sizing_and_w1_negative_controls() -> exact_apple_tool::Result
     // W1 seed 3: dropping the nil clearing report leaves a stale face after symbol removal.
     let clear_call =
         "queueButtonFaceSizeHook(self, previous.node, previous.generation, previous.source, nil)";
-    assert_eq!(button_src.matches(clear_call).count(), 2);
+    assert_eq!(button_src.matches(clear_call).count(), 1);
     let seed_no_clear = button_src.replacen(clear_call, "", 1);
     let (ok, out) = run("seed_no_clear", &seed_no_clear, &host_src);
     assert!(

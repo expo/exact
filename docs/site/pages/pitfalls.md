@@ -56,6 +56,10 @@ component App:
 
 `exact test` doesn't decode images, so `expect layout` can pass while the photo covers the row on a phone.
 
+### Icons in a row have different heights
+
+A `symbol:` image with no size is about as tall as its text. In a native app a few tall symbols, such as `symbol:share`, stick out by a few points and push the label below them down. Give every symbol in the row the same `width` and `height`.
+
 ### A background hides the text in front of it
 
 An element with `position="absolute"` is drawn above siblings that have no `position`, even siblings that come later in the file. Set `position="relative"` on the text.

@@ -778,7 +778,10 @@ impl super::CoreLayoutDriver {
         let key = meta.leaf_key()?;
         let old = match size {
             Some(pair) => self.intrinsic.insert(id, pair),
-            None => self.intrinsic.remove(&id),
+            None => {
+                self.set_face_room(id, None);
+                self.intrinsic.remove(&id)
+            }
         };
         if self.txn_active {
             self.undo.push(super::DriverUndo::Intrinsic(id, old));

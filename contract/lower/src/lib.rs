@@ -221,6 +221,7 @@ pub use theme::packages::{banded as package_band_line, unband as package_unband}
 /// What a design is checked against (LLP 1121 D2): the schema's roles.
 pub use theme::retained::DesignScan;
 pub use theme::rows;
+pub use warnings::described::undescribed;
 pub use warnings::{visits::walks_visits, warnings, MAX_WARNINGS};
 
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};
@@ -1311,14 +1312,10 @@ impl<'a> Lowerer<'a> {
         let mut step = self
             .prepare_element(n, parent, arm, order, scope, locals, parent_tag)
             .map_err(|e| native::name_the_fix(n, e))?;
-        if let (Some((titles, known)), "button", Node::Element { attrs, .. }) =
+        if let (Some((_, known)), "button", Node::Element { attrs, .. }) =
             (&mut self.sizing_titles, step.tag, n)
         {
             *known = buttons::known_face(attrs, &step.children);
-            let symbol = step.children.iter().any(controls::fixed_symbol);
-            if let Some(sites) = self.sites.as_mut().filter(|_| symbol) {
-                sites.titles_beside_symbol.insert(titles.span);
-            }
         }
         let inside = Inside {
             svg_depth: self.svg_depth + step.enters as u32,

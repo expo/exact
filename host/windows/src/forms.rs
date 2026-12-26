@@ -86,6 +86,7 @@ impl Forms {
         // Leaving a field can commit its value, which can change the page.
         for _ in 0..8 {
             self.read(host);
+            host.leave_closed();
             let left = host.take_native_blur().map(|editor| editor.node);
             if left.is_some() && left == host.focus() {
                 host.set_focus(None);
@@ -143,7 +144,7 @@ impl Forms {
                     self.fields.insert(node, Form { field, ledger, top });
                     let meta = host.companion().nodes.get(&node);
                     let wants = meta.and_then(|m| m.preferences.as_ref());
-                    if wants.is_some_and(|p| p.autofocus) {
+                    if wants.is_some_and(|p| p.autofocus) && host.displayed(node) {
                         focus = focus.or(Some(node));
                     }
                 }
