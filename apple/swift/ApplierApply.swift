@@ -853,13 +853,7 @@ extension SessionView {
     syncReorderScene()
     syncTabBarHostHook(self)
     joining(joins) { syncArrangements(self, revision) }
-    flushPendingBeginRefreshingHook(self)
-    applyTransformDeltaHook(self, revision)
-    syncMotionApplyHook(self, touched.union(gates))
-    reapplyMotionTransformsHook(self, revision)
-    stageListPlacementsHook(self)
-    finishRowRasterApply(self, snapshot)
-    applySystemBars(self, revision)
+    settleLinkedHosts(self, revision, snapshot, touched.union(gates))
     writes.apply(to: self)
     #if REPORTS && SCROLL
       recordMountedScrollOrigins(scrolls)
@@ -911,12 +905,7 @@ extension SessionView {
       bindButtonMenu(self, view, nil)
       detachGestureBridge(id)
       retireTextSelection(self, view)
-      retireVideo(self, view, keepingDisplay: departing)
-      retireNativeView(self, view)
-      retireMaterial(self, id, view, keepingDisplay: departing || held)
-      retireBoxShadowHook(self, id)
-      retireTransformHook(self, id)
-      retireTabBarAccessoryHook(self, id)
+      retireLinkedView(self, id, view, departing: departing, held: held)
       worked("removed", id)
     }
     retireMotionHook(self, id)
@@ -1110,12 +1099,8 @@ extension SessionView {
     imageFace(id)
     worldFace(id)
     glyphTextFace(id)
-    videoFace(self, id)
-    nativeViewFace(self, id)
-    materialFace(self, id)
+    syncLinkedFaces(self, id)
     if let view = views[id] { bindButtonMenu(self, view, n) }
-    scrollEdgeFaceHook(self, id)
-    refreshFaceHook(self, id)
     hatchFace(self, id)
     #if APPEARANCE
       if let layer = layers[id], views[id] == nil && layer.superlayer == nil { mount(id) }
@@ -1351,17 +1336,18 @@ private func prepareRowRasterApply(
   _: some UIView, _: Snapshot, _: inout Set<UInt32>, _: inout Set<UInt32>, _: inout [UInt32],
   _: inout [UInt32], _: inout [UInt32], _: inout [UInt32], _: [UInt32]
 ) {}
-private func finishRowRasterApply(_: some UIView, _: Snapshot) {}
+private func settleLinkedHosts(
+  _: some UIView, _: Revision, _: Snapshot, _: @autoclosure () -> Set<UInt32>
+) {}
 // Opt-in multiline textarea hooks (`LLP 1245.000` S2, `P9`); concrete `Links.swift`
 // overloads outrank these only when the plan contains a `textarea`.
 private func installEditor(_: some UIView, _: UIView) {}
 func applyTextAreaGate(_: some UIView, _: UIView, enabled: Bool, node: ExactSceneNode) {}
 private func videoViewType(_: some UIView, _: UInt32) -> UIView.Type? { nil }
-private func videoFace(_: some UIView, _: UInt32) {}
-private func retireVideo(_: some UIView, _: UIView, keepingDisplay: Bool) {}
+private func syncLinkedFaces(_: some UIView, _: UInt32) {}
+private func retireLinkedView(_: some UIView, _: UInt32, _: UIView, departing: Bool, held: Bool) {}
 private func isVideoViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func nativeViewType(_: some UIView) -> UIView.Type? { nil }
-private func nativeViewFace(_: some UIView, _: UInt32) {}
 private func nativeViewAnimations(_: some UIView, _: Bool) {}
 private func hatchFace(_: some UIView, _: UInt32, replacing _: UIView? = nil) {}
 private func hatchBindingLost(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
@@ -1370,18 +1356,14 @@ private func withHatchFrame(
 ) { body() }
 private func retireHatch(_: some UIView, _: UIView) {}
 private func frameNewNativeView(_: some UIView, _: UIView, _: CGRect) -> Bool { false }
-private func retireNativeView(_: some UIView, _: UIView) {}
 private func isNativeViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func affectsNativeRootScroll(_: some UIView, _: UIView) -> Bool { false }
 private func removeEmptyMaterial<T>(from _: T) {}
-private func materialFace(_: some UIView, _: UInt32) {}
 private func materialMountTargetHook(_: some UIView, _ view: UIView) -> UIView { view }
-private func retireMaterial(_: some UIView, _: UInt32, _: UIView, keepingDisplay: Bool) {}
 private func syncTabBarHostHook(_: some UIView) {}
 private func mountTabBarAccessoryHook(_: some UIView, _: UInt32, _: UIView, _: CGRect, _: Bool)
   -> Bool
 { false }
-private func retireTabBarAccessoryHook(_: some UIView, _: UInt32) {}
 private func nameInlineControl(_: some UIView, _: UInt32) {}
 private func inlineTextType(_: some UIView, _: ExactSceneNode, _ type: UIView.Type) -> UIView.Type {
   type
@@ -1412,22 +1394,15 @@ private func bindPressFeedback(_: some UIView, _: UInt32) {}
 private func applyTransformOnlyHook(_: some UIView, _: SceneRevision, _: UInt64, _: Bool) -> Bool {
   false
 }
-private func applyTransformDeltaHook(_: some UIView, _: SceneRevision) {}
 private func applyRouteSources(_: some UIView, _: SceneRevision) {}
 private func syncTransformHook(_: some UIView, _: UInt32) {}
-private func retireTransformHook(_: some UIView, _: UInt32) {}
-private func scrollEdgeFaceHook(_: some UIView, _: UInt32) {}
 private func listSizeHook(_: some UIView, _: UIScrollView, _: UInt32, _ size: CGSize) -> CGSize {
   size
 }
 private func captureListPlacementsHook<T: UIView, R>(_: T, _: R) {}
 private func noteListPlacementsHook<T: UIView, R>(_: T, _: R) {}
-private func stageListPlacementsHook(_: some UIView) {}
 private func retireScrollEdgeHook(_: some UIView, _: UInt32, _: UIView?, _: Bool) {}
-@MainActor private func flushPendingBeginRefreshingHook(_: some UIView) {}
-private func refreshFaceHook(_: some UIView, _: UInt32) {}
 private func retireRefreshHook(_: some UIView, _: UInt32, _: UIView, _: Bool) {}
-private func syncMotionApplyHook(_: some UIView, _: Set<UInt32>) {}
 @inline(__always) func reapplyMotionTransformsHook<T: UIView>(_: T, _: SceneRevision) {}
 private func prepareExitMotionHook(_: some UIView, _: UInt32) {}
 private func retireMotionHook(_: some UIView, _: UInt32) {}
@@ -1472,7 +1447,6 @@ private func syncRouteBarSettings(_: some UIView, _: Revision, _: Bool) {}
 private func syncScrollEdgeBars(_: some UIView, _: Revision, _: Bool) {}
 private func syncArrangements(_: some UIView, _: Revision) {}
 private func arrangedParent(_: some UIView, _: UInt32) -> UIView? { nil }
-private func applySystemBars(_: some UIView, _: Revision) {}
 private func syncControllerMargins(_: some UIView, _: Revision, _: Bool) {}
 private func applyViewMargins(_: some UIView, _: UIView, _: UInt32) {}
 private func followVisibleCaret(in _: some UIView, framing _: Set<UInt32>) -> (() -> Void)? { nil }

@@ -99,6 +99,8 @@ pub use images::{image_loader_swift, plan_uses_image_load, uses_image_data, Imag
 mod origin;
 pub use origin::{admit_ios_collection, collection_declaration_range, fixed_answers};
 mod list_placement;
+mod moments;
+pub use moments::link as link_moments;
 mod origin_product;
 pub use origin_product::{
     build as build_origin_product, build_probe as build_origin_probe,
@@ -1324,6 +1326,8 @@ fn build_at(
         let appliers = ["Applier", "ApplierTake", "ApplierApply", "Snapshot"];
         sources.group("swift", &appliers);
         sources.push(root().join("apple/scene/SceneReads.swift"));
+        hooks.attach_window_sources(&mut sources);
+        link_moments(&out, &mut sources).map_err(|e| e.to_string())?;
         if simulator_dev && own.packages.selected() && !own.packages.can_reuse_host() && !hooks.sdui
         {
             cache = out.parent().map(Path::to_owned);
@@ -1331,7 +1335,6 @@ fn build_at(
         }
         #[cfg(test)]
         if let BuildAction::ListSwift(_, linked) = action {
-            hooks.attach_window_sources(&mut sources);
             own.mark(&mut sources);
             linked.record(&sources, &hooks, &flags, &own)?;
             return Ok(None);
@@ -1352,7 +1355,6 @@ fn build_at(
                 &mut sources,
             )?;
         }
-        hooks.attach_window_sources(&mut sources);
         hooks
     } else {
         sources.push(root().join("apple/swift/Reference.swift"));
