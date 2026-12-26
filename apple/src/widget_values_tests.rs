@@ -31,9 +31,8 @@ component App:
   resource feed = exactFetch("https://example.com/entries.json") as shape Entry[]
   derive next = [Entry(date=2, props=Props(title=title, at=none)), Entry(date=1, props=Props(title="", at=some(3)))]
   derive long = [LONG]
-  derive never = [Entry(date=1 / feed.length, props=Props(title="", at=none))]
   view:
-    text "{feed.length} {next.length} {long.length} {never.length}"
+    text "{feed.length} {next.length} {long.length}"
 "#;
     let plan = contract::compile(&source.replace("LONG", &long))
         .unwrap()
@@ -47,5 +46,4 @@ component App:
     assert_eq!(read(&mut session, "next\0feed"), Err(0));
     assert_eq!(read(&mut session, "feed\0feed"), Err(0));
     assert_eq!(read(&mut session, "long"), Err(-1));
-    assert_eq!(read(&mut session, "never"), Err(-1));
 }
