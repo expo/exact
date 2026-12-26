@@ -374,28 +374,30 @@ test "A bad value ends the stream":
     );
 }
 
+/// An app with `contract` and a local module that has the stream `samples`.
+fn meter(contract: &str) -> Dir {
+    let dir = Dir::fresh().unwrap();
+    std::fs::create_dir_all(dir.0.join("modules/meter/apple")).unwrap();
+    for (name, text) in [
+        (
+            "app.json",
+            r#"{"app":{"id":"test.meter","name":"Meter"},"packages":["local/meter"]}"#,
+        ),
+        ("modules/meter/apple/Meter.swift", "struct Meter {}"),
+        (
+            "modules/meter/module.contract",
+            "module:\n  stream samples(sensor: string): number latest-value\n",
+        ),
+        ("app.contract", contract),
+    ] {
+        std::fs::write(dir.0.join(name), text).unwrap();
+    }
+    dir
+}
+
 #[test]
 fn a_local_module_stream_uses_the_same_schedule_and_its_own_type() {
-    let dir = Dir::fresh().unwrap();
-    let app = &dir.0;
-    std::fs::create_dir_all(app.join("modules/meter/apple")).unwrap();
-    std::fs::write(
-        app.join("app.json"),
-        r#"{"app":{"id":"test.meter","name":"Meter"},"packages":["local/meter"]}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        app.join("modules/meter/apple/Meter.swift"),
-        "struct Meter {}",
-    )
-    .unwrap();
-    std::fs::write(
-        app.join("modules/meter/module.contract"),
-        "module:\n  stream samples(sensor: string): number latest-value\n",
-    )
-    .unwrap();
-    std::fs::write(
-        app.join("app.contract"),
+    let dir = meter(
         r#"use samples from "local/meter"
 component Meter:
   state sensor = "left"
@@ -411,8 +413,8 @@ component Meter:
       button "Retry" testId="retry" press=retry
       button "Change" testId="change" press=change
 "#,
-    )
-    .unwrap();
+    );
+    let app = &dir.0;
     run(
         app,
         r#"test "A disconnected meter keeps its last reading":
@@ -465,26 +467,7 @@ test "Changing sensors retires pending samples and errors":
 
 #[test]
 fn a_stream_that_another_ones_event_opens_plays_its_own_schedule() {
-    let dir = Dir::fresh().unwrap();
-    let app = &dir.0;
-    std::fs::create_dir_all(app.join("modules/meter/apple")).unwrap();
-    std::fs::write(
-        app.join("app.json"),
-        r#"{"app":{"id":"test.meter","name":"Meter"},"packages":["local/meter"]}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        app.join("modules/meter/apple/Meter.swift"),
-        "struct Meter {}",
-    )
-    .unwrap();
-    std::fs::write(
-        app.join("modules/meter/module.contract"),
-        "module:\n  stream samples(sensor: string): number latest-value\n",
-    )
-    .unwrap();
-    std::fs::write(
-        app.join("app.contract"),
+    let dir = meter(
         r#"use samples from "local/meter"
 component Meter:
   resource reading = samples(sensor="left") as shape number else empty()
@@ -493,8 +476,8 @@ component Meter:
     column:
       text `${detail} ${failed(detail) ? "failed" : current(detail) ? "current" : "waiting"}` testId="detail"
 "#,
-    )
-    .unwrap();
+    );
+    let app = &dir.0;
     run(
         app,
         r#"test "At once":
@@ -515,6 +498,41 @@ test "Later":
   expect sent samples times == 3
 "#,
         "2 tests, 0 failed",
+    );
+}
+
+#[test]
+fn a_stream_that_a_released_reply_opens_plays_its_schedule() {
+    let dir = meter(
+        r#"use samples from "local/meter"
+component Meter:
+  state open = false
+  mutation gate as shape string then opened
+  resource detail = samples(sensor="right") when open as shape number else empty()
+  action ask:
+    send gate = load()
+  action opened:
+    open = true
+  view:
+    column:
+      text `${detail} ${failed(detail) ? "failed" : current(detail) ? "current" : "waiting"}` testId="detail"
+      button "Ask" press=ask testId="ask"
+"#,
+    );
+    run(
+        &dir.0,
+        r#"test "The gate opens":
+  answer source "load" with "yes"
+  defer call "load"
+  answer events "detail" with [at 0 7, at 10 8]
+  tap "ask"
+  expect text "detail" == "0 waiting"
+  release call "load"
+  expect text "detail" == "7 current"
+  clock +10
+  expect text "detail" == "8 current"
+"#,
+        "1 tests, 0 failed",
     );
 }
 
