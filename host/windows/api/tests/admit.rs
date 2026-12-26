@@ -497,6 +497,11 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         row,
         "Windows does not run `scrollIntoView` with these arguments yet."
     );
+    let then = "scrollIntoView(\"a\", then=seen)\n  action seen(result: string):\n    focus(\"a\")";
+    assert_eq!(
+        using(then),
+        "Windows does not run `seen` when a command names it in `then=` yet."
+    );
     let element = using("requestFullscreen(\"rows\")");
     assert_eq!(
         element,

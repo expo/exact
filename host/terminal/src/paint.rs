@@ -433,6 +433,15 @@ fn paint_node(
     } else {
         dy
     };
+    // The terminal does not scroll sideways. Content that continues to the left starts at its
+    // right edge.
+    let leftward =
+        flags & exact_scene::flag::SCROLLS != 0 && flags & exact_scene::flag::LAYOUTRTL != 0;
+    let extent = ctx.snapshot.row::<exact_scene::ScrollExtent>(node_id);
+    let child_dx = dx
+        + extent
+            .filter(|_| leftward)
+            .map_or(0., |(extent, _)| (extent.width - item.node.width).max(0.));
 
     for &child in &item.children {
         paint_node(
@@ -440,7 +449,7 @@ fn paint_node(
             out,
             child,
             inner_visible,
-            dx,
+            child_dx,
             child_dy,
             in_modal,
             highlight,

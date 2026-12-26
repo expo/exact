@@ -83,7 +83,6 @@ pub(crate) fn compile_mapped(
     };
     let manifest = contract::Manifest::read(dir)?;
     let bytes = calls::compile_app(dir, &types, &sources, release, &env, &manifest.data_actor())?;
-    exact_apple_tool::build::refuse_reply_files(&bytes)?;
     Ok((!sources.is_empty()).then_some(bytes))
 }
 
@@ -160,13 +159,28 @@ void exact_mac_calls_close(void *);
     }
     if archive.app_http {
         header.push_str(exact_apple_tool::build::APP_HTTP_HEADER);
-        if archive.app_upload {
-            header.push_str(exact_apple_tool::build::APP_UPLOAD_HEADER);
+        use exact_apple_tool::build as tool;
+        for (linked, declared, stub) in [
+            (
+                archive.app_upload,
+                tool::APP_UPLOAD_HEADER,
+                tool::APP_UPLOAD_STUB,
+            ),
+            (
+                archive.app_download,
+                tool::APP_DOWNLOAD_HEADER,
+                tool::APP_DOWNLOAD_STUB,
+            ),
+        ] {
+            match linked {
+                true => header.push_str(declared),
+                false => swift.push_str(stub),
+            }
+        }
+        if archive.app_upload || archive.app_download {
             swift.push_str(
-                "func uploadFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: (Bundle.main.bundleIdentifier ?? \"\", NSTemporaryDirectory())) }\n",
+                "func requestFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: (Bundle.main.bundleIdentifier ?? \"\", NSTemporaryDirectory())) }\n",
             );
-        } else {
-            swift.push_str(exact_apple_tool::build::APP_UPLOAD_STUB);
         }
     } else {
         swift.push_str(exact_apple_tool::build::APP_HTTP_STUB);

@@ -347,6 +347,20 @@ impl Scroll {
             gtk4::PolicyType::Automatic
         };
         self.window.set_policy(policy, policy);
+        // GtkViewport keeps the distance from the right end in a right-to-left direction.
+        if let Some(view) = self.window.child().and_downcast::<Viewport>() {
+            let direction = if port.leftward {
+                gtk4::TextDirection::Rtl
+            } else {
+                gtk4::TextDirection::Ltr
+            };
+            if view.direction() != direction {
+                // The other end becomes the start. Stay as far from it.
+                let x = self.window.hadjustment();
+                x.set_value(x.upper() - x.page_size() - x.value());
+                view.set_direction(direction);
+            }
+        }
         let axis = self.window.vadjustment();
         self.rows.local.set(false);
         self.rows.joins_press.set(port.joins_press);

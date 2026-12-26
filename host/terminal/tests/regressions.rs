@@ -793,6 +793,25 @@ fn mouse_targets_presented_rows_after_vertical_and_horizontal_scrolling() {
 }
 
 #[test]
+fn a_right_to_left_rail_shows_its_first_cards() {
+    let src = r#"
+component App
+  view
+    column width="100%" height="100%" direction="rtl"
+      scroll width="100%" height="1lh" overflow-x="auto" overflow-y="hidden"
+        row
+          for word in ["one", "two", "three"] key=word
+            column width="5ch" flex-shrink=0
+              text word
+"#;
+    // A terminal app reads from right to left by its table. The style stands in for one.
+    let plan = contract::compile(src).unwrap();
+    let host = Host::boot(plan, "/", (), (), Mode::Fullscreen, 10, 2).unwrap();
+    let screen = host.stage_frame().grid.text();
+    assert_eq!(screen.lines().next(), Some("two  one"));
+}
+
+#[test]
 fn extending_a_grapheme_in_the_middle_keeps_the_next_edit_before_the_suffix() {
     let mut host = editor("input", "az");
     host.handle_key(Key::Named("ArrowLeft")).unwrap();

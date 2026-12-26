@@ -60,3 +60,22 @@ pub fn read(vm: &mut Vm, option: Value, method: &str) -> Result<Download, Value>
     };
     Download::new(path).map_err(|refused| refused.into_js_error(vm))
 }
+
+/// Start the file that replaces `name`, for a host whose app keeps `app:/data/` in `folder`.
+#[cfg(feature = "reply-files")]
+pub fn stage(folder: &std::path::Path, name: &str) -> Result<Box<dyn StagedFile>, String> {
+    struct Staged(exact_fs::Staged);
+    impl StagedFile for Staged {
+        fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+            self.0.write_all(bytes).map_err(|e| e.to_string())
+        }
+        fn publish(self: Box<Self>) -> Result<(), String> {
+            self.0.publish().map_err(|e| e.to_string())
+        }
+    }
+    if !name.starts_with("app:/data/") {
+        return Err("write a reply below app:/data/".into());
+    }
+    let file = exact_fs::stage_data_file(folder, name).map_err(|e| e.to_string())?;
+    Ok(Box::new(Staged(file)))
+}

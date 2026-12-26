@@ -245,6 +245,7 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         include_str!("LineWheel.swift"),
         include_str!("SheetClearance.swift"),
         include_str!("ZoomScroll.swift"),
+        include_str!("LeftwardScroll.swift"),
         include_str!("ListPlacementRows.swift"),
         include_str!("RevealEnds.swift"),
     ];

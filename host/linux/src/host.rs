@@ -351,7 +351,8 @@ pub struct Host<
     presented: Option<Painted>,
     focus: Option<u32>,
     scroll: HashMap<u32, f32>,
-    /// Each scroller's offset across its content. The engine reads only the other axis.
+    /// Each scroller's distance across from the start of its content. The engine reads only the
+    /// other axis.
     #[cfg(feature = "pointing")]
     across: HashMap<u32, f32>,
     #[cfg(feature = "pointing")]

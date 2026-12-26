@@ -725,9 +725,9 @@ Playback resumes on return.
 To follow the sound, take the position from `timeupdate`. It fires about
 four times a second while the sound plays, and once after a move and at a
 pause. `durationchange` gives the length. Both are in seconds. On the
-web and in a standalone iOS app, `fastSeek` moves an `audio` or a `video`
-each time it runs and leaves a paused one paused. A standalone Mac app
-moves a `video` with it:
+web, on Android and in a standalone iOS app, `fastSeek` moves an `audio`
+or a `video` each time it runs and leaves a paused one paused. A
+standalone Mac app moves a `video` with it:
 
 ```contract
 component App:
@@ -758,9 +758,10 @@ player.
 
 On Android, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume`,
 `playbackRate` and `metadata`, and handle the same events. `exact check`
-refuses `currentTime` there. Playback pauses while another page covers the
-element, and `pause` does not fire. A modal sheet leaves it playing, and an
-`audio` in a `dialog` plays only while the dialog is open.
+refuses `currentTime` there. Call `fastSeek` instead, also before the
+sound has loaded. Playback pauses while another page covers the element,
+and `pause` does not fire. A modal sheet leaves it playing, and an `audio`
+in a `dialog` plays only while the dialog is open.
 A bundled file must be `.mp3`, `.m4a`, `.aac`, `.wav`, `.flac` or `.ogg`.
 
 ### Keep listening in the background

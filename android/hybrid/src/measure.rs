@@ -8,6 +8,7 @@ use std::hash::{Hash, Hasher};
 
 /// Maximum cached styled text measurement entries per session.
 const MEASURE_CACHE_CAP: usize = 4096;
+const LANGUAGE: bool = cfg!(any(exact_text_language, not(exact_native)));
 const LENGTH_SHIFT: u32 = 33 + cfg!(any(exact_text_box, not(exact_native))) as u32;
 const ALPHABETIC_END: u32 = 1 << 31;
 // The requests kept at capacity leave at least three quarters of the table free.
@@ -198,6 +199,9 @@ impl<M: AndroidMeasure> CachedMeasure<M> {
                     runs.push(style.font_style as u8);
                     runs.push(style.font_variant_numeric & 1);
                     runs.extend_from_slice(&style.letter_spacing.to_le_bytes());
+                    if LANGUAGE {
+                        runs.extend_from_slice(&style.language.bytes());
+                    }
                 }
                 (Cow::Owned(combined), r.paragraph.strut)
             } else if let Some(run) = r.runs.first() {
@@ -205,6 +209,10 @@ impl<M: AndroidMeasure> CachedMeasure<M> {
             } else {
                 (Cow::Borrowed(""), r.paragraph.strut)
             };
+        // A record of a language alone gives it to a text without runs.
+        if LANGUAGE && runs.is_empty() && !style.language.tag().is_empty() {
+            runs.extend_from_slice(&style.language.bytes());
+        }
         // Preserve the UTF-16 offsets already recorded for inline runs.
         if max_lines == 1 && combined.contains(['\n', '\r']) {
             combined = Cow::Owned(combined.replace(['\n', '\r'], " "));
