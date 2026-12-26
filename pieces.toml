@@ -2199,6 +2199,7 @@ grow = [
   [10, "Open an app at its start_url when the iOS development host launches it."],
   [15, "Sliders, steppers, switches and date inputs report what the person chose in iOS apps with an account."],
   [15, "Give the Apple host hooks and the last link step their own files. The files that most changes to the Apple build touch, `swift_hooks.rs` (1,413 lines) and `swift_link.rs` (1,431), were close to the 1,500 lines that a file may have."],
+  [418, "On iOS an app's own editor, drawn on a canvas, takes the focus, hears a hardware keyboard and opens the software keyboard with the page above it."],
 ]
 
 [[piece]]
@@ -3428,6 +3429,7 @@ grow = [
   [10, "Send a command to the element on the open screen when covered screens repeat its id, and name a reveal that finds none."],
   [50, "A declared sound repeats without a gap until it is stopped or its page is left, on the web, iOS, macOS and Android."],
   [776, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
+  [21, "On iOS an app's own editor, drawn on a canvas, takes the focus, hears a hardware keyboard and opens the software keyboard with the page above it."],
 ]
 
 [[piece]]
