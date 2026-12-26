@@ -4809,6 +4809,7 @@ grow = [
   [316, "The installable desktop-window module adds its Windows provider, which places the window on displays of any scale."],
   [195, "Map markers can be pictures of the app, stand beside their place and give way to more important ones, on MapKit and on the web map."],
   [275, "The scanner's web view reads codes from the camera and carries its own decoder worker, which an app without the view does not load."],
+  [6, "Say that a type or use written below module: belongs above it."],
 ]
 
 [[piece]]

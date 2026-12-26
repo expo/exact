@@ -603,8 +603,9 @@ module:
     command focus() once
 ```
 
-Write each member on one line. Only a list of arguments in parentheses can
-continue on the lines below.
+Declare types above `module:` and members below it. Write each member on
+one line. Only a list of arguments in parentheses can continue on the lines
+below.
 
 A declaration describes all the members the provider must implement.
 Keep helper functions private. Import a shared record with
