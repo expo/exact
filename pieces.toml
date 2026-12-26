@@ -1091,6 +1091,7 @@ grow = [
   [14, "The iOS build writes the passkey domain into the entitlements of an app that uses the package."],
   [7, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
   [1, "The device table feeds the module grants of both Apple hosts, with a Bluetooth row, its background rule and a test for each host."],
+  [4, "The manifest of an iOS development host records that it links the native tab bar."],
   [38, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
 ]
 

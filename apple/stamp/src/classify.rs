@@ -424,9 +424,6 @@ pub(crate) fn classify_and_compile(
         if exact_core_link::plan_uses_video(full) && !linked("exact/video", "video") {
             standalone("video_unsupported", "video playback");
         }
-        if exact_core_link::plan_uses_native_tab_bar(full) && !linked("exact/tab-bar", "tab-bar") {
-            standalone("tab_bar_unsupported", "UITabBarController support");
-        }
         let mut unsupported = |kind: &str, feature: &str| {
             let detail = format!(
                 "The host pack's {part} lacks {feature} support. Update the pack or build from source."
@@ -443,6 +440,10 @@ pub(crate) fn classify_and_compile(
                 || uses_any_prop(full, &[PropId::RespectsSystemMinimumLayoutMargins]))
         {
             unsupported("view_margins_unlinked", "UIKit margins");
+        }
+        let older = needs_link || host.engine != "interim";
+        if older && !host.native_tabs && exact_core_link::plan_uses_native_tab_bar(full) {
+            unsupported("tab_bar_unsupported", "UITabBarController");
         }
         if !host.system_bars && system_bars(full) {
             unsupported("system_bars_unlinked", "UIKit system bar");
