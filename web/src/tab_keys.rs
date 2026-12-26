@@ -495,7 +495,7 @@ pub(crate) fn emit(
     script: Script,
     import_map: Option<&mut std::ops::Range<usize>>,
 ) {
-    use crate::control_emission::optional;
+    use crate::control_emission::{optional, pick};
 
     let inline = |js: String, separate_menu| {
         let mut out = String::with_capacity(js.len() + "<script></script>".len());
@@ -526,7 +526,13 @@ pub(crate) fn emit(
         let target = if root.is_some() { "r" } else { "document" };
         inline(menu_listener(target), !keys.is_empty())
     });
-    let keys = optional(!keys.is_empty(), || inline(keys, false));
+    // A page that imports its modules adopts its boxes by their places after this script has run,
+    // so it may not find the script there.
+    let leave = pick(
+        root.is_none() && import_map.is_some(),
+        "document.currentScript.remove();",
+    );
+    let keys = optional(!keys.is_empty(), || inline(keys + leave, false));
     html.reserve_exact(early.len() + keys.len() + crate::output::DOCUMENT_END.len());
     // Capture the invoker before the first menu can open. A command can open
     // a submenu without leaving an invoker attribute.

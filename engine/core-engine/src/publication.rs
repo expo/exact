@@ -644,7 +644,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         // An authored direction sets the inline start of text, progress and a button's caption, and
-        // the side at which a slider, a switch and a select begin.
+        // the side at which a slider, a stepper, a switch and a select begin.
         let directed = matches!(
             kind,
             Kind::Text
@@ -653,6 +653,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 | Kind::Button
                 | Kind::Switch
                 | Kind::Range
+                | Kind::Stepper
                 | Kind::Select
         );
         // A symbol such as a chevron points along the line.

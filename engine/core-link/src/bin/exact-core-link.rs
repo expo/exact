@@ -27,6 +27,7 @@ const QUERIES: &[&str] = &[
     "--has-date-picker",
     "--has-dialogs",
     "--has-disclosures",
+    "--has-drag-timelines",
     "--has-field-commands",
     "--has-field-decorations",
     "--has-field-sizing",
@@ -175,6 +176,7 @@ fn main() {
                 "--has-scroll-snap" => native_tables::uses_scroll_snap(&plan),
                 "--has-press-detail" => plan.reads_mouse_record(),
                 "--has-list-placement" => exact_core_plan::lists::places(&plan),
+                "--has-drag-timelines" => exact_core_link::plan_uses_drag_timelines(&plan),
                 "--has-keyframes" => exact_core_link::plan_uses_entry_keyframes(&plan),
                 "--has-layout-motion" => {
                     exact_core_plan::presentation::uses_layout_motion(&plan)

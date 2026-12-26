@@ -10,10 +10,10 @@ mod file;
 pub use file::FileStore;
 
 use exact_auth_door::{AccountDoor, AccountEngine, Directories, DoorConfig, DoorWork, SharedStore};
-use exact_auth_door::{Outgoing, Phase, Product, RefreshWork, SignInStep};
+use exact_auth_door::{Outgoing, Phase, Product, Proof, RefreshWork, SignInStep};
 use exact_auth_oauth::{AuthConfig, AuthError, LoopbackHttpTransport, TokenResponse};
-use exact_auth_oauth::{AuthSessionController, Refreshed, TokenTransport};
-use exact_auth_test_idp::{IdpConfig, TestIdp};
+use exact_auth_oauth::{AuthSessionController, Grant, Refreshed, TokenTransport};
+use exact_auth_test_idp::{IdpConfig, TestIdp, PASSWORD};
 use exact_engine_api::{Acknowledgement, Answered, Call, Calls as _, Engine as _, Event};
 use exact_engine_api::{CallFailure, CallFailureKind, FailureKind, Metrics, Platform, Question};
 use exact_engine_api::{Reply, Verdict, Work, DEFAULT_VIEWPORT};
@@ -334,6 +334,7 @@ pub struct World {
     /// Shared by every engine, so no two notes draw one key.
     pub draws: Rc<Cell<u128>>,
     pub gate: Arc<Gate>,
+    pub grant: Grant,
 }
 
 impl World {
@@ -390,6 +391,7 @@ impl World {
             exchanges: Arc::new(AtomicUsize::new(0)),
             draws: Rc::new(Cell::new(u128::from_be_bytes([7; 16]))),
             gate: Arc::new(Gate::default()),
+            grant: Grant::Code,
         }
     }
 
@@ -403,7 +405,20 @@ impl World {
 
     pub fn auth(&self) -> AuthConfig {
         let issuer = self.issuer();
+        if self.grant == Grant::Password {
+            return AuthConfig {
+                grant: self.grant,
+                token_endpoint: format!("{issuer}/oauth/token"),
+                issuer,
+                authorization_endpoint: String::new(),
+                client_id: "notebook-ios".into(),
+                scopes: Vec::new(),
+                callback_uri: String::new(),
+                access_secret: SECRET.into(),
+            };
+        }
         AuthConfig {
+            grant: Grant::Code,
             authorization_endpoint: format!("{issuer}/oauth/authorize"),
             token_endpoint: format!("{issuer}/oauth/token"),
             issuer,
@@ -447,6 +462,7 @@ impl World {
             door,
             signal,
             pick: String::from("alice"),
+            password: PASSWORD,
             transport: Counted(self.exchanges.clone()),
             failing: 0,
             steps: 0,
@@ -785,6 +801,8 @@ pub struct Host<'a> {
     signal: Arc<Signal>,
     /// The fixture account the person picks in the sign-in sheet.
     pick: String,
+    /// What the person types as the password.
+    pub password: &'static str,
     transport: Counted,
     /// How many token exchanges, from now, the carrier answers HTTP 503 without sending.
     pub failing: usize,
@@ -888,6 +906,13 @@ impl Host<'_> {
                 SignInStep::Authorize { url } => {
                     let callback = authorize(url, &self.pick);
                     self.door.authorized(work.ticket(), callback);
+                }
+                SignInStep::Password => {
+                    let typed = exact_auth_oauth::Credentials {
+                        username: self.pick.clone(),
+                        password: self.password.into(),
+                    };
+                    self.door.proved(work.ticket(), Ok(Proof::Password(typed)));
                 }
                 SignInStep::Exchange { .. } if self.failing > 0 => {
                     self.failing -= 1;
