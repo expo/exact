@@ -431,7 +431,9 @@ pub(super) fn check_source(
 
 /// The build that has the app's widgets, for a host that has none.
 fn widgets_elsewhere(host: &str, manifest: &serde_json::Value) -> Option<Diagnostic> {
-    manifest["widgets"].get(0).filter(|_| host != "ios")?;
+    manifest["widgets"]
+        .get(0)
+        .filter(|_| !matches!(host, "ios" | "preview"))?;
     let message = format!("`widgets` in app.json has no effect on {host}. An iPhone app has them: run `exact build ios`.");
     Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"))
 }
