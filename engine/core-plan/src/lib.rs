@@ -514,6 +514,12 @@ pub fn button_role(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ButtonRole)
 }
 
+/// Whether a native button shows the system's spinner.
+pub fn button_spinner(plan: &Plan) -> bool {
+    let spinner = |s: &str| s.starts_with(exact_schema::BUTTON_SPINNER);
+    plan.strings.iter().any(spinner)
+}
+
 /// Whether an element asks to be a window's first accessibility target.
 pub fn default_focus(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)

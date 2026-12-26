@@ -25,6 +25,7 @@ plan_answers \
     --has-dialogs \
     --has-disclosures \
     --has-field-commands \
+    --has-field-decorations \
     --has-field-sizing \
     --has-font-typography \
     --has-fonts \
@@ -121,6 +122,7 @@ read -r \
     has_dialogs \
     has_disclosures \
     has_field_commands \
+    has_field_decorations \
     has_field_sizing \
     has_font_typography \
     has_fonts \

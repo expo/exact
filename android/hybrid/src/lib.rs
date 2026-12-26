@@ -39,6 +39,8 @@ pub mod dialogs;
 ))]
 pub mod dynamic_colours;
 pub mod entries_delta;
+#[cfg(all(exact_native, exact_field_decorations))]
+mod field_decorations;
 pub mod fields;
 pub mod flight;
 #[cfg(all(exact_native, exact_android_frames))]
@@ -65,6 +67,8 @@ mod placement;
 pub mod player;
 #[cfg(all(exact_native, exact_dialogs))]
 mod route_sheets;
+#[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+mod schemed_rows;
 #[cfg(exact_media_seek)]
 mod seeks;
 #[cfg(all(exact_native, exact_geometry_observers))]
@@ -296,7 +300,9 @@ pub struct Session {
     #[cfg(all(exact_native, exact_gradients))]
     pub(crate) gradient_schemes: BTreeMap<u32, bool>,
     #[cfg(all(exact_native, exact_inline_atoms))]
-    pub(crate) atom_schemes: BTreeMap<u32, bool>,
+    pub(crate) atom_schemes: schemed_rows::Schemes,
+    #[cfg(all(exact_native, exact_field_decorations))]
+    pub(crate) decoration_schemes: schemed_rows::Schemes,
     #[cfg(all(exact_native, exact_backdrop_blur))]
     pub(crate) sent_backdrops: Vec<(u32, f32)>,
     #[cfg(all(exact_native, exact_hrefs))]
@@ -630,6 +636,8 @@ impl Session {
             gradient_schemes: BTreeMap::new(),
             #[cfg(all(exact_native, exact_inline_atoms))]
             atom_schemes: BTreeMap::new(),
+            #[cfg(all(exact_native, exact_field_decorations))]
+            decoration_schemes: BTreeMap::new(),
             #[cfg(all(exact_native, exact_backdrop_blur))]
             sent_backdrops: Vec::new(),
             #[cfg(all(exact_native, exact_hrefs))]

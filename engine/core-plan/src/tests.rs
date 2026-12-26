@@ -718,7 +718,8 @@ component App:
             Some(Lower::Style(StylePropId::CONTROL_SIZE))
         ));
         for key in ["style.cursor", "style.font_smoothing"] {
-            if host == AdmissionHost::AppKit {
+            // The table of an AppKit build draws both, whichever host asks.
+            if host == AdmissionHost::AppKit || cfg!(exact_host_appkit) {
                 assert!(matches!(lookup(key), Some(Lower::Paint(_))), "{key}");
             } else {
                 assert_eq!(lookup(key), Some(Lower::Metadata), "{key}");
@@ -771,7 +772,7 @@ component App:
         ) {
             assert!(expected.remove("style.caret_color"));
         }
-        if host == AdmissionHost::UIKit {
+        if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) {
             assert!(expected.insert("prop.decorations".into()));
         }
         if apple || host == AdmissionHost::AndroidCanvas {

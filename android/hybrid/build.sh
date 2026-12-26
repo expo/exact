@@ -434,6 +434,9 @@ if [ "$has_atoms" = 1 ]; then
     has_paragraphs=1
     rustflags="--cfg exact_inline_atoms --cfg exact_markdown_labels $rustflags"
 fi
+if [ "$has_field_decorations" = 1 ]; then
+    rustflags="--cfg exact_field_decorations $rustflags"
+fi
 if [ "$has_atom_press" = 1 ]; then
     rustflags="--cfg exact_atom_press $rustflags"
 fi
@@ -1002,6 +1005,7 @@ for f in "$host_dir"/*.kt; do
         "$has_backdrop_blur:backdrop/ExactBackdropBlur.kt" \
         "$field_scheme:fields/FieldScheme.kt" \
         "$field_length:fields/FieldLength.kt" \
+        "$has_field_decorations:fields/FieldDecorations.kt" \
         "$has_set_scheme:scheme/AppScheme.kt" \
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
@@ -1208,7 +1212,7 @@ compile_host() {
             ProgressStubKt.class TogglesStubKt.class SliderStubKt.class SpinbuttonStubKt.class AppSchemeStubKt.class \
             MaterialBackdropStubKt.class BoundShapesStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
             ScrollDragsStubKt.class FieldSchemeStubKt.class ExactDynamicPaletteStubKt.class \
-            InputEditTextStubKt.class GrowingFieldStubKt.class DeliveryStubKt.class FieldLengthStubKt.class \
+            InputEditTextStubKt.class GrowingFieldStubKt.class DeliveryStubKt.class FieldLengthStubKt.class FieldDecorationsStubKt.class \
             WheelScrollStubKt.class ExactDocumentActivityStubKt.class \
             PressDetailStubKt.class ContextPressStubKt.class ExactExternalLinkStubKt.class \
             HitSlopStubKt.class PressFeedbackStubKt.class ElementActionsStubKt.class NodeViewsStubKt.class \

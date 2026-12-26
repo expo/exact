@@ -160,6 +160,8 @@ pub struct Sites {
     pub undrawn_atoms: Option<Span>,
     /// First node whose atoms no Android canvas draws: a `textarea`, or a `text` inside another.
     pub apple_atoms: Option<Span>,
+    /// First `input` with decorations, which iOS paints on a `textarea` alone.
+    pub input_decorations: Option<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
     /// First drop that needs a host with section-local row positions.
@@ -182,6 +184,8 @@ pub struct Sites {
     pub return_default: Option<Span>,
     /// First header button with a system role.
     pub button_role: Option<Span>,
+    /// First native button that shows a spinner.
+    pub button_spinner: Option<Span>,
     /// Native buttons outside a menu that can stack two texts, for host admission.
     pub button_subtitles: std::collections::BTreeSet<Span>,
     /// First keyframe with independent horizontal and vertical scale.

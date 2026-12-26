@@ -59,7 +59,7 @@ const val FIT_NONE = 3
 const val FIT_SCALE_DOWN = 4
 internal const val FIT_MASK = 7
 
-class SceneNode(var id: Int) : LanguageNode() {
+class SceneNode(var id: Int) : DecoratedNode() {
     var generation: Int = 0
     var kind: Int = KIND_BOX
     var role: Int = 0

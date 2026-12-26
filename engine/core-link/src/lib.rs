@@ -22,7 +22,7 @@ pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale
 mod atoms;
 pub use atoms::{check_atoms, check_canvas_atoms};
 mod decorations;
-pub use decorations::check_uikit_decorations;
+pub use decorations::check_decorations;
 mod development;
 #[cfg(feature = "desktop")]
 mod dynamic_desktop;
@@ -620,10 +620,10 @@ fn link_product<const EMIT: bool>(
     };
     // The text and field paint that only this plan's own link can hold.
     let mut own = String::new();
-    if host == AdmissionHost::UIKit && plan::field_decorations(p) {
-        own += &decorations::field(p)?;
-    }
     let canvas = host == AdmissionHost::AndroidCanvas;
+    if (canvas || host == AdmissionHost::UIKit) && plan::field_decorations(p) {
+        own += &decorations::field(p, host)?;
+    }
     if (canvas || matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit))
         && plan::atom_faces(p)
     {

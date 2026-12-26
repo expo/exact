@@ -184,10 +184,11 @@ fn a_reveal_starts_at_the_side_where_its_scroller_starts() {
     scrollIntoView("card", inline="center")
     scrollIntoView("other", inline="start")
   view
-    column direction="rtl"
+    column
       button "Reveal" press=reveal testId="reveal"
-      scroll width=100 height=40 overflow-x="auto"
-        row direction="ltr" id="card" width=300 height=40
+      column direction="rtl"
+        scroll width=100 height=40 overflow-x="auto"
+          row direction="ltr" id="card" width=300 height=40
       scroll width=100 height=40 overflow-x="auto" direction="ltr"
         row direction="rtl" id="other" width=300 height=40
 "#,

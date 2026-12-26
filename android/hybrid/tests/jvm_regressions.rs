@@ -220,6 +220,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/BoundShapesTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/LayoutPanTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/AtomsTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/FieldDecorationsTest.kt"));
     let full_cp = std::env::join_paths([&android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
         kotlinc()
@@ -598,6 +599,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("ExactExternalLinkStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactGradientsStubKt.class")).unwrap();
     fs::remove_file(android.join("AtomsStubKt.class")).unwrap();
+    fs::remove_file(android.join("FieldDecorationsStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollDragsStubKt.class")).unwrap();
     fs::remove_file(android.join("PullRefreshStubKt.class")).unwrap();
@@ -1158,6 +1160,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_video_classes.join("exact/android/PullRefreshStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ExactGradientsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/AtomsStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/FieldDecorationsStubKt.class")).unwrap();
     let stub_video_facade =
         stub_video_classes.join("exact/android/ExactNativeViewHostStubKt.class");
     if stub_video_facade.exists() {
@@ -1225,6 +1228,7 @@ object PlainStubParityTest {
     );
     for suite in [
         "exact.android.BackdropBlurTest",
+        "exact.android.FieldDecorationsTest",
         "exact.android.AppHttpRequestTest",
         "exact.android.HttpTransportTest",
         "exact.android.ListPlacementTest",
