@@ -508,7 +508,7 @@ let routeHref=r=>{{{external}if(typeof r!='string'||/\\p{{Cc}}/u.test(r)||(r=r.r
 const current=()=>record??=readRecord();\
 function readRecord(){{const s=historyEntry().getState();if(!s)return {{}};if(typeof s.scope==='string'&&s.scope.startsWith(scopeKey))return s;const {{scope,router,visitState,focus,focusVisit,focusFrame,scroll,kept,at,left,...host}}=s;return host;}}\
 const routeAddress=()=>location.pathname+location.search;{open}\
-const start=current(),routeScope=start.scope||scopeKey+crypto.randomUUID();\
+const start=current(),routeScope=start.scope||scopeKey+Math.random();\
 let nav={TX_COLD_NAV_MARK};\
 if(start.router?.stack?.at(-1)?.[2]===routeAddress())nav={restore_router};\
 if(start.scope){{const at=historyEntry().index;for(const e of navigation.entries()){{const s=e.index===at?start:e.getState();const next=s?.router?.next;if(s?.scope===routeScope&&next>nav.next)nav.next=next;}}}}\
