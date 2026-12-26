@@ -153,10 +153,10 @@ pub fn compile_drawn(
 mod tests {
     use super::*;
 
-    /// The refusals of a widget with `view`, whose first line is line 5 of the file.
+    /// The refusals of a widget with `view`, whose first line is line 6 of the file.
     fn refusals(view: &str) -> Vec<(u32, String)> {
         let view = view.replace('\n', "\n    ");
-        let source = format!("type Props = {{ title: string, at: number }}\ncomponent Card\n  props title: string, at: number\n  view\n    {view}\nstyle Faint\n  opacity=0.5\ncomponent App\n  view\n    text \"App\"\n");
+        let source = format!("component Card\n  props\n    title: string\n    at: number\n  view\n    {view}\nstyle Faint\n  opacity=0.5\ntype Props = {{ title: string, at: number }}\ncomponent App\n  view\n    text \"App\"\n");
         let manifest = serde_json::json!({
             "app": {"id": "example.card", "name": "Card"},
             "widgets": [{"kind": "card", "families": ["systemSmall"], "component": "Card",
@@ -190,34 +190,34 @@ mod tests {
         for (view, line, said) in [
             (
                 "column\n  video \"clip.mp4\"",
-                6,
+                7,
                 "`video` has no snapshot drawing",
             ),
             (
                 "column\n  progress value=1 max=2",
-                6,
+                7,
                 "show the value as `text`",
             ),
             (
                 "column\n  image \"mark.png\" width=20 height=20",
-                6,
+                7,
                 "does not draw `image`",
             ),
             (
                 "column\n  text title\n    text \"bold\" font-weight=700",
-                7,
+                8,
                 "in a `row`",
             ),
-            ("text title class=\"Faint\"", 7, "`opacity` on `text`"),
+            ("text title class=\"Faint\"", 8, "`opacity` on `text`"),
             (
                 "text title padding=4",
-                5,
+                6,
                 "put it on a `column` around the text",
             ),
-            ("text title font-family=\"Papyrus\"", 5, "system's fonts"),
+            ("text title font-family=\"Papyrus\"", 6, "system's fonts"),
             (
                 "column overflow=\"hidden\"\n  text title",
-                5,
+                6,
                 "does not cut a box",
             ),
         ] {
