@@ -20,6 +20,7 @@ internal var ExactFieldHost.FieldBinding.submitAfterBatch: Boolean
     get() = false
     set(value) {}
 internal val ExactFieldHost.FieldBinding.hasMark: Boolean get() = false
+internal val ExactFieldHost.FieldBinding.started: Boolean get() = false
 internal fun ExactFieldHost.finishComposition(
     binding: ExactFieldHost.FieldBinding, end: FieldEnd? = null,
 ) = false

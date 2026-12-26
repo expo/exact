@@ -1,6 +1,7 @@
 if(row.event[0]==='compositionstart'){
-  // Chromium ends the composition of a field that an action makes read-only without an event.
-  const settle=()=>setTimeout(()=>{if(n._composition&&n.readOnly)n.dispatchEvent(new CompositionEvent('compositionend',{data:''}));});
+  n._starts=true;
+  // A browser can end the composition of a field that an action locks without an event.
+  const settle=()=>setTimeout(()=>{if(n._composition&&(n.readOnly||n.disabled))n.dispatchEvent(new CompositionEvent('compositionend',{data:''}));});
   n.addEventListener('input',settle);
   // A write to the field would end the composition, so one that the action makes waits for the end.
   const begin=e=>{

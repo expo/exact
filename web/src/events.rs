@@ -1012,11 +1012,13 @@ fn runtime_for(
             "n._composition=null",
         );
         // `run` drops the events of a field that the app has disabled since the start.
-        let deliver = choose(
-            starts,
-            "if(r.isConnected&&r.contains(n)&&!n._retired)n._events[id]?.",
-            "run",
-        );
+        let deliver = if starts {
+            format!(
+                "(n._starts?e=>{{if(r.isConnected&&r.contains(n)&&!n._retired){call}?.(e)}}:run)"
+            )
+        } else {
+            "run".to_owned()
+        };
         out.push_str(&crate::control_emission::owned(&format!(
             "if(row.event[0]==='compositionend'){{\
              const end=e=>{{if(!n._composition)return;\

@@ -1149,6 +1149,12 @@ internal class ExactFieldHost(
             }
             applyImeAndAutofill(binding, hints)
         }
+        // The keyboard need not end the composition of a field that the app locks.
+        if (FIELD_COMPOSITION && binding.started && (disabled || readonly || node.inert)) {
+            edit.clearComposingText()
+            binding.sampleComposition()
+            edit.onCompositionChanged?.invoke()
+        }
     }
 
     private fun reconcileEngineText(binding: FieldBinding, engineText: String) {

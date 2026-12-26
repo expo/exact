@@ -124,6 +124,22 @@ class CompositionTest {
         heard("start |", "end か|か")
     }
 
+    @Test fun aLockedFieldEndsItsCompositionWithoutTheKeyboard() {
+        mount()
+        val node = scene.nodes.getValue(2)
+        for (lock in intArrayOf(FLAG_DISABLED, FLAG_FIELD_READONLY)) {
+            node.flags = 0
+            fields.sync(darkMode = false)
+            field.text!!.clear()
+            sent.clear()
+            keyboard().setComposingText("か", 1)
+            heard("start |")
+            node.flags = lock
+            fields.sync(darkMode = false)
+            heard("end か|か")
+        }
+    }
+
     @Test fun eachReaderHearsOnlyItsEvent() {
         mount(readers = 2)
         keyboard().setComposingText("か", 1)

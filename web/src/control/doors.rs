@@ -30,6 +30,7 @@ pub(crate) fn cold_doors(
             && root.is_none()
             && !cold.mounted
             && !cold.edits()
+            && !cold.starts
             && !cold.submit
             && !cold.control_press
             && !cold.press_point
