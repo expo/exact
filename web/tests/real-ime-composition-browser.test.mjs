@@ -74,19 +74,29 @@ const SELECTION_CONTRACT = `component App:
   action cover:
     ask("draft", 2)
     showModal("cover")
+  action bury:
+    ask("inner", 2)
+    showModal("over")
   view:
     column:
       textarea id="draft" bind=draft aria-label="Draft" selectionchange=changed testId="draft-input"
       input id="closed" value="abc" disabled=true aria-label="Closed"
+      textarea id="styled" value="abc" markup="markdown" -exact-block-handles=true disabled=true aria-label="Styled"
       input id="covered" value="abc" display="none" aria-label="Covered"
       button "Word" press=ask("draft", 2) retainFocus=true
       button "Rest" press=ask("draft", 99) retainFocus=true
       button "Closed" press=ask("closed", 2)
+      button "Styled" press=ask("styled", 2)
       button "Covered" press=ask("covered", 2)
       button "Missing" press=ask("missing", 2)
       button "Rewrite" press=rewrite
       button "Cover" press=cover
+      dialog id="over" aria-label="Over":
+        button "Close" commandfor="over" command="close"
       dialog id="cover" aria-label="Cover":
+        input id="inner" value="abc" aria-label="Inner"
+        button "Inner" press=ask("inner", 2)
+        button "Bury" press=bury
         button "Done" commandfor="cover" command="close"
       text log testId="log"
       text changes.toString() testId="changes"
@@ -393,31 +403,37 @@ async function askForSelections(page, compose, insert) {
   expect(await page.getByTestId('changes').textContent()).toBe('1');
   await press('Rest');
   await answers('3 selected 1 3');
-  for (const [i, name] of ['Closed', 'Covered', 'Missing'].entries()) {
+  for (const [i, name] of ['Closed', 'Styled', 'Covered', 'Missing'].entries()) {
     await press(name);
     await answers(`${i + 4} unavailable -1 -1`);
   }
 
   await press('Word');
-  await answers('7 selected 1 2');
+  await answers('8 selected 1 2');
   await compose('いぬ');
   const marked = await readSelection(page);
   await press('Word');
-  await answers('8 composing -1 -1');
+  await answers('9 composing -1 -1');
   expect(await readSelection(page)).toEqual(marked);
   await insert('犬');
   await press('Word');
-  await answers('9 selected 1 2');
+  await answers('10 selected 1 2');
 
   // The next command of the turn replaces the text that was selected.
   await press('Rewrite');
-  await answers('10 selected 1 2');
+  await answers('11 selected 1 2');
   await page.getByTestId('draft-input').fill('A猫B');
   await press('Rewrite');
-  await answers('11 unavailable -1 -1');
+  await answers('12 unavailable -1 -1');
 
   await press('Cover');
-  await answers('12 unavailable -1 -1');
+  await answers('13 unavailable -1 -1');
+  await press('Inner');
+  await answers('14 selected 1 2');
+  // A second dialog covers the first.
+  await press('Bury');
+  await answers('15 unavailable -1 -1');
+  await press('Close');
   await press('Done');
 
   // A move in the page ends a composition, and the browser says so to nobody.
@@ -442,11 +458,12 @@ function readSelection(page) {
 for (const mode of MODES)
   test(`a selection answers the action that asked for it (${mode})`, async () => {
     await drive(selection[mode], askForSelections, mode);
-    // It takes the marked text for settled text, and speaks for text that is gone.
     for (const [seed, edit, wrong] of [
-      ['selection-ignores-marked-text', ["composing.has(node)&&node.matches(':focus')", 'false'], 'answered "8 selected 1 2", not "8 composing -1 -1"'],
-      ['selection-answers-late', ['now.every((value,i)=>value===held[i])', 'true'], 'answered "11 selected 1 2", not "11 unavailable -1 -1"'],
+      ['selection-in-a-disabled-editor', ['node.disabled||', ''], 'answered "5 selected 1 2", not "5 unavailable -1 -1"'],
+      ['selection-ignores-marked-text', ["composing.has(node)&&node.matches(':focus')", 'false'], 'answered "9 selected 1 2", not "9 composing -1 -1"'],
+      ['selection-answers-late', ['now.every((value,i)=>value===held[i])', 'true'], 'answered "12 selected 1 2", not "12 unavailable -1 -1"'],
       ['selection-composes-for-ever', ["composing.has(node)&&node.matches(':focus')", 'composing.has(node)'], 'answered "猫 composing -1 -1", not "猫 selected 1 2"'],
-      ['selection-behind-a-dialog', ['dialogs.length&&', 'false&&'], 'answered "12 selected 1 2", not "12 unavailable -1 -1"'],
+      ['selection-behind-a-dialog', ['dialogs.length&&', 'false&&'], 'answered "13 selected 1 2", not "13 unavailable -1 -1"'],
+      ['selection-between-dialogs', ['top?[top]:', ''], 'answered "15 selected 1 2", not "15 unavailable -1 -1"'],
     ]) await refuse(selection[mode], askForSelections, mode, seed, [edit], wrong);
-  }, 60_000);
+  }, 120_000);

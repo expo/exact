@@ -2,18 +2,19 @@ import UIKit
 
 extension SessionView {
   // A plan that names an action with `then=` links the concrete overload.
-  @inline(__always) fileprivate func answerSelection<T>(_: T, _: UInt32, _: String) {}
+  @inline(__always) fileprivate func answerSelection<T>(_: T, _: ArraySlice<(UInt32, UInt32)>) {}
 
   func selectRange(_ batch: ArraySlice<(UInt32, UInt32)>) {
     let words = batch.suffix(7)
     guard words.lazy.map({ $0.0 }).elementsEqual(67...73) else { return }
-    let outcome = applyRange(words)
     if let (kind, ticket) = batch.first, kind == 102 {
-      answerSelection(ticket, words[words.startIndex].1, outcome)
+      answerSelection(ticket, words)
+    } else {
+      _ = applyRange(words)
     }
   }
 
-  private func applyRange(_ words: ArraySlice<(UInt32, UInt32)>) -> String {
+  func applyRange(_ words: ArraySlice<(UInt32, UInt32)>) -> String {
     let i = words.startIndex
     let id = words[i].1
     guard words[i + 6].1 == 0,

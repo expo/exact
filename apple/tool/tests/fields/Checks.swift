@@ -728,6 +728,10 @@ final class FieldChecks {
     await expect("unlocked") { note.isEditable }
     note.becomeFirstResponder()
     await ask("Cover", gone, "a note behind a dialog")
+    let kept = NSRange(location: 0, length: 1)
+    select(note, kept)
+    await ask("Word", gone, "a note under the open dialog")
+    check(note.selectedRange == kept, "moved \(note.selectedRange) under a dialog")
   }
 
   private func finish() {

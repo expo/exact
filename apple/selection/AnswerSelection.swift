@@ -2,7 +2,8 @@ import UIKit
 
 extension SessionView {
   // The parameters are concrete so that this overload outranks the stub of FieldRangeUIKit.
-  func answerSelection(_ ticket: UInt32, _ id: UInt32, _ outcome: String) {
+  func answerSelection(_ ticket: UInt32, _ words: ArraySlice<(UInt32, UInt32)>) {
+    let id = words[words.startIndex].1
     let read = { @MainActor [weak self] () -> FieldReading in
       // For the field that has the focus, `focusEditor` only checks that it can keep it.
       guard let self, let generation = self.snapshot?.node(id)?.generation,
@@ -12,6 +13,8 @@ extension SessionView {
       guard field.markedTextRange == nil else { return .composing }
       return .holds(generation: generation, text: field.textInputText, range: range)
     }
+    // A field that cannot answer keeps its selection.
+    let outcome = read() == .unavailable ? "unavailable" : applyRange(words)
     SelectionResult.answer(outcome, read) { [weak self] value in
       guard let self, self.session != nil else { return true }
       guard let scene = self.snapshot, let root = scene.order.first,

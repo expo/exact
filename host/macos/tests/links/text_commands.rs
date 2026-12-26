@@ -87,8 +87,9 @@ fn macos_answers_a_selection_only_for_a_plan_that_names_an_action() {
     last = outcome
   action apply:
     setSelectionRange("item", 1, 2{then})
+    scrollIntoView("item")
   view:
-    column:
+    scroll height=100:
       button press=apply:
         text last
       input id="item" value="text" aria-label="Edit"
@@ -100,6 +101,9 @@ fn macos_answers_a_selection_only_for_a_plan_that_names_an_action() {
         let (_, swift) = emit_links(&selected);
         assert_eq!(swift.matches("func answerMacSelection(").count(), 1);
         assert_eq!(swift.contains("enum SelectionResult"), linked);
+        // The answer to a reveal is another matter.
+        assert!(selected.scroll && selected.reveal);
+        assert!(!swift.contains("final class RevealResults"));
         let refused = |origin| {
             exact_macos::admit_plan(&plan, dir.path(), origin).is_err_and(|refusals| {
                 let key = Some("command.setSelectionRange.then");

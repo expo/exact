@@ -8,28 +8,28 @@ function selectionThen(after){
   call[0]=answerSelection;
   call[1]=[call[1],after];
 }
-// The field with its text and selection, or the outcome of a call that cannot select in it.
-function readSelection(id,key){
-  let held='unavailable';
-  focusById(id,key,node=>{
-    // A modal dialog makes the rest of the page inert without an attribute.
-    const dialogs=[...r.querySelectorAll('dialog:modal')];
-    if(node.selectionStart==null||node.matches(':disabled')||!node.checkVisibility({visibilityProperty:true})||dialogs.length&&!dialogs.some(dialog=>dialog.contains(node)))return;
-    held=composing.has(node)&&node.matches(':focus')?'composing':[node,node.value,node.selectionStart,node.selectionEnd];
-  });
-  return held;
+// The text and selection of a field, or the outcome of a call that cannot select in it.
+function readSelection(node){
+  // A modal dialog makes the rest of the page inert without an attribute. The one on top has the focus.
+  const top=document.activeElement?.closest('dialog:modal'),dialogs=top?[top]:[...r.querySelectorAll('dialog:modal')];
+  // The field of a styled editor is a `div`, which never matches `:disabled`.
+  if(node?.selectionStart==null||node.disabled||node.matches(':disabled')||node.closest('[inert],[aria-hidden="true"]')||!node.checkVisibility({visibilityProperty:true})||dialogs.length&&!dialogs.some(dialog=>dialog.contains(node)))return 'unavailable';
+  return composing.has(node)&&node.matches(':focus')?'composing':[node.value,node.selectionStart,node.selectionEnd];
 }
 function answerSelection([call,after],key){
   const refused=held=>typeof held==='string';
-  let held=readSelection(call[1],key);
+  let field;
+  focusById(call[1],key,node=>{field=node;});
+  let held=readSelection(field);
   if(!refused(held)){
     elementCommand(call,key);
-    held=readSelection(call[1],key);
+    held=readSelection(field);
   }
-  // The other commands of the turn run first, and one of them can change the field again.
+  // The other commands of the turn run first, and one of them can change the field again. After
+  // the turn its id can also name the field of another page.
   queueMicrotask(()=>{
-    const now=refused(held)?held:readSelection(call[1],key);
+    const now=refused(held)?held:readSelection(field);
     const kept=!refused(now)&&now.every((value,i)=>value===held[i]);
-    turn(after(kept?'selected':refused(now)?now:'unavailable',...(kept?now.slice(2):[-1,-1])));
+    turn(after(kept?'selected':refused(now)?now:'unavailable',...(kept?now.slice(1):[-1,-1])));
   });
 }
