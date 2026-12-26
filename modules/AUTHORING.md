@@ -3013,24 +3013,25 @@ Let each row answer for itself. Add a second view to `module.contract`.
     prop selected: bool
 ```
 
-Import it with `use article-selection, article-row from "local/library"` and
-let it fill each row. The row itself cannot be positioned, so the view goes
+Let it fill each row. The row itself cannot be positioned, so the view goes
 into a positioned box inside the row.
 
 ```contract
-use article-row from "local/library"
+use article-selection, article-row from "local/library"
 
 component App:
   state articles: string[100] = ["A", "B", "C"]
   state selected: string[100]? = some([])
   derive keys = match selected { case some(ids) => ids, case none => [] }
   view:
-    list virtualized=true bind=selected height=290 estimated-item-height=48:
-      for article in articles key=article:
-        button padding=0:
-          column position="relative" padding=14:
-            text article
-            article-row article=article selected=keys.includes(article) position="absolute" inset=0 pointer-events="none"
+    column position="relative":
+      list virtualized=true bind=selected height=290 estimated-item-height=48:
+        for article in articles key=article:
+          button padding=0:
+            column position="relative" padding=14:
+              text article
+              article-row article=article selected=keys.includes(article) position="absolute" inset=0 pointer-events="none"
+      article-selection keys=keys position="absolute" inset=0 pointer-events="none"
 ```
 
 In `Library.swift`, add `Row.tag: Row.factory { _, events in Row(events: events) }`
@@ -3064,7 +3065,8 @@ private final class Row: LocalLibrary_ArticleRow {
 The rectangle and the bounds are in the coordinates of the row's own view, so
 they stay right when the list scrolls or a row changes its height. The list
 keeps some rows ready outside the screen. They answer only if the rectangle
-reaches them.
+reaches them. If the system asks for the selection and a rectangle at once, a
+selected row in the rectangle is in the answer twice, once from each view.
 
 On iOS, `bind` on a list needs a standalone app, so
 [build one from a clone of Exact](https://exact.expo.dev/docs/platforms/ios#build-a-standalone-simulator-app)

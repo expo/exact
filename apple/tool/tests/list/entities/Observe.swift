@@ -31,11 +31,17 @@ final class Observe: XCTestCase {
     expectVisible("C")
     let wide = app.buttons["C"].frame
     app.buttons["Resize"].tap()
+    // B wraps, so C also moves.
+    let narrow = NSPredicate { row, _ in
+      let frame = (row as! XCUIElement).frame
+      return frame.minY > wide.minY && frame.width < wide.width
+    }
+    wait(for: [expectation(for: narrow, evaluatedWith: app.buttons["C"])], timeout: 5)
     expect("A", at: 0)
     expectVisible("C")
-    let narrow = app.buttons["C"].frame
-    XCTAssertTrue(narrow.minY > wide.minY && narrow.width < wide.width, "B did not wrap")
     app.buttons["Resize"].tap()
+    let back = NSPredicate { row, _ in (row as! XCUIElement).frame == wide }
+    wait(for: [expectation(for: back, evaluatedWith: app.buttons["C"])], timeout: 5)
     app.buttons["C"].tap()
     expectVisible("C", selected: true)
     app.buttons["C"].tap()

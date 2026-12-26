@@ -23,7 +23,7 @@ final class Probe: LocalProbe_EntityProbe {
     guard #available(iOS 18.4, macOS 15.4, *) else { throw CancellationError() }
     var root: ExactNativeView = anchor
     while let parent = root.superview { root = parent }
-    let selected = elements(in: root) { _ in .selected }
+    let selected = elements(in: root) { _ in .selected }.filter(\.1.state.isSelected)
     let visible = elements(in: root) { [anchor] in
       .visible(rect: $0.convert(anchor.bounds, from: anchor))
     }
