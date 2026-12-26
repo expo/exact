@@ -146,7 +146,11 @@ impl SwiftFiles for Vec<PathBuf> {
     }
 
     fn element_actions(&mut self) {
-        let writers = ["AccessActions.swift", "ReorderGesture.swift", "SwipeActions.swift"];
+        let writers = [
+            "AccessActions.swift",
+            "ReorderGesture.swift",
+            "SwipeActions.swift",
+        ];
         let writes = self.iter().any(|f| writers.iter().any(|w| f.ends_with(w)));
         self.swift(writes, "accessibility/ElementActions");
     }
