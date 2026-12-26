@@ -575,6 +575,9 @@ mod inset_work;
 #[path = "navigation/late_scroll.rs"]
 mod late_scroll;
 
+#[path = "navigation/title_growth.rs"]
+mod title_growth;
+
 #[test]
 #[ignore = "compares tab stacks and resource content on an owned simulator"]
 fn selected_tab_content_matches_independent_uikit_stacks() -> Result<()> {
@@ -659,8 +662,8 @@ const MODAL_PRESENT_SEEDS: &[(&str, &str, &str, &str)] = &[
 const MODAL_CHAIN_SEEDS: &[(&str, &str, &str, &str)] = &[
     (
         "chain-loses-fullscreen-window",
-        "      if let window = navigation[group]?.viewIfLoaded?.window { return window }\n",
-        "      if navigation[group] != nil { return nil }\n",
+        "    order.reversed().lazy.compactMap { self.navigation[$0]?.viewIfLoaded?.window }.first\n",
+        "    order.last.flatMap { navigation[$0]?.viewIfLoaded?.window }\n",
         "fullscreen feedback lost its session window",
     ),
     (
@@ -887,10 +890,11 @@ fn pushed_list_opens_at_the_top_below_the_bar() -> Result<()> {
         ("pushed-inset", inset.as_str(), 6.),
     ] {
         check_scroll_clearance(name, source, "--pushed-list", |row| {
-            let card = &row["geometry"][1];
-            assert!(card["nativeCard"].is_number(), "{row}");
+            let readings = row["geometry"].as_array().unwrap();
+            let with = |key: &str| readings.iter().find(|r| !r[key].is_null()).unwrap();
+            let card = with("nativeCard");
             assert_eq!(card["listStart"].as_f64(), Some(start), "{row}");
-            let panel = &row["geometry"][2];
+            let panel = with("respectsMinimum");
             assert_eq!(panel["respectsMinimum"], start == 0., "{row}");
             if start != 0. {
                 assert_eq!(panel["card"].as_f64(), Some(0.), "{row}");

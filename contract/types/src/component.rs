@@ -990,7 +990,7 @@ fn refine_element_handlers(
                 }
                 let event = contract_syntax::typed_event(&a.name, payload_control);
                 let mut payload = match a.name.as_str() {
-                    "navigate" if event == "framenavigate" => vec![],
+                    _ if matches!(event, "framenavigate" | "framemessage") => vec![],
                     "change" | "input" if bound_type => vec![],
                     "change" | "input" if checkbox => vec![Ty::Bool],
                     "change" | "input" if range => vec![Ty::Number],
@@ -1030,21 +1030,25 @@ fn refine_element_handlers(
                     let fits = ct.actions[ai].len() == n
                         && match &ct.actions[ai][n - 1] {
                             Ty::Unknown => true,
-                            Ty::Record(r) => r == record,
+                            Ty::Record(r) => crate::event_hands(event, r),
                             _ => false,
                         };
                     if fits
-                        && matches!(event, "dblclick" | "panrelease")
+                        && matches!(event, "dblclick" | "panrelease" | "hover" | "imageload")
                         && shapes.declared.contains(record)
                     {
                         return err(
                             "type-handler-payload",
-                            format!("`{event}` supplies the built-in `{record}`. Please rename the app's `{record}` type to read the event, or omit the event parameter."),
+                            format!("`{}` supplies the built-in `{record}`. Please rename the app's `{record}` type to read the event, or omit the event parameter.", a.name),
                             a.span,
                         );
                     }
                     if fits {
-                        payload.push(Ty::Record(record.into()));
+                        let last = &ct.actions[ai][n - 1];
+                        payload.push(match last {
+                            Ty::Unknown => Ty::Record(record.into()),
+                            _ => last.clone(),
+                        });
                     }
                 }
                 let counted = args.len() + payload.len() == ct.actions[ai].len();

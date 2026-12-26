@@ -23,8 +23,9 @@ pub mod test_permission;
 
 mod apple;
 pub use apple::{
-    apple_access, apple_provider, check_ios_background, ios_background_audio, ios_calls_requested,
-    requests_background_audio, AppleAccess, AppleAccessError, AppleProvider, LAUNCH,
+    apple_access, apple_provider, check_ios_background, icloud_container, ios_background_audio,
+    ios_calls_requested, ios_entitlements, requests_background_audio, signs_entitlements,
+    AppleAccess, AppleAccessError, AppleProvider, CLOUDKIT, LAUNCH,
 };
 mod info_keys;
 pub use info_keys::info_keys;
@@ -159,9 +160,11 @@ pub fn native_packages(plan: &exact_plan::Plan) -> Result<BTreeMap<&str, &str>, 
 
 /// Both app-owned packages and linked standard providers use this namespace.
 pub fn provider_ids(plan: &exact_plan::Plan) -> impl Iterator<Item = &str> {
+    // The view and the calls of one provider are two extensions.
+    let mut seen = BTreeSet::new();
     plan.package_extensions()
         .into_values()
-        .filter(|id| id.starts_with("local/"))
+        .filter(move |id| id.starts_with("local/") && seen.insert(*id))
 }
 
 pub const PUSH_REQUIREMENT: &str = "requires notifications.push";
@@ -195,13 +198,20 @@ pub fn permits_temporary_files(manifest: &Value, name: &str) -> bool {
         "fs.write" => Operation::FsWrite { path },
         _ => return false,
     };
-    let mut lines = manifest["grants"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str);
-    lines
+    grant_lines(manifest)
         .any(|line| !line.contains('\n') && GrantSet::parse(line).is_ok_and(|g| g.permits(&access)))
+}
+
+/// Whether the app grants this capability. The CloudKit line can name a container.
+pub fn approves(manifest: &Value, name: &str) -> bool {
+    grant_lines(manifest).any(|line| {
+        line == name || (name == apple::CLOUDKIT && line.split_whitespace().next() == Some(name))
+    })
+}
+
+fn grant_lines(manifest: &Value) -> impl Iterator<Item = &str> {
+    let lines = manifest["grants"].as_array().into_iter().flatten();
+    lines.filter_map(Value::as_str)
 }
 
 fn approved_capability<'a>(
@@ -212,10 +222,7 @@ fn approved_capability<'a>(
     let GrantSpec::Capability { name } = grant else {
         return Err(format!("{id} requires an unsupported scoped grant"));
     };
-    if !manifest["grants"]
-        .as_array()
-        .is_some_and(|items| items.iter().any(|v| v == name))
-    {
+    if !approves(manifest, name) {
         return Err(format!(
             "Add {name} to app.json grants before selecting {id}"
         ));
@@ -938,6 +945,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | location::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
+            | scanner::PACKAGE_ID
             | translation::PACKAGE_ID => Some((name, id)),
             media::PACKAGE_ID if media::VIDEO_CALLS.contains(&name) => Some((name, id)),
             _ => None,
@@ -984,6 +992,7 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
                 matches!(target, "ios" | "android")
             }
             (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
+            (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "web"),
             (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
                 matches!(target, "ios" | "macos")
             }

@@ -7,7 +7,7 @@ use crate::route_scroll::{client, private_paths, scalar_session, scroll_kinds, s
 use crate::{
     active::{events::replace_once, reached, single_visit, visit_row},
     census::Census,
-    diagnostic::{invalid, unsupported},
+    diagnostic::unsupported,
     plan::Plan,
     projection::{nodes, props, Page},
 };
@@ -376,6 +376,13 @@ fn document_path(url: &str) -> String {
     }
 }
 
+/// An address deeper than every route, for the document of the `notfound` route.
+fn unmatched_address(plan: &Plan) -> String {
+    let depth = |r: &RoutesRow| plan.str(r.pattern).split('/').count();
+    let deepest = plan.routes.iter().map(depth).max().unwrap_or_default();
+    "/__exact_notfound".repeat(deepest + 1)
+}
+
 /// `written`: the compiler wrote the `notfound` route (LLP 1116.009 D2), so
 /// the app has no `notfound` line to add `render=build` to yet.
 fn notfound_refusal(written: bool) -> Box<exact_diag::Diagnostic> {
@@ -406,21 +413,7 @@ pub(crate) fn literal_documents(
             if !build {
                 return Err(notfound_refusal(written_notfound));
             }
-            let mut missing = "/__exact_notfound".to_string();
-            while plan
-                .routes
-                .iter()
-                .any(|r| !r.notfound && plan.str(r.pattern) == missing)
-            {
-                missing.push('_');
-            }
-            if routes.iter().any(|(_, file)| file == "404.html") {
-                return Err(invalid(
-                    "The notfound route repeats an output",
-                    "Declare one notfound route",
-                ));
-            }
-            routes.push((missing, "404.html".into()));
+            routes.push((unmatched_address(plan), "404.html".into()));
             continue;
         }
         if crate::static_pages::is_static_pages_route(plan, route) {
@@ -438,20 +431,30 @@ pub(crate) fn literal_documents(
                 "Declare a literal path with render=build",
             ));
         }
-        let file = document_path(url);
-        if routes.iter().any(|(_, f)| *f == file) {
-            return Err(invalid(
-                format!("Route {url} repeats an output"),
-                "Give each route a unique path",
-            ));
-        }
-        routes.push((url.to_string(), file));
+        routes.push((url.to_string(), document_path(url)));
     }
     Ok(routes)
 }
 
 fn all_render(plan: &Plan, policy: RenderPolicy) -> bool {
     plan.routes.iter().all(|r| r.render == policy)
+}
+
+/// The declared redirects, for the server that reads `routes.json`.
+pub(crate) fn redirect_rows<'a>(plan: &'a Plan) -> impl Iterator<Item = serde_json::Value> + 'a {
+    plan.redirects.iter().filter_map(|rd| {
+        let target = plan.routes.get(rd.to_route.0 as usize)?;
+        let mut row = json!({
+            "pattern": plan.str(rd.from_pattern),
+            "redirect": plan.str(target.pattern),
+            "status": rd.status,
+        });
+        let param_map = plan.str(rd.param_map);
+        if !param_map.is_empty() {
+            row["param_map"] = json!(param_map);
+        }
+        Some(row)
+    })
 }
 
 pub(crate) fn documents(plan: &Plan, exact_paths: bool, written_notfound: bool) -> DocumentResult {
@@ -495,13 +498,7 @@ pub(crate) fn documents(plan: &Plan, exact_paths: bool, written_notfound: bool) 
             if r.render != RenderPolicy::Build && !joined(plan) {
                 return Err(notfound_refusal(written_notfound));
             }
-            let depth = plan
-                .routes
-                .iter()
-                .map(|r| plan.str(r.pattern).split('/').count())
-                .max()
-                .unwrap();
-            documents.push(("/__exact_notfound".repeat(depth + 1), "404.html".into()));
+            documents.push((unmatched_address(plan), "404.html".into()));
             continue;
         }
         let parameter = codec::parameterized(pattern);
@@ -531,20 +528,7 @@ pub(crate) fn documents(plan: &Plan, exact_paths: bool, written_notfound: bool) 
         documents.push((sample, document.clone()));
         rows.push(json!({"pattern":pattern,"document":document}));
     }
-    for rd in &plan.redirects {
-        if let Some(target) = plan.routes.get(rd.to_route.0 as usize) {
-            let param_map = plan.str(rd.param_map);
-            let mut row = json!({
-                "pattern": plan.str(rd.from_pattern),
-                "redirect": plan.str(target.pattern),
-                "status": rd.status,
-            });
-            if !param_map.is_empty() {
-                row["param_map"] = json!(param_map);
-            }
-            rows.push(row);
-        }
-    }
+    rows.extend(redirect_rows(plan));
     if shell {
         documents.push(("/".into(), "index.html".into()));
         shells.insert("index.html".into());
@@ -775,64 +759,41 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         page.activation = script;
         return Ok(());
     }
-    let mut js = format!(
-        "{}const r=document.currentScript.parentElement;{}",
-        crate::expr::SCRIPT_START,
-        prelude(plan, page.covered, split::active(plan, census),)
-    );
-    let reads_depth = reached(plan).depth;
     let own = census.embed.as_ref().map(|embed| embed.history);
-    let [open, fragment, stamp, follow] = own.map_or_else(
-        || {
-            [
-                "try{const d=routeURL(location.pathname+location.search,true);",
-                "location.hash.slice(1)",
-                "if(location.pathname+location.search!==d.url)history.replaceState(history.state,'',d.url+location.hash);",
-                "addEventListener('hashchange',()=>{nav[5]=location.hash.slice(1);patch(r,view());});",
-            ]
-            .map(String::from)
-        },
-        crate::route_embed::own_address,
-    );
-    js.push_str("let nav;const routeTop=()=>nav;");
-    js.push_str(&open);
-    js.push_str("let depth=0,row=d.row;");
-    if reads_depth && plan.facts.route_options.reserve_literals {
-        js.push_str(ROUTE_ANCESTOR);
-        js.push_str("while(row.parent!==null){row=routeRows[row.parent];if(routeAncestor(row,d.params))depth++;}");
-    } else {
-        js.push_str("while(row.parent!==null){depth++;row=routeRows[row.parent];}");
-    }
-    js.push_str("nav=[d.row.notfound?1:depth,d.row.name,d.url,routeRows.find(r=>!r.notfound&&r.parent===null).name,paramNames.map(n=>d.params[n]),");
-    js.push_str(&fragment);
-    js.push_str("];");
-    js.push_if(reads_depth && own.is_none(), "var ");
-    js.push_if(reads_depth, "visitCount=d.row.notfound||d.ctx?2:depth+1;");
-    js.push_str(&stamp);
-    js.push_str("}catch(refusal){r.textContent=JSON.stringify(refusal);return;}const k='';");
-    if expanded(plan) {
-        js=js.replace("let nav;", "const roots=routeRows.filter(r=>!r.notfound&&r.parent===null);let nav;")
-            .replace("d.row.notfound?1:depth", "d.row.notfound?roots.length:depth?roots.length+depth-1:roots.findIndex(r=>r.name===row.name)")
-            .replace("routeRows.find(r=>!r.notfound&&r.parent===null).name", "(row.notfound?roots[0]:row).name");
-    }
-    let helper = if plan
-        .regions
-        .iter()
-        .any(|r| r.kind == exact_plan::RegionKind::Each)
-    {
-        "function each("
-    } else {
-        "function patch("
-    };
+    let hash =
+        "addEventListener('hashchange',()=>{nav[5]=location.hash.slice(1);patch(r,view());});";
+    let own_location = || ["", "", "", hash].map(String::from);
+    let [open, fragment, stamp, follow] =
+        own.map_or_else(own_location, crate::route_embed::own_address);
+    let reads_depth = reached(plan).depth;
+    let choices = [
+        ("own", own.is_none()),
+        (
+            "reserved",
+            reads_depth && plan.facts.route_options.reserve_literals,
+        ),
+        ("depth", reads_depth),
+        ("tabs", expanded(plan)),
+    ];
+    let mut js = crate::expr::SCRIPT_START.to_owned();
+    js.push_script(&select(include_str!("route-page.js"), &choices));
+    // The prelude holds text that the author wrote, so it comes in last.
+    let mut js = js
+        .replace("/*route.ancestor*/", ROUTE_ANCESTOR)
+        .replace("/*embed.open*/", &open)
+        .replace("/*embed.fragment*/", &fragment)
+        .replace("/*embed.stamp*/", &stamp)
+        .replace(
+            "/*prelude*/",
+            &prelude(plan, page.covered, split::active(plan, census)),
+        );
+    let mut regions = plan.regions.iter();
+    let repeats = regions.any(|r| r.kind == exact_plan::RegionKind::Each);
+    let helper = choose(repeats, "function each(", "function patch(");
     let template = crate::resource::runtime(false, false, true);
-    let runtime = template
-        .split_once(helper)
-        .unwrap()
-        .1
-        .split_once("r.exact=")
-        .unwrap()
-        .0;
-    let mut runtime = format!("{helper}{runtime}").replace("node.onclick=row.press||null;", "");
+    let runtime = &template[template.find(helper).unwrap()..];
+    let runtime = runtime.split_once("r.exact=").unwrap().0;
+    let mut runtime = runtime.replace("node.onclick=row.press||null;", "");
     // No visit of this page gives an element a tab index.
     if crate::active::takes_focus(plan) {
         let embedded = census.fragment.is_some() || census.embed.is_some();
@@ -1183,9 +1144,6 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "startup", options.startup);
     let source = select_template(&source, "refresh", requests::refreshable(plan));
     let mut source = select_template(&source, "hydrate", options.hydrate);
-    if plan.facts.development {
-        source.patch("crypto.randomUUID()", crate::mutation::PREVIEW_ID)?;
-    }
     let sweep = !options.deferred_local && crate::mutation::order_route_gates(plan, &mut source)?;
     let esm = crate::app_data::esm::enabled(plan);
     let esm_sweep = esm && crate::mutation::repeat_page_gates(plan);

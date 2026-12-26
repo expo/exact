@@ -1,6 +1,6 @@
 use super::*;
 
-fn run(app: &Path, script: &str, expected: &str) {
+pub(super) fn run(app: &Path, script: &str, expected: &str) {
     std::fs::write(app.join("app.test.contract"), script).unwrap();
     let out = exact_test(app, "app.test.contract");
     assert_eq!(out.text, expected, "{:?}", out.findings);
@@ -375,7 +375,7 @@ test "A bad value ends the stream":
 }
 
 /// An app with `contract` and a local module that has the stream `samples`.
-fn meter(contract: &str) -> Dir {
+pub(super) fn meter(contract: &str) -> Dir {
     let dir = Dir::fresh().unwrap();
     std::fs::create_dir_all(dir.0.join("modules/meter/apple")).unwrap();
     for (name, text) in [
@@ -584,6 +584,48 @@ test "A test after it":
         "{failed:?}"
     );
     assert!(failed[1].1.is_empty(), "{failed:?}");
+}
+
+#[test]
+fn streams_whose_open_actions_open_each_other_fail_the_test() {
+    let dir = meter(
+        r#"type Message = { text: string }
+source left() -> Message:
+  url "https://chat.example/left"
+source right() -> Message:
+  url "https://chat.example/right"
+component Meter:
+  state other = false
+  resource one = left() when !other as shape Message else empty()
+  resource two = right() when other as shape Message else empty()
+  action opened:
+    other = !other
+  action received:
+    other = other
+  view:
+    text `${one.text} ${two.text}`
+"#,
+    );
+    let app = &dir.0;
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"test.meter","name":"Meter"},"packages":["local/meter"],
+        "event_streams":{"one":{"on_open":"opened","on_event":"received"},
+        "two":{"on_open":"opened","on_event":"received"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.test.contract"),
+        r#"test "Each opens the other":
+  answer events "one" with []
+  answer events "two" with []
+  clock +1
+"#,
+    )
+    .unwrap();
+    let failed = failures(&exact_test(app, "app.test.contract"));
+    let limit = "Streams started more than 1000 times";
+    assert!(failed[0].1[0].contains(limit), "{failed:?}");
 }
 
 /// `share` cannot be computed once `ratio` is zero, so a callback that writes zero refuses.

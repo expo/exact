@@ -203,7 +203,7 @@ struct Probe {
     let retained = button.menu!.children.first as! UIAction
     precondition(button.configurationUpdateHandler != nil)
     button.accessibilityValue = "Tall"
-    host.resetRecycledSelect(button)
+    button.removeOptions()
     precondition(button.accessibilityValue == nil, "a reused select kept the name of an option")
     button.sendAction(retained)
     precondition(button.menu == nil && !button.changesSelectionAsPrimaryAction)
@@ -386,7 +386,7 @@ struct Probe {
     host.take()
     check("Pear", ["other", "other", "pear", "other"])
     pick("Other")
-    host.resetRecycledSelect(button)
+    button.removeOptions()
     scene.titles[2] = "Granny Smith"
     host.syncSelectFace(1)
     let replacement = button.menu

@@ -243,7 +243,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
         };
         #[cfg(not(exact_core_no_std))]
-        if !apple && host != AdmissionHost::Portable && presentation::swipe_group(p, &b).is_some() {
+        if !apple && host != AdmissionHost::Portable && presentation::authored_swipe_group(p, &b) {
             emit("value.SwipeActions");
         }
         missing_typography |= !missing_typography
@@ -303,12 +303,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             emit(&format!("value.{key}"));
         }
         #[cfg(not(exact_core_no_std))]
-        if apple
+        let refused_transition = apple
             && matches!(key.as_str(), "style.transition" | "style.layout_transition")
-            && styles.is_none_or(|s| !presentation::transition_supported(p, &b, host, s.parse))
-        {
-            emit(&format!("value.{key}"));
-        }
+            && styles.is_none_or(|s| !presentation::transition_supported(p, &b, host, s.parse));
         let style = rule.and_then(Lower::style);
         // A style row nothing lowers asks no style link of its product.
         let lowered = b.kind == BindingKind::Style && !matches!(rule, Some(Lower::Metadata));
@@ -329,6 +326,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         let mut c = CheckedBinding {
             rule_idx,
             written: b.written,
+            #[cfg(not(exact_core_no_std))]
+            refused_transition,
+            #[cfg(not(exact_core_no_std))]
+            svg_transition: apple && key == "style.transition" && presentation::names_svg(p, &b),
             ..Default::default()
         };
         let mut closed = false;
@@ -524,6 +525,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             styled && b.is_style(StyleId::FlexDirection) && sites::reverses_scroll(p, &b);
         c.node_check |= c.reverse_scroll
             || c.check_press_target
+            || c.refused_transition
+            || c.svg_transition
             || c.refused_axis.is_some()
             || selected::needs_node_check::<SELECT>(&b, rule, c.computed);
         next += 1;
@@ -599,10 +602,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         || has_prop(PropId::ReachMargin);
     let fixed_children = |i: usize, count| children[i] == count;
     let is_leaf = |i| fixed_children(i, 0);
+    // Android draws a native button's caption by the button's own alignment and direction.
+    let directed_buttons = host == AndroidCanvas;
     let control_ancestors = (SELECT & BOUND_STYLE != 0
         && has_computed
         && (has_style(StyleId::Direction) || has_style(StyleId::Appearance)))
-    .then(|| computed::control_ancestors(p))
+    .then(|| computed::control_ancestors(p, directed_buttons))
     .unwrap_or_default();
     let mut region_span = None;
     let mut in_region = |n| {
@@ -622,11 +627,13 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     opt_outs.preview = preview;
     let leaf = |id: NodesId| is_leaf(id.0 as usize);
     let hidden_content = opt_outs.mounts.hidden_content(&leaf);
-    let filters = filters.filter(|_| (styled || controls()) && host == UIKit);
+    let filters =
+        filters.filter(|_| (styled || controls()) && matches!(host, UIKit | AndroidCanvas));
     let has_semantic_tag = words && has_prop(PropId::SemanticTag);
     let has_refreshing = has_prop(PropId::Refreshing);
     let has_submit = lookup("handlers.event.submit").is_some();
     let has_error = lookup("handlers.event.error").is_some();
+    let surfaces = cfg!(any(not(exact_core_product), exact_apple_world)) && apple;
     let reports = AUDIO_REPORTS && (apple || host == AndroidCanvas);
     let no_images = reports && !apple && !IMAGE_NODES && SELECT & links.property_mask & IMAGES == 0;
     #[cfg(feature = "desktop-audio")]
@@ -668,7 +675,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 let b = binding(id);
                 b.computed
                     && match rules.by_index(b.rule_idx).1.and_then(Lower::style) {
-                        Some(P::DIRECTION) => true,
+                        Some(P::DIRECTION) => !(directed_buttons && sites::button(p, &n)),
                         Some(P::APPEARANCE) => matches!(
                             NodeType::from_wire(n.node_type),
                             Some(NodeType::Control | NodeType::Pressable | NodeType::TextInput)
@@ -710,6 +717,16 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             let is_text = matches!(lookup(&key), Some(Lower::Node(k)) if k.is_text());
             (catalog::name(catalog::NODES, n.node_type.into()), is_text)
         });
+        if cfg!(not(exact_core_product))
+            && matches!(host, UIKit | AppKit)
+            && name == Some("Image")
+            && runs::in_text(&opt_outs.mounts, &n)
+            && !runs::run_symbol(p, &n)
+        {
+            let key = "nodes.image-in-text";
+            site(AdmissionSite::Node(node_id), key);
+            a.count_str(key, 1, true);
+        }
         node_counts[n.node_type as usize] += 1;
         arm_nodes += usize::from(n.arm.is_some());
         surface_nodes += usize::from(n.surface.is_some());
@@ -787,6 +804,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.contextmenu-conditional")
                 }
+                E::Hover
+                    if !matches!(host, UIKit | AppKit)
+                        && p.takes_record(core::iter::once(p.handler(id)), 1, |_| true) =>
+                {
+                    Some("handlers.hover-event")
+                }
                 E::Drop if !node_bindings(p, &n).any(|b| b.is_prop(PropId::DropAccept)) => {
                     Some("handlers.drop-target")
                 }
@@ -797,6 +820,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 E::Selectionchange if uikit && !native_tables::editor(p, &n, Site::SELECTION) => {
                     Some("handlers.selectionchange-target")
                 }
+                // UIKit reports the search of a header, and no popover.
+                E::Toggle if uikit && name != Some("TextInput") => Some("handlers.toggle-target"),
                 E::Submit
                     if has_submit
                         && name != Some("NativeView")
@@ -826,6 +851,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     *a.missing.entry("handlers.event.error".into()).or_default() += 1;
                     None
                 }
+                // An app's surface can fail. The Apple tool refuses the handler of other canvases.
+                E::Error if surfaces && n.surface.is_some() => None,
                 E::Error if has_error && name != Some("Image") && !listening && !player => {
                     Some("handlers.error-target")
                 }
@@ -1016,6 +1043,13 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             {
                 mark(location, "value.style.press_haptic", true);
             }
+            #[cfg(not(exact_core_no_std))]
+            // The vector catalogue checks the lists on the elements of a drawing.
+            if !sites::in_svg(&n)
+                && (checked.refused_transition || checked.svg_transition && name != Some("Svg"))
+            {
+                mark(AdmissionSite::Binding(id), &format!("value.{bname}"), true);
+            }
             if checked.reverse_scroll && matches!(name, Some("ScrollView" | "List")) {
                 mark(location, ReverseScroll.key(), true);
             }
@@ -1063,6 +1097,21 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             {
                 mark(location, "value.style.transform_origin", true);
             }
+            // The label that paints the box of a run draws solid edges only.
+            if cfg!(not(exact_core_product))
+                && matches!(host, UIKit | AppKit)
+                && rule
+                    .and_then(Lower::style)
+                    .is_some_and(|style| style.border_style_side().is_some())
+                && !matches!(
+                    b.direct_text(p),
+                    Some("none" | "hidden" | "solid" | "inset")
+                )
+                && name == Some("Text")
+                && runs::in_text(&opt_outs.mounts, &n)
+            {
+                mark(location, "value.style.border_style-run", true);
+            }
             // A container declaration needs inherited invalidation on all its symbol descendants.
             if name != Some("Image")
                 && (b.is_style(StyleId::SymbolRendering) || b.is_style(StyleId::SymbolPalette))
@@ -1105,7 +1154,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 && opt_out(&b) == Some(false)
                 && !(uikit
                     && links.native.is_some_and(|n| n.selection_groups)
-                    && selectable_group(p, node_id, &b, leaf))
+                    && selectable_group(p, node_id, &b, leaf)
+                    && (p.node(node_id).node_type != NodeType::Text as u8
+                        || runs::native_paragraph(
+                            &opt_outs.mounts,
+                            node_id,
+                            uikit,
+                            &mut glyph_sites,
+                        )))
                 && !((apple || host == AdmissionHost::AndroidCanvas)
                     && links.native.is_some_and(|n| n.selectable_paragraphs)
                     && selection_binding(p, &b)
@@ -1113,9 +1169,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     && (is_leaf(i)
                         || host == AppKit
                             && !split
-                                .get_or_insert_with(|| sites::split_paragraphs(&opt_outs.mounts))
+                                .get_or_insert_with(|| runs::split_paragraphs(&opt_outs.mounts))
                                 .contains(&node_id))
-                    && sites::native_paragraph(&opt_outs.mounts, node_id, uikit, &mut glyph_sites))
+                    && runs::native_paragraph(&opt_outs.mounts, node_id, uikit, &mut glyph_sites))
             {
                 mark(location, &format!("value.{bname}"), true);
             }
@@ -1177,6 +1233,16 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         a.count(ordinal("node", catalog::NODES, ty as u16), count, true);
     }
     a.count_str("nodes.arm", arm_nodes, true);
+    // The web's page takes the click itself. A portable engine presents no gesture.
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    if host != AdmissionHost::Portable {
+        presentation::cancel_press_sites(p, |at| {
+            if let Some(at) = at {
+                site(at, presentation::CANCEL_PRESS);
+            }
+            a.count_str(presentation::CANCEL_PRESS, 1, true);
+        });
+    }
     if !theme::contextual(links) {
         a.count_str("nodes.surface", surface_nodes, true);
     }
@@ -1202,8 +1268,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     // Keep the ordinary refusal separate so products without the caption check
     // share the existing row lookup and link none of the alignment proof.
     if SELECT & CENTERED_CAPTION == 0 {
-        caption_gaps(&boxes, layout_parent, |_, _| {
-            a.count_str("layout.button-text-direction", 1, true)
+        caption_gaps(&boxes, layout_parent, |button, _| {
+            if !(directed_buttons && boxes[button].button()) {
+                a.count_str("layout.button-text-direction", 1, true);
+            }
         });
     }
     style_selection::solver_gaps(
@@ -1217,9 +1285,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     if let Some(walk) = paragraphs {
         walk(p, &mut a, &mut site);
     }
+    // The loop above has checked an image among the runs of a paragraph.
+    let placed =
+        |i| matches!(host, UIKit | AppKit) && node(i).node_type == vocab::NodeType::Image as u8;
     tree_gaps(
         &boxes,
-        |i| node(i).parent.map(|n| n.0 as usize),
+        |i| node(i).parent.filter(|_| !placed(i)).map(|n| n.0 as usize),
         supports_colour_roles(links.style_column) && links.property_mask & LITERAL_COLOURS == 0,
         |key| a.count_str(key, 1, true),
     );
@@ -1253,6 +1324,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     a.count_str(POSITIONED_VIEWPORT_GEOMETRY, zero_minima, true);
     if SELECT & CENTERED_CAPTION != 0 {
         caption_gaps(&boxes, layout_parent, |button, text| {
+            if directed_buttons && boxes[button].button() {
+                return;
+            }
             let centered = links.property_mask & CENTERED_CAPTION != 0
                 && boxes[button].button()
                 && fixed_children(button, 1)

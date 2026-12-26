@@ -69,11 +69,12 @@ fn a_menu_row_closes_its_menu_and_opens_a_dialog() {
         let text = scene.by_test_id("log").unwrap();
         assert_eq!(scene.texts_under(text).concat(), log, "{row}");
     }
-    // The menu stays when the action itself closes the dialog.
+    // The menu closes too when the action itself closes the dialog that it opened.
     press(&mut session, &mut scene, "open");
     press(&mut session, &mut scene, "undo");
-    assert_eq!(open(&scene).len(), 1);
-    // A dialog that the action opens over the menu stays under the item's own.
+    assert!(open(&scene).is_empty());
+    // A dialog that the action opens stays under the item's own.
+    press(&mut session, &mut scene, "open");
     press(&mut session, &mut scene, "both");
-    assert_eq!(open(&scene)[1..], ["Delete this item?", "Name"]);
+    assert_eq!(open(&scene), ["Delete this item?", "Name"]);
 }

@@ -350,9 +350,9 @@ open class ExactActivity : AudioActivity() {
         canvasView.isDarkMode = darkMode
         canvasView.onMotion = { updateRefreshRate() }
         canvasView.isAnnouncementSurfaceActive = {
-            activityResumed && (!::dialogHost.isInitialized || !dialogHost.hasOpenDialog())
+            activityResumed && (!::dialogHost.isInitialized || dialogHost.isExposed(0))
         }
-        fieldHost = createFieldHost(rootLayout, canvasView, canvasView.isAnnouncementSurfaceActive)
+        fieldHost = createFieldHost(rootLayout, canvasView, ::isPageActive)
         if (ExactPredictiveBack.ENABLED) {
             canvasView.onPredictiveBackTransformChanged = { frame, outId, outX, outY ->
                 fieldHost.applyPredictiveBackTransform(frame, outId, outX, outY)
@@ -468,7 +468,7 @@ open class ExactActivity : AudioActivity() {
             },
             onSurfaceActivityChanged = {
                 if (::canvasView.isInitialized) {
-                    canvasView.onSurfaceActivityChanged(canvasView.isAnnouncementSurfaceActive())
+                    canvasView.onSurfaceActivityChanged(isPageActive())
                 }
             },
         )
@@ -534,6 +534,9 @@ open class ExactActivity : AudioActivity() {
         window.applySystemBarAppearance(darkMode)
     }
 
+    private fun isPageActive(): Boolean =
+        activityResumed && (!::dialogHost.isInitialized || !dialogHost.hasOpenDialog())
+
     private fun createFieldHost(
         container: FrameLayout,
         targetCanvas: ExactCanvasView?,
@@ -595,12 +598,14 @@ open class ExactActivity : AudioActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (EXACT_LOCAL_CALLS) localCalls?.stopCalls(false)
         worldHost.onStart()
         syncAuthFenceAsync()
     }
 
     override fun onStop() {
         worldHost.onStop()
+        if (EXACT_LOCAL_CALLS) localCalls?.stopCalls(true)
         super.onStop()
     }
 
@@ -646,7 +651,7 @@ open class ExactActivity : AudioActivity() {
         if (ExactClipboardWriter.selected) clipboard?.setResumed(true)
         if (::dialogHost.isInitialized) dialogHost.onActivityActiveChanged(true)
         if (::canvasView.isInitialized) {
-            canvasView.onSurfaceActivityChanged(canvasView.isAnnouncementSurfaceActive())
+            canvasView.onSurfaceActivityChanged(isPageActive())
         }
         if (WEB_FRAMES) scene.frames?.pause(false)
         if (::videoHost.isInitialized) videoHost.onResume()

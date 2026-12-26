@@ -49,15 +49,21 @@ impl CapturedInputs {
             || exact_core_link::plan_uses_native_views(plan)
             || exact_core_link::plan_uses_refresh(plan)
             || plan.handlers.iter().any(|h| match h.event {
-                Press | Input | Change | Key | Keycapture | Hover | Submit => true,
+                Press | Input | Change | Key | Keyup | Keycapture | Hover | Submit => true,
                 Intersect | Resize | Scrolldragstart | Load | Error | Message | Atompress => true,
                 event => super::swift_hooks::is_gesture_commit(event),
             });
         (clock || shown || scroll || companion).then_some(Self { clock, shown })
     }
 
-    pub fn emit_worlds(self, header: &mut String, swift: &mut String) {
+    pub fn emit_worlds(self, surfaces: bool, header: &mut String, swift: &mut String) {
         let prefix = self.prefix();
+        if surfaces {
+            *header += &format!(
+                "const uint8_t *{prefix}surface_args(void *, uint32_t, uint32_t, size_t *);\n"
+            );
+            *swift += &format!("let exact_session_surface_args = {prefix}surface_args\n");
+        }
         *header += &format!(
             "bool {prefix}set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n             bool {prefix}take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n"
         );
@@ -344,6 +350,7 @@ impl super::swift_hooks::SwiftHooks {
 pub(super) fn no_header_search(swift: &mut String) {
     swift.push_str(
             "@MainActor @inline(__always) func prepareHeaderSearch(_ host: SessionView, _ scene: Snapshot, _ revision: Revision, _ changed: Bool, _ touched: inout Set<UInt32>, _ gates: inout Set<UInt32>, _ geometry: inout [UInt32]) {}\n\
+             @MainActor @inline(__always) func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }\n\
              @MainActor @inline(__always) func applySearchGate(_ view: UIView, _ scene: Snapshot, _ node: ExactSceneNode) {}\n\
              @MainActor @inline(__always) func searchToolbarItem(_ item: UINavigationItem) -> UIBarButtonItem? { nil }\n\
              @MainActor @inline(__always) func nativeSearchField(_ view: UIView?) -> Bool { false }\n\

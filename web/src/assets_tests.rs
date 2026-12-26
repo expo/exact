@@ -386,10 +386,6 @@ component Badge(source: string):
             "no licensed portable web glyph",
         ),
         (
-            r#"image (on ? "stamp" : "symbol:sf/missing-glyph")"#.into(),
-            "no text alternative",
-        ),
-        (
             r#"image (on ? "symbol:add" : "/photo.png") alt="Badge""#.into(),
             "separate image nodes",
         ),
@@ -408,11 +404,6 @@ component Badge(source: string):
         (
             format!(r#"image name alt="Badge" {TINT}"#),
             "template image mask",
-        ),
-        (r#"image name"#.into(), "no text alternative"),
-        (
-            r#"image (ready ? "/photo.png" : "stamp")"#.into(),
-            "no text alternative",
         ),
         (
             "Badge(source=\"stamp\")\n        Badge(source=(on ? \"stamp\" : \"/photo.png\"))"
@@ -434,6 +425,8 @@ component Badge(source: string):
         r#"image (on ? "stamp" : "assets/seal")"#.to_owned(),
         format!(r#"image ("assets/" + (on ? "badge" : "seal")) alt="Badge" {TINT}"#),
         r#"image name alt="Badge""#.into(),
+        r#"image name"#.into(),
+        r#"image (ready ? "/photo.png" : "stamp")"#.into(),
         r#"image listed"#.into(),
         format!(r#"image listed alt="Badge" {TINT}"#),
         format!(r#"image (on ? "stamp" : listed) alt="Badge" {TINT}"#),
@@ -453,6 +446,9 @@ component Badge(source: string):
             let page = fs::read_to_string(options.out.join("index.html")).unwrap();
             // The browser can ask for a template again when it comes back online.
             assert!(page.contains("retryMasks"), "{image}: {page}");
+            // The button names the image. A URL needs the empty alternative of a decoration.
+            let covered = image == "image name" || image.starts_with("image (ready");
+            assert_eq!(page.contains("alt:''"), covered, "{image}: {page}");
             if image.contains("chevron") {
                 for way in ["backward", "forward"] {
                     let row = format!(r#""symbol:sf/chevron.{way}":["#);

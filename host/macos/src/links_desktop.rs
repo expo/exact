@@ -13,7 +13,7 @@ pub(crate) const PICKER_VALUE: &str = include_str!("../../../apple/scene/PickerV
 pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
     swift.push_str("@MainActor struct MacEditorData {\n  let textExport = MacTextExport()\n");
     swift_sources!(swift; selected.tier2 => ["  weak var glyphAnchor: MacGlyphTextView?\n"]);
-    swift_sources!(swift; selected.editor_keys || selected.keyboard_navigation => ["  weak var delivered: NSEvent?\n"]
+    swift_sources!(swift; selected.held_keys => ["  weak var delivered: NSEvent?\n"]
         else "  var delivered: NSEvent? { get { nil } set {} }\n");
     swift_sources!(swift; selected.field_selection || selected.document_selection => [
         "  let selections = MacSelections()\n}\n",
@@ -57,6 +57,14 @@ pub(crate) fn emit_disclosures(selected: &SelectedPlan, swift: &mut String) {
     )] else r#"typealias MacDisclosureBox = SceneBoxView
 @inline(__always) func syncMacDisclosure(_ view: SceneControlView, _ snapshot: Snapshot) {}
 @inline(__always) func returnMacDisclosureFocus(_ host: SessionView, _ snapshot: Snapshot) {}
+"#);
+}
+
+pub(crate) fn emit_spinbuttons(selected: &SelectedPlan, swift: &mut String) {
+    swift_sources!(swift; selected.archive_plan.slider_text => [include_str!("../swift/Spinbutton.swift")]
+        else r#"typealias MacSpinbuttonBox = SceneBoxView
+@inline(__always) func isMacSpinbutton(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
+@inline(__always) func syncMacSpinbutton(_ box: SceneBoxView, _ snapshot: Snapshot) {}
 "#);
 }
 
@@ -225,7 +233,20 @@ struct MacExportCommand {
             concat!(include_str!("../../../apple/fonts/AtomPress.swift"), include_str!("../swift/AtomPress.swift"))
         } else {
             include_str!("../../../apple/fonts/NoAtomPress.swift")
-        },
+        }
+    ]);
+    swift_sources!(swift; selected.run_room => [include_str!("../../../apple/fonts/RunRoom.swift")] else r#"struct RunRoom: Hashable {}
+@inline(__always) func readRoom(_: Snapshot, _: UInt32) -> RunRoom { RunRoom() }
+"#);
+    swift.push_str(optional(
+        selected.run_symbol,
+        concat!(
+            include_str!("../../../apple/fonts/RunSymbol.swift"),
+            include_str!("../swift/InlineSymbols.swift")
+        ),
+    ));
+    swift_sources!(swift; selected.archive_plan.inline_atoms || selected.run_room => [
+        include_str!("../../../apple/fonts/ShownWords.swift"),
         optional(selected.text_selection && selected.native_hints, include_str!("../swift/AtomReader.swift"))
     ]);
     swift_sources!(swift; selected.inline_paragraphs || selected.origin => [
@@ -250,7 +271,7 @@ struct MacInlineRuns: Hashable {
   func attributed(_ style: NSParagraphStyle, _ fallback: Any, _ dark: Bool) -> NSAttributedString? { nil }
 }
 "#);
-    swift_sources!(swift; selected.inline_pills => [include_str!("../swift/InlinePills.swift")] else r#"struct MacRunPill: Hashable { static var none: Self { Self() } }
+    swift_sources!(swift; selected.inline_pills => [include_str!("../../../apple/fonts/PillShape.swift"), include_str!("../swift/InlinePills.swift")] else r#"struct MacRunPill: Hashable { static var none: Self { Self() } }
 @inline(__always) func macRunPill(_: Snapshot, _: UInt32, in outer: MacRunPill) -> MacRunPill { outer }
 @inline(__always) func macPillRun(_: MacRunPill, _: NSFont) -> Any? { nil }
 enum MacPillRun { static let key = NSAttributedString.Key("") }
@@ -346,10 +367,12 @@ struct MacFades {
 extension Revision { var macTransformNodes: EmptyCollection<(UInt32, Bool)> { .init() } }
 @inline(__always) func macScaleCollapsed(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 @MainActor @inline(__always) func placeMacView(_ view: NSView, _ frame: CGRect, _ id: UInt32, _ snapshot: Snapshot) -> Bool {
+  let frame = runFrame(view, frame)
   guard view.frame != frame else { return false }
   view.frame = frame
   return true
 }
+@inline(__always) private func runFrame<T: NSView>(_: T, _ box: CGRect) -> CGRect { box }
 "#);
     let worker_layout = selected.layout_transitions && selected.worker_engine;
     swift_sources!(header; worker_layout => ["bool exact_worker_frame_resized(void *);\n"]);
@@ -480,10 +503,33 @@ struct MacVideoSeek {{
 "#);
 
     swift_sources!(swift; selected.worlds => [&selected.world_selector]);
+    let surfaces = exact_apple_tool::build::surface_swift_hooks(
+        "MacWorldView",
+        selected.surface_events,
+        "!retired && snapshot != nil",
+        r#"
+    flushPendingFocusOut()
+    guard let session, let snapshot, let node = snapshot.node(id) else { return }
+    let target = ExactSceneTarget(
+      revision: snapshot.header.revision, node: id, generation: node.generation)
+    _ = postAppNativeEvent(session, target, kind.rawValue, value, snapshot)
+    take()
+  "#,
+    );
+    swift_sources!(swift; selected.surfaces => ["extension SessionView {\n", &surfaces, "}\n"]);
+    if selected.worlds {
+        hooks! { swift, selected.surfaces;
+            @MainActor "makeAppWorldView() -> MacWorldView" => ["{ SurfaceView(frame: .zero) }"], "MacWorldView(frame: .zero)";
+            @MainActor "attachMacSurface(_ view: MacWorldView, _ host: SessionView, _ id: UInt32)" =>
+                "(view as? SurfaceView)?.attach(to: host, id)";
+            @MainActor "turnMacSurfaces(_ host: SessionView)" =>
+                "for view in host.views.values { (view as? SurfaceView)?.turned() }";
+        }
+    }
     hooks! { swift, selected.worlds;
         @inline(__always) "isWorldSceneKind(_ kind: UInt32) -> Bool" => ["{ kind == SceneKind.canvas.rawValue }"], "false";
         @MainActor "makeMacWorldView() -> NSView" =>
-            ["{ MacWorldView(frame: .zero) }"], "SceneBoxView(nodeId: 0, frame: .zero)";
+            ["{ makeAppWorldView() }"], "SceneBoxView(nodeId: 0, frame: .zero)";
         @MainActor "isMacWorldView(_ view: NSView) -> Bool" => ["{ view is MacWorldView }"], "false";
         @MainActor "configureMacWorldView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?) -> Bool" => [r#"{
   guard let wv = view as? MacWorldView else { return false }
@@ -493,6 +539,7 @@ struct MacVideoSeek {{
       return true
     }
     wv.surfaceName = surface
+    attachMacSurface(wv, host, id)
     wv.onRecord = { [weak host] json in
       guard let host, let s = host.session else { return }
       let ok = Array(surface.utf8).withUnsafeBufferPointer { np in
@@ -510,6 +557,7 @@ struct MacVideoSeek {{
 }"#], "false";
         @MainActor "drainMacWorldCommands(_ host: SessionView)" => [r#"{
   guard let s = host.session else { return }
+  turnMacSurfaces(host)
   while true {
     var tPtr: UnsafePointer<UInt8>?
     var mPtr: UnsafePointer<UInt8>?

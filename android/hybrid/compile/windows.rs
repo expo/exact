@@ -18,6 +18,7 @@ pub(crate) struct Features {
     field_length: bool,
     field_scheme: bool,
     caret: bool,
+    disclosures: bool,
     keyboard: bool,
     keyboard_dismissal: bool,
     tap_positions: bool,
@@ -33,17 +34,23 @@ pub(crate) struct Features {
     scroll_snap: bool,
     rounded_clips: bool,
     gradients: bool,
+    atoms: bool,
+    atom_press: bool,
     backdrop_blur: bool,
     material_backdrop: bool,
     child_order: bool,
     select: bool,
     toggles: bool,
     slider: bool,
+    own_spinbutton: bool,
     text_selection: bool,
+    context: bool,
     border_patterns: bool,
     box_shadows: bool,
+    image_blur: bool,
     hit_slop: bool,
     press: bool,
+    access_actions: bool,
     tier2: bool,
     colours: bool,
     viewport_scheme: bool,
@@ -65,7 +72,9 @@ fn kotlin_files(src: &Path) -> Result<Vec<PathBuf>> {
 
 impl Features {
     pub(crate) fn for_plan(plan: &Plan) -> Self {
-        let images = link::plan_uses_images(plan);
+        let atoms = exact_core_plan::atom_faces(plan);
+        // An icon can be a picture that only the running app names.
+        let images = atoms || link::plan_uses_images(plan);
         let image_sizes = exact_core_plan::native_tables::uses_image_sizes(plan);
         let tier2 = link::plan_needs_tier2_text(plan);
         let colours = link::plan_uses_android_palette(plan);
@@ -97,6 +106,8 @@ impl Features {
         flags.extend(caret.then_some("--cfg=exact_caret_color"));
         let text_selection = exact_core_plan::uses_text_selection(plan);
         flags.extend(text_selection.then_some("--cfg=exact_android_selection"));
+        let context = link::plan_uses_context_menus(plan);
+        flags.extend(context.then_some("--cfg=exact_context_events"));
         let sizing_titles = exact_core_plan::sizing_titles(plan);
         flags.extend(sizing_titles.then_some("--cfg=exact_sizing_titles"));
         let keyboard_dismissal = exact_core_plan::keyboard_dismissal(plan);
@@ -109,12 +120,15 @@ impl Features {
             keyboard_dismissal,
             field_scheme: scheme && keyboard,
             caret,
-            tap_positions: plan.uses_tap_positions() || plan.reads_mouse_record(),
+            disclosures: exact_core_plan::disclosures(plan),
+            tap_positions: plan.uses_tap_positions() || plan.reads_mouse_record() || context,
             images,
             image_sizes,
             image_data: images && contract::uses_image_data(plan),
             tier2,
             gradients: link::plan_uses_gradient(plan),
+            atoms,
+            atom_press: exact_core_plan::atom_press(plan),
             backdrop_blur: link::plan_uses_progressive_blur(plan),
             material_backdrop: crate::needs_material_backdrop(plan),
             overflow: link::plan_uses_android_overflow(plan),
@@ -124,12 +138,16 @@ impl Features {
             select: link::plan_uses_select(plan),
             toggles: exact_core_plan::needs_toggle(plan),
             slider: exact_core_plan::needs_slider(plan),
+            own_spinbutton: exact_core_plan::own_spinbutton(plan),
             text_selection,
+            context,
             border_patterns: link::plan_uses_border_patterns(plan),
             box_shadows: link::plan_uses_box_shadow(plan),
+            image_blur: link::plan_uses_foreground_blur(plan),
             hit_slop: link::plan_uses_hit_slop(plan),
             press: link::plan_uses_press_feedback(plan),
-            paragraphs: link::plan_uses_paragraphs(plan),
+            access_actions: exact_core_plan::access_actions(plan),
+            paragraphs: atoms || link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
             link_role: link::plan_uses_link_role(plan),
             progress: link::plan_uses_android_progress(plan),
@@ -195,13 +213,18 @@ impl Features {
             (self.select, "pickers", "SelectMenu"),
             (self.border_patterns, "paint", "BorderPattern"),
             (self.box_shadows, "paint", "BoxShadow"),
+            (self.image_blur, "paint", "ImageBlur"),
             (self.hit_slop, "geometry", "HitSlop"),
             (self.press, "press", "PressFeedback"),
+            (self.context, "press", "ContextPress"),
+            (self.access_actions, "press", "ElementActions"),
             (self.gradients, "gradients", "ExactGradients"),
+            (self.atoms, "atoms", "Atoms"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
             (self.progress, "controls", "Progress"),
             (self.toggles, "controls", "Toggles"),
             (self.slider, "controls", "Slider"),
+            (self.own_spinbutton, "controls", "Spinbutton"),
             (self.backdrop_blur, "backdrop", "ExactBackdropBlur"),
             (self.colours, "colours", "ExactDynamicPalette"),
             (self.viewport_scheme, "scheme", "WindowScheme"),
@@ -212,6 +235,7 @@ impl Features {
             (self.images, "images", "AppFiles"),
             (self.images, "images", "AppImages"),
             (self.images, "images", "ImageDiskCache"),
+            (self.images, "images", "ImageShrink"),
             (self.images, "images", "ImageStore"),
             (self.image_data, "images", "ImageData"),
             (self.images && self.image_sizes, "images", "ImageSizes"),
@@ -224,6 +248,7 @@ impl Features {
             (self.field_length, "fields", "FieldLength"),
             (self.field_scheme, "fields", "FieldScheme"),
             (self.caret, "fields", "Caret"),
+            (self.disclosures, "fields", "Disclosure"),
         ] {
             if selected {
                 let stub = format!("{name}Stub.kt");
@@ -433,12 +458,21 @@ pub(crate) fn compile_rust(
         (features.viewport_scheme, "--cfg=exact_viewport_scheme"),
         (features.set_scheme, "--cfg=exact_app_scheme"),
         (features.child_order, "--cfg=exact_android_child_order"),
+        (features.access_actions, "--cfg=exact_invokers"),
+        (features.access_actions, "--cfg=exact_access_actions"),
         (features.select, "--cfg=exact_select_control"),
         (features.toggles, "--cfg=exact_android_toggles"),
         (features.toggles, "--cfg=exact_control_label"),
         (features.slider, "--cfg=exact_android_slider"),
-        (features.slider, "--cfg=exact_slider_text"),
+        (
+            features.slider || features.own_spinbutton,
+            "--cfg=exact_slider_text",
+        ),
+        (features.own_spinbutton, "--cfg=exact_own_spinbutton"),
         (features.gradients, "--cfg=exact_gradients"),
+        (features.atoms, "--cfg=exact_inline_atoms"),
+        (features.atoms, "--cfg=exact_markdown_labels"),
+        (features.atom_press, "--cfg=exact_atom_press"),
         (features.material_backdrop, "--cfg=exact_material_backdrop"),
         (features.backdrop_blur, "--cfg=exact_backdrop_blur"),
         (features.material.is_some(), "--cfg=exact_material_type"),
@@ -470,6 +504,7 @@ pub(crate) fn compile_rust(
                     .then_some("--features=border-patterns"),
             )
             .args(features.box_shadows.then_some("--features=box-shadows"))
+            .args(features.image_blur.then_some("--features=image-blur"))
             .args(features.hit_slop.then_some("--features=hit-slop"))
             .args(features.press.then_some("--features=press"))
             .args(["--target", RUST_TARGET])

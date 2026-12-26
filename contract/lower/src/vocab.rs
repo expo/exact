@@ -35,7 +35,7 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             "On a macOS workspace table's selection button, `-exact-type-select=w.reading` supplies the string AppKit matches when typing. The cell text and accessible name stay unchanged. An empty or omitted reading uses column text.",
         ),
         "-exact-sizing-titles" => Some(
-            "The titles a native `button` can show. The button is as wide as the longest of them and its own title, so a title that changes moves nothing beside it. An authored `width` wins. Only the title it shows is read aloud, copied and found. The button holds one `text`, itself or in an `if`, and no `image`.",
+            "The titles a native `button` can show. The button is as wide as the longest of them and its own title, so a title that changes moves nothing beside it. An authored `width` wins. Only the title it shows is read aloud, copied and found. The button holds one `text`, itself or in an `if`. It can also show a symbol that stays the same, such as `image \"symbol:search\"` outside every `if`, which counts once in the width.",
         ),
         "text-fit" => Some(
             r#"`text-fit="shrink 90%"` draws a line that is too wide at the largest size that fits, down to 90% of its font size. The web, iOS, macOS, Android, Linux and Windows support it. Everywhere but on the web, put it on a `text` that has a literal `white-space="nowrap"` and no elements inside it. There, `text-overflow="ellipsis"` truncates only a line that is still too wide at the limit. Chrome 159 truncates before it shrinks. To truncate a line at its font size on every target, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#,
@@ -60,6 +60,12 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         ),
         "-exact-button-role" => Some(
             r#""close", "cancel" or "confirm" on a button directly in a route's `header`, on iOS and macOS. A button with no title gets the system's: iOS draws its own symbol, macOS shows the word, and both speak it in the app's language. A title replaces what the button shows. An `aria-label` replaces the word and leaves the symbol. "confirm" is prominent on iOS. For Return on a Mac add `-exact-return-presses="default"`. The button's `press` or command still decides what happens."#,
+        ),
+        "searchBarPlacement" => Some(
+            r#""stacked" on the `input type="search"` of a route's `header`, on iOS. The field gets a row of its own below the title on every width. "automatic" (the default) lets UIKit choose, which puts it beside the title on iPad and in the bottom toolbar on iPhone."#,
+        ),
+        "searchScopeActivation" => Some(
+            r#""text-entry" on the `select` with `toolbarPlacement="search"` in a route's `header`, on iOS. The scopes appear with the first character instead of with the search, and stay until Cancel."#,
         ),
         "wakelock" => Some(
             r#""screen" requests an awake display while the element is mounted and displayed on a visible route. An ancestor with `display: none`, a closed `dialog` or a route a stack keeps under its top hides it; a sheet over its route does not. "none" withdraws the request. Standalone UIKit apps and Android keep the display awake while a foreground window's session holds a request. In standalone AppKit apps, a visible window counts even when another app has focus. Hiding, fully covering or miniaturizing the window withdraws its contribution. Tests read the session request with `expect wakelock held` or `expect wakelock released`. The web refuses this property at target admission (LLP 1172.008.001)."#,
@@ -169,10 +175,6 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("reachend", "`list virtualized=true` with one direct `for`"),
     ("text-transform", "any tag but `input` and `textarea`"),
     (
-        "transform",
-        "SVG elements, including `svg` and SVG `text`, with the whole property; a box takes a `translate`, `rotate`, `scale` list in that order, which lowers to those rows",
-    ),
-    (
         "selectionchange",
         "`text`, plain text `input`, `textarea` or a web `column` with `data-markdown-source`",
     ),
@@ -209,6 +211,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("rowspan", "`th` or `td`, a whole number from 0 (the rest of its row group) to 65534"),
     ("scope", "`th`: \"col\" or \"row\""),
     ("partition", "`iframe`"),
+    ("messageOrigins", "`iframe`"),
     ("zoom", "`iframe`"),
     ("currententrychange", "`iframe`"),
     ("navigatesuccess", "`iframe`"),
@@ -229,7 +232,7 @@ pub fn collection_edge_refusal(event: &str) -> String {
 
 /// What `transform` is on a box (LLP 1055.000 D5), printed by `contract
 /// vocab` and, with a clause naming the value's own fault, as the refusal.
-pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is the individual `translate`, `rotate` and `scale` properties: a value made of those functions, each at most once, in that order (CSS applies the rows translate, then rotate, then scale: CSS Transforms 2 §6.1) lowers to the rows it equals, so `transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`, `transform=\"scale(0.8)\"` is `scale=0.8`, and `transform=\"translate(10px) rotate(45deg) scale(1.5)\"` is all three; `none` is no row. The rest of the property is deferred on a box and accepted only on SVG elements: `matrix`, a skew, a 3D function, a function repeated, functions in another order (`scale(2) translate(10px)` is not `translate(10px) scale(2)`), and a bound string the compiler cannot read";
+pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is `none` or CSS's list of at most 8 2D functions, applied after the box's `translate`, `rotate` and `scale`: `translate`, `translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate`, `skew`, `skewX`, `skewY` and `matrix`, in any order, as a literal or a choice between literals. Lengths take `px`, angles `deg`, `rad`, `grad` or `turn`, and commas separate arguments. A list of `translate`, `rotate` and `scale`, each at most once and in that order, is those properties (`transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`) and draws on every host. The web alone draws any other list, and a list that `transition` or `keyframes` animate as `transform`";
 
 /// Shared by the tag and attribute lookups (LLP 1115.000 D15).
 macro_rules! button_default {
@@ -252,7 +255,7 @@ pub const TAG_NOTES: &[(&str, &str)] = &[
     ("time", "HTML time: `datetime` is an instant in epoch milliseconds from a source's numeric field, e.g. `datetime=event.at`. Parse date strings in the data module. For the current instant, use `datetime=(wall.epochAtZero + performanceNow())`, where `wall` is an `exactTime()` resource (see `contract vocab date`). `format` is a literal named presentation: relative, timer, countdown, date-short, date-medium (default), date-long, date-full, time-short or time-medium. The platform formats it in the viewer locale and time zone. Relative time advances on minute boundaries; timer and countdown advance each second on the runner clock, with no app task. Apple timers use the platform's unpadded first field (`0:05`, `1:00:00`). A timer counts away from either side of its instant; countdown stops at zero. On snapshots, timer uses `Text(date, style: .timer)`, countdown uses `Text(timerInterval: entryDate...instant, countsDown: true)` to stop at zero, and calendar formats draw the kernel’s formatted string without ticking. Children are fallback content when the host cannot format the instant. A standalone live time reserves its box at its font: two localized units for relative time, one extra hour digit for timer, and the first displayed shape for countdown. An inline time among other runs in a text reflows as on the web. Ticking formats use tabular digits by default."),
     ("head", "The document's metadata; it draws nothing. `title` is the whole document title (the app's name is not added to it), `description` the description meta, `image` the share image (og:image), `canonical` the canonical URL, `robots` the robots meta. A rendered page writes them as HTML with the OpenGraph and Twitter tags, `canonical` and `image` absolute against the manifest's `app.origin`. `status` is a literal 404, 410 or 503: a rendered page's HTTP status (a location the router sends to its notfound route is 404 unless its head says 410). `edited=true` says the document has unsaved changes. Put a head anywhere in a route's view, under an `if`, its fields bound or templates (head title=`${p.name} | Pokédex`): the innermost head of the shown route wins, field by field, and a covered route's head does not count. docs/contract-for-humans.md"),
     ("scroll", "A box whose content scrolls inside its bound: give it one (a `height`, or `flex=1 min-height=0` in a flex column that has one). In a route it is the navigation bar's scroller (`navigationScroll` on the route names another by its `id`). `scroll document` (or `document=(expr)`) makes it the web page's own scroll: the page scrolls, not the box, so the mobile browser's toolbar collapses and `#id` anchors, printing and scroll restoration work. A website's pages each use one; in a stack that keeps its routes mounted (`for e in stack(nav)`), each route keeps its own place in the page's scroll. Natively it scrolls as without `document`. docs/patterns/site/app.contract"),
-    ("section", "In a `list`, a group of rows. In a grouped list (`listStyle=\"inset-grouped\"`) a `header` child holding one `text` is the section's title, drawn in the list's header style, and a `footer` child holding one `text` the note under its rows: `section` / `header` / `text \"Results\"`, then its `row`s, then `footer` / `text \"Tap an option to vote.\"`. A `header` in a section is never the navigation bar. Its `box-shadow` belongs to the card around its rows, with the platform's corners, excluding its header and footer; a section without a card takes no shadow. Outside a list it is HTML's section. docs/recipes/grouped-form.md"),
+    ("section", "In a `list`, a group of rows. In a grouped list (`listStyle=\"inset-grouped\"`) a `header` child holding one `text` is the section's title, drawn in the list's header style, and a `footer` child holding one `text` the note under its rows: `section` / `header` / `text \"Results\"`, then its `row`s, then `footer` / `text \"Tap an option to vote.\"`. With its `text` under an `if`, a `footer` and its space are there only while the condition holds, and the rows stay as they are. A `header` in a section is never the navigation bar. Its `box-shadow` belongs to the card around its rows, with the platform's corners, excluding its header and footer; a section without a card takes no shadow. Outside a list it is HTML's section. docs/recipes/grouped-form.md"),
     ("progress", "HTML progress: `value` and optional `max` (1 by default) make a determinate bar; with neither it is the platform activity indicator. `start` and `end` instead name epoch millisecond instants: the runner advances the bar from 0 to 1 over that interval, clamps before and after it, and executes no app task. Write both, with end after start; do not combine them with value or max. It remains a native control with no children; name it with aria-label."),
     // @ref LLP 1153 D7
     ("table", "HTML table: a `table` holds an optional `caption`, then `thead`, `tbody` and `tfoot` row groups or `tr`s directly (each run of which is a `tbody` of its own, as HTML's parser makes it); a `tr` holds `th` (a header cell, bold and centred; `scope=\"col\"` or `\"row\"`, and `aria-sort` on a sortable column's) and `td` cells, each with `colspan` and `rowspan` (`rowspan=0` is the rest of its row group). Rows and cells may come from a `for`. On the web these are the elements themselves, laid out by the browser's table algorithm. On iOS, macOS, Linux and Android the kernel places the cells as HTML's table algorithm does and shares width among its columns and height among its rows as the browser does (LLP 1186.000 S12): from the cells' contents, `width`, `min-width`, `max-width` and `height`. As in the browser, `min-height` and `max-height` do nothing on a cell, row or row group. macOS, Linux and Windows expose the table, its rows and its cells by their roles; iOS announces the table as a data table, its rows and cells with no role of their own. docs/contract-for-humans.md"),
@@ -509,11 +512,11 @@ pub fn codec(row: StyleId) -> String {
 }
 
 /// What a `transition` names (`transition-property`, LLP 1002): `all`,
-/// `border-color`, `filter` (the web plays it), and each property the
+/// `border-color`, `filter` and `transform` (the web plays them), and each property the
 /// engine moves, a path's `d` among them (LLP 1055.000 D15).
 pub fn transition_properties() -> Vec<&'static str> {
     use exact_motion::Property;
-    let mut names = vec!["all", "border-color", "filter"];
+    let mut names = vec!["all", "border-color", "filter", "transform"];
     names.extend(
         Property::ALL
             .into_iter()

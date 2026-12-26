@@ -19,7 +19,7 @@ pub(super) fn event_args(
         }
         #[cfg(exact_geometry_observers)]
         Resize | Intersect => remaining,
-        Input | Change | Selectionchange | Compositionend | Dblclick => remaining,
+        Input | Change | Selectionchange | Compositionend | Dblclick | Hover => remaining,
         Reorderdrop | Panrelease => remaining.max(2),
         _ => args.len(),
     };

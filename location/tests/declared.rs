@@ -269,8 +269,7 @@ fn a_reserved_literal_matches_only_its_full_path() {
         parent: (name == "revision").then_some("item"),
         presentation: Presentation::Column,
     });
-    assert!(Routes::new(&rows).is_err());
-    let table = Routes::with_reserved_literals(&rows, []).unwrap();
+    let table = Routes::new(&rows).unwrap();
     let params = [("id".to_owned(), Parameter::Text("new".to_owned()))].into();
     let refusal = table.destination("item", params).unwrap_err();
     assert_eq!(refusal.reason, Reason::UnknownRoute);
@@ -289,7 +288,7 @@ fn a_reserved_literal_matches_only_its_full_path() {
         assert_eq!(location.destination().route(), expected);
         assert_eq!(table.url(&location).unwrap(), url);
     }
-    assert!(Routes::with_reserved_literals(&[rows[1].clone(), rows[0].clone()], []).is_err());
+    assert!(Routes::new(&[rows[1].clone(), rows[0].clone()]).is_err());
 }
 
 /// The addresses on which the web readers once disagreed, with the route each opens.
@@ -352,7 +351,7 @@ fn escaped_literals_match_by_decoded_text_and_print_canonically() {
         row("accent", "/é/:id/y"),
         row("colon", "/%3Aid/x/z"),
     ];
-    let table = Routes::with_reserved_literals(&rows, []).unwrap();
+    let table = Routes::new(&rows).unwrap();
     for (raw, route, canonical) in ESCAPED {
         let opened = table.open(raw);
         let name = opened.as_ref().ok().map(|l| l.destination().route());

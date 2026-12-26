@@ -76,6 +76,7 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "pointerdown" | "pointerup" | "pointermove" | "contextmenu" => Some("PointerEvent"),
         "dblclick" => Some("TapEvent"),
         "panrelease" => Some("PanEvent"),
+        "hover" => Some("HoverEvent"),
         "wheel" => Some("WheelEvent"),
         "drop" | "dragenter" | "dragover" | "dragleave" => Some("DragEvent"),
         "atompress" => Some("AtomEvent"),
@@ -87,11 +88,13 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "toggle" => Some("ToggleEvent"),
         // @ref LLP 1115.000 D5.5 — the history swipe the host tracks.
         "historyswipe" => Some("HistorySwipeEvent"),
-        "press" => Some("MouseEvent"),
+        "press" | "selectionpress" => Some("MouseEvent"),
+        // An image's `load` (`contract_syntax::typed_event`).
+        "imageload" => Some("ImageLoadEvent"),
         "copy" | "cut" | "paste" => Some("ClipboardEvent"),
         "selectionchange" => Some("Selection"),
         // The target as HTML's `input` and `change` leave it: its value, checked state and selection.
-        "input" | "change" | "beforeinput" => Some("InputEvent"),
+        "input" | "change" | "beforeinput" | "fieldselection" => Some("InputEvent"),
         "compositionend" => Some("CompositionEvent"),
         "focus" | "blur" | "focusin" | "focusout" => Some("FocusEvent"),
         "resize" => Some("DOMRectReadOnly"),
@@ -111,6 +114,8 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "framenavigate" | "currententrychange" | "navigatesuccess" | "navigateerror" => {
             Some("FrameNavigation")
         }
+        // An iframe's `message` with `messageOrigins`.
+        "framemessage" => Some("FrameMessage"),
         // @ref LLP 1020.002 D5 — a guest's request for a window, by Chrome's `<webview>`
         // event and disposition names; and a download it started, by `DownloadItem` states.
         "newwindow" => Some("FrameNewWindow"),
@@ -123,6 +128,13 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "userpromptopened" => Some("FrameUserPrompt"),
         _ => None,
     }
+}
+
+/// Whether `attr` can hand its action a `record` ([`event_record`]). A field's selection can
+/// come as a `TextRange`, which `commitTextRange` takes back (LLP 1258.001 D3.2).
+pub fn event_hands(attr: &str, record: &str) -> bool {
+    event_record(attr) == Some(record)
+        || record == exact_plan::TEXT_RANGE && matches!(attr, "fieldselection" | "selectionpress")
 }
 
 pub(super) fn declare(file: &File, shapes: &mut Shapes) {
@@ -146,6 +158,13 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("message".into(), Ty::String),
             ("recovering".into(), Ty::Bool),
         ],
+    );
+    // The engine's `input::frames::message` builds it in this order.
+    shapes.map.insert(
+        "FrameMessage".into(),
+        ["data", "origin", "id"]
+            .map(|f| (f.into(), Ty::String))
+            .to_vec(),
     );
     // @ref LLP 1020.002 D7 — the runner's `frame_navigation::other` builds it
     // in this order: the `app:/` path the command named, the PNG's size in
@@ -350,7 +369,8 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
     // content box, the button that changed and the buttons' bits (3 and 8
     // back, 4 and 16 forward), the pressure, the device, its id, the point
     // from the viewport (`frame()`'s space, LLP 1094 D11), and the modifiers
-    // held (a `MouseEvent`'s).
+    // held (a `MouseEvent`'s). `POINTER_FIELDS` come last: lowering leaves out the ones that the
+    // app does not read.
     shapes.map.insert(
         "PointerEvent".into(),
         vec![
@@ -367,6 +387,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("ctrlKey".into(), Ty::Bool),
             ("altKey".into(), Ty::Bool),
             ("metaKey".into(), Ty::Bool),
+            (PRIMARY_FIELD.into(), Ty::Bool),
         ],
     );
     let own = |name: &String| name == CHARACTER_RANGE;
@@ -561,19 +582,28 @@ fn takes_record(file: &File, event: &str, scalars: usize) -> bool {
 
 const CHARACTER_RANGE: &str = "CharacterRange";
 const CHARACTER_FIELD: &str = "characterRange";
+const PRIMARY_FIELD: &str = "isPrimary";
+/// The fields of a pointer event that only an app that reads them has.
+pub(super) const POINTER_FIELDS: [&str; 2] = [PRIMARY_FIELD, CHARACTER_FIELD];
 
 /// The field of a pointer event that takes a measurement of the text.
 pub(super) fn is_character(shape: &str, field: &str) -> bool {
     shape == "PointerEvent" && field == CHARACTER_FIELD
 }
 
+/// The place in [`POINTER_FIELDS`] of a field of a pointer event.
+pub(super) fn pointer_field(shape: &str, field: &str) -> Option<usize> {
+    let fields = (shape == "PointerEvent").then_some(POINTER_FIELDS)?;
+    fields.iter().position(|name| *name == field)
+}
+
 /// Without a read the event has no such field, so the plan needs nothing new of a host.
-pub(super) fn drop_unread_character(shapes: &mut Shapes) {
-    if shapes.reads_character.load(Ordering::Relaxed) {
-        return;
-    }
+pub(super) fn drop_unread_pointer(shapes: &mut Shapes) {
+    let reads = shapes.reads_pointer.clone();
     if let Some(fields) = shapes.map.get_mut("PointerEvent") {
-        fields.retain(|(name, _)| name != CHARACTER_FIELD);
+        fields.retain(|(name, _)| {
+            pointer_field("PointerEvent", name).is_none_or(|i| reads[i].load(Ordering::Relaxed))
+        });
     }
 }
 
@@ -592,7 +622,7 @@ pub(super) fn read_clock(shapes: &Shapes, shape: &str, field: &str) {
     }
 }
 
-/// Without a read the clock has no such field, as with [`drop_unread_character`].
+/// Without a read the clock has no such field, as with [`drop_unread_pointer`].
 pub(super) fn drop_unread_clock(shapes: &mut Shapes) {
     let Some(reads) = &shapes.reads_clock else {
         return;
@@ -613,12 +643,29 @@ pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
         ("dblclick", 0, "TapEvent", &["offsetX", "offsetY"][..]),
         // The order of `GestureCommitKind::PanRelease`'s wire payload.
         ("panrelease", 2, "PanEvent", &["dx", "dy", "clause"]),
+        // The box under the pointer, from the viewport as `clientX` is, and DOM's `pointerType`.
+        (
+            "hover",
+            1,
+            "HoverEvent",
+            &["x", "y", "width", "height", "pointerType"],
+        ),
+        // The image's own `naturalWidth` and `naturalHeight`, in CSS pixels.
+        (
+            "load",
+            0,
+            "ImageLoadEvent",
+            &["naturalWidth", "naturalHeight"],
+        ),
     ] {
         if !shapes.map.contains_key(record)
             && !shapes.tagged_enums.contains_key(record)
             && takes_record(file, event, scalars)
         {
-            let fields = fields.iter().map(|f| (f.to_string(), Ty::Number));
+            let fields = fields.iter().map(|&field| {
+                let text = field == "pointerType";
+                (field.into(), if text { Ty::String } else { Ty::Number })
+            });
             shapes.map.insert(record.into(), fields.collect());
         }
     }

@@ -4,6 +4,7 @@ use crate::app_files::{AppFiles, Sending};
 use exact_js_ibex::capsec_carriers::{
     CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport, PendingHop,
 };
+use exact_js_ibex::download::{self, StagedFile};
 use exact_js_ibex::upload::{self, AppFile};
 use std::{
     io::Read,
@@ -79,6 +80,14 @@ impl HttpTransport for Sender {
 
     fn open_file(&self, path: &str) -> Result<AppFile, String> {
         self.files.open(path)
+    }
+
+    fn file_replies(&self) -> Result<download::Read, &'static str> {
+        Ok(download::read)
+    }
+
+    fn stage_file(&self, path: &str) -> Result<Box<dyn StagedFile>, String> {
+        self.files.stage(path)
     }
 
     fn send_hop(

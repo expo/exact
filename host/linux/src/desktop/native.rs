@@ -98,16 +98,24 @@ pub(super) fn wheel_step(
 pub(super) struct Background(Option<(gtk4::CssProvider, String)>);
 
 impl Background {
+    pub fn apply(&mut self, w: &impl IsA<Widget>, properties: String) {
+        self.set(w, properties, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+
+    /// Style the widget over what `apply` gives it.
+    pub fn cover(&mut self, w: &Widget, properties: String) {
+        self.set(w, properties, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+    }
+
     // Keep the provider local to the widget and its session.
     #[allow(deprecated)]
-    pub fn apply(&mut self, w: &impl IsA<Widget>, properties: String) {
+    fn set(&mut self, w: &impl IsA<Widget>, properties: String, priority: u32) {
         if properties.is_empty() && self.0.is_none() {
             return;
         }
         let (css, old) = self.0.get_or_insert_with(|| {
             let css = gtk4::CssProvider::new();
-            w.style_context()
-                .add_provider(&css, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            w.style_context().add_provider(&css, priority);
             (css, String::new())
         });
         if properties != *old {
@@ -136,7 +144,7 @@ fn push_fill(css: &mut String, kind: Kind, rgba: u32) {
 
 // A percentage of a box that is not square, and a corner that follows the box around it, can have
 // another radius down than across.
-fn push_radii(css: &mut String, p: &exact_scene::Paint) {
+pub(super) fn push_radii(css: &mut String, p: &exact_scene::Paint) {
     write!(
         css,
         "border-radius: {}px {}px {}px {}px / {}px {}px {}px {}px;",
@@ -185,7 +193,7 @@ pub(super) struct Native {
     picker: Option<forms::picker::Field>,
     #[cfg(feature = "commands")]
     markdown: Option<markdown::Editor>,
-    #[cfg(feature = "reader-trial")]
+    #[cfg(feature = "reader")]
     reader: Option<reader::Mount>,
     #[cfg(feature = "showcase")]
     pub(super) region: Option<Box<regions::Mount>>,
@@ -352,6 +360,9 @@ fn selection_keys(button: &Button) {
 // Input methods can use the surface's unmap notification to dismiss their
 // popups. Keep the editor realized until those handlers have returned.
 pub(super) async fn destroy(window: &Window) {
+    // GTK still uses the window of a file dialog that has just opened (`files::Chooser::open`).
+    window.set_sensitive(false);
+    glib::timeout_future_with_priority(glib::Priority::LOW, std::time::Duration::ZERO).await;
     if let Some(surface) = window.surface() {
         let (send, unmapped) = futures_channel::oneshot::channel();
         let send = Cell::new(Some(send));
@@ -511,6 +522,13 @@ impl Native {
                 || self.widget.is::<ProgressBar>() == (c.state & state::VALUED != 0))
     }
 
+    #[cfg(feature = "reader")]
+    pub fn ask(&mut self, ask: crate::host::asks::Ask) {
+        if let Some(reader) = &mut self.reader {
+            reader.ask(ask);
+        }
+    }
+
     pub(super) fn bind(
         c: &Control,
         tx: Sender<Action>,
@@ -532,8 +550,9 @@ impl Native {
             .as_ref()
             .map(|_| scroll::Scroll::new(target, tx.clone()));
         let mut content = None;
-        #[cfg(feature = "reader-trial")]
-        let reader = (c.kind == Kind::WebView).then(|| reader::Mount::new(tx.clone()));
+        #[cfg(feature = "reader")]
+        let reader =
+            (c.kind == Kind::WebView).then(|| reader::Mount::new(tx.clone(), mounts.pages.clone()));
         #[cfg(feature = "commands")]
         let picker = c
             .picker
@@ -578,7 +597,7 @@ impl Native {
             Kind::Checkbox | Kind::Switch | Kind::Range => {
                 forms::input(c.kind, target, tx.clone(), applying.clone())
             }
-            #[cfg(feature = "reader-trial")]
+            #[cfg(feature = "reader")]
             Kind::WebView => reader.as_ref().unwrap().widget(),
             _ if standalone_image(c) => DrawingArea::new().upcast(),
             Kind::Scroll => scroll.as_ref().unwrap().window.clone().upcast(),
@@ -733,7 +752,7 @@ impl Native {
         Ok(Self {
             #[cfg(feature = "providers")]
             child,
-            #[cfg(feature = "reader-trial")]
+            #[cfg(feature = "reader")]
             reader,
             #[cfg(feature = "commands")]
             select,
@@ -786,7 +805,7 @@ impl Native {
             group.imp().passive.set(c.passive);
             group.imp().single.set(false);
             // Fixed clips by default, including a child's shadow and focus ring.
-            w.set_overflow(if c.passive && !c.meta.height_owner {
+            w.set_overflow(if (c.passive || c.spills) && !c.meta.height_owner {
                 gtk4::Overflow::Visible
             } else {
                 gtk4::Overflow::Hidden
@@ -821,6 +840,9 @@ impl Native {
             properties.push_str("padding: 0; border: 0;");
         }
         if c.kind == Kind::Field {
+            if let Some(size) = c.font.filter(|&size| size > 0.) {
+                write!(properties, "font-size: {size}px;").unwrap();
+            }
             if let Some(pair) = c.palette.caret {
                 write!(properties, "caret-color: #{:08x};", c.palette.pick(pair)).unwrap();
             }
@@ -890,7 +912,7 @@ impl Native {
         };
         class("background", c.sticky.is_some());
         w.set_size_request(c.rect.w, c.rect.h);
-        #[cfg(feature = "reader-trial")]
+        #[cfg(feature = "reader")]
         if let Some(reader) = &mut self.reader {
             reader.present(c.document.as_deref());
         }

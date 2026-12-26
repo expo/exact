@@ -210,13 +210,16 @@ public class View {
         return true;
     }
     public Runnable delayedForTest;
+    public final java.util.List<Runnable> waitingForTest = new java.util.ArrayList<>();
     public boolean postDelayed(Runnable r, long delay) {
         delayedForTest = r;
+        waitingForTest.add(r);
         return true;
     }
     public boolean removeCallbacks(Runnable r) {
         if (frameForTest == r) frameForTest = null;
         if (delayedForTest == r) delayedForTest = null;
+        waitingForTest.remove(r);
         return true;
     }
     public boolean isAttachedToWindow() { return attachedToWindow; }

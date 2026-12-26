@@ -225,6 +225,8 @@ pub const HOST_COMMANDS: &[&str] = &[
     "navigate",
     "traverseHistory",
     "stopLoading",
+    // `replyMessage(e.id, text)` answers the document that sent the `FrameMessage` `e`.
+    "replyMessage",
     // @ref LLP 1020.002 D7 — WebDriver BiDi's `browsingContext.captureScreenshot`:
     // a picture of the frame's guest into an `app:/` file, answered by `capture=`.
     "captureScreenshot",
@@ -378,14 +380,19 @@ impl std::fmt::Display for TypeExpr {
 }
 
 /// The event a handler's payload and record are typed by, on a node whose
-/// [`ast::payload_control`] is `control`: a text field's `selectionchange` is
-/// its `beforeinput`'s (an `InputEvent`), and an iframe's `navigate` is
-/// `framenavigate`, a `FrameNavigation` with no location (LLP 1020.002 D2).
+/// [`ast::payload_control`] is `control`: a text field's `selectionchange` and
+/// the `press` of a button in a field's selection menu can carry a `TextRange`,
+/// and an iframe's `navigate` is `framenavigate`, a `FrameNavigation` with no
+/// location (LLP 1020.002 D2). An image's `load` is `imageload`, which carries an
+/// `ImageLoadEvent`.
 /// Every other event is itself.
 pub fn typed_event<'a>(event: &'a str, control: Option<&str>) -> &'a str {
     match event {
-        "selectionchange" if ast::edits_text(control) => "beforeinput",
-        "navigate" if control == Some("iframe") => "framenavigate",
+        "selectionchange" if ast::edits_text(control) => "fieldselection",
+        "press" if control == Some("selection") => "selectionpress",
+        "navigate" if matches!(control, Some("iframe" | "iframe origins")) => "framenavigate",
+        "message" if control == Some("iframe origins") => "framemessage",
+        "load" if control == Some("image") => "imageload",
         _ => event,
     }
 }

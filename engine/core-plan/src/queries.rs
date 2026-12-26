@@ -24,7 +24,10 @@ pub const FRAME_EVENTS: [EventKind; 5] = [
 pub fn frame_command(name: &str, arity: usize) -> bool {
     matches!(
         (name, arity),
-        ("navigate" | "traverseHistory" | "reload", 2) | ("stopLoading", 1)
+        (
+            "navigate" | "traverseHistory" | "reload" | "replyMessage",
+            2
+        ) | ("stopLoading", 1)
     )
 }
 
@@ -111,6 +114,19 @@ pub fn needs_dialogs(plan: &Plan) -> bool {
         })
 }
 
+/// Whether a page can open as a sheet, as its route declares or as the page itself requests.
+pub fn route_sheets(plan: &Plan) -> bool {
+    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
+    let declared = |r: &exact_plan::RoutesRow| matches!(r.presentation, Sheet | ModalOnCompact);
+    plan.routes.iter().any(declared)
+        || plan.router.is_some()
+            && plan.bindings.iter().any(|b| {
+                let mut sheet = false;
+                b.is_prop(PropId::NavigationPresentation)
+                    && (!crate::closed_words(plan, &b, |word| sheet |= word == "modal") || sheet)
+            })
+}
+
 /// Name the command or status field that requires a linked update checker.
 pub fn delivery_check_key(plan: &Plan) -> Option<&'static str> {
     if any_command(plan, |name, _| name == crate::DELIVERY_CHECK) {
@@ -150,18 +166,34 @@ pub fn direct_dialog_commands_required(plan: &Plan) -> bool {
         })
 }
 
+/// Whether the text of a binding can pass `test`. A computed text can.
+fn may_be(plan: &Plan, b: &exact_plan::BindingsRow, test: &dyn Fn(&str) -> bool) -> bool {
+    if let Some(word) = b.direct_text(plan) {
+        return test(word);
+    }
+    let mut found = false;
+    !crate::closed_string_words(plan, b, |s| found |= test(s)) || found
+}
+
+/// Whether `id` can name an `input type="search"`.
+pub(crate) fn names_search(plan: &Plan, id: &str) -> bool {
+    plan.nodes.iter().any(|node| {
+        let has = |prop, test: &dyn Fn(&str) -> bool| {
+            crate::sites::node_bindings(plan, &node)
+                .any(|b| b.is_prop(prop) && may_be(plan, &b, test))
+        };
+        node.node_type == crate::vocab::NodeType::TextInput as u8
+            && has(PropId::Type, &|s| s.eq_ignore_ascii_case("search"))
+            && has(PropId::Id, &|s| s == id)
+    })
+}
+
 /// Back can invoke a dialog without a host button press.
 pub fn modal_back_required(plan: &Plan) -> bool {
     if !cfg!(exact_invokers) || !back_guards_required(plan) {
         return false;
     }
-    let possible = |b: &exact_plan::BindingsRow, test: &dyn Fn(&str) -> bool| {
-        if let Some(word) = b.direct_text(plan) {
-            return test(word);
-        }
-        let mut found = false;
-        !crate::closed_string_words(plan, b, |s| found |= test(s)) || found
-    };
+    let possible = |b: &_, test: &dyn Fn(&str) -> bool| may_be(plan, b, test);
     let matches_back = |id: &str| {
         !id.is_empty()
             && plan
@@ -257,7 +289,12 @@ fn uses_midi(plan: &Plan) -> bool {
 /// time: a host may link it with no clock receiver.
 pub fn never_wakes(plan: &Plan) -> bool {
     let fetched = |name| plan.fetch_named(name).is_some();
-    let activity = |name| matches!(name, "startActivity" | "updateActivity" | "endActivity");
+    let activity = |name| {
+        matches!(
+            name,
+            "startActivity" | "updateActivity" | "endActivity" | exact_plan::COMMIT_TEXT_RANGE
+        )
+    };
     let quiet_read =
         |name| fetched(name) || (exact_plan::runner_owned_source(name) && !activity(name));
     let actions_quiet = plan.actions.iter().all(|row| {

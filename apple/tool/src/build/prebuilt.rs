@@ -262,6 +262,7 @@ impl Recipe {
             (ordinary, "REMOTE_TAB_ICONS"),
             (ordinary, "IMAGE_CONTROL_HIT"),
             (ordinary, "VECTORS"),
+            (ordinary, "VECTOR_MOTION"),
             (true, "ACCESSIBILITY"),
             (true, "TEST_IDENTIFIERS"),
             (ordinary, "ACCEPTANCE"),
@@ -599,7 +600,7 @@ pub(super) fn stamp_with<'a>(
     if previous.is_some() {
         resident::Resident::validate(session, app)?;
     }
-    resident::check_swift(app, &manifest, &plan)?;
+    resident::check_swift(app, &manifest, &plan, &map)?;
     let haptics = haptics::Patterns::for_plan(app, &manifest.json, &plan)?;
     let (surfaces, vector_data) = resident::admit(&plan, &map, app, data_app, None)?;
     let output = output()?;

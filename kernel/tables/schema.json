@@ -2085,7 +2085,10 @@
     {"id": 359, "name": "positionAnchor", "kind": "str"},
     {"id": 360, "name": "buttonRole", "kind": "str", "_comment": "LLP 1172.023.000 R10. `-exact-button-role` on a header button: `close`, `cancel` or `confirm`. iOS and macOS give it their own words, and iOS its own symbol."},
     {"id": 361, "name": "neutralValue", "kind": "str", "_comment": "Where the fill of `input type=range` starts, a number."},
-    {"id": 362, "name": "accessibilityActions", "kind": "str"}
+    {"id": 362, "name": "accessibilityActions", "kind": "str"},
+    {"id": 363, "name": "searchScopeActivation", "kind": "str"},
+    {"id": 364, "name": "searchBarPlacement", "kind": "str"},
+    {"id": 365, "name": "messageOrigins", "kind": "str", "_comment": "LLP 1020.002 D4. On an `iframe` with a web page: the origins whose pages may send a `message`, separated by spaces."}
   ],
   "_enums": "Wire discriminant is the 0-based index. An unknown discriminant is a typed decode rejection, never a fallback. refused: keywords the wire carries and the compiler refuses an author, because no presenter builds them (LLP 1043.000 §3 D1); `contract vocab` lists the others. No wire reads it, so it is outside the digest.",
   "enums": {
@@ -4114,7 +4117,7 @@
       "bit": 116,
       "field": "transform",
       "codec": "transform",
-      "_comment": "@ref LLP 1055.000 D5: CSS `transform` on SVG elements; SVG's attribute grammar is its presentation attribute.",
+      "_comment": "@ref LLP 1055.000 D5: CSS `transform`; on an SVG element, SVG's attribute grammar too. A box's list that `translate`, `rotate` and `scale` can express lowers to those rows.",
       "cold": true
     },
     {
@@ -5309,8 +5312,8 @@
       "default": 0
     }
   ],
-  "_transitions": "The `transition` row is CSS `transition` (LLP 1002): count u8 (≤8), then per declaration property u8 (0 all, then 1 + `Property`: 1 translate, 2 scale, 3 rotate, 4 opacity, 5 height, 6 stroke-dashoffset, 7 r, 8 color, 9 background-color, 10 fill, 11 stroke, 12 cx, 13 cy, 14 x, 15 y, 16 rx, 17 ry, 18 border-top-color, 19 border-right-color, 20 border-bottom-color, 21 border-left-color, 22 -exact-tint-color, 23 box-shadow — LLP 1062; 24, box-shadow's colour alone, is refused; 25 font-weight, 26 font-stretch, 27 font-variation-settings — LLP 1019 §13 D10; 28 is CSS's `border-color` shorthand; 29 is a path's `d`, LLP 1055.000 D15; 30 is CSS `filter`, which only the web plays), duration f32 s, delay f32 s, easing u8 (0 linear, 1 ease, 2 ease-in, 3 ease-out, 4 ease-in-out, 5 cubic-bezier + 4×f32, 6 steps + u16 count + u8 position, 7 spring + f32 stiffness/damping/mass, 8 linear() + u8 count + count×(f32 input, f32 output)). Its Rust type lives in exact-motion; the kernel owns the bytes.",
-  "_animations": "The `animation` row is CSS `animation` (LLP 1055 D5): count u8 (≤8), then per animation name (str), duration f32 s, delay f32 s, easing (as `_transitions`, never a spring), iteration count f32 (+inf is `infinite`), direction u8 (0 normal, 1 reverse, 2 alternate, 3 alternate-reverse), fill u8 (0 none, 1 forwards, 2 backwards, 3 both), paused u8, then its keyframes: count u8 (≤32), per keyframe offset f32 in [0,1], easing flag u8 (0 the animation's, 1 followed by an easing), count u8, per value property u8 (as `Property`), then its components as f32: one, four for `translate` (x and y lengths in points, then x and y percentages of the box), three for `box-shadow` (offset x, y and blur, in points; its colour is the next value, `box-shadow`'s colour half), three for a `font-variation-settings` axis (its number, then its tag's high and low 16 bits; a keyframe carries one value per axis, LLP 1019 §13 D10), four for a colour (premultiplied sRGB red, green, blue, alpha; LLP 1055.000 D6), a colour then u8 1 and four more for the dark half of a `light-dark()` pair, else u8 0 (LLP 1062 D9). Its Rust type lives in exact-motion; the kernel owns the bytes.",
+  "_transitions": "The `transition` row is CSS `transition` (LLP 1002): count u8 (≤8), then per declaration property u8 (0 all, then 1 + `Property`: 1 translate, 2 scale, 3 rotate, 4 opacity, 5 height, 6 stroke-dashoffset, 7 r, 8 color, 9 background-color, 10 fill, 11 stroke, 12 cx, 13 cy, 14 x, 15 y, 16 rx, 17 ry, 18 border-top-color, 19 border-right-color, 20 border-bottom-color, 21 border-left-color, 22 -exact-tint-color, 23 box-shadow — LLP 1062; 24, box-shadow's colour alone, is refused; 25 font-weight, 26 font-stretch, 27 font-variation-settings — LLP 1019 §13 D10; 28 is CSS's `border-color` shorthand; 29 is a path's `d`, LLP 1055.000 D15; 30 is CSS `filter` and 31 is CSS `transform`, which only the web plays), duration f32 s, delay f32 s, easing u8 (0 linear, 1 ease, 2 ease-in, 3 ease-out, 4 ease-in-out, 5 cubic-bezier + 4×f32, 6 steps + u16 count + u8 position, 7 spring + f32 stiffness/damping/mass, 8 linear() + u8 count + count×(f32 input, f32 output)). Its Rust type lives in exact-motion; the kernel owns the bytes.",
+  "_animations": "The `animation` row is CSS `animation` (LLP 1055 D5): count u8 (≤8), then per animation name (str), duration f32 s, delay f32 s, easing (as `_transitions`, never a spring), iteration count f32 (+inf is `infinite`), direction u8 (0 normal, 1 reverse, 2 alternate, 3 alternate-reverse), fill u8 (0 none, 1 forwards, 2 backwards, 3 both), paused u8, then its keyframes: count u8 (≤32), per keyframe offset f32 in [0,1], easing flag u8 (0 the animation's, 1 followed by an easing), count u8, per value property u8 (as `Property`, or 31 for a CSS `transform` list, a str), then its components as f32: one, four for `translate` (x and y lengths in points, then x and y percentages of the box), three for `box-shadow` (offset x, y and blur, in points; its colour is the next value, `box-shadow`'s colour half), three for a `font-variation-settings` axis (its number, then its tag's high and low 16 bits; a keyframe carries one value per axis, LLP 1019 §13 D10), four for a colour (premultiplied sRGB red, green, blue, alpha; LLP 1055.000 D6), a colour then u8 1 and four more for the dark half of a `light-dark()` pair, else u8 0 (LLP 1062 D9). Its Rust type lives in exact-motion; the kernel owns the bytes.",
   "_opcodes": "The closed wire-visible op list for EXWF frame revision 1. There is no op count on the wire; consumers iterate by validated lengths.",
   "opcodes": [
     {
@@ -7068,7 +7071,7 @@
     ["grouped-footer-padding-top", "style length", 8, 10, 8, 8],
     ["grouped-footer-padding-bottom", "style length", 6, 1, 6, 6],
     ["grouped-header-font", "style", "1rem", "-exact-body", "-exact-body", "-exact-body"],
-    ["grouped-footer-font", "style", "-exact-footnote", "-exact-subheadline", "-exact-footnote", "-exact-footnote"],
+    ["grouped-footer-font", "style", "-exact-list-footer", "-exact-subheadline", "-exact-list-footer", "-exact-list-footer"],
     ["grouped-header-weight", "style", 600, 700, 600, 600],
     ["grouped-card-inset", "style length", 16, 20, 16, 16],
     ["grouped-card-radius", "style length", 26, 10, 26, 12],
@@ -7076,7 +7079,8 @@
     ["grouped-card-edge-style", "style", "unset", "unset", "unset", "solid"],
     ["grouped-edge-inset", "style length", "unset", 20, "unset", "unset"],
     ["grouped-edge-radius", "style length", "unset", 10, "unset", "unset"],
-    ["grouped-card-corner-shape", "style", "unset", "-exact-continuous", "unset", "unset"],
+    ["grouped-card-corner-shape", "style", "-exact-continuous", "-exact-continuous", "unset", "unset"],
+    ["grouped-edge-corner-shape", "style", "unset", "-exact-continuous", "unset", "unset"],
     ["grouped-edge-width", "style length", 1, 0, 1, 1],
     ["grouped-separator-gap", "style length", "unset", 1, "unset", "unset"],
     ["grouped-separator-end", "style length", 0, 10, 0, 0],
@@ -7353,7 +7357,7 @@
     ["textarea", "FieldText", "exact", "exact", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"],
     ["textarea", "placeholder", "exact", "exact", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"]
   ],
-  "_textStyles": "@ref LLP 1115 D3: the platform's text styles, written `-exact-<name>` (or the WebKit alias) as a `font-size` and lowered from a heading's level. Each row: the name, WebKit's `-apple-system-*` alias or empty, UIFont's and NSFont's TextStyle, its weight in each column of the metric table (web, iOS, the Mac, neutral: the Mac's `headline` is bold, its `caption2` medium), the size at each body size in `textStyleBodies` (the root font size the host sets), and its leading in each column, a line height over the size or null for `normal` (LLP 1115.000 D12.2). UIKit's column gives the pitch in points at each body size. A second line in a UILabel with UIFont.preferredFont adds that height, including the style's leading. The 13-point slot has no iOS category and uses the Mac's pitch. The ramp is Apple's: 13 is the Mac's (NSFont.preferredFont, macOS 11), 14 to 53 iOS Dynamic Type's categories xSmall to AX5 (17 is Large, the default; the web's 16 reads Small's row). A root between two bodies interpolates; outside, the nearest row scales.",
+  "_textStyles": "@ref LLP 1115 D3: the platform's text styles, written `-exact-<name>` (or the WebKit alias) as a `font-size` and lowered from a heading's level. Each row: the name, WebKit's `-apple-system-*` alias or empty, UIFont's and NSFont's TextStyle, its weight in each column of the metric table (web, iOS, the Mac, neutral: the Mac's `headline` is bold, its `caption2` medium), the size at each body size in `textStyleBodies` (the root font size the host sets), and its leading in each column, a line height over the size or null for `normal` (LLP 1115.000 D12.2). UIKit's column gives the pitch in points at each body size. A second line in a UILabel with UIFont.preferredFont adds that height, including the style's leading. `list-footer` is the footnote of a list section's footer (`UIListContentConfiguration.footer()`): UIKit gives it tight leading, 2 points less at every size. The 13-point slot has no iOS category and uses the Mac's pitch. The ramp is Apple's: 13 is the Mac's (NSFont.preferredFont, macOS 11), 14 to 53 iOS Dynamic Type's categories xSmall to AX5 (17 is Large, the default; the web's 16 reads Small's row). A root between two bodies interpolates; outside, the nearest row scales.",
   "textStyleBodies": [
     13,
     14,
@@ -7729,6 +7733,39 @@
       [
         null,
         [13, 13, 13, 13, 13, 18, 20, 22, 25, 29, 35, 41, 48],
+        1.3,
+        null
+      ]
+    ],
+    [
+      "list-footer",
+      "",
+      "footnote",
+      "footnote",
+      [
+        400,
+        400,
+        400,
+        400
+      ],
+      [
+        10,
+        12,
+        12,
+        12,
+        13,
+        15,
+        17,
+        19,
+        23,
+        27,
+        33,
+        38,
+        44
+      ],
+      [
+        null,
+        [11, 14, 14, 14, 16, 18, 20, 22, 27, 31, 38, 44, 50],
         1.3,
         null
       ]

@@ -306,6 +306,39 @@ component Popup(left: action(FocusEvent), named: action(FocusEvent))
     }, media);
   });
 
+  test(`${mode} the page enters and leaves full screen`, async () => {
+    const product = await publish(mode, `type Window = { fullscreen: bool }
+component App:
+  resource view = exactViewport() as shape Window
+  action toggle:
+    if view.fullscreen:
+      exitFullscreen()
+    else:
+      requestFullscreen()
+  view:
+    button (view.fullscreen ? "Leave" : "Full screen") id="toggle" aria-keyshortcuts="F" press=toggle
+`, undefined, {shortcuts: {}});
+    expect(product.html).not.toMatch(/requestFullscreenById|focusById/);
+    await page(mode, product, async p => {
+      const state = () => p.evaluate(`new Promise(done => requestAnimationFrame(() => setTimeout(() => done(
+        [document.fullscreenElement === document.documentElement, document.getElementById("toggle").textContent]))))`);
+      const toggle = () => press(p, '#toggle');
+      // A scripted click has no user activation.
+      await p.evaluate(`new Promise(done => {
+        document.addEventListener('fullscreenerror', () => done(), {once:true});
+        document.getElementById('toggle').click();
+      })`);
+      expect(await state()).toEqual([false, 'Full screen']);
+      const f = () => key(p, 'f', 'KeyF', 70);
+      for (const [enter, leave] of [[toggle, f], [f, () => p.evaluate('document.exitFullscreen()')]]) {
+        await fullscreenChange(p, enter);
+        expect(await state()).toEqual([true, 'Leave']);
+        await fullscreenChange(p, leave);
+        expect(await state()).toEqual([false, 'Full screen']);
+      }
+    });
+  });
+
   test(`${mode} full screen changes reach a container without media or commands`, async () => {
     const product = await publish(mode, `component App:
   state full = false

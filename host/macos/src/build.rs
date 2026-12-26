@@ -299,6 +299,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.video_reports, "apple/video/VideoReports.swift"),
         (s.worlds, "apple/world/swift/WorldAudio.swift"),
         (s.worlds, "apple/world/swift/WorldGamepads.swift"),
+        (s.surfaces, "apple/surface/swift/SurfaceView.swift"),
         (
             s.vectors || s.template_icons,
             "apple/vectors/swift/VectorRecord.swift",
@@ -359,6 +360,9 @@ fn write_host_headers(
     };
     if selected.worlds {
         copy("apple/world/include", "exact_world.h")?;
+        if selected.surfaces {
+            copy("apple/world/include", "exact_world_surface.h")?;
+        }
         if plan.development {
             copy("apple/world/include", "exact_world_snapshot.h")?;
         }
@@ -759,6 +763,10 @@ fn build_compiled(
         origin.is_some(),
         options.release,
     )?;
+    // Only a release that takes signed updates pays for them.
+    config.any_expression = manifest.updates_use_any_expression("macos")?
+        && options.release
+        && app_dir.join("delivery.json").is_file();
     let mut selected = compiled.select(&mut config, options.release);
     selected.archive_plan.app_http = exact_apple_tool::build::app_http(ibc.as_deref());
     selected.archive_plan.app_upload = exact_apple_tool::build::app_upload(ibc.as_deref());
@@ -782,7 +790,8 @@ fn build_compiled(
         fs::create_dir_all(&out_dir).map_err(|e| format!("create {}: {e}", out_dir.display()))?;
     }
 
-    let stage = package::private_stage(&out_dir, ".mac-build-")?;
+    // A build that is stopped leaves its stage. In `work`, nobody takes it for the product.
+    let stage = package::private_stage(&work_dir, ".mac-build-")?;
     let stage_root = stage.path();
     let exec_name = config.executable_name();
     let stage_bundle = stage_root.join(format!("{exec_name}.app"));
@@ -809,9 +818,13 @@ fn build_compiled(
     let world_archive = if selected.origin {
         None
     } else {
+        let calls = exact_apple_tool::build::surface_calls(plan, &compiled.map);
         let world = apple_tool!("build macOS Metal world archive" =>
-            build_world(app_dir, macos_target_triple(), &work_dir, options.release, !options.release));
-        world.map(|(archive, _)| archive)
+            build_world(app_dir, &calls, macos_target_triple(), &work_dir, options.release, !options.release));
+        world.map(|(archive, rows)| {
+            selected.surfaces = exact_apple_tool::build::has_drawer(&rows);
+            archive
+        })
     };
     if world_archive.is_some() {
         selected.worlds = true;

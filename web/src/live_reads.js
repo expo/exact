@@ -7,7 +7,7 @@ const feedHolds=new Map();
 /*writes{*/let feedWrites=[];/*}else{*//*}writes*/
 function feedWait(f,ms){
   clearTimeout(f.timer);
-  f.timer=setTimeout(()=>{if(feedStart(f))release();},ms);
+  f.timer=/*deadline*/(()=>{if(feedStart(f))release();},ms);
 }
 // A set timer marks a feed that is due. On a hidden page it stays due until the page returns.
 function feedStart(f){

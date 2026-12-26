@@ -53,6 +53,9 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
   private let policy: ExactWebViewPolicy
   private(set) var detached = false
   private var local = false
+  /// The address of a local document with scripts. WebKit would treat a sandboxed about:blank
+  /// as secure and give it more interfaces.
+  fileprivate static let scripted = "exact:document"
   fileprivate var terminated: (() -> Void)?
   #if os(iOS)
     weak var reader: ExactWebViewReader?
@@ -158,7 +161,8 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
   {
     guard !detached else { return .cancel }
     if local {
-      guard initialRequest, mainFrame, type == .other, url.absoluteString == "about:blank",
+      guard initialRequest, mainFrame, type == .other,
+        ["about:blank", Self.scripted].contains(url.absoluteString),
         let decider = asyncPolicyDecider
       else { return .cancel }
       initialRequest = false
@@ -400,6 +404,7 @@ extension WKWebView {
             } catch {}
           });
           let start = performance.now(), count = 0;
+          addEventListener("exactclose", () => channel.postMessage(null));
           addEventListener("message", event => {
             if (!event.isTrusted || event.source !== window ||
                 typeof event.data !== "string" || event.data.length > 4096) return;
@@ -412,6 +417,15 @@ extension WKWebView {
       controller.addUserScript(
         WKUserScript(
           source: listener, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world))
+      // WebKit ignores `close()` once the page has a history, such as after a link to a fragment.
+      // The texts that the document sent before arrive first.
+      controller.addUserScript(
+        WKUserScript(
+          source: """
+            window.close = ((later, send, event) => () => { later(send, 0, event) })(
+              setTimeout, dispatchEvent.bind(window), new Event("exactclose"));
+            """,
+          injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 
     func detach() {
@@ -430,8 +444,10 @@ extension WKWebView {
     func userContentController(
       _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
     ) {
-      guard let view, message.webView === view, message.frameInfo.isMainFrame, !closed,
-        let value = message.body as? String, value.utf8.count <= 4096, waiting.count < 64
+      guard let view, message.webView === view, message.frameInfo.isMainFrame, !closed
+      else { return }
+      if message.body is NSNull { return webViewDidClose(view) }
+      guard let value = message.body as? String, value.utf8.count <= 4096, waiting.count < 64
       else { return }
       post(value)
     }
@@ -515,6 +531,13 @@ extension WKWebView {
     }
     config.mediaTypesRequiringUserActionForPlayback = .all
     config.userContentController.add(list)
+    if scripts {
+      // Neither the rules nor a content policy cover WebRTC.
+      config.userContentController.addUserScript(
+        WKUserScript(
+          source: "delete window.RTCPeerConnection", injectionTime: .atDocumentStart,
+          forMainFrameOnly: false))
+    }
     return WKWebView(frame: .zero, configuration: config)
   }
 
@@ -818,8 +841,23 @@ extension WKWebView {
             reader.needsLayout = true
           }
           self.updateViewport(view)
-          let policyMeta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
-          view.loadHTMLString("<!doctype html>" + policyMeta + body, baseURL: nil)
+          guard receive != nil else {
+            let policyMeta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
+            view.loadHTMLString("<!doctype html>" + policyMeta + body, baseURL: nil)
+            return
+          }
+          // WebKit runs no script of the host in the first window of a child frame whose own
+          // load is refused. In a sandbox the document cannot reach into any child frame.
+          let address = URL(string: ExactWebViewNavigationGate.scripted)!
+          let headers = [
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Security-Policy": "sandbox allow-scripts; " + csp,
+          ]
+          view.loadSimulatedRequest(
+            URLRequest(url: address),
+            response: HTTPURLResponse(
+              url: address, statusCode: 200, httpVersion: nil, headerFields: headers)!,
+            responseData: Data(("<!doctype html>" + body).utf8))
         } catch {
           // No guest bytes enter WebKit when the content blocker is unavailable.
           if let self, self.gate === gate { self.refuse(resized) }

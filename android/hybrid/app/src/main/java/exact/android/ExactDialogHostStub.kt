@@ -36,6 +36,8 @@ internal class ExactDialogHost(
     fun isDialogOpen(@Suppress("UNUSED_PARAMETER") nodeId: Int): Boolean = false
     fun hasDesiredOpenDialog(): Boolean = false
     fun hasOpenDialog(): Boolean = false
+    @Suppress("UNUSED_PARAMETER")
+    fun isExposed(nodeId: Int): Boolean = true
     fun topFields(): ExactFieldHost? = null
     fun topWindow(): android.view.Window? = null
     fun topCanvas(): ExactCanvasView? = null

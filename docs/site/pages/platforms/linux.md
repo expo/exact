@@ -10,10 +10,10 @@ The Linux host is an alpha. It shows an app in a window on Wayland or X11, for L
 exact check linux
 ```
 
-For example, a keyframe animation produces this message.
+For example, a sound produces this message.
 
 ```text
-Linux alpha supports static controls without tools, embedded surfaces, sounds or animations
+Linux alpha supports static controls without tools, embedded surfaces or sounds
 ```
 
 Linux also refuses `looks` declarations and radio buttons. The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time and file inputs. See [forms and events](../interactions.md) for examples.
@@ -90,13 +90,13 @@ component App:
         text "Done"
 ```
 
-A click on the icon runs `press`. A right click opens the menu that `popovertarget` names, and so does a click when the button has no `press`. The menu holds buttons and `hr` lines, and shows `disabled` and `aria-checked`. Its last row, **Quit**, ends the app. To write your own, leave it out with `-exact-menu-remove="status-quit"` on the root view and add a button that calls `close()`. The panel decides how a click opens the menu and whether it shows the `title` as a tooltip.
+A click on the icon runs `press`. A right click opens the menu that `popovertarget` names, and so does a click when the button has no `press`. The menu holds buttons and `hr` lines, and shows `disabled` and `aria-checked`. Its last row, **Quit**, ends the app. To write your own, leave it out with `-exact-menu-remove="status-quit"` on the root view and add a button that calls `close()`. It closes the window that has the icon, and the app ends when its last window closes. The panel decides how a click opens the menu and whether it shows the `title` as a tooltip.
 
 The icon is the button's first `image` or `svg`. A symbol such as `star-fill`, `search` or `settings` comes from the desktop's icon theme. Other symbols and an `svg` with `currentColor` are black on a light desktop, and white on a dark one and on GNOME.
 
 While a panel shows the icon, closing the window hides it and `hideWindow()` works. KDE Plasma, Cinnamon and Xfce show such icons, and Ubuntu's GNOME does too. GNOME on other systems needs the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/). On a desktop that shows no icon, closing the window ends the app, `hideWindow()` leaves the window open and prints the reason in the terminal, and the rest of the app works. If the panel stops while the window is hidden, the window comes back. Keep the menu's actions in the page as well, because some people never see the icon.
 
-The item belongs to the window that the launch opens, and only that window can hide. An app with a collection, an account, Rust packages or queries, live activities, `exactDelivery()`, signed updates, server regions or a game cannot have a status item on Linux.
+The item belongs to the window that the launch opens, and only that window can hide. In an app with an account, the icon changes to that of the next screen when a person signs in or out or the account locks, and a hidden window shows itself then. An app with Rust queries, live activities, `exactDelivery()`, signed updates, server regions or a game cannot have a status item on Linux.
 
 An app with a status item needs presenters with the `tray` feature. Install the core presenters again with it:
 
@@ -104,7 +104,96 @@ An app with a status item needs presenters with the `tray` feature. Install the 
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,tray,wayland-desktop --bins
 ```
 
+For an app with a collection, add `origin` to the features, and for one with an account add `account`. An app with Rust packages needs no other presenter, because `exact build` compiles its window and links the item.
+
 It adds about 85 KB to every app you build that opens a window with commands. Leave it out if none of your apps has a status item.
+
+## Show a page in an iframe
+
+An `iframe` shows an HTML file of the app, a `data:text/html` source or a page of the web between the native elements.
+
+```contract
+component App:
+  state said = "Nothing yet"
+  action heard(text: string):
+    said = text
+  action greet:
+    postMessage("Hello", "deck")
+  action again:
+    reload("status")
+  view:
+    column:
+      iframe src="/deck/index.html" id="deck" sandbox="allow-scripts" message=heard width="100%"
+      text said
+      button "Greet" press=greet
+      iframe src="https://status.example.com/" id="status" sandbox="allow-scripts" width="100%" height=300
+      button "Load again" press=again
+```
+
+- A document of the app needs `sandbox=""`, or `sandbox="allow-scripts"` with a `message` action. Without a `height`, the `iframe` is as tall as its document. The document loads nothing from the web. All HTML files together can have 4 MB.
+- A document sends a text to the app with `parent.postMessage(text, "*")`. A text from `postMessage` in the app arrives as a `message` event in the document. `close` runs once, when the document calls `window.close()` or its process ends, and no message follows it. The limits are those [on Windows](windows.md#exchange-messages-with-a-document).
+- A page of the web needs an `https://` address. It runs scripts only with `allow-scripts`. Give the `iframe` a `height`.
+- `load` runs once each time the page has loaded.
+- A page of the web stays on its own site, which is the first one that answers. Its server can send the `iframe` on to another `https://` address, and not to an `http://` one. A link that the person presses and that leads elsewhere opens in their browser, also from a document of the app. A page saves no file and reads no file of the computer.
+- A page of the web sends a form only with `allow-forms` in its `sandbox`, and only to its own site. With `allow-popups`, a link with `target="_blank"` and a `window.open` that the person asked for open in their browser. The page gets no access to that window.
+- All pages of the app share one private session, which ends with the app. To keep the cookies and storage of a web page, add `allow-same-origin` to its `sandbox` and set `app.id` in `app.json`.
+- Tab goes to each link and field of the page and then out of it, also with `sandbox=""`. Enter opens a link. The wheel scrolls the app while the pointer is over a document that shows in full.
+
+The check refuses `navigate` and the other events that report where a page goes. An app with a collection, an account, Rust packages or queries, live activities, `exactDelivery()`, signed updates, server regions or a game cannot have an `iframe` on Linux.
+
+An app with an `iframe` needs presenters with the `reader` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,reader,wayland-desktop --bins
+```
+
+Pages appear through WebKitGTK, which the app opens with its first `iframe`. A `.deb` of the app installs it. To run the app in another way, install these packages:
+
+| System | Packages |
+| --- | --- |
+| Debian 13, Ubuntu 24.04 or later | `libwebkitgtk-6.0-4 bubblewrap xdg-dbus-proxy` |
+| Fedora | `webkitgtk6.0` |
+
+If WebKitGTK is not installed, the place of the `iframe` names the package, the terminal prints the same line once, and the rest of the app works.
+
+WebKitGTK runs pages in a sandbox. Ubuntu 24.04 lets a program start one only with an AppArmor profile. The `.deb` installs a profile for its app. Without one, as in an app that you copy to a folder or run with `exact dev linux`, the place of the `iframe` says that the system stops the sandbox, and shows no page. To allow it, save this as `/etc/apparmor.d/notes`, with the path of your app:
+
+```text
+abi <abi/4.0>,
+include <tunables/global>
+
+profile notes /opt/notes/app flags=(unconfined) {
+  userns,
+}
+```
+
+Then load it, and open the app again:
+
+```sh
+sudo apparmor_parser -r /etc/apparmor.d/notes
+```
+
+A new build is in a new folder. For the builds of a project in the folder `notes` of your home folder, write the path `@{HOME}/notes/target/exact-linux/*/*/app`. The profile restricts nothing, and other programs keep the rule of the system.
+
+## Draw an app into your own program's picture
+
+A Rust program can draw an app's pictures into a frame of its own, for example to lay graphics over live video. The `frames` feature of the `exact-linux` crate gives it the pixels in memory, with a clear background. No window, display server or GPU is needed.
+
+```rust
+use exact_linux::frames::{Frames, Size};
+use std::time::Duration;
+
+let app = contract::compile(source).map_err(|error| error.to_string())?;
+let mut frames = Frames::open(app, Size { width: 1920, height: 1080, scale: 1.0 })?;
+frames.advance(Duration::from_millis(20))?;
+let frame = frames.frame();
+```
+
+`frame.pixels` holds premultiplied BGRA in rows of `frame.stride` bytes, and what the app does not paint is clear. `frame.damage` is the rectangle that changed since the last call, or `None`. The app's clock moves only with `advance`, so the same steps give the same bytes on one computer.
+
+The CPU draws the picture. A program that composites on a GPU uploads it to a texture of its own. With a 900 by 140 pixel caption over a clear 1920 by 1080 frame, a step in which one number changes takes about 0.7 ms on one core of a laptop processor, and a step in which nothing changes takes less than 0.01 ms.
+
+Frames show boxes, text, images and buttons, and animate `opacity`, `translate` and `background-color`. `Frames::open` refuses an app that needs more, and names what to remove. [The host's README](https://github.com/expo/exact/blob/main/host/linux/README.md#draw-an-app-into-your-own-frame) has a complete program and the rest of the interface: presses, keys, routes, actions, images and data.
 
 ## Show large photos
 

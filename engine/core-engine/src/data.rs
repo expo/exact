@@ -86,6 +86,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (verdict, writes) = self.land_reply(cap, Some(reply), None, false);
         self.record(Cause::Deliver(cap.record.ticket()), verdict, writes)
     }
+
+    /// Whether `body` gives the declared value to a request that is out. Nothing is kept of it.
+    #[cfg(feature = "ssr")]
+    pub fn reads_body(&self, cap: &Capability, body: &[u8]) -> bool {
+        let session = self.session.as_ref();
+        self.http_owner(cap).is_some() && session.is_some_and(|s| s.reads_http(cap.record, body))
+    }
+
     pub fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict> {
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
         let stream = if DATA { self.stream_state(cap) } else { None };
@@ -411,6 +419,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// Whether an action has called `preventDefault()` since the last call.
+    #[cfg(any(exact_context_events, not(exact_core_no_std)))]
+    pub fn take_prevented(&mut self) -> bool {
+        let session = self.session.as_mut();
+        session.is_some_and(|session| !session.drain_named_commands("preventDefault").is_empty())
+    }
+
     /// Deliver committed cues in action order as indices into [`exact_plan::HAPTIC_KINDS`].
     pub fn take_haptics(&mut self, mut emit: impl FnMut(u8)) {
         let Some(session) = self.session.as_mut() else {
@@ -432,6 +447,40 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Drains queued `postMessage(text, target)` commands in FIFO order (`LLP 1221.000` D4.3).
     pub fn take_surface_messages(&mut self) -> Vec<crate::SurfaceMessage> {
         core::mem::take(&mut self.window.surface_messages)
+    }
+
+    /// The arguments that a mounted canvas passes its surface now: for each its name, its type
+    /// and its value, each a little-endian `u32` length and that many bytes.
+    pub fn surface_args(&self, node: u32, generation: u32) -> Option<Vec<u8>> {
+        let session = self.session.as_ref()?;
+        let slot = session.shown_target(&self.view.numbers, node, generation)?;
+        let surfaces = self.plan.surfaces.iter();
+        let surfaces = surfaces.map(|s| self.plan.str(s.name).to_owned()).collect();
+        let shown = session.evaluate_canvas_surfaces(&[slot], &surfaces);
+        let (.., names, values) = shown.into_iter().find(|(canvas, ..)| *canvas == slot)?;
+        let mut out = Vec::new();
+        for (name, value) in names.iter().zip(&values) {
+            let number;
+            let (kind, value): (&str, &[u8]) = match value {
+                Value::Number(n) => {
+                    number = n.to_le_bytes();
+                    ("number", &number)
+                }
+                Value::Bool(_) => ("boolean", &[]),
+                Value::Option(_) => ("value that may be absent", &[]),
+                Value::List(_) => ("list", &[]),
+                Value::Record(_) => ("record", &[]),
+                value => match value.as_str() {
+                    Some(text) => ("string", text.as_bytes()),
+                    None => ("unit", &[]),
+                },
+            };
+            for field in [name.as_bytes(), kind.as_bytes(), value] {
+                out.extend((field.len() as u32).to_le_bytes());
+                out.extend(field);
+            }
+        }
+        Some(out)
     }
 
     /// Pops the oldest queued `postMessage(text, target)` command in FIFO order.
@@ -785,7 +834,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// `stream` is the state of a shared provider call, which no resource's ticket tells.
-    fn admit(&self, cap: &Capability, stream: Option<TicketState>) -> Result<(), Verdict> {
+    pub(crate) fn admit(
+        &self,
+        cap: &Capability,
+        stream: Option<TicketState>,
+    ) -> Result<(), Verdict> {
         if cap.info.session != self.view.scene.session() {
             return Err(Verdict::WrongSession);
         }
@@ -933,7 +986,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    fn land_reply(
+    pub(super) fn land_reply(
         &mut self,
         cap: &Capability,
         reply: Option<Reply>,
@@ -1097,6 +1150,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Err(WorkFailure::new("error", &why, ""))
             }
         };
+        #[cfg(feature = "ssr")]
+        {
+            self.reply_failure = answer.as_ref().err().cloned();
+        }
         #[cfg(exact_live_reads)]
         if let Some(reading) = &mut reading {
             let answer = answer.as_ref().ok();

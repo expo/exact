@@ -9,11 +9,13 @@ pub mod delivery;
 #[cfg(feature = "script")]
 pub mod documents;
 mod format;
+mod frames;
 mod heif;
 pub mod hints;
 mod images;
 mod local;
 mod metadata;
+mod motion;
 #[cfg(feature = "bundled-page")]
 pub mod page;
 #[cfg(feature = "transfers")]
@@ -36,10 +38,11 @@ mod world;
 pub use world::{Descriptor, World};
 pub mod origin;
 pub use artwork::illustration;
-use exact_plan::{BindingKind, EventKind, Plan};
+use exact_plan::{BindingKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
 pub use format::{decode, decode_desktop, decode_for, encode, encode_update};
 use format::{unpack, unpack_plan, validate_header};
+pub use frames::iframe;
 pub use heif::{heif, heif_fits, heif_size, scaled, PACKAGED_EDGE};
 pub use images::{
     large_jpeg, open_window, origin as http_origin, own_dimensions, own_raster, own_still, png,
@@ -176,23 +179,37 @@ fn command_control(name: &str) -> bool {
 }
 
 fn interactions(plan: &Plan, drawing: bool) -> Interactions {
-    use exact_core_plan::BindingKey;
+    use exact_core_plan::{native_tables::binding_uses_menu_placement, BindingKey};
     use PropId::*;
     let mut motion = false;
     let commands = presenter::commands(plan);
     let mut collection_commands = commands.editor;
+    let mut placed = false;
     let other_commands = commands.open_window || reads_page(plan);
     for b in plan.bindings.iter().filter(|b| b.kind == BindingKind::Prop) {
         match PropId::from_wire(b.id) {
             Some(Dataset) => motion |= exact_core_link::literal_gesture(plan, &b).is_some(),
             Some(ReorderFor | ReorderGroup | HeightDragFor) => motion = true,
             Some(AccessibilityKeyShortcuts) => collection_commands |= !drawing,
+            Some(MenuPlacement | MenuRemove | Title) if cfg!(feature = "tray") => placed = true,
             Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
             Some(SemanticTag) => collection_commands |= b.direct_text(plan) == Some("label"),
             Some(Type) => collection_commands |= b.direct_text(plan).is_some_and(command_control),
             _ => {}
         }
     }
+    // The panel shows a status item with its `title` and Quit. None of them needs a menu bar.
+    collection_commands |= cfg!(feature = "tray")
+        && placed
+        && plan.nodes.iter().any(|n| {
+            let bindings = || n.bindings.iter().map(|id| plan.binding(id));
+            let item = bindings().any(|b| binding_uses_menu_placement(plan, &b, "status"));
+            let quit = |s: &str| s.split_whitespace().eq(["status-quit"]);
+            bindings().any(|b| {
+                !item && (b.is_prop(MenuPlacement) || b.is_prop(Title))
+                    || b.is_prop(MenuRemove) && !b.direct_text(plan).is_some_and(quit)
+            })
+        });
     collection_commands |= plan.nodes.iter().any(|n| {
         NodeType::from_wire(n.node_type) == Some(NodeType::TextInput)
             && n.bindings
@@ -201,17 +218,17 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
                 .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Markup as u16)
     });
     Interactions {
-        motion,
+        motion: motion || motion::used(plan),
         collection_commands,
         other_commands,
     }
 }
 
 pub use presenter::{
-    context_menus, field_groups, unsupported, DataWindow, MotionWindow, HIDE_REPAIR, TRAY,
-    TRAY_REPAIR, VIDEO_REFUSAL,
+    context_menus, field_groups, menus, unsupported, DataWindow, MotionWindow, HIDE_REPAIR, READER,
+    READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
 };
-use presenter::{package_protocol, viewport_only};
+use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
 
 pub fn describe(root: &Path, plan: &Plan, dev: bool) -> Result<App, String> {
@@ -235,18 +252,9 @@ fn describe_inner(
     dev: bool,
     payload: Option<Payload>,
 ) -> Result<App, String> {
-    if exact_core_link::reader::selected(plan) && !metadata::has_page(payload.as_ref()) {
-        exact_core_link::reader::documents(
-            plan,
-            root,
-            payload.is_some(),
-            "Linux",
-            &[EventKind::Load],
-            false,
-        )?;
-        return Err(
-            "The Linux local HTML reader is unqualified. Use native content for this build.".into(),
-        );
+    let mut documents = std::collections::BTreeMap::new();
+    if iframe(plan) && !metadata::has_page(payload.as_ref()) {
+        documents = frames::documents(plan, root)?;
     }
     let json = manifest(root)?;
     #[cfg(feature = "script")]
@@ -303,9 +311,11 @@ fn describe_inner(
         payload,
         dev,
     };
-    if declared.is_none() && (app.provider(plan).submits() || plan.root_settings_required()) {
+    let saves = app.provider(plan).submits() || plan.root_settings_required();
+    if declared.is_none() && (saves || frames::keeps(plan)) {
         return Err("set app.id in app.json so that what this Linux app saves is its own".into());
     }
+    app.images.documents = documents;
     if let Some(profile) = app.regions {
         profile.validate(&app, plan)?;
     }
@@ -340,6 +350,7 @@ pub fn symbol(source: &str) -> Option<&'static str> {
 pub fn desktop_links() -> exact_core_plan::Links {
     exact_core_plan::Links {
         native: Some(&exact_core_plan::native_tables::NativeTables::GTK),
+        styles: Some(&motion::STYLES),
         ..exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true)
     }
 }
@@ -349,7 +360,7 @@ pub fn status_item(plan: &Plan) -> bool {
     exact_core_plan::native_tables::plan_uses_menu_placement(plan, "status")
 }
 
-/// A status item can bring back a window that the app hides.
+/// A status item takes no room in the window, and can bring back a window that the app hides.
 pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
     let links = desktop_links();
     #[cfg(feature = "tray")]
@@ -357,6 +368,7 @@ pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
         use exact_core_plan::native_tables::NativeTables;
         const KEPT: &NativeTables = &NativeTables::GTK.with_kept_window();
         return exact_core_plan::Links {
+            columns: Some(exact_core_link::STATUS_COLUMNS),
             native: Some(KEPT),
             ..links
         };
@@ -530,7 +542,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         #[cfg(feature = "transfers")]
         {
             if !presenter.transfers() {
-                return Err("Linux transfers need a compatible window without gestures".into());
+                return Err("Linux transfers need a compatible window without gestures, transitions, animations or transforms".into());
             }
             transfers::validate(p)?;
         }
@@ -544,6 +556,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         collection_commands,
         other_commands,
     } = interactions(p, drawing);
+    let moves = motion::used(p);
+    if moves && MOTION && !matches!(presenter, Provider::Motion | Provider::MotionWindow(_)) {
+        return Err(motion::REFUSAL.into());
+    }
     if motion && (!MOTION || !matches!(presenter, Provider::Motion | Provider::MotionWindow(_))) {
         return Err("wrong Linux host or launch mode".into());
     }
@@ -562,14 +578,14 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     } else {
         collection
     };
-    if context_menus(p) && (collection || !presenter.context_menus()) {
+    if context_menus(p) && (collection && !COLLECTION_MENUS || !presenter.context_menus()) {
         return Err("This Linux window has no context menus. Remove contextmenu and contextPopover and put the actions on buttons.".into());
     }
     if status_item(p) {
         if cfg!(not(feature = "tray")) {
             return Err(TRAY_REPAIR.into());
         }
-        if collection || !presenter.status_items() {
+        if !presenter.context_menus() {
             return Err(presenter::STATUS_REFUSAL.into());
         }
     }
@@ -640,9 +656,14 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if !p.tools.is_empty()
         || (app.world.is_none() && !drawing && !p.surfaces.is_empty())
         || !p.sounds.is_empty()
-        || !p.keyframes.is_empty()
     {
-        return Err("Linux alpha supports static controls without tools, embedded surfaces, sounds or animations".into());
+        return Err(
+            "Linux alpha supports static controls without tools, embedded surfaces or sounds"
+                .into(),
+        );
+    }
+    if MOTION {
+        motion::check(p)?;
     }
     #[cfg(feature = "wall-clock")]
     let timed = services::check(app, p)?;
@@ -650,6 +671,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let sheets = sheet_transitions(p)?;
     let mut grips = std::collections::BTreeSet::new();
     let mut photo_scales = std::collections::BTreeSet::new();
+    let mut gestured = std::collections::BTreeSet::new();
     let page = metadata::has_page(app.payload.as_ref());
     let hints = hints::named(p);
     // Linux shows the resting style, so it draws no row of a hover or focus look.
@@ -699,16 +721,22 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             if command != prop_value(PropId::Commandfor).is_some() || (command && !button) {
                 return Err("A collection dialog command needs a button and commandfor".into());
             }
-            if (prop_value(PropId::MenuPlacement).is_some()
-                || prop_value(PropId::AccessibilityKeyShortcuts).is_some())
+            let placement = prop_value(PropId::MenuPlacement);
+            let status = COLLECTION_MENUS
+                && placement.as_ref().is_some_and(|b| {
+                    exact_core_plan::native_tables::binding_uses_menu_placement(p, b, "status")
+                });
+            if (placement.is_some() || prop_value(PropId::AccessibilityKeyShortcuts).is_some())
                 && (!button
                     || (!command
+                        && !(COLLECTION_MENUS && target)
+                        && !status
                         && !n
                             .handlers
                             .iter()
                             .any(|i| p.handler(i).event == exact_plan::EventKind::Press)))
             {
-                return Err("A collection menu item or shortcut needs a button with a press action or dialog command".into());
+                return Err("A collection menu item or shortcut needs a button with an action, menu or dialog command".into());
             }
         }
         if let Some(b) = prop_value(PropId::Popovertarget).filter(|_| !hints.is_empty()) {
@@ -735,7 +763,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             checked_bindings.extend(n.bindings.iter().filter(surface).map(|k| k.0));
         }
         if root || target || action || popup || named || (area.is_some() && !hint) {
-            if collection {
+            if collection && !COLLECTION_MENUS {
                 return Err("Use buttons without popover menus in a Linux collection.".into());
             }
             if presenter == Provider::Regions
@@ -806,6 +834,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     let gesture = exact_core_link::literal_gesture(p, &prop)
                         .and_then(gesture_kind)
                         .ok_or("Linux needs a supported literal gesture on each target")?;
+                    gestured.extend(n.bindings.iter().map(|id| id.0));
                     if gesture == Gesture::Photo {
                         photo_scales.extend(n.bindings.iter().map(|id| id.0));
                     }
@@ -848,7 +877,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             checked_bindings.extend(n.bindings.iter().map(|id| id.0));
             continue;
         }
-        if page && kind == NodeType::WebView {
+        if kind == NodeType::WebView {
+            if !page && !frames::shows(app) {
+                return Err(frames::REFUSAL.into());
+            }
+            if !page && cfg!(not(feature = "reader")) {
+                return Err(READER_REPAIR.into());
+            }
             checked_bindings.extend(metadata::page_bindings(p, n));
             continue;
         }
@@ -875,8 +910,6 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if roots != app.vectors.len() {
         return Err("unexpected Linux vector record".into());
     }
-    let gesture_translations =
-        MOTION && motion && !exact_core_link::plan_uses_standalone_translate(p);
     for (index, b) in p.bindings.iter().enumerate() {
         if checked_bindings.contains(&(index as u32)) {
             continue;
@@ -903,10 +936,17 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 if style == Scale && photo_scales.contains(&(index as u32)) {
                     continue;
                 }
-                if gesture_translations
-                    && matches!(style, Translate | TranslatePercent | TranslateZ)
+                let gesture = gestured.contains(&(index as u32));
+                if gesture && matches!(style, Translate | TranslatePercent | TranslateZ)
+                    || MOTION && !gesture && motion::moves(style)
                 {
                     continue;
+                }
+                if style == ExitAnimation {
+                    return Err(
+                        "Linux does not play -exact-exit-animation. Remove it from the Linux entry"
+                            .into(),
+                    );
                 }
                 if matches!(
                     style,
@@ -918,9 +958,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 ) && ((style != CornerShape && solid_choices(p, b.expr))
                     || exact_core_plan::literal_value(p, &b).is_some_and(|v| {
                         match (style, v.as_str()) {
-                            (CornerShape, value) => {
-                                value == Some("-exact-grouped-card-corner-shape")
-                            }
+                            (CornerShape, value) => matches!(
+                                value,
+                                Some(
+                                    "-exact-grouped-card-corner-shape"
+                                        | "-exact-grouped-edge-corner-shape"
+                                )
+                            ),
                             (_, Some("solid" | "none" | "-exact-grouped-card-edge-style")) => true,
                             _ => false,
                         }

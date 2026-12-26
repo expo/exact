@@ -56,6 +56,8 @@ pub struct WindowIo {
     pub intent_url: String,
     pub intent_target: String,
     pub nav_bytes: Vec<u8>,
+    #[cfg(exact_apple_world)]
+    pub surface_args: Vec<u8>,
     #[cfg(not(exact_core_product))]
     pub(crate) wake_guard: Option<WakeBox>,
 }
@@ -155,6 +157,21 @@ pub unsafe fn write_export_nav_out<E: Engine>(
         let io = s.window_io();
         io.nav_bytes = nav;
         io.nav_bytes.as_slice()
+    });
+    borrowed_bytes(value, len)
+}
+
+#[cfg(exact_apple_world)]
+#[doc(hidden)]
+pub unsafe fn write_surface_args_out<E: Engine>(
+    s: &mut SessionState<E>,
+    args: Option<Vec<u8>>,
+    len: *mut usize,
+) -> *const u8 {
+    let value = args.map(|args| {
+        let io = s.window_io();
+        io.surface_args = args;
+        io.surface_args.as_slice()
     });
     borrowed_bytes(value, len)
 }
@@ -515,6 +532,19 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
                 range.mode as u32,
             ],
         ),
+        #[cfg(any(not(exact_core_product), exact_text_ranges))]
+        HostCommand::CommitRange(commit) => {
+            let ([node, mount, edits], [start, end]) = (commit.text, commit.offsets);
+            let ticket = [commit.ticket as u32, (commit.ticket >> 32) as u32];
+            let replacement = commit.replacement.as_deref();
+            parts.extend((replacement.unwrap_or("").chars()).map(|c| (97, u32::from(c))));
+            parts.push((98, replacement.is_some().into()));
+            fixed(
+                90..=96,
+                node,
+                &[mount, edits, start, end, ticket[0], ticket[1]],
+            )
+        }
         HostCommand::ReplaceText(node, edit) => {
             parts.reserve(usize::from(edit.range.is_some()) * 2 + edit.text.chars().count() + 1);
             if let Some([start, end]) = edit.range {
@@ -537,7 +567,7 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::FocusWindow => (5, 0),
         HostCommand::HideWindow => (6, 0),
         HostCommand::SetWindowOpacity(bits) => (7, bits),
-        HostCommand::ExitFullscreen => (8, 0),
+        HostCommand::Fullscreen(on) => (8, u32::from(on)),
         // Kind 9 releases a worker shortcut. Keep the full node id in the second word.
         HostCommand::Reveal(node, position) => {
             let kind = match position {
@@ -820,6 +850,32 @@ macro_rules! window_entries {
                 text_out,
                 text_len_out,
             )
+        }
+
+        /// The arguments that a shown canvas passes its surface, readable until the next call.
+        ///
+        /// # Safety
+        /// The session is exclusive. Non-null output pointers are writable.
+        #[cfg(exact_apple_world)]
+        #[cfg_attr($export, export_name = concat!($prefix, "surface_args"))]
+        pub unsafe extern "C" fn exact_session_surface_args(
+            raw: *mut c_void,
+            node: u32,
+            generation: u32,
+            len: *mut usize,
+        ) -> *const u8 {
+            let s = &mut *raw.cast::<$session>();
+            #[cfg(exact_core_product)]
+            let args = s
+                .engine()
+                .ok()
+                .and_then(|loaded| loaded.engine.surface_args(node, generation));
+            #[cfg(not(exact_core_product))]
+            let args = {
+                let _ = (node, generation);
+                None
+            };
+            $crate::window::write_surface_args_out(s, args, len)
         }
 
         /// # Safety

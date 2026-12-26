@@ -1,6 +1,6 @@
 //! Which routed apps split, and which cold documents keep their whole activation.
 use super::*;
-use crate::route_loading::{holding, HEIGHT_DRAG, ROUTE_TESTS, WINDOW_MODE};
+use crate::route_loading::{holding, HEIGHT_DRAG, ROUTE_TESTS, TOOLS, WINDOW_MODE};
 
 pub(crate) fn can_defer(plan: &Plan) -> bool {
     // A local route move or stack expression can use earlier entries.
@@ -126,6 +126,7 @@ pub(crate) fn data_blockers(plan: &Plan) -> Vec<&'static str> {
         ),
         (!shell && crate::window_mode::enabled(plan), WINDOW_MODE),
         (crate::height_drag::releases(plan), HEIGHT_DRAG),
+        (crate::webmcp::enabled(plan), TOOLS),
     ])
 }
 
@@ -153,6 +154,7 @@ pub(super) fn supports_deferred_regions(plan: &Plan) -> bool {
         && plan.resources.is_empty()
         && plan.mutations.is_empty()
         && !crate::commands::browser(plan)
+        && !crate::webmcp::enabled(plan)
         // The scalar handoff cannot carry a language choice or a pending table.
         && !crate::commands::selected(plan).locale
         && !crate::window_mode::enabled(plan)
@@ -184,7 +186,8 @@ pub(crate) fn admit_stack_entry(plan: &mut Plan) -> Result<(), Box<exact_diag::D
     if !crate::routes::session_state(plan) {
         admit_baked_stack(plan)?;
     }
-    if crate::routes::stateful(plan) {
+    // In development every page has a session.
+    if plan.facts.development || crate::routes::stateful(plan) {
         let mut inputs = codes(plan);
         inputs.extend(plan.all_timer_codes());
         inputs.extend(plan.route_guards.iter().map(|guard| guard.predicate));

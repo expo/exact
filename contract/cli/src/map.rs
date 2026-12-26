@@ -211,6 +211,11 @@ impl SourceMap {
         (&self.sites, &self.sources)
     }
 
+    /// The packages that `app.json` lists and only the files of other targets use.
+    pub fn used_elsewhere(&self) -> &std::collections::BTreeSet<String> {
+        &self.sources.used_elsewhere
+    }
+
     /// The full plan and its locations for target checks, when a literal
     /// argument let the compiler omit an arm from the published plan.
     pub fn unpruned(&self) -> Option<&(exact_plan::Plan, SourceMap)> {
@@ -295,6 +300,12 @@ impl SourceMap {
     /// The app directory the compiler used for the manifest and local resources.
     pub fn compiled_app_root(&self) -> &Path {
         &self.graph_base.app_root
+    }
+
+    /// Whether this program was compiled for a session that has neither a host nor a target. Its
+    /// `exactPage().platform` is `"web"`, but its `by platform` imports read the shared files.
+    pub fn hostless(&self) -> bool {
+        self.sources.hostless
     }
 
     /// Look up the declaration by the local name, independent of the import alias.
@@ -388,12 +399,13 @@ impl SourceMap {
         self.event_streams.as_deref().map_err(String::as_str)
     }
 
-    /// A hostless runner cannot retain a TypeScript realm between calls.
+    /// Only a test keeps a TypeScript module between calls. The replay of an opened session and
+    /// the verifier's walk cannot restore one.
     pub fn admit_hostless_calls(&self) -> Result<(), String> {
-        if let Some((manifest, _)) = self.admitted_manifest() {
-            manifest.admit_data_actor(false, true)?;
+        match self.admitted_manifest() {
+            Some((manifest, _)) if !manifest.data_actor().is_empty() => Err("app.json/dataActor cannot run in `exact open` or `exact verify`. Run `exact test`, or build the app with `exact build ios --sdk simulator` or `exact build macos`.".into()),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     /// The manifest selected for this compilation and its input bytes.
@@ -452,7 +464,7 @@ impl SourceMap {
             .map(|id| self.sources.paths()[id].as_path())
     }
 
-    /// Checked argument types of a surface call in this compilation's plan.
+    /// Checked argument types of a surface call in this compilation's plan, for a host's build.
     pub fn surface_signature(
         &self,
         surface: exact_plan::SurfacesId,

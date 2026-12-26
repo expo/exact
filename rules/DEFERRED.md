@@ -34,9 +34,9 @@ than the beta still needs that reason answered.
 
 ## Platforms
 
-- **Image alternatives** (LLP 1172.024 V11). During the beta only the web
-  refuses an image without a text alternative or a declaration of decoration.
-  Apply the same refusal on every host after the beta.
+- **Refusing an undescribed image or dialog on every host** (LLP 1172.024 V11).
+  Every target checks both. The web refuses the app, and the other hosts warn
+  so that existing apps keep building.
 - **tvOS app host.** It follows the beta. Keep shared code compiling
   where it compiles today. The owner waiver of 2026-12-13 permits only the
   tvOS scorekeeper to use the shared runtime without a shipping app,
@@ -75,9 +75,10 @@ than the beta still needs that reason answered.
   `host/web/`, `host/web-capabilities/`, `markdown/editor/`, and exact2-only `tools/browser/`
   scripts): `8f99fc310` (shared `web/serve/`, `web/motion/`, `store/collection-host/typed-slab.js`,
   `modules/web/`, and `tools/browser/` browser/schema/test helpers remain).
-- **Client adoption of server-rendered documents** (LLP 1153.004, LLP 1207 D8).
-  The owner waiver of 2026-12-23 covers anonymous, script-free request documents.
-  Reusing the server answers in an interactive client remains deferred.
+- **Personal pages rendered for a request** (LLP 1153.004, LLP 1207 D8). The owner waiver of
+  2026-12-23 covers anonymous request documents, without scripts or taken over by the browser
+  with their answers. Request pages that read an account remain deferred, and so do documents
+  without scripts that read the viewport, the clock, persisted state or a timer.
 - **Further investment in Thin Hermes** (`js/hermes`, `js/hermes-sys`, `tools/hermes-thin`). Retired
   in favor of `ibex3` behind `js/api` (LLP 1207 D3, LLP 1208).
 - **The earlier custom JavaScript prototype** (`js/vm`, `js/builtins`, LLP 1189) and W3 interim
@@ -122,10 +123,6 @@ than the beta still needs that reason answered.
   names. Only a one-shot `send` may write or
   remove them. Sign-in and header credentials stay with the account door.
   watchOS allows only reads, and the web is excluded.
-- **Refusing unnamed dialogs on non-web hosts** (LLP 1172.024 V11).
-  Web admission checks `dialog` elements and literal `dialog` and `alertdialog`
-  roles (LLP 1172.011 E6). Extend the check to each other host once its
-  accessibility tree confirms which attributes and alert titles supply a name.
 - **Compile-time selection of `page.platform` outside views and derives** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
   The owner waiver of 2026-12-23 covers the arms of an `if` and the alternatives of a
   value in a view or a derive: a named target leaves out what it never shows. Target
@@ -160,7 +157,7 @@ than the beta still needs that reason answered.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
 
-- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back camera in its page and receive the codes in the picture on iOS and the web, with Android and macOS to follow. Decoding a still image, and the text and face detectors of `@exact/vision`, stay out.
+- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS and the web, with Android and macOS to follow. Decoding a still image, and the text and face detectors of `@exact/vision`, stay out.
 
 - **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web, with iOS, macOS, Android and the desktops to follow. Textures as inputs, several passes and compute stay out.
 
@@ -172,10 +169,10 @@ than the beta still needs that reason answered.
 
 - **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit and on the web with MapLibre GL JS. Markers can show pictures of the app and give way to each other. MapKit offers its map types. The owner also released bottom camera padding for MapKit and both web maps.
 
-- **Web workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
+- **Workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
   granted a narrow beta waiver on 2026-12-19 pending owner ratification.
-  With `web_routes.reserved_literals`, two capture patterns may overlap in a
-  table of plain literals and untyped captures. The earlier row must hold
+  On every host, two capture patterns may overlap in a table of plain
+  literals and untyped captures. The earlier row must hold
   the literal at the first literal versus capture position. It owns the
   shared URLs. Redirects and static pages remain excluded.
 
@@ -213,7 +210,7 @@ than the beta still needs that reason answered.
 - **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
   The owner waiver of 2026-12-23 covers text, headers, binary bodies and
   bodies read from an app file (LLP 1185.002 D4) on iOS, macOS, Android,
-  Linux and Windows.
+  Linux and Windows, and replies written to an app file on Linux and Windows.
   A Contract action may `send` a
   non-durable mutation whose TypeScript source uses `exact:http` only
   for origins in the app's `net.fetch` grants. The engine never retries
@@ -225,7 +222,8 @@ than the beta still needs that reason answered.
   LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,
   pending owner ratification, for the session client port. It covers one
   actor in ordinary standalone iOS and macOS development apps. The owner
-  waiver of 2026-12-23 lets several sources share that actor.
+  waiver of 2026-12-23 lets several sources share that actor, and
+  `exact test` runs it.
   The Apple worker retains its realm from first use until navigation
   resets, the session ends or code changes. Standalone apps must reset
   navigation on every account change. Changing only the user in state
@@ -233,9 +231,9 @@ than the beta still needs that reason answered.
   Neither `exact check` nor `exact build` can detect a missing reset.
   Release stays closed until the owner decides whether this contract
   protects users and the client passes qualification on a physical iPhone.
-  The owner waiver of 2026-12-23 covers one asynchronous `exact:http`
-  request at a time under the actor’s `net.fetch` grants. New globals,
-  durable state, streaming and heap migration remain deferred.
+  The owner waiver of 2026-12-23 covers eight asynchronous
+  `exact:http` requests at a time under the actor’s `net.fetch` grants.
+  New globals, durable state, streaming and heap migration remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,
   LLP 1266.003 D2). Granted on 2026-12-19 under the owner's delegation,
@@ -264,21 +262,19 @@ than the beta still needs that reason answered.
   2026-12-23 covers literal affine transforms on UIKit and AppKit, and
   local static clips and opaque white geometric masks on UIKit. A shipping
   app port uses 369 clip paths. The owner released local static linear and
-  radial gradients on UIKit on 2026-12-23. External references, bounding-box
+  radial gradients on UIKit on 2026-12-23. The standing waiver of the same
+  day admits transitions and a bound dash offset on UIKit, which were
+  requested. Motion on the other hosts, keyframes in a drawing, computed
+  lists on its elements, external references, bounding-box
   content units, translucent masks, repeated gradients and focal points
   remain outside this subset.
 
-- **Computed one-shot delays** (LLP 1172.013 E11, LLP 1217.000 D4).
-  The 2026-12-18 beta waiver covers `after(expr, action)` on a task with
-  `when` or `key=` for the C1 client’s reconnect backoff. Native and static
-  web sessions read the delay once per arm. Mount tasks, repeating intervals
-  and scheduling options keep their literal rules.
-
 - **Mutation failure handlers** (LLP 1217.000 D4, LLP 1172.013 E11), granted 2026-12-18 under the owner's delegation, pending ratification.
-  The waiver covers `on failed(e)` on mutations. Answers keep `then`.
+  The waiver covers `on failed(e)` on mutations.
   The owner waiver of 2026-12-23 also releases `key=` on parallel sends,
-  `pending(m, key)`, the optional second parameter in `on failed(e, key)` and
-  `then` on parallel mutations, whose action takes the reply and that key.
+  `pending(m, key)`, the optional second parameter in `on failed(e, key)`, the
+  answer as a parameter of the `then` action, and `then` on parallel mutations,
+  whose action takes the reply and that key.
   Cancellation arms and sending the same mutation from its handler remain deferred.
 
 - **Standalone calendar labels** (LLP 1172.011 E1). The owner waiver of
@@ -445,7 +441,7 @@ than the beta still needs that reason answered.
   syntax grammar (`P11`/`P15`), `exact fmt`, and save-time `exact check --json` diagnostics.
   The owner waiver of 2026-12-23 admits `exact lsp` for live Contract checks,
   completion, hover, signature help, symbol navigation, rename, formatting
-  and suggested edits.
+  and suggested edits, and the VS Code and Zed extensions in `editors/`.
 - **Reactive documents, server-driven screens, and streamed widgets**
   ([LLP 1210](../llp/1210-server-driven-ui-and-streamed-widgets.research.md),
   [LLP 1210.000](../llp/1210.000-reactive-documents-and-streamed-widgets.rfc.md) D1–D7; owner

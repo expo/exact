@@ -21,8 +21,8 @@ const MIB: usize = 1 << 20;
 const GIVE_UP: Duration = Duration::from_secs(20);
 
 /// The sender of a window with one call, the file `app:/data/clip` and a server.
-struct Window {
-    _folder: tempfile::TempDir,
+pub(super) struct Window {
+    pub(super) folder: tempfile::TempDir,
     clip: PathBuf,
     owner: Arc<Owner>,
     files: Arc<AppFiles>,
@@ -30,9 +30,9 @@ struct Window {
 }
 
 /// A request whose body the server has not read.
-struct Begun {
+pub(super) struct Begun {
     head: String,
-    socket: BufReader<TcpStream>,
+    pub(super) socket: BufReader<TcpStream>,
 }
 
 impl Begun {
@@ -68,7 +68,7 @@ fn clip(start: usize, end: Option<usize>) -> AppFilePart {
 }
 
 impl Window {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
         let owner = Arc::new(Owner::default());
         owner.issue(0, ());
@@ -76,14 +76,14 @@ impl Window {
         files.keep(Ok(folder.path().into()));
         Self {
             clip: folder.path().join("clip"),
-            _folder: folder,
+            folder,
             owner,
             files,
             listener: TcpListener::bind("127.0.0.1:0").unwrap(),
         }
     }
 
-    fn receive(&self) -> Begun {
+    pub(super) fn receive(&self) -> Begun {
         let (socket, _) = self.listener.accept().unwrap();
         socket.set_read_timeout(Some(GIVE_UP)).unwrap();
         let mut socket = BufReader::new(socket);
@@ -97,14 +97,12 @@ impl Window {
         }
     }
 
-    /// Send a part through the carrier while `server` answers.
-    fn put<T>(
-        &self,
-        part: AppFilePart,
-        server: impl FnOnce(&Progress) -> T,
-    ) -> (Result<u16, CarrierError>, T) {
+    /// The carrier of the window, and its server's origin.
+    pub(super) fn carrier(&self) -> (ExactHttpCarrier, String) {
         let origin = format!("http://{}", self.listener.local_addr().unwrap());
-        let grants = format!("net.fetch {origin}\nfs.read app:/data\nfs.read app:/tmp");
+        let grants = format!(
+            "net.fetch {origin}\nfs.read app:/data\nfs.read app:/tmp\nfs.write app:/data\nfs.write app:/tmp"
+        );
         let policy = AppGrantPolicy {
             app: GrantSet::parse(&grants).unwrap(),
             ..AppGrantPolicy::empty()
@@ -114,11 +112,20 @@ impl Window {
             owner: Arc::downgrade(&self.owner),
             files: self.files.clone(),
         };
+        (ExactHttpCarrier::new(session, Arc::new(sender)), origin)
+    }
+
+    /// Send a part through the carrier while `server` answers.
+    fn put<T>(
+        &self,
+        part: AppFilePart,
+        server: impl FnOnce(&Progress) -> T,
+    ) -> (Result<u16, CarrierError>, T) {
+        let (carrier, origin) = self.carrier();
         let named = Upload::new(part).unwrap();
         let progress = named.progress.clone();
         thread::scope(|scope| {
             let sent = scope.spawn(move || {
-                let carrier = ExactHttpCarrier::new(session, Arc::new(sender));
                 let body = RequestBody::File(named);
                 let url = format!("{origin}/part");
                 let reply = carrier.fetch("app", &url, "PUT", vec![], body, MIB)?;

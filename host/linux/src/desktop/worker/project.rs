@@ -55,7 +55,7 @@ pub(super) struct Pictures<'a> {
     pub whole: bool,
     #[cfg(feature = "commands")]
     pub panes: &'a [String],
-    #[cfg(feature = "reader-trial")]
+    #[cfg(feature = "reader")]
     pub documents: Option<&'a reader::Documents>,
     #[cfg(feature = "showcase")]
     pub registry: Option<&'a dyn regions::Registry>,
@@ -67,6 +67,19 @@ pub(super) struct Pictures<'a> {
 pub(super) fn reserve_list(controls: &mut Vec<Control>, mounted: usize) {
     let slots = (1 + 2 * mounted.min(63)).next_power_of_two();
     controls.reserve(slots.saturating_sub(controls.len()));
+}
+
+/// A box cuts off what moves inside it only where the app asks for that.
+fn spill(controls: &mut [Control], scene: &exact_scene::Snapshot) {
+    let at: HashMap<_, _> = controls.iter().map(|c| c.target).zip(0..).collect();
+    for i in 0..controls.len() {
+        let mut parent = controls[i].parent.filter(|_| controls[i].motion.is_some());
+        while let Some(&owner) = parent.and_then(|target| at.get(&target)) {
+            let c: &mut Control = &mut controls[owner];
+            c.spills = scene.row::<exact_scene::ClipRect>(c.target.node).is_none();
+            parent = c.parent.filter(|_| c.spills);
+        }
+    }
 }
 
 pub(super) fn project<const MOTION: bool>(
@@ -81,7 +94,7 @@ pub(super) fn project<const MOTION: bool>(
         whole,
         #[cfg(feature = "commands")]
         panes,
-        #[cfg(feature = "reader-trial")]
+        #[cfg(feature = "reader")]
         documents,
         #[cfg(feature = "showcase")]
         registry,
@@ -134,6 +147,8 @@ pub(super) fn project<const MOTION: bool>(
     let mut delegated = std::collections::HashSet::new();
     let mut groups = HashMap::new();
     let mut unsupported = None;
+    let mut unread = None;
+    let mut movers = std::collections::HashSet::new();
     #[cfg(feature = "world-trial")]
     {
         receipt.canvas = None;
@@ -224,7 +239,12 @@ pub(super) fn project<const MOTION: bool>(
         let mut port = None;
         let mut ancestor = scene.parent(node);
         let root = companion.menu_root(node);
-        let mut moving = meta.has_gesture || meta.height_owner || root;
+        let motion = if MOTION && kind != Kind::Svg && !meta.has_gesture {
+            meta.motion.take()
+        } else {
+            None
+        };
+        let mut moving = meta.has_gesture || meta.height_owner || root || motion.is_some();
         let mut in_port = false;
         let mut top = item.node.y;
         let mut sticky = None;
@@ -236,7 +256,8 @@ pub(super) fn project<const MOTION: bool>(
             moving |= companion
                 .nodes
                 .get(&id)
-                .is_some_and(|m| m.has_gesture || m.height_owner);
+                .is_some_and(|m| m.has_gesture || m.height_owner)
+                || movers.contains(&id);
             if scene
                 .item(id)
                 .is_some_and(|a| a.node.flags & flag::SCROLLS != 0)
@@ -259,6 +280,15 @@ pub(super) fn project<const MOTION: bool>(
             }
             ancestor = scene.parent(id);
         }
+        if motion.is_some() {
+            movers.insert(node);
+        }
+        // A label that moves keeps a widget of its own.
+        let labels_move = MOTION
+            && item.children.iter().any(|&id| {
+                let label = companion.nodes.get(&id);
+                label.is_some_and(|m| m.motion.is_some())
+            });
         let raised = scene
             .row::<exact_scene::PaintOrder>(node)
             .is_some_and(|(r, _)| r.rank > 1);
@@ -358,7 +388,7 @@ pub(super) fn project<const MOTION: bool>(
             }
             Kind::Pressable
                 // Empty strings can leave a text node without a Text row.
-                if (!whole || compiled) && paint::single_caption(scene,node) =>
+                if (!whole || compiled) && !labels_move && paint::single_caption(scene,node) =>
             {
                 delegated.extend(item.children.iter().copied());
                 let title = caption();
@@ -367,7 +397,7 @@ pub(super) fn project<const MOTION: bool>(
                 }
                 title
             }
-            Kind::Pressable if (whole && !compiled) || item.children.len() != 1 || item.children.first().is_some_and(|&id|scene.item(id).is_some_and(|item|Kind::of(item.node.kind)==Some(Kind::Box))) => {
+            Kind::Pressable if (whole && !compiled) || labels_move || item.children.len() != 1 || item.children.first().is_some_and(|&id|scene.item(id).is_some_and(|item|Kind::of(item.node.kind)==Some(Kind::Box))) => {
                 group = true;
                 if name.is_empty() {
                     name = paint::label(scene, node);
@@ -422,7 +452,7 @@ pub(super) fn project<const MOTION: bool>(
                 group = true;
                 String::new()
             }
-            #[cfg(feature = "reader-trial")]
+            #[cfg(feature = "reader")]
             Kind::WebView => String::new(),
             Kind::Progress => String::new(),
             Kind::Field => paint::field_value(scene, companion, host.view.typed, node).to_owned(),
@@ -435,6 +465,7 @@ pub(super) fn project<const MOTION: bool>(
                     && !parts.contains_key(&node)
                     && !meta.height_drag
                     && !meta.has_gesture
+                    && motion.is_none()
                     && !meta.has_hover
                     && !layers::asks_context(&meta)
                     && !bound
@@ -570,7 +601,7 @@ pub(super) fn project<const MOTION: bool>(
             choices: exact_core_engine::forms::Choices::read(scene, node).map(std::sync::Arc::new),
             #[cfg(feature = "transfers")]
             transfer,
-            #[cfg(feature = "reader-trial")]
+            #[cfg(feature = "reader")]
             document: documents
                 .filter(|_| kind == Kind::WebView)
                 .and_then(|d| d.packet(host, active, node, rect.w)),
@@ -612,6 +643,15 @@ pub(super) fn project<const MOTION: bool>(
             ink,
             style,
             meta,
+            motion: match motion.map(|m| motion::Motion::read(*m, host.engine.plan())) {
+                Some(Ok(motion)) => Some(motion),
+                Some(Err(why)) => {
+                    unread.get_or_insert(why);
+                    None
+                }
+                None => None,
+            },
+            spills: false,
         });
         true
     };
@@ -645,6 +685,12 @@ pub(super) fn project<const MOTION: bool>(
     }
     if canvas.is_some() {
         return Err("world requires one full-window canvas".into());
+    }
+    if let Some(why) = unread {
+        return Err(why);
+    }
+    if !movers.is_empty() {
+        spill(&mut controls, scene);
     }
     if let Some(kind) = unsupported {
         return Err(format!("Linux cannot present {kind:?}"));

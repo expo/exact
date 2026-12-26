@@ -1,7 +1,8 @@
 import {expect, test} from 'bun:test';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {prose, publishedPages} from './support/published-pages.mjs';
+import {staticPublication} from '../serve/static-publication.mjs';
+import {prose, publishedPages, requested, rows, sections} from './support/published-pages.mjs';
 
 const {publish, published} = publishedPages();
 
@@ -250,6 +251,122 @@ component App:
   expect(await page.evaluate(() => [location.search, history.state])).toEqual(['', {kept: 1}]);
 }), 120000);
 
+// A browser leaves `crypto.randomUUID`, Web Locks and other APIs out of a page that came over plain
+// HTTP from another machine. A loopback address is exempt, so these pages use an address reserved for examples.
+const lan = 'http://192.0.2.20:3000';
+const answered = `source greeting() -> string:
+  url "https://words.example/greeting"
+`;
+const shown = `      if pending(words):
+        text "Loading"
+      else:
+        text words testId="words"
+`;
+const paged = (declared, body, render) => `routes nav:
+  home "/" render=build
+  second "/second" render=${render}
+component App:
+  state count = 0
+${declared}  action next:
+    count = count + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+${body}      button "Next" press=next
+      text \`\${count}\` testId="count"
+      if top(nav).name == "home":
+        h1 "Home"
+        link "Second" href="/second"
+${prose}
+      if top(nav).name == "second":
+        h1 "Second"
+        link "Home" href="/"
+${prose}
+`;
+const plain = {
+  resource: `${answered}component App:
+  resource words = greeting()
+  view:
+    column:
+${shown}`,
+  action: `${answered}component App:
+  state count = 0
+  resource words = greeting()
+  action next:
+    count = count + 1
+  view:
+    column:
+${shown}      button "Next" press=next
+      text \`\${count}\` testId="count"
+`,
+  routes: answered + paged('  resource words = greeting()\n', shown, 'build'),
+  deferred: paged('', '', 'build'),
+  split: paged('', '', 'request'),
+};
+// Without a resource, a release page loads its router with the first link, in one of two ways.
+// Its files hold this text.
+const late = {deferred: 'regionNavPath=', split: 'function regionCapture('};
+for (const engine of ['chromium', 'firefox', ...(process.platform === 'darwin' ? ['webkit'] : [])])
+  test(`${engine}: a page opens over plain HTTP from another machine`, async () => {
+    const browser = await suiteBrowser(engine);
+    try {
+      for (const [name, source] of Object.entries(plain)) for (const flags of late[name] ? [[]] : [[], ['--dev']]) {
+        const {site} = publish(`plain-http-${name}`, source, ...flags);
+        const page = await browser.newPage(), errors = [], what = [name, ...flags].join(' ');
+        if (late[name]) expect((await Promise.all([...new Bun.Glob('**/*.{html,js}').scanSync(site)]
+          .map(file => Bun.file(join(site, file)).text()))).join('')).toContain(late[name]);
+        page.setDefaultTimeout(5000);
+        page.on('pageerror', error => errors.push(error.message));
+        await page.route('https://words.example/greeting', route =>
+          route.fulfill({json: 'Hello', headers: {'access-control-allow-origin': '*'}}));
+        await page.route(lan + '/**', route => {
+          const {pathname} = new URL(route.request().url());
+          return route.fulfill({path: join(site, /\.\w+$/.test(pathname) ? pathname : join(pathname, 'index.html'))});
+        });
+        const shows = (id, text) => page.getByTestId(id).filter({hasText: text}).waitFor()
+          .catch(error => { throw Error(`${what}: ${errors.join() || error.message}`); });
+        const words = async () => { if (source.includes('greeting()')) await shows('words', /^Hello$/); };
+        await page.goto(lan);
+        expect(await page.evaluate(() => [isSecureContext, typeof crypto.randomUUID])).toEqual([false, 'undefined']);
+        await words();
+        if (name !== 'resource') {
+          await page.getByRole('button', {name: 'Next'}).click();
+          await shows('count', '1');
+        }
+        if (source.includes('routes nav:')) {
+          await page.getByRole('link', {name: 'Second'}).click();
+          await page.getByRole('heading', {name: 'Second'}).waitFor();
+          await page.reload();
+          await words();
+          await page.goBack();
+          await page.getByRole('heading', {name: 'Home'}).waitFor();
+        }
+        expect(errors, what).toEqual([]);
+      }
+    } finally {
+      await browser.close();
+    }
+  }, 120000);
+
+published('a page with accounts asks for HTTPS over plain HTTP', 'plain-http-account', `type Account = {state: string, error: string}
+component App:
+  resource account = exactAccount() as shape Account
+  view:
+    column:
+      text account.state testId="state"
+      text account.error testId="error"
+`, null, async (page, mode, html) => {
+  await page.route(lan + '/**', route => route.fulfill({contentType: 'text/html', body: html}));
+  await page.goto(lan);
+  await page.getByTestId('error').filter({hasText: 'HTTPS'}).waitFor();
+  expect(await page.getByTestId('state').innerText()).toBe('error');
+}, [], {'app.json': JSON.stringify({app: {id: 'test.plain', name: 'Plain'}, auth: {
+  kind: 'oauth2-pkce', issuer: 'https://id.example', authorizationEndpoint: 'https://id.example/authorize',
+  tokenEndpoint: 'https://id.example/token', clientId: 'plain', scopes: ['openid'], callback: 'test.plain:/oauth',
+  secret: 'auth.access_token',
+  web: {kind: 'cookie-session', session: '/session', signIn: '/sign-in', signOut: '/sign-out'}}})});
+
 // An element that is drawn again loses what a person scrolled or selected before the script ran.
 published('a page opened as it was built keeps every element', 'address-kept', `routes nav:
   home "/"
@@ -338,3 +455,102 @@ component App:
       await shows('/', 'root');
     }
   }, [], shell ? {'app.json': JSON.stringify({app: {id: 'test.paths', name: 'Paths'}, web_routes: {client_shell: true}})} : {});
+
+published('a link keeps a fragment that arrives through a prop',
+  'prop-fragment', `routes nav:
+  home "/"
+  item "/items/:id"
+  notfound render=build
+
+component App:
+  view:
+    column:
+      Go(to="/items/3#top", label="Three")
+      Go(to="/items/4#end", label="Four")
+      text top(nav).url testId="address"
+
+component Go(to: string, label: string):
+  view:
+    link label href=to
+`, '/',
+  async page => {
+    expect(await page.getByRole('link').evaluateAll(nodes => nodes.map(node => node.getAttribute('href'))))
+      .toEqual(['/items/3#top', '/items/4#end']);
+    await page.getByRole('link', {name: 'Three'}).click();
+    await page.waitForFunction(() => document.querySelector('[data-testid=address]')?.textContent === '/items/3');
+    expect(new URL(page.url()).hash).toBe('#top');
+  });
+
+test('a site of fixed pages answers its redirects and keeps its other addresses', async () => {
+  const source = `routes nav:
+  home "/" render=build:
+    guide "/guide" render=build
+    article "/articles/:slug" render=build pages=["intro"]
+    closed "/closed" render=build
+  redirect "/old" -> guide
+  redirect "/posts/:slug" -> article
+  notfound render=build
+
+component App:
+  view:
+    column:
+      text top(nav).name
+      if top(nav).name == "closed":
+        head status=410
+`;
+  for (const dev of [false, true]) {
+    const answer = staticPublication(publish('fixed-redirects', source, ...(dev ? ['--dev'] : [])).site);
+    const seen = [];
+    for (const target of ['/old?from=x', '/posts/intro?from=x', '/guide', '/guide/', '/guide/index.html',
+      '/articles/intro?from=x', '/articles/other', '/closed']) {
+      const {status, redirect, found} = await answer(target);
+      seen.push([status, redirect ?? found.route]);
+    }
+    expect(seen).toEqual([
+      [302, '/guide?from=x'], [302, '/articles/intro?from=x'], [200, '/guide/index.html'],
+      [200, '/guide/index.html'], [200, '/guide/index.html'], [200, '/articles/intro/index.html'],
+      [404, '/404.html'], [410, '/closed/index.html'],
+    ]);
+  }
+}, 120000);
+
+const marked = (routes, link, value = 'top(nav).fragment') => `routes nav:
+  home "/"${routes}
+  notfound render=build
+
+component App:
+  view:
+    column:
+      Mark(words=${value})
+      Mark(words="fixed")
+${link}
+component Mark(words: string):
+  view:
+    text words testId="mark"
+`;
+const marks = words => page => page.waitForFunction(words =>
+  [...document.querySelectorAll('[data-testid=mark]')].map(node => node.textContent).join() === words, words);
+
+published('a component shows the fragment of the address', 'shown-fragment',
+  marked(' render=build', ''), '/#part', marks('part,fixed'));
+
+published('a component shows the fragment beside a page that a server renders', 'shown-fragment-request',
+  marked(' render=build\n  other "/other" render=request', '      link "Other" href="/other"\n'),
+  '/#part', marks('part,fixed'));
+
+published('a component shows a query value', 'shown-query',
+  marked(' ?word: string = "none" render=build', '', 'searchParam(top(nav), "word")'),
+  '/?word=part', marks('part,fixed'));
+
+published('a component follows a press on a page that a server renders', 'opened-request',
+  requested + sections('', `        text \`\${count}\` testId="row"
+        Mark(words=\`\${count}\`)
+        Mark(words="still")`) + `component Mark(words: string):
+  view:
+    text words testId="row"
+`, '/second',
+  async page => {
+    await page.getByRole('button', {name: 'Next'}).click();
+    await page.getByTestId('row').filter({hasText: '1'}).first().waitFor();
+    expect(await rows(page)).toEqual(['1', '1', 'still']);
+  });

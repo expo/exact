@@ -26,8 +26,12 @@ use exact_scene::{flag, text::StyledPlatform, ClipRect, Kind, Snapshot};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+#[cfg(any(feature = "headless", feature = "frames"))]
+mod admit;
 #[cfg(feature = "artwork")]
 pub mod artwork;
+#[cfg(any(feature = "pages", feature = "reader"))]
+pub(crate) mod asks;
 #[cfg(feature = "toggles")]
 pub mod choosing;
 #[cfg(feature = "dialogs")]
@@ -36,6 +40,8 @@ mod dialogs;
 mod fields;
 mod focus;
 mod follow;
+#[cfg(all(target_os = "linux", feature = "frames"))]
+pub mod frames;
 mod gestures;
 #[cfg(feature = "headless")]
 pub mod headless;
@@ -148,7 +154,7 @@ impl Calls for () {
 
 /// What carries the plan's HTTP work.
 pub trait Http {
-    #[cfg(all(target_os = "linux", feature = "reader-trial"))]
+    #[cfg(all(target_os = "linux", feature = "reader"))]
     fn documents(&self) -> Option<&crate::desktop::reader::Documents> {
         None
     }
@@ -242,7 +248,8 @@ pub enum Aimed {
     feature = "commands",
     feature = "desktop-audio",
     feature = "pages",
-    feature = "range-text"
+    feature = "range-text",
+    feature = "reader"
 ))]
 pub(crate) fn editor_node(scene: &TerminalCompanion, id: &str) -> Option<u32> {
     let mut nodes = scene
@@ -364,8 +371,8 @@ pub struct Host<
     #[cfg(feature = "range-text")]
     replacement: Option<(u32, Box<crate::TextReplacement>)>,
     /// What actions asked of an `iframe`, with its `id`.
-    #[cfg(feature = "pages")]
-    asks: Vec<(String, pages::Ask)>,
+    #[cfg(any(feature = "pages", feature = "reader"))]
+    asks: Vec<(String, asks::Ask)>,
     #[cfg(feature = "pages")]
     entry: pages::Entry,
     editor: Option<Editing>,
@@ -374,6 +381,9 @@ pub struct Host<
     /// Whether the app last asked to show its window or to hide it.
     #[cfg(feature = "kept-window")]
     asked_window: Option<bool>,
+    /// Whether the app last asked to fill the display or to leave it.
+    #[cfg(feature = "full-screen")]
+    asked_screen: Option<bool>,
     /// What is presented no longer shows the session: a new frame is due.
     stale: bool,
     pub(crate) deliveries: u64,
@@ -436,7 +446,7 @@ impl<C: Calls, H: Http> Host<C, H> {
 }
 
 impl<C: Calls, H: Http> Host<C, H> {
-    #[cfg(all(target_os = "linux", feature = "reader-trial"))]
+    #[cfg(all(target_os = "linux", feature = "reader"))]
     pub(crate) fn size_document(
         &mut self,
         measurement: crate::desktop::reader::Measurement,
@@ -611,6 +621,18 @@ impl<
             ..viewport(size)
         });
         self.stale = true;
+    }
+
+    /// Answer `prefers-reduced-motion` in the app's styles.
+    pub fn reduce_motion(&mut self, reduced: bool) -> Result<(), String> {
+        let preferences = self.engine.viewport_sample().preferences;
+        if (preferences & 1 != 0) == reduced {
+            return Ok(());
+        }
+        self.engine
+            .resize_preferences(preferences & !1 | u32::from(reduced));
+        self.stale = true;
+        self.settle()
     }
 
     /// Run every turn that is ready, answer the calls and the HTTP work they release, do
@@ -1279,7 +1301,26 @@ impl<
         self.follow_page(changed)
     }
 
-    #[cfg(feature = "place")]
+    /// Tell the app whether its window fills the display.
+    #[cfg(feature = "full-screen")]
+    pub fn follow_screen(&mut self, full: bool) -> Result<(), String> {
+        use exact_engine_api::{InsetViewport, WindowInsets};
+        let now = self.engine.viewport_sample();
+        let told = WindowInsets {
+            fullscreen: Some(full),
+            ..Default::default()
+        };
+        let told = self
+            .engine
+            .resize_with_window_insets(now.viewport(), now.safe_area, told);
+        match told {
+            Verdict::Idle => Ok(()),
+            Verdict::Accepted => self.settle(),
+            refused => Err(format!("full screen: {refused:?}")),
+        }
+    }
+
+    #[cfg(any(feature = "place", feature = "kept-window"))]
     fn follow_page(&mut self, changed: Result<bool, impl std::fmt::Debug>) -> Result<(), String> {
         if changed.map_err(|e| format!("window state: {e:?}"))? {
             self.settle()?;

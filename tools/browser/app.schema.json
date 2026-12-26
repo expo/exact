@@ -378,7 +378,7 @@
           "items": { "type": "string", "pattern": "^(/|(/([.]{0,2}[A-Za-z0-9_~-]|[.]{3})[A-Za-z0-9._~-]*)+)$" },
           "description": "Root-relative paths served by another site on this origin. Use / or the same segments as external_paths. Match the entire path before a query or fragment. A trailing slash changes the path."
         },
-        "reserved_literals": { "type": "boolean", "description": "An earlier literal path reserves that URL. Two capture patterns may overlap if all literal segments in the table use only ASCII letters, digits, -, ., _ or ~. At the first position with a literal opposite a capture, the earlier row must have the literal. It owns every shared URL. Excludes typed parameters, redirects and static pages." },
+        "reserved_literals": { "type": "boolean", "description": "In a table without typed parameters and redirects, path literals may have characters other than lowercase ASCII letters, digits and hyphen on the web. Overlapping routes need no option: the first in the table opens a URL that two routes match." },
         "separate": {
           "type": "array",
           "uniqueItems": true,
@@ -1850,8 +1850,26 @@
               "$ref": "#/$defs/webCsp"
             },
             "offline": {
-              "description": "Store the whole site on the first visit, so that every page opens without a connection.",
-              "type": "boolean"
+              "description": "Store the whole site on the first visit, so that every page opens without a connection. An object's `except` lists files and folders of the app that are stored once a page has loaded them.",
+              "oneOf": [
+                { "type": "boolean" },
+                {
+                  "type": "object",
+                  "required": ["except"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "except": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "string",
+                        "pattern": "^(assets|modules/web)(/[^./\\\\][^/\\\\]*)*$",
+                        "x-hint": "Name a file or folder of the app under modules/web or assets, such as \"modules/web/words\"."
+                      }
+                    }
+                  }
+                }
+              ]
             },
             "cspReportOnly": {
               "not": {},
@@ -1941,6 +1959,18 @@
               "minLength": 1,
               "description": "NSLocalNetworkUsageDescription string (enables NSAllowsLocalNetworking in Info.plist).",
               "x-ios-impact": "stamp-plist"
+            },
+            "updates": {
+              "description": "What signed updates may bring to an installed release (LLP 1172.014 E2). expressions \"any\" links the whole evaluator into a release that has delivery.json. An update may then use a condition or calculation that the build did not. Omit it to link only the app's own expressions.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["expressions"],
+              "properties": {
+                "expressions": {
+                  "const": "any"
+                }
+              },
+              "x-ios-impact": "metadata-only"
             },
             "gameMode": {
               "type": "boolean",
@@ -2064,6 +2094,18 @@
           "type": "object",
           "description": "The macos host's settings.",
           "properties": {
+            "updates": {
+              "description": "What signed updates may bring to an installed release (LLP 1172.014 E2). expressions \"any\" links the whole evaluator into a release that has delivery.json. An update may then use a condition or calculation that the build did not. Omit it to link only the app's own expressions.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["expressions"],
+              "properties": {
+                "expressions": {
+                  "const": "any"
+                }
+              },
+              "x-ios-impact": "metadata-only"
+            },
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "infoPlist": {
               "type": "object",

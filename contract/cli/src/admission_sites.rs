@@ -36,6 +36,8 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
     for (index, node) in plan.nodes.iter().enumerate() {
         for id in node.handlers.iter() {
             let event = match plan.handler(id).event {
+                // TalkBack sends it the arrow keys.
+                EventKind::Key if exact_core_plan::is_own_spinbutton(plan, &node) => continue,
                 EventKind::Key => "keydown",
                 EventKind::Keycapture => "keycapture",
                 EventKind::Keyup => "keyup",
@@ -238,6 +240,41 @@ fn column_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Co
     errors
 }
 
+/// What a press gives a named child. macOS shows the resting style, as it does for the press of an
+/// element itself.
+fn pressed_child_refusal(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+) -> Option<CompileError> {
+    let kept = |name: &str| {
+        target == "web"
+            || target == "macos" && matches!(name, "background-color" | "opacity" | "scale")
+    };
+    let mut looks = plan.looks.iter().filter(|look| look.held() == 3);
+    let refused = |id| {
+        let row = StyleId::from_bit(plan.binding(id).id.into());
+        row.is_some_and(|row| !kept(&row.name().replace('_', "-")))
+    };
+    if !looks.any(|look| look.bindings.iter().any(refused)) {
+        return None;
+    }
+    let message = if target == "macos" {
+        "`macos` accepts only `background-color`, `opacity` and `scale` for a child that `:active` names. Remove the other rows or target web.".to_owned()
+    } else {
+        format!("`{target}` does not yet restyle a child that `:active` names. The web does. Here, put the rows in the `:active` block of the element itself, or choose the child's style from state.")
+    };
+    let mut rows = map.iter().flat_map(|m| &m.sites.pressed_children);
+    let refusal = contract_lower::LowerError {
+        id: "lower-state-target",
+        span: rows
+            .find(|(_, name)| !kept(name))
+            .map_or(Span::default(), |(span, _)| *span),
+        message,
+    };
+    Some(refusal.into())
+}
+
 fn sets_style(plan: &Plan, rows: &[StyleId]) -> bool {
     use exact_core_plan::BindingKey as _;
     plan.bindings
@@ -316,6 +353,7 @@ pub(crate) fn check_saved_host_support(
     let mut errors = image_refusals(plan, target, None);
     errors.extend(writing_mode_refusals(plan, target, None));
     errors.extend(column_refusals(plan, target, None));
+    errors.extend(pressed_child_refusal(plan, target, None));
     errors.extend(middle_ellipsis_refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
     errors.extend(value_refusals(plan, target, None));
@@ -421,6 +459,7 @@ impl SourceMap {
         errors.extend(crate::module_targets::reminder_refusal(full, target));
         errors.extend(writing_mode_refusals(full, target, Some(map)));
         errors.extend(column_refusals(full, target, Some(map)));
+        errors.extend(pressed_child_refusal(full, target, Some(map)));
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         errors.extend(value_refusals(full, target, Some(map)));
@@ -526,8 +565,19 @@ impl SourceMap {
                 format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web, iOS or macOS."),
             ));
         }
-        if matches!(target, "ios" | "macos") {
-            errors.extend(sites.undrawn_atoms.map(|span| {
+        let apple_atoms = sites.apple_atoms.filter(|_| target == "android");
+        if let Some(span) = apple_atoms {
+            errors.push(refusal(
+                "lower-atom-field",
+                span,
+                "`android` draws inline atoms in a `text` that is not inside another, and not in a `textarea`. Move the `text` out, or remove `atoms` and `atomFaces` to show the source.".into(),
+            ));
+        }
+        if matches!(target, "ios" | "macos" | "android") {
+            let undrawn = sites
+                .undrawn_atoms
+                .filter(|_| sites.undrawn_atoms != apple_atoms);
+            errors.extend(undrawn.map(|span| {
                 refusal(
                     "lower-atom-field",
                     span,
@@ -537,7 +587,7 @@ impl SourceMap {
         } else if let Some(span) = sites.atoms {
             errors.push(refusal(
                 "lower-atom-field", span,
-                format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web."),
+                format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source, or target web, iOS, macOS or Android."),
             ));
         }
         for (tag, uses) in &sites.svg_filters {
@@ -577,12 +627,23 @@ impl SourceMap {
                 ));
             }
         }
-        let plays_axes = matches!(target, "ios" | "macos");
+        let plays_axes = matches!(target, "ios" | "macos" | "linux");
         if let Some(span) = sites.scale_pair.filter(|_| !plays_axes) {
             errors.push(refusal(
                 "lower-keyframes",
                 span,
-                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS or macOS."),
+                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS, macOS or Linux."),
+            ));
+        }
+        if let Some((span, name)) = sites.transform.as_ref().filter(|_| target != "web") {
+            let drawn = match name {
+                Some(name) => format!("`{name}()` in `transform`"),
+                None => "this `transform` list".into(),
+            };
+            errors.push(refusal(
+                "lower-attr-tag",
+                *span,
+                format!("{drawn} is drawn on the web only. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name, or target web."),
             ));
         }
         if let Some(span) = sites.backdrop {
@@ -641,6 +702,21 @@ impl SourceMap {
                 "character-range-target", read.first,
                 format!("`{target}` does not report the character under the pointer. Omit `characterRange` or target web, macOS or iOS."),
             ));
+        }
+        for (at, node) in plan.nodes.iter().enumerate() {
+            let image = node.node_type == NodeType::Image as u8;
+            let sized = image
+                && node.handlers.iter().any(|id| {
+                    let h = plan.handler(id);
+                    h.event == exact_plan::EventKind::Load
+                        && plan.takes_record(core::iter::once(h), 0, |_| true)
+                });
+            if sized {
+                errors.push(refusal(
+                    "image-load-target", sites.nodes[at].span,
+                    format!("`{target}` does not report the size of a loaded image. Omit the `ImageLoadEvent` parameter of its `load` action or target web."),
+                ));
+            }
         }
         if let Some(read) = sites.event_fields.get("FocusEvent.within") {
             errors.push(refusal(
@@ -832,6 +908,7 @@ impl SourceMap {
                 && match name {
                     _ if clipboard => exact_core_plan::clipboard_command(plan, called),
                     "scrollBy.page" => called == "scrollBy" && arity == 2,
+                    "requestFullscreen.window" => called == "requestFullscreen" && arity == 0,
                     "openURL.reply" => called == "openURL" && arity == 2,
                     "setSelectionRange.direction" => called == "setSelectionRange" && arity == 4,
                     _ if host == "macos" && AppKit.is_text_export(plan, called, arity) => {

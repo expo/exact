@@ -246,6 +246,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             };
             let frame = reader.host_frame(row);
             let paint = reader.paint(site.declaration, row, [frame[2], frame[3]]);
+            let declaration = (&*self.plan, site.declaration);
+            if self.view.sites.moves
+                && crate::terminal_motion::read(session, row.id, declaration, paint.as_ref())
+                    != prev.motion
+            {
+                return true;
+            }
             let control = self.view.sites.control(site);
             let colour = paint.as_ref().and_then(|p| p.placeholder);
             if preferences(row, control, colour) != prev.preferences
@@ -317,12 +324,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     FloatVideo(_) => continue,
                     #[cfg(any(not(exact_core_product), exact_reveal_results))]
                     RevealTicket(..) => continue,
+                    #[cfg(any(not(exact_core_product), exact_text_ranges))]
+                    CommitRange(_) => continue,
                     // The terminal collects its own scroll commands.
                     Share(_) | SetPageZoom(_) | RevealInsets(..) | TextRange(..)
                     | RemoveAllRanges | ScrollBy(..) | Reveal(..) => continue,
                     FocusWindow => ("focus", Vec::new()),
                     HideWindow => ("hideWindow", Vec::new()),
-                    ExitFullscreen => ("exitFullscreen", Vec::new()),
+                    Fullscreen(true) => ("requestFullscreen", Vec::new()),
+                    Fullscreen(false) => ("exitFullscreen", Vec::new()),
                     SetWindowOpacity(bits) => {
                         let value = Value::Number(f32::from_bits(bits).into());
                         ("setWindowOpacity", alloc::vec![value])
@@ -680,7 +690,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if self.session.is_none() {
             return;
         }
-        let routed = self.router_changed(changed);
+        let routed = self.router_changed(changed) || self.requests_changed();
         if routed {
             self.reproject(self.window.split_geometry());
         }
@@ -697,6 +707,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .into_iter()
             .filter_map(|(name, args)| crate::EditorCommand::read(&name, &args))
             .collect()
+    }
+
+    /// Whether an action called `close()` since this was last asked.
+    pub fn take_window_close(&mut self) -> bool {
+        let session = self.session.as_mut();
+        session.is_some_and(|s| {
+            let closes = s.drain_command_overloads(|name, n| name == "close" && n == 0);
+            !closes.is_empty()
+        })
     }
 
     /// Consume desktop modal effects after the presentation catches up.
@@ -873,6 +892,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         Some(paint.as_ref().and_then(|p| p.translate).unwrap_or_default());
                 }
             }
+            let moves = site_info.filter(|_| sites.moves);
+            meta.motion = moves.and_then(|(_, site)| {
+                let declaration = (&*self.plan, site.declaration);
+                crate::terminal_motion::read(session, slot_id, declaration, paint.as_ref())
+            });
             meta.object_fit = paint.as_ref().map_or(0, |p| p.object_fit);
             meta.glass_tint = paint.as_ref().and_then(|p| p.glass_tint);
             (meta.tint, meta.tint_role) = tint(row, paint.as_ref(), meta.image_source.as_deref());

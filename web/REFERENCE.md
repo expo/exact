@@ -198,7 +198,14 @@ Set `host.web.offline` in `app.json` for an app that people open where there is 
 
 The build then writes a [service worker](https://www.w3.org/TR/service-workers/), `exact-offline.js`, with a list of every file it published. On the first visit, once the page has loaded, the browser stores all of them. After that every route opens and reloads without a connection, and a view from `modules/web` works on its first use.
 
-- **What it needs.** Serve the site over HTTPS from the root of its origin. `http://localhost` works for a trial. The host must send each file as the build wrote it: if it adds to the HTML, that version is not stored. The first visit downloads the whole site, so leave this out for a site with large media.
+- **What it needs.** Serve the site over HTTPS from the root of its origin. `http://localhost` works for a trial. The host must send each file as the build wrote it: if it adds to the HTML, that version is not stored. The first visit downloads the whole site.
+- **Large files.** Leave out what a person may never need, such as a model or a dictionary. Name files and folders under `modules/web` or `assets`:
+
+  ```json
+  {"host": {"web": {"offline": {"except": ["modules/web/handwriting", "assets/words.bin"]}}}}
+  ```
+
+  Such a file comes from the network when a page asks for it. The browser then checks that it is the file the build wrote and keeps it, so from the next time it also opens without a connection. A new version fetches it again only if it changed. Until the browser has it, a `fetch` without a connection fails, so let the app say that the file is not available yet. A file that a page asks for before the site is stored is kept at its next use. A sound or a film that the browser fetches in parts is never kept. The build refuses a name that it does not publish, a font, style sheet or script of the pages, and `modules/web/index.js` with the scripts that it imports with `import … from`.
 - **A new version.** The next visit fetches only the files that changed. The new version is used once every tab and window of the site has been closed. Until then all of them stay on the version they opened with, also after a reload.
 - **A failed download.** It is tried four times. Then the console says that this version is not stored and names the file, and the next visit fetches what is missing. The site itself works as before.
 - **Turning it off.** Remove the setting and publish, so that `/exact-offline.js` answers 404. The next visit still opens the stored site and finds that out. The page load after it comes from the server, and the browser drops the worker and its files.
@@ -254,7 +261,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.credential-in-address` | Give password, payment card and one-time-code fields their own actions and slots. Send them in request bodies and keep them out of route addresses, request URLs and URL-valued node properties. The refusal points to both the address and the credential field. |
 | `web.input-invalid` | Give every declared snapshot URL a matching route pattern besides notfound. Repair malformed JSON, a missing name, invalid lang, Contract source, unresolved source graph, an input outside the app tree or duplicate route output. Restore source text needed for development provenance. |
 | `web.input-invalid` (local image) | An `image` element’s local `assets/` URL in the initial HTML must reach a published asset, directly or through a redirect. [Choose among complete literal paths](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) so the publisher can include every file. |
-| `web.input-invalid` (image alternative) | Describe the image with `alt` or `aria-label`. Both can read state. Whitespace alone does not count. To use a caption, set `aria-labelledby` to its fixed `id`. The caption text can change. For decoration, use `alt=""` or `aria-hidden=true`. A named control hides a bare symbol such as `image "symbol:add"` from assistive technology. An empty `alt` or `aria-label` conflicts with `role="img"`, `aria-hidden=false` or `tabindex`. |
+| `web.input-invalid` (image alternative) | Describe the image with `alt` or `aria-label`. Both can read state. Whitespace alone does not count. To use a caption, set `aria-labelledby` to its fixed `id`. The caption text can change. For decoration, use `alt=""` or `aria-hidden=true`. An image in a named control needs none, unless it has a `role`, `tabindex`, `aria-hidden` or `title` of its own. An empty `alt` or `aria-label` conflicts with `role="img"`, `aria-hidden=false` or `tabindex`. |
 | `web.input-invalid` (unnamed dialog) | Give each `dialog` element and each element with a literal `dialog` or `alertdialog` role a nonblank `aria-labelledby`, `aria-label` or `title`. You can bind `aria-label` or `title` to state. To use a heading, reference its fixed `id` with `aria-labelledby`. A `dialog role="alertdialog"` with just `text "Discard changes?"` followed by `button "Cancel"` takes its name from the literal title. A blank `aria-label`, a `gap` on the dialog or a message after the button disables that fallback. |
 | `web.url-continuity` | Restore the removed page, or declare `redirect "<url>" -> <route>` for it in `routes`. A build with `--previous DIRECTORY` refuses a `pages=` URL the earlier build published unless this build publishes it, a literal route matches it or a declared redirect covers it. |
 | `web.environment`: inputs | Supply an existing readable app, manifest and source inputs. |
@@ -455,7 +462,7 @@ before its page's view loads, so the browser requests no view that a guard
 refuses. The file of that view stays public. The first page of a tab loads
 when the tab first shows. A list that shows every tab at once needs all of
 them at the start. Shells with cookie sign-in, a drawing, a world, a height
-drag or no qualifying views keep one script. So do shells whose `outlet` has
+drag, a tool for the browser's assistant or no qualifying views keep one script. So do shells whose `outlet` has
 a guard that waits for a resource. So does an app whose own module or
 installed provider has code that can start a worker, run Wasm or `eval`, or
 load a script. An app with a live Markdown reader splits in that case too,
@@ -490,6 +497,10 @@ the canonical path, the static host redirects to the canonical path with HTTP
 308. For example, `/%61%20%62/%78` redirects to `/a%20b/x`. A route declared
 as `/%2B` needs no redirect.
 
+If all pages are children of one route and have fixed addresses, `routes.json`
+lists only the declared redirects. The static host finds the pages by their
+files. A page comes before a redirect with a parameter.
+
 The static host preserves the query when it matches a redirect in `routes.json`.
 Whether it decodes the path first depends on the redirect source.
 
@@ -506,30 +517,41 @@ Whether it decodes the path first depends on the redirect source.
 
 ### Overlapping routes
 
-You can use `web_routes.reserved_literals` in a route table with or without
-tabs if it has no typed parameters or redirects. An earlier literal path
-reserves that URL. Keep the same route for links you have already published.
+Two routes can match one URL. The first in the table opens it, on every host
+and in `exact test`. Declare the route with the literal first:
+
+```contract
+routes nav:
+  home "/"
+    newNote "/notes/new"
+    note "/notes/:id"
+```
+
+`/notes/new` opens `newNote` and `/notes/7` opens `note`. In the other order
+`newNote` could never open, so `exact check` refuses it. Keep the same route
+for links you have already published.
 
 You can include static pages if no two patterns with captures overlap. For
 example, `/shop/bookmarks` before `/shop/:category` can coexist with
 `/guide/:slug` and its list of pages.
 
 For two patterns with captures to share URLs, omit static pages and use only
-ASCII letters, digits and `-._~` in every literal segment in the table. Find
+ASCII letters, digits and `-._~` in every literal segment in the table. No path
+parameter in the table can have a type other than `string`. Find
 the first position where one pattern has a literal and the other has a capture.
 Declare the pattern with the literal first. It owns the shared URLs. For
 example, put `/studio/:id` before `/:ws/search` and `/:ws/studio/reports`
 before `/:ws/studio/:id`. Patterns that differ only in parameter names still fail.
 
-Both `exact check web` and the web build reject `path("search", "studio")`
-because `/studio/search` opens the studio route. `path("search", "acme")`
-needs no check.
+`exact check` rejects `path("search", "studio")` because `/studio/search`
+opens the studio route. A value that is not a constant is checked when the app
+builds the path: with `code` equal to `"new"`, `path("note", code)` fails
+instead of opening another route.
 
-If only fully literal paths are reserved, both commands reject dynamic
-arguments that could name one. With `/items/new` before `/items/:id`, they
-reject `path("item", code)` because `code` could be `"new"`. If any two
-patterns with captures overlap, the app checks dynamic values when it builds
-the path, even for fully literal reservations.
+The order needs no setting. In a table without typed parameters and redirects,
+`web_routes.reserved_literals` in `app.json` lets a web app use literals with
+characters other than lowercase ASCII letters, digits and `-`, as in `/a.txt`.
+Other hosts refuse such a table.
 
 ### Request rendering
 
@@ -538,10 +560,18 @@ Use [the request fixture](tests/route-requests/app.contract) for a detail page w
 and a link back to the list. Publish the static files as usual. Call
 `exact_static_web::request::prepare` once with the app directory. Pass that server, the encoded
 path and query, `Limits` and a fetch function to `request::render_compiled` for each page request.
+For a page with buttons, state or mutations, call `request::render_interactive` with the same arguments. It
+returns the page with its scripts and the answers. The browser keeps the elements on screen and
+fetches none of those answers again until a `refresh`.
 
 - The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
 - For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
-- Request documents contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A request view with button handlers needs the published shell. A guard that reads persisted state or an account runs in the browser. The renderer refuses a request graph with app calls, account data, persisted state, timers, viewport or clock reads even when the page does not display them.
+- An interactive document holds each whole reply, with the fields that the page does not show. Call only sources whose reply any visitor may read. A successful answer over 512 KiB stays out: the browser fetches it, and `answer.left_out` names the resource for your development log. An answer that a guard waits for is always in the document. The browser stores the answer of a `keep` resource as if it had fetched it, unless your `Upstream` headers say `Cache-Control: no-store` or `Vary: *`.
+- If a reply fails, does not decode or has another shape, the interactive document holds only its status or the kind of failure. It adds `code` and `reason` when the app reads `failure(resource)`. The browser has a `message` only for an HTTP status.
+- Send each interactive document only for the address it was rendered for. At another address the browser starts a client page, and a guarded page stays out of sight until its guard is asked there.
+- Serve the published files of the same build beside interactive documents. Preparation also refuses paginated resources, live replies and a client shell for them. `None` also means that the app has no HTTP data, so the published page is complete.
+- Documents from `render_compiled` contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A view with button handlers needs `render_interactive`. A guard that reads persisted state or an account runs in the browser. The renderer refuses an app with app calls or account data even when the page does not display them, and `render_compiled` also one with persisted state, timers, viewport or clock reads.
+- `render_interactive` cannot know the reader's window, time zone or stored state. The document shows their first values, as a `render=build` page does, and the browser settles them. It also fetches a resource whose arguments, `for` list or `when` read `exactViewport()`, `exactTime()` or `exactPage()`. `answer.left_out` names it if the first view asks for it.
 - Handle an unavailable answer on the page you send with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. If only a covered page or an unselected tab handles the failure, the server returns 502.
 
 ### URL snapshots

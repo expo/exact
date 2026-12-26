@@ -284,8 +284,6 @@ fn emitted(hooks: SwiftHooks) -> String {
 
 #[test]
 fn video_retirement_forwards_the_departure_only_when_video_is_linked() {
-    let applier = include_str!("../../../swift/ApplierApply.swift");
-    assert!(applier.contains("retireVideo(self, view, keepingDisplay: departing)"));
     for video in [false, true] {
         let out = emitted(SwiftHooks {
             video,
@@ -295,6 +293,8 @@ fn video_retirement_forwards_the_departure_only_when_video_is_linked() {
         assert_eq!(hook.is_some(), video);
         if let Some(hook) = hook {
             assert!(hook.contains("view.retireVideoView(child, keepingDisplay: keepingDisplay)"));
+            let moments = crate::build::moments::moments([hook]);
+            assert!(moments.contains("retireVideo(host, view, keepingDisplay: departing)"));
         }
     }
 }
@@ -394,6 +394,16 @@ fn only_a_product_with_a_switch_reaches_scene_switch() {
         ..SwiftHooks::default()
     });
     assert!(accented.contains("snapshot.row(UInt32(at), .colourscope)"));
+}
+
+#[test]
+fn a_pooled_layer_drops_the_traits_of_its_last_box() {
+    let scoped = emitted(SwiftHooks {
+        colour_scopes: true,
+        row_recycle: true,
+        ..SwiftHooks::default()
+    });
+    assert!(scoped.contains("s.traitOwner = nil; s.paintedTraits = nil; return true"));
 }
 
 #[test]
@@ -1013,6 +1023,54 @@ fn radio_segments_follow_the_plan_and_reloadable_host() {
     assert!(!selects(&plain, false));
     assert!(selects(&plain, true));
     assert!(!selects(HELLO, false));
+}
+
+#[test]
+fn inert_tabs_link_only_beside_a_native_bar_in_an_app_with_inert() {
+    let page = |tabs: &str| {
+        format!(
+            r#"
+routes nav:
+  tab home "/"
+  tab more "/more"
+component App:
+  action pick(tab: string):
+    nav = select(nav, tab)
+  view:
+    column width="100%" height="100%" navigationKey=`${{top(nav).id}}`:
+      text "Home"
+      row role="tablist"{tabs}:
+        for tab in ["home", "more"] key=tab:
+          button role="tab" aria-selected=(nav.tab == tab) press=pick(tab) flex=1:
+            image "symbol:book"
+            text tab
+"#
+        )
+    };
+    let selects = |source: &str, dynamic_core| {
+        let mut sources = Vec::new();
+        select_opt_in_hosts(
+            &contract::compile(source).unwrap(),
+            &super::root().join("apps/hello"),
+            false,
+            false,
+            dynamic_core,
+            &mut sources,
+            &super::core_product::Selected::of(&super::BuildAction::Link),
+        )
+        .unwrap();
+        let linked = |name: &str| sources.iter().any(|s| s.ends_with(name));
+        (
+            linked("tabs/TabBarHost.swift"),
+            linked("tabs/InertTabs.swift"),
+        )
+    };
+    assert_eq!(selects(&page(""), false), (true, false));
+    assert_eq!(selects(&page(""), true), (true, true));
+    let inert = page(r#" inert=(nav.tab == "more")"#);
+    assert_eq!(selects(&inert, false), (true, true));
+    let drawn = page(r#" appearance="none" inert=true"#);
+    assert_eq!(selects(&drawn, false), (false, false));
 }
 
 #[test]

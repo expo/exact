@@ -258,6 +258,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_modal_blur"),
         (true, "exact_share_html"),
         (true, "exact_reveal_results"),
+        (true, "exact_text_ranges"),
         (true, "exact_key_routes"),
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
@@ -450,12 +451,15 @@ pub struct CoreArchivePlan {
     pub share_html: bool,
     /// A reveal with `then=`.
     pub reveal_results: bool,
+    pub text_ranges: bool,
     pub root_settings: bool,
     pub watch_state: bool,
     /// An AppKit plan that opens a second window and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
     pub shared_settings: bool,
     pub timer_delays: bool,
+    /// Link the whole evaluator, for expressions that a signed update brings.
+    pub any_expression: bool,
     pub mac_store: Option<PathBuf>,
     pub mac_store_package: Option<mac_store::Package>,
     /// Names of app calls routed to the native store.
@@ -498,14 +502,22 @@ impl CoreArchivePlan {
         scene_admission: Option<bool>,
         gaps: &mut exact_core_link::ProductGaps,
     ) -> std::result::Result<String, String> {
+        use exact_core_link::Reach;
         use exact_core_plan::AdmissionHost::{AppKit, UIKit};
+        let reach = if self.development {
+            Reach::Development
+        } else if self.any_expression {
+            Reach::Expressions
+        } else {
+            Reach::Plan
+        };
         let (links, mask) = exact_core_link::emit_apple_with_sites(
             plan,
             self.images,
             tier2,
             if self.appkit_host { AppKit } else { UIKit },
             scene_admission,
-            self.development,
+            reach,
             gaps,
         )?;
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
@@ -616,6 +628,7 @@ fn host_cfgs(
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.share_html, "exact_share_html"),
         (plan.reveal_results, "exact_reveal_results"),
+        (plan.text_ranges, "exact_text_ranges"),
         (plan.selection_events, "exact_selection_events"),
         (plan.composition, "exact_composition"),
         (plan.sizing_titles, "exact_sizing_titles"),

@@ -14,6 +14,8 @@ mod gestures;
 mod ground_fills;
 #[path = "hints.rs"]
 mod hints;
+#[path = "motion.rs"]
+mod motion;
 #[path = "row_program.rs"]
 mod row_program;
 #[path = "schemes.rs"]
@@ -581,9 +583,6 @@ fn counter() -> (Host<(), impl Http>, Target) {
 "#,
     )
     .unwrap();
-    #[cfg(feature = "reader-trial")]
-    let provider = reader::Documents::default();
-    #[cfg(not(feature = "reader-trial"))]
     let provider = ();
     let host = Host::boot(plan, "/", (), provider, (240, 96)).unwrap();
     let go = target(&host, "go");

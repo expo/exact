@@ -28,6 +28,10 @@ const TAGS: [(PropId, [&str; 5]); 4] = [
     ),
 ];
 
+/// Follows the metadata of a page in `request::prepare`, where a request puts its own. No document
+/// that a browser gets has it.
+pub(crate) const METADATA_END: &str = "<!--exact:metadata-end-->";
+
 pub(crate) fn field(id: PropId) -> Option<&'static str> {
     match id {
         PropId::HeadTitle => Some("title"),
@@ -500,7 +504,8 @@ pub(crate) fn cold_documents(
     Ok(())
 }
 
-/// Apply authored document HTTP statuses onto `routes.json` (or return standalone statuses).
+/// Apply authored document HTTP statuses onto the documents of `routes.json`, or return them if it
+/// lists none.
 pub(crate) fn apply_statuses(
     files: &mut std::collections::BTreeMap<String, Vec<u8>>,
     mut statuses: std::collections::BTreeMap<String, u16>,
@@ -513,6 +518,10 @@ pub(crate) fn apply_statuses(
             let mut rows: serde_json::Value =
                 serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
             if let Some(rows) = rows.as_array_mut() {
+                // A table of redirects alone has no rows for the documents.
+                if !rows.is_empty() && rows.iter().all(|row| row.get("redirect").is_some()) {
+                    return Ok(statuses);
+                }
                 if let Some(status) = statuses.get("404.html") {
                     rows.push(
                         serde_json::json!({"notfound":true,"document":"404.html","status":status}),

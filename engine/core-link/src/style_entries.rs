@@ -717,7 +717,9 @@ pub(super) fn style_entries<const EMIT: bool>(
             (_, true, _) => format!("bound_with::<{selection}>()"),
             (_, false, _) => format!("fixed_with::<{selection}>()"),
         };
-        if let Some(choices) = filters {
+        if host == AdmissionHost::AndroidCanvas && filters.is_some() {
+            unit.push_str(".picture_filters()");
+        } else if let Some(choices) = filters {
             write!(
                 unit,
                 ".filter_checks::<{components}, {choices}, {indirect_filter}>()"

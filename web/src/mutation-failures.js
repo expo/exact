@@ -15,7 +15,7 @@ function recordReply(m, failure/*keys{*/, key/*}else{*//*}keys*//*replies{*/, va
 function runReply(m) {
   /*replies{*/const [error, value/*keys{*/, key/*}else{*//*}keys*/] = m.completed?.shift() ?? [];/*}else{*//*keys{*/const [error, key] = m.completed?.shift() ?? [];/*}else{*/const error = m.completed?.shift();/*}keys*//*}replies*/
   if (m.completed?.length) m.due = sample();
-  /*replies{*/if (!error && m.completed && m.mode === 'parallel') return turn(mode => m.then(value, /*keys{*/key, /*}else{*//*}keys*/mode));/*}else{*//*}replies*/
+  /*replies{*/if (!error && m.takes) return turn(mode => m.then(value, /*keys{*/key, /*}else{*//*}keys*/mode));/*}else{*//*}replies*/
   if (!error) return turn(m.then);
   return turn(mode => {
     m.failed(error, /*keys{*/key, /*}else{*//*}keys*/mode);

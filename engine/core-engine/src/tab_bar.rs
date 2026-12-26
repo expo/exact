@@ -15,7 +15,9 @@ use exact_core::{
     style_ir::Display,
 };
 use exact_core_plan::paint::Reader;
-use exact_scene::{Covered, Sides, Snapshot, TabBar, TabBarAccessory, TabBarItem, Tables};
+use exact_scene::{
+    flag::AUTHOREDINERT, Covered, Sides, Snapshot, TabBar, TabBarAccessory, TabBarItem, Tables,
+};
 use exact_schema::PropId;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -215,14 +217,14 @@ fn publish(
     // Walk root subtrees outside route content tracking ancestor `display: none`. The first
     // shown list is the native bar. With none shown, the first list stays published as hidden.
     let mut unshown = None;
-    let mut stack: Vec<(u32, Option<u32>, bool)> = tables
+    let mut stack: Vec<(u32, Option<u32>, bool, bool)> = tables
         .roots
         .iter()
         .rev()
-        .map(|&r| (r, None, false))
+        .map(|&r| (r, None, false, false))
         .collect();
     let (tablist_node, tablist_parent, tablist_ancestor_hidden, hidden, tabs, [minimize, adaptive]) = loop {
-        let Some((node_id, parent_id, ancestor_hidden)) = stack.pop() else {
+        let Some((node_id, parent_id, ancestor_hidden, inert)) = stack.pop() else {
             match unshown {
                 Some(bar) => break bar,
                 None => return,
@@ -242,6 +244,7 @@ fn publish(
         };
         let self_hidden = row.layout.is_some_and(|l| l.display == Display::None);
         let hidden = ancestor_hidden || self_hidden;
+        let inert = inert || tables.items[idx].node.flags & AUTHOREDINERT != 0;
         let role = row
             .properties
             .owned(StringProperty::RoleTokens)
@@ -262,6 +265,7 @@ fn publish(
             if !authored_none && !vertical {
                 if let Some(tabs) = collect_tabs(
                     &tables.items[idx].children,
+                    inert,
                     reader,
                     numbers,
                     &item_index,
@@ -302,7 +306,7 @@ fn publish(
             continue;
         }
         for &child in tables.items[idx].children.iter().rev() {
-            stack.push((child, Some(node_id), hidden));
+            stack.push((child, Some(node_id), hidden, inert));
         }
     };
 
@@ -349,7 +353,8 @@ fn publish(
         let flags = u32::from(tab.selected)
             | (u32::from(tab.disabled) << 1)
             | (u32::from(tab.is_search) << 2)
-            | (u32::from(tab.untitled) << 3);
+            | (u32::from(tab.untitled) << 3)
+            | (u32::from(tab.inert) << 4);
         let spec = encode_tab_spec(&tab.title, &tab.symbol, &tab.badge);
         insert(
             &mut tables.sides,
@@ -392,6 +397,7 @@ struct TabSpec {
     disabled: bool,
     is_search: bool,
     untitled: bool,
+    inert: bool,
     #[cfg(exact_tab_images)]
     image: Option<u32>,
 }
@@ -400,6 +406,7 @@ struct TabSpec {
 /// `role="tab"`, refusing partial projection that would drop authored non-tab controls (`LLP 1059`).
 fn collect_tabs(
     children: &[u32],
+    inert: bool,
     reader: &ReaderProjection,
     numbers: &NodeNumbers,
     item_index: &BTreeMap<u32, usize>,
@@ -453,6 +460,7 @@ fn collect_tabs(
             disabled,
             is_search,
             untitled,
+            inert: inert || tables.items[*item_index.get(&cid)?].node.flags & AUTHOREDINERT != 0,
             #[cfg(exact_tab_images)]
             image,
         });
