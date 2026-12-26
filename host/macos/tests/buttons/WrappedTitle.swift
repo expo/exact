@@ -32,7 +32,7 @@ extension ExactMacAppDelegate {
     }
     let line = face("short").bounds.height
     // A push button keeps one line, and an ellipsis ends the title that does not fit.
-    for name in ["ltr", "rtl", "prominent", "nowrap", "clamp"] {
+    for name in ["ltr", "rtl", "prominent", "nowrap", "clamp", "second"] {
       let face = face(name)
       check(face.bounds.size == NSSize(width: 160, height: line), "\(name): \(face.bounds)")
       check(face.cell.lineBreakMode == .byTruncatingTail, "\(name) has no ellipsis")

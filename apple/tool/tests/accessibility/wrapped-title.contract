@@ -20,3 +20,7 @@ component App:
           text "Continue without an account" line-clamp=1
         button "Continue without an account" press=press width=160 height=34 testId="height"
         button "Continue without an account" press=press width=160 white-space="normal" testId="normal"
+        button "Continue without an account" press=press width=276 padding-left=40 testId="padded"
+        button press=press width=160 white-space="normal" testId="second":
+          text "Hidden" display="none"
+          text "Continue without an account" white-space="nowrap"

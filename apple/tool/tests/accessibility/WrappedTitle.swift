@@ -12,6 +12,7 @@ final class Observe: XCTestCase {
     case "symbol": config = .bordered()
     default: config = .plain()
     }
+    if id == "padded" { config.contentInsets.leading = 40 }
     config.title = title
     // A font with a text style would hyphenate a word that is wider than the button.
     config.titleTextAttributesTransformer = .init {
@@ -65,12 +66,15 @@ final class Observe: XCTestCase {
       }
       let line = app.buttons["short"].frame.height
       XCTAssertEqual(line, natural("Go on", size).height, accuracy: 2.5)
-      for id in ["nowrap", "clamp"] {
+      for id in ["nowrap", "clamp", "second"] {
         XCTAssertEqual(app.buttons[id].frame.height, line, accuracy: 0.34, "\(id) \(size)")
       }
       XCTAssertEqual(app.buttons["height"].frame.height, 34, accuracy: 0.34)
       XCTAssertFalse(holdsTitle("height"), "a title that is cut passes")
+      // One line fits beside the 40 points of padding and UIKit's own distance on the other side.
+      XCTAssertTrue(holdsTitle("padded"), "padded \(size) cuts its title")
       if size == "L" {
+        XCTAssertEqual(app.buttons["padded"].frame.height, line, accuracy: 0.34)
         let wide = app.buttons["natural"].frame
         XCTAssertEqual(wide.height, line, accuracy: 0.34)
         XCTAssertGreaterThanOrEqual(wide.width, natural(title, size).width - 0.34)
