@@ -1,0 +1,7 @@
+use writeText from "@exact/clipboard"
+
+component App:
+  action copy:
+    writeText(text="copied")
+  view:
+    button "Copy" press=copy

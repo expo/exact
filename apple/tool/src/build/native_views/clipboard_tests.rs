@@ -5,13 +5,8 @@ fn only_an_app_that_reads_links_the_clipboard_reader() {
     let fixture = root().join("modules/packages/clipboard/tests/paste");
     let source = fs::read_to_string(fixture.join("app.contract")).unwrap();
     assert_eq!(source.matches("send pasted = readText()").count(), 2);
-    let writes = r#"use writeText from "@exact/clipboard"
-component App:
-  action copy:
-    writeText(text="copied")
-  view:
-    button "Copy" press=copy
-"#;
+    let writes = fixture.with_file_name("copy").join("app.contract");
+    let writes = fs::read_to_string(writes).unwrap();
     let app = tempfile::tempdir().unwrap();
     let entry = app.path().join("app.contract");
     let compile = |source: &str, target: Target| {
@@ -26,7 +21,7 @@ component App:
     for target in [Target::Ios, Target::Macos] {
         let manifest = app.path().join("app.json");
         fs::copy(fixture.join("app.json"), &manifest).unwrap();
-        let (writer, plan) = (compile(writes, target), compile(&source, target));
+        let (writer, plan) = (compile(&writes, target), compile(&source, target));
         assert!(!resolve(&writer, app.path(), target).unwrap().selected());
         let packages = resolve(&plan, app.path(), target).unwrap();
         let [reader] = &packages.providers[..] else {
