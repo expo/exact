@@ -620,6 +620,36 @@ and `events`.
 On Linux, a module's operations and views share nothing. Exact creates the
 `Provider` and each view's `Implementation` separately.
 
+### Package the files that a module reads
+
+A build finds the pictures, sounds and fonts that Contract names. It cannot
+see a name inside a Swift, Kotlin or JavaScript provider. Put such a file
+under `assets/` and list it, or its folder, in `assets` in `app.json`:
+
+```json
+{
+  "app": {"name": "Words", "id": "org.example.words"},
+  "packages": ["local/speaker"],
+  "assets": ["assets/words"]
+}
+```
+
+The web, iOS, macOS and Android builds package every file in the list, of any
+type, except names that start with a dot. `exact check` refuses a path that
+does not exist. The Linux and Windows desktop builds do not package the list.
+
+Read `assets/words/en.wav` on each platform like this:
+
+| Host | Address |
+|---|---|
+| Web | `moduleURL("assets/words/en.wav")`, with `import { moduleURL } from "exact:modules"`. Pass it to `fetch` or `new Audio`. The site publishes the list if a provider imports `moduleURL`. |
+| iOS and macOS | `Bundle.main.url(forResource: "en", withExtension: "wav", subdirectory: "assets/words")` |
+| Android | `context.androidContext!!.assets.open("app_assets/words/en.wav")`. The folder is named `app_assets` in the APK. |
+
+The web build refuses a `moduleURL` whose literal name is not in the list. For
+a name that the provider computes, such as `` `assets/words/${language}.wav` ``,
+list the folder.
+
 ### Keep different kinds of IDs distinct
 
 Use `Id<T>` in `module.contract` when two strings identify different kinds of objects.
@@ -2204,7 +2234,7 @@ the provider, in `modules/viewer/web/exact-modules.d.ts`:
 
 ```ts
 declare module "exact:modules" {
-  /** The address of a file in `modules/web`. Throws for a name outside that directory. */
+  /** The address of a file in `modules/web`, or of one that `assets` in `app.json` lists. Throws for a name such as `../x`. */
   export function moduleURL(name: string): string
 }
 ```

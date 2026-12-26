@@ -503,7 +503,7 @@ fn prepare_inner(
     ))?;
     if standalone && collected.reads > 0 {
         let icons = admitted.check_files(app, "web");
-        icons.map_err(input_error("Export the icon again as a PNG"))?;
+        icons.map_err(input_error("Correct the icon or `assets` in app.json"))?;
     }
     #[cfg(test)]
     {
@@ -565,7 +565,9 @@ fn prepare_inner(
     modules::Modules::init(manifest, &mut plan, map, app, census, &mut assets, resolve)?;
     for (file, bytes) in &assets {
         if let Some(path) = file.strip_prefix("exact-app-modules/") {
-            external_inputs.insert(format!("modules/web/{path}"), bytes.clone());
+            let own = format!("modules/web/{path}");
+            let listed = path.starts_with("assets/") && !app.join(&own).exists();
+            external_inputs.insert(if listed { path.into() } else { own }, bytes.clone());
         }
     }
     census.modules.address(&mut assets);
