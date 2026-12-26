@@ -65,6 +65,8 @@ pub struct Node {
     /// The buttons whose presses the element offers.
     pub actions: Vec<u32>,
     pub shared_element: String,
+    /// The keys that press the button, each with its modifier bits.
+    pub chords: Vec<(u8, String)>,
     pub press: Option<(u8, [f32; 2], u32)>,
     /// The control whose press the row shows, or zero for the node itself.
     pub press_control: u32,
@@ -146,6 +148,9 @@ pub struct Applied {
 }
 
 /// The node table built from every delta applied in order.
+#[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+pub type SchemedRows = (Vec<u32>, Vec<(u32, bool, String)>);
+
 #[derive(Clone, Debug, Default)]
 pub struct Mirror {
     pub revision: u64,
@@ -158,7 +163,10 @@ pub struct Mirror {
     pub gradients: Option<gradients::GradientTail>,
     /// The removals and the rows of the last `ATOM` tail: node, dark scheme and runs with pills.
     #[cfg(all(exact_native, exact_inline_atoms))]
-    pub atoms: Option<(Vec<u32>, Vec<(u32, bool, String)>)>,
+    pub atoms: Option<SchemedRows>,
+    /// The removals and the rows of the last `DECO` tail: node, dark scheme and painted ranges.
+    #[cfg(all(exact_native, exact_field_decorations))]
+    pub decorations: Option<SchemedRows>,
     #[cfg(all(exact_native, exact_android_placement))]
     pub placements: HashMap<u32, [u32; 5]>,
     #[cfg(all(exact_native, exact_dialogs))]
@@ -214,6 +222,18 @@ impl Reader<'_> {
     fn string(&mut self) -> String {
         let n = self.u32() as usize;
         String::from_utf8(self.take(n).to_vec()).expect("utf-8 string on the wire")
+    }
+    #[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+    fn schemed_rows(&mut self, magic: &[u8; 4]) -> Option<SchemedRows> {
+        if !self.bytes[self.at..].starts_with(magic) {
+            return None;
+        }
+        self.u32();
+        let removals = self.ids();
+        let rows = (0..self.u32())
+            .map(|_| (self.u32(), self.u8() != 0, self.string()))
+            .collect();
+        Some((removals, rows))
     }
 }
 
@@ -455,6 +475,11 @@ impl Mirror {
                     node.shared_element = r.string();
                     has_hints = r.u8();
                 }
+                node.chords = Vec::new();
+                if has_hints == 0x27 {
+                    node.chords = (0..r.u8()).map(|_| (r.u8(), r.string())).collect();
+                    has_hints = r.u8();
+                }
                 let has_limit = matches!(has_hints, 9 | 11 | 13 | 14);
                 node.max_length = has_limit.then(|| r.u32());
                 if has_limit {
@@ -533,6 +558,9 @@ impl Mirror {
                 }
                 if timing & (64 | 256) != 0 {
                     r.take(4);
+                }
+                if timing & 128 != 0 {
+                    let _ = r.string();
                 }
             }
         }
@@ -758,15 +786,11 @@ impl Mirror {
         }
         #[cfg(all(exact_native, exact_inline_atoms))]
         {
-            self.atoms = None;
-            if bytes[r.at..].starts_with(b"ATOM") {
-                r.u32();
-                let removals = (0..r.u32()).map(|_| r.u32()).collect();
-                let rows = (0..r.u32())
-                    .map(|_| (r.u32(), r.u8() != 0, r.string()))
-                    .collect();
-                self.atoms = Some((removals, rows));
-            }
+            self.atoms = r.schemed_rows(b"ATOM");
+        }
+        #[cfg(all(exact_native, exact_field_decorations))]
+        {
+            self.decorations = r.schemed_rows(b"DECO");
         }
         #[cfg(all(exact_native, exact_dialogs))]
         if r.at + 4 <= bytes.len()

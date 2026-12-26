@@ -380,6 +380,7 @@ selection_flags! {
         choice_states: true from selection::native_property(plan, &[
             AccessibilityChecked, AccessibilityPressed, AccessibilitySelected,
         ]),
+        button_spinner: true from exact_core_plan::button_spinner(plan),
         disclosures: true from selection::native_property(plan, &[AccessibilityExpanded]),
         vectors: true from selection::native(plan, "Svg"),
         template_icons: true from exact_apple_stamp::vectors::has_templates(plan),
@@ -412,6 +413,7 @@ selection_flags! {
         dialogs: true [shown] => "macosHasDialogs",
         prompt_fields: true,
         alert_default: true [hint] from selection::alert_default(plan),
+        critical_alerts: true from exact_core_plan::critical_alert(plan),
         alert_checkboxes: true,
         dialog_commands: true from exact_core_link::dialog_commands_required(plan),
         dialog_sheets: true,
@@ -489,6 +491,7 @@ selection_flags! {
         scale_pairs: true => "macScalePairs" derived(base.fades && exact_core_link::appkit_scale_pairs(plan)),
         transitions: true,
         layout_transitions: true,
+        height_transitions: true from presentation::uses_height_transition(plan),
         hover: true [input] => "macosHasHover" from handles(plan, &[Hover]),
         hover_record: true from plan.takes_event_record(Hover, 1),
         run_hover: true from selection::appkit::hovered_runs(plan),

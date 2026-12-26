@@ -627,6 +627,9 @@ fn literal<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
 /// The system button that a header button stands for (LLP 1172.023.000 R10).
 pub(crate) const BUTTON_ROLE: &str = "-exact-button-role";
 
+/// How serious a native alert is (LLP 1258.001).
+const SEVERITY: &str = "-exact-severity";
+
 fn has(attrs: &[Attr], name: &str) -> bool {
     attrs.iter().any(|a| a.name == name)
 }
@@ -664,6 +667,35 @@ impl Row<'_> {
         }
         false
     }
+}
+
+/// Where a button says which system button it stands for, if it says so in the right place.
+pub(crate) fn check_button_role(
+    tag: &str,
+    parent: Option<&str>,
+    attrs: &[Attr],
+) -> Result<Option<Span>, LowerError> {
+    let Some(a) = attrs.iter().rev().find(|a| a.name == BUTTON_ROLE) else {
+        return Ok(None);
+    };
+    if tag != "button"
+        || parent != Some("header")
+        || !(has(attrs, "press") || has(attrs, "commandfor"))
+    {
+        return err(
+            "lower-attr-tag",
+            "`-exact-button-role` needs a button with `press` or `commandfor` directly in a route’s `header`. Move the action there or remove the attribute",
+            a.span,
+        );
+    }
+    if literal(attrs, BUTTON_ROLE).is_none() {
+        return err(
+            "lower-attr-value",
+            r#"Write `-exact-button-role` as "close", "cancel" or "confirm". For a role that changes, put one button in each arm of an `if`"#,
+            a.span,
+        );
+    }
+    Ok(Some(a.span))
 }
 
 impl Lowerer<'_> {
@@ -722,26 +754,9 @@ impl Lowerer<'_> {
                 );
             }
         }
-        if let Some(a) = attrs.iter().rev().find(|a| a.name == BUTTON_ROLE) {
-            if tag != "button"
-                || parent != Some("header")
-                || !(has(attrs, "press") || has(attrs, "commandfor"))
-            {
-                return err(
-                    "lower-attr-tag",
-                    "`-exact-button-role` needs a button with `press` or `commandfor` directly in a route’s `header`. Move the action there or remove the attribute",
-                    a.span,
-                );
-            }
-            if literal(attrs, BUTTON_ROLE).is_none() {
-                return err(
-                    "lower-attr-value",
-                    r#"Write `-exact-button-role` as "close", "cancel" or "confirm". For a role that changes, put one button in each arm of an `if`"#,
-                    a.span,
-                );
-            }
+        if let Some(at) = check_button_role(tag, parent, attrs)? {
             if let Some(sites) = &mut self.sites {
-                sites.button_role.get_or_insert(a.span);
+                sites.button_role.get_or_insert(at);
             }
         }
         if tag == "header" {
@@ -776,7 +791,28 @@ impl Lowerer<'_> {
             }
         }
         let dialog = tag == "dialog";
-        if literal(attrs, "role") != Some("alertdialog") || !(dialog || has(attrs, "popover")) {
+        let confirmation =
+            literal(attrs, "role") == Some("alertdialog") && (dialog || has(attrs, "popover"));
+        if let Some(a) = attrs.iter().rev().find(|a| a.name == SEVERITY) {
+            if !confirmation {
+                return err(
+                    "lower-attr-tag",
+                    r#"`-exact-severity` needs a `dialog` with `role="alertdialog"`. Write it there or remove it"#,
+                    a.span,
+                );
+            }
+            if literal(attrs, SEVERITY) != Some("critical") {
+                return err(
+                    "lower-attr-value",
+                    r#"Write `-exact-severity="critical"`, or leave it out for an ordinary alert. For a severity that changes, use two dialogs"#,
+                    a.span,
+                );
+            }
+            if let Some(sites) = &mut self.sites {
+                sites.severity.get_or_insert(a.span);
+            }
+        }
+        if !confirmation {
             return Ok(false);
         }
         let mut rows = Vec::new();

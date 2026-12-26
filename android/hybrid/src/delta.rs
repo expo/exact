@@ -466,6 +466,8 @@ impl Session {
             mark_rows!(labels, MASK_META_STR);
             #[cfg(all(exact_native, any(exact_access_actions, not(target_os = "android"))))]
             mark_rows!(access_actions, MASK_META_STR);
+            #[cfg(all(exact_native, any(exact_android_shortcuts, not(target_os = "android"))))]
+            mark_rows!(shortcuts, MASK_META_STR);
             #[cfg(all(exact_native, exact_android_frames))]
             mark_rows!(webview_sources, MASK_META_STR);
             #[cfg(exact_native)]
@@ -534,6 +536,11 @@ impl Session {
                         any(exact_access_actions, not(target_os = "android"))
                     ))]
                     Some(Table::AccessActions) => MASK_META_STR,
+                    #[cfg(all(
+                        exact_native,
+                        any(exact_android_shortcuts, not(target_os = "android"))
+                    ))]
+                    Some(Table::Shortcut) => MASK_META_STR,
                     Some(Table::Paint) => MASK_PAINT,
                     Some(Table::TextColour | Table::Font | Table::Heading | Table::TextStyle) => {
                         MASK_TEXT_STYLE
@@ -1186,6 +1193,10 @@ impl Session {
                     buf.push(0x26);
                     push_str(&mut buf, &name);
                 }
+                #[cfg(all(exact_native, any(exact_android_shortcuts, not(target_os = "android"))))]
+                if let Some((_, chords)) = self.snapshot.row::<exact_scene::Shortcut>(id) {
+                    crate::shortcuts::encode(&mut buf, chords);
+                }
                 crate::fields::encode_field_hints(
                     &mut buf,
                     &self.snapshot,
@@ -1314,8 +1325,20 @@ impl Session {
         );
         #[cfg(all(exact_native, exact_gradients))]
         self.encode_gradient_tail(&mut buf, whole, _rev, node_entries, ignore_colour_scope);
-        #[cfg(all(exact_native, exact_inline_atoms))]
-        self.encode_atom_tail(&mut buf, whole, _rev, node_entries, ignore_colour_scope);
+        #[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+        {
+            let changes = crate::schemed_rows::Changes {
+                whole,
+                rev: _rev,
+                nodes: node_entries,
+                dark: self.dark,
+                ignore_colour_scope,
+            };
+            #[cfg(exact_inline_atoms)]
+            self.encode_atom_tail(&mut buf, &changes);
+            #[cfg(exact_field_decorations)]
+            self.encode_decoration_tail(&mut buf, &changes);
+        }
         #[cfg(all(exact_native, exact_backdrop_blur))]
         self.encode_backdrop_tail(&mut buf, whole);
         #[cfg(all(exact_native, exact_dialogs))]

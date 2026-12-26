@@ -230,7 +230,7 @@ impl Host {
         need.appearance = need.select_appearance(plan, false, &mut sources)
             || host.select_appearance(plan, false, &mut sources);
         let (inline, text) =
-            swift_link::text_sources(&mut sources, true, need.typography, plan, false);
+            swift_link::text_sources(&mut sources, true, need.typography, plan, None);
         let presses = need.button
             || need.control_label
             || inline

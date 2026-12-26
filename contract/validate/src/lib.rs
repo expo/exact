@@ -336,6 +336,9 @@ fn eval_ast_stmts(
                 ) {
                     return Err("activity send descriptor outside Stage 2".into());
                 }
+                if source == exact_plan::SHARE_SEND {
+                    return Err("share send outside Stage 2".into());
+                }
                 let &mid = ctx
                     .px
                     .mutations

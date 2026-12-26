@@ -469,10 +469,10 @@ component Article:
 - Hiding the list is no navigation. The address, Back, and the article's scroll position and state stay as they are. The hidden list keeps its own scroll position and state.
 - The choice does not depend on the width of the window. While the app shows one screen at a time, `splitCollapsed` is true, `paneHidden` keeps its value, and `showPane` and `hidePane` set what happens when there is room for both again.
 - On iPadOS 26 or later the bar has the system's sidebar button. An app that uses one of the three calls keeps the two side by side in portrait too. Where the system has no room for both, it shows the list over the article, and `paneHidden` is false while the list is on screen.
-- On macOS an app that uses one of the three calls also has **View > Hide Sidebar** and Control-Command-S. They act on the key window. Your own command with the same shortcut wins.
+- On macOS an app that uses one of the three calls also has **View > Hide Sidebar** and Control-Command-S. They act on the key window. Your own command with the same shortcut wins, and the menu item then has no shortcut.
 - `navigationSplit="collapsed"`, with which a page hides its own column, does not change `paneHidden`. The list is on screen only while neither hides it.
 - Only the first column can hide. Each window has its own choice, and a new launch starts with the list shown.
-- The component in `empty` can call `showPane`, but it cannot read `nav` and so cannot ask `paneHidden`.
+- The component in `empty` can ask `paneHidden(nav, "library")` and call `showPane`. It reads `nav` but cannot assign it.
 - Android, Linux, Windows and the web refuse the three calls (`route-split-target`).
 
 ## Sheets
@@ -626,7 +626,7 @@ component App:
 - The `header` must be the navigation bar of a route in `routes`. If the compiler cannot confirm that, it refuses the role as `lower-route-bar` and says why, for example a second heading or a condition before the `header`.
 - The role changes no behaviour. Your `press` or command still closes the sheet, asks or saves.
 - Write the role as one of the three words. When it depends on state, put one button in each arm of an `if`, as above.
-- The web, Android, Linux and Windows refuse the attribute. `exact check` names the line to change.
+- The web, Android, Linux and Windows have no words of their own for these buttons and refuse a role without a title. To keep one source, add `-exact-fallback-title="Done"`: those hosts show it as the button's title, and iOS and macOS ignore it. `button press=save -exact-button-role="confirm" -exact-fallback-title="Done"` is a checkmark on an iPhone and a button that says "Done" in a browser test. An `aria-label` does not become a visible title.
 
 ## Test it
 

@@ -26,7 +26,7 @@ pub fn by_message(uses: Vec<(AdmissionSite, String)>) -> Vec<(BTreeSet<Admission
 
 /// What `target` accepts and does nothing with, and rows its window cannot reach.
 pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
-    use exact_core_plan::BindingKey as _;
+    use exact_core_plan::{presentation, BindingKey as _, Declaration};
     let native = matches!(target, "android" | "ios" | "macos");
     let rows = native.then(|| crate::page_growth::unscrolled_rows(plan));
     let mut uses = Vec::from_iter(rows.flatten());
@@ -42,6 +42,10 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
     if target != "android" {
         return uses;
     }
+    let photos: BTreeSet<_> = (0..plan.nodes.len() as u32)
+        .filter_map(|id| presentation::drag(plan, NodesId(id), true))
+        .map(|(target, _)| target)
+        .collect();
     let heard = heard_keys(plan);
     for (index, node) in plan.nodes.iter().enumerate() {
         for id in node.handlers.iter() {
@@ -63,20 +67,30 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
                 .into_iter()
                 .find(|&style| binding.is_style(style));
             let Some(style) = style else { continue };
-            let mut plays = false;
+            let exit = style == StyleId::ExitAnimation;
+            let (mut plays, mut paints) = (false, false);
             let known = exact_core_plan::binding_closed_values(plan, &binding, |value| {
-                plays |= value.as_str() != Some("none");
+                let list = exact_core_plan::parse_keyframe_animation(plan, exit, &value)?;
+                if let Declaration::KeyframeAnims(list) = list {
+                    plays = true;
+                    let mut stops = list.entries().iter().flat_map(|a| a.stops.iter());
+                    paints |= stops.any(|stop| stop.background.is_some());
+                }
                 Some(())
             });
-            if plays || known.is_none() {
-                let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
-                let message = if style == StyleId::Animation {
-                    "Android does not play `animation`. The view shows its resting styles. To animate a change of `opacity`, `scale` or `translate`, use `transition`."
-                } else {
-                    "Android does not play `-exact-exit-animation`. The view disappears at once."
-                };
-                uses.push((site, message.into()));
-            }
+            let owner = NodesId(index as u32);
+            let message = if !plays && known.is_some() {
+                continue;
+            } else if exit {
+                "Android does not play `-exact-exit-animation`. The view disappears at once."
+            } else if presentation::may_have_gesture(plan, &node) || photos.contains(&owner) {
+                "Android does not play `animation` on a box that a `gesture` or `transformDragFor` moves. Put the animation on a box around it or inside it."
+            } else if paints {
+                "Android does not play `background-color` keyframes. The view keeps its resting background."
+            } else {
+                continue;
+            };
+            uses.push((AdmissionSite::NodeBinding(owner, id), message.into()));
         }
     }
     uses
@@ -88,7 +102,7 @@ fn heard_keys(plan: &Plan) -> BTreeSet<HandlersId> {
     let mounts = exact_core_plan::Mounts::new(plan, &mut index);
     let bubbling = exact_core_plan::bubbling_keys(plan);
     let mut heard = BTreeSet::new();
-    for surface in exact_core_plan::key_surfaces(plan) {
+    for surface in exact_core_plan::key_surfaces(plan, &[EventKind::Key]) {
         let around = mounts.ancestors(&surface);
         let mut bubbles = true;
         for node in [surface]
@@ -222,6 +236,55 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
         Some(refusal.into())
     };
     plan.nodes.iter().enumerate().filter_map(refusal).collect()
+}
+
+/// A button in the menu bar or the tray has no place in a window that these rows could change.
+fn status_place_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    use exact_core_plan::{native_tables::binding_uses_menu_placement, node_bindings, BindingKey};
+    const MOVES: [(StyleId, &str); 9] = [
+        (StyleId::PositionType, "position"),
+        (StyleId::Top, "top"),
+        (StyleId::Right, "right"),
+        (StyleId::Bottom, "bottom"),
+        (StyleId::Left, "left"),
+        (StyleId::InsetBlockStart, "inset-block-start"),
+        (StyleId::InsetBlockEnd, "inset-block-end"),
+        (StyleId::InsetInlineStart, "inset-inline-start"),
+        (StyleId::InsetInlineEnd, "inset-inline-end"),
+    ];
+    let place = match target {
+        "macos" => "the menu bar",
+        "linux" | "windows" => "the tray",
+        _ => return Vec::new(),
+    };
+    let mut errors = Vec::new();
+    for (index, node) in plan.nodes.iter().enumerate() {
+        let mut bindings = node_bindings(plan, &node);
+        if !bindings.any(|b| binding_uses_menu_placement(plan, &b, "status")) {
+            continue;
+        }
+        let mut places: Vec<(Option<Span>, &str)> = Vec::new();
+        for (row, name) in MOVES {
+            if !node_bindings(plan, &node).any(|b| b.is_style(row)) {
+                continue;
+            }
+            let source = map.and_then(|m| m.binding_source(index, BindingKind::Style, row as u16));
+            let span = source.map(|(_, span)| span);
+            match places.last_mut() {
+                // One `inset` sets all four sides.
+                Some((at, said)) if span.is_some() && *at == span => *said = "inset",
+                _ => places.push((span, name)),
+            }
+        }
+        errors.extend(places.into_iter().map(|(span, name)| {
+            CompileError::from(contract_lower::LowerError {
+                id: "lower-attr-value",
+                span: span.unwrap_or_default(),
+                message: format!("`{target}` shows a button with `-exact-menu=\"status\"` in {place}, and it takes no room in a window. Remove `{name}`, or remove `-exact-menu` to place the button in the window."),
+            })
+        }));
+    }
+    errors
 }
 
 fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
@@ -437,10 +500,28 @@ pub(crate) fn check_saved_host_support(
     errors.extend(pressed_child_refusal(plan, target, None));
     errors.extend(second_press_refusal(plan, target, None));
     errors.extend(middle_ellipsis_refusals(plan, target, None));
+    errors.extend(crate::share::refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
     errors.extend(value_refusals(plan, target, None));
+    errors.extend(status_place_refusals(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
+    }
+    // Only the rows that Contract writes name a look: an app's own text can hold any words. A list
+    // that takes no row from its word, as `readable` never does, leaves no trace.
+    let sheet: BTreeSet<_> = (plan.bindings.iter())
+        .filter(|b| b.kind == BindingKind::Style && !b.written)
+        .flat_map(|b| exact_plan::bytecode::instructions_of(plan.read_code_at(b.expr).0).flatten())
+        .filter(|op| op.op == Opcode::Str)
+        .map(|op| plan.str(StrId(op.args[0] as u32)))
+        .collect();
+    for (word, metric) in [
+        ("compact", "-exact-grouped-compact-"),
+        ("strong", "-exact-grouped-heading-"),
+    ] {
+        if sheet.iter().any(|s| s.starts_with(metric)) {
+            errors.extend(list_look_error(target, word, Span::default()));
+        }
     }
     if target != "web" && crate::has_mounted_reorder(plan) {
         errors.push(crate::collection::grid_refusal(target, Span::default()).into());
@@ -480,6 +561,22 @@ fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
         message: format!("`-exact-system` is the distance that SwiftUI puts between views, and `{target}` has none. Write a number or a token of the app's design: `gap=\"space.sm\" padding=\"space.md\"`."),
         span,
     }.into())
+}
+
+/// A look of a grouped list that the platform has and Exact does not draw there.
+fn list_look_error(target: &str, word: &str, span: Span) -> Option<CompileError> {
+    let (look, remedy) = match (word, target) {
+        ("compact", "ios") => ("the `compact` spacing of a `listStyle`", "Remove `compact`. For less space now, set `margin-top` and `margin-bottom` on the sections."),
+        ("readable", "ios") => ("the `readable` margins of a `listStyle`", "Remove `readable`. For those margins now, pad each row and header by the `readableContentGuide` of `exactGeometry`."),
+        ("strong", "ios" | "macos") => ("the prominent heading of a section, a `strong` in its `header`,", "Write a `text` there. For a larger one now, set `font-size=\"-exact-title3\"` on the `header`."),
+        _ => return None,
+    };
+    let error = contract_lower::LowerError {
+        id: "lower-grouped-list",
+        message: format!("`{target}` does not draw {look} yet. {remedy}"),
+        span,
+    };
+    Some(error.into())
 }
 
 fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
@@ -545,7 +642,9 @@ impl SourceMap {
         errors.extend(second_press_refusal(full, target, Some(map)));
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
+        errors.extend(crate::share::refusals(full, target, Some(map)));
         errors.extend(value_refusals(full, target, Some(map)));
+        errors.extend(status_place_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
@@ -580,6 +679,9 @@ impl SourceMap {
             .filter(|_| !crate::module_targets::can_select_rows(target))
         {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
+        }
+        for (word, &span) in &sites.list_looks {
+            errors.extend(list_look_error(target, word, span));
         }
         for only in &crate::module_targets::APPLE_ONLY {
             errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));
@@ -697,6 +799,13 @@ impl SourceMap {
                 format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source, or target web, iOS, macOS or Android."),
             ));
         }
+        if let Some(span) = sites.input_decorations.filter(|_| target == "ios") {
+            errors.push(refusal(
+                "lower-decoration-field",
+                span,
+                "`ios` paints `decorations` in a plain `textarea`, not in an `input`. Use a `textarea`, or remove `decorations` to keep the plain field. The web and Android paint both.".into(),
+            ));
+        }
         for (tag, uses) in &sites.svg_filters {
             let mut uses = uses.iter().copied();
             let Some(span) = uses.next() else { continue };
@@ -740,12 +849,12 @@ impl SourceMap {
                 ));
             }
         }
-        let plays_axes = matches!(target, "ios" | "macos" | "linux");
+        let plays_axes = matches!(target, "android" | "ios" | "macos" | "linux");
         if let Some(span) = sites.scale_pair.filter(|_| !plays_axes) {
             errors.push(refusal(
                 "lower-keyframes",
                 span,
-                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS, macOS or Linux."),
+                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS, macOS, Android or Linux."),
             ));
         }
         if let Some((span, name)) = sites.transform.as_ref().filter(|_| target != "web") {
@@ -987,7 +1096,7 @@ impl SourceMap {
     }
 
     /// Each authored call once, including uses of an imported alias.
-    fn call_sites(
+    pub(crate) fn call_sites(
         &self,
         plan: &Plan,
         actions: impl Iterator<Item = ActionsId>,

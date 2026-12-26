@@ -1,6 +1,8 @@
 //! Session-scoped cold inline dispatch across registered solvers.
 use super::*;
 use crate::incremental::{within, Reads};
+use crate::natural::may_change_at_content_height;
+use core::cell::Cell;
 use core::num::NonZeroU64;
 
 impl LayoutCheckpoints {
@@ -85,12 +87,15 @@ pub(crate) struct ColdObsSink {
     pub(crate) records: Vec<ColdObs>,
     pub(crate) bookmarks: Vec<(NodeKey, FragmentId, u64)>,
     /// The layouts this pass put into the caches. What they rest on is in `records`.
-    kept: Vec<(NodeKey, FragmentId)>,
+    pub(crate) kept: Vec<(NodeKey, FragmentId)>,
     pub(crate) pass_serial: u64,
     pub(crate) last_serial: u64,
     pub(crate) drained_questions: u32,
     #[cfg(debug_assertions)]
     pub(crate) drained_leaf_questions: u32,
+    /// The runs that ended, by which a pass checks its records.
+    #[cfg(debug_assertions)]
+    ended: Vec<u64>,
 }
 
 impl ColdObsSink {
@@ -98,9 +103,12 @@ impl ColdObsSink {
     pub(crate) fn reset(&mut self, pass_serial: u64) {
         self.records.clear();
         self.bookmarks.clear();
-        self.kept.clear();
+        debug_assert!(self.kept.is_empty(), "the layouts of a run that waits");
         self.pass_serial = pass_serial;
         self.last_serial = 0;
+        // The numbers after `pass_serial` are given again.
+        #[cfg(debug_assertions)]
+        self.ended.retain(|&run| run <= pass_serial);
     }
 
     #[inline]
@@ -205,6 +213,17 @@ pub struct ColdContext<'a> {
     state: &'a mut JobState,
     work: &'a mut Work,
     general: Option<&'a General<'a>>,
+    /// In a resize that can hand boxes over, the generation of the styles: a box that the fast
+    /// path declined under them is handed over untried.
+    known: Option<u64>,
+    /// Whether an earlier run noted a box under `known`.
+    any_known: bool,
+    /// The box that this run answers.
+    root: NodeKey,
+    /// Whether this run may find a layout of the general solver, of a box that may change at its
+    /// content height. A resize looks for such a box when it is first asked. An edit does not: it
+    /// expects one once a resize has handed a box over.
+    may_change: Cell<Option<bool>>,
     /// The box being solved has no given width, so no child of it is answered generally.
     pub general_held: bool,
     /// Answers so far that this run's cold solvers did not work out themselves.
@@ -267,7 +286,7 @@ impl<'a> ColdContext<'a> {
         let memos = &self.intrinsic_memos;
         let holds = |run| run == memos.run || run == !memos.run && self.edits();
         let found = memos.pages.get(&node);
-        self.general.is_none() && found.is_some_and(|f| holds(f.0) && f.1.is_none())
+        !self.answers_generally() && found.is_some_and(|f| holds(f.0) && f.1.is_none())
     }
 
     /// Keeps that the fast path has none, unless a budget that ends may have been the reason.
@@ -295,11 +314,12 @@ impl<'a> ColdContext<'a> {
         }
     }
 
-    /// Whether answers of this run can be the general solver's: the run records nothing and its
-    /// budget has no end, so no answer waits for another poll.
+    /// Whether every answer that this run takes from the general solver is told apart, in
+    /// `answers_taken`. A run that records also finds such answers in the caches, unmarked, so
+    /// its solvers prove of each layout they take what they need.
     #[inline]
     pub fn answers_generally(&self) -> bool {
-        self.general.is_some()
+        self.general.is_some() && !self.recording
     }
 
     /// Whether the general solver answers a child this run's solvers decline: its width must
@@ -323,6 +343,7 @@ impl<'a> ColdContext<'a> {
         if solved.is_some() || !self.asks_generally() {
             return solved;
         }
+        self.note_known(node, space);
         let solver = info.style.display.child_solver();
         let kind = QuestionKind::Layout(*space);
         match self.answer_generally(
@@ -373,7 +394,7 @@ impl<'a> ColdContext<'a> {
     /// missing, the note keeps the box from the fast path longer than needed.
     #[inline]
     pub fn note_misfit(&mut self, node: NodeKey) {
-        if self.recording && self.resizes() {
+        if self.recording && self.resizes() && self.general.is_none() {
             self.misfit = Some(node);
         }
     }
@@ -385,6 +406,39 @@ impl<'a> ColdContext<'a> {
         self.recording
             && !self.state.declined.is_empty()
             && (tree.parent(child)).is_some_and(|node| self.state.is_misfit(tree, node))
+    }
+
+    /// Whether a layout of `node` that is found again may be the general solver's or hold one, and
+    /// `node` [`may_change_at_content_height`].
+    #[inline]
+    pub fn may_change(&self, tree: &dyn LayoutTree, node: NodeKey) -> bool {
+        let may = self.may_change.get() != Some(false);
+        debug_assert!(
+            may || !self.resizes()
+                || !self.state.any_general
+                || !may_change_at_content_height(tree, &self.state.arena, self.root),
+            "{node:?} may hold a layout of the general solver"
+        );
+        may && self.finds_a_change(tree, node)
+    }
+
+    #[inline(never)]
+    fn finds_a_change(&self, tree: &dyn LayoutTree, node: NodeKey) -> bool {
+        let arena = &self.state.arena;
+        let find = || {
+            let of = tree.natural_gen().map(|gen| (self.root, gen));
+            let search = || may_change_at_content_height(tree, arena, self.root);
+            let kept = of.is_some() && self.state.unchanging.get() == of;
+            debug_assert!(!kept || !search(), "{of:?} holds a box that may change");
+            let found = !kept && search();
+            if !found {
+                self.state.unchanging.set(of);
+            }
+            self.may_change.set(Some(found));
+            found
+        };
+        self.may_change.get().unwrap_or_else(find)
+            && may_change_at_content_height(tree, arena, node)
     }
 
     /// Whether the turn only resizes a root.
@@ -416,6 +470,9 @@ impl<'a> ColdContext<'a> {
         let levels = core::mem::replace(&mut self.work.cold_depth, depth.saturating_sub(2));
         let q = Question { solver, node, kind };
         let answer = general(self.state, self.work, q, budget);
+        if self.recording {
+            self.may_change.set(None);
+        }
         self.work.cold_depth = levels;
         core::mem::swap(self.leaf_memos, &mut self.state.leaf_memos);
         core::mem::swap(self.intrinsic_memos, &mut self.work.intrinsic_memos);
@@ -604,6 +661,8 @@ impl<'a> ColdContext<'a> {
     pub fn set_last_serial(&mut self, serial: u64) {
         if let Some(s) = self.obs_mut() {
             s.last_serial = serial;
+            #[cfg(debug_assertions)]
+            s.ended.push(serial);
         }
     }
 
@@ -716,10 +775,33 @@ impl<'a> ColdContext<'a> {
         Some(id)
     }
 
-    /// True if `node` already dynamically declined cold-inline during this layout run.
+    /// True if `node` already dynamically declined cold-inline during this layout run, or in an
+    /// earlier resize where its height was given as it is now.
     #[inline(always)]
-    pub fn is_declined(&self, node: NodeKey) -> bool {
+    pub fn is_declined(&self, node: NodeKey, height_given: impl FnOnce() -> bool) -> bool {
         !self.work.cold_declined.is_empty() && self.work.cold_declined.contains(&node)
+            || self.any_known && self.declined_before(node, height_given())
+    }
+
+    fn declined_before(&self, node: NodeKey, height_given: bool) -> bool {
+        let declined = self.state.declined.get(&node);
+        declined.is_some_and(|d| d.misfit == self.known && (height_given || !d.at_given_height))
+    }
+
+    /// Keeps for the next resizes that the fast path declines `node`, but not of the boxes
+    /// around it: they are still answered here, and only `node` is handed over.
+    fn note_known(&mut self, node: NodeKey, space: &ConstraintSpace) {
+        if self.known.is_some() {
+            let declined = self
+                .state
+                .declined
+                .get_or_insert_with(node, Declined::default);
+            let noted = declined.misfit == self.known;
+            declined.at_given_height =
+                space.fixed[1].is_some() && (!noted || declined.at_given_height);
+            declined.misfit = self.known;
+            self.state.declined_under = self.known;
+        }
     }
 
     /// Record that `node` dynamically declined cold-inline during this layout run.
@@ -773,7 +855,7 @@ impl<'a> ColdContext<'a> {
         if levels <= used + 1
             || ctx.provisional.is_some()
             || !self.has_builtin(solver)
-            || (!self.work.cold_declined.is_empty() && self.work.cold_declined.contains(&ctx.node))
+            || self.is_declined(ctx.node, || gives_height(kind))
         {
             return None;
         }
@@ -795,6 +877,12 @@ impl<'a> ColdContext<'a> {
         }
         res
     }
+}
+
+/// Whether `kind` asks for a layout at a height.
+#[inline]
+pub fn gives_height(kind: &QuestionKind) -> bool {
+    matches!(kind, QuestionKind::Layout(s) | QuestionKind::Measure(s) if s.fixed[1].is_some())
 }
 
 #[inline]
@@ -869,6 +957,8 @@ pub(crate) struct Declined {
     left: u8,
     /// The generation of the styles that make the fast path decline the box in every resize.
     misfit: Option<u64>,
+    /// Whether it declines the box only at a height that it is given.
+    at_given_height: bool,
 }
 
 impl JobState {
@@ -876,8 +966,9 @@ impl JobState {
     #[inline(never)]
     fn is_misfit(&self, tree: &dyn LayoutTree, node: NodeKey) -> bool {
         self.deferred.resizes
-            && (self.declined.get(&node))
-                .is_some_and(|d| d.misfit.is_some() && d.misfit == tree.natural_gen())
+            && (self.declined.get(&node)).is_some_and(|d| {
+                d.misfit.is_some() && d.misfit == tree.natural_gen() && !d.at_given_height
+            })
     }
 
     /// Whether the fast path leaves out the box that `q` asks. A long list may still be patched,
@@ -920,16 +1011,22 @@ impl JobState {
         (declined.streak, declined.left) = (streak, left);
     }
 
+    /// Whether an answer may hold a layout that a boundary has replaced.
+    #[inline]
+    pub(crate) fn any_patched(&self) -> bool {
+        !self.deferred.follows() && (self.any_patched_descendant || !self.patched_live.is_empty())
+    }
+
     /// `asked` was declined for `misfit` in it. The boxes between them would be tried in turn,
     /// in this resize and the next, each time as far as `misfit`.
     #[cold]
     fn note_misfit(&mut self, tree: &dyn LayoutTree, misfit: NodeKey, asked: NodeKey) {
         let gen = tree.natural_gen();
+        self.declined_under = gen;
         let mut at = Some(misfit);
         while let Some(node) = at {
-            self.declined
-                .get_or_insert_with(node, Declined::default)
-                .misfit = gen;
+            let declined = self.declined.get_or_insert_with(node, Declined::default);
+            (declined.misfit, declined.at_given_height) = (gen, false);
             at = tree.parent(node).filter(|_| node != asked);
         }
     }
@@ -948,6 +1045,8 @@ impl<T: LayoutTree> Asking<'_, T> {
         (layout, kind): (FragmentId, CacheKind),
         joins: Option<u64>,
     ) -> u64 {
+        // What these rest on is applied here, or needs no record.
+        work.cold_obs.kept.clear();
         let serial = work.cold_obs.last_serial;
         if serial == 0 {
             return if let Some(run) = joins {
@@ -971,6 +1070,16 @@ impl<T: LayoutTree> Asking<'_, T> {
             Vec::new()
         };
         let shared = Shared(base, &shared);
+        #[cfg(debug_assertions)]
+        for rec in &records {
+            let (run, ended) = (rec.parent_run, &work.cold_obs.ended);
+            assert!(
+                run <= base || ended.contains(&run),
+                "{:?} recorded {:?} in a run that did not end",
+                rec.parent,
+                rec.child
+            );
+        }
         let asked = &mut work.cold_obs.drained_questions;
         *asked = asked.saturating_add(records.len() as u32);
         #[cfg(debug_assertions)]
@@ -1195,9 +1304,19 @@ impl<T: LayoutTree> Asking<'_, T> {
                 }
                 _ => false,
             };
-        let any_patched = !self.state.deferred.follows()
-            && (self.state.any_patched_descendant || !self.state.patched_live.is_empty());
-        let whole = !work.record_observations && !any_patched && budget.remaining >= UNBOUNDED;
+        let any_patched = self.state.any_patched();
+        let unbounded = budget.remaining >= UNBOUNDED;
+        let whole = unbounded && !any_patched && !work.record_observations;
+        // A cold solver can record that it read more of a child than it asked, where a frame
+        // records all it asked. After an edit the frames around a declined box are worth that.
+        // A frame has measured a grid, and a box that it gives a height, before it asks for the
+        // layout. The boxes in it then have their final heights, where a cold solver would begin
+        // again with their content heights. Without this, a page whose column holds thirteen cards,
+        // each a grid, costs a seventh more to resize. No unit test shows it.
+        let given = matches!(&q.kind, QuestionKind::Layout(space) if space.fixed[1].is_some());
+        let measured = (q.solver == Solver::Grid || given) && !work.stack.is_empty();
+        let resizes = record_tx_cold && self.state.deferred.resizes;
+        let hands_over = whole || unbounded && !any_patched && resizes && !measured;
         let prev_for_node = if record_tx_cold {
             self.state
                 .caches
@@ -1238,6 +1357,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             self.state.deferred.collecting = None;
         }
         if record_tx_cold && allow_cold {
+            self.state.assert_new_runs(q.node);
             work.cold_obs.reset(self.state.pass_serial);
             if self.state.deferred.over_waiting() {
                 let last = self.state.deferred.waiting.last().map(|r| r.records.len());
@@ -1253,10 +1373,23 @@ impl<T: LayoutTree> Asking<'_, T> {
                 registry,
                 state,
             };
-            asking.answer_whole(work, q, budget)
+            if work.record_observations {
+                asking.answer_recorded(work, q, budget)
+            } else {
+                asking.answer_whole(work, q, budget)
+            }
         };
         let mut leaf_memos = core::mem::take(&mut self.state.leaf_memos);
         let mut intrinsic_memos = core::mem::take(&mut work.intrinsic_memos);
+        let may_change = if resizes {
+            (!self.state.any_general).then_some(false)
+        } else {
+            Some(self.state.any_handed_over)
+        };
+        let known = (hands_over && !whole)
+            .then(|| self.tree.natural_gen())
+            .flatten();
+        let any_known = known.is_some() && known == self.state.declined_under;
         let mut cold = ColdContext {
             leaf_memos: &mut leaf_memos,
             intrinsic_memos: &mut intrinsic_memos,
@@ -1269,7 +1402,11 @@ impl<T: LayoutTree> Asking<'_, T> {
             registry: self.registry,
             state: self.state,
             work,
-            general: whole.then_some(&general),
+            general: hands_over.then_some(&general),
+            known,
+            any_known,
+            root: q.node,
+            may_change: Cell::new(may_change),
             general_held: false,
             answers_taken: 0,
             enough: LayoutUnit::MIN,
@@ -1296,6 +1433,9 @@ impl<T: LayoutTree> Asking<'_, T> {
                 }
                 None if !transient && can_memo_decline(&q.kind) => {
                     cold.mark_declined(q.node);
+                    if let QuestionKind::Layout(space) = &q.kind {
+                        cold.note_known(q.node, space);
+                    }
                     if let Some(misfit) = cold.misfit {
                         cold.state.note_misfit(self.tree, misfit, q.node);
                     }
@@ -1310,6 +1450,9 @@ impl<T: LayoutTree> Asking<'_, T> {
         self.state.leaf_memos = leaf_memos;
         work.intrinsic_memos = intrinsic_memos;
         if !used_cold {
+            self.state.any_general = true;
+            // The general solver counts on from the runs it numbered for this one.
+            self.state.pass_serial = self.state.pass_serial.max(work.cold_obs.pass_serial);
             work.cold_obs.clear();
         }
         inline_res
@@ -1339,66 +1482,5 @@ impl<T: LayoutTree> Asking<'_, T> {
         w.recycle_frame(solver, top.solver);
         self.finish_inline_answer(w, top.caller.as_ref(), node, solver, input, answer);
         Some(Ok(()))
-    }
-
-    #[inline(never)]
-    pub(crate) fn finish_inline_answer(
-        &mut self,
-        work: &mut Work,
-        caller: Option<&Caller>,
-        node: NodeKey,
-        solver: Solver,
-        input: CacheInput,
-        answer: FrameAnswer,
-    ) {
-        if !self.state.bookmarks.is_empty() {
-            self.state.bookmarks.remove(&self.state.arena, &node);
-        }
-        let layout = matches!(input, CacheInput::Box(CacheKind::Layout, ..));
-        let joins = match caller {
-            Some(caller) if layout => self.state.joins(node, caller),
-            Some(_) => None,
-            None => work.joins,
-        };
-        if layout && joins.is_none() && !self.state.txn.isolated.is_empty() {
-            self.state.txn.isolated.remove(&node);
-        }
-        match (answer, input) {
-            (FrameAnswer::Layout(id), CacheInput::Box(kind, space, epoch)) => {
-                let cache = self.state.caches.cache_for(&self.state.arena, node);
-                let (proof, f_prov) = cache.store_finished(
-                    solver,
-                    kind,
-                    id,
-                    space,
-                    epoch,
-                    !self.state.txn.active && !work.record_observations,
-                );
-                if work.record_observations {
-                    let serial = self.drain_cold_observations(work, (id, kind), joins);
-                    if work.stack.is_empty() {
-                        self.state.last_root_run_serial = serial;
-                    } else {
-                        self.record_observation(caller, node, solver, input, answer, Some(serial));
-                    }
-                }
-                if let Some(parent) = work.stack.last_mut() {
-                    parent.provisional = parent.provisional.max(f_prov);
-                }
-                work.answer = Some(Ok(answer));
-                work.answer_proof = Some(proof);
-            }
-            (FrameAnswer::Intrinsic(s), CacheInput::Intrinsic(k)) => {
-                self.state
-                    .caches
-                    .cache_for(&self.state.arena, node)
-                    .store_intrinsic(solver, k, s);
-                if work.record_observations && !work.stack.is_empty() {
-                    self.record_observation(caller, node, solver, input, answer, Some(0));
-                }
-                work.answer = Some(Ok(answer));
-            }
-            _ => panic!("solver answered a different question"),
-        }
     }
 }

@@ -75,7 +75,7 @@ pub mod native_views;
 mod sdui;
 mod surface;
 pub use surface::{
-    calls as surface_calls, canvas_refusals, drawn_selector, has_drawer, hears_surfaces,
+    canvas_refusals, drawn_selector, given as given_to_surfaces, has_drawer, hears_surfaces,
     swift_hooks as surface_swift_hooks,
 };
 mod world;
@@ -395,10 +395,10 @@ fn build_at(
         BuildAction::LinkWithLaunchAudit(source) => Some(source),
         _ => None,
     };
-    let calls = compiled
+    let given = compiled
         .as_ref()
         .map_or_else(Default::default, |((plan, map), ..)| {
-            surface_calls(plan, map)
+            given_to_surfaces(plan, map)
         });
     let hooks = if let Some(((plan, map), bytes, vector_data)) = compiled {
         let vectors = vector_data.is_some();
@@ -439,6 +439,9 @@ fn build_at(
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
         sources.swift(own.config.button_subtitles, "glass/ButtonSubtitle");
+        let spinner = enabled(exact_core_plan::button_spinner);
+        sources.swift(spinner, "glass/ButtonSpinner");
+        sources.swift(spinner, "scene/SpinnerWords");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.appearance_acceptance, "tool/tests/appearance/Checks");
@@ -704,8 +707,13 @@ fn build_at(
         flags.routed_paint = navigation && (reloadable || plan_paints);
         typography |= canvas;
         let text_styles = hooks.field || typography || selection::text_styles(&plan);
-        (hooks.inline_controls, hooks.text_controls) =
-            swift_link::text_sources(&mut sources, text_styles, typography, &plan, reloadable);
+        (hooks.inline_controls, hooks.text_controls) = swift_link::text_sources(
+            &mut sources,
+            text_styles,
+            typography,
+            &plan,
+            reloadable.then_some(&hooks),
+        );
         let request_catalogue = is_resident || {
             let links = selection::required_links(&bytes)?;
             links.requests.is_some() || links.transport.is_some()
@@ -1415,7 +1423,7 @@ fn build_at(
             probe,
             selected_inputs,
             app_worlds: &app_worlds,
-            surface_calls: &calls,
+            given: &given,
             two_contacts: !contact_surfaces.is_empty(),
             delivery_json: delivery_json.as_deref(),
             auth: auth.as_deref(),

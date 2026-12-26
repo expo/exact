@@ -1420,6 +1420,16 @@ component Child
     button press=go
       text "a"
 ---
+== type-share-outcome
+# `share` answers a word (LLP 1069.003).
+component A
+  mutation shared as shape bool
+  action go
+    send shared = share(url="https://example.com")
+  view
+    button press=go
+      text "a"
+---
 == type-share-argument
 # `share` takes the Web Share API's names, named (LLP 1069.003 D1).
 component A

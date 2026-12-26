@@ -778,6 +778,7 @@ has_text_decoration=0
 has_text_language=0
 has_atoms=0
 has_atom_press=0
+has_field_decorations=0
 has_scene_admission=0
 material_sp=0
 has_tier2=0
@@ -994,6 +995,11 @@ echo "$f"
             "KeySurfaceStub.kt",
             "has_key_routes",
             "keyboard/KeySurface.kt",
+        ),
+        (
+            "ShortcutsStub.kt",
+            "has_key_shortcuts",
+            "keyboard/Shortcuts.kt",
         ),
         (
             "DisclosureStub.kt",

@@ -176,6 +176,28 @@ pub(super) fn share_args(
     Ok(())
 }
 
+/// The parameter types of a `share` that a mutation sends, in the order of the plan
+/// (LLP 1069.003).
+pub(crate) fn share_send(
+    args: &[Expr],
+    scope: &Scope,
+    shapes: &Shapes,
+    result: &Ty,
+    span: Span,
+) -> Result<Vec<Ty>, TypeError> {
+    share_args(args, scope, shapes, span)?;
+    if *result != Ty::String {
+        return err(
+            "type-share-outcome",
+            "`share` answers `\"completed\"`, `\"cancelled\"` or `\"handoff\"`: declare `mutation outcome as shape string`",
+            span,
+        );
+    }
+    let text = || Ty::Option(Box::new(Ty::String));
+    let files = Ty::Option(Box::new(Ty::List(Box::new(Ty::String))));
+    Ok(vec![text(), text(), text(), files, text()])
+}
+
 /// `files=`: a list of strings; a literal list shares something, and each
 /// literal entry is an `app:/` path or an `"#id"` (LLP 1125 D12).
 fn share_files(value: &Expr, t: &Ty) -> Result<(), TypeError> {

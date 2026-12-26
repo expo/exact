@@ -302,7 +302,9 @@ class SceneState : MotionOwner() {
         if (HIT_SLOP) removeHitSlop(node)
         if (PRESS_FEEDBACK) removePress(node)
         if (INLINE_ATOMS) removeAtoms(node)
+        if (FIELD_DECORATIONS) node.removeDecorations()
         if (ELEMENT_ACTIONS) forgetElementActions(node)
+        if (SHORTCUTS) forgetShortcuts(node)
         if (nodePool.size < 512) {
             node.reset(0)
             node.renderNode = null
@@ -787,6 +789,7 @@ class SceneState : MotionOwner() {
                 if (PRESS_FEEDBACK) readPress(node, buf)
                 if (ELEMENT_ACTIONS) readElementActions(node, buf)
                 if (SHARED_ELEMENTS) shared.read(this, node, buf)
+                if (SHORTCUTS) readShortcuts(node, buf)
                 if (DATE_PICKERS) removePicker(id)
                 if (SELECT_MENUS) removeSelect(id)
                 node.fieldHints = if (FIELD_LENGTH && buf.hasLimit()) buf.readLimitedField() else when (val tag = buf.get().toInt() and 0xFF) {
@@ -1046,6 +1049,7 @@ class SceneState : MotionOwner() {
             if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
         }
         if (INLINE_ATOMS) readAtoms(buf)
+        if (FIELD_DECORATIONS) readDecorations(buf)
         applyEffectTails(buf, whole)
         dialogTailHook?.invoke(buf)
         if (MOTION_TRANSACTION) readStill(buf)
@@ -1110,7 +1114,7 @@ class SceneState : MotionOwner() {
         var depth = 0
         val maxSteps = nodes.size
         while (cur != null) {
-            if (cur.isAxHidden || cur.opacity <= 0f) return true
+            if (cur.isAxHidden || cur.unseen) return true
             val pid = cur.parentId
             if (pid == 0) return false
             if (pid == cur.id || depth >= maxSteps) return true
@@ -1219,7 +1223,7 @@ class SceneState : MotionOwner() {
                 } else {
                     if (child.inert || child.isAxHidden) continue
                     if (skipNestedLive && (child.isAxLive || child.isAxLiveOff)) continue
-                    if (child.opacity * (transformFor?.invoke(child.id)?.opacity ?: 1f) <= 0f) continue
+                    if (child.foundOpacity(transformFor?.invoke(child.id)) <= 0f) continue
                 }
                 stack.add(child to if (caption == null && part.kind == KIND_TEXT) paragraphStart else -1)
             }

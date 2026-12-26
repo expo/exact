@@ -262,7 +262,7 @@ const WINDOW_REFUSALS: &str = r#"component App:
 "#;
 
 /// Write the app, and return its gaps before a press on Flip, after it and after the next one.
-/// The engine has no `setMode`, so an app that opens in a mode stands for one that sets it.
+/// An app that opens in the mode gives them, so they do not depend on the engine's `setMode`.
 pub(super) fn window_readings(app: &Path, source: &str, ids: &[&str]) -> serde_json::Value {
     let setter = "    setMode(\"density\", on ? \"compact\" : \"roomy\")\n";
     assert_eq!(source.matches(setter).count(), 1);

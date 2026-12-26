@@ -32,6 +32,25 @@ fn only_translucent_glass_selects_the_backdrop_renderer() {
 }
 
 #[test]
+fn only_a_decorated_field_selects_its_paint() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let spans = r#" decorations=TextDecorations(value=note, spans=[])"#;
+    for field in ["input", "textarea"] {
+        for paint in ["", spans] {
+            let source = format!("component App:\n  state note = \"\"\n  action typed(value: string):\n    note = value\n  view:\n    {field} value=note input=typed aria-label=\"Note\"{paint}\n");
+            let plan = contract::compile(&source).unwrap();
+            let sources = Features::for_plan(&plan)
+                .kotlin_sources(&root, dir.path())
+                .unwrap();
+            let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+            assert_eq!(has("fields/FieldDecorations.kt"), !paint.is_empty());
+            assert_eq!(has("FieldDecorationsStub.kt"), paint.is_empty());
+        }
+    }
+}
+
+#[test]
 fn only_a_drag_listener_selects_the_drag_reports() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -513,6 +532,7 @@ fn each_box_feature_ships_only_its_own_reader() {
         ("paint/BoxShadow.kt", "BoxShadowStub.kt"),
         ("press/PressFeedback.kt", "PressFeedbackStub.kt"),
         ("paint/ImageBlur.kt", "ImageBlurStub.kt"),
+        ("keyframes/Keyframes.kt", "KeyframesStub.kt"),
     ];
     for (style, selected) in [
         ("", None),
@@ -529,6 +549,11 @@ fn each_box_feature_ships_only_its_own_reader() {
             "\n      image \"assets/a.png\" filter=\"blur(4px)\"",
             Some(4),
         ),
+        (r#" animation="none""#, None),
+        (
+            " animation=\"show 200ms\"\n\nkeyframes show:\n  to opacity=1",
+            Some(5),
+        ),
     ] {
         let body = format!("button \"Add\"{style}");
         let sources = Features::for_plan(&hello_plan(dir.path(), &body))
@@ -539,6 +564,12 @@ fn each_box_feature_ships_only_its_own_reader() {
             assert_eq!(has(source), selected == Some(i), "{source}{style}");
             assert_eq!(has(stub), selected != Some(i), "{stub}{style}");
         }
+        // TalkBack finds a box where its keyframes draw it.
+        assert_eq!(
+            has("geometry/VirtualHitTest.kt"),
+            selected == Some(5),
+            "{style}"
+        );
     }
 }
 
@@ -567,6 +598,22 @@ fn only_aria_actions_ship_the_actions_of_an_element() {
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("press/ElementActions.kt"), ships);
         assert_eq!(has("ElementActionsStub.kt"), !ships);
+    }
+}
+
+#[test]
+fn only_aria_keyshortcuts_ship_the_keys_of_a_button() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (keys, ships) in [("", false), (r#" aria-keyshortcuts="Mod+K""#, true)] {
+        let plan = hello_plan(dir.path(), &format!(r#"button "Search"{keys}"#));
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("keyboard/Shortcuts.kt"), ships);
+        assert_eq!(has("keyboard/KeyNames.kt"), ships);
+        assert_eq!(has("ShortcutsStub.kt"), !ships);
     }
 }
 

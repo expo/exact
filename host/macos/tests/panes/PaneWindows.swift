@@ -49,8 +49,38 @@ extension ExactMacAppDelegate {
     view.choose()
     main.shows(library: true, "the menu shows it again")
 
-    // A command of the app with the same shortcut takes it from the menu.
+    // A press waits while the worker has no room.
+    macSplitQueueFull = true
+    view.choose()
+    expect(view.command() == "Show Sidebar", view.command())
+    macSplitQueueFull = false
+    host.take()
+    main.shows(library: false, "the press that waited")
+
+    // A command of the app without a menu item takes the shortcut, in its own window alone.
     let heard = { main.id("heard").flatMap { host.snapshot?.text($0) } ?? "" }
+    main.press("hush")
+    expect(view.command() == "none", "the menu shows the shortcut of the app")
+    main.shortcut()
+    expect(heard() == "kept", "the app heard \(heard())")
+    view.front(second)
+    expect(view.command() == "Show Sidebar", view.command())
+    view.front(main)
+    expect(view.command() == "none", "the menu took the shortcut back")
+
+    // A second press takes back the one that waits. The worker answers in order.
+    macSplitQueueFull = true
+    view.toggle()
+    view.toggle()
+    macSplitQueueFull = false
+    host.take()
+    main.press("hush")
+    expect(view.command() == "Show Sidebar", view.command())
+    main.shows(library: false, "two presses that waited")
+    view.choose()
+    main.shows(library: true, "the menu shows the library")
+
+    // So does a command with a menu item.
     main.press("own")
     expect(!view.menu.items.contains { $0.keyEquivalent == "s" }, "the menu kept the shortcut")
     main.shortcut()

@@ -27,6 +27,7 @@ const QUERIES: &[&str] = &[
     "--has-dialogs",
     "--has-disclosures",
     "--has-field-commands",
+    "--has-field-decorations",
     "--has-field-sizing",
     "--has-font-typography",
     "--has-fonts",
@@ -44,7 +45,9 @@ const QUERIES: &[&str] = &[
     "--has-inline-controls",
     "--has-invokers",
     "--has-key-routes",
+    "--has-key-shortcuts",
     "--has-keyboard-dismissal",
+    "--has-keyframes",
     "--has-layout-motion",
     "--has-link-role",
     "--has-list-placement",
@@ -146,6 +149,7 @@ fn main() {
                 }
                 "--has-media-artwork" => exact_core_link::plan_uses_media_artwork(&plan),
                 "--has-atom-faces" => exact_core_plan::atom_faces(&plan),
+                "--has-field-decorations" => exact_core_plan::field_decorations(&plan),
                 "--has-atom-press" => exact_core_plan::atom_press(&plan),
                 "--has-audio" => native_tables::uses_audio(&plan),
                 "--has-transforms" => exact_core_link::plan_uses_android_transforms(&plan),
@@ -164,6 +168,7 @@ fn main() {
                 "--has-scroll-snap" => native_tables::uses_scroll_snap(&plan),
                 "--has-press-detail" => plan.reads_mouse_record(),
                 "--has-list-placement" => exact_core_plan::lists::places(&plan),
+                "--has-keyframes" => exact_core_link::plan_uses_entry_keyframes(&plan),
                 "--has-layout-motion" => {
                     exact_core_plan::presentation::uses_layout_motion(&plan)
                         || exact_core_plan::shared_elements(&plan)
@@ -215,6 +220,7 @@ fn main() {
                 "--has-invokers" => native_tables::uses_invokers(&plan),
                 "--has-pull-refresh" => exact_core_link::plan_uses_refresh(&plan),
                 "--has-key-routes" => exact_core_plan::routes_keys(&plan),
+                "--has-key-shortcuts" => exact_core_plan::key_shortcuts(&plan),
                 "--has-keyboard-dismissal" => exact_core_plan::keyboard_dismissal(&plan),
                 "--has-scroll-drags" => exact_core_plan::scroll_drags(&plan),
                 "--has-dialogs" => {
