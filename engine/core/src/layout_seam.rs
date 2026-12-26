@@ -13,6 +13,8 @@ pub mod eligibility;
 #[cfg(exact_button_metrics)]
 pub use button::{ButtonMetrics, ButtonRequest};
 mod kind;
+#[cfg(exact_theme_modes)]
+pub use crate::style_ir::modes::Modes;
 pub use kind::{form_control_size, measured_button_ordinal, native_button_size, LayoutKind};
 mod output;
 pub use output::{Extended, LayoutOutput, ScrollPort};
@@ -451,6 +453,8 @@ pub struct LayoutSeam {
     /// it; a session that mounts no such box holds no word.
     pub(crate) named: Option<Box<named::Held>>,
     insets: Option<Box<insets::Insets>>,
+    #[cfg(exact_theme_modes)]
+    pub(crate) modes: Box<Modes>,
     needs_flush: bool,
     has_mount_memo: bool,
     /// `CoreSession::set_native_button_sizing`, for a layout driver that is installed later.
@@ -775,7 +779,8 @@ impl LayoutSeam {
                 self.mount_cascades += 1;
             }
             let parent_style = parent.and_then(|p| self.style(p));
-            let style = site.compute(
+            #[cfg_attr(not(exact_theme_modes), allow(unused_mut))]
+            let mut style = site.compute(
                 &state,
                 &inline,
                 parent_style.as_deref(),
@@ -786,6 +791,8 @@ impl LayoutSeam {
                 self.insets.as_deref(),
                 self.border_grid,
             )?;
+            #[cfg(exact_theme_modes)]
+            self.modes.resolve(&mut style, parent_style.as_deref())?;
             let cacheable = inline.is_empty().then_some(mount_key);
             drop(parent_style);
             let (named, inherits) = (style.named, style.inherits);
@@ -918,6 +925,30 @@ impl LayoutSeam {
         }
         Ok(())
     }
+    /// A turn sets the window's mode, which its roots pass down. New values for the tokens
+    /// reach every box, since a box can name a token that its parent does not.
+    #[cfg(exact_theme_modes)]
+    pub(crate) fn set_modes(
+        &mut self,
+        modes: Modes,
+        j: &mut TxnJournal,
+        driver: &mut Option<Box<dyn LayoutDriver>>,
+    ) -> Result<(), CoreFault> {
+        if modes == *self.modes {
+            return Ok(());
+        }
+        let roots_only = modes.inks == self.modes.inks && modes.bits == self.modes.bits;
+        j.before_modes(core::mem::replace(&mut self.modes, Box::new(modes)))?;
+        self.clear_mount_memo();
+        let boxes: Vec<_> = (self.rows.iter())
+            .filter(|(_, row)| !roots_only || row.parent.is_none())
+            .map(|(id, _)| id)
+            .collect();
+        for id in boxes {
+            self.restyle(id, j, driver)?;
+        }
+        Ok(())
+    }
     /// The session's column with the named styles' link it holds.
     fn column(&self) -> named::FontColumn {
         named::FontColumn::held(self.column, self.named.as_deref())
@@ -1007,17 +1038,23 @@ impl LayoutSeam {
             let mut fresh = None;
             let new = match borrowed.as_deref() {
                 Some(style) => style,
-                None => fresh.insert(row.site.compute(
-                    &row.state,
-                    &row.inline,
-                    row.parent.and_then(|p| self.style(p)).as_deref(),
-                    self.column(),
-                    row.kind,
-                    self.body,
-                    &self.token_work,
-                    self.insets.as_deref(),
-                    self.border_grid,
-                )?),
+                None => {
+                    let style = fresh.insert(row.site.compute(
+                        &row.state,
+                        &row.inline,
+                        row.parent.and_then(|p| self.style(p)).as_deref(),
+                        self.column(),
+                        row.kind,
+                        self.body,
+                        &self.token_work,
+                        self.insets.as_deref(),
+                        self.border_grid,
+                    )?);
+                    #[cfg(exact_theme_modes)]
+                    self.modes
+                        .resolve(style, row.parent.and_then(|p| self.style(p)).as_deref())?;
+                    style
+                }
             };
             let (changes, was, relayout) = {
                 let old = row.style.get();

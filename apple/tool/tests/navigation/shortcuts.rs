@@ -3,9 +3,9 @@ mod observer;
 
 use exact_apple_tool::{build, root, simulator::simctl, Result};
 
-struct Tablet(String);
+struct Device(String);
 
-impl Drop for Tablet {
+impl Drop for Device {
     fn drop(&mut self) {
         let _ = simctl(&["shutdown", &self.0]);
         let _ = simctl(&["delete", &self.0]);
@@ -17,7 +17,7 @@ fn focused_field_receives_header_and_body_shortcuts() -> Result<()> {
     let source = root().join("apple/tool/tests/navigation/shortcuts/app.contract");
     let product = build::build_simulator_app("shortcuts", &source)?;
     let out = build::product_directory("ui-tests").join("shortcuts");
-    let tablet = Tablet(simctl(&[
+    let tablet = Device(simctl(&[
         "create",
         "exact3-shortcuts",
         "iPad Pro 11-inch (M5)",
@@ -52,7 +52,7 @@ fn a_hidden_button_leaves_its_shortcut_to_the_shown_one() -> Result<()> {
     let source = root().join("apple/tool/tests/navigation/shortcuts/owners.contract");
     let product = build::build_simulator_app("shortcut-owners", &source)?;
     let out = build::product_directory("ui-tests").join("shortcut-owners");
-    let tablet = Tablet(simctl(&[
+    let tablet = Device(simctl(&[
         "create",
         "exact3-shortcut-owners",
         "iPad Pro 11-inch (M5)",
@@ -66,5 +66,32 @@ fn a_hidden_button_leaves_its_shortcut_to_the_shown_one() -> Result<()> {
             .any(|line| line.contains("testHiddenOwners") && line.contains("passed")),
         "testHiddenOwners"
     );
+    Ok(())
+}
+
+#[test]
+fn a_button_with_the_undo_chord_answers_the_shake_and_the_menu() -> Result<()> {
+    let source = root().join("apple/tool/tests/navigation/shortcuts/undo.contract");
+    let product = build::build_simulator_app("shortcut-undo", &source)?;
+    let test = include_str!("shortcuts/Undo.swift").replace("BUNDLE_ID", &product.identifier);
+    for (name, kind) in [("phone", "iPhone 17"), ("tablet", "iPad Pro 11-inch (M5)")] {
+        let device = Device(simctl(&["create", &format!("exact3-undo-{name}"), kind])?);
+        simctl(&["bootstatus", &device.0, "-b"])?;
+        observer::install(&device.0, &product.bundle)?;
+        let out = build::product_directory("ui-tests").join(format!("shortcut-undo-{name}"));
+        let log = observer::observe(&device.0, &out, &test, "Test Case")?;
+        for test in [
+            "testShake",
+            "testShakeInDialog",
+            "testShakeOnRoute",
+            "testBanner",
+            "testKeys",
+            "testBareKeys",
+            "testEditMenu",
+        ] {
+            let passed = |line: &str| line.contains(&format!("{test}]")) && line.contains("passed");
+            assert!(log.lines().any(passed), "{name}: {test}");
+        }
+    }
     Ok(())
 }

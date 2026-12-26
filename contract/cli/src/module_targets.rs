@@ -208,7 +208,7 @@ pub(crate) struct AppleOnly {
     message: &'static str,
 }
 
-pub(crate) const APPLE_ONLY: [AppleOnly; 7] = [
+pub(crate) const APPLE_ONLY: [AppleOnly; 8] = [
     AppleOnly {
         web: false,
         used: exact_core_plan::button_role,
@@ -238,6 +238,12 @@ pub(crate) const APPLE_ONLY: [AppleOnly; 7] = [
         used: exact_core_plan::needs_stepper,
         site: |sites| sites.stepper,
         message: "has no native stepper. Remove `appearance=\"-exact-stepper\"` to show a slider",
+    },
+    AppleOnly {
+        web: false,
+        used: exact_core_plan::critical_alert,
+        site: |sites| sites.severity,
+        message: "has no caution symbol for an alert. Remove `-exact-severity`",
     },
     AppleOnly {
         web: true,
@@ -290,15 +296,20 @@ pub(crate) fn text_language_refusal(target: &str, span: Span) -> Option<CompileE
 }
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
-    (!matches!(target, "android" | "linux") && local::routed_reminders(plan)).then(|| {
-        name_error(
-            "contract-module-target-unsupported",
-            format!(
-                "Remove tapUrl from scheduleLocal on {target}. Only Android and Linux open reminder paths."
-            ),
-            Span::default(),
-        )
-    })
+    let message = if !matches!(target, "android" | "linux") && local::routed_reminders(plan) {
+        format!("Remove tapUrl from scheduleLocal on {target}. Only Android and Linux open reminder paths.")
+    } else {
+        // Another target has no `scheduleLocal`, which its own refusal names.
+        let shows_at_once = matches!(target, "android" | "linux" | "web");
+        let mut times = local::REMINDER_TIMES.iter();
+        let time = times.find(|option| shows_at_once && local::reminds_with(plan, option))?;
+        format!("Remove `{time}` from scheduleLocal on {target}, or make the call in a component file for iOS or macOS chosen with `by platform`. On {target} a reminder shows when the call runs.")
+    };
+    Some(name_error(
+        "contract-module-target-unsupported",
+        message,
+        Span::default(),
+    ))
 }
 
 /// The remedy for `readText` on a host that only writes the clipboard.

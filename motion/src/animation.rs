@@ -452,7 +452,6 @@ impl Keyframes {
         dark: bool,
         easing: &'a Easing,
     ) -> Vec<(f64, &'a Easing, Value)> {
-        let underlying = both_axes(property, underlying);
         let mut track = vec![(0.0, easing, underlying); self.0.len() + 2];
         let get = |f: &Keyframe| f.get(property, dark);
         let (len, _) = self.fill_track_declared(get, underlying, easing, &mut track);
@@ -471,7 +470,6 @@ impl Keyframes {
         f: impl FnOnce(&[(f64, &Easing, Value)], bool) -> R,
     ) -> R {
         let n = self.0.len();
-        let underlying = both_axes(property, underlying);
         let get = |f: &Keyframe| f.get(property, dark);
         if n <= MAX_KEYFRAMES {
             let mut track = [(0.0, easing, underlying); MAX_KEYFRAMES + 2];
@@ -723,14 +721,6 @@ impl Animation {
             .with_track(property, underlying, dark, &self.easing, |track, _| {
                 sample_track(track, p, before)
             })
-    }
-}
-
-/// The resting style still supplies one scale for both axes.
-fn both_axes(property: Property, underlying: Value) -> Value {
-    match property {
-        Property::Scale => Value::new(underlying.x, underlying.x),
-        _ => underlying,
     }
 }
 

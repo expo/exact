@@ -1054,3 +1054,300 @@ test.each(engines.flatMap(engine=>[[engine,''],[engine,'labels']]))
     rmSync(app,{recursive:true,force:true});
   }
 },60000);
+
+test.each(engines)('%s: a press on the box of a task ticks it and moves nothing',async engine=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-tasks-')),out=join(app,'site');
+  const long='Send the notes to both of the teams before noon';
+  const source=`# Plan\n- [ ] ${long}\n- [x] Book the rooms\n  - [ ] Ask\n> - [X] Quoted\n- Milk [ ]`;
+  let browser,server;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Notes',app:{name:'Notes',id:'dev.exact.notes'},
+      web_live_markdown:true,web_styled_markdown:true}));
+    writeFileSync(join(app,'app.contract'),`component App:
+  state open = false
+  state draft = ${JSON.stringify(source)}
+  state edits = 0
+  state saves = 0
+  state locked = false
+  state refuses = false
+  action show:
+    open = true
+  action edit(value: string):
+    if !refuses:
+      draft = value
+    edits = edits + 1
+  action refuse:
+    refuses = !refuses
+  action save(value: string):
+    saves = saves + 1
+  action lock:
+    locked = !locked
+  view:
+    column width=260:
+      button "Edit" press=show
+      button "Lock" press=lock
+      button "Refuse" press=refuse
+      input aria-label="Other"
+      if open:
+        textarea aria-label="Page" value=draft input=edit change=save markup="markdown" readonly=locked
+      text draft testId="out"
+      text (edits.toString() + "/" + saves.toString()) testId="count"
+`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,1200)).toBe(0);
+    server=site(out);
+    browser=await suiteBrowser(engine);
+    for(const touch of [false,true]){
+      const page=await browser.newPage({hasTouch:touch}),errors=[];
+      page.on('pageerror',e=>errors.push(e.message));
+      page.setDefaultTimeout(4000);
+      await page.goto(server.url);
+      await page.getByRole('button',{name:'Edit'}).click();
+      const field=page.getByLabel('Page'),other=page.getByLabel('Other');
+      const line=text=>field.locator('[data-exact-line]',{hasText:text});
+      await line('Quoted').waitFor();
+      const press=(x,y)=>touch?page.touchscreen.tap(x,y):page.mouse.click(x,y);
+      // Presses at an offset from the start and the middle of the sign.
+      const box=async(text,dx=4,dy=0)=>{
+        const {x,y,height}=await line(text).locator('[data-exact-marker]').boundingBox();
+        await press(x+dx,y+height/2+dy);
+      };
+      const model=()=>page.getByTestId('out').textContent();
+      const count=()=>page.getByTestId('count').textContent();
+      const live=()=>field.evaluate(n=>[n.value.slice(n.selectionStart,n.selectionEnd),n.selectionDirection,document.activeElement.ariaLabel]);
+      const kind=text=>line(text).getAttribute('data-exact-line');
+      const sent=source.replace('[ ] Send','[x] Send');
+
+      // The focus stays in another field, so the change is reported at once.
+      await other.focus();
+      await box('Send');
+      expect(await model()).toBe(sent);
+      expect(await kind('Send')).toBe('done');
+      expect(await count()).toBe('1/1');
+      expect(await page.evaluate(()=>document.activeElement.ariaLabel)).toBe('Other');
+      await box('Send');
+      expect(await model()).toBe(source);
+      expect(await count()).toBe('2/2');
+      // An edit that the action refuses is no change.
+      const refuse=page.getByRole('button',{name:'Refuse'});
+      await refuse.click();
+      await box('Send');
+      expect(await model()).toBe(source);
+      expect(await count()).toBe('3/2');
+      await refuse.click();
+      // A change is reported once, also when the action moves the focus into the field or out of it.
+      for(const [from,to,counted] of [['Other','Page','4/3'],['Page','Other','5/4']]){
+        await page.getByLabel(from).focus();
+        await field.evaluate((n,to)=>n.addEventListener('input',()=>document.querySelector(`[aria-label=${to}]`).focus(),{once:true}),to);
+        await box('Send');
+        await other.focus();
+        expect(await count()).toBe(counted);
+      }
+      expect(await model()).toBe(source);
+
+      // The gutter beside the box belongs to it, and a backward selection stays.
+      await field.focus();
+      const at=source.indexOf('rooms');
+      await field.evaluate((n,at)=>n.setSelectionRange(at,at+5,'backward'),at);
+      const nodes=await field.evaluateHandle(()=>[getSelection().anchorNode,getSelection().focusNode]);
+      let text=source;
+      for(const [name,from,to,dx,dy] of [
+        ['Send','[ ] Send','[x] Send',-12,0],['Book','[x] Book','[ ] Book',20,0],['Ask','[ ] Ask','[x] Ask',-50,0],
+        ['Quoted','[X] Quoted','[ ] Quoted',4,0],['Quoted','[ ] Quoted','[x] Quoted',4,8],
+      ]){
+        await box(name,dx,dy);
+        expect(await model(),name).toBe(text=text.replace(from,to));
+        expect(await live(),name).toEqual(['rooms','backward','Page']);
+      }
+      expect(await nodes.evaluate(([a,b])=>getSelection().anchorNode===a&&getSelection().focusNode===b)).toBe(true);
+      expect(await count()).toBe('10/4');
+      if(touch){
+        // Without the cancel iOS moves the caret of a focused field. Elsewhere a touch may scroll the page.
+        const canceled=page.evaluate(()=>new Promise(done=>{
+          const all=[];
+          addEventListener('touchstart',e=>{if(all.push(e.defaultPrevented)===3)done(all)});
+        }));
+        await box('Quoted');
+        await box('Milk');
+        await other.focus();
+        await box('Quoted');
+        expect(await canceled).toEqual([true,false,false]);
+        expect(await count()).toBe('12/6');
+        await field.focus();
+        await field.evaluate((n,at)=>n.setSelectionRange(at,at+5,'backward'),at);
+        for(let i=0;i<2;i++)await page.keyboard.press('ControlOrMeta+z');
+        expect(await model()).toBe(text);
+        await field.evaluate((n,at)=>n.setSelectionRange(at,at+5,'backward'),at);
+      }
+      // Each press is one step.
+      for(const back of [text.replace('[x] Quoted','[ ] Quoted'),text.replace('[x] Quoted','[X] Quoted')]){
+        await page.keyboard.press('ControlOrMeta+z');
+        expect(await model()).toBe(back);
+      }
+      await page.keyboard.press('ControlOrMeta+Shift+z');
+      expect(await kind('Quoted')).toBe('task');
+      await page.keyboard.press('ControlOrMeta+z');
+      text=text.replace('[x] Quoted','[X] Quoted');
+      expect(await live()).toEqual(['rooms','backward','Page']);
+
+      // Words, a bullet and brackets that are no box take the caret.
+      const edits=await count();
+      const words=(name,i)=>line(name).evaluate((n,i)=>{
+        const range=document.createRange();
+        range.setStart(n.querySelector('[data-exact-marker]+span').firstChild,i);
+        const [box]=range.getClientRects();
+        return [box.left+1,box.top+box.height/2];
+      },i);
+      const caret=()=>field.evaluate(n=>n.selectionStart);
+      // The other engines' drivers send taps without the selection they make.
+      if(!touch||engine==='chromium'){
+        await press(...await words('Book',5));
+        expect(await caret()).toBe(text.indexOf('Book')+5);
+        await box('Milk');
+        expect(await caret()).toBeGreaterThanOrEqual(text.lastIndexOf('\n'));
+        // The second row of a wrapped task has no box beside it.
+        const {x,y,height}=await line('Send').boundingBox();
+        await press(x+20,y+height-4);
+        expect(await caret()).toBeGreaterThan(text.indexOf('Send'));
+        // Nor have its words, where the box hangs beside them and the rows are lower than the target.
+        await field.evaluate(n=>n.style.lineHeight='16px');
+        await line('Send').evaluate(n=>n.style.setProperty('--exact-hang','0em'));
+        const below=await line('Send').evaluate(n=>{
+          const {left,top}=n.getBoundingClientRect(),{paddingLeft}=getComputedStyle(n);
+          return [left+parseFloat(paddingLeft)+2,top+20];
+        });
+        await press(...below);
+        expect(await model()).toBe(text);
+        await field.evaluate(n=>n.style.lineHeight='');
+        await line('Send').evaluate(n=>n.style.removeProperty('--exact-hang'));
+        // Space above the first row adds nothing below it.
+        const gutter=await line('Send').evaluate(n=>{
+          n.style.paddingTop='30px';
+          const {left,bottom}=n.querySelector('[data-exact-marker]').getBoundingClientRect();
+          return [left+4,bottom+8];
+        });
+        await press(...gutter);
+        expect(await model()).toBe(text);
+        await line('Send').evaluate(n=>n.style.paddingTop='');
+      }
+      if(!touch){
+        // A drag that starts on the words and ends on the box selects.
+        const mark=await line('Book').locator('[data-exact-marker]').boundingBox();
+        await page.mouse.move(...await words('Book',5));
+        await page.mouse.down();
+        await page.mouse.move(mark.x+4,mark.y+mark.height/2,{steps:4});
+        await page.mouse.up();
+        expect((await live())[0]).toContain('Book');
+        await page.mouse.click(mark.x+4,mark.y+mark.height/2,{button:'right'});
+        // A press that ends outside the field is over. A later click without a pointer is not its end.
+        await page.mouse.move(mark.x+4,mark.y+mark.height/2);
+        await page.mouse.down();
+        await other.hover();
+        await page.mouse.up();
+        await line('Book').locator('[data-exact-marker]').evaluate(n=>n.click());
+      }
+      // Nor is a click of a script that follows no press.
+      await line('Send').locator('[data-exact-marker]').evaluate(n=>{
+        const {left,top}=n.getBoundingClientRect();
+        n.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1,clientX:left+4,clientY:top+8}));
+      });
+      expect(await model()).toBe(text);
+      expect(await count()).toBe(edits);
+
+      // Right to left, the box is at the other edge.
+      await field.evaluate(n=>n.dir='rtl');
+      await box('Ask',30);
+      expect(await model()).toBe(text=text.replace('[x] Ask','[ ] Ask'));
+      await field.evaluate(n=>n.removeAttribute('dir'));
+      // The next edit draws what a field built from nothing does.
+      expect(await field.evaluate(n=>{
+        n._styled.refresh();
+        const kept=n.innerHTML,all=n.value;
+        n.value='';n.value=all;
+        return kept===n.innerHTML;
+      })).toBe(true);
+      await field.focus();
+
+      // A field that refuses edits refuses a press. An edit that keeps the length needs no room.
+      const cursor=()=>line('Send').locator('[data-exact-marker]').evaluate(n=>getComputedStyle(n).cursor);
+      expect(await cursor()).toBe('pointer');
+      await field.evaluate((n,max)=>n.setAttribute('maxlength',max),text.length);
+      await box('Ask');
+      await box('Ask');
+      expect(await count()).not.toBe(edits);
+      await field.evaluate((n,max)=>n.setAttribute('maxlength',max),text.length-1);
+      await box('Send');
+      expect(await model()).toBe(text);
+      await field.evaluate(n=>n.removeAttribute('maxlength'));
+      await page.getByRole('button',{name:'Lock'}).click();
+      await page.waitForFunction(()=>document.querySelector('[aria-label=Page]').readOnly);
+      expect(await cursor()).not.toBe('pointer');
+      await box('Send');
+      await page.getByRole('button',{name:'Lock'}).click();
+      await page.waitForFunction(()=>!document.querySelector('[aria-label=Page]').readOnly);
+      await field.evaluate(n=>n.setAttribute('disabled',''));
+      await box('Send');
+      await field.evaluate(n=>n.removeAttribute('disabled'));
+      expect(await model()).toBe(text);
+
+      if(engine==='chromium'){
+        // A tap leaves the keyboard's composition as it is. A mouse press ends it in some browsers.
+        const cdp=await page.context().newCDPSession(page);
+        // A swipe up from the box is no press.
+        const mark=await line('Book').locator('[data-exact-marker]').boundingBox();
+        await field.focus();
+        for(const [type,x,y] of [['touchStart',mark.x+4,mark.y+8],['touchMove',mark.x+4,mark.y-30],['touchEnd']])
+          await cdp.send('Input.dispatchTouchEvent',{type,touchPoints:x?[{x,y}]:[]});
+        expect(await model()).toBe(text);
+        const word=text.indexOf('Book');
+        for(const [name,from,to] of [['Send','[x] Send','[ ] Send'],['Book','[ ] に','[x] に'],['Ask','[ ] Ask','[x] Ask']]){
+          await field.focus();
+          await field.evaluate((n,at)=>n.setSelectionRange(at,at),word);
+          await cdp.send('Input.imeSetComposition',{text:'に',selectionStart:1,selectionEnd:1});
+          const before=text.slice(0,word)+'に'+text.slice(word);
+          expect(await field.evaluate(n=>n.value)).toBe(before);
+          await box(name==='Book'?'に':name);
+          const ticked=before.replace(from,to);
+          expect(await field.evaluate(n=>n.value),name).toBe(ticked);
+          expect(await model(),name).toBe(ticked);
+          await cdp.send('Input.insertText',{text:'日本'});
+          text=ticked.replace('に','日本');
+          expect(await field.evaluate(n=>n.value),name).toBe(text);
+          expect(await model(),name).toBe(text);
+          expect(await kind(name==='Book'?'日本':name)).toBe(to[1]==='x'?'done':'task');
+          // First the word goes, then the tick.
+          await page.keyboard.press('ControlOrMeta+z');
+          expect(await model(),name).toBe(ticked.replace('に',''));
+          await page.keyboard.press('ControlOrMeta+z');
+          expect(await model(),name).toBe(before.replace('に',''));
+          text=before.replace('に','');
+        }
+        // A word composed before the sign shares its node and stays too.
+        const start=text.lastIndexOf('- ',word);
+        await field.evaluate((n,at)=>n.setSelectionRange(at,at),start);
+        await cdp.send('Input.imeSetComposition',{text:'に',selectionStart:1,selectionEnd:1});
+        await box('Book',20);
+        expect(await line('Book').textContent()).toContain('に☑');
+        await cdp.send('Input.insertText',{text:'日本'});
+        const rest=text.slice(start).replace('[ ]','[x]');
+        expect(await model()).toBe(text.slice(0,start)+'日本'+rest);
+        await page.keyboard.press('ControlOrMeta+z');
+        await page.keyboard.press('ControlOrMeta+z');
+        expect(await model()).toBe(text);
+        // A composition over the sign leaves nothing to press.
+        await field.evaluate((n,at)=>n.setSelectionRange(at,at+5),start);
+        await cdp.send('Input.imeSetComposition',{text:'に',selectionStart:1,selectionEnd:1});
+        await box('に');
+        await cdp.send('Input.insertText',{text:'日本'});
+        expect(await model()).toBe(text.slice(0,start)+'日本'+text.slice(start+5));
+        await page.keyboard.press('ControlOrMeta+z');
+        await cdp.detach();
+      }
+      expect(errors).toEqual([]);
+    }
+  }finally{
+    server?.close();
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+},60000);

@@ -386,6 +386,15 @@ impl Storage {
     fn space(&self, id: SpaceId) -> &ConstraintSpace {
         self.spaces.get(id).expect("unknown space")
     }
+    #[inline(always)]
+    pub(crate) fn space_answers(
+        &self,
+        id: SpaceId,
+        asked: &ConstraintSpace,
+        info: &crate::style::NodeInfo<'_>,
+    ) -> bool {
+        self.spaces.answers(id, asked, info)
+    }
     fn retain(&mut self, id: FragmentId) {
         self.fragments.get_mut(&id).expect("unknown fragment").1 += 1
     }
@@ -736,8 +745,7 @@ impl FragmentArena {
         if child.node != node || child.provisional.is_some() {
             return Err(None);
         }
-        let kept = s.spaces.get(child.key.0).expect("unknown space");
-        if child.key.1 != info.epoch || !kept.answers(space, info) {
+        if child.key.1 != info.epoch || !s.spaces.answers(child.key.0, space, info) {
             return Err(Some(id));
         }
         *refs += 1;

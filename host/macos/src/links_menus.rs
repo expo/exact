@@ -8,6 +8,7 @@ use exact_apple_tool::swift_sources;
 pub(crate) fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
     swift_sources!(swift; selected.menu_shortcuts => [include_str!("../swift/MenuShortcuts.swift")]);
     swift_sources!(swift; selected.status_items => [include_str!("../swift/StatusItems.swift")] else r#"@inline(__always) func hasMacStatusItems(_ host: SessionView) -> Bool { false }
+@inline(__always) func macInStatusBar(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 @inline(__always) func macStatusButton(_ host: SessionView, _ id: UInt32) -> NSStatusBarButton? { nil }
 @inline(__always) func retireMacStatusItems(_ host: SessionView) {}
 "#);
@@ -296,9 +297,16 @@ func snapshotDialogSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacDialogSpec? {
     kind: row.kind, closedBy: row.closedby, title: title,
     detents: detents,
     message: msgParts.joined(separator: "\n"),
-    size: node.frame.size, actions: actions)
-}
-"#
+    size: node.frame.size, actions: actions"#,
+        &if selected.critical_alerts {
+            format!(
+                ",\n    critical: (snapshot.row(id, .authored) as ExactSceneAuthored?).map {{ $0.state & {} != 0 }} == true",
+                exact_scene::state::CRITICAL
+            )
+        } else {
+            String::new()
+        },
+        ")\n}\n"
     ] else r#"@inline(__always) func trimMacDialogCaches(_ host: SessionView) {}
 @inline(__always) func applyAppDialogCommands<T>(_ host: SessionView, _ commands: [T]) {}
 "#);

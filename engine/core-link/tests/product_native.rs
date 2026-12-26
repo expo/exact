@@ -534,17 +534,20 @@ fn plan_uses_colour_roles_and_accent_color_gate_p9_strictly() {
         "sliced theme token with hex default and role alternate must fail closed"
     );
 
-    // Nested sliced theme token inside light-dark(...) must also fail closed via recorded reads.
-    std::fs::write(
-        dir.join("app.contract"),
-        "component App\n  view\n    column background-color=\"light-dark(sample.hex_sliced, #000000)\"\n      text \"Hi\"\n",
-    )
-    .unwrap();
-    let nested_sliced = contract::compile_path(&dir.join("app.contract")).unwrap();
-    assert!(
-        exact_core_link::plan_uses_colour_roles(&nested_sliced),
-        "sliced theme token nested inside light-dark(...) must fail closed"
-    );
+    // A token with a literal colour in every mode needs no roles, like the fixed colour. The
+    // compiler refuses a role as a side of light-dark().
+    for colour in ["#ffffff", "sample.hex_sliced"] {
+        std::fs::write(
+            dir.join("app.contract"),
+            format!("component App\n  view\n    column background-color=\"light-dark({colour}, #000000)\"\n      text \"Hi\"\n"),
+        )
+        .unwrap();
+        let nested = contract::compile_path(&dir.join("app.contract")).unwrap();
+        assert!(
+            !exact_core_link::plan_uses_colour_roles(&nested),
+            "light-dark({colour}, #000000)"
+        );
+    }
 
     // Sliced length token with 0px default on uncoloured solid border must fail closed.
     std::fs::write(
@@ -772,7 +775,7 @@ fn ios_literal_admission_admits_hr_form_controls_textarea_rows_and_fixed_forma_t
 }
 
 #[test]
-fn uikit_selects_only_the_declared_press_cues() {
+fn an_apple_host_selects_only_the_declared_press_cues() {
     let src = r#"component App:
   state heavy = false
   view:
@@ -781,11 +784,14 @@ fn uikit_selects_only_the_declared_press_cues() {
     let compile = |cue: &str| contract::compile(&src.replace("CUE", cue)).unwrap();
     for first in ["impact-heavy", "selection"] {
         let plan = compile(&format!(r#"(heavy ? "{first}" : "selection")"#));
-        let links = exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
-        assert!(links.contains("PaintOp::press_haptic(1)"));
-        let heavy = links.contains("PaintOp::press_haptic(5)");
-        assert_eq!(heavy, first == "impact-heavy");
-        assert!(exact_core_link::emit_appkit(&plan, false, false, true, false).is_err());
+        for links in [
+            exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap(),
+            exact_core_link::emit_appkit(&plan, false, false, true, false).unwrap(),
+        ] {
+            assert!(links.contains("PaintOp::press_haptic(1)"));
+            let heavy = links.contains("PaintOp::press_haptic(5)");
+            assert_eq!(heavy, first == "impact-heavy");
+        }
     }
     let quiet = compile(r#""none""#);
     let links = exact_core_link::emit_uikit(&quiet, false, false, false, false).unwrap();
@@ -1412,6 +1418,8 @@ mod filters;
 mod gradients;
 #[path = "product_native/line_clamp.rs"]
 mod line_clamp;
+#[path = "product_native/modes.rs"]
+mod modes;
 #[path = "product_native/number_tokens.rs"]
 mod number_tokens;
 #[path = "product_native/open_border.rs"]

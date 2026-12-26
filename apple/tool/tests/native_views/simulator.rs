@@ -190,6 +190,7 @@ fn seeded_map_registration_requires_a_placed_view_and_its_schema() {
             exact_pkg_contacts::schema,
             exact_pkg_device::schema,
             exact_pkg_local_auth::schema,
+            exact_pkg_local_network::schema,
             exact_pkg_location::schema,
             exact_pkg_passkeys::schema,
         ),

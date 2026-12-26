@@ -1,4 +1,4 @@
-use crate::{Args, Format, Frame, Input, Link, Next, Refusal, Runner, Surface};
+use crate::{Args, Boxes, Format, Frame, Input, Link, Next, Refusal, Runner, Surface};
 use exact_gpu_device::{
     Capabilities, Command, Device, PresentTarget, Recorder, ReplyBody, Submissions, SurfaceId,
 };
@@ -24,7 +24,7 @@ impl<S: Surface> Stage<S> {
     pub fn new() -> Result<Self, Refusal> {
         let link = Link::new(Arc::new(|| {}));
         let mut stage = Self {
-            runner: Runner::new(|| {}, link.clone())?,
+            runner: Runner::new(|| {}, link.clone(), || Box::new(Boxes))?,
             link,
             device: Recorder::new(0, Capabilities::default()),
             serial: Submissions::default(),

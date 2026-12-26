@@ -292,12 +292,24 @@ pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Decla
 
 /// Whether a list that the binding can choose names a value of a drawing.
 pub(crate) fn names_svg(plan: &Plan, binding: &BindingsRow) -> bool {
+    names(plan, binding, Property::is_svg)
+}
+
+/// Whether a box animates its `height`.
+pub fn uses_height_transition(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_style(StyleId::Transition) && names(plan, &b, |p| matches!(p, Property::Height))
+    })
+}
+
+fn names(plan: &Plan, binding: &BindingsRow, wanted: impl Fn(Property) -> bool) -> bool {
     let mut named = false;
     crate::binding_closed_values(plan, binding, |value| {
         let list = Transitions::parse(transition_text(&value)?).ok()?;
-        let svg =
-            |t: &Transition| matches!(t.property, TransitionProperty::Property(p) if p.is_svg());
-        named |= list.0.iter().any(svg);
+        named |= list
+            .0
+            .iter()
+            .any(|t| matches!(t.property, TransitionProperty::Property(p) if wanted(p)));
         Some(())
     });
     named
@@ -563,7 +575,8 @@ pub(crate) fn android_motion_refusal(
     }
 }
 
-/// AppKit plays box geometry, planar transforms, opacity and background color on native layers.
+/// AppKit plays box geometry, height, planar transforms, opacity and background color on native
+/// layers.
 pub(crate) fn transition_supported(
     plan: &Plan,
     binding: &BindingsRow,
@@ -577,12 +590,7 @@ pub(crate) fn transition_supported(
         policy.style(plan, binding, None)
     };
     valid.is_some()
-        && (host != AdmissionHost::AppKit
-            || (policy.transitions & !(128 | 64 | 16 | 0b111) == 0
-                // A turn's keyframes sample a curve, so they cannot follow a spring. They replace
-                // the whole transform, and with it a scale or translation on another clock.
-                && (policy.transitions & 128 == 0
-                    || policy.transitions & 0b101 == 0 && policy.rotate.curve != 5)))
+        && (host != AdmissionHost::AppKit || policy.transitions & !(128 | 64 | 16 | 0b1111) == 0)
 }
 
 pub fn drag(plan: &Plan, handle: NodesId, photo: bool) -> Option<(NodesId, u32)> {

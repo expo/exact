@@ -1019,10 +1019,13 @@ component Field(name: string, value: string, type: action(string), named: action
 }
 
 #[test]
-fn android_check_warns_about_each_animation_it_does_not_play() {
+fn android_check_warns_about_each_animation_it_does_not_play_as_written() {
     let source = r#"keyframes pulse:
-  from opacity=0.4
+  from opacity=0.4 scale="0.5 1"
   to opacity=1
+
+keyframes glow:
+  to background-color="red"
 
 component App:
   state busy = false
@@ -1032,7 +1035,10 @@ component App:
     main:
       button "Flip" press=flip
       text "Busy" animation=(busy ? "pulse 1s" : "none")
-      text "Still" animation="none"
+      text "Glow" animation="glow 1s, pulse 1s"
+      box animation="pulse 1s" gesture="pan"
+      box animation="pulse 1s"
+      box animation="none" gesture="pan"
       if busy:
         text "Leaving" -exact-exit-animation="pulse 200ms"
 "#;
@@ -1045,9 +1051,8 @@ component App:
         };
         out.findings.iter().map(line).collect::<Vec<_>>()
     };
-    assert_eq!(warned("exact check android"), [12, 15]);
-    // The animated text plays on a host with keyframes.
-    assert!(warned("exact check macos").is_empty());
+    assert_eq!(warned("exact check android"), [16, 17, 21]);
+    assert!(warned("exact check ios").is_empty());
 }
 
 #[test]

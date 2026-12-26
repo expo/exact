@@ -570,6 +570,9 @@ enum Op {
     Anims(AnimList),
     Timeline(Timeline),
     ClearAnims(bool),
+    /// The operation of each mode, with each distinct one once.
+    #[cfg(exact_theme_modes)]
+    Moded(Box<[u8]>, Box<[Op]>),
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
     #[cfg(not(exact_core_product))]
@@ -685,6 +688,11 @@ impl Op {
             Declaration::KeyframeAnims(a) => Some(Self::Anims(a)),
             Declaration::EmptyAnim(is_exit) => Some(Self::ClearAnims(is_exit)),
             Declaration::EmptyShadow | Declaration::Clear => Some(Self::Empty),
+            #[cfg(exact_theme_modes)]
+            Declaration::Moded(moded) => {
+                let ops = Vec::from(moded.values).into_iter().map(Self::from);
+                Some(Self::Moded(moded.by, ops.collect::<Option<_>>()?))
+            }
             Declaration::PlaceholderColour(value) => Some(Self::Scalar(Scalar {
                 apply: |out, pair, _, _| out.placeholder = Some(pair),
                 detail: [0; 2],
@@ -917,6 +925,8 @@ fn parse_literal_op(rows: &PaintRows, p: &Plan, b: &BindingsRow, v: &Value) -> O
         .as_str()
         .and_then(|s| crate::theme::entry(p, s))
         .filter(|row| row.kind != 2);
+    #[cfg(exact_theme_modes)]
+    let token = token.filter(|row| !crate::modes::follows(row));
     let resolved = token.map(|row| Value::str(p.str(row.value)));
     let value = resolved.as_ref().unwrap_or(v);
     rows.metric
@@ -1036,6 +1046,15 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             }
             _ => unreachable!("fixed paint contains only literals"),
         };
+        #[cfg(exact_theme_modes)]
+        let op = match op {
+            Op::Moded(by, ops) => {
+                let layout = basis.row.layout.as_ref();
+                let mode = layout.map_or(basis.core.modes().window, |layout| layout.mode);
+                ops.get(usize::from(*by.get(usize::from(mode))?))?
+            }
+            op => op,
+        };
         match op {
             Op::Scalar(op) | Op::RootScalar(op) => (op.apply)(&mut out, op.value, op.detail, basis),
             Op::Palette(p) => out.symbol_palette = Some(p.clone()),
@@ -1050,6 +1069,8 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             Op::ClearAnims(exit) => out.animations[usize::from(*exit)] = &[],
             #[cfg(not(exact_core_product))]
             Op::InvalidFilter => return None,
+            #[cfg(exact_theme_modes)]
+            Op::Moded(..) => return None,
             Op::Empty => {}
         }
     }

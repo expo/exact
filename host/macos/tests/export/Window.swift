@@ -1,13 +1,11 @@
 @MainActor var fixtureActive = false
 @MainActor private var panels = 0
-private let folder = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+let exportFolder = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
   .appendingPathComponent("Exports", isDirectory: true)
 
 @MainActor func fixturePanel() -> NSSavePanel {
   panels += 1
-  let panel = NSSavePanel()
-  panel.directoryURL = folder
-  return panel
+  return NSSavePanel()
 }
 
 extension ExactMacAppDelegate {
@@ -23,7 +21,7 @@ extension ExactMacAppDelegate {
         _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
     }
-    let files = FileManager.default
+    let (files, folder) = (FileManager.default, exportFolder)
     try! files.createDirectory(at: folder, withIntermediateDirectories: false)
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     guard let window, let host = sessionView, macCoreOffMain == expectsWorker,
@@ -50,6 +48,9 @@ extension ExactMacAppDelegate {
         fail("wrong panel owner or name")
       }
       guard panel.delegate === host.editorData.textExport else { fail("missing export delegate") }
+      guard panel.identifier?.rawValue == "export" else {
+        fail("the panel has no folder of its own")
+      }
       guard !panel.showsTagField else { fail("the panel offers tags the export cannot preserve") }
       return panel
     }
