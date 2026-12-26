@@ -1,14 +1,14 @@
-//! Exact keeps a grouped row's direct title and value side by side. On iOS
-//! these are labels in an Exact row. UIKit does not mount a value cell.
-//! A column beside a value, a swiped pair or a title with several values
-//! gets a wrapping box. The title grows from its words' width and the
-//! value moves below it when the two no longer fit. The iOS accessibility
-//! gap forces that break. The Mac keeps the parts side by side.
+//! A grouped row's title and value stand side by side, and the value moves
+//! below the title when the two do not fit, as in UIKit's value cell. They
+//! are labels in an Exact row. UIKit does not mount a cell of its own.
+//! A box around the pair wraps. The title grows from its words' width. The
+//! iOS accessibility gap forces the break. The Mac never breaks.
 //! The title's sizing and margins move to the box so a leading symbol and
 //! trailing accessory stay centred. A trailing labelled button reserves
 //! space for the title before wrapping. A symbol button stays an accessory.
 
-use super::{attr, m, n, s, Count};
+use super::cell::text_lines;
+use super::{attr, m, n, s, ClassRows, Count};
 use contract_syntax::{Attr, Expr, Node, Span};
 
 /// The width a text keeps beside its row's trailing button: about ten
@@ -24,14 +24,17 @@ fn worded_button(node: &Node) -> bool {
 }
 
 /// `parts` with the title and the value after it boxed, where `counts`
-/// (each part's texts before and after it) say the title is a `column`, or
-/// a `text` in a swipe's row (`swiped`), and the value the shown `text`
-/// straight after it.
+/// (each part's texts before and after it) say the title is a `column` or a
+/// text, and the value the text straight after it. An `if` can choose either
+/// text. `align` is the `align-items` that the author gave the row. Two texts
+/// with a width of their own are the author's columns.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn boxed(
     children: &[Node],
     mut parts: Vec<Node>,
     counts: &[(Count, Count)],
-    swiped: bool,
+    class: ClassRows<'_>,
+    align: Option<Attr>,
     lines: bool,
     grow: Expr,
     span: Span,
@@ -54,20 +57,23 @@ pub(super) fn boxed(
     {
         end += 1;
     }
-    // A value shown only sometimes: an `if` holding one text and no `else`, such as a
-    // progress bar's "Goal met" value.
-    let sometimes = |k: usize| {
-        matches!(&children[k], Node::When { then, otherwise, .. } if otherwise.is_empty()
-            && matches!(then.as_slice(), [Node::Element { tag, .. }] if tag == "text"))
-            && matches!(&counts[k].0, Count::Known(1))
+    let texts = |k: usize| text_lines(std::slice::from_ref(&children[k]));
+    let written = |k: usize| match &children[k] {
+        Node::Element { attrs, .. } => class.written(attrs),
+        _ => Vec::new(),
     };
+    let columns = || [title, value].iter().all(|k| written(*k).iter().any(width));
+    // The value can be there only sometimes, as a progress bar's "Goal met" is.
+    let second =
+        |k: usize| matches!(texts(k), Some((_, 1))) && matches!(&counts[k].0, Count::Known(1));
     if value >= children.len()
+        || !(button || second(value))
         || !(tag(title) == Some("column")
-            || (swiped || button || end > value) && tag(title) == Some("text"))
-        || !(button || tag(value) == Some("text") && counted(value, 1) || sometimes(value))
+            || texts(title) == Some((1, 1)) && (button || end > value || !columns()))
     {
         return parts;
     }
+    let cut = written(title).iter().any(cut);
     let mut held: Vec<Node> = parts.drain(title..=end).collect();
     let sizing = |a: &Attr| {
         matches!(
@@ -102,6 +108,9 @@ pub(super) fn boxed(
         );
         if button {
             attrs.insert(0, s("flex-basis", BUTTON_TITLE_BASIS, span));
+        } else if cut {
+            // It gives way to the value, except at the accessibility sizes.
+            attrs.insert(0, n("flex-basis", 0.0, span));
         }
     }
     let mut attrs = vec![
@@ -121,6 +130,7 @@ pub(super) fn boxed(
             m("margin-bottom", "lines-padding-block", span),
         ]);
     }
+    attrs.extend(align);
     attrs.extend(moved);
     parts.insert(
         title,
@@ -136,9 +146,26 @@ pub(super) fn boxed(
     parts
 }
 
+/// Whether an attribute says how wide its element is in its row.
+fn width(a: &Attr) -> bool {
+    matches!(
+        a.name.as_str(),
+        "flex" | "flex-grow" | "flex-basis" | "width" | "min-width"
+    )
+}
+
+/// Whether an attribute cuts a text that is longer than its line or lines.
+fn cut(a: &Attr) -> bool {
+    match (a.name.as_str(), &a.value) {
+        ("line-clamp" | "numberOfLines", _) => true,
+        ("white-space", Expr::Str(v, _)) => v == "nowrap" || v == "pre",
+        _ => false,
+    }
+}
+
 /// Whether the author wrote how wide `node` is in its row.
 pub(super) fn sized(node: &Node) -> bool {
-    matches!(node, Node::Element { attrs, .. } if attrs.iter().any(|a| matches!(a.name.as_str(), "flex" | "flex-grow" | "flex-basis" | "width" | "min-width")))
+    matches!(node, Node::Element { attrs, .. } if attrs.iter().any(width))
 }
 
 /// Whether the author wrote that `node` grows in its row: a `flex` or

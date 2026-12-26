@@ -216,3 +216,91 @@ component App:
         }
     }
 }
+
+/// UIKit's value cell puts the value beside the title where both fit, and below it where they do
+/// not and at every accessibility text size. A view before the title keeps its width.
+#[test]
+fn a_grouped_value_moves_below_its_title_as_in_a_value_cell() {
+    let title = "text \"Language\" testId=\"title\"";
+    let value = "text \"English\" testId=\"value\"";
+    let symbol = "image \"symbol:settings\" testId=\"lead\"";
+    let tile = "column width=30 height=30 testId=\"lead\":\n            image \"symbol:settings\"";
+    let long = "text \"Saturday, October 17, 2026 at 7:30 PM\" testId=\"value\"";
+    let cut = "text \"A title that needs more than the whole line\" testId=\"title\" flex=1 white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"";
+    let chosen = "if true:\n            text \"English\" testId=\"value\"";
+    for (parts, lead, fits) in [
+        (vec![title, value], None, true),
+        (vec![symbol, title, value], Some(24.), true),
+        (vec![tile, title, value], Some(30.), true),
+        (vec![title, long], None, false),
+        (vec![title, chosen], None, true),
+        (vec![cut, value], None, true),
+    ] {
+        let parts = parts.join("\n          ");
+        let plan = compile(&format!(
+            "component App:\n  view:\n    list listStyle=\"inset-grouped\":\n      section:\n        row requires=\"value-row\" testId=\"row\":\n          {parts}\n"
+        ));
+        for font in [17., 28., 53.] {
+            let mut sample = sample_at(390., 844.);
+            sample.font = font;
+            let mut engine = text_engine(&plan, sample.viewport(), StyleColumn::Ios);
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            sync_snapshot(&mut engine, &mut scene);
+            let title = node_frame(&mut engine, &scene, "title");
+            let value = node_frame(&mut engine, &scene, "value");
+            if fits && font == 17. {
+                assert!(
+                    value.0 >= title.0 + title.2,
+                    "beside at {font}: {parts} {title:?} {value:?}"
+                );
+            } else {
+                assert!(
+                    value.1 >= title.1 + title.3,
+                    "below at {font}: {parts} {title:?} {value:?}"
+                );
+                assert_eq!(value.0, title.0, "{parts}");
+            }
+            if let Some(width) = lead {
+                let lead = node_frame(&mut engine, &scene, "lead");
+                assert!(lead.2 >= width, "{lead:?} at {font}: {parts}");
+            }
+        }
+    }
+}
+
+/// Two texts in the author's own columns stay in them, a class's alignment holds for the pair, and
+/// the Mac keeps a value beside its title.
+#[test]
+fn a_grouped_row_keeps_the_layout_its_author_gave_it() {
+    let row = |attrs: &str, title: &str, value: &str, column: StyleColumn, font: f32| {
+        let plan = compile(&format!(
+            "style lined:\n  align-items=\"flex-start\"\nstyle boxy:\n  display=\"grid\"\ncomponent App:\n  view:\n    list listStyle=\"inset-grouped\":\n      section:\n        row{attrs}:\n          text \"Title\" testId=\"title\"{title}\n          text \"Value\" testId=\"value\"{value}\n"
+        ));
+        let mut sample = sample_at(390., 844.);
+        sample.font = font;
+        let mut engine = text_engine(&plan, sample.viewport(), column);
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        (
+            node_frame(&mut engine, &scene, "title"),
+            node_frame(&mut engine, &scene, "value"),
+        )
+    };
+    let ios = StyleColumn::Ios;
+    for font in [17., 28.] {
+        let (title, value) = row("", " flex=1", " flex=1", ios, font);
+        assert_eq!((title.2, title.1), (value.2, value.1), "halves at {font}");
+        let (title, value) = row(" class=boxy", "", "", ios, font);
+        assert_eq!((title.2, title.0), (value.2, value.0), "a grid at {font}");
+    }
+    let (title, value) = row(" class=lined", " font-size=34", "", ios, 17.);
+    assert!(
+        value.0 > title.0 && value.1 == title.1,
+        "{title:?} {value:?}"
+    );
+    let long = " width=300";
+    let (title, value) = row("", "", long, StyleColumn::Mac, 17.);
+    assert!(value.0 >= title.0 + title.2, "{title:?} {value:?}");
+}

@@ -61,10 +61,24 @@ pub(super) fn standard(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> bo
     lines(&texts(cx, children)) || text_stack(cx, children)
 }
 
-const SWIPED: &str = "the swipe actions put the pair in a wrapping box";
+/// Where a row's `display` lays it out in the author's way.
+pub(super) fn own_display(written: &[contract_syntax::Attr]) -> Option<contract_syntax::Span> {
+    let display = written.iter().rfind(|a| a.name == "display");
+    match display.map(|a| &a.value) {
+        Some(Expr::Str(own, at)) if !["flex", "none"].contains(&own.as_str()) => Some(*at),
+        _ => None,
+    }
+}
 
-/// Explain the sheet's decision at the authored child, even when
-/// `value::boxed` has inserted a wrapping row at the outer row's span.
+/// Whether `node` shows a text, at any depth.
+pub(super) fn worded(node: &Node) -> bool {
+    !hidden(node)
+        && (matches!(node, Node::Element { tag, .. } if tag == "text")
+            || node.child_lists().any(|list| list.iter().any(worded)))
+}
+
+/// Explain the sheet's decision at the authored child. `value::boxed` holds
+/// a pair in a row at the outer row's span.
 pub(crate) fn value_row(
     cx: &crate::cx::LowerCx,
     row: &Node,
@@ -82,57 +96,59 @@ pub(crate) fn value_row(
     if column_row(tag, expanded) {
         return Err((*span, "the row stacks its contents vertically"));
     }
-    let display = expanded.iter().rfind(|a| a.name == "display");
-    if let Some(Expr::Str(own, at)) = display.map(|a| &a.value) {
-        if !["flex", "none"].contains(&own.as_str()) {
-            return Err((*at, "the row has a `display` of its own"));
-        }
+    if let Some(at) = own_display(expanded) {
+        return Err((at, "the row has a `display` of its own"));
     }
     let parts = texts(Some(cx), children);
-    let pair = parts.iter().find_map(|part| match part {
+    let pair = |part: &'_ Node| match part {
         Node::Element {
             tag,
             span: at,
             children,
             ..
-        } if tag == "row" && at == span => Some(children),
+        } if tag == "row" && at == span => Some(children.clone()),
         _ => None,
-    });
-    if pair.is_some_and(|pair| matches!(text_lines(pair), Some((1 | 2, 2)))) {
-        return Err((*span, SWIPED));
-    }
-    match text_lines(&parts) {
-        Some((2, 2)) => return Ok("the title and value are direct text children"),
-        Some((1, 2)) => {
-            return Ok("the row lays out one or two direct texts as a title and optional value")
+    };
+    if let Some(pair) = parts.last().and_then(pair) {
+        match text_lines(&pair) {
+            Some((2, 2)) => return Ok("the title and value are direct text children"),
+            Some((1, 2)) => {
+                return Ok("the row lays out one or two direct texts as a title and optional value")
+            }
+            _ => {}
         }
-        _ => {}
     }
     let mut count = 0;
-    for child in parts.iter().flat_map(|part| match part {
-        Node::Element {
-            tag,
-            span: at,
-            children,
-            ..
-        } if tag == "row" && at == span => children.as_slice(),
-        _ => std::slice::from_ref(part),
-    }) {
-        if text_lines(std::slice::from_ref(child)) != Some((1, 1)) {
+    let parts = parts
+        .iter()
+        .flat_map(|part| pair(part).unwrap_or_else(|| vec![part.clone()]));
+    // A view without a text can stand before the title, as a symbol does.
+    for child in parts.skip_while(|part| !worded(part)) {
+        let text = text_lines(std::slice::from_ref(&child)) == Some((1, 1));
+        if count == 2 {
+            let why = if text {
+                "a value-row has only one value"
+            } else {
+                "only an accessory can follow the value of a value-row"
+            };
+            return Err((child.span(), why));
+        }
+        if !text {
             return Err((
                 child.span(),
                 "a value-row needs its title and value as direct text children",
             ));
         }
-        if count == 2 {
-            return Err((child.span(), "a value-row has only one value"));
-        }
         count += 1;
     }
-    if count != 2 {
-        return Err((*span, "a value-row needs both a title and a value"));
-    }
-    Err((*span, SWIPED))
+    Err((
+        *span,
+        if count == 2 {
+            "its title and value both have a width of their own"
+        } else {
+            "a value-row needs both a title and a value"
+        },
+    ))
 }
 
 /// How many texts `nodes` show, fewest and most, an `if` or a `match`
