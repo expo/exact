@@ -44,8 +44,8 @@ internal fun SceneState.readFrameTail(
             check(command in 0..3) { "invalid iframe command" }
             commands.add(FrameCommand(id, command, buf.int, readUtf8(buf)))
         } else {
-            val flags = buf.get().toInt()
-            check(flags in 0..63) { "invalid iframe flags" }
+            val flags = buf.get().toInt() and 0xff
+            check(flags and 64 == 0) { "invalid iframe flags" }
             updates[id] = FrameDocument(readUtf8(buf), flags)
         }
     }
@@ -147,9 +147,13 @@ internal class ExactFrameHost(
         val web = WebView(context)
         private val client = FrameClient(page, ::dispose, ::send)
         private var shown = ""
+        private val drag = if (page.fits) FrameDrag(canvas, web, node.id) else null
+        private var fitted = ""
 
         init {
-            addView(web)
+            // With this height WebView lays the document out for its content, not for the view.
+            val height = if (page.fits) LayoutParams.WRAP_CONTENT else LayoutParams.MATCH_PARENT
+            addView(web, LayoutParams(LayoutParams.MATCH_PARENT, height))
             root.addView(this, root.indexOfChild(canvas), LayoutParams(1, 1))
             canvas.acquireHardwareLayer()
             web.settings.apply {
@@ -228,6 +232,35 @@ internal class ExactFrameHost(
             report(rev, idAtMount, target.generation, 3, lines.joinToString("\n"))
         }
 
+        override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+            if (!page.fits) return super.onMeasure(widthSpec, heightSpec)
+            setMeasuredDimension(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec))
+            // Without a limit WebView asks for a new layout whenever the document changes its height.
+            web.measure(widthSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+            fit()
+        }
+
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+            // Under `max-height` the document is taller than the frame and scrolls in it.
+            if (page.fits) web.layout(0, 0, right - left, bottom - top)
+            else super.onLayout(changed, left, top, right, bottom)
+        }
+
+        // Three lines that the engine reads in `input/frames.rs`.
+        private fun fit() {
+            val n = scene.nodes[idAtMount] ?: return
+            if (!page.loaded || !current() || mounts[idAtMount] !== this) return
+            // An animated frame passes through widths that the engine did not lay out.
+            if (web.measuredHeight <= 0 || measuredWidth != innerWidth(n, n.width)) return
+            val size = "${n.width}\n${web.measuredHeight / canvas.density}"
+            if (size == fitted) return
+            fitted = size
+            report(scene.revision, idAtMount, n.generation, 39, "$size\n${page.source}")
+        }
+
+        private fun innerWidth(n: SceneNode, width: Float) =
+            ((width - n.borderLeft - n.borderRight) * canvas.density).roundToInt().coerceAtLeast(1)
+
         fun current() = scene.nodes[idAtMount]?.inputToken === token
 
         fun dispose() {
@@ -241,7 +274,7 @@ internal class ExactFrameHost(
 
         fun resize(n: SceneNode, width: Float, height: Float) {
             val d = canvas.density
-            val w = ((width - n.borderLeft - n.borderRight) * d).roundToInt().coerceAtLeast(1)
+            val w = innerWidth(n, width)
             val h = ((height - n.borderTop - n.borderBottom) * d).roundToInt().coerceAtLeast(1)
             if (layoutParams.width == w && layoutParams.height == h) return
             layoutParams = LayoutParams(w, h)
@@ -292,7 +325,7 @@ internal class ExactFrameHost(
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
             if (event.actionMasked == MotionEvent.ACTION_DOWN &&
                 !clip.contains(event.x.toInt(), event.y.toInt())) return false
-            return super.dispatchTouchEvent(event)
+            return drag?.dispatch(event) { super.dispatchTouchEvent(it) } ?: super.dispatchTouchEvent(event)
         }
     }
 }
@@ -343,6 +376,8 @@ private class FrameClient(
     override fun onPageFinished(view: WebView, url: String) {
         val failure = page.finish(url, view.url) ?: return
         if (failure.isNotEmpty()) return failed(failure)
+        // The document can have reached its height before it loaded.
+        if (page.fits) view.requestLayout()
         send(FrameDocument.LOAD, "", "", "")
         send(FrameDocument.SUCCEEDED, "", "", "")
     }

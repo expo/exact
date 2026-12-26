@@ -5,6 +5,7 @@ import java.util.Base64
 
 internal data class FrameDocument(val source: String, private val flags: Int) {
     val scripts = flags and 1 != 0
+    val fits = flags and 128 != 0
     val inline = source.startsWith("data:text/html", ignoreCase = true)
     val address = if (inline) source else source.trim { it <= ' ' }
     val canLoad = inline || address.startsWith("https://", ignoreCase = true)
@@ -15,6 +16,9 @@ internal data class FrameDocument(val source: String, private val flags: Int) {
     private var failed = ""
     private var unreachable = false
     var loading = false
+        private set
+    /** The shown document has loaded, so its height is final until it changes itself. */
+    var loaded = false
         private set
     var gone = false
         private set
@@ -50,6 +54,7 @@ internal data class FrameDocument(val source: String, private val flags: Int) {
 
     fun start() {
         committed = false
+        loaded = false
         loading = !gone
         if (failure == null) unreachable = false
     }
@@ -80,6 +85,7 @@ internal data class FrameDocument(val source: String, private val flags: Int) {
         }
         if (!loading || url != shown) return null
         settle()
+        loaded = true
         return ""
     }
 

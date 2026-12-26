@@ -111,8 +111,8 @@ at load. No script runs to measure the document. For a managed preview, the wrap
 resolves the height limits once and its single grid row constrains the guest.
 The wrapper stays inline when `display` is unset. Changes in pointer type or
 app state can hide the frame without changing how it fits when visible.
-Omitting the declaration or choosing `auto` adds no bytes. Other targets flag
-each explicit declaration. The preview tests in `web/tests/mounted-taps-browser.test.mjs`
+Omitting the declaration or choosing `auto` adds no bytes. Android takes the same
+declaration (LLP 1247.000). Other targets flag each explicit declaration. The preview tests in `web/tests/mounted-taps-browser.test.mjs`
 check a 480 px document with scripts blocked, a 240 px cap, a percentage cap
 when the pointer changes and a replacement without permission.
 

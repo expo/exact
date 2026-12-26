@@ -38,11 +38,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         value: &str,
         writes: &mut Vec<Write>,
     ) -> Option<Verdict> {
-        if kind != NativeEvent::Navigate {
+        if !matches!(kind, NativeEvent::Navigate | NativeEvent::IntrinsicSize) {
             return None;
         }
         let session = self.view.scene.session();
-        let (slot, _) = self.webview_target(session, target)?;
+        let (slot, resource) = self.webview_target(session, target)?;
+        if kind == NativeEvent::IntrinsicSize {
+            let Some((width, height, source)) = fit(value) else {
+                return Some(Verdict::AppRefused);
+            };
+            let fits = self.webview_source_matches(session, target, source)
+                && self.webview_size(session, target, resource, width, height);
+            return Some(if fits {
+                Verdict::Accepted
+            } else {
+                Verdict::Dropped
+            });
+        }
         let Some((event, source, record)) = report(value) else {
             return Some(Verdict::AppRefused);
         };
@@ -54,6 +66,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         Some(self.deliver_action(slot, event, Some(record), writes))
     }
+}
+
+/// Three lines: the width of the frame, the height of its document at that width, and the
+/// declared source, which can hold line breaks.
+#[cfg(all(exact_native, exact_android_frames))]
+fn fit(value: &str) -> Option<(f32, f32, &str)> {
+    let (width, rest) = value.split_once('\n')?;
+    let (height, source) = rest.split_once('\n')?;
+    Some((width.parse().ok()?, height.parse().ok()?, source))
 }
 
 /// Eight lines: the row of `FRAME_EVENTS`, the state bits, the address, the destination, the
