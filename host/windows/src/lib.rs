@@ -20,7 +20,7 @@ pub use display::{Answer, Calls, Frame, Held};
 pub use display::{AudioEvent, AudioTrack};
 /// An off-thread interpreter for packaged TypeScript functions.
 #[cfg(feature = "script")]
-pub type Script = display::worker::Worker<false>;
+pub type Script<const HTTP: bool = false> = display::worker::Worker<false, HTTP>;
 use exact_core_plan::{app_source_names, vocab::NodeType, Admitted, IntoPlan, Links, StyleColumn};
 #[cfg(all(windows, feature = "screen-capture"))]
 pub use exact_pkg_screen_capture as screen_capture;
