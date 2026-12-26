@@ -66,5 +66,34 @@ func mixedLineFaults() -> [String] {
       }
     }
   }
+
+  // One worker measures the same text as a label, an input and a text area. The lines of an editor
+  // have the height of its own font.
+  let worker = WorkerCoreTextMeasurer()
+  for text in ["H 🧩", "H\n🧩\nH"] {
+    let bytes = Array(text.utf8)
+    var run = ExactSceneMeasureRun()
+    (run.style.size, run.style.family, run.text_count) = (32, 8, UInt32(bytes.count))
+    let lines = text.split(separator: "\n")
+    for field: UInt32 in [0, 1, 2, 0] {
+      let boxes = lines.map { box(field == 0 && $0.contains("🧩") ? [small, face] : [small]) }
+      let height = Float(boxes.reduce(0) { $0 + $1.above + $1.below })
+      var p = ExactSceneMeasureParagraph()
+      (p.strut, p.field) = (run.style, field)
+      p.whitespace = SceneKernelWhiteSpace.prewrap.rawValue
+      var main = ExactSceneMetrics()
+      let off = withUnsafePointer(to: run) { runs in
+        bytes.withUnsafeBufferPointer { bytes in
+          measureStyledTextMac(runs, 1, &p, bytes.baseAddress, bytes.count, 200, &main)
+          return worker.measure(UnsafeBufferPointer(start: runs, count: 1), p, bytes, 200)
+        }
+      }
+      for (where_, m) in [("main thread", main), ("off-main", off)]
+      where m.height != height || m.baseline != Float(boxes[0].above) {
+        faults.append(
+          "\(where_): field \(field) of \(text.debugDescription) measured \(m), not \(height)")
+      }
+    }
+  }
   return faults
 }

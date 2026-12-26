@@ -10,6 +10,9 @@ import CoreText
 /// paragraphs that take the height of each line from its fonts.
 let lineStrut = NSAttributedString.Key("ExactLineStrut")
 
+/// Holds the font of an editor, which alone gives the height of each line.
+private let editorStrut = NSAttributedString.Key("ExactEditorStrut")
+
 /// The room above and below the baseline that a line needs for `fonts` without a `line-height`:
 /// the rounded ascent and descent, and half of the rounded line gap on each side, the smaller half
 /// above (CSS Inline 3 §4.1).
@@ -33,6 +36,7 @@ private func lineFonts(_ line: CTLine) -> (fonts: [CTFont], strut: Bool) {
   var (fonts, strut) = ([CTFont](), false)
   for run in CTLineGetGlyphRuns(line) as! [CTRun] {
     let style = CTRunGetAttributes(run) as NSDictionary
+    if let font = style[editorStrut] { return ([font as! CTFont], true) }
     if let font = style[kCTFontAttributeName] { fonts.append(font as! CTFont) }
     if !strut, let font = style[lineStrut] {
       fonts.append(font as! CTFont)
@@ -70,12 +74,16 @@ func normalLineHeight(_ text: NSAttributedString, _ strut: CTFont) -> CGFloat? {
 }
 
 /// `text` with its strut where one of its fonts has a line gap. An atom keeps the platform's lines.
-func strutted(_ text: NSAttributedString, _ strut: CTFont) -> NSAttributedString {
-  let fonts = lineFonts(text) + [strut]
+/// The lines of an editor, a `field`, all have the height of its own font.
+func strutted(_ text: NSAttributedString, _ strut: CTFont, field: Bool = false)
+  -> NSAttributedString
+{
+  let fonts = field ? [strut] : lineFonts(text) + [strut]
   guard text.length > 0, fonts.contains(where: { CTFontGetLeading($0) > 0 }),
-    !text.string.utf16.contains(0xFFFC)
+    field || !text.string.utf16.contains(0xFFFC)
   else { return text }
   let result = NSMutableAttributedString(attributedString: text)
-  result.addAttribute(lineStrut, value: strut, range: NSRange(location: 0, length: text.length))
+  result.addAttribute(
+    field ? editorStrut : lineStrut, value: strut, range: NSRange(location: 0, length: text.length))
   return result
 }

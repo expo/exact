@@ -7,6 +7,8 @@ import android.widget.EditText
 internal const val EXACT_FIELD_SIZING_ENABLED: Boolean = false
 internal typealias GrowingEditText = ExactFieldHost.ExactEditText
 
+internal inline val SceneNode.growsWithContent: Boolean get() = false
+
 internal inline fun syncGrowingField(
     @Suppress("UNUSED_PARAMETER") node: SceneNode,
     @Suppress("UNUSED_PARAMETER") edit: EditText,

@@ -6,12 +6,20 @@ func normalLineHeight(_ font: UIFont) -> CGFloat? {
   normalBox(font as CTFont).map { $0.above + $0.below }
 }
 
-func normalLineHeight(_ text: NSAttributedString, _ strut: UIFont) -> CGFloat? {
-  normalLineHeight(text, strut as CTFont)
+/// A paragraph with a trimmed box has no `strut`. A line of its own font gives the room to cut, so
+/// its lines are all as high as that, or the platform's own where its runs differ.
+func normalLineHeight(_ text: NSAttributedString, _ strut: UIFont?) -> CGFloat? {
+  if let strut { return normalLineHeight(text, strut as CTFont) }
+  var heights = Set<CGFloat?>()
+  text.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length)) { font, _, _ in
+    heights.insert((font as? UIFont).flatMap { normalLineHeight($0) })
+  }
+  return heights.count == 1 ? heights.first! : nil
 }
 
-func normalLineHeight(_ font: UIFont, _ text: String) -> CGFloat? {
-  guard !text.utf8.allSatisfy({ $0 < 128 }) else { return normalLineHeight(font) }
+/// Without `text`, for an editor or a trimmed box, the font alone gives the height.
+func normalLineHeight(_ font: UIFont, _ text: String?) -> CGFloat? {
+  guard let text, !text.utf8.allSatisfy({ $0 < 128 }) else { return normalLineHeight(font) }
   return normalLineHeight(NSAttributedString(string: text, attributes: [.font: font]), font)
 }
 
@@ -22,8 +30,8 @@ func takesNormalLine(
   paragraph.strut.line_height_set == 0 && normalLineHeight(font()) != nil
 }
 
-func strutted(_ text: NSAttributedString, _ strut: UIFont) -> NSAttributedString {
-  strutted(text, strut as CTFont)
+func strutted(_ text: NSAttributedString, _ strut: UIFont?) -> NSAttributedString {
+  strut.map { strutted(text, $0 as CTFont) } ?? text
 }
 
 /// TextKit adds the line gap to a line with a fixed height, and places a baseline offset as in a

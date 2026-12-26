@@ -41,16 +41,19 @@ internal val TextView.linePitchPx: Int get() = lineHeight - paint.fontMetricsInt
 
 /**
  * Gives the lines of a multiline editor the normal height of its font, and returns the px to add
- * above them. Room between the lines leaves the caret and the selection the editor's own.
+ * above them. Room between the lines leaves the caret and the selection the editor's own. A glyph
+ * from another font leaves its line as high as the others.
  */
 internal fun syncFontLines(node: SceneNode, edit: TextView, density: Float): Int {
-    if (!node.isFieldMultiline || node.lineHeight > 0f) return 0
+    val grows = node.growsWithContent
+    if (!node.isFieldMultiline || (grows && node.lineHeight > 0f)) return 0
     val paint = edit.paint
     val natural = paint.fontMetricsInt
-    val box = if (paint.hasLineGap) paint.lineBox(density) else null
+    val box = if (node.lineHeight == 0f && paint.hasLineGap) paint.lineBox(density) else null
     val pitch = if (box == null) 0 else ((box.above + box.below) * density).roundToInt()
     val add = (pitch - (natural.descent - natural.ascent)).coerceAtLeast(0).toFloat()
     if (edit.lineSpacingExtra != add) edit.setLineSpacing(add, 1f)
+    if (!grows && edit.isFallbackLineSpacing != (box == null)) edit.isFallbackLineSpacing = box == null
     return if (box == null) 0 else ((box.above * density).roundToInt() + natural.ascent).coerceIn(0, add.toInt())
 }
 

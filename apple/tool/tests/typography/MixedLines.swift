@@ -133,8 +133,105 @@ extension MultilineLineHeightMain {
     (view.snapshot!.style.whitespace, view.snapshot!.style.overflow) = (0, 0)
   }
 
+  /// Hints for line breaks make a label draw and measure through another one, which must cut its
+  /// last line in the same way.
+  static func projectedLines(_ view: SessionView) {
+    gapRuns = []
+    view.font = gapFont(8, 32)
+    view.snapshot!.style.whitespace = SceneKernelWhiteSpace.prewrap.rawValue
+    view.snapshot!.style.clamp = 2
+    for overflow in [SceneKernelTextOverflow.clip, .ellipsis] {
+      view.snapshot!.style.overflow = overflow.rawValue
+      let label = TypographyLabel()
+      (label.font, label.textColor) = (view.font, .black)
+      view.applyTypography(label, 1, text: "🧩/H H H H H H H H H H")
+      check(label.projectsText, "the fixture needs a hint")
+      let direct = PlainTypographyLabel()
+      (direct.font, direct.textColor) = (view.font, .black)
+      (direct.numberOfLines, direct.lineBreakMode) = (2, label.lineBreakMode)
+      direct.attributedText = prewrappedLayout(label.attributedText!)
+      let images = [label, direct].map { label -> Data in
+        label.frame = CGRect(x: 0, y: 0, width: 80, height: 100)
+        return UIGraphicsImageRenderer(size: label.bounds.size).pngData { _ in
+          label.drawText(in: label.bounds)
+        }
+      }
+      check(images[0] == images[1], "projected lines with \(overflow) end in another way")
+    }
+    view.snapshot!.style = ExactSceneTextStyle()
+  }
+
+  /// The edges of a trimmed box come from the paragraph's own font. Its label holds complete lines.
+  static func trimmedLines(_ view: SessionView) {
+    let font = gapFont(8, 32)
+    for (name, runs): (String, [GapRun]) in [
+      ("one font", [GapRun(text: "H\nH", size: 32)]),
+      ("an emoji", [GapRun(text: "H 🧩\nH", size: 32)]),
+      ("an emoji in a run", [GapRun(text: "H 🧩\n", size: 32), GapRun(text: "H", size: 32)]),
+      ("a larger word", [GapRun(text: "H\n", size: 32), GapRun(text: "H", size: 64)]),
+    ] {
+      view.snapshot!.style = ExactSceneTextStyle()
+      view.snapshot!.style.whitespace = SceneKernelWhiteSpace.preline.rawValue
+      view.snapshot!.style.edge = SceneKernelTextBoxEdge.capalphabetic.rawValue
+      gapRuns = runs
+      view.font = font
+      let label = textBoxType(view, 1, TypographyLabel.self).init() as! TypographyLabel
+      let trimmed = textBoxLabel(view)
+      for (label, trim) in [
+        (label, SceneKernelTextBoxTrim.none), (trimmed, .trimboth), (trimmed, .none),
+        (trimmed, .trimboth),
+      ] {
+        (label.font, label.textColor) = (font, .black)
+        view.snapshot!.style.trim = trim.rawValue
+        view.applyTypography(label, 1, text: runs[0].text)
+        var p = ExactSceneMeasureParagraph()
+        p.whitespace = view.snapshot!.style.whitespace
+        (p.trim, p.edge) = (trim.rawValue, view.snapshot!.style.edge)
+        let box = gapMeasure(runs, p, width: 200)
+        let frame = labelFrame(
+          view, 1, label, CGRect(x: 0, y: 0, width: 200, height: CGFloat(box.height)))
+        let fit = label.sizeThatFits(CGSize(width: 200, height: CGFloat.greatestFiniteMagnitude))
+        check(
+          abs(frame.height - fit.height) <= 1 / UIScreen.main.scale,
+          "trimmed lines of \(name) in \(trim) measured \(frame.height), drew \(fit.height)")
+        if name != "a larger word", trim == .trimboth {
+          // Two lines of 37 points: from the top of the first "H" to the baseline of the last.
+          let line = normalLineHeight(font)!
+          check(
+            abs(box.height - Float(line + font.capHeight)) < 0.01,
+            "trimmed lines of \(name) measured \(box.height)")
+        }
+      }
+    }
+    view.snapshot!.style = ExactSceneTextStyle()
+  }
+
+  private static func textBoxLabel(_ view: SessionView) -> TypographyLabel {
+    view.snapshot!.style.trim = SceneKernelTextBoxTrim.trimboth.rawValue
+    return textBoxType(view, 1, TypographyLabel.self).init() as! TypographyLabel
+  }
+
   static func editors() {
     let scale = UIScreen.main.scale
+    // One worker measures the same text as a label, an input and a text area.
+    let worker = WorkerCoreTextMeasurer()
+    let sides = box([gapFont(8, 32)])
+    for (text, lines) in [("H 🧩", 1), ("H\n🧩H\nH", 3)] {
+      for field: UInt32 in [0, 1, 2, 0] {
+        var p = ExactSceneMeasureParagraph()
+        (p.field, p.whitespace) = (field, SceneKernelWhiteSpace.prewrap.rawValue)
+        let run = GapRun(text: text, size: 32)
+        let (on, off) = (
+          gapMeasure([run], p, width: 200),
+          gapMeasure([run], p, worker: true, width: 200, on: worker)
+        )
+        let line = Float(sides.above + sides.below)
+        check(
+          off.height == on.height && off.baseline == on.baseline
+            && (on.height == Float(lines) * line) == (field != 0),
+          "field \(field) of \(text.debugDescription) measured \(on), off-main \(off)")
+      }
+    }
     for size: Float in [28, 32, 64] {
       let font = gapFont(8, CGFloat(size))
       let sides = box([font])
@@ -153,7 +250,7 @@ extension MultilineLineHeightMain {
       check(
         gapMeasure([GapRun(text: text, size: size)], p).height == Float(3 * line),
         "text area of \(size) measured lines without the gap")
-      func editor(_ height: CGFloat?) -> UITextView {
+      func editor(_ height: CGFloat?, _ text: String = "H\nH\nH") -> UITextView {
         let area = UITextView(frame: CGRect(x: 0, y: 0, width: 200, height: 3 * line))
         area.textContainer.lineFragmentPadding = 0
         (area.font, area.text, area.textContainerInset) = (font, text, .zero)
@@ -162,6 +259,11 @@ extension MultilineLineHeightMain {
         return area
       }
       let (area, own) = (editor(normalLineHeight(font)), editor(nil))
+      let emoji = editor(normalLineHeight(font), "H\n🧩H\nH")
+      let whole = emoji.sizeThatFits(CGSize(width: 200, height: CGFloat.greatestFiniteMagnitude))
+      check(
+        abs(whole.height - 3 * line) < 0.01,
+        "text area of \(size) with an emoji drew \(whole.height)")
       let fit = area.sizeThatFits(CGSize(width: 200, height: CGFloat.greatestFiniteMagnitude))
       check(abs(fit.height - 3 * line) < 0.01, "text area of \(size) drew \(fit.height)")
       for n in 0..<3 {

@@ -14,6 +14,7 @@ final class WorkerCoreTextMeasurer {
     let textHash: Int, font: FontKey
     let lineHeight: UInt32?
     let clamp, spacing, whitespace, alignment, direction, wrap: UInt32
+    let field: Bool
     var width: UInt32?
   }
   private struct Entry {
@@ -230,7 +231,7 @@ final class WorkerCoreTextMeasurer {
             clamp: oneLine ? .max : UInt32(clamp), spacing: run.style.spacing.bitPattern,
             whitespace: paragraph.whitespace,
             alignment: paragraph.alignment, direction: paragraph.direction,
-            wrap: offer == 0 ? paragraph.wrap : 0)
+            wrap: offer == 0 ? paragraph.wrap : 0, field: paragraph.field != 0)
           if short, let entry = labels[key], let advance = entry.advance, entry.matches(normalized)
           {
             let offer = entry.host ? labelOffer : offer

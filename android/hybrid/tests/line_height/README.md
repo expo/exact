@@ -15,9 +15,10 @@ Android’s layout with the original negative spacing, pixel for pixel.
 Paragraphs of several runs are measured and drawn without the library. Each
 line must have the height and the baseline that CSS gives its fonts, also when
 the paragraph’s own font has another size, when a clamp hides the largest word
-and when `text-box-trim` ends the box at the last baseline. The lines of an
-editor must stand where a label’s do, and its caret must keep the height that
-Android gives it.
+and when `text-box-trim` ends the box at the last baseline. Editors are laid
+out by the app’s field host. Their lines must stand where a label’s do, also
+with a glyph of a taller font, and must fill the box without scrolling. Their
+caret must keep the height that Android gives it.
 
 To run the frames through the paragraph measurer too, add
 `--features inline-text` to the library build.

@@ -1053,16 +1053,17 @@ internal class ExactFieldHost(
         val top = ((field?.top ?: 0f) * density).roundToInt()
         // Round each pair once so two half-pixel edges cannot take a pixel from the text.
         val right = if (field == null) 0 else ((field.left + field.right) * density).roundToInt() - left
-        val bottom = if (field == null) 0 else ((field.top + field.bottom) * density).roundToInt() - top
-        // The room above the first line comes out of the bottom, so that lines that fill the box do not scroll.
+        // The room above the first line comes out of the bottom inset, as far as there is one.
+        val inset = if (field == null) 0 else ((field.top + field.bottom) * density).roundToInt() - top
+        val bottom = (inset - above).coerceAtLeast(0)
         if (edit.paddingLeft != left || edit.paddingTop != top + above ||
-            edit.paddingRight != right || edit.paddingBottom != bottom - above
+            edit.paddingRight != right || edit.paddingBottom != bottom
         ) {
-            edit.setPadding(left, top + above, right, bottom - above)
+            edit.setPadding(left, top + above, right, bottom)
         }
         if (!edit.isLayoutRequested || (SINGLE_LINE_INPUTS && !binding.isMultiline)) return
         // Let EditText use extended padding to hide a partial second line.
-        val limit = textareaLineLimit(edit, binding.heightPx - top - bottom)
+        val limit = textareaLineLimit(edit, binding.heightPx - top - inset)
         if (edit.maxLines != limit) edit.maxLines = limit
     }
 

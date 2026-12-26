@@ -6,8 +6,11 @@ import Foundation
 func workerNormalLine(
   _: WorkerCoreTextMeasurer, _ text: inout CFAttributedString, _ strut: CTFont, field: Bool
 ) -> CGFloat? {
-  if field { return normalBox(strut).map { $0.above + $0.below } }
   let content = text as NSAttributedString
+  if field {
+    text = strutted(content, strut, field: true)
+    return normalBox(strut).map { $0.above + $0.below }
+  }
   if let line = normalLineHeight(content, strut) { return line }
   text = strutted(content, strut)
   return nil

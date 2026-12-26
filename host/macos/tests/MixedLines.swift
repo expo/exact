@@ -141,13 +141,14 @@ class MacGrowingBase: NSTextView {
       area.frame = NSRect(x: 0, y: 0, width: 200, height: 3 * line + 2 * room)
       (area.textContainerInset, area.textContainer!.lineFragmentPadding) = (.zero, 0)
       (area.isVerticallyResizable, area.drawsBackground) = (false, false)
+      let text = kind == "reader" ? "H\nH\nH" : "H\n🧩H\nH"
       if kind == "reader" {
         let label = NSAttributedString(
-          string: "H\nH\nH", attributes: [.font: font, .paragraphStyle: NSParagraphStyle()])
+          string: text, attributes: [.font: font, .paragraphStyle: NSParagraphStyle()])
         area.textStorage!.setAttributedString(readerLines(strutted(label, font as CTFont), area))
       } else {
         (area.font, area.authoredStyle) = (font, (font, .black))
-        area.string = "H\nH\nH"
+        area.string = text
         var style = ExactSceneTextStyle()
         if room > 0 {
           (style.line_height_set, style.line_height) = (1, -Float(bitPattern: UInt32(room * 64)))

@@ -40,7 +40,7 @@ struct GapRun {
 extension MultilineLineHeightMain {
   static func gapMeasure(
     _ runs: [GapRun], _ paragraph: ExactSceneMeasureParagraph, height: Float? = nil,
-    worker: Bool = false, width: Float = 80
+    worker: Bool = false, width: Float = 80, on measurer: WorkerCoreTextMeasurer? = nil
   ) -> ExactSceneMetrics {
     var arena: [UInt8] = []
     let records = runs.map { run in
@@ -55,7 +55,7 @@ extension MultilineLineHeightMain {
     records.withUnsafeBufferPointer { runs in
       arena.withUnsafeBufferPointer { bytes in
         if worker {
-          out = WorkerCoreTextMeasurer().measure(runs, p, bytes, width)
+          out = (measurer ?? WorkerCoreTextMeasurer()).measure(runs, p, bytes, width)
         } else {
           measureStyledText(
             runs.baseAddress, runs.count, &p, bytes.baseAddress, bytes.count, width, &out)
@@ -124,6 +124,8 @@ extension MultilineLineHeightMain {
     }
 
     mixedLines(view)
+    projectedLines(view)
+    trimmedLines(view)
     editors()
 
     let worker = WorkerCoreTextMeasurer()

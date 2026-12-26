@@ -53,12 +53,11 @@ final class TextMeasurementResources {
         height = nil
       }
     #endif
-    // An editor's lines all have the height that its own font gives.
+    // The lines of an editor and of a trimmed box all have the height that the font gives.
     if height == nil, runs.count == 1 {
-      let font = resolveFont(runs[0].style)
-      height =
-        p.field != 0
-        ? normalLineHeight(font) : normalLineHeight(font, measurementText(runs[0], bytes))
+      let own = p.field != 0 || p.trim != 0
+      height = normalLineHeight(
+        resolveFont(runs[0].style), own ? nil : measurementText(runs[0], bytes))
     }
     // Keep authored line boxes fractional through layout. Rounding each paragraph
     // before stacking it would move every following baseline.
@@ -141,11 +140,12 @@ final class TextMeasurementResources {
     }
     var paragraph = buildParagraph()
     if height == nil {
-      if runs.count > 1, let line = normalLineHeight(paragraph, resolveFont(p.strut)) {
+      func strut() -> UIFont? { p.trim == 0 ? resolveFont(p.strut) : nil }
+      if runs.count > 1, let line = normalLineHeight(paragraph, strut()) {
         (height, baseline) = (line, 0)
         paragraph = buildParagraph()
       } else {
-        paragraph = strutted(paragraph, resolveFont(p.strut))
+        paragraph = strutted(paragraph, strut())
       }
     }
     let prewrap = p.whitespace == SceneKernelWhiteSpace.prewrap.rawValue
