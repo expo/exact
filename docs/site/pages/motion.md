@@ -805,7 +805,7 @@ For the release alone, put `gesture="photo-transform(...)"` on the moving elemen
 - **Linux:** takes only `none`, and only on a `heightDragFor` or `reorderFor` handle. The canvases below take more.
 - **Windows:** refuses it.
 
-On iOS, macOS and Linux, a `canvas` declared under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) keeps every scroll that starts on it by default. Write a literal `touch-action` to leave some scrolls to the page around it:
+On iOS, macOS, Linux and the web, a `canvas` declared under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) keeps every scroll that starts on it by default. Write a literal `touch-action` to leave some scrolls to the page around it:
 
 - `touch-action="pan-y"` leaves scrolls up and down.
 - `touch-action="pan-x"` leaves scrolls to the sides.
