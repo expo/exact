@@ -178,6 +178,18 @@ fn a_virtual_list_answers_with_its_whole_height() {
     scroll(&mut host, 4000.);
     host.apply(&Op::Present);
     assert_eq!(read(&mut host), "0,4000 200x10000 200x100");
+
+    // Nothing listens to this list, and the host scrolls it farther by what its bars cover.
+    let mut host = metrics("s", list);
+    cover(&mut host, [30., 10.]);
+    assert_eq!(read(&mut host), "0,0 200x10000 200x60");
+    scroll_within(&mut host, 9940., 9940.);
+    host.apply(&Op::Present);
+    assert_eq!(read(&mut host), "0,9940 200x10000 200x60");
+    // These rows fit the box, but not the part that the bars leave.
+    let mut host = metrics("s", &list.replace("500", "4"));
+    cover(&mut host, [30., 10.]);
+    assert_eq!(read(&mut host), "0,0 200x80 200x60");
 }
 
 #[test]
@@ -226,7 +238,7 @@ fn a_range_is_read_from_the_field_that_shows_the_id() {
     assert_eq!(read(&mut host), "4,2 12.5x18 false");
     let node = host.node("draft");
     let field = [node, host.scene.item(node).unwrap().node.generation];
-    let mut press = |host: &mut Host, name: &'static str| {
+    let press = |host: &mut Host, name: &'static str| {
         assert_eq!(host.apply(&Op::Press(name)), "(Queued, Accepted)");
         host.apply(&Op::Present);
         (read(host), core::mem::take(&mut *asked.borrow_mut()))

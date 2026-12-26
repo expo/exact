@@ -65,7 +65,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return None;
         }
         // An action can ask for the position in the middle of a gesture.
-        #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
         if self.reads_scroll_metrics() {
             return None;
         }
@@ -462,12 +461,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let mut at = apply(offset, maximum)?;
                 #[cfg(exact_native)]
                 let reported = at;
-                // A window with no scroll listeners may be reporting a prefetch hint.
+                // A window that nobody reads may be reporting a prefetch hint.
                 let native = native_maximum
                     .filter(|_| {
                         (const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 })
                             && (session.handler(id, Scroll).is_some()
                                 || session.handler(id, Scrollend).is_some())
+                            || self.reads_scroll_metrics()
                     })
                     .map(|maximum| ScrollPosition {
                         offset: at.clamp(0., maximum),

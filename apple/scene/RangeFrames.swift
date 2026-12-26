@@ -11,7 +11,16 @@ private final class RangeHost: @unchecked Sendable {
   init(_ view: SessionView) { self.view = view }
 
   func read(_ node: UInt32, _ generation: UInt32, _ range: NSRange) -> CGRect? {
-    let read = { MainActor.assumeIsolated { self.view?.rangeFrame(node, generation, range) } }
+    let read = {
+      MainActor.assumeIsolated { () -> CGRect? in
+        guard let view = self.view else { return nil }
+        // The action that asks is still running, and a layout pass would report to its session.
+        let running = view.session
+        view.session = nil
+        defer { view.session = running }
+        return view.rangeFrame(node, generation, range)
+      }
+    }
     // The action that asks can run on the engine's own thread.
     return Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
   }

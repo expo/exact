@@ -9,10 +9,6 @@ extension SessionView {
       field.window != nil, !field.textInputIsSecure,
       NSMaxRange(range) <= field.textInputText.utf16.count
     else { return nil }
-    // The action that asks is still running, and a layout pass would report to its session.
-    let running = session
-    session = nil
-    defer { session = running }
     let box = (field as? UITextView).flatMap(areaFrame) ?? lineFrame(field, range)
     return box.map { field.convert($0, to: self) }
 

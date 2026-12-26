@@ -115,9 +115,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         None
     }
 
-    #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
     pub(crate) fn reads_scroll_metrics(&self) -> bool {
-        self.admitted.used().contains_key("stdlib.scrollMetrics")
+        exact_core_plan::SCROLL_METRICS && self.admitted.used().contains_key("stdlib.scrollMetrics")
     }
 
     /// `scrollMetrics` can name any scroller when an action runs, so the host reports the
@@ -181,9 +180,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             exact_scene::flag::SCROLLS,
             |view, session, slot| {
                 #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
-                if let Some([edges, ..]) = values {
-                    let old = view.scroll_insets.insert(slot, (owner.generation, edges));
-                    if old != Some((owner.generation, edges)) {
+                {
+                    // A scroller that left its window has no bars around it.
+                    let edges = values.map(|[edges, ..]| (owner.generation, edges));
+                    let old = match edges {
+                        Some(edges) => view.scroll_insets.insert(slot, edges),
+                        None => view.scroll_insets.remove(&slot),
+                    };
+                    if old != edges {
                         view.forget_frames();
                         let mounted = |slot: &_, _: &mut _| view.numbers.held(*slot).is_some();
                         view.scroll_insets.retain(mounted);

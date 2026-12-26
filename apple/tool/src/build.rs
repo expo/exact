@@ -544,7 +544,7 @@ fn build_at(
         own.config.reveal_results = commands.reveal_results;
         own.config.text_ranges = commands.text_ranges;
         hooks.field = commands.field;
-        own.config.range_frames = hooks.field && enabled(exact_core_plan::uses_range_frame);
+        own.config.range_frames = enabled(exact_core_plan::uses_range_frame);
         own.config.scroll_metrics = enabled(exact_core_plan::uses_scroll_metrics);
         hooks.canvas_keyboard = canvas_config.is_some_and(|config| config.canvas_keyboard);
         own.config.field_length = (origin.is_none() || account) && enabled(selection::field_length);
@@ -897,7 +897,7 @@ fn build_at(
             || session_archive.is_some_and(|archive| archive.page)
             || canvas_config.is_some_and(|canvas| canvas.page);
         own.emit_page(page, worker_engine, &mut header, &mut registry);
-        if own.config.range_frames {
+        if hooks.field && own.config.range_frames {
             let prefix = origin.as_ref().map(origin::Origin::view_prefix);
             let prefix = prefix
                 .unwrap_or_else(|| CapturedInputs::session_prefix(selected_inputs, worker_engine));

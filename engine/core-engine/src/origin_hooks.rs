@@ -240,6 +240,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             client[axis] = (size[axis] - covered[axis]).max(0.);
             content[axis] = if maximum[axis] > 0. || covered[axis] == 0. {
                 size[axis] + maximum[axis]
+            } else if let Some(rows) = session.window_extent(id).filter(|_| axis == 1) {
+                rows
             } else {
                 let padding = port.padding[[1, 2][axis]];
                 Self::children_end(session, id, &port, axis == 0) + f64::from(padding)
