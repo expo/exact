@@ -1028,7 +1028,8 @@ fn a_refused_reply_still_wakes_the_next_host() {
             admission: true,
         }],
     );
-    let woken = door.complete_call(&mut coords, holder, false).unwrap();
+    let (held, woken) = door.settle_operation(&mut coords, holder, Ok(json!(true)));
+    assert!(matches!(held, Err(DoorError::ProtocolViolation { .. })));
     let mut results = Vec::new();
     let other = door.drain_woken(
         &mut coords,

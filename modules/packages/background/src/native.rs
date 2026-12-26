@@ -339,7 +339,7 @@ impl NativeBackgroundHost {
             }
         }
         let outcome = self.run_operation(account_id, operation, &args);
-        let woken = door.deliver_reply(coords, ctx.request_id, &settled_reply(&outcome))?;
+        let (outcome, woken) = door.settle_operation(coords, ctx.request_id, outcome);
         let elsewhere = self.drain_woken(door, coords, woken);
         outcome.map(|value| DoorCallOutcome::Settled(value, elsewhere))
     }
@@ -463,12 +463,5 @@ impl NativeBackgroundHost {
     pub fn destroy(&mut self) {
         self.destroyed = true;
         self.wake_history.clear();
-    }
-}
-
-fn settled_reply(outcome: &Result<Json, DoorError>) -> Result<Json, String> {
-    match outcome {
-        Ok(v) => Ok(v.clone()),
-        Err(e) => Err(format!("{e:?}")),
     }
 }

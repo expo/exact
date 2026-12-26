@@ -133,6 +133,7 @@ impl ModuleDoor {
 
     /// Delivers a reply through the door, enforcing all `admission` relational `response_predicates`
     /// fail-closed with `protocol.violation` before committing completion (`LLP 1196` D4).
+    /// Callers that can wake waiters must use `deliver_reply_waking`.
     pub fn deliver_reply(
         &mut self,
         coordinators: &mut HostCoordinatorRegistry,
@@ -152,6 +153,18 @@ impl ModuleDoor {
         reply: &Result<Json, String>,
     ) -> (Result<(), DoorError>, Woken) {
         self.resolve_call(coordinators, request_id, reply.is_ok(), reply.as_ref().ok())
+    }
+
+    /// Keep grants separate from the result. Even a refused reply can wake a waiter.
+    pub fn settle_operation(
+        &mut self,
+        coords: &mut HostCoordinatorRegistry,
+        id: u64,
+        outcome: Result<Json, DoorError>,
+    ) -> (Result<Json, DoorError>, Woken) {
+        let (accepted, next) =
+            self.resolve_call(coords, id, outcome.is_ok(), outcome.as_ref().ok());
+        (accepted.and(outcome), next)
     }
 
     /// Run grants in wake order, including successors of refused replies.
@@ -175,10 +188,9 @@ impl ModuleDoor {
                 elsewhere.push((id, lease));
                 continue;
             };
-            let (accepted, next) =
-                self.resolve_call(coords, id, outcome.is_ok(), outcome.as_ref().ok());
+            let (result, next) = self.settle_operation(coords, id, outcome);
             pending.extend(next);
-            resumed(host).push((id, accepted.and(outcome)));
+            resumed(host).push((id, result));
         }
         elsewhere
     }

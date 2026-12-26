@@ -277,7 +277,7 @@ impl NativePhotosHost {
             });
         }
         let outcome = self.run_operation(operation, &args);
-        let woken = door.deliver_reply(coords, ctx.request_id, &settled_reply(&outcome))?;
+        let (outcome, woken) = door.settle_operation(coords, ctx.request_id, outcome);
         let elsewhere = self.drain_woken(door, coords, woken);
         outcome.map(|value| DoorCallOutcome::Settled(value, elsewhere))
     }
@@ -383,12 +383,5 @@ impl NativePhotosHost {
             let _ = fs::remove_file(&item.staged_path);
         }
         let _ = fs::remove_dir_all(&self.staging_dir);
-    }
-}
-
-fn settled_reply(outcome: &Result<Json, DoorError>) -> Result<Json, String> {
-    match outcome {
-        Ok(v) => Ok(v.clone()),
-        Err(e) => Err(format!("{e:?}")),
     }
 }

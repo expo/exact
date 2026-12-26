@@ -27,15 +27,15 @@ The five remaining new refusals include two for Duo Lab. The later iOS source pa
 
 ## What the trials bought
 
-Count physical lines with `git diff --numstat` from `cc27554f89` over the changed source and tests. The 38 files go from 28,768 to 28,770 lines, with 455 additions and 453 removals. The design record is separate. These local changes leave the week's overall source growth an open question.
+Count physical lines with `git diff --numstat` from `c5c3588780` over the changed source and tests. The 39 files go from 30,178 to 30,188 lines, with 509 additions and 499 removals. Files outside the test naming convention lose 67 lines. These include inline tests. The design record is separate. These local changes leave the week's overall source growth an open question.
 
 | Trial | Before | After | Reason to keep it |
 |---|---:|---:|---|
-| [Apple](1273.000-apple-feature-selection.plan.md) | 12,067 | 12,067 | The Mac selector loses 27 constant rows and still refuses a missing shared field. |
-| [Contract](1273.001-contract-checks.plan.md) | 5,473 | 5,457 | An optional source site loses its second initializer. One reader resolves a shadowed clipboard command. |
-| [Web](1273.002-web-runtime-selection.plan.md) | 4,043 | 4,056 | Three live decisions and two turn decisions have one definition each. All 26 published files agree. |
+| [Apple](1273.000-apple-feature-selection.plan.md) | 12,087 | 12,087 | The Mac selector loses 27 constant rows and still refuses a missing shared field. |
+| [Contract](1273.001-contract-checks.plan.md) | 5,478 | 5,462 | An optional source site loses its second initializer. One reader resolves a shadowed clipboard command. |
+| [Web](1273.002-web-runtime-selection.plan.md) | 4,046 | 4,059 | Three live decisions and two turn decisions have one definition each. All 26 published files agree. |
 | [Notes](1273.003-one-notes-journey.plan.md) | 1,440 | 1,451 | Six journeys run on both drivers. A separate case preserves their different direct-entry behavior. |
-| [Packages](1273.004-optional-package-boundaries.plan.md) | 5,745 | 5,739 | One lease check protects four hosts. A stale grant and a refused reply expose distinct failures. |
+| [Packages](1273.004-optional-package-boundaries.plan.md) | 7,127 | 7,129 | One lease check protects four hosts. A stale grant and a refused reply expose distinct failures. |
 
 Withdraw the terminal summary. Shop's repeated color warnings include different repairs. Keep the narrower source and admission changes. The structured Shop check has the same 108 findings and differs only in receipt time.
 

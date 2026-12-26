@@ -246,8 +246,8 @@ impl NativeWebViewHost {
             });
         }
         let outcome = self.run_operation(grants, operation, &args);
-        let elsewhere =
-            self.settle_through_door(door, coords, grants, ctx.request_id, &settled(&outcome))?;
+        let (outcome, woken) = door.settle_operation(coords, ctx.request_id, outcome);
+        let elsewhere = self.drain_woken(door, coords, grants, woken);
         outcome.map(|value| DoorCallOutcome::Settled(value, elsewhere))
     }
 
@@ -261,9 +261,9 @@ impl NativeWebViewHost {
         grants: &SessionGrants,
         request_id: u64,
         reply: &Result<Json, String>,
-    ) -> Result<Woken, DoorError> {
-        let woken = door.deliver_reply(coords, request_id, reply)?;
-        Ok(self.drain_woken(door, coords, grants, woken))
+    ) -> (Result<(), DoorError>, Woken) {
+        let (accepted, woken) = door.deliver_reply_waking(coords, request_id, reply);
+        (accepted, self.drain_woken(door, coords, grants, woken))
     }
 
     fn run_operation(
@@ -382,12 +382,5 @@ impl NativeWebViewHost {
     pub fn destroy(&mut self) {
         self.pages.clear();
         self.session.destroy();
-    }
-}
-
-fn settled(outcome: &Result<Json, DoorError>) -> Result<Json, String> {
-    match outcome {
-        Ok(v) => Ok(v.clone()),
-        Err(e) => Err(format!("{e:?}")),
     }
 }
