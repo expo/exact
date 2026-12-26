@@ -140,6 +140,12 @@ impl Cx {
         text.truncate(text.floor_char_boundary(MAX_DESCRIPTION_BYTES));
         self.link.describe(text);
     }
+    /// The host's text system, to keep and to draw characters with. Linux has one. Other hosts
+    /// and [`Stage`] refuse, and a surface can fall back to a [`Glyphs`] of its own.
+    pub fn glyphs(&self) -> Result<Box<dyn Glyphs>, Refusal> {
+        let glyphs = self.link.glyphs();
+        glyphs.ok_or_else(|| "This host has no glyphs for a surface yet. Bring a Glyphs.".into())
+    }
     /// A handle that any thread can keep to ask for a frame.
     pub fn waker(&self) -> Waker {
         self.waker.clone()

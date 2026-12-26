@@ -73,6 +73,7 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
     let desktop = exact_linux_api::Provider::Plain;
     let file = r#"button "Away" -exact-menu="file""#;
     let status = r#"button "Away" -exact-menu="status""#;
+    let canvas = r#"canvas surface=meter width=100 height=40"#;
     let page = r#"iframe "https://example.invalid/" sandbox="" height=200"#;
     for (provider, view, answer) in [
         (commands, file, ""),
@@ -91,7 +92,15 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
         (commands, status, "+reader", "`tray`"),
         (desktop, page, "", "`reader`"),
         (desktop, page, "+tray", "`reader`"),
+        (desktop, canvas, "+tray+reader", "`surfaces`"),
     ] {
+        let rows = if view == canvas {
+            r#","surfaces":{"meter":"meter::Meter"}"#
+        } else {
+            ""
+        };
+        let app = format!("{}{rows}}}", &app[..app.len() - 1]);
+        fs::write(root.join("app.json"), app).unwrap();
         let refused = build(provider, view, answer);
         let repair = format!("Install it again with the {feature} Cargo feature");
         assert!(refused.contains(&repair), "{refused}");

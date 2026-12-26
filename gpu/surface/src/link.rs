@@ -1,5 +1,5 @@
 use crate::steps::Steps;
-use crate::{Input, Refusal};
+use crate::{Glyphs, Input, Refusal};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -33,6 +33,8 @@ pub struct Link {
     passed: Arc<Mutex<Passed>>,
     /// Tells the host that a message waits.
     tell: Arc<dyn Fn() + Send + Sync>,
+    /// Opens the host's text system.
+    glyphs: Option<fn() -> Box<dyn Glyphs>>,
 }
 #[derive(Default)]
 struct Passed {
@@ -47,8 +49,19 @@ struct Passed {
 }
 impl Link {
     pub fn new(tell: Arc<dyn Fn() + Send + Sync>) -> Self {
-        let passed = Arc::default();
-        Self { passed, tell }
+        Self {
+            passed: Arc::default(),
+            tell,
+            glyphs: None,
+        }
+    }
+    /// Gives the surface the host's text system, for [`Cx::glyphs`](crate::Cx::glyphs).
+    pub fn with_glyphs(self, open: fn() -> Box<dyn Glyphs>) -> Self {
+        let glyphs = Some(open);
+        Self { glyphs, ..self }
+    }
+    pub(crate) fn glyphs(&self) -> Option<Box<dyn Glyphs>> {
+        self.glyphs.map(|open| open())
     }
     fn passed(&self) -> MutexGuard<'_, Passed> {
         self.passed.lock().unwrap_or_else(PoisonError::into_inner)
