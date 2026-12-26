@@ -149,9 +149,9 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus` and `hasDefinition` |
+| iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
 | Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush` |
-| macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus` and `hasDefinition` |
+| macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
@@ -482,6 +482,7 @@ calls and says what to use instead. On Linux, an app with collections or
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `readText` | none | `ClipboardText` | `clipboard.read` |
+| `hasProbableWebURL` | none | `bool` | `clipboard.read` |
 | `writeText` | `text: string` | none | `clipboard.write` |
 | `writeHtml` | `html: string`, `text: string?` | `string` | `clipboard.write` |
 | `writeUrl` | `url: string`, `title: string?` | none | `clipboard.write` |
@@ -576,6 +577,42 @@ component App:
 
 #### Show Paste only when it can paste
 
+On iOS and macOS, `hasProbableWebURL` says whether the clipboard probably
+holds a web address. It returns no text, needs no press, and the system shows
+the person nothing. Ask when a menu opens, to offer a paste only for an
+address:
+
+```contract
+use hasProbableWebURL, readText, ClipboardText from "@exact/clipboard"
+
+component App:
+  state open = false
+  mutation linked as shape bool
+  mutation pasted as shape ClipboardText
+  derive offer = open && !pending(linked) && (linked ?? false)
+  derive address = match pasted { case some(c) => c.text ?? "", case none => "" }
+  action menu:
+    if !open:
+      send linked = hasProbableWebURL()
+    open = !open
+  action paste:
+    open = false
+    send pasted = readText()
+  view:
+    column:
+      button "Import" press=menu
+      if offer:
+        button "Paste Article" press=paste
+      if address != "":
+        text (address.startsWith("https://") ? address : "This is not a web address")
+```
+
+The answer is true for text that starts with, or contains, an address, also
+without `https://`, and for a copied link that has no text. A `mailto:`
+address counts too. The clipboard can change before the person chooses to
+paste, so check the text that `readText` returns. On Android, Windows and the
+web, always offer to paste.
+
 On Linux, `clipboardKinds` tells an app what the clipboard holds without
 reading it. It has four bools: `text`, `url`, `html` and `image`. `url` is
 also true for copied files. The values follow the clipboard while the window
@@ -602,7 +639,9 @@ In [`exact test`](../docs/site/pages/testing.md), `readText` returns what the
 app copied with `writeText` or `copyText`, and never the computer's clipboard.
 A test does not check for a press, so a timer's call succeeds there too.
 To stand for text from another app, use
-`answer call "readText" with {"text":"https://example.org"}`.
+`answer call "readText" with {"text":"https://example.org"}`. A test that
+calls `hasProbableWebURL` must answer it, as in
+`answer call "hasProbableWebURL" with true`.
 
 ### `@exact/contacts`
 
