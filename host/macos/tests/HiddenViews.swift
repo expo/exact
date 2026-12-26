@@ -339,6 +339,8 @@ enum SceneNativeEvent: UInt32 {
   case hoverleave = 8
 }
 
+struct MacHoverRun { let element: UInt32 }
+func macHoverRun(_: NSView, _: NSPoint) -> MacHoverRun? { nil }
 func macHoverControlNode(_ view: NSView) -> UInt32? { nil }
 @MainActor func macScrollIsLive(_ view: NSView) -> Bool {
   (view as? SceneScrollView)?.isLiveScrolling == true

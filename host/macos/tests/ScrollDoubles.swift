@@ -285,6 +285,8 @@ func snapshotEffectRow(_ s: Snapshot, _ id: UInt32) -> HoverEffect? { nil }
 @MainActor func macScrollDocumentContainer(_ view: NSView) -> NSView? {
   (view as? SceneScrollView)?.flippedDoc
 }
+struct MacHoverRun { let element: UInt32 }
+func macHoverRun(_: NSView, _: NSPoint) -> MacHoverRun? { nil }
 func macHoverControlNode(_ view: NSView) -> UInt32? { nil }
 func macReadingOrder(_: SessionView?, _ sorted: [NSAccessibilityElementProtocol]?)
   -> [NSAccessibilityElementProtocol]?
