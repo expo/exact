@@ -30,6 +30,7 @@ component App:
   resource near = stock(size) when open as shape Stock else empty()
   resource rest = stock("rest") when open && wide as shape Stock else empty()
   resource small = stock("small") when open && !wide as shape Stock else empty()
+  resource sizes = stock(id) for id in (!open ? [] : wide ? ["large", "wide"] : ["slim"]) as shape Stock
   state units = "EUR" persist
   resource offer = stock(units) when open as shape Stock else empty()
   state ticks = 0
@@ -54,6 +55,7 @@ component App:
         text (current(offer) ? `offer ${units}` : "asking") testId="offer"
         text (pending(near) ? "near" : `near ${near.left}`) testId="near"
         text (current(small) ? "small" : "not small") testId="small"
+        text `${sizes.length} sizes` testId="sizes"
         text (pending(rest) ? "rest" : `rest ${rest.left}`) testId="rest"
         button press=dollars testId="dollars":
           text "Dollars"

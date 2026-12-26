@@ -391,20 +391,10 @@ fn needs_browser(plan: &Plan, resource: &exact_plan::ResourcesRow) -> bool {
     if let Some((list, key)) = plan.resource_each(resource) {
         codes.extend([list, key]);
     }
-    let mut slots = BTreeSet::new();
-    while let Some(code) = codes.pop() {
-        for read in crate::active::walk(plan, vec![code]) {
-            let id = read.args[0] as usize;
-            if crate::active::reads_resource(read.op) {
-                if crate::resource::sources::platform(plan, &plan.resources[id]) {
-                    return true;
-                }
-            } else if read.op == exact_plan::Opcode::LoadSlot && slots.insert(id) {
-                codes.extend(Some(plan.slots[id].init).filter(|init| init.len != 0));
-            }
-        }
-    }
-    false
+    crate::active::walk(plan, codes).iter().any(|read| {
+        crate::active::reads_resource(read.op)
+            && crate::resource::sources::platform(plan, &plan.resources[read.args[0] as usize])
+    })
 }
 
 enum Policy {
@@ -420,7 +410,7 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, interactive: bool) ->
         return Policy::Refuse(why.into());
     }
     // The published page already shows all of it, and has nothing to fetch.
-    if interactive && plan.resources.is_empty() {
+    if interactive && !crate::request_answers::has_data(plan) {
         return Policy::Shell;
     }
     // Launch includes the implicit root and every background tab. A redirect
@@ -451,11 +441,19 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, interactive: bool) ->
             }
         }
     }
+    // A state can start from a persisted one.
+    let mut seen = BTreeSet::new();
+    let mut reads = crate::active::walk(plan, predicates);
     let mut inputs = BTreeSet::new();
-    for read in crate::active::walk(plan, predicates) {
+    while let Some(read) = reads.pop() {
         let id = read.args[0] as usize;
-        if read.op == exact_plan::Opcode::LoadSlot && plan.slots[id].persist {
-            return Policy::Shell;
+        if read.op == exact_plan::Opcode::LoadSlot && seen.insert(id) {
+            if plan.slots[id].persist {
+                return Policy::Shell;
+            }
+            if plan.slots[id].init.len != 0 {
+                reads.extend(crate::active::walk(plan, vec![plan.slots[id].init]));
+            }
         }
         if crate::active::reads_resource(read.op) {
             let resource = &plan.resources[id];

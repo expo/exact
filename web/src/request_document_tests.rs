@@ -453,9 +453,57 @@ fn a_page_that_reads_the_window_the_clock_kept_state_and_a_timer_starts_like_the
     }
     // The published view is narrow, so nothing asked for `rest`. Only the browser knows whether it
     // needs `small`.
-    let names = ["near", "small"].map(str::to_owned);
+    let names = ["near", "sizes", "small"].map(str::to_owned);
     assert_eq!(page.left_out, BTreeSet::from(names));
     assert!(data(&page.html).0.contains("data-exact-rest"));
+}
+
+#[test]
+fn a_guard_that_starts_from_kept_state_keeps_the_published_page() {
+    let guarded = |persist: &str| {
+        let states = format!("  state signed = true{persist}\n  state allowed = signed\n");
+        replaced(&[
+            (
+                "render=request\n",
+                "render=request:\n      when allowed else redirect shop\n",
+            ),
+            ("  action again", &format!("{states}  action again")),
+        ])
+    };
+    let asked = |source: &str| {
+        render_interactive(&server(source), "/products/7", LIMITS, |get| {
+            Ok(Upstream {
+                status: 200,
+                headers: vec![],
+                body: Cursor::new(answer(get.url).into_bytes()),
+            })
+        })
+    };
+    assert_eq!(asked(&guarded("")).unwrap().status, 200);
+    assert!(asked(&guarded(" persist")).is_none());
+}
+
+/// There is nothing to fetch, so the published page is complete.
+#[test]
+fn an_app_with_only_the_facts_of_the_browser_keeps_its_page_and_script() {
+    let source = r#"
+routes nav:
+  shop "/" render=build:
+    product "/products/:id" render=request
+component App:
+  resource local = exactTime()
+  view:
+    text local.timeZone
+"#;
+    let page = render_interactive(&server(source), "/products/7", LIMITS, |_| {
+        panic!("no request") as io::Result<Upstream<Cursor<Vec<u8>>>>
+    });
+    assert!(page.is_none());
+    let plan = contract::compile(source).unwrap();
+    assert!(!crate::request_answers::enabled(
+        &Plan::new(&plan),
+        &Census::default()
+    ));
 }
 
 #[test]

@@ -313,10 +313,10 @@ fn publish_request_adoption() {
             })
             .unwrap();
             assert_eq!((answer.status, &answer.refusal), (200, &None));
-            // The browser asks for the two resources that depend on the window.
+            // The browser asks for the three resources that depend on the window.
             assert_eq!(
                 answer.left_out.len(),
-                left_out + 2 * usize::from(name == "platform")
+                left_out + 3 * usize::from(name == "platform")
             );
             assert!(!answer.html.contains("internal detail"));
             fs::write(out.join(format!("{name}-{page}.html")), answer.html).unwrap();
