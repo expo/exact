@@ -53,6 +53,8 @@ final class SessionView: SessionViewBase {
   var liveRegions = MacLiveRegions()
   var defaultFocus = MacDefaultFocus()
   var accessActions = MacAccessActions()
+  var accessDetails = MacAccessDetails()
+  var spokenText = MacSpokenText()
   var hoverPath = MacHoverPath()
   var currentCursor: NSCursor = .arrow
   let pointerInput = AppPointerInput()
@@ -515,6 +517,8 @@ final class SessionView: SessionViewBase {
         if accepted {
           liveRegions.applied(self, revision)
           accessActions.applied(self, revision)
+          accessDetails.applied(self, revision)
+          spokenText.applied(self)
           defaultFocus.offer(self)
           scrollGeometry.schedule(self)
           drainAppHostCommands(self, session, ack)

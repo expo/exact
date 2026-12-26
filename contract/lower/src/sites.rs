@@ -166,6 +166,10 @@ pub struct Sites {
     pub textarea_dismissal: Option<Span>,
     /// First element suggested to a window's screen reader.
     pub default_focus: Option<Span>,
+    /// First text that says how a screen reader reads its words.
+    pub speak_as: Option<Span>,
+    /// First element whose details a screen reader offers on demand.
+    pub access_details: Option<Span>,
     /// First slider whose fill starts at a neutral value.
     pub neutral_value: Option<Span>,
     /// First range drawn as a stepper.

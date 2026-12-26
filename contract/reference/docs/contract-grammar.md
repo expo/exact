@@ -588,6 +588,10 @@ A role expression can have several results. At least one must allow the attribut
 
 `aria-actions` takes the literal ids of one or more buttons, separated by spaces. Each is a `button` with `press` in the same component. Use the attribute on a `text`, a `button`, a `link` or an element with a widget role. iOS, macOS and Android offer each press as an accessibility action on that element, the web writes the attribute, and the other targets refuse it.
 
+`aria-details` takes the literal ids of one or more `dl` elements in the same component, separated by spaces. It goes on the same elements and on a box with `role="group" a11y-merge=true`, which also takes `aria-actions`. iOS and macOS offer each term with its description on demand, the web writes the attribute, and the other targets refuse it.
+
+`speak-as` on a `text`, or on a `text` inside one, takes `"spell-out"`, `"literal-punctuation"` or `"normal"`. iOS and macOS tell the screen reader, the web writes the CSS property, and the other targets refuse it.
+
 ## Authored tests
 
 `app.test.contract` holds the tests and [properties](#properties) of the app beside it.

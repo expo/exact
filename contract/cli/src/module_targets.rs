@@ -199,44 +199,64 @@ pub fn check_plan_target(
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
-/// What only the UIKit and AppKit hosts draw.
+/// What the UIKit and AppKit hosts do, some of it also in a browser.
 pub(crate) struct AppleOnly {
+    web: bool,
     used: fn(&Plan) -> bool,
     pub(crate) site: fn(&contract_lower::Sites) -> Option<Span>,
     /// What another target does, and the remedy.
     message: &'static str,
 }
 
-pub(crate) const APPLE_ONLY: [AppleOnly; 4] = [
+pub(crate) const APPLE_ONLY: [AppleOnly; 6] = [
     AppleOnly {
+        web: false,
         used: exact_core_plan::button_role,
         site: |sites| sites.button_role,
         message: "has no system toolbar buttons. Remove `-exact-button-role` and give the button a title",
     },
     AppleOnly {
+        web: false,
         used: exact_core_plan::default_focus,
         site: |sites| sites.default_focus,
         message: "cannot suggest where a screen reader starts. Remove `-exact-accessibility-default-focus`",
     },
     AppleOnly {
+        web: false,
         used: exact_core_plan::slider_neutral,
         site: |sites| sites.neutral_value,
         message: "fills a slider from `min`. Remove `-exact-neutral-value`",
     },
     AppleOnly {
+        web: false,
         used: exact_core_plan::needs_stepper,
         site: |sites| sites.stepper,
         message: "has no native stepper. Remove `appearance=\"-exact-stepper\"` to show a slider",
+    },
+    AppleOnly {
+        web: true,
+        used: exact_core_plan::speak_as,
+        site: |sites| sites.speak_as,
+        message: "cannot say how a screen reader reads a text. Remove `speak-as`",
+    },
+    AppleOnly {
+        web: true,
+        used: exact_core_plan::access_details,
+        site: |sites| sites.access_details,
+        message: "cannot offer a list as the details of an element. Remove `aria-details`, and keep the list where a screen reader reaches it",
     },
 ];
 
 impl AppleOnly {
     pub(crate) fn refusal(&self, target: &str, span: Span) -> Option<CompileError> {
-        (!matches!(target, "ios" | "macos")).then(|| {
-            let message = format!(
-                "`{target}` {}, or use it in an iOS or macOS entry.",
-                self.message
-            );
+        let supported = matches!(target, "ios" | "macos") || self.web && target == "web";
+        (!supported).then(|| {
+            let entries = if self.web {
+                "an iOS, macOS or web"
+            } else {
+                "an iOS or macOS"
+            };
+            let message = format!("`{target}` {}, or use it in {entries} entry.", self.message);
             contract_lower::LowerError {
                 id: "lower-attr-tag",
                 span,

@@ -90,6 +90,19 @@ fn access_actions() {
 }
 
 #[test]
+#[ignore = "reads the speech and the details of elements in an AppKit window as they change"]
+fn spoken_details() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "SpokenDetails",
+            include_str!("spoken-details.contract"),
+            include_str!("SpokenDetailsWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "adjusts the app's own spinbutton in an AppKit window as VoiceOver does"]
 fn own_spinbutton() {
     for worker in [false, true] {
