@@ -16,18 +16,24 @@ struct ReaderNetwork {
     private var reached = Set<Int>()
 
     init() {
-      for _ in roads {
+      while sockets.count < roads.count {
         let stream = socket(AF_INET, SOCK_STREAM, 0)
         let datagram = socket(AF_INET, SOCK_DGRAM, 0)
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_addr.s_addr = inet_addr("127.0.0.1")
         var size = socklen_t(MemoryLayout<sockaddr_in>.size)
-        withUnsafeMutablePointer(to: &address) {
+        let free = withUnsafeMutablePointer(to: &address) {
           $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
             precondition(bind(stream, $0, size) == 0 && getsockname(stream, $0, &size) == 0)
-            precondition(bind(datagram, $0, size) == 0 && listen(stream, 8) == 0)
+            return bind(datagram, $0, size) == 0
           }
+        }
+        // Another process can hold the same port for datagrams.
+        guard free, listen(stream, 8) == 0 else {
+          close(stream)
+          close(datagram)
+          continue
         }
         sockets.append([stream, datagram])
         ports.append(UInt16(bigEndian: address.sin_port))
@@ -48,11 +54,10 @@ struct ReaderNetwork {
     """
     <meta http-equiv="Content-Security-Policy" content="frame-src 'none'">
     <body><script>
-      const ports = \(ports), peers = [];
-      function call(road, view) {
-        const peer = new view.RTCPeerConnection(
-          { iceServers: [{ urls: "stun:127.0.0.1:" + ports[road] }] });
-        peers.push(peer);
+      const ports = \(ports);
+      function call(port, view) {
+        const server = { urls: "stun:127.0.0.1:" + port };
+        self.peer = new view.RTCPeerConnection({ iceServers: [server] });
         peer.createDataChannel("x");
         peer.setLocalDescription();
       }
@@ -63,10 +68,10 @@ struct ReaderNetwork {
       };
       const url = road => `http://127.0.0.1:${ports[road]}/`;
       [
-        () => call(0, window),
-        () => call(1, child({})),
-        () => call(2, child({ src: "data:,Refused" })),
-        () => child({ src: "javascript:parent.call(3, self)" }),
+        () => call(ports[0], window),
+        () => call(ports[1], child({})),
+        () => call(ports[2], child({ src: "data:,Refused" })),
+        () => child({ src: `javascript:(${call})(${ports[3]}, self)` }),
         () => fetch(url(4)).catch(() => 0),
         () => navigator.sendBeacon(url(5), "x"),
         () => { new Image().src = url(6); },
@@ -77,7 +82,7 @@ struct ReaderNetwork {
           document.head.append(hint);
         },
       ].forEach(road => { try { road() } catch {} });
-      parent.postMessage("asked", "*");
+      parent.postMessage("secure context: " + isSecureContext, "*");
     </script>
     """
   }
@@ -96,17 +101,19 @@ struct ReaderNetwork {
 
     let closed = Server()
     let open = Server()
-    var asked = false
+    var said: String?
     reader.present(
       session: 1, node: 1, generation: 1, document: .max,
       source: "data:text/html;base64," + Data(document(closed.ports).utf8).base64EncodedString(),
       width: 200, policy: { true }, resized: { _, _ in true },
       receive: {
-        asked = $0 == "asked"
+        said = $0
         return true
       },
       csp: CommandLine.arguments[1], rules: CommandLine.arguments[2])
-    guard await wait({ asked }) else { fatalError("the document did not run") }
+    guard await wait({ said != nil }) else { fatalError("the document did not run") }
+    // A secure context has more interfaces, and some of them reach the network.
+    guard said == "secure context: false" else { fatalError(said!) }
 
     // The same document, later and without the reader, reaches every port.
     let plain = WKWebView(frame: reader.frame)

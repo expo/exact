@@ -839,7 +839,7 @@ extension WKWebView {
           let address = URL(string: ExactWebViewNavigationGate.scripted)!
           let headers = [
             "Content-Type": "text/html; charset=utf-8",
-            "Content-Security-Policy": csp + "; sandbox allow-scripts",
+            "Content-Security-Policy": "sandbox allow-scripts; " + csp,
           ]
           view.loadSimulatedRequest(
             URLRequest(url: address),

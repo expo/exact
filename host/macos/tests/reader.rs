@@ -389,8 +389,9 @@ fn seeded_a_document_with_scripts_reaches_no_network() {
     for fault in [
         ("delete window.RTCPeerConnection;", ""),
         // A child frame whose own load is refused keeps the constructor.
-        ("; sandbox allow-scripts", ""),
+        ("sandbox allow-scripts; ", ""),
         ("config.userContentController.add(list)", ""),
+        ("\"exact:document\"", "\"about:blank\""),
     ] {
         assert!(!run_reader(program, &[], fault), "{fault:?}");
     }
