@@ -54,6 +54,6 @@ fn main() -> Result<(), String> {
 
 Each `Frames` has a session of its own, so one program can hold several. A `Frames` stays on the thread that opened it.
 
-Frames draw boxes, text, images and buttons, and animate `opacity`, `translate` and `background-color`. `translate` moves in whole layout pixels, and the edges and round corners of boxes are not smoothed. `open` refuses anything else by name: scrolling, text fields, dialogs, `scale`, `rotate`, `persist` and native modules, for example.
+Frames draw boxes, text, images and buttons, and animate `opacity`, `translate` and `background-color`. `translate` moves in whole layout pixels, and the edges and round corners of boxes are not smoothed. `open` refuses anything else by name: scrolling, text fields, dialogs, `scale`, `rotate`, `persist` and native modules, for example. A `transition` names the properties that it moves, because a frame cannot animate `all` of them. A press on a link to another site does nothing.
 
 The CPU draws the picture, so a program that composites on a GPU uploads it. With a 900 by 140 pixel caption over a clear 1920 by 1080 frame, a step in which one number changes takes about 0.7 ms on one core of a laptop processor, and a step in which nothing changes takes less than 0.01 ms.

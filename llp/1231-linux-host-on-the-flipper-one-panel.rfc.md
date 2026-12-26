@@ -105,12 +105,16 @@ These are the system interface's own rules, from its guide to writing an app (`d
       plan and is read from there. The painter takes the sampled opacity,
       background and offset as effects of the node, and rounds the offset to
       whole layout pixels.
+    - Keyframes take the colour scheme of their node. A node that is not
+      displayed leaves the engine, so its motion starts afresh when it is
+      shown, as in CSS.
     - Pango measures and draws the text with the code that the desktop window
       uses. Glyphs have grey edges, because subpixel edges are wrong over a
       clear ground.
     - Opening refuses by name what a frame would leave out: scrolling,
-      fields, dialogs, `scale`, `rotate`, settings, native modules and
-      sources that only a host with a window answers, such as `exactTime()`.
+      fields, dialogs, `scale`, `rotate`, motion of any property but the
+      three that it samples, settings, native modules and sources that only a
+      host with a window answers, such as `exactTime()`.
   - A caller can stage into pixels retired by an earlier presentation. The painter resets every pixel to the display ground before drawing. Only a successful handoff releases the preceding frame's storage for reuse, so a refused frame leaves the displayed pixels and input targets intact.
   - Keys are aimed at the frame presented: a control the session has mounted and the display has not yet shown takes none (`1231/shown`).
   - Timers use the engine's deadlines: the host lends its clock, sleeps until the armed deadline, and posts the wake.
