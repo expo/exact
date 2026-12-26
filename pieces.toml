@@ -4892,6 +4892,7 @@ grow = [
   [2, "Name the persisted state whose saved value was not read, and why, in the page's console or the device's log (LLP 1172.009 E9)."],
   [6, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
   [44, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
+  [4, "Tell an Android app that its native call failed. Since 5d41657e66e, an Android app heard nothing when a call to a native module failed: `failure(...)` stayed empty and the screen showed no error, for example after a refused permission or without a network."],
 ]
 
 [[piece]]
