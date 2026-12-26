@@ -94,6 +94,8 @@ public class Paint {
         strike = value;
     }
 
+    public void setTextSize(float size) {}
+
     public void setColor(int color) {
         this.color = color;
     }

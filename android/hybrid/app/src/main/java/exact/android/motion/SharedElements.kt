@@ -5,8 +5,6 @@ import android.graphics.Canvas
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.min
 
 internal const val SHARED_ELEMENTS = true
 
@@ -90,10 +88,15 @@ internal class SharedElements {
         }
         prune(scene)
         for ((id, from) in starts) fly(scene, checkNotNull(scene.nodeById(id)), from)
-        if (held != null && flying) view?.letGoOfPage()
-        held = null
         leaving.clear()
         pictures.keys.retainAll(names.values.toSet())
+    }
+
+    /** Once the boxes have begun to move, forget the flights that had nothing to animate. */
+    fun settle(scene: SceneState) {
+        prune(scene)
+        if (held != null && flying) view?.letGoOfPage()
+        held = null
     }
 
     /** Forget the flights that have ended or whose element no longer shows its name. */
@@ -107,14 +110,15 @@ internal class SharedElements {
     private fun fly(scene: SceneState, node: SceneNode, from: Look) {
         val to = look(scene, node.id) ?: return
         if (!scene.isCanvasOnly(node)) return
-        val flight = Flight(node.shownX + from.x - to.x, node.shownY + from.y - to.y, from)
+        val start = if (node.kind == KIND_TEXT && scene.layoutMotion.hasTransition(node.id)) node.leadingAt(from) else from
+        val flight = Flight(node.shownX + start.x - to.x, node.shownY + start.y - to.y, start)
         flights[node.id] = flight
-        scene.layoutMotion.fly(node, flight.x, flight.y, from.width, from.height, EASE)
+        scene.layoutMotion.fly(node, flight.x, flight.y, start.width, start.height, EASE)
     }
 
     /** End every flight at once. */
     fun land(scene: SceneState) {
-        for (id in flights.keys) scene.layoutMotion.remove(id)
+        for (id in flights.keys) scene.layoutMotion.land(id)
         flights.clear()
     }
 
@@ -185,6 +189,12 @@ internal class SharedElements {
 
 private fun SceneNode.radii() = floatArrayOf(radiusTL, radiusTR, radiusBR, radiusBL)
 
+/** The element as it is laid out, with the middle of its leading edge where the other one had it. */
+private fun SceneNode.leadingAt(other: Look): Look {
+    val left = if (flags and FLAG_LAYOUT_RTL != 0) other.x + other.width - width else other.x
+    return Look(left, other.y + (other.height - height) / 2, width, height, radii(), bgColor)
+}
+
 private fun SceneNode.wear(radii: FloatArray, background: Int) {
     radiusTL = radii[0]
     radiusTR = radii[1]
@@ -217,15 +227,6 @@ private fun mix(from: Int, to: Int, part: Float): Int {
     return (Math.round(a + b) shl 24) or channel(16) or channel(8) or channel(0)
 }
 
-private inline fun SceneState.anyAbove(node: SceneNode, test: (SceneNode) -> Boolean): Boolean {
-    var at: SceneNode? = node
-    while (at != null) {
-        if (test(at)) return true
-        at = nodeById(at.parentId)
-    }
-    return false
-}
-
 /** Whether the element belongs to a page in view. A dialog has a window of its own. */
 private fun SceneState.isPresented(node: SceneNode) = !anyAbove(node) { it.isCovered || it.isDialogRoot }
 
@@ -233,39 +234,4 @@ private fun SceneState.isPresented(node: SceneNode) = !anyAbove(node) { it.isCov
 private fun SceneState.isCanvasOnly(node: SceneNode): Boolean = when (node.kind) {
     KIND_FIELD, KIND_VIDEO, KIND_FRAME, KIND_NATIVE_VIEW -> false
     else -> !(NATIVE_CONTROLS && node.nativeControl) && node.children.all { id -> nodeById(id)?.let(::isCanvasOnly) != false }
-}
-
-/** The top left corner of the element in the window, in dp. */
-private fun SceneState.origin(node: SceneNode): FloatArray {
-    var x = 0f
-    var y = 0f
-    anyAbove(node) {
-        if (it !== node && it.isScrollable) {
-            x -= it.scrollX
-            y -= shownScrollY(it)
-        }
-        x += it.shownX + transforms.dx(it) + (columnOf(it.id)?.colX ?: 0f)
-        y += it.shownY + transforms.dy(it)
-        false
-    }
-    return floatArrayOf(x, y)
-}
-
-/** Whether the boxes that clip the element leave any of it in view. */
-private fun SceneState.isInView(node: SceneNode, x: Float, y: Float): Boolean {
-    var left = x
-    var top = y
-    var right = x + node.shownWidth
-    var bottom = y + node.shownHeight
-    anyAbove(node) {
-        if (it !== node && (it.isScrollable || it.clipEnabled || it.parentId == 0)) {
-            val (boxX, boxY) = origin(it)
-            left = max(left, boxX)
-            top = max(top, boxY)
-            right = min(right, boxX + it.shownWidth)
-            bottom = min(bottom, boxY + it.shownHeight)
-        }
-        false
-    }
-    return right - left >= 1f && bottom - top >= 1f
 }

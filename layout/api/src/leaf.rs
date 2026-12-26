@@ -460,8 +460,8 @@ impl LeafConstraints {
         } else {
             resolve_axis(style.size)?
         };
-        let mut min = if (style.min_size[0] == LengthValue::Auto || style.min_size[0].is_zero_px())
-            && (style.min_size[1] == LengthValue::Auto || style.min_size[1].is_zero_px())
+        let mut min = if (style.min_size[0].is_auto() || style.min_size[0].is_zero_px())
+            && (style.min_size[1].is_auto() || style.min_size[1].is_zero_px())
         {
             [ZERO; 2]
         } else {
@@ -1025,7 +1025,7 @@ fn answer_complex(
         let mut size = known;
         let mut grows = [false; 2];
         if size == [None; 2] && !space.ignore_own_size[0] {
-            if style.min_size[1] != LengthValue::Auto {
+            if !style.min_size[1].is_auto() {
                 min[0] = clamp_bounds(0, min, max, transfer(1, min[1])?);
             }
             if max[1] != U::MAX {

@@ -47,9 +47,39 @@ macro_rules! id_types {
 pub(crate) use id_types;
 
 id_types! {
-    SpaceId: u32, FragmentId: u32, LinesId: u32,
-    ExclusionSpaceId: u32, BreakTokenId: u32, BreakRules: u32,
-    Epoch: u64, EnvRevision: u64, EstimateRevision: u64, Definite: bool,
+    SpaceName: u32, FragmentId: u32, LinesId: u32,
+    BreakRules: u32,
+    Epoch: u64, EnvRevision: u64, Definite: bool,
+}
+macro_rules! small_ids {
+    ($($name:ident),+ $(,)?) => {
+        $(
+            /// An `Option` of one is as small as it is.
+            #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+            pub struct $name(core::num::NonZeroU32);
+            impl $name {
+                #[inline(always)]
+                pub fn new(id: u32) -> Self {
+                    Self(core::num::NonZeroU32::new(id + 1).expect("ids exhausted"))
+                }
+                #[inline(always)]
+                pub fn get(self) -> u32 {
+                    self.0.get() - 1
+                }
+            }
+        )+
+    };
+}
+small_ids! { ExclusionSpaceId, BreakTokenId }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EstimateRevision(core::num::NonZeroU64);
+impl EstimateRevision {
+    pub fn new(serial: u64) -> Self {
+        Self(core::num::NonZeroU64::new(serial + 1).expect("serials exhausted"))
+    }
+    pub fn get(self) -> u64 {
+        self.0.get() - 1
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

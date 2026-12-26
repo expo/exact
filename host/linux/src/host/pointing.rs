@@ -110,7 +110,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         self.hit(x, y).filter(|_| free)
     }
 
-    fn bar_at(&self, x: f32, y: f32) -> Option<(u32, Axis, crate::bars::Bar)> {
+    pub(super) fn bar_at(&self, x: f32, y: f32) -> Option<(u32, Axis, crate::bars::Bar)> {
         let (px, py) = (x.floor() as i32, y.floor() as i32);
         let under = self.ports_at(px, py);
         let top = under.clone().next_back()?.node;
@@ -151,6 +151,12 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             self.travel(node, axis, by);
         }
         true
+    }
+
+    /// Whether the pointer holds a scroll bar.
+    #[cfg(feature = "pointer-events")]
+    pub(super) fn gripping(&self) -> bool {
+        self.pointing.grip.is_some()
     }
 
     /// A released bar rests on a snap position, when its scroller has some.

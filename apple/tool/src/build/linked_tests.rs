@@ -176,6 +176,31 @@ fn an_icon_in_a_skipped_folder_is_an_input() {
 }
 
 #[test]
+fn an_edited_widget_is_an_input_and_the_app_beside_it_is_not() {
+    let app = tempfile::tempdir().unwrap();
+    let manifest = serde_json::json!({
+        "app": {"id": "example.card", "name": "Card"},
+        "widgets": [{"kind": "card", "families": ["systemSmall"], "component": "Card",
+            "props": "Props", "refresh": "card", "preview": {"title": "Card"}}]
+    });
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    let plans = |widget: &str, screen: &str| {
+        let source = format!(
+            "component Card\n  props\n    title: string\n  view\n    text title{widget}\ntype Props = {{ title: string }}\ncomponent App\n  view\n    text \"{screen}\"\n"
+        );
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        let manifest = contract::Manifest::read(app.path()).unwrap();
+        let mut inputs = Digests::new();
+        widget_plans(app.path(), &manifest, &mut inputs).unwrap();
+        inputs
+    };
+    let first = plans("", "One");
+    assert_eq!(first.keys().collect::<Vec<_>>(), ["the widget card"]);
+    assert_eq!(first, plans("", "Two"));
+    assert_ne!(first, plans(" font-weight=700", "Two"));
+}
+
+#[test]
 fn an_app_whose_link_reads_further_is_linked_each_time() {
     let part = |further: Further, own: &core_product::Selected, manifest: serde_json::Value| {
         further.part(own, &manifest, &[])

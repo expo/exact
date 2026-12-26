@@ -9978,7 +9978,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-ts-tools-missing`
 
 ```text
-TypeScript native driver unavailable; set `EXACT_TS_TOOLS_DIR` to the directory containing bin/exact-ts-build
+This build compiles app.ts with exact-ts-build, which is not installed. Run this from the clone: cargo install --locked --path js/ts-build --root "…"
 ```
 
 ### `contract-types`
@@ -11872,6 +11872,12 @@ invalid refresh signature: …
 invalid snapshot plan: …
 ```
 
+### `snapshot-family`
+
+```text
+widget …: `accessoryCorner` is a family of the watch; move it to `watchFamilies`
+```
+
 ### `snapshot-gradient`
 
 ```text
@@ -12036,6 +12042,13 @@ a snapshot image cannot fetch; the refresh must download it into the app group, 
 
 ```text
 a snapshot has no timer or `every`; return dated entries from the refresh function and use `time` for ticking text
+```
+
+### `snapshot-undrawn`
+
+```text
+the iPhone widget does not draw `…`; …
+the iPhone widget draws a `text` in one style; put the pieces beside each other in a `row`
 ```
 
 ### `snapshot-value`

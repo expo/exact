@@ -610,6 +610,7 @@ fn each_box_feature_ships_only_its_own_reader() {
         ("paint/ImageBlur.kt", "ImageBlurStub.kt"),
         ("keyframes/Keyframes.kt", "KeyframesStub.kt"),
         ("hover/HoverLook.kt", "HoverLookStub.kt"),
+        ("motion/ExitMotion.kt", "ExitMotionStub.kt"),
     ];
     for (style, selected) in [
         ("", None),
@@ -639,6 +640,10 @@ fn each_box_feature_ships_only_its_own_reader() {
         (
             " padding=8 background-color=\"red\":\n      :hover:\n        outline=\"1px solid red\"",
             None,
+        ),
+        (
+            " -exact-exit-animation=\"hide 200ms\"\n\nkeyframes hide:\n  to opacity=0",
+            Some(7),
         ),
     ] {
         let body = format!("button \"Add\"{style}");

@@ -180,13 +180,13 @@ fn try_answer_cold_block_inner(
     let shrink_to_fit = s.position == Position::Static
         && sp.fixed[0].is_none()
         && sp.available[0] == Available::MaxContent
-        && s.size[0] == LengthValue::Auto
+        && s.size[0].is_auto()
         && info.deps.percentage[0] == 0
         && info.deps.calc[0] == 0;
     if s.position == Position::Static
         && sp.fixed[0].is_none()
         && !matches!(sp.available[0], Available::Definite(_))
-        && s.size[0] == LengthValue::Auto
+        && s.size[0].is_auto()
         && !shrink_to_fit
     {
         return None;
@@ -302,7 +302,8 @@ fn try_answer_cold_block_inner(
     let mut can_bookmark = kids.len() > 1
         && rec_obs
         && !shrink_to_fit
-        && super::resume::container(&metrics, s, sp, separate);
+        && (super::resume::container(&metrics, s, sp, separate)
+            || super::resume::scroll_container(tree, node, &metrics, s, sp));
 
     let mut leading = sp.margin_strut;
     let mut resolved_leading = sum(leading);
@@ -440,7 +441,9 @@ fn try_answer_cold_block_inner(
             flow_offset
         };
         if can_bookmark {
-            can_bookmark = super::resume::child_style_ok(cs)
+            let scrolls = scroll_port.is_some();
+            can_bookmark = super::resume::reusable_row(cs, scrolls)
+                && (!scrolls || super::resume::independent_height(tree, ch, cs, false))
                 && super::resume::child_fits(&child, m, flow_offset.x, inner_w, metrics.start.x);
         }
         if rec_obs && !(keeps_run && reused.is_ok_and(|(_, in_slot)| in_slot)) {
@@ -551,6 +554,7 @@ fn try_answer_cold_block_inner(
     if scroll_port.is_some() {
         budget.layout_work.scroll_rectangles += content.visits();
     }
+    let rows = (can_bookmark && scroll_port.is_some()).then_some((content, baselines));
     let (scroll, overflow) = content.finish_box(s, size, [false, false]);
 
     budget.charge((total_kids as u32) * 3 + 3);
@@ -579,7 +583,9 @@ fn try_answer_cold_block_inner(
     let id = ctx.arena.insert_box(key, sp, info, frag);
     if rec_obs {
         cold.set_last_serial(my_serial);
-        if can_bookmark {
+        if let Some((content, baselines)) = rows {
+            cold.record_scroll_bookmark(node, id, my_serial, content, baselines);
+        } else if can_bookmark {
             cold.record_bookmark(node, id, my_serial);
         }
     }

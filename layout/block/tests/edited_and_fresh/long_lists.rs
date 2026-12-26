@@ -72,7 +72,7 @@ fn a_row_that_grows_after_a_contained_edit_does_not_lay_out_the_others() {
         words(5, 60),
     ];
     let [work, _] = assert_fresh(list_in_a_port(60), &edits);
-    assert!(work[5] * 4 < work[1], "{work:?}");
+    assert!(work[1..].iter().all(|w| w * 4 < work[0]), "{work:?}");
 }
 
 /// A row of a column that grows or shrinks, alone or with another far from it, has the boxes

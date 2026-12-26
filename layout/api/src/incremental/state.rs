@@ -34,6 +34,7 @@ impl LayoutJob {
             arena,
             caches,
             leaf_memos: _, // Non-owning epoch-keyed host-leaf memo hints.
+            memos_from: _, // As conservative: says which hints to trust.
             accepted_roots,
             patched_live,
             placed: _, // Read again from the accepted layout.
@@ -64,6 +65,8 @@ impl LayoutJob {
             unchanging: _,      // A hint, for one generation of the tree.
             declined: _,        // Says which solver tries first, not what it answers.
             refused: _,
+            #[cfg(debug_assertions)]
+                widths_asked_alone: _,
             any_patched_descendant: _, // Conservative hint: false implies no box has `Held::Below`.
         } = state;
         let mut out = format!("session {session} generation {generation}\n");
@@ -221,7 +224,9 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         scratch_heap,
         scratch_answers: _, // Empty between replays.
         scratch_queued,
-        walked: _, // Read by the next step of the revalidation that sets it.
+        walked: _,  // Read by the next step of the revalidation that sets it.
+        as_wide: _, // Set before the revalidation reads it.
+        spent_alone: _,
         moved,
         pending_obs: _,
         run_before: _,
