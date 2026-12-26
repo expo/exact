@@ -4801,6 +4801,7 @@ grow = [
   [268, "An app can let a person choose contacts in the system's picker on iOS, Android and the web, and receives only the names, numbers and addresses that the person chose."],
   [316, "The installable desktop-window module adds its Windows provider, which places the window on displays of any scale."],
   [195, "Map markers can be pictures of the app, stand beside their place and give way to more important ones, on MapKit and on the web map."],
+  [275, "The scanner's web view reads codes from the camera and carries its own decoder worker, which an app without the view does not load."],
 ]
 
 [[piece]]
