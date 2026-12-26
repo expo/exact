@@ -106,10 +106,12 @@ pub struct Archive {
     pub shared_derives: bool,
     /// Keep room beside the text of an element inside a paragraph.
     pub run_room: bool,
+    /// Resolve the colour roles that follow `accent-color`.
+    pub accent_roles: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 16] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 17] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -127,6 +129,7 @@ impl Archive {
             (&mut self.send_keys, "+send-keys"),
             (&mut self.shared_derives, SHARED_SUFFIX),
             (&mut self.run_room, "+run-room"),
+            (&mut self.accent_roles, "+accent-roles"),
         ]
     }
 
@@ -154,6 +157,7 @@ impl Archive {
             FIRST_DAY => self.first_day,
             LOCALE_CHOICE => self.locale_choice,
             RUN_ROOM => self.run_room,
+            ACCENT_ROLES => self.accent_roles,
             _ => true,
         }
     }
@@ -205,6 +209,10 @@ pub const NO_NORMALIZE: &str = "\n// Ibex prelude without normalize\n";
 /// The engine's build input for a plan with a heading in a family other than the system's:
 /// it publishes the weight in the text style row. A replaceable program keeps it.
 pub const FAMILY_HEADINGS: &str = "// family headings\n";
+
+/// The engine's build input for a plan that sets `accent-color` and paints a colour role that
+/// follows it, on a host whose scene carries pairs of colours.
+pub const ACCENT_ROLES: &str = "// accent roles\n";
 
 /// A replaceable plan or one with a direction-dependent edge needs the inline cascade.
 pub const INLINE_SIDES: &str = "// logical inline sides\n";

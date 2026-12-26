@@ -1,0 +1,267 @@
+//! A colour role that follows `accent-color`, where the scene carries pairs (LLP 1172.023.000).
+
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_core_plan::{native_tables::NativeTables, Links, StyleColumn};
+use exact_engine_api::{Answered, Engine, Event, Question, StyledPlatform, Verdict, Viewport};
+use exact_scene::{Acknowledgement, Metrics, Paint, Snapshot, TextColour};
+
+struct Grid;
+impl StyledPlatform for Grid {
+    fn measure(&self, _: &exact_scene::text::Measurement<'_>) -> Metrics {
+        Metrics::new(40., 20., 15.)
+    }
+}
+
+const APP: &str = r##"component App:
+  state tint = "#8844cc"
+  state title = "Board"
+  action recolour:
+    tint = "light-dark(#117733, #55dd88)"
+  action reset:
+    tint = "auto"
+  action rename:
+    title = "Boards"
+  view:
+    main:
+      button "Colour" testId="recolour" press=recolour
+      button "Reset" testId="reset" press=reset
+      button "Rename" testId="rename" press=rename
+      text "Outside" testId="outside" color="AccentColor"
+      view testId="outside-fill" height=20 background-color="AccentColor"
+      column accent-color=tint:
+        text title testId="text" color="AccentColor"
+        text "Linked" testId="link" color="LinkText"
+        text "On" testId="ink" color="AccentColorText"
+        view testId="fill" height=20 background-color="AccentColor"
+        view testId="wash" height=20 background-color="Highlight"
+        view testId="edge" height=20 border-width=2 border-style="solid" border-color="AccentColor"
+        text "Edge" testId="current" color="AccentColor" border-bottom-width=1 border-bottom-style="solid"
+        text "Red" testId="fixed" color="#ff0000"
+        column color="AccentColor":
+          text "Below" testId="inherited"
+          column accent-color="#cc4411":
+            text "Nested" testId="nested"
+            view testId="nested-fill" height=20 background-color="AccentColor"
+        column accent-color="auto":
+          text "Auto" testId="auto" color="AccentColor"
+"##;
+
+const SYSTEM: [u32; 2] = [0x0088ffff, 0x0091ffff];
+/// AppKit draws a link and a selection in system colours of their own, not in the tint.
+const APPKIT: bool = cfg!(exact_host_appkit);
+
+fn open(app: &str) -> (CoreEngine, Snapshot) {
+    let inputs = HostInputs {
+        viewport: Viewport {
+            width: 390.,
+            height: 844.,
+            font: 16.,
+        },
+        platform: Box::new(Grid),
+        column: if APPKIT {
+            StyleColumn::Web
+        } else {
+            StyleColumn::Ios
+        },
+    };
+    let links = if APPKIT {
+        exact_core_link::appkit_development(true)
+    } else {
+        Links {
+            native: Some(&NativeTables::UIKIT_TEST),
+            ..exact_core_link::dynamic_images(StyleColumn::Ios)
+        }
+    };
+    let mut engine =
+        CoreEngine::product(contract::compile(app).unwrap(), 1, inputs, links).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync(&mut engine, &mut scene);
+    (engine, scene)
+}
+
+/// Applies the next revision and answers how many nodes it names.
+fn sync(engine: &mut CoreEngine, scene: &mut Snapshot) -> usize {
+    let revision = engine.take_revision().unwrap().unwrap();
+    let header = &revision.header;
+    let ack = Acknowledgement::new(header.session, header.revision, header.generation);
+    scene.apply(&revision).unwrap();
+    assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+    revision.nodes.len()
+}
+
+fn node(engine: &mut CoreEngine, id: &str) -> u32 {
+    let find = Question::Find { test_id: id.into() };
+    match engine.sync(find).unwrap() {
+        Answered::Node(Some(node)) => node,
+        _ => panic!("no node has the test id {id}"),
+    }
+}
+
+fn press(engine: &mut CoreEngine, scene: &mut Snapshot, id: &str) -> usize {
+    let node = node(engine, id);
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    sync(engine, scene)
+}
+
+fn text(engine: &mut CoreEngine, scene: &Snapshot, id: &str) -> [u32; 2] {
+    let row = scene.row::<TextColour>(node(engine, id)).unwrap().0;
+    [row.light, row.dark]
+}
+
+fn paint(engine: &mut CoreEngine, scene: &Snapshot, id: &str) -> Paint {
+    scene.row::<Paint>(node(engine, id)).unwrap().0
+}
+
+fn fill(engine: &mut CoreEngine, scene: &Snapshot, id: &str) -> [u32; 2] {
+    let row = paint(engine, scene, id);
+    [row.background_light, row.background_dark]
+}
+
+/// Every paint that follows the accent of the outer scope, and those that must not.
+fn check(engine: &mut CoreEngine, scene: &Snapshot, accent: [u32; 2], ink: [u32; 2]) {
+    for id in ["text", "current", "inherited"] {
+        assert_eq!(text(engine, scene, id), accent, "{id}");
+    }
+    let tint = if APPKIT { SYSTEM } else { accent };
+    assert_eq!(text(engine, scene, "link"), tint);
+    assert_eq!(text(engine, scene, "ink"), ink);
+    assert_eq!(fill(engine, scene, "fill"), accent);
+    let share = tint.map(|c| c & !255 | 51);
+    assert_eq!(fill(engine, scene, "wash"), share);
+    let edge = paint(engine, scene, "edge");
+    for side in [
+        [edge.top_light, edge.top_dark],
+        [edge.right_light, edge.right_dark],
+        [edge.bottom_light, edge.bottom_dark],
+        [edge.left_light, edge.left_dark],
+    ] {
+        assert_eq!(side, accent);
+    }
+    let current = paint(engine, scene, "current");
+    assert_eq!([current.bottom_light, current.bottom_dark], accent);
+    assert_eq!(text(engine, scene, "fixed"), [0xff0000ff; 2]);
+    assert_eq!(text(engine, scene, "nested"), [0xcc4411ff; 2]);
+    assert_eq!(fill(engine, scene, "nested-fill"), [0xcc4411ff; 2]);
+    for id in ["outside", "auto"] {
+        assert_eq!(text(engine, scene, id), SYSTEM, "{id}");
+    }
+    assert_eq!(fill(engine, scene, "outside-fill"), SYSTEM);
+}
+
+#[test]
+fn every_colour_in_an_accent_takes_it_and_follows_its_change() {
+    let (mut engine, mut scene) = open(APP);
+    let (black, white) = (0x000000ff, 0xffffffff);
+    check(&mut engine, &scene, [0x8844ccff; 2], [white; 2]);
+    // The scope, the paints that follow it, and no other.
+    let named = press(&mut engine, &mut scene, "recolour");
+    check(
+        &mut engine,
+        &scene,
+        [0x117733ff, 0x55dd88ff],
+        [white, black],
+    );
+    assert_eq!(named, if APPKIT { 7 } else { 9 });
+    // A change of another property in the scope leaves the other rows alone.
+    assert_eq!(press(&mut engine, &mut scene, "rename"), 1);
+    check(
+        &mut engine,
+        &scene,
+        [0x117733ff, 0x55dd88ff],
+        [white, black],
+    );
+    press(&mut engine, &mut scene, "reset");
+    check(&mut engine, &scene, SYSTEM, [white; 2]);
+}
+
+/// An app that sets no `accent-color` keeps the pairs of the platform.
+#[test]
+fn a_role_outside_every_accent_keeps_its_own_pair() {
+    let app = APP
+        .replace(" accent-color=tint", "")
+        .replace(" accent-color=\"#cc4411\"", "")
+        .replace(" accent-color=\"auto\"", "");
+    let (mut engine, scene) = open(&app);
+    for id in ["text", "link", "nested", "auto", "outside"] {
+        assert_eq!(text(&mut engine, &scene, id), SYSTEM, "{id}");
+    }
+    assert_eq!(text(&mut engine, &scene, "ink"), [0xffffffff; 2]);
+    assert_eq!(fill(&mut engine, &scene, "fill"), SYSTEM);
+    let share = SYSTEM.map(|c| c & !255 | 51);
+    assert_eq!(fill(&mut engine, &scene, "wash"), share);
+}
+
+/// The colour that a design gives `AccentColor` stands outside every scope, and a scope wins.
+#[test]
+fn the_accent_of_a_design_yields_to_a_scope() {
+    let app = format!("theme:\n  AccentColor=\"#aa5500\"\n\n{APP}");
+    let (mut engine, scene) = open(&app);
+    assert_eq!(text(&mut engine, &scene, "outside"), [0xaa5500ff; 2]);
+    assert_eq!(text(&mut engine, &scene, "text"), [0x8844ccff; 2]);
+}
+
+#[cfg(exact_canvas_images)]
+#[test]
+fn a_symbol_draws_in_the_tint_of_its_view_and_a_picture_in_a_pair() {
+    use exact_scene::ImageStyle;
+    let app = r##"component App:
+  view:
+    main accent-color="#8844cc":
+      image "symbol:sf/star" testId="symbol" color="AccentColor"
+      image "symbol:sf/star" testId="link" color="LinkText"
+      image "symbol:sf/star" testId="fixed" color="#cc4411"
+"##;
+    let (mut engine, scene) = open(app);
+    let mut style = |id| {
+        let node = node(&mut engine, id);
+        let row = scene.row::<ImageStyle>(node).unwrap().0;
+        (row.symbol_ink != 0, row.tint, row.light)
+    };
+    if APPKIT {
+        assert_eq!(style("symbol"), (false, 1, 0x8844ccff));
+        assert_eq!(style("link"), (false, 1, SYSTEM[0]));
+    } else {
+        assert_eq!(style("symbol"), (true, 0, 0));
+        assert_eq!(style("link"), (false, 1, 0x8844ccff));
+    }
+    assert_eq!(style("fixed"), (false, 1, 0xcc4411ff));
+}
+
+#[cfg(exact_vectors)]
+#[test]
+fn a_drawing_takes_the_accent_in_its_own_and_its_inherited_paint() {
+    use exact_scene::VectorPaint;
+    let app = r##"component App:
+  state tint = "#8844cc"
+  action recolour:
+    tint = "#117733"
+  view:
+    main:
+      button "Colour" testId="recolour" press=recolour
+      column accent-color=tint:
+        svg width=24 height=24 viewBox="0 0 24 24" color="AccentColor" fill="AccentColor" testId="drawing":
+          rect testId="own" x=0 y=0 width=8 height=8 fill="AccentColorText" stroke="currentColor"
+          rect testId="inherited" x=8 y=0 width=8 height=8
+          rect testId="fixed" x=16 y=0 width=8 height=8 fill="#cc4411"
+"##;
+    let (mut engine, mut scene) = open(app);
+    for accent in [0x8844ccff_u32, 0x117733ff] {
+        if accent == 0x117733ff {
+            press(&mut engine, &mut scene, "recolour");
+        }
+        let mut row = |id| {
+            let node = node(&mut engine, id);
+            let row = scene.row::<VectorPaint>(node).unwrap().0;
+            [
+                (row.current, row.light),
+                (row.fill, row.fill_light),
+                (row.stroke, row.stroke_light),
+            ]
+        };
+        assert_eq!(row("own"), [(1, accent), (1, 0xffffffff), (1, accent)]);
+        assert_eq!(row("inherited")[1], (1, accent));
+        assert_eq!(row("fixed")[1], (1, 0xcc4411ff));
+    }
+}

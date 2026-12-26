@@ -1,6 +1,22 @@
 //! The `StyleUnit` of a product, printed as Rust: the plan's declarations and the parts that read them.
 use super::*;
 
+/// What the paint of a product starts with where the engine resolves roles that follow `accent-color`.
+pub(super) const ACCENT_READER: &str = ".with_accent_roles(";
+
+/// One plus the colour role that a declaration keeps.
+fn colour_role(declaration: &Declaration) -> Option<u8> {
+    use paint::PaintValue::{AccentRole, Role};
+    match declaration {
+        Declaration::Set(StyleValue::ColorRole(role)) => Some(*role),
+        Declaration::Paint(op) => match op.value {
+            Role(role) | AccentRole(role) => Some(role),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub(super) fn style_entries<const EMIT: bool>(
     p: &Plan,
     used_overflows: &[bool],
@@ -42,6 +58,9 @@ pub(super) fn style_entries<const EMIT: bool>(
         &METRIC_COLUMNS
     };
     let mut arms = BTreeSet::new();
+    let mut accents = BTreeSet::new();
+    let follows = base_links.property_mask & exact_core_plan::LITERAL_COLOURS != 0
+        && plan_uses_accent_color(p);
     let mut theme_inputs = false;
     let mut metric_inputs = false;
     let mut open_values = BTreeSet::new();
@@ -162,6 +181,12 @@ pub(super) fn style_entries<const EMIT: bool>(
         };
         let mut render_decl = |d: Declaration| -> Option<String> {
             body |= matches!(d, Declaration::Set(StyleValue::Rem(_)));
+            if let Some(role) = colour_role(&d).filter(|_| follows) {
+                let (pair, how) = style::accent_pair(p, role)?;
+                accents.insert(format!(
+                    "{role} => Some(({pair:?}, exact_core_plan::paint::AccentUse::{how:?})),"
+                ));
+            }
             let expr = match d {
                 Declaration::Set(StyleValue::Direction(d)) => format!("Set(Direction(Dir::{d:?}))"),
                 Declaration::Set(StyleValue::FlexDirection(d)) => {
@@ -190,6 +215,10 @@ pub(super) fn style_entries<const EMIT: bool>(
                     let constructor = match (op.field, op.value) {
                         (field @ (F::Background | F::Border(_)), V::Role(role)) => {
                             format!("role(exact_core_plan::paint::PaintField::{field:?}, {role})")
+                        }
+                        (field @ (F::Background | F::Border(_)), V::AccentRole(role)) => {
+                            let mark = if host == AdmissionHost::UIKit { "accent_role" } else { "role" };
+                            format!("{mark}(exact_core_plan::paint::PaintField::{field:?}, {role})")
                         }
                         (F::Background, V::Accent(c)) if host == AdmissionHost::UIKit => format!("accent_background({c:?})"),
                         (F::Border(i), V::Accent(c)) if host == AdmissionHost::UIKit => format!("accent_border({i}, {c:?})"),
@@ -744,6 +773,14 @@ pub(super) fn style_entries<const EMIT: bool>(
         }
         if scale_origin {
             unit.push_str(".with_scale_origin()");
+        }
+        if !accents.is_empty() {
+            let accents: String = accents.into_iter().collect();
+            write!(
+                unit,
+                "{ACCENT_READER}|_, role| match role {{ {accents} _ => None }})"
+            )
+            .unwrap();
         }
         if unit == "FIXED" || unit == "BOUND" {
             format!("Some(&exact_core_plan::paint::{unit})")
