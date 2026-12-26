@@ -42,7 +42,6 @@ import AppKit
   var direction = "none"
 
   func reset() {
-    macTextChanged(self)
     changed = false
     last = nil
     reportedEdit = false
@@ -110,7 +109,7 @@ import AppKit
   }
 
   @objc func selectionChanged() {
-    macTextChanged(self)
+    macTextChanged(draft)
     guard current, let editor else { return }
     guard !editor.hasMarkedText() else {
       changed = false
@@ -121,7 +120,7 @@ import AppKit
   }
 
   func selected(_ range: NSRange, direction: String) {
-    macTextChanged(self)
+    macTextChanged(draft)
     changed = changed || range != last || direction != self.direction
     self.direction = direction
     saved = range

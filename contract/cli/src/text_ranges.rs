@@ -40,7 +40,8 @@ pub(crate) fn refuse(file: &File, host: Option<&str>) -> Result<(), contract_low
             let Node::Element { tag, attrs, .. } = node else {
                 continue;
             };
-            if tag != "input" || crate::lowered::word(attrs, "type") != Some("password") {
+            let kind = crate::lowered::word(attrs, "type");
+            if tag != "input" || !kind.is_some_and(|k| k.eq_ignore_ascii_case("password")) {
                 continue;
             }
             let taken = attrs.iter().find(|a| {

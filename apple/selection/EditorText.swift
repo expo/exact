@@ -78,8 +78,8 @@ struct RangeCommit {
     return edit.normalized(singleLine: singleLine)
   }
 
-  /// The answer after `edit` ran on `source`. An editor with a length limit can refuse the edit, and
-  /// the app can have answered it with other text.
+  /// The answer after `edit` ran on `source`. An editor can refuse the edit, and the app can have
+  /// answered it with other text.
   func applied(_ edit: TextReplacement, _ source: String, _ now: String, _ name: [UInt32]?)
     -> String
   {

@@ -360,6 +360,26 @@ component App:
 1:15 [syntax-color-profile-name] a color profile's name is a dashed ident, as CSS's: `--brand`, found `brand`
 ```
 
+### `syntax-commit-text-range`
+
+```contract
+component App:
+  state saved: TextRange? = none
+  mutation result as shape RangeResult
+  action insert:
+    match saved:
+      some(range):
+        send result = commitTextRange(range, "Buy milk")
+      none:
+        saved = none
+  view:
+    button "Insert" press=insert
+```
+
+```text
+7:39 [syntax-commit-text-range] Write `commitTextRange(range=saved, replacement=some(text))`, or `replacement=none` to only check the range.
+```
+
 ### `syntax-continuation-indent`
 
 ```contract
@@ -4469,6 +4489,26 @@ component A:
 a template part must be a number, string, or bool, not `…`…
 ```
 
+### `type-text-range`
+
+```contract
+component App:
+  state saved: TextRange? = none
+  mutation result as shape RangeResult
+  action insert:
+    match saved:
+      some(range):
+        send result = commitTextRange(range=range, replacement="Buy milk")
+      none:
+        saved = none
+  view:
+    button "Insert" press=insert
+```
+
+```text
+7:64 [type-text-range] `replacement=` takes the new text as `some(text)`, or `none` to only check the range, not `string`
+```
+
 ### `type-timer`
 
 ```contract
@@ -4523,7 +4563,7 @@ component A:
 ```
 
 ```text
-3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`
+3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
 ```
 
 ### `type-unknown-action`
@@ -8885,6 +8925,13 @@ component App:
 
 ```text
 3:5 warning [lower-text-px-width] this box's absolute `width` keeps its width bounded while its text can grow at accessibility sizes and may overrun it: express the width and its bounds in `rem` (for example, `width="3rem"`) so they follow the root font, or let the content determine the width. Native Apple controls use the Apple control font, which can scale with Dynamic Type; web controls inherit, and Linux control defaults are fixed
+```
+
+### `lower-text-range`
+
+```text
+A password field gives no `TextRange`, because the range would lead back to the secret. Let the person edit the field.
+`TextRange` requires iOS or macOS, where the editor checks and undoes the edit. On this host take the `InputEvent` and write the field's whole value.
 ```
 
 ### `lower-theme-name`

@@ -1850,14 +1850,14 @@ component App:
 | `current` | `replacement=none` asked only for a check, and the range is unchanged. | The same range |
 | `stale` | The range has ended. Nothing changed. | `none` |
 | `composing` | An input method has marked text. Nothing changed. | `none` |
-| `readonly` | The field is read-only, disabled or inert, or a styled field’s `maxlength` refuses the text. Nothing changed. | `none` |
+| `readonly` | The field is read-only, disabled or inert. Nothing changed. | `none` |
 | `invalid` | An offset is past the text or inside a character. Nothing changed. | `none` |
 
 A range ends with any edit, with a composition, with Undo, with a write by the app that changes the text and when the field is removed. An edit that puts the same text back ends it too. Losing the focus, moving the selection and changing other state leave it valid.
 
 A field cannot see that another record with the same text took its place. Draw the field in a keyed row, also when there is only one: `for card in [current] key=card.id:`. The other record then has a field of its own, and the range ends.
 
-An insertion leaves the focus where it is, with one exception: a single-line field on macOS takes it, because AppKit gives the field an editor and its Undo only while it has the focus. A password field gives no range.
+The field’s `maxlength` limits the person, not this text. An insertion leaves the focus where it is, with one exception: a single-line field on macOS takes it, because AppKit gives the field an editor and its Undo only while it has the focus. A password field gives no range.
 
 ### Text and the clipboard
 

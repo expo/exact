@@ -7,8 +7,8 @@ import AppKit
   return EditorText.name(draft, draft.nodeId, generation, draft.draftText)
 }
 
-@MainActor func macTextChanged(_ watch: MacSelectionWatch) {
-  if let draft = watch.draft { EditorText.changed(draft, draft.draftText) }
+@MainActor func macTextChanged(_ draft: MacTextDraft?) {
+  if let draft { EditorText.changed(draft, draft.draftText) }
 }
 
 /// The word that a selection event adds for a `TextRange`.
@@ -44,8 +44,9 @@ struct MacRangeCommits {
     else { return "stale" }
     let area = (field as? SceneTextAreaScroll)?.documentView as? SceneTextAreaView
     guard let draft = (area ?? field) as? MacTextDraft else { return "stale" }
-    // The focus that a line needs would also end the composition of another field.
-    let composed: NSTextView? = area ?? window.firstResponder as? NSTextView
+    // The focus that an edit of a line needs would also end the composition of another field.
+    let composed: NSTextView? =
+      area ?? (commit.replacement == nil ? nil : window.firstResponder as? NSTextView)
     guard !draft.composition.active, composed?.hasMarkedText() != true else { return "composing" }
     let text = draft.draftText
     guard let name = textName(draft), name[...] == commit.name else { return "stale" }
@@ -58,15 +59,19 @@ struct MacRangeCommits {
     guard commit.replacement != nil else {
       return "current \(RangeCommit.words(commit.range, name))"
     }
+    var editor: NSTextView? = area ?? (field as? NSTextField)?.currentEditor() as? NSTextView
     // AppKit gives a line an editor, and with it an undo step, only while it has the focus.
     if area == nil {
+      let caret = editor == nil ? draft.selectionWatch.saved ?? commit.range : nil
       guard host.focusMacNodeById(commit.node, notifyEngine: true) else { return "readonly" }
       guard !host.retired, field.window === window, textName(draft)?[...] == commit.name else {
         return "stale"
       }
+      editor = (field as? NSTextField)?.currentEditor() as? NSTextView
+      // The focus has selected the whole line.
+      if let caret { editor?.setSelectedRange(caret) }
     }
-    let shown: NSTextView? = area ?? (field as? NSTextField)?.currentEditor() as? NSTextView
-    guard let editor = shown,
+    guard let editor,
       let edit = commit.edit(
         text, selected: draft.sourceSelection(editor), singleLine: area == nil)
     else { return "readonly" }

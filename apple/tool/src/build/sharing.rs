@@ -91,7 +91,7 @@ pub(super) fn select(
     editor_sources.extend(range.then_some("apple/swift/FieldRangeUIKit.swift"));
     if text_ranges {
         editor_sources.push("apple/selection/EditorText.swift");
-        editor_sources.push("apple/swift/RangeCommits.swift");
+        editor_sources.push("apple/selection/RangeCommits.swift");
     }
     Ok(Commands {
         field,

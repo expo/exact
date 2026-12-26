@@ -54,7 +54,7 @@ extension SessionView {
     }
     input.replace(target, withText: edit.text)
     let answer = commit.applied(edit, text, input.textInputText, editorName(input))
-    if answer != "applied", input.textInputSelection != at.selection {
+    if answer.hasPrefix("applied "), input.textInputSelection != at.selection {
       input.selectedTextRange = input.textInputRange(at.selection)
     }
     return answer

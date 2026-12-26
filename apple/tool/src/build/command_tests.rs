@@ -88,7 +88,7 @@ fn seeded_capture_keys_select_editor_commands_in_order() {
     // A resident host can receive a range commit with any later plan.
     let ranges = [
         "apple/selection/EditorText.swift",
-        "apple/swift/RangeCommits.swift",
+        "apple/selection/RangeCommits.swift",
     ];
     for plan in [&plan, &plain] {
         let commands = super::select(plan, false, false, true).unwrap();

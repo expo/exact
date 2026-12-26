@@ -36,6 +36,15 @@ extension ExactMacAppDelegate {
       note.insertText(text, replacementRange: range)
       until("typed \(text)") { true }
     }
+    // The button in the page gives a range before the field has ever had the focus.
+    press("edit")
+    until("the start") { text("said") == "0:0" }
+    press("rewrite")
+    until("rewrite unfocused") { note.string == "生と生。" }
+    press("restore")
+    until("restore unfocused") { note.string == "生と生" }
+    put("a write by the app before the first focus", "stale")
+
     keep()
     press("check")
     until("check") { text("said") == "current 2:3" }
