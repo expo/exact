@@ -1178,10 +1178,12 @@ While the condition is false, the section has no footer and no space for
 one. The field in the row stays mounted. A `header` needs a `text` for every
 case, as in `text (busy ? "Saving" : "Details")`.
 
-With `virtualized=true`, an `"inset-grouped"` or `"grouped"` list refuses such
-a footer (`lower-grouped-list`), unless the section sets a fixed
-`margin-bottom` of its own, such as `margin-bottom=16`. Otherwise, give the
-footer a `text` for every case, or remove `virtualized`.
+A `virtualized=true` list takes such a footer too, and each section keeps the
+platform's space with and without it. A condition inside a component that has
+a `state`, `resource` or `mutation` of its own cannot decide it there
+(`lower-grouped-list`). Move that condition to the `footer`, or set a fixed
+`margin-bottom` on the section. The footer and its text take no
+`margin-bottom` there. Use `padding-bottom` in the footer.
 
 ### Show a count on a link
 
@@ -1246,7 +1248,7 @@ component App:
 
 ### Confirm before removing a row
 
-On the web, bind one `dialog` to an optional item. Put it beside the container of repeated rows so removing a row keeps the dialog mounted. Setting `pending = some(id)` opens the dialog. Its title and its close action read the same ID even if the selection changes.
+Bind one `dialog` to an optional item. Put it beside the container of repeated rows so removing a row keeps the dialog mounted. Setting `pending = some(id)` opens the dialog. Its title and its close action read the same ID even if the selection changes.
 
 ```contract
 component Orders:
@@ -1268,8 +1270,8 @@ component Orders:
       column:
         for id in orders key=id:
           button `Remove order ${id}` press=ask(id)
-      dialog id="remove" role="alertdialog" bind=pending close=finish aria-labelledby="question":
-        text `Remove order ${target}?` id="question"
+      dialog id="remove" role="alertdialog" bind=pending close=finish aria-label=`Remove order ${target}?`:
+        text "You cannot undo this."
         button "Cancel" commandfor="remove" command="close"
         button "Remove" press=confirm destructive=true commandfor="remove" command="close"
 ```
@@ -1278,7 +1280,9 @@ Remove records the choice. When the dialog closes, including on Cancel or Escape
 
 Assigning a different item closes the first dialog and opens a fresh one. Reset the choice in `ask` so it belongs to that opening. `finish` can also assign a different item to ask a second question. An action can assign `pending` once, and `pending` cannot use `persist`.
 
-iOS, macOS, Android, Linux and Windows refuse `bind` on a `dialog`. For those hosts, omit `bind`, call `showModal("remove")` in `ask` and clear `pending` in `finish`. The same form works on the web. Linux and Windows also refuse `aria-labelledby`, so name the dialog with `aria-label` there.
+To close the dialog from an action, write `pending = none`. That runs no `finish`, because no item is left to act on.
+
+This works on the web, iOS, macOS, Android, Linux and Windows. On iOS, macOS and Android, `role="alertdialog"` shows the system's own alert.
 
 ### Card insets
 

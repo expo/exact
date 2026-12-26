@@ -771,7 +771,10 @@ impl SourceMap {
         for only in &crate::module_targets::APPLE_ONLY {
             errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));
         }
-        if let Some(span) = sites.dialog_bind.filter(|_| target != "web") {
+        if let Some(span) = sites
+            .dialog_bind
+            .filter(|_| !crate::module_targets::can_bind_dialog(target))
+        {
             errors.push(crate::module_targets::dialog_bind_refusal(target, span));
         }
         if let Some(error) = sites

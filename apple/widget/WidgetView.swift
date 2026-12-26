@@ -29,7 +29,8 @@ struct WidgetContent: View {
   @ViewBuilder private func content(_ size: CGSize) -> some View {
     let drawn = entry.plan.flatMap { plan in
       do {
-        return try widgetFrame(plan: plan, size: size, body: bodySize, date: entry.date)
+        return try widgetFrame(
+          plan: plan, props: entry.props, size: size, body: bodySize, date: entry.date)
       } catch {
         NSLog("widget %@: %@", entry.kind, String(describing: error))
         return nil

@@ -2893,6 +2893,12 @@ changes, a widget can call `events.intrinsicSize(width, height)` on Android,
 with positive dimensions in dp, or `events.intrinsicSize(size)` on iOS and
 macOS, with a `CGSize` in points. The host ignores stale mount updates.
 
+A widget that reports no size and gets none is 0 high on the native hosts, so
+nothing shows. To fill the space that is left with `flex=1`, give the `column`
+around it a height, such as `height="100%"` on the app's outermost `column`.
+`exact check` warns about a `flex=1` with no space to fill
+(`lower-view-no-height`).
+
 If an Android widget draws text, add the distance in dp from its top to the
 baseline of its first line, as in
 `events.intrinsicSize(width, height, firstBaseline)`. A row with
