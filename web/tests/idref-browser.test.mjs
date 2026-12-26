@@ -860,6 +860,39 @@ test('aria-actions names the buttons that are mounted', async () => {
   }
 });
 
+test('aria-details leads to a list that a reader can reach', async () => {
+  const source = `component App:
+  state seen = 12
+  action forget:
+    seen = 0
+  view:
+    column:
+      column role="group" a11y-merge=true aria-details="history" testId="card":
+        text "Cat" speak-as="spell-out"
+        if seen > 0:
+          dl id="history" testId="history":
+            dt:
+              text "Seen"
+            dd:
+              text \`\${seen} times\`
+      button "Forget" press=forget testId="forget"
+`;
+  const card = () => evaluate(`(() => {
+    const node = ${query('card')}, list = ${query('history')};
+    return [node.getAttribute('aria-details'), node.getAttribute('aria-label'),
+      list && !list.closest('[aria-hidden]') && !list.querySelector('[aria-hidden]')];
+  })()`);
+  for (const mode of modes) {
+    const out = accepted(await publish(mode, source, undefined, undefined, undefined, undefined,
+      {web_mounted_references:true}));
+    expect(readFileSync(join(out,'index.html'),'utf8')).toContain('{speak-as:spell-out}');
+    await open(out, {ready:active('forget')});
+    expect(await card(), mode).toEqual(['history', 'Cat', true]);
+    await click('forget');
+    expect(await card(), mode).toEqual([null, 'Cat', null]);
+  }
+});
+
 test('the reference observer distinguishes a missing target from an unmarked target', async () => {
   for (const mode of modes) {
     const unmarked = accepted(await publish(mode, referenceApp('aria-controls', {marker:false})));

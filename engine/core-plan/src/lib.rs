@@ -480,7 +480,10 @@ fn word_binding(b: &exact_plan::BindingsRow, native: bool) -> bool {
         || b.is_prop(Type)
         || b.is_prop(SemanticTag)
         || b.is_prop(AccessibilityRole)
-        || (native && (b.is_prop(NavigationBar) || b.is_prop(AccessibilityActions)))
+        || (native
+            && [NavigationBar, AccessibilityActions, AccessibilityDetails]
+                .into_iter()
+                .any(|prop| b.is_prop(prop)))
         || (!native && (b.is_prop(NavigationDetent) || b.is_prop(NavigationGrabber)))
 }
 
@@ -511,6 +514,16 @@ pub fn slider_neutral(plan: &Plan) -> bool {
 /// Whether an element offers the presses of other buttons to assistive technology.
 pub fn access_actions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActions)
+}
+
+/// Whether an element offers a description list to assistive technology.
+pub fn access_details(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityDetails)
+}
+
+/// Whether a text says how a screen reader reads it.
+pub fn speak_as(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilitySpeakAs)
 }
 
 /// Whether an element can fly in from another place (LLP 1013.000).

@@ -526,6 +526,7 @@ component App:
   state busy = false
   action reload:
     busy = true
+    haptic("success")
   view:
     scroll refresh=reload refreshing=busy height=200:
       text "Feed"

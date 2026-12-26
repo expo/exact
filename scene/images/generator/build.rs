@@ -407,6 +407,8 @@ fn side(t: &Value, native: bool) -> String {
     let range = text.map(|f| format!("(self.{f}_offset, self.{f}_count)"));
     let (get, set) = range
         .map_or(("(0, 0)".into(), "let _ = at;".into()), |r| (r.clone(), format!("{r} = at;")));
+    let sparse = t["sparse_extension"] == true;
+    let held = if sparse { format!("sparse.{plural}") } else { plural.into() };
     let validation = list(&t["fields"])
         .iter()
         .filter_map(|f| {
@@ -440,11 +442,11 @@ fn side(t: &Value, native: bool) -> String {
         None => "fn validate_text(&self, _text: &str) -> Result<(), String> { Ok(()) }\n".into(),
     };
     format!(
-        "impl Side for {name} {{\nconst TABLE: Table = Table::{name};\nconst BY_NODE: bool = {};\nconst HAS_TEXT: bool = {};\n\
+        "impl Side for {name} {{\nconst TABLE: Table = Table::{name};\nconst BY_NODE: bool = {};\nconst HAS_TEXT: bool = {};\nconst SPARSE: bool = {sparse};\n\
          #[allow(clippy::unnecessary_cast)]\nfn key(&self) -> u64 {{ self.{key} as u64 }}\nfn text(&self) -> (u32, u32) {{ {get} }}\n\
          fn set_text(&mut self, at: (u32, u32)) {{ {set} }}\n\
          fn rows(r: &Revision) -> &Vec<Self> {{ &r.{plural} }}\nfn rows_mut(r: &mut Revision) -> &mut Vec<Self> {{ &mut r.{plural} }}\n\
-         fn of(s: &Sides) -> &Rows<Self> {{ &s.{plural} }}\nfn of_mut(s: &mut Sides) -> &mut Rows<Self> {{ &mut s.{plural} }}\n\
+         fn of(s: &Sides) -> &Rows<Self> {{ &s.{held} }}\nfn of_mut(s: &mut Sides) -> &mut Rows<Self> {{ &mut s.{held} }}\n\
          fn validate(&self) -> Result<(), String> {{ {validation}Ok(()) }}\n{text_validation}}}",
         key == "node", text.is_some()
     )
@@ -517,11 +519,17 @@ fn revision(table: &Value, native: bool, rust: &mut String, swift: &mut String) 
         )
     });
     let size = lines(&arrays, |a| format!("+ self.{}.len() * size_of::<{}>()", a.field, a.rust));
-    let rows = lines(&sides, |t| format!("pub {}: Rows<{}>,", s(&t["rows"]), s(t)));
-    let clone_rows = lines(&sides, |t| {
-        let field = s(&t["rows"]);
-        format!("{field}: self.{field}.clone(),")
-    });
+    let (few, common): (Vec<_>, Vec<_>) =
+        sides.iter().copied().partition(|t| t["sparse_extension"] == true);
+    let field = |t: &&Value| format!("pub {}: Rows<{}>,", s(&t["rows"]), s(t));
+    let clone = |field: &str| format!("{field}: self.{field}.clone(),");
+    let (mut rows, mut clone_rows) =
+        (lines(&common, field), lines(&common, |t| clone(s(&t["rows"]))));
+    if !few.is_empty() {
+        rows += "/// The tables that few scenes fill.\n#[serde(default)]\npub sparse: Sparse,\n";
+        clone_rows += &clone("sparse");
+        sparse_sides(rust, &few);
+    }
     let each = lines(&sides, |t| format!("v.side::<{}>();", s(t)));
     let derive =
         "#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]";
@@ -560,6 +568,27 @@ fn revision(table: &Value, native: bool, rust: &mut String, swift: &mut String) 
          extension SceneRevision {{\n    @inline(__always) var tableMask: UInt64 {{ ~0 }}\n    \
          @inline(__always) private func rows<T>(_ array: SceneArray) -> UnsafeBufferPointer<T> {{\n        var n = 0\n        \
          return UnsafeBufferPointer(start: rows(array, &n)?.assumingMemoryBound(to: T.self), count: n)\n    }}\n{typed}}}\n"
+    );
+}
+
+/// The tables that few scenes fill, held apart: a scene that never writes one keeps a word.
+fn sparse_sides(rust: &mut String, tables: &[&Value]) {
+    let rows = lines(tables, |t| format!("pub {}: Rows<{}>,", s(&t["rows"]), s(t)));
+    let empty = lines(tables, |t| format!("{}: Rows::new(),", s(&t["rows"])));
+    w!(
+        rust,
+        "/// The rows of the tables that few scenes fill.\n\
+         #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]\n\
+         pub struct SparseSides {{\n{rows}}}\n\
+         /// [`SparseSides`] of a scene, allocated by the first write.\n\
+         #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]\n\
+         pub struct Sparse(Option<alloc::boxed::Box<SparseSides>>);\n\
+         impl Sparse {{\npub fn take(self) -> SparseSides {{ self.0.map(|rows| *rows).unwrap_or_default() }}\n}}\n\
+         impl PartialEq for Sparse {{\nfn eq(&self, other: &Self) -> bool {{ **self == **other }}\n}}\n\
+         impl core::ops::Deref for Sparse {{\ntype Target = SparseSides;\nfn deref(&self) -> &SparseSides {{\n\
+         const EMPTY: &SparseSides = &SparseSides {{\n{empty}}};\nself.0.as_deref().unwrap_or(EMPTY)\n}}\n}}\n\
+         impl core::ops::DerefMut for Sparse {{\nfn deref_mut(&mut self) -> &mut SparseSides {{\n\
+         self.0.get_or_insert_with(Default::default)\n}}\n}}\n"
     );
 }
 

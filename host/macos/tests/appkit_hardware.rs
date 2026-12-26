@@ -790,6 +790,7 @@ mod floor;
 mod geometry;
 mod images;
 mod pages;
+mod panes;
 mod paste;
 mod reorder;
 mod slices;

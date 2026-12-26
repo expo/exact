@@ -569,6 +569,12 @@ impl SourceMap {
                 Plan::SPLIT_REMEDY.into(),
             ));
         }
+        if let Some((name, span)) = &sites.pane_choice {
+            let name = format!("`{name}`");
+            errors.extend(crate::module_targets::pane_choice_refusal(
+                target, &name, *span,
+            ));
+        }
         if let Some(span) = sites
             .list_selection
             .filter(|_| !crate::module_targets::can_select_rows(target))

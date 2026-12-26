@@ -191,6 +191,8 @@ final class Snapshot {
   var menu = [UInt32: ExactSceneMenuCommand]()
 }
 
+func shortcutMenuOnly(_ scene: Snapshot, _ id: UInt32) -> Bool { false }
+
 func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool {
   scene.row(id, .chromeitem) as ExactSceneChromeItem? != nil
 }

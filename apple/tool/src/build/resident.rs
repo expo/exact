@@ -471,6 +471,7 @@ fn inspect(
         classify::unlinked_orientationlock(plan),
         classify::unlinked_delivery(plan),
         classify::unlinked_split_reader(plan),
+        classify::unlinked_pane_choice(plan),
     ];
     for (_, message) in checks.into_iter().flatten() {
         admission.push(message.into(), message.into());

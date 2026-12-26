@@ -163,11 +163,10 @@ pub(super) struct Bundle {
     pub workers: bool,
 }
 
-/// A bundler for browsers that runs in the app, whose `node_modules` hold its SDKs.
-fn bundler(tools: &exact_js_ts_build::Tools, app: &Path) -> Command {
+/// The bundler, for scripts of a browser.
+fn scripts(tools: &exact_js_ts_build::Tools, dir: &Path) -> Command {
     let mut command = Command::new(tools.bundler());
-    command.current_dir(app).env_remove("NODE_PATH").args([
-        "--bundle",
+    command.current_dir(dir).env_remove("NODE_PATH").args([
         "--format=esm",
         "--platform=browser",
         "--target=es2020",
@@ -176,6 +175,45 @@ fn bundler(tools: &exact_js_ts_build::Tools, app: &Path) -> Command {
         "--tsconfig-raw={}",
     ]);
     command
+}
+
+/// A bundler that runs in the app, whose `node_modules` hold its SDKs. A release takes the
+/// production code of a library, as `app.ts` does.
+fn bundler(tools: &exact_js_ts_build::Tools, app: &Path, release: bool) -> Command {
+    let mut command = scripts(tools, app);
+    command.arg("--bundle");
+    if release {
+        command.args([
+            "--minify-syntax",
+            "--define:process.env.NODE_ENV=\"production\"",
+        ]);
+    }
+    command
+}
+
+/// Minifies the files of a provider, each on its own. The publisher first reads the names and
+/// comments that the bundler wrote, so this is a pass after the bundle. Exports keep their names.
+fn minify(
+    tools: &exact_js_ts_build::Tools,
+    files: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut command = scripts(tools, dir.path());
+    command.args(["--minify", "--outdir=out", "--out-extension:.js=.mjs"]);
+    for (name, text) in &*files {
+        fs::write(dir.path().join(name), text).map_err(|e| e.to_string())?;
+        command.arg(format!("./{name}"));
+    }
+    let result = command
+        .output()
+        .map_err(|e| exact_js_ts_build::cannot_start(tools.bundler(), e).to_string())?;
+    if !result.status.success() {
+        return Err(String::from_utf8_lossy(&result.stderr).into_owned());
+    }
+    for (name, text) in files {
+        *text = fs::read_to_string(dir.path().join("out").join(name)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 fn read_graph(path: &Path) -> Result<Value, String> {
@@ -198,13 +236,18 @@ fn decoder(
     tools: &exact_js_ts_build::Tools,
     app: &Path,
     dir: &Path,
+    release: bool,
     assets: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<String, Refused> {
     let input = dir.join("decoder.mjs");
     fs::write(&input, local::scanner::DECODER).map_err(|e| e.to_string())?;
     let out = dir.join("decoder");
     let graph = dir.join("decoder.json");
-    let result = bundler(tools, app)
+    let mut command = bundler(tools, app, release);
+    if release {
+        command.arg("--minify");
+    }
+    let result = command
         .stdin(fs::File::open(input).map_err(|e| e.to_string())?)
         .args([
             "--loader:.wasm=file",
@@ -274,19 +317,20 @@ pub(super) fn bundle(
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let in_package = |e| Refused::build(e, |e| format!("{pkg}: {e}"));
     let tools = crate::app_data::types::required(&app).map_err(in_package)?;
+    let release = !plan.facts.development;
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let meta = dir.path().join("graph.json");
     let output = dir.path().join("provider");
     let modules = dir.path().join("modules.mjs");
     // This directory's random name occurs in no source of the app.
     let mark = dir.path().file_name().unwrap().to_string_lossy();
-    let mut command = bundler(&tools, &app);
+    let mut command = bundler(&tools, &app, release);
     let file = if standard {
         // Resolve the SDK inside the app without writing a provider into its source tree.
         let (source, file) = if scanner {
             let mut address = String::new();
             if workers {
-                address = decoder(&tools, &app, dir.path(), assets)?;
+                address = decoder(&tools, &app, dir.path(), release, assets)?;
             }
             (
                 local::scanner::web(&schema, &address),
@@ -411,10 +455,17 @@ pub(super) fn bundle(
     let api = provider_api(&schema);
     let entry = files.get_mut(split::ENTRY).unwrap();
     entry.push_str(&format!("\nexport const __exact = {api};\n"));
+    let finish = |files: &mut _| {
+        if release {
+            minify(&tools, files).map_err(|why| format!("{file}: {why}"))?;
+        }
+        Ok(())
+    };
     let (path, split) = if lazy {
-        let split = split::publish(slug, &app, &meta, &files, assets)?;
+        let split = split::publish(slug, &app, &meta, &files, finish, assets)?;
         (split.last().unwrap().last().unwrap().0.clone(), split)
     } else {
+        finish(&mut files)?;
         let bytes = files.remove(split::ENTRY).unwrap().into_bytes();
         let digest = Sha256::digest(&bytes);
         let name = format!("exact-pkg/local/{slug}/{digest:x}.mjs");
