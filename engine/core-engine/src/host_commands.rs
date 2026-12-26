@@ -713,7 +713,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     // Keep the first mounted match that nothing covers: a screen or tab under the open one
-    // stays mounted. Only picture sharing needs to know whether the match is unique.
+    // stays mounted. A match is unique if no other one is as much in the open.
     pub(super) fn command_targets(&self) -> BTreeMap<String, CommandTarget> {
         let mut targets = BTreeMap::<_, CommandTarget>::new();
         let Some(session) = &self.session else {
@@ -729,12 +729,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Some((id, CommandTarget { node, slot, unique }))
         };
         let mut mounted: Vec<_> = self.mounted_slots(&reader).filter_map(target).collect();
-        mounted.sort_by_key(|(_, target)| self.view.scene.snapshot().inert(target.node));
+        let covered = |target: &CommandTarget| self.view.scene.snapshot().inert(target.node);
+        mounted.sort_by_key(|(_, target)| covered(target));
         for (id, target) in mounted {
             let entry = targets.entry(id);
-            entry.and_modify(|t| t.unique = false).or_insert(target);
+            entry
+                .and_modify(|t| t.unique &= covered(t) != covered(&target))
+                .or_insert(target);
         }
         targets
+    }
+
+    /// The one element in the open with this id, as the origin of a call that presents beside it.
+    /// Without exactly one, an origin that no element has.
+    #[cfg(all(feature = "app-modules", exact_host_appkit))]
+    pub fn named_origin(&self, id: &str) -> exact_engine_api::ContentOwnerId {
+        let found = self.command_targets().get(id).and_then(|target| {
+            let node = target.unique.then_some(target.node)?;
+            Some((node, self.node_generation(node)?))
+        });
+        let (node, generation) = found.unwrap_or((u32::MAX, 0));
+        exact_engine_api::ContentOwnerId { node, generation }
     }
 
     /// Resolve pending host commands (`focus("id")` against post-projection `id -> node` map)

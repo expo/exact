@@ -247,9 +247,9 @@ fn pressed_child_refusal(
     target: &str,
     map: Option<&SourceMap>,
 ) -> Option<CompileError> {
+    let some = matches!(target, "ios" | "android" | "macos");
     let kept = |name: &str| {
-        target == "web"
-            || target == "macos" && matches!(name, "background-color" | "opacity" | "scale")
+        target == "web" || some && matches!(name, "background-color" | "opacity" | "scale")
     };
     let mut looks = plan.looks.iter().filter(|look| look.held() == 3);
     let refused = |id| {
@@ -259,10 +259,10 @@ fn pressed_child_refusal(
     if !looks.any(|look| look.bindings.iter().any(refused)) {
         return None;
     }
-    let message = if target == "macos" {
-        "`macos` accepts only `background-color`, `opacity` and `scale` for a child that `:active` names. Remove the other rows or target web.".to_owned()
+    let message = if some {
+        format!("`{target}` accepts only `background-color`, `opacity` and `scale` for a child that `:active` names. Remove the other rows or target web.")
     } else {
-        format!("`{target}` does not yet restyle a child that `:active` names. The web does. Here, put the rows in the `:active` block of the element itself, or choose the child's style from state.")
+        format!("`{target}` does not yet restyle a child that `:active` names. The web, iOS and Android do. Here, put the rows in the `:active` block of the element itself, or choose the child's style from state.")
     };
     let mut rows = map.iter().flat_map(|m| &m.sites.pressed_children);
     let refusal = contract_lower::LowerError {
@@ -270,6 +270,49 @@ fn pressed_child_refusal(
         span: rows
             .find(|(_, name)| !kept(name))
             .map_or(Span::default(), |(span, _)| *span),
+        message,
+    };
+    Some(refusal.into())
+}
+
+/// iOS and Android show one press on an element, and give a child one factor for both axes.
+fn second_press_refusal(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+) -> Option<CompileError> {
+    use exact_core_plan::{literal_value, node_bindings, BindingKey as _};
+    use StyleId::{PressBackgroundColor, PressOpacity, PressOpacityTo, PressScale};
+    if !matches!(target, "ios" | "android") {
+        return None;
+    }
+    let of_press = |b: exact_plan::BindingsRow| {
+        let row = b.style_id();
+        matches!(
+            row,
+            Some(PressBackgroundColor | PressOpacity | PressOpacityTo | PressScale)
+        )
+    };
+    let pairs = |b: &exact_plan::BindingsRow| {
+        let number = literal_value(plan, b).and_then(|v| v.as_number());
+        b.is_style(StyleId::Scale) && number.is_none_or(|factor| factor < 0.0)
+    };
+    let pressed = || plan.looks.iter().filter(|look| look.held() == 3);
+    let (node, message) = pressed().find_map(|look| {
+        let named = pressed().filter(|other| other.node == look.node).count();
+        let message = if named > 1 || node_bindings(plan, &plan.node(look.node)).any(of_press) {
+            format!("`{target}` shows one press on an element: remove this one's own `:active` rows, or name it in the `:active` block of one element only.")
+        } else if look.bindings.iter().any(|id| pairs(&plan.binding(id))) {
+            format!("`{target}` scales a child that `:active` names by one number from 0 up, such as `scale=0.9`.")
+        } else {
+            return None;
+        };
+        Some((look.node, message))
+    })?;
+    let site = map.and_then(|m| m.sites.nodes.get(node.0 as usize));
+    let refusal = contract_lower::LowerError {
+        id: "lower-state-target",
+        span: site.map_or(Span::default(), |site| site.span),
         message,
     };
     Some(refusal.into())
@@ -354,6 +397,7 @@ pub(crate) fn check_saved_host_support(
     errors.extend(writing_mode_refusals(plan, target, None));
     errors.extend(column_refusals(plan, target, None));
     errors.extend(pressed_child_refusal(plan, target, None));
+    errors.extend(second_press_refusal(plan, target, None));
     errors.extend(middle_ellipsis_refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
     errors.extend(value_refusals(plan, target, None));
@@ -460,6 +504,7 @@ impl SourceMap {
         errors.extend(writing_mode_refusals(full, target, Some(map)));
         errors.extend(column_refusals(full, target, Some(map)));
         errors.extend(pressed_child_refusal(full, target, Some(map)));
+        errors.extend(second_press_refusal(full, target, Some(map)));
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         errors.extend(value_refusals(full, target, Some(map)));
@@ -900,7 +945,7 @@ impl SourceMap {
     /// An unsupported overload shares its spelling with calls the host can run.
     fn command_ranges(&self, plan: &Plan, host: &str, name: &str) -> Vec<exact_diag::Range> {
         use exact_core_plan::{native_action_entries, AdmissionHost::AppKit};
-        let clipboard = name == "copyText" && plan.module_named(name).is_none();
+        let clipboard = exact_core_plan::builtin_clipboard_command(plan) == Some(name);
         let command = |ins: Instruction, id| {
             let called = plan.str(id);
             let arity = ins.args[1];

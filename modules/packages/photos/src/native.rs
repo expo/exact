@@ -6,7 +6,7 @@
 //! cleanup with zero process-wide mutable state (P12).
 
 use crate::{validate_android_media_uri, MediaKind, PhotosError, PhotosSession, PACKAGE_ID};
-use exact_module_door::lease::{Admission, HostCoordinatorRegistry, LeaseId, WaiterId};
+use exact_module_door::lease::{Admission, HostCoordinatorRegistry};
 use exact_module_door::{CallOrigin, DoorError, ModuleDoor};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
@@ -14,20 +14,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Outcome of calling an operation through `ModuleDoor` without discarding queued admissions.
-#[derive(Clone, Debug, PartialEq)]
-pub enum DoorCallOutcome {
-    /// The call ran. The second field holds the calls its release woke that other hosts
-    /// queued on the same door; each goes to its own host's `drain_woken`.
-    Settled(Json, Woken),
-    Queued {
-        request_id: u64,
-        waiter: WaiterId,
-    },
-}
-
-/// Calls the door granted a lease to, by request ID, in wake order.
-pub type Woken = Vec<(u64, LeaseId)>;
+pub use exact_module_door::{DoorCallOutcome, Woken};
 
 /// Schema hard upper bound for `pickMedia` selection count.
 pub const MAX_SCHEMA_SELECTION: usize = 64;
@@ -290,7 +277,7 @@ impl NativePhotosHost {
             });
         }
         let outcome = self.run_operation(operation, &args);
-        let woken = door.deliver_reply(coords, ctx.request_id, &settled_reply(&outcome))?;
+        let (outcome, woken) = door.settle_operation(coords, ctx.request_id, outcome);
         let elsewhere = self.drain_woken(door, coords, woken);
         outcome.map(|value| DoorCallOutcome::Settled(value, elsewhere))
     }
@@ -339,26 +326,16 @@ impl NativePhotosHost {
         coords: &mut HostCoordinatorRegistry,
         woken: Woken,
     ) -> Woken {
-        let mut elsewhere = Vec::new();
-        let mut pending: std::collections::VecDeque<(u64, LeaseId)> = woken.into();
-        while let Some((request_id, lease)) = pending.pop_front() {
-            let Some((operation, args)) = self.queued.remove(&request_id) else {
-                if door.holds_grant(request_id, lease) {
-                    elsewhere.push((request_id, lease));
-                }
-                continue;
-            };
-            let outcome = self.run_operation(&operation, &args);
-            match door.deliver_reply(coords, request_id, &settled_reply(&outcome)) {
-                Ok(next) => pending.extend(next),
-                Err(err) => {
-                    self.resumed.push((request_id, Err(err)));
-                    continue;
-                }
-            }
-            self.resumed.push((request_id, outcome));
-        }
-        elsewhere
+        door.drain_woken(
+            coords,
+            woken,
+            self,
+            |host, id| {
+                let (operation, args) = host.queued.remove(&id)?;
+                Some(host.run_operation(&operation, &args))
+            },
+            |host| &mut host.resumed,
+        )
     }
 
     /// Outcomes of queued calls run by `drain_woken`, oldest first.
@@ -406,12 +383,5 @@ impl NativePhotosHost {
             let _ = fs::remove_file(&item.staged_path);
         }
         let _ = fs::remove_dir_all(&self.staging_dir);
-    }
-}
-
-fn settled_reply(outcome: &Result<Json, DoorError>) -> Result<Json, String> {
-    match outcome {
-        Ok(v) => Ok(v.clone()),
-        Err(e) => Err(format!("{e:?}")),
     }
 }

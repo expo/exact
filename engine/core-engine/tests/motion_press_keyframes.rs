@@ -1269,6 +1269,103 @@ component App
     }
 
     #[test]
+    fn a_press_paints_each_child_that_the_control_names() {
+        let src = r##"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    view press=flip role="button" aria-label="Pick" testId="pick":
+      :active:
+        opacity=0.5
+        #dot:
+          scale=1
+          background-color="light-dark(#e5e7eb, #374151)"
+        #name:
+          opacity=0.25
+      Card():
+        if on:
+          view#dot testId="dot"
+        else:
+          view#dot testId="dot" scale=0
+      text "Name" id="name" testId="name"
+component Card():
+  slot
+  view:
+    column:
+      view:
+        children
+"##;
+        let plan = compile(src);
+        assert!(exact_core_link::plan_uses_press_feedback(&plan));
+        let admission = exact_core_link::admit_ios(&plan, false).unwrap();
+        assert!(admission.missing.is_empty(), "{:?}", admission.missing);
+        // The links of an app select the reader of such rows, and nobody else's do.
+        let own = "component App:\n  view:\n    button \"A\":\n      :active:\n        scale=0.9\n";
+        let own = compile(own);
+        let selects = |links: &str| {
+            let units = links.split("paint::fixed_with::<").skip(1);
+            let units = units.map(|rest| rest.split('>').next().unwrap());
+            let mut units = units.map(|bits| bits.parse::<u32>().unwrap());
+            units.any(|bits| bits & exact_core_plan::paint::PRESSED_CHILDREN != 0)
+        };
+        for (plan, named) in [(&plan, true), (&own, false)] {
+            let host = exact_core_plan::AdmissionHost::UIKit;
+            let mut gaps = exact_core_link::ProductGaps::default();
+            let reach = exact_core_link::Reach::Plan;
+            let ios = exact_core_link::emit_apple_with_sites(
+                plan,
+                false,
+                false,
+                host,
+                Some(true),
+                reach,
+                &mut gaps,
+            );
+            for links in [ios.unwrap().0, exact_core_link::emit_android(plan).unwrap()] {
+                assert_eq!(selects(&links), named, "{links}");
+                assert!(links.contains("press_scale("), "{links}");
+                assert_eq!(links.contains("press_background_color("), named, "{links}");
+            }
+        }
+        let host = HostInputs {
+            viewport: Viewport {
+                width: 390.0,
+                height: 844.0,
+                font: 16.0,
+            },
+            platform: Box::new(FixedMeasure),
+            column: StyleColumn::Ios,
+        };
+        let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+        let mut snapshot = Snapshot::default();
+        engine.open("/").unwrap();
+        apply_next(&mut engine, &mut snapshot);
+        let pick = find_by_test_id(&mut engine, "pick");
+        for _ in 0..2 {
+            // Each arm has a dot of its own, two boxes of the card inside the control.
+            let dot = find_by_test_id(&mut engine, "dot");
+            let (press, _) = snapshot.row::<PressFeedback>(dot).unwrap();
+            let shown = press_flag::HAS_SCALE | press_flag::HAS_BG;
+            assert_eq!(press.flags, shown | 3 << press_flag::UP_SHIFT);
+            assert_eq!((press.scale, press.bg_light), (1., 0xe5e7ebff));
+            let above = |id| snapshot.parent(id);
+            let card = above(dot).and_then(above).and_then(above);
+            assert_eq!(card, Some(pick));
+            let name = find_by_test_id(&mut engine, "name");
+            let (press, _) = snapshot.row::<PressFeedback>(name).unwrap();
+            let shown = press_flag::HAS_OPACITY | press_flag::OPACITY_ABSOLUTE;
+            assert_eq!(press.flags, shown | 1 << press_flag::UP_SHIFT);
+            assert_eq!(press.opacity, 0.25);
+            let (own, _) = snapshot.row::<PressFeedback>(pick).unwrap();
+            assert_eq!((own.flags, own.opacity), (shown, 0.5));
+            assert_eq!(engine.post(Event::Press { node: pick }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            apply_next(&mut engine, &mut snapshot);
+        }
+    }
+
+    #[test]
     fn press_opacity_near_one_and_inline_animation_none_override_match_predicates() {
         let src = r##"keyframes pulse
   from opacity=0.2

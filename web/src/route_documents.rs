@@ -27,8 +27,7 @@ pub(crate) struct Shared<'a> {
     pub(crate) client_shell: bool,
     pub(crate) cache_session: bool,
     pub(crate) routed: bool,
-    pub(crate) drag: bool,
-    pub(crate) literal_mode: bool,
+    pub(crate) runtime: resource::Runtime,
     pub(crate) base_live: bool,
     pub(crate) turn_candidate: bool,
     pub(crate) development_view: bool,
@@ -332,8 +331,7 @@ pub(crate) fn project(
                 let document_plan = drawless_plan.unwrap_or(plan);
                 census.drawings.clone_from(&document_plan.facts.drawings);
                 let base_live = drawless_plan.map_or(live, |plan| {
-                    (shared.drag || resource::live(plan, snapshot.is_some()))
-                        && !shared.literal_mode
+                    shared.runtime.page_live(plan, snapshot.is_some())
                 });
                 let publishes_runtime = !shared.routed
                     || routes::varies(document_plan, url)

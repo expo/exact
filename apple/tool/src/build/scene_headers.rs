@@ -12,17 +12,17 @@ impl super::core_product::Selected {
     ) -> (&'static str, &'static str) {
         use exact_scene::OptionalHeaders::{Native, Standalone};
         let tier2 = self.is_tier2();
-        let hatches = self.config.hatches;
+        let hatches = self.config.uikit.hatches;
         let audio = self.config.playback.audio;
-        let keys = self.config.shortcut_rows;
-        let hints = self.config.button_hints;
+        let keys = self.config.uikit.shortcut_rows;
+        let hints = self.config.uikit.button_hints;
         if !native && !admission && (keys || hints) {
             Standalone(keys, hints, typography, vectors, images, tier2).headers()
-        } else if audio || hatches || self.config.field_decorations {
+        } else if audio || hatches || self.config.uikit.field_decorations {
             Native(
                 audio,
                 hatches,
-                self.config.field_decorations,
+                self.config.uikit.field_decorations,
                 admission,
                 vectors,
                 images,

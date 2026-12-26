@@ -11,7 +11,7 @@ impl Selected {
         header: &mut String,
         registry: &mut String,
     ) {
-        return_if!(!selected && !self.config.page && !self.is_dynamic_core());
+        return_if!(!selected && !self.config.uikit.page && !self.is_dynamic_core());
         let owner = if worker { "worker" } else { "session" };
         let entry = format!("exact_{owner}_window_visibility");
         writeln!(header, "int32_t {entry}(void *, bool, bool);").unwrap();

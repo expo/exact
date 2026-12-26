@@ -67,7 +67,10 @@ extension SessionView {
       return exact_app_modules_live(session, id)
     }
     #if os(macOS)
-      services.begin(context, live: live)
+      let define = { [weak self] term in
+        self.map { macDefine($0, term, node, mount) } ?? false
+      }
+      services.begin(context, define: define, live: live)
     #else
       let resolve = context.userActivation ? presentationOrigin(node, mount) : nil
       let wait = context.userActivation ? dialogWait(self) : nil

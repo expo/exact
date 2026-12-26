@@ -126,3 +126,20 @@ component Routes:
         assert_eq!(proof, expected, "{input}");
     }
 }
+
+#[test]
+fn a_component_is_static_only_where_its_values_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    std::fs::write(
+        &entry,
+        "routes nav\n  a \"/\" render=build\n  b \"/b\" render=build\n  notfound render=build\ncomponent Routes\n  view\n    column\n      if top(nav).name == \"a\"\n        Mark(words=top(nav).fragment)\n        Mark(words=\"x\")\n      if top(nav).name == \"b\"\n        Mark(words=\"y\")\n        Mark(words=\"z\")\ncomponent Mark(words: string)\n  view\n    text words\n",
+    )
+    .unwrap();
+    let (raw, map) = contract::compile_path_mapped(&entry).unwrap();
+    let plan = Plan::new(&raw);
+    assert!(!plan.component_uses.is_empty(), "the component is shared");
+    let proof = |url| prove(&plan, &map, dir.path(), url, None);
+    assert!(matches!(proof("/"), Proof::Refused(_)));
+    assert_eq!(proof("/b"), Proof::Static);
+}

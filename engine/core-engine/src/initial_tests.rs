@@ -840,6 +840,22 @@ component App
     }
     assert_eq!(node, entries.last().unwrap().0.node);
 
+    // The covered boat does not compete for the picture either.
+    let share = HostCommand::Share(Some(Box::new(crate::ShareRequest {
+        origin: None,
+        title: String::new(),
+        text: "boat".into(),
+        url: None,
+        pictures: vec!["boat".into()],
+        html: String::new(),
+    })));
+    h.engine.window.pending_host_commands.push(share);
+    let commands = h.engine.take_host_commands();
+    assert!(
+        matches!(commands[..], [HostCommand::Share(Some(_))]),
+        "{commands:?}"
+    );
+
     // The open screen has no keel and no screen has a mast.
     let reveals = cfg!(any(
         exact_host_appkit,

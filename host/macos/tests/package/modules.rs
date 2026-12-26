@@ -340,6 +340,39 @@ fn readers_of_one_stream_share_an_observation() {
     );
 }
 
+#[test]
+#[ignore = "shows system definitions over the words of an AppKit window"]
+fn a_definition_opens_at_the_baseline_of_its_word() {
+    let ws = workspace_root();
+    let page = ws.join("modules/packages/dictionary/tests/definitions");
+    let app = tempfile::tempdir().unwrap();
+    fs::copy(page.join("app.json"), app.path().join("app.json")).unwrap();
+    let source = &fs::read_to_string(page.join("app.contract")).unwrap();
+    // A virtualized list moves the engine to its own thread.
+    let rows = r#"        for row in ["far", "b", "c", "d", "e", "f", "g", "h"] key=row:
+          text (row == "far" ? "Far harbour" : row) id=row testId=row height=40"#;
+    let (head, rest) = source.split_once("        column:\n").unwrap();
+    let (_, tail) = rest.split_once("          box height=300").unwrap();
+    let list =
+        format!("{head}{rows}{tail}").replacen("scroll height", "list virtualized=true height", 1);
+    // Balanced lines are painted as glyphs.
+    let list = list.replace(
+        "line-height=\"26px\"",
+        "line-height=\"26px\" text-wrap=\"balance\"",
+    );
+    assert_eq!(list.matches("balance").count(), 2);
+    for (source, out) in [(source, "direct"), (&list, "worker")] {
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        exercise_window(
+            app.path(),
+            &ws.join("target/macos-definitions").join(out),
+            "Definitions",
+            include_str!("DefinitionsWindow.swift"),
+            true,
+        );
+    }
+}
+
 pub(super) fn check_app_modules(cache: &Path) {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();

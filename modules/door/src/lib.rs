@@ -19,6 +19,7 @@ pub mod views;
 mod tests;
 
 pub use bytes::ByteArgs;
+pub use reply::{DoorCallOutcome, Woken};
 
 use exact_engine_api::{DurableCompletion, Recovery};
 use exact_grants::{Origin, PathPrefix};

@@ -25,6 +25,7 @@ SERVICES = "root/META-INF/services/"
 MODULE = r"lib/arm64-v8a/(libexact_module_[a-z0-9_]+)\.so"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 DOMAINS = "com.apple.developer.associated-domains"
+APP_GROUPS = "com.apple.security.application-groups"
 APPLE_SIGN_IN = "com.apple.developer.applesignin"
 HEALTH = "com.apple.developer.healthkit"
 ICLOUD_CONTAINERS = "com.apple.developer.icloud-container-identifiers"
@@ -616,6 +617,12 @@ def profile_grants(profile, meta):
               and all("*" in allowed or v in allowed for v in domains),
               "Enable Associated Domains for the App ID and regenerate the distribution "
               "profile to cover every domain in host.ios.associatedDomains and passkeys.rpId.")
+    app_groups = meta.get("app_groups")
+    if app_groups:
+        allowed = permissions.get(APP_GROUPS)
+        check(isinstance(allowed, list) and all(group in allowed for group in app_groups),
+              "Enable App Groups for the App ID, assign it every group in host.ios.appGroups "
+              "and regenerate the distribution profile.")
     requested = signed_groups(meta, team)
     if requested:
         groups = permissions.get(KEYCHAIN)
@@ -631,6 +638,8 @@ def profile_grants(profile, meta):
               "com.apple.developer.team-identifier": team, "get-task-allow": False}
     if domains:
         grants[DOMAINS] = domains
+    if app_groups:
+        grants[APP_GROUPS] = app_groups
     if meta.get("push"):
         check(permissions.get("aps-environment") == "production",
               "push requires a production aps-environment in the distribution profile")
@@ -730,6 +739,9 @@ def distribution(app, meta):
     if meta.get("associated_domains"):
         check(ent.get(DOMAINS) == meta["associated_domains"],
               f"Rebuild the archive with {DOMAINS} matching host.ios.associatedDomains and passkeys.rpId.")
+    # An imported app can also belong to groups that app.json does not name.
+    check(set(meta.get("app_groups", [])) <= set(ent.get(APP_GROUPS, [])),
+          f"Rebuild the archive with every group in host.ios.appGroups in {APP_GROUPS}.")
     if allowed is not None or meta.get(KEYCHAIN):
         check(ent.get(KEYCHAIN, []) == signed_groups(meta, team),
               f"Rebuild with the approved {KEYCHAIN} entitlement.")
@@ -997,6 +1009,14 @@ def approve(app, root, approval, platform, version, build):
         check_apple_declarations(root / "App.xcarchive", config, meta["product"])
         ios = config.get("host", {}).get("ios", {})
         approve_keychain(ios, meta)
+        app_groups = ios.get("appGroups", [])
+        check(isinstance(app_groups, list)
+              and all(isinstance(name, str) and name.startswith("group.")
+                      and re.fullmatch(IOS_IDENTIFIER, name) for name in app_groups)
+              and len(set(app_groups)) == len(app_groups),
+              "Set host.ios.appGroups to distinct names like group.org.example.shared.")
+        if app_groups:
+            meta["app_groups"] = app_groups
         domains = ios.get("associatedDomains", False)
         if not isinstance(domains, bool):
             check(isinstance(domains, list) and all(isinstance(v, str) and v for v in domains),

@@ -387,10 +387,14 @@ extension MotionHost: AppleKeyframeTracks {
         t, restTransform.angle * .pi / 180, restTransform.axisX, restTransform.axisY,
         restTransform.axisZ)
     }
-    let scale = pose.scale ?? restTransform.scale
-    var held: CGFloat = 1
-    if let press, press.flags & MotionPressFlag.hasScale != 0 { held = CGFloat(press.scale) }
-    return CATransform3DScale(t, scale.x * held, scale.y * held, 1)
+    var scale = pose.scale ?? restTransform.scale
+    if let press, press.flags & MotionPressFlag.hasScale != 0 {
+      let held = CGFloat(press.scale)
+      // A child's pressed scale replaces its own.
+      let named = press.flags >> MotionPressFlag.upShift != 0
+      scale = named ? CGPoint(x: held, y: held) : CGPoint(x: scale.x * held, y: scale.y * held)
+    }
+    return CATransform3DScale(t, scale.x, scale.y, 1)
   }
 
   func sampleSpec(

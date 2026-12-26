@@ -380,7 +380,7 @@ fn unsigned_product_separates_app_and_extension_grants() {
     let id = "org.example.receiver";
     let mut manifest = contract::Manifest::default();
     manifest.json = json!({"share_target":{"action":"/","params":{"text":"body"}},
-        "host":{"ios":{"keychainGroups":["org.example.signin"]}}});
+        "host":{"ios":{"keychainGroups":["org.example.signin"],"appGroups":["group.org.example.shared"]}}});
     let mut app = Entitlements::new(&manifest, id, SdkTarget::Device, true, true, true);
     app.enable_push(true);
     app.enable_apple_sign_in();
@@ -473,7 +473,8 @@ fn unsigned_product_separates_app_and_extension_grants() {
         false,
     );
     let plain = expected.clone();
-    expected.application_groups = vec!["group.org.example.receiver.share".into()];
+    let shared = "group.org.example.shared".to_owned();
+    expected.application_groups = vec!["group.org.example.receiver.share".into(), shared.clone()];
     let groups = |suffix: &str| {
         [&format!("{id}.{suffix}"), "org.example.signin"]
             .map(|group| format!("$(AppIdentifierPrefix){group}"))
@@ -486,7 +487,7 @@ fn unsigned_product_separates_app_and_extension_grants() {
         widget.application_identifier,
         format!("{}.widgets", app.application_identifier)
     );
-    assert!(widget.application_groups.is_empty());
+    assert_eq!(widget.application_groups, [shared]);
     assert_eq!(widget.keychain_access_groups, groups("widgets"));
     let watch = app.watch_app(&manifest);
     assert_eq!(

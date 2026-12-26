@@ -37,6 +37,7 @@ paths = [
     "engine/core-link",
     "kernel/tables/schema.json",
     "modules/packages/barcode-scanner",
+    "modules/packages/dictionary",
     "modules/packages/maps",
     "modules/packages/webview",
     "modules/packages/translation",

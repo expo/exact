@@ -63,11 +63,8 @@ impl Selected {
         let page = |(raw, sources): &'a (exact_plan::Plan, BTreeSet<String>)| {
             let plan = reading(app, raw, sources);
             Page {
-                live: (shared.drag || crate::resource::live(&plan, false)) && !shared.literal_mode,
-                turn_candidate: crate::resource::has_live_style(&plan)
-                    || census.embed.is_none()
-                        && census.fragment.is_none()
-                        && crate::head::changing(&plan),
+                live: shared.runtime.page_live(&plan, false),
+                turn_candidate: shared.runtime.turn_candidate(&plan),
                 single_session: crate::tx_opt::release_single_session(
                     &plan,
                     shared.options,

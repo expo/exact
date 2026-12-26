@@ -93,6 +93,28 @@ impl<const SELECT: u32> Sites<SELECT> {
             .is_some_and(|declaration| self.list_selection(declaration).is_some())
     }
 
+    /// Say how far above the box `id` the control is whose press its row shows.
+    #[cfg(exact_native)]
+    pub(super) fn place_press(
+        &self,
+        sides: &mut exact_scene::Sides,
+        node: u32,
+        core: &exact_core::CoreSession,
+        id: SlotId,
+        owner: u32,
+    ) {
+        let above = |&id: &SlotId| core.layout_output(id)?.parent;
+        let mut boxes = core::iter::successors(Some(id), above);
+        let owns = |id| {
+            let site = self.site(core, id);
+            site.is_some_and(|(_, site)| site.declaration == owner)
+        };
+        let row = sides.press_feedback.get_mut(&node.into());
+        if let Some(((press, _), up)) = row.zip(boxes.position(owns)) {
+            press.flags |= (up as u32) << exact_scene::motion::press_flag::UP_SHIFT;
+        }
+    }
+
     #[cfg(exact_native)]
     pub(super) fn publish_controls(
         &self,

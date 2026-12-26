@@ -24,7 +24,7 @@ impl Selected {
         }
         manifest.admit_watch_sync(false)?;
         self.own.get_or_insert(Own::Core);
-        self.config.watch_state = true;
+        self.config.uikit.watch_state = true;
         let app = manifest.json["app"]["id"].as_str();
         let app = app.ok_or("watch.sync needs an app id; set app.id in app.json")?;
         self.watch_state = Some((app.to_owned(), states));

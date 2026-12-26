@@ -1134,7 +1134,15 @@ impl Session {
                 }
                 #[cfg(all(exact_native, any(feature = "press", not(target_os = "android"))))]
                 if let Some((press, _)) = self.snapshot.row::<exact_scene::PressFeedback>(id) {
-                    buf.push(0x10 | press.flags as u8);
+                    use exact_scene::motion::press_flag::UP_SHIFT;
+                    let up = press.flags >> UP_SHIFT;
+                    let above = |id: &u32| self.snapshot.parent(*id);
+                    let control = std::iter::successors(Some(id), above).nth(up as usize);
+                    let kind = if up == 0 { 0x10 } else { 0x30 };
+                    buf.push(kind | press.flags as u8 & 0x0f);
+                    if up > 0 {
+                        push_u32(&mut buf, control.unwrap_or(0));
+                    }
                     push_floats(&mut buf, [press.opacity, press.scale]);
                     push_u32(&mut buf, rgba_to_argb(shade(press.bg_light, press.bg_dark)));
                 }

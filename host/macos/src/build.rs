@@ -262,6 +262,8 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.field && s.recipient_fields, "Recipients"),
         (s.tier2, "GlyphText"),
         (s.character_ranges, "CharacterRange"),
+        (s.definitions, "Definitions"),
+        (s.definitions && s.tier2, "GlyphDefinitions"),
         (s.archive_plan.images, "Images"),
         (s.vectors, "Vectors"),
         (s.transport, "TransportHost"),

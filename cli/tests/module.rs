@@ -1093,49 +1093,51 @@ fn install_metro_map_with_a_live_route_only_on_web() {
 }
 
 #[test]
-fn inline_translation_preserves_the_sentence_and_refuses_other_hosts() {
-    let reader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../modules/packages/translation/tests/reader");
-    let app = tempfile::tempdir().unwrap();
-    for file in ["app.contract", "app.json", "app.test.contract"] {
-        fs::copy(reader.join(file), app.path().join(file)).unwrap();
-    }
-    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
-        let result = exact_cli::run(&["check".into(), host.into()], app.path());
-        if matches!(host, "ios" | "macos") {
-            assert_eq!(result.exit_code, 0, "{host}: {:?}", result.findings);
-            let inspect = exact_cli::run(
-                &["module".into(), "inspect".into(), host.into()],
-                app.path(),
-            );
-            let receipt: exact_module_schema::local::Release =
-                serde_json::from_value(inspect.result["surface"].clone()).unwrap();
-            assert_eq!(receipt.surface.entries.len(), 3);
-            assert!(receipt
-                .surface
-                .entries
-                .iter()
-                .all(|e| e.package_id == "@exact/translation"));
-            assert!(!receipt.delivery_capabilities().is_empty());
-        } else {
-            assert_ne!(result.exit_code, 0);
-            assert!(
-                result
-                    .findings
-                    .iter()
-                    .any(|f| f.message.contains("@exact/translation")
-                        && f.message.contains("show the original text")),
-                "{host}: {:?}",
-                result.findings
-            );
+fn apple_only_packages_run_their_readers_and_refuse_other_hosts() {
+    let packages = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages");
+    for (name, calls, instead) in [
+        ("translation", 3, "show the original text"),
+        ("dictionary", 2, "link to a dictionary page"),
+    ] {
+        let package = format!("@exact/{name}");
+        let app = tempfile::tempdir().unwrap();
+        for file in ["app.contract", "app.json", "app.test.contract"] {
+            let reader = packages.join(name).join("tests/reader");
+            fs::copy(reader.join(file), app.path().join(file)).unwrap();
         }
+        for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+            let result = exact_cli::run(&["check".into(), host.into()], app.path());
+            if matches!(host, "ios" | "macos") {
+                assert_eq!(result.exit_code, 0, "{host}: {:?}", result.findings);
+                let inspect = exact_cli::run(
+                    &["module".into(), "inspect".into(), host.into()],
+                    app.path(),
+                );
+                let receipt: exact_module_schema::local::Release =
+                    serde_json::from_value(inspect.result["surface"].clone()).unwrap();
+                let entries = &receipt.surface.entries;
+                assert_eq!(entries.len(), calls);
+                assert!(entries.iter().all(|e| e.package_id == package));
+                assert!(!receipt.delivery_capabilities().is_empty());
+            } else {
+                assert_ne!(result.exit_code, 0);
+                assert!(
+                    result
+                        .findings
+                        .iter()
+                        .any(|f| f.message.contains(&package) && f.message.contains(instead)),
+                    "{host}: {:?}",
+                    result.findings
+                );
+            }
+        }
+        let result = exact_cli::run(&["test".into()], app.path());
+        assert_eq!(
+            result.exit_code, 0,
+            "{:?} {}",
+            result.findings, result.result
+        );
     }
-    let result = exact_cli::run(&["test".into()], app.path());
-    assert_eq!(
-        result.exit_code, 0,
-        "{:?} {}",
-        result.findings, result.result
-    );
 }
 
 #[test]

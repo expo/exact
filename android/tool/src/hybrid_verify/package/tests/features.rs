@@ -447,6 +447,10 @@ fn each_box_feature_ships_only_its_own_reader() {
         (shadow, Some(2)),
         (" -exact-press-opacity=0.5", Some(3)),
         (
+            ":\n      :active:\n        #dot:\n          opacity=0.5\n      view#dot",
+            Some(3),
+        ),
+        (
             "\n      image \"assets/a.png\" filter=\"blur(4px)\"",
             Some(4),
         ),

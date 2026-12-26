@@ -74,6 +74,14 @@ pub fn has_views(plan: &Plan) -> bool {
         .any(|v| plan.str(v.package).starts_with("local/"))
 }
 
+/// Whether the Mac shows definitions beside the words of its views.
+pub fn shows_definitions(plan: &Plan) -> bool {
+    use local::dictionary::{LOOK_UP, PROVIDER};
+    plan.modules
+        .iter()
+        .any(|m| plan.str(m.package) == PROVIDER && plan.str(m.declared) == LOOK_UP)
+}
+
 /// The engine of a collection has no entry for the commands of a browser tab.
 pub fn has_browser(plan: &Plan) -> bool {
     plan.views

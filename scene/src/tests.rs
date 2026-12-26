@@ -767,13 +767,13 @@ fn snapshot_apply_refuses_invalid_press_feedback_and_keyframe_anim_rows() {
         };
         encode(header, &[1], &refs, sides, vec![]).unwrap()
     };
-    // Invalid PressFeedback: NaN opacity, negative scale, out-of-range flags (>15)
+    // Invalid PressFeedback: NaN opacity, negative scale, out-of-range flags (>65535)
     for pf in [
         PressFeedback::new(1, f32::NAN, 1.0, 0, 0, 1),
         PressFeedback::new(1, 1.5, 1.0, 0, 0, 1),
         PressFeedback::new(1, 0.8, -0.5, 0, 0, 4),
         PressFeedback::new(1, 0.8, f32::INFINITY, 0, 0, 4),
-        PressFeedback::new(1, 0.8, 0.95, 0, 0, 16),
+        PressFeedback::new(1, 0.8, 0.95, 0, 0, 65536),
     ] {
         let mut sides = Sides::default();
         sides.press_feedback.insert(1, (pf, String::new()));

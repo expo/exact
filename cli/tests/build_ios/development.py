@@ -333,6 +333,19 @@ component App:
                 dev.grants(wide, {**required, key: value}, None, self.now)
         with self.assertRaisesRegex(dev.Refusal, dev.CONTAINERS):
             dev.grants(wide, {k: v for k, v in required.items() if k != dev.CONTAINERS}, None, self.now)
+        shared = ["group.org.example.shared", "group.org.example.files"]
+        required = {**REQUIRED, dev.APP_GROUPS: shared}
+        for allowed, accepted in ((["group.other", *reversed(shared)], True), (shared[:1], False),
+                                  (["group.*"], False), (shared[0], False), (None, False)):
+            entitlements = {**self.profile["Entitlements"], dev.APP_GROUPS: allowed}
+            profile = dict(self.profile, Entitlements=entitlements)
+            with self.subTest(allowed=allowed):
+                if accepted:
+                    self.assertEqual(dev.grants(profile, required, None, self.now)[dev.APP_GROUPS], shared)
+                    continue
+                with self.assertRaisesRegex(dev.Refusal, dev.APP_GROUPS) as refused:
+                    dev.grants(profile, required, None, self.now)
+                self.assertIn(shared[1], refused.exception.fix)
         push = "aps-environment"
         required = {**REQUIRED, push: "development"}
         self.assertEqual(dev.grants(self.profile, required, None, self.now)[push], "development")

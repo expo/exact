@@ -451,6 +451,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// The arguments that a mounted canvas passes its surface now: for each its name, its type
     /// and its value, each a little-endian `u32` length and that many bytes.
+    #[cfg(not(exact_core_no_std))]
     pub fn surface_args(&self, node: u32, generation: u32) -> Option<Vec<u8>> {
         let session = self.session.as_ref()?;
         let slot = session.shown_target(&self.view.numbers, node, generation)?;
