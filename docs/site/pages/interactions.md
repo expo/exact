@@ -592,6 +592,32 @@ component App:
 - In a right-to-left layout, only the web opens at the end. iOS, macOS and Android ignore `scroll-start` there, and `exact check` does not warn.
 - Linux and Windows refuse `scroll-start` on a `scroll`. For those hosts, leave it out and put the newest item first.
 
+### Know when an element comes into view
+
+`intersect` tells an action whether an element is in view, on any element. Use it to load an image late, to count what people have seen, or to mark the current slide:
+
+```contract
+component Slides:
+  state current = 0
+  action middle(i: number, e: IntersectionObserverEntry):
+    if e.isIntersecting:
+      current = i
+  view:
+    column gap=8:
+      scroll width="18rem" height="6rem" overflow-x="scroll" overflow-y="hidden":
+        row:
+          for i in range(4) key=i:
+            text `Slide ${i + 1}` width="18rem" height="6rem" flex-shrink=0 intersect=middle(i) intersect-margin="0px -50%"
+      text `${current + 1} of 4`
+```
+
+- The action runs once soon after the element appears, in view or not. It runs again every time the element comes into view and every time it leaves, so check `e.isIntersecting`. To act only the first time, remember it in state.
+- It does not run while the visible part of the element grows or shrinks. `e.intersectionRatio` is the part that was visible when the action ran, from 0 to 1.
+- "In view" means inside the nearest scroller around the element, or inside the window when there is none. A box with `overflow="hidden"` counts as a scroller.
+- `intersect-margin` makes that area larger or smaller, with one to four px or % lengths. `"200px 0px"` reports an element 200 pixels early. `"0px -50%"` leaves only the vertical line in the middle, so the slide on that line is the current one. The value is written out in the app and cannot follow state.
+- An element that only touches the edge of the area is in view, with a ratio of 0. Slides that are as wide as their scroller always touch it, so give them a margin as above.
+- The web, macOS and standalone iOS apps send `intersect`. `exact check` refuses it for Android, Linux and Windows. `exact test` accepts it and never runs its action.
+
 ### Pull to refresh
 
 On iOS, macOS and the web, set `refresh=reload` on a `list` or `scroll` to run `reload` when someone pulls down from the top and releases. Use a trackpad on macOS or a touch screen on the web. iOS and macOS 27 show the refresh control of the system. Set `refreshing` to `true` while the request runs and clear it on success or failure.
