@@ -241,6 +241,7 @@ fn ios_device_grants_select_only_the_approved_purpose() {
 fn seeded_device_grants_reach_both_apple_hosts() {
     const BLUETOOTH: &str = "NSBluetoothAlwaysUsageDescription";
     const CALENDAR: &str = "NSCalendarsFullAccessUsageDescription";
+    const REMINDERS: &str = "NSRemindersFullAccessUsageDescription";
     const PHOTOS: &str = "NSPhotoLibraryUsageDescription";
     const LAN: &str = "NSLocalNetworkUsageDescription";
     const PERSONAL: &str = "com.apple.security.personal-information";
@@ -266,6 +267,15 @@ fn seeded_device_grants_reach_both_apple_hosts() {
             vec!["device.calendar"],
             Some(CALENDAR),
             Some(CALENDAR),
+            None,
+            None,
+            Some(format!("{PERSONAL}.calendars")),
+        ),
+        // Apple keeps reminders and calendars behind one entitlement.
+        (
+            vec!["reminders.write"],
+            Some(REMINDERS),
+            Some(REMINDERS),
             None,
             None,
             Some(format!("{PERSONAL}.calendars")),

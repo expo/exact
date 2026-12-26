@@ -363,7 +363,14 @@ pub fn apple_access(
                 }
                 continue;
             }
-            "reminders.write" => &["NSRemindersFullAccessUsageDescription"],
+            "reminders.write" => {
+                // Reminders have no entitlement of their own.
+                let calendar = row("device.calendar").filter(|_| target == Target::Macos);
+                result
+                    .entitlements
+                    .extend(calendar.and_then(|row| row.hardened));
+                &["NSRemindersFullAccessUsageDescription"]
+            }
             "geolocation" if target == Target::Ios => {
                 location_keys(&manifest)?;
                 &[PURPOSE]

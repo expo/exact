@@ -430,6 +430,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         }
                     }
                     #[cfg(not(exact_core_product))]
+                    data::Sample::Lost => {
+                        let current = state.data.as_ref().is_some_and(|d| d.is_current(resource));
+                        staging.flags(turn, resource, true, false, current)?
+                    }
+                    #[cfg(not(exact_core_product))]
                     data::Sample::End { failure, current } => {
                         staging.end(turn, resource, failure, current)?
                     }
