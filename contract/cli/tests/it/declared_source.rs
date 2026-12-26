@@ -394,10 +394,18 @@ component App:
     assert!(errors.contains("type-source-declared"), "{errors}");
     let streams = r#","event_streams":{"event":{"on_event":"record"}}"#;
     compile(streams).unwrap();
-    let ordinary = "  resource once = room(\"a\") as shape string?\n  view:\n";
-    std::fs::write(&entry, source.replace("  view:\n", ordinary)).unwrap();
-    let errors = format!("{:?}", compile(streams).unwrap_err());
-    assert!(errors.contains("type-source-declared"), "{errors}");
+    // An ordinary resource and a placeholder read one answer in the shape of the source.
+    let listed = "source list(id: string) -> string?:\n  url \"https://requests.example/list/{id}\"\ncomponent App:";
+    let source = source.replace("component App:", listed);
+    for ordinary in [
+        "resource once = room(\"a\") as shape string?",
+        "resource other = list(id) as shape string? else room(\"a\")",
+    ] {
+        let with = source.replace("  view:\n", &format!("  {ordinary}\n  view:\n"));
+        std::fs::write(&entry, with).unwrap();
+        let errors = format!("{:?}", compile(streams).unwrap_err());
+        assert!(errors.contains("type-source-declared"), "{errors}");
+    }
     std::fs::remove_dir_all(&app).unwrap();
 }
 

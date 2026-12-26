@@ -195,6 +195,17 @@ extension ExactMacAppDelegate {
     logs("L")
     until("the card to its other side") { abs(stay.frame.minX - origin + 110) < 0.01 }
 
+    // A knee in percent follows the width that the card has when a drag starts.
+    let share = view("share")
+    for (width, short, long) in [(320.0, 70.0, 100.0), (600, 130, 170)] {
+      until("a width of \(width)") { share.frame.width == width }
+      for distance in [short, long] {
+        swipe("share", distance, at: 20)
+        if distance == long { logs("W") }
+        until("the card back") { share.frame.minX == home }
+      }
+    }
+
     // A nested box with its own drag keeps it.
     let pan = point(view("pan"), 20)
     let around = view("around")
