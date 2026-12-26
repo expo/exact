@@ -396,7 +396,7 @@ fn only_generated_grouped_deletes_claim_the_next_swipe() {
         "swipeTrailing=\"exact-swipe-delete\"",
         "swipeTrailing=SwipeActions(ids=[\"exact-swipe-delete\"])",
     );
-    let card = "component App:\n  state read = false\n  action remove:\n    read = true\n  view:\n    scroll:\n      column delete=remove:\n        text \"A short story\"\n";
+    let card = "component App:\n  state read = false\n  action remove:\n    read = true\n  view:\n    scroll height=400:\n      column delete=remove:\n        text \"A short story\"\n";
     let pin = 256 | 512 | (1 << 11);
     for (source, flags) in [
         (generated, vec![16, pin, pin, pin]),
