@@ -107,8 +107,8 @@ private fun onAndroid14AndLater() {
     page.search.onServiceFound(info("Bath"))
     page.unchanged()
     val txt = mapOf("room" to "küche".encodeToByteArray(), "id" to byteArrayOf(-1, 0), "beta" to null)
-    nsd.followed["Kitchen"]!!.onServiceUpdated(info("Kitchen", 8080, "fe80::1", "fd00::2", "192.168.1.20", txt = txt))
-    val kitchen = Service("Kitchen", "192.168.1.20", 8080, mapOf("beta" to "", "room" to "küche"))
+    nsd.followed["Kitchen"]!!.onServiceUpdated(info("Kitchen", 8080, "fe80::1", "fd00::2", "192.0.2.20", txt = txt))
+    val kitchen = Service("Kitchen", "192.0.2.20", 8080, mapOf("beta" to "", "room" to "küche"))
     page.shows("searching", kitchen)
     nsd.followed["Bath"]!!.onServiceUpdated(info("Bath", 80, "fe80::3"))
     page.unchanged()
@@ -118,8 +118,8 @@ private fun onAndroid14AndLater() {
     // A device can go and come back while the system still lists it.
     nsd.followed["Bath"]!!.onServiceLost()
     page.shows("searching", kitchen)
-    nsd.followed["Bath"]!!.onServiceUpdated(info("Bath", 81, "192.168.1.21"))
-    page.shows("searching", Service("Bath", "192.168.1.21", 81), kitchen)
+    nsd.followed["Bath"]!!.onServiceUpdated(info("Bath", 81, "192.0.2.21"))
+    page.shows("searching", Service("Bath", "192.0.2.21", 81), kitchen)
     page.search.onServiceLost(info("Bath"))
     page.shows("searching", kitchen)
     check(nsd.followed.keys == setOf("Kitchen"))
@@ -132,10 +132,10 @@ private fun onAndroid14AndLater() {
     page.android.watchers.single().onActivityStarted(page.android)
     page.unchanged()
     page.search.onServiceFound(info("Hall"))
-    nsd.followed["Hall"]!!.onServiceUpdated(info("Hall", 80, "192.168.1.22"))
-    page.shows("searching", Service("Hall", "192.168.1.22", 80), kitchen)
+    nsd.followed["Hall"]!!.onServiceUpdated(info("Hall", 80, "192.0.2.22"))
+    page.shows("searching", Service("Hall", "192.0.2.22", 80), kitchen)
     Handler.pass(5_000)
-    page.shows("searching", Service("Hall", "192.168.1.22", 80))
+    page.shows("searching", Service("Hall", "192.0.2.22", 80))
     page.leave()
 }
 
@@ -146,8 +146,8 @@ private fun withoutANetwork() {
     check(request.transports == setOf(NetworkCapabilities.TRANSPORT_WIFI, NetworkCapabilities.TRANSPORT_ETHERNET))
     // A phone that shares its connection has no such network and still finds a device.
     page.search.onServiceFound(info("Guest"))
-    page.android.nsd.followed["Guest"]!!.onServiceUpdated(info("Guest", 80, "192.168.43.2"))
-    page.shows("searching", Service("Guest", "192.168.43.2", 80))
+    page.android.nsd.followed["Guest"]!!.onServiceUpdated(info("Guest", 80, "192.0.2.43"))
+    page.shows("searching", Service("Guest", "192.0.2.43", 80))
 
     val wifi = Network()
     val before = page.search
@@ -185,11 +185,11 @@ private fun beforeAndroid14() {
         client.questions.clear()
         question.onServiceResolved(info)
     }
-    val kitchen = Service("Kitchen", "192.168.1.20", 80)
-    val bath = Service("Bath", "192.168.1.21", 80)
-    answer(android.nsd, info("Kitchen", 80, "192.168.1.20"))
+    val kitchen = Service("Kitchen", "192.0.2.20", 80)
+    val bath = Service("Bath", "192.0.2.21", 80)
+    answer(android.nsd, info("Kitchen", 80, "192.0.2.20"))
     page.shows("searching", kitchen)
-    answer(android.nsd, info("Bath", 80, "192.168.1.21"))
+    answer(android.nsd, info("Bath", 80, "192.0.2.21"))
     page.shows("searching", bath, kitchen)
 
     // This one left without a word, and the system keeps the question.
@@ -198,15 +198,15 @@ private fun beforeAndroid14() {
     check(asked(android.nsd, "Hall") === open)
     Handler.pass(5_000)
     val second = android.others.single().nsd
-    val moved = Service("Kitchen", "192.168.1.30", 81)
-    answer(second, info("Kitchen", 81, "192.168.1.30"))
+    val moved = Service("Kitchen", "192.0.2.30", 81)
+    answer(second, info("Kitchen", 81, "192.0.2.30"))
     page.shows("searching", bath, moved)
     asked(second, "Bath")
     Handler.pass(5_000)
     page.shows("searching", moved)
     // The device is back.
-    open.onServiceResolved(info("Hall", 80, "192.168.1.22"))
-    page.shows("searching", Service("Hall", "192.168.1.22", 80), moved)
+    open.onServiceResolved(info("Hall", 80, "192.0.2.22"))
+    page.shows("searching", Service("Hall", "192.0.2.22", 80), moved)
     page.search.onServiceLost(info("Hall"))
     page.shows("searching", moved)
 
@@ -216,14 +216,14 @@ private fun beforeAndroid14() {
     android.watchers.single().run { onActivityStopped(android); onActivityStarted(android) }
     page.search.onServiceFound(info("Kitchen"))
     Handler.pass(1_000)
-    answer(android.others[2].nsd, info("Kitchen", 80, "192.168.1.20"))
+    answer(android.others[2].nsd, info("Kitchen", 80, "192.0.2.20"))
     page.shows("searching", kitchen)
     page.leave()
     val next = Page(android)
     next.shows("searching")
     next.search.onServiceFound(info("Kitchen"))
     Handler.pass(1_000)
-    answer(android.others[3].nsd, info("Kitchen", 80, "192.168.1.20"))
+    answer(android.others[3].nsd, info("Kitchen", 80, "192.0.2.20"))
     next.shows("searching", kitchen)
     next.leave()
     Build.VERSION.SDK_INT = 36

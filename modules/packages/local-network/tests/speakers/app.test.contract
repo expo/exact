@@ -1,9 +1,9 @@
 test "A speaker comes and goes":
-  answer events "nearby" with [at 0 {"status":"searching","services":[]}, at 100 {"status":"searching","services":[{"name":"Kitchen","host":"192.168.1.20","port":8080,"txt":[{"key":"room","value":"kitchen"}]}]}, at 200 {"status":"searching","services":[]}]
+  answer events "nearby" with [at 0 {"status":"searching","services":[]}, at 100 {"status":"searching","services":[{"name":"Kitchen","host":"192.0.2.20","port":8080,"txt":[{"key":"room","value":"kitchen"}]}]}, at 200 {"status":"searching","services":[]}]
   expect text "status" == "searching"
   expect tree missing "Kitchen"
   clock +100
-  expect text "Kitchen" == "Kitchenhttp://192.168.1.20:8080room = kitchen"
+  expect text "Kitchen" == "Kitchenhttp://192.0.2.20:8080room = kitchen"
   clock +100
   expect tree missing "Kitchen"
 

@@ -9,7 +9,8 @@ private let retry: DispatchTimeInterval = .seconds(1)
 private let patience: DispatchTimeInterval = .seconds(5)
 
 final class ExactLocalNetworkModule: ExactModule {
-  private var searches: [ObjectIdentifier: (NearbySearch, AsyncStream<NearbyServices>.Continuation)] = [:]
+  private var searches:
+    [ObjectIdentifier: (NearbySearch, AsyncStream<NearbyServices>.Continuation)] = [:]
 
   func nearbyServices(
     context _: CallContext, args: ExactLocalNetwork_NearbyServicesStreamInput
@@ -62,7 +63,9 @@ final class ExactLocalNetworkModule: ExactModule {
 
   func start() {
     paths.pathUpdateHandler = { [weak self] path in
-      let connected = path.availableInterfaces.contains { $0.type == .wifi || $0.type == .wiredEthernet }
+      let connected = path.availableInterfaces.contains {
+        $0.type == .wifi || $0.type == .wiredEthernet
+      }
       MainActor.assumeIsolated {
         self?.connected = connected
         self?.publish()
@@ -81,7 +84,8 @@ final class ExactLocalNetworkModule: ExactModule {
   }
 
   private func browse() {
-    let browser = NWBrowser(for: .bonjourWithTXTRecord(type: type, domain: "local."), using: NWParameters())
+    let browser = NWBrowser(
+      for: .bonjourWithTXTRecord(type: type, domain: "local."), using: NWParameters())
     browser.stateUpdateHandler = { [weak self, weak browser] state in
       MainActor.assumeIsolated {
         guard let self, let browser, self.browser === browser else { return }
@@ -134,7 +138,9 @@ final class ExactLocalNetworkModule: ExactModule {
       names.insert(name)
       var txt: [NearbyServiceText] = []
       if case .bonjour(let record) = result.metadata {
-        txt = record.dictionary.sorted { $0.key < $1.key }.map { NearbyServiceText(key: $0.key, value: $0.value) }
+        txt = record.dictionary.sorted { $0.key < $1.key }.map {
+          NearbyServiceText(key: $0.key, value: $0.value)
+        }
       }
       if unseen.remove(name) == nil, found[name]?.txt == txt { continue }
       found[name, default: Found(txt: txt)].txt = txt
@@ -167,10 +173,13 @@ final class ExactLocalNetworkModule: ExactModule {
   private func publish() {
     guard let connected else { return }
     let services = found.sorted { $0.key < $1.key }.compactMap { name, service in
-      service.place.map { NearbyService(name: name, host: $0.host, port: $0.port, txt: service.txt) }
+      service.place.map {
+        NearbyService(name: name, host: $0.host, port: $0.port, txt: service.txt)
+      }
     }
     let next = NearbyServices(
-      status: denied ? .denied : connected || !found.isEmpty ? .searching : .unavailable, services: services)
+      status: denied ? .denied : connected || !found.isEmpty ? .searching : .unavailable,
+      services: services)
     if next != sent {
       sent = next
       answer(next)
@@ -191,13 +200,17 @@ final class ExactLocalNetworkModule: ExactModule {
       var place: (host: String, port: Int64)?
       if error == kDNSServiceErr_NoError, let host {
         let name = String(cString: host)
-        place = (name.hasSuffix(".") ? String(name.dropLast()) : name, Int64(UInt16(bigEndian: port)))
+        place = (
+          name.hasSuffix(".") ? String(name.dropLast()) : name, Int64(UInt16(bigEndian: port))
+        )
       }
       let question = Unmanaged<PlaceQuestion>.fromOpaque(context).takeUnretainedValue()
       MainActor.assumeIsolated { question.answer(place) }
     }
     let context = Unmanaged.passUnretained(self).toOpaque()
-    guard DNSServiceResolve(&question, 0, 0, name, type, "local.", reply, context) == kDNSServiceErr_NoError,
+    guard
+      DNSServiceResolve(&question, 0, 0, name, type, "local.", reply, context)
+        == kDNSServiceErr_NoError,
       DNSServiceSetDispatchQueue(question, .main) == kDNSServiceErr_NoError
     else { return nil }
   }

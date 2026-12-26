@@ -48,14 +48,25 @@ final class NWPathMonitor {
 
 struct NWParameters {}
 enum NWError { case dns(DNSServiceErrorType) }
-enum NWEndpoint: Hashable { case service(name: String, type: String, domain: String, interface: String?), url }
+enum NWEndpoint: Hashable {
+  case service(name: String, type: String, domain: String, interface: String?)
+  case url
+}
 
 final class NWBrowser {
   enum Descriptor { case bonjourWithTXTRecord(type: String, domain: String?) }
-  enum State { case setup, ready, failed(NWError), cancelled, waiting(NWError) }
+  enum State {
+    case setup, ready
+    case failed(NWError)
+    case cancelled
+    case waiting(NWError)
+  }
   struct Record: Hashable { var dictionary: [String: String] }
   struct Result: Hashable {
-    enum Metadata: Hashable { case none, bonjour(Record) }
+    enum Metadata: Hashable {
+      case none
+      case bonjour(Record)
+    }
     enum Change { case identical }
     var endpoint: NWEndpoint
     var metadata: Metadata
@@ -67,7 +78,9 @@ final class NWBrowser {
   var running = false
 
   init(for service: Descriptor, using _: NWParameters) {
-    guard case .bonjourWithTXTRecord("_speaker._tcp", "local.") = service else { preconditionFailure() }
+    guard case .bonjourWithTXTRecord("_speaker._tcp", "local.") = service else {
+      preconditionFailure()
+    }
   }
   func start(queue _: DispatchQueue) {
     running = true
@@ -78,7 +91,8 @@ final class NWBrowser {
     browseResultsChangedHandler?(
       Set(
         services.map { name, txt in
-          let service = NWEndpoint.service(name: name, type: "_speaker._tcp", domain: "local.", interface: nil)
+          let service = NWEndpoint.service(
+            name: name, type: "_speaker._tcp", domain: "local.", interface: nil)
           return Result(endpoint: service, metadata: .bonjour(Record(dictionary: txt)))
         }), [])
   }
@@ -95,7 +109,8 @@ nonisolated(unsafe) var asked = 0
 nonisolated(unsafe) var refusals = 0
 
 func DNSServiceResolve(
-  _ ref: inout DNSServiceRef?, _: DNSServiceFlags, _: UInt32, _ name: String, _ type: String, _ domain: String,
+  _ ref: inout DNSServiceRef?, _: DNSServiceFlags, _: UInt32, _ name: String, _ type: String,
+  _ domain: String,
   _ reply: @escaping DNSServiceResolveReply, _ context: UnsafeMutableRawPointer?
 ) -> DNSServiceErrorType {
   precondition(type == "_speaker._tcp" && domain == "local.")
@@ -122,7 +137,8 @@ func DNSServiceRefDeallocate(_ ref: DNSServiceRef) {
   let open = questions.values.filter { $0.name == name }
   precondition(open.count == 1, "\(open.count) open questions about \(name)")
   let error = host == nil ? kDNSServiceErr_Unknown : kDNSServiceErr_NoError
-  open[0].reply(nil, 0, 0, DNSServiceErrorType(error), nil, host, port.bigEndian, 0, nil, open[0].context)
+  open[0].reply(
+    nil, 0, 0, DNSServiceErrorType(error), nil, host, port.bigEndian, 0, nil, open[0].context)
 }
 
 @MainActor func pass(_ seconds: Int) {
@@ -137,7 +153,8 @@ func DNSServiceRefDeallocate(_ ref: DNSServiceRef) {
     let module = ExactLocalNetworkModule(context: ExactModuleContext())
     let input = ExactLocalNetwork_NearbyServicesStreamInput(type: "_speaker._tcp")
     let context = CallContext(
-      sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: .app, userActivation: false, foreground: true)
+      sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: .app, userActivation: false,
+      foreground: true)
     let stream = module.nearbyServices(context: context, args: input)
     var values: [NearbyServices] = []
     var ended = false
@@ -159,7 +176,8 @@ func DNSServiceRefDeallocate(_ ref: DNSServiceRef) {
       let last =
         [value.status.rawValue]
         + value.services.map { service in
-          ([service.name, service.host, String(service.port)] + service.txt.map { "\($0.key)=\($0.value)" })
+          ([service.name, service.host, String(service.port)]
+            + service.txt.map { "\($0.key)=\($0.value)" })
             .joined(separator: " ")
         }
       precondition(last == expected, "expected \(expected), got \(last)")
@@ -180,39 +198,46 @@ func DNSServiceRefDeallocate(_ ref: DNSServiceRef) {
 
     // A service appears once its place is known, and a changed text asks for the place again.
     browser.finds(["Kitchen": ["room": "Hall", "id": "7"], "Attic": [:]])
-    answer("Kitchen", "kitchen.local.", 8080)
-    await shows("searching", "Kitchen kitchen.local 8080 id=7 room=Hall")
+    answer("Kitchen", "kitchen.example.", 8080)
+    await shows("searching", "Kitchen kitchen.example 8080 id=7 room=Hall")
     answer("Attic", nil)
     precondition(questions.isEmpty)
     refusals = 1
     pass(1)
     pass(1)
-    answer("Attic", "attic.local.", 80)
-    await shows("searching", "Attic attic.local 80", "Kitchen kitchen.local 8080 id=7 room=Hall")
+    answer("Attic", "attic.example.", 80)
+    await shows(
+      "searching", "Attic attic.example 80", "Kitchen kitchen.example 8080 id=7 room=Hall")
     browser.finds(["Kitchen": ["room": "Hall", "id": "7"], "Attic": ["id": "8"]])
-    await shows("searching", "Attic attic.local 80 id=8", "Kitchen kitchen.local 8080 id=7 room=Hall")
-    answer("Attic", "attic.local.", 81)
-    await shows("searching", "Attic attic.local 81 id=8", "Kitchen kitchen.local 8080 id=7 room=Hall")
+    await shows(
+      "searching", "Attic attic.example 80 id=8", "Kitchen kitchen.example 8080 id=7 room=Hall")
+    answer("Attic", "attic.example.", 81)
+    await shows(
+      "searching", "Attic attic.example 81 id=8", "Kitchen kitchen.example 8080 id=7 room=Hall")
 
     // The system ended the search. The list stays until the next one had its time, and each place is asked for again.
-    browser.stateUpdateHandler?(.failed(.dns(DNSServiceErrorType(kDNSServiceErr_DefunctConnection))))
+    browser.stateUpdateHandler?(
+      .failed(.dns(DNSServiceErrorType(kDNSServiceErr_DefunctConnection))))
     precondition(!browser.running)
     pass(1)
     let next = NWBrowser.started[1]
     browser.finds([:])
     next.finds(["Attic": ["id": "8"]])
-    answer("Attic", "attic.local.", 82)
-    await shows("searching", "Attic attic.local 82 id=8", "Kitchen kitchen.local 8080 id=7 room=Hall")
+    answer("Attic", "attic.example.", 82)
+    await shows(
+      "searching", "Attic attic.example 82 id=8", "Kitchen kitchen.example 8080 id=7 room=Hall")
     pass(5)
-    await shows("searching", "Attic attic.local 82 id=8")
+    await shows("searching", "Attic attic.example 82 id=8")
 
     // The last reader leaves while a question is open.
     next.finds(["Attic": ["id": "9"]])
-    await shows("searching", "Attic attic.local 82 id=9")
+    await shows("searching", "Attic attic.example 82 id=9")
     precondition(questions.count == 1)
     module.destroy()
     await reader.value
-    precondition(ended && values.isEmpty && !next.running && !paths.running && questions.isEmpty, "work left behind")
+    precondition(
+      ended && values.isEmpty && !next.running && !paths.running && questions.isEmpty,
+      "work left behind")
     next.stateUpdateHandler?(.failed(.dns(0)))
     pass(5)
     precondition(NWBrowser.started.count == 2 && questions.isEmpty, "work after the end")

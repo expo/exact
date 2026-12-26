@@ -885,7 +885,7 @@ Each entry of `services` has these fields. The list is sorted by name.
 | Field | Value |
 |---|---|
 | `name` | The name that the device announces, unique for the type |
-| `host` | Its address, as a URL writes it: `192.168.1.20`, or `[fd00::2]` for IPv6. On iOS and macOS, a name such as `speaker.local` |
+| `host` | Its address, as a URL writes it: `192.0.2.20`, or `[fd00::2]` for IPv6. On iOS and macOS, the name of the device, which ends in `.local` |
 | `port` | The port of the service |
 | `txt` | The text that it announces beside, a list of `{ key, value }` sorted by key. A value that is not UTF-8 is left out. |
 
@@ -911,8 +911,8 @@ In `app.test.contract`, send the services with `answer events`.
 
 ```contract
 test "A speaker":
-  answer events "nearby" with [at 0 {"status":"searching","services":[{"name":"Kitchen","host":"192.168.1.20","port":8080,"txt":[]}]}]
-  expect text "Kitchen at 192.168.1.20:8080"
+  answer events "nearby" with [at 0 {"status":"searching","services":[{"name":"Kitchen","host":"192.0.2.20","port":8080,"txt":[]}]}]
+  expect text "Kitchen at 192.0.2.20:8080"
 ```
 
 ### `@exact/local-server`
