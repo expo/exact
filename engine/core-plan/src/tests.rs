@@ -725,8 +725,15 @@ component App:
                 assert_eq!(lookup(key), Some(Lower::Metadata), "{key}");
             }
         }
-        if host != AdmissionHost::UIKit {
+        if host == AdmissionHost::AppKit {
+            assert!(matches!(
+                lookup("style.press_haptic"),
+                Some(Lower::Paint(_))
+            ));
+        } else if host != AdmissionHost::UIKit {
             assert_eq!(lookup("style.press_haptic"), Some(Lower::Metadata));
+        }
+        if host != AdmissionHost::UIKit {
             for key in ["style.filter", "style.text_shadow", "style.scroll_behavior"] {
                 // The Android canvas blurs images.
                 if host == AdmissionHost::AndroidCanvas && key == "style.filter" {
@@ -772,12 +779,19 @@ component App:
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
         }
+        for key in ["stdlib.rangeFrame", "stdlib.scrollMetrics"] {
+            expected.remove(key);
+            assert_eq!(lookup(key).is_some(), apple, "{key}");
+            if apple {
+                expected.insert(key.into());
+            }
+        }
         if host != AdmissionHost::AppKit {
-            assert!(expected.remove("stdlib.rangeFrame"));
-            assert!(lookup("stdlib.rangeFrame").is_none());
             let reads = |key: &str| match host {
                 AdmissionHost::UIKit => true,
-                AdmissionHost::AndroidCanvas => key == "handlers.event.resize",
+                AdmissionHost::AndroidCanvas => {
+                    matches!(key, "handlers.event.resize" | "handlers.event.toggle")
+                }
                 _ => false,
             };
             for key in apple_keys.into_iter().filter(|key| !reads(key)) {

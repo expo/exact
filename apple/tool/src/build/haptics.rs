@@ -116,6 +116,24 @@ pub(super) fn link_press(
     }
 }
 
+/// The entry that `HapticCommands.swift` drains.
+pub fn register(prefix: &str, header: &mut String, swift: &mut String) {
+    header.push_str(&format!(
+        "void {prefix}take_haptics(void *, void *, void (*)(void *, uint8_t));\n"
+    ));
+    swift.push_str(&format!("let takeHapticCommands = {prefix}take_haptics\n"));
+}
+
+pub fn cues(swift: &mut String) {
+    swift.push_str("enum HapticCue: UInt8 {\n");
+    for kind in exact_plan::HAPTIC_KINDS {
+        swift.push_str("  case ");
+        write_swift_name(swift, kind);
+        swift.push('\n');
+    }
+    swift.push_str("}\n");
+}
+
 impl Patterns {
     pub(super) fn link(
         &self,
@@ -131,20 +149,10 @@ impl Patterns {
         sources.push(dir.join("HapticFeedback.swift"));
         if let Some(prefix) = actions {
             sources.push(dir.join("HapticCommands.swift"));
-            writeln!(
-                header,
-                "void {prefix}take_haptics(void *, void *, void (*)(void *, uint8_t));"
-            )
-            .unwrap();
-            writeln!(swift, "let takeHapticCommands = {prefix}take_haptics").unwrap();
+            register(prefix, header, swift);
         }
-        swift.push_str("enum HapticCue: UInt8 {\n");
-        for kind in exact_plan::HAPTIC_KINDS {
-            swift.push_str("  case ");
-            write_swift_name(swift, kind);
-            swift.push('\n');
-        }
-        swift.push_str("}\n@MainActor struct LinkedHapticPatterns {\n");
+        cues(swift);
+        swift.push_str("@MainActor struct LinkedHapticPatterns {\n");
         if self.cues.is_empty() {
             swift.push_str("  var isSupported: Bool { false }\n  func stop() {}\n  func play(_ cue: HapticCue, fallback: () -> Void) { fallback() }\n}\n");
             return;

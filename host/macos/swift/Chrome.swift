@@ -34,6 +34,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
   private(set) var toolbar: NSToolbar
   private var items: [ItemSpec] = []
   private(set) var searchItem: NSToolbarItem?
+  private(set) var segments: [NSToolbarItem] = []
   private var showBackButton = false
   var confirmingField: (id: UInt32, generation: UInt32)?
   var back: (id: UInt32, enabled: Bool)? {
@@ -90,27 +91,37 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
   }
 
   /// Keep Back visible but disabled while the root withholds it.
-  func sync(items newItems: [ItemSpec], showBack: Bool, search: NSToolbarItem? = nil) {
+  func sync(
+    items newItems: [ItemSpec], showBack: Bool, search: NSToolbarItem? = nil,
+    segments newSegments: [NSToolbarItem] = []
+  ) {
     if let backItem { backItem.isEnabled = validateToolbarItem(backItem) }
-    guard newItems != items || showBack != showBackButton || search !== searchItem else { return }
+    guard
+      newItems != items || showBack != showBackButton || search !== searchItem
+        || !newSegments.elementsEqual(segments, by: ===)
+    else { return }
     items = newItems
     showBackButton = showBack
-    // Leave the live field and its shared editor in the toolbar as actions change.
-    let lead = macSidebarItems(self)?.count ?? 0
-    let start = lead + (showBack && backItem != nil ? 1 : 0)
-    let keptSearch = search != nil && search === searchItem ? 1 : 0
-    while toolbar.items.count > start + keptSearch {
-      toolbar.removeItem(at: start)
-    }
     searchItem = search
-    let next = toolbarDefaultItemIdentifiers(toolbar)
-    for index in start..<(next.count - keptSearch) {
-      toolbar.insertItem(withItemIdentifier: next[index], at: index)
+    segments = newSegments
+    // Leave the sidebar's items, Back, the segments and the live field with its shared editor.
+    let lead = macSidebarItems(self)?.count ?? 0
+    for (index, item) in toolbar.items.enumerated().dropFirst(lead).reversed()
+    where item !== search && !segments.contains(item) && !(showBack && item === backItem) {
+      toolbar.removeItem(at: index)
     }
+    for (index, id) in toolbarDefaultItemIdentifiers(toolbar).enumerated()
+    where !toolbar.items.indices.contains(index) || toolbar.items[index].itemIdentifier != id {
+      toolbar.insertItem(withItemIdentifier: id, at: index)
+    }
+    toolbar.centeredItemIdentifiers = Set(segments.map(\.itemIdentifier))
   }
 
   private var identifiers: [NSToolbarItem.Identifier] {
-    items.map { NSToolbarItem.Identifier($0.identifier) }
+    func names(_ leading: Bool) -> [NSToolbarItem.Identifier] {
+      items.filter { $0.leading == leading }.map { NSToolbarItem.Identifier($0.identifier) }
+    }
+    return names(true) + segments.map(\.itemIdentifier) + names(false)
       + (searchItem.map { [$0.itemIdentifier] } ?? [])
   }
 
@@ -133,6 +144,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     willBeInsertedIntoToolbar flag: Bool
   ) -> NSToolbarItem? {
     if itemIdentifier == searchItem?.itemIdentifier { return searchItem }
+    if let item = segments.first(where: { $0.itemIdentifier == itemIdentifier }) { return item }
     if itemIdentifier == Self.backId {
       let item = NSToolbarItem(itemIdentifier: itemIdentifier)
       nameBack(item)

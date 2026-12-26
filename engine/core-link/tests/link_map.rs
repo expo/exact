@@ -347,6 +347,20 @@ const FAMILIES: &[Family] = &[
         users: &[],
         bound: None,
     },
+    // `normalize`, `foldAccents` and `isIdeographic` read their data by the call, and no
+    // product here makes one.
+    Family {
+        path: &["icu_normalizer"],
+        named: &[],
+        users: &[],
+        bound: None,
+    },
+    Family {
+        path: &["icu_properties"],
+        named: &[],
+        users: &[],
+        bound: None,
+    },
     // A plan whose only solver is grid links grid, and neither flex nor the button
     // frame: each is linked where a display form or a button box names it.
     Family {

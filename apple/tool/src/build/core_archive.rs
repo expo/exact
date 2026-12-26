@@ -104,7 +104,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     if actor {
         force(&mut args, "EXACT_DATA_ACTOR", &plan.data_actor.join("\n"));
     }
-    if plan.uikit.worker_haptics {
+    if plan.worker_haptics {
         features.push("worker-haptics".to_owned());
     }
     if !features.is_empty() {
@@ -120,6 +120,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     flags.extend(cfgs([
         (plan.app_http, "exact_app_http"),
         (plan.app_upload, "exact_app_upload"),
+        (plan.app_download, "exact_app_download"),
         (plan.worlds, "exact_apple_world"),
         (actor, "exact_data_actor"),
         (plan.tier2, TIER2_TEXT),
@@ -134,6 +135,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             "exact_no_shared_streams",
         ),
         (plan.date_picker, "exact_date_input"),
+        (plan.color_well, "exact_color_input"),
         (plan.live_options, "exact_live_options"),
         (plan.uikit.grouped_rows, "exact_grouped_rows"),
         (plan.uikit.section_reorder, "exact_section_reorder"),
@@ -174,6 +176,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.uikit.bar_menus, "exact_bar_menus"),
             (plan.uikit.leading_titles, "exact_leading_titles"),
             (plan.header_default, "exact_header_default"),
+            (plan.title_segments, "exact_title_segments"),
             (plan.uikit.shortcut_rows, "exact_shortcuts"),
             (plan.invokers, "exact_invokers"),
             (plan.uikit.arrangement, "exact_arrangement"),
@@ -236,10 +239,12 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_bar_menus"),
         (true, "exact_leading_titles"),
         (true, "exact_header_default"),
+        (true, "exact_title_segments"),
         (true, "exact_arrangement"),
         (true, "exact_sizing_titles"),
         (true, "exact_button_subtitles"),
         (true, "exact_date_input"),
+        (true, "exact_color_input"),
         (true, "exact_field_length"),
         (true, "exact_popover_side"),
         (true, "exact_text_popover"),
@@ -259,6 +264,8 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_share_html"),
         (true, "exact_reveal_results"),
         (true, "exact_text_ranges"),
+        (true, "exact_range_frames"),
+        (true, "exact_scroll_metrics"),
         (true, "exact_key_routes"),
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
@@ -277,6 +284,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_live_options"),
         (host.config.app_http, "exact_app_http"),
         (host.config.app_upload, "exact_app_upload"),
+        (host.config.app_download, "exact_app_download"),
     ]));
     catalogue_flags(&mut flags, catalogue, host.config.images);
     if flags.contains(&"exact_native") {
@@ -332,14 +340,12 @@ pub struct UIKitFeatures {
     pub(super) positions: bool,
     /// A page of the app can have rows far below its port, which follow its first frame.
     pub(super) later_rows: bool,
-    pub(super) worker_haptics: bool,
     pub(super) delivery_check: bool,
     pub(super) field_decorations: bool,
     pub(super) orientationlock: bool,
     pub(super) bar_menus: bool,
     pub(super) leading_titles: bool,
     pub(super) shortcut_rows: bool,
-    pub(super) button_hints: bool,
     pub(super) press_detail: bool,
     pub(super) arrangement: bool,
     pub(super) hatches: bool,
@@ -420,6 +426,7 @@ pub struct CoreArchivePlan {
     pub ibex_carrier: bool,
     pub app_http: bool,
     pub app_upload: bool,
+    pub app_download: bool,
     /// The `app.ts` sources that share one retained realm (LLP 1192 D1).
     pub data_actor: Vec<String>,
     pub app_modules: bool,
@@ -432,10 +439,12 @@ pub struct CoreArchivePlan {
     pub wakelock: bool,
     /// The app links `apple/sound` and the archive hands it the voice table's operations.
     pub sounds: bool,
+    pub worker_haptics: bool,
     pub inline_atoms: bool,
     pub atom_press: bool,
     pub playback: crate::admit::Playback,
     pub header_default: bool,
+    pub title_segments: bool,
     pub invokers: bool,
     pub interest: bool,
     pub file_picker: bool,
@@ -445,7 +454,9 @@ pub struct CoreArchivePlan {
     pub bound_path: bool,
     pub sizing_titles: bool,
     pub button_subtitles: bool,
+    pub button_hints: bool,
     pub date_picker: bool,
+    pub color_well: bool,
     pub control_label: bool,
     pub select_control: bool,
     pub live_options: bool,
@@ -460,6 +471,8 @@ pub struct CoreArchivePlan {
     /// A reveal with `then=`.
     pub reveal_results: bool,
     pub text_ranges: bool,
+    pub range_frames: bool,
+    pub scroll_metrics: bool,
     pub root_settings: bool,
     /// An AppKit plan that opens a second window and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
@@ -588,7 +601,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
     let mac = plan.appkit_host;
     cfgs([
         (plan.select_control, "exact_select_control"),
-        (plan.uikit.button_hints, "exact_advisory"),
+        (plan.button_hints, "exact_advisory"),
         (plan.uikit.press_detail, "exact_press_detail"),
         (plan.localized, "exact_localized"),
         (plan.bundle_version, "exact_bundle_version"),
@@ -608,6 +621,8 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_swipes, "exact_mac_swipes"),
         (mac && plan.font_smoothing, "exact_font_smoothing"),
         (plan.list_selection, "exact_list_selection"),
+        (plan.range_frames, "exact_range_frames"),
+        (plan.scroll_metrics, "exact_scroll_metrics"),
     ])
 }
 

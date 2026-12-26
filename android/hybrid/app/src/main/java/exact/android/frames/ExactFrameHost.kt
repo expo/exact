@@ -8,6 +8,7 @@ import android.net.Uri
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.webkit.*
 import android.widget.FrameLayout
 import java.nio.ByteBuffer
@@ -170,6 +171,8 @@ internal class ExactFrameHost(
             val height = if (page.fits) LayoutParams.WRAP_CONTENT else LayoutParams.MATCH_PARENT
             addView(web, LayoutParams(LayoutParams.MATCH_PARENT, height))
             root.addView(this, root.indexOfChild(canvas), LayoutParams(1, 1))
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+            canvas.nodeViews[idAtMount] = this
             canvas.acquireHardwareLayer()
             web.settings.apply {
                 allowFileAccess = false
@@ -317,10 +320,16 @@ internal class ExactFrameHost(
             if (refusal == null) saveTab(page)
             visibility = View.INVISIBLE
             root.removeView(this)
+            canvas.nodeViews.remove(idAtMount, this)
             canvas.releaseHardwareLayer()
             canvas.invalidate()
             removeView(web)
             web.destroy()
+        }
+
+        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(info)
+            canvas.nodeViews.join(idAtMount, this, info)
         }
 
         fun resize(n: SceneNode, width: Float, height: Float) {

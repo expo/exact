@@ -73,12 +73,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         writes: Vec<Write>,
         arrival: Option<Arrival>,
     ) -> Verdict {
-        #[cfg(any(exact_native, exact_engine_development))]
+        #[cfg(any(
+            exact_native,
+            exact_engine_development,
+            exact_swipe_toggles,
+            not(exact_core_product)
+        ))]
         let mut writes = writes;
         #[cfg(any(exact_native, exact_engine_development))]
         self.start_password_turn();
         #[cfg(exact_mac_focus)]
         let verdict = self.flush_removed_focus(verdict, &mut writes);
+        #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+        let verdict = self.close_gone_swipes(verdict, &mut writes);
         #[cfg(exact_engine_development)]
         let verdict = self.present_authored(verdict, &mut writes);
         #[cfg(any(exact_native, exact_engine_development))]

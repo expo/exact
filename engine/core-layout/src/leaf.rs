@@ -286,11 +286,12 @@ impl CoreLeaf {
                 // The handle is 44 dp high (m3.material.io/components/sliders/specs), in a touch target of 48.
                 #[cfg(exact_android_slider)]
                 let h = if k == LayoutKind::Range { 48 * 64 } else { h };
-                // The sizes of a regular `NSButton` checkbox and `NSStepper`.
+                // The sizes of a regular `NSButton` checkbox, `NSStepper` and `NSColorWell`.
                 #[cfg(exact_host_appkit)]
                 let [w, h] = match k {
                     LayoutKind::Checkbox => [16 * 64; 2],
                     LayoutKind::Stepper => [20 * 64, 24 * 64],
+                    LayoutKind::Color => [48 * 64, 24 * 64],
                     _ => [w, h],
                 };
                 #[cfg(exact_switch_control)]
@@ -320,6 +321,8 @@ impl CoreLeaf {
                 m.has_natural_size = natural.is_some();
                 if native {
                     m.contributions[0].min_content = LayoutUnit::ZERO;
+                    let reported = self.extras.as_ref().and_then(|e| e.native_baseline);
+                    m.baseline = reported.map(|b| b.min(m.size[1]));
                 }
                 m.ratio = self.ratio();
                 return Ok(m);
@@ -634,6 +637,12 @@ impl super::CoreLayoutDriver {
             self.asked.clone(),
         );
         leaf.set_authored_ratio(style);
+        if cfg!(any(not(exact_core_product), exact_native)) && kind == LayoutKind::NativeView {
+            if let Some(extras) = &mut leaf.extras {
+                let meta = self.nodes.find(&super::slot_key(id));
+                extras.native_baseline = meta.and_then(|meta| meta.native_baseline);
+            }
+        }
         if let Some(runs) = self.text_runs.get(&id).filter(|_| label) {
             let typography = self.typography.and_then(|_| style.measurement_typography());
             Rc::new(TypographicLeaf {

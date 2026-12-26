@@ -249,7 +249,7 @@ component App:
   action send:
     draft = ""
   action receive(e: DragEvent):
-    draft = e.files.join(",")
+    draft = e.files.map(f => f.name).join(",")
   view:
     column dropAccept="x-exact/file" drop=receive:
       audio "assets/song.mp3" controls=true
@@ -388,7 +388,9 @@ fn moving_dashes_typecheck_and_reach_the_view() {
     let plan = contract::compile(source).unwrap();
     let selected = super::select_for_plan(&plan, &config, true);
     let (_, links) = super::emit_links(&selected);
-    assert!(links.contains("vecView.setDashOffset(node, CGFloat(val.dash_offset))"));
+    for call in ["vecView.setDashOffset(node, ", "vecView.setDashes(node, "] {
+        assert!(links.contains(call), "{call}");
+    }
     typecheck_host(&config, selected);
 }
 
@@ -1309,7 +1311,7 @@ module:
 component App:
   mutation result as shape Inspection
   action receive(EVENT):
-    let path = match PATHS.at(0) { case some(f) => f, case none => "" }
+    let path = match FILES.at(0) { case some(f) => f.path, case none => "" }
     if path != "":
       send result = inspect(path=path)
   view:
@@ -1317,19 +1319,14 @@ component App:
 "#;
     let drop = "view dropAccept=\"x-exact/file\" drop=receive:\n      text \"Inspect\"";
     let input = "input type=\"file\" change=receive aria-label=\"Inspect\"";
-    for (event, paths, view, scope) in [
+    for (event, files, view, scope) in [
         ("event: DragEvent", "event.files", drop, "app:/data"),
         ("event: DragEvent", "event.files", drop, "app:/tmp"),
-        (
-            "files: Picked[]",
-            "files.map(f => f.path)",
-            input,
-            "app:/tmp",
-        ),
+        ("files: Picked[]", "files", input, "app:/tmp"),
     ] {
         let source = source
             .replace("EVENT", event)
-            .replace("PATHS", paths)
+            .replace("FILES", files)
             .replace("VIEW", view);
         fs::write(app.join("app.contract"), source).unwrap();
         let manifest = serde_json::json!({

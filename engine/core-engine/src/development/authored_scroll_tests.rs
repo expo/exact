@@ -873,3 +873,60 @@ component Direct(name: string, tell: action(string, string)):
         }
     }
 }
+
+/// A row 200 wide whose swipe has a button of 100 and hears `events`.
+fn swipe(events: &str) -> (tempfile::TempDir, CoreEngine) {
+    let source = format!(
+        r#"component App:
+  state muted = false
+  state n = 1
+  state left = 999
+  state log = ""
+  action moved(x: number, y: number):
+    left = x
+    n = 0.5
+  action mute:
+    muted = true
+  action turned(e: ToggleEvent):
+    log = `${{log}}${{range(n).join("")}}${{e.newState}} `
+  view:
+    column:
+      column inert=muted:
+        scroll swipeContent="content" swipeTrailing=SwipeActions(ids=["flag"]) width=200 height=60 {events} testId="row":
+          row id="content" width=200 height=50 flex-shrink=0:
+            text "Row"
+          button "Flag" id="flag" width=100 height=50 flex-shrink=0 press=mute
+      text `${{left}}:${{log}}` testId="log"
+"#
+    );
+    open(&source, true)
+}
+
+fn log(engine: &mut CoreEngine) -> String {
+    let node = node(engine, "log");
+    let Ok(Answered::Texts(parts)) = engine.sync(Question::Text { node }) else {
+        panic!("expected text");
+    };
+    parts.concat()
+}
+
+#[test]
+fn an_authored_scroll_opens_and_closes_a_swipe_that_takes_input() {
+    let (_dir, mut engine) = swipe("toggle=turned");
+    scroll(&mut engine, "row", ScrollMotion::End);
+    assert_eq!(log(&mut engine), "999:0open ");
+    scroll(&mut engine, "row", ScrollMotion::Start);
+    assert_eq!(log(&mut engine), "999:0open 0closed ");
+
+    let (_dir, mut engine) = swipe("scrollend=mute toggle=turned");
+    scroll(&mut engine, "row", ScrollMotion::End);
+    assert_eq!(log(&mut engine), "999:", "`scrollend` made the row inert");
+}
+
+#[test]
+fn a_refused_swipe_toggle_keeps_what_the_authored_scroll_committed() {
+    let (_dir, mut engine) = swipe("scroll=moved toggle=turned");
+    scroll(&mut engine, "row", ScrollMotion::End);
+    assert!(!engine.turns(0).last().unwrap().writes.is_empty());
+    assert_eq!(log(&mut engine), "100:");
+}

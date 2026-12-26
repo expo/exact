@@ -14,6 +14,7 @@ mod lines;
 mod messages;
 pub(crate) use messages::folds;
 mod native;
+mod pair;
 mod part;
 mod required;
 pub(crate) use required::REQUIRES;
@@ -202,7 +203,15 @@ pub(crate) fn split(attrs: &[Attr]) -> (Vec<Attr>, Option<Vec<Attr>>) {
     let mut rest = Vec::with_capacity(attrs.len());
     for a in attrs {
         if let Some(stripped) = a.name.strip_prefix(MARK) {
-            if ![BUTTON_CONTEXT, ROW, SEPARATED, actions::ACTION_MARK].contains(&a.name.as_str()) {
+            if ![
+                BUTTON_CONTEXT,
+                ROW,
+                SEPARATED,
+                actions::ACTION_MARK,
+                pair::PAIR,
+            ]
+            .contains(&a.name.as_str())
+            {
                 sheet.push(Attr {
                     name: stripped.to_owned(),
                     value: a.value.clone(),
@@ -954,8 +963,10 @@ fn separator(separated: bool, span: Span) -> Option<Attr> {
 /// A grouped list's row: the sheet's rows, without the look of an element
 /// that yields it to the row (`row_look`).
 pub(crate) fn row(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
-    let adjusted = actions::setting_row(class.cx, node);
+    let adjusted = actions::setting_row(class, node);
     let node = adjusted.as_ref().unwrap_or(node);
+    let paired = pair::laid_out(node, class);
+    let node = paired.as_ref().unwrap_or(node);
     match crate::row_look::yielded(node) {
         Some(own) => styled(&own, separated, class),
         None => styled(node, separated, class),

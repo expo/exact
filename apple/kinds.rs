@@ -20,17 +20,14 @@ pub fn control_kind(plan: &Plan, n: &NodesRow) -> Option<ControlKind> {
             _ => {}
         }
     }
-    ControlKind::from_parts(NodeType::Control, ty, role, has_val)
+    ControlKind::from_parts(NodeType::from_wire(n.node_type)?, ty, role, has_val)
 }
 
 pub fn native_kind(plan: &Plan, node: &NodesRow) -> Option<Kind> {
-    let ty = NodeType::from_wire(node.node_type)?;
-    let control = if ty == NodeType::Control {
-        control_kind(plan, node)
-    } else {
-        None
-    };
-    exact_scene_images::kind_of_schema(ty, control)
+    exact_scene_images::kind_of_schema(
+        NodeType::from_wire(node.node_type)?,
+        control_kind(plan, node),
+    )
 }
 
 pub fn scene_table() -> serde_json::Value {

@@ -62,12 +62,8 @@
    "reason": "link transfers require browser drag delivery"
   },
   {
-   "property": "dropAccept",
-   "reason": "local drops require browser drag delivery"
-  },
-  {
    "property": "dropReject",
-   "reason": "local drops require browser drag delivery"
+   "reason": "the web starts no drags inside the app, so no item can be refused"
   },
   {
    "property": "liftInset",
@@ -888,6 +884,18 @@
   "generated": "<div id=\"target\"><img loading=\"lazy\" src=\"/image.svg\" decoding=\"auto\"></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"auto\",loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
   "reference": "<div id=\"target\"><img decoding=\"auto\" src=\"/image.svg\" loading=\"lazy\"></div>",
+  "same": true
+ },
+ "dropAccept=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-drop=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-drop':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-drop=\"sample\"></div></div>",
+  "same": true
+ },
+ "dropAccept=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-drop=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-drop':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-drop=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
  "loading=\"lazy\"": {

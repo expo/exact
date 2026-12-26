@@ -117,8 +117,7 @@ fn a_record_leaves_out_instructions_whose_table_the_build_cannot_read() {
             "elementFromPoint",
             "elementsFromPoint",
             "querySelectorAll",
-            "sharedFiles",
-            "scrollMetrics"
+            "sharedFiles"
         ]
     );
 }

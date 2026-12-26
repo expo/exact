@@ -11,10 +11,10 @@ use crate::test_driver::{
     undeclared_call, Request as Issued, TestResult,
 };
 use crate::test_faults::{
-    browser_calls, sends, DeferredReplies, DeferredSends, Faults, Hit, Release,
+    browser_calls, renamed, sends, DeferredReplies, DeferredSends, Faults, Hit, Release,
 };
 use contract_syntax::{Span, Step, TapForm, TestDecl};
-use exact_engine_api::{CallFailure, CapabilityInfo, Reply, Ticket, Work};
+use exact_engine_api::{CallFailure, CapabilityInfo, FailureKind, Reply, Ticket, Work};
 use exact_js_value::Shape;
 pub use exact_plan::Plan;
 use exact_session_host::Host;
@@ -83,6 +83,9 @@ pub struct PageRequest {
     pub stream: bool,
     /// A package call that `app.ts` makes, which no deferral holds.
     pub imported: bool,
+    /// A `fetch` in the page that the app has no record of, and whether a function of `app.ts` was
+    /// running. `None` for a request or call of the app.
+    pub awaited: Option<bool>,
 }
 
 /// Why a case has no page. `setting` is the `Step::kind` of the launch line that the browser refused.
@@ -199,7 +202,7 @@ fn preflight<'a>(
                 if index < launch.len()
                     && matches!(
                         name.as_str(),
-                        "prefers-color-scheme" | "prefers-reduced-motion"
+                        "prefers-color-scheme" | "prefers-reduced-motion" | "pointer"
                     ) =>
             {
                 continue
@@ -328,11 +331,34 @@ impl Requests {
             rest = true;
             let work = request.work;
             let call = work.method == CALL;
+            let mut table = self.faults.lock();
+            let reply = match request.awaited.filter(|_| request.live) {
+                None => None,
+                // The page itself loads a file, such as a sound, or `app.ts` asks while it loads.
+                Some(false) if !table.replies_to(&work) => {
+                    let skip = json!({"skip_request": work.capability.ticket});
+                    let skipped = browser.ask(&skip);
+                    skipped.map_err(|e| Problem::browser("requests", e))?;
+                    continue;
+                }
+                Some(_) => {
+                    let scripted = table.scripted(&work);
+                    // The function fails as it would on a lost connection.
+                    Some(scripted.unwrap_or_else(|| Reply::Failed {
+                        kind: FailureKind::Network,
+                        message: table.missing_reply(&work),
+                    }))
+                }
+            };
             if !call {
                 self.batch
                     .push((work.method.clone(), work.url.clone(), work.body.clone()));
             }
-            let mut table = self.faults.lock();
+            if reply.is_some() {
+                drop(table);
+                self.pass(browser, journal, (work, reply))?;
+                continue;
+            }
             if request.stream || !request.live {
                 table.observe_fetch(&work);
                 continue;
@@ -438,7 +464,7 @@ impl Requests {
                 self.sends.release(slot)
             }
             _ => {
-                let (selector, times) = selector(step);
+                let (selector, times) = selector(step, &self.faults);
                 let Some(times) = times else {
                     self.replies.defer(selector.clone()).map_err(Failed)?;
                     self.faults.lock().defers(selector, step.span());
@@ -611,7 +637,7 @@ fn returned(plan: &Plan, source: &str, bytes: &[u8]) -> Result<Value, String> {
 
 /// Which calls wait for the runner: each one, or those of the sources that the case answers or
 /// defers.
-fn held_calls(test: &TestDecl) -> Value {
+fn held_calls(test: &TestDecl, plan: Option<&Plan>) -> Value {
     let holds = |s: &Step| {
         matches!(
             s,
@@ -624,9 +650,11 @@ fn held_calls(test: &TestDecl) -> Value {
     let names = test.steps.iter().filter_map(|step| match step {
         Step::AnswerCall { source, .. }
         | Step::FailCall { source, .. }
-        | Step::DeferCall { source, .. } => Some(source),
+        | Step::DeferCall { source, .. } => Some(source.as_str()),
         _ => None,
     });
+    let renamed = plan.map(renamed).unwrap_or_default();
+    let names = names.map(|name| renamed.get(name).copied().unwrap_or(name));
     json!(names.collect::<Vec<_>>())
 }
 
@@ -652,6 +680,7 @@ fn settings(browser: &dyn Browser, launch: &[Step]) -> Result<Value, (Span, Prob
                     (name.as_str(), value.as_str()),
                     ("prefers-color-scheme", "dark" | "light")
                         | ("prefers-reduced-motion", "reduce" | "no-preference")
+                        | ("pointer", "coarse" | "fine")
                 ) {
                     return Err((
                         *span,
@@ -660,7 +689,11 @@ fn settings(browser: &dyn Browser, launch: &[Step]) -> Result<Value, (Span, Prob
                         )),
                     ));
                 }
-                media.push(json!({"name":name,"value":value}));
+                if name == "pointer" {
+                    config["touch"] = json!(value == "coarse");
+                } else {
+                    media.push(json!({"name":name,"value":value}));
+                }
             }
             Step::Stored { name, value, span } => {
                 let item = browser.stored(name, value).map_err(|why| (*span, why))?;
@@ -722,7 +755,7 @@ pub(super) fn run(
         let (launch, _) = Step::split_launch(&test.steps);
         let config = match settings(&**browser, launch) {
             Ok(mut settings) => {
-                let calls = held_calls(test);
+                let calls = held_calls(test, browser.plan().ok());
                 if calls != json!([]) {
                     settings["calls"] = calls;
                 }

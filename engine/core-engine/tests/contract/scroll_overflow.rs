@@ -429,9 +429,146 @@ fn opens_at_its_trailing_edge(direction: &str) {
         );
         assert_eq!(engine.run(), Verdict::Accepted);
         super::present(&mut engine, &mut scene);
-        // The hosts write a request only when it differs from the last one.
-        let end = (direction == "ltr" && button != 4).then_some((1, f32::MAX, 0.));
+        // The hosts write a request only when it differs from the last one. Positions count down
+        // from 0 where the content continues to the left.
+        let far = if direction == "rtl" {
+            f32::MIN
+        } else {
+            f32::MAX
+        };
+        let end = (button != 4).then_some((1, far, 0.));
         assert_eq!(request(&scene), end, "{direction} {button}");
+    }
+}
+
+/// A host scrolls from the left edge of the content. The engine moves content that continues to the
+/// left into reach, and counts from the right edge, where such content starts.
+#[test]
+fn a_right_to_left_rail_starts_at_its_right_edge() {
+    use exact_engine_api::{Cause, ScrollMotion};
+    use exact_scene::{flag, ScrollExtent};
+    let plan = contract::compile(
+        r#"component App:
+  state count = 3
+  state seen = "none"
+  action more:
+    count = count + 1
+  action fewer:
+    count = 1
+  action scrolled(x: number, y: number):
+    seen = `${x}`
+  view:
+    column width=200:
+      scroll direction="rtl" display="flex" flex-direction="row" overflow-x="scroll" overflow-y="hidden" height=40 scroll=scrolled scroll-snap-type="x mandatory":
+        for i in range(count) key=i:
+          view width=100 height=40 flex-shrink=0 background-color="gray" scroll-snap-align="start":
+            view width=10 height=10 background-color="red"
+      text seen
+      button "More" press=more
+      button "Fewer" press=fewer
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    super::present(&mut engine, &mut scene);
+    let root = scene.tables().roots[0];
+    let [rail, seen, more, fewer] = scene.item(root).unwrap().children[..] else {
+        panic!("four children");
+    };
+    // Each card's left edge, the marker inside the first card, the width of the content, and
+    // whether a host starts at the right.
+    let shown = |scene: &Snapshot| {
+        let item = scene.item(rail).unwrap();
+        let cards = item.children.iter().map(|&card| scene.item(card).unwrap());
+        let marker = scene.item(cards.clone().next().unwrap().children[0]);
+        let extent = scene.row::<ScrollExtent>(rail);
+        (
+            cards.map(|card| card.node.x).collect::<Vec<_>>(),
+            marker.unwrap().node.x,
+            extent.map_or(0., |(extent, _)| extent.width),
+            item.node.flags & flag::LAYOUTRTL != 0,
+        )
+    };
+    let turn = |engine: &mut exact_core_engine::CoreEngine, scene: &mut Snapshot, event| {
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        super::present(engine, scene);
+    };
+    assert_eq!(shown(&scene), (vec![200., 100., 0.], 90., 300., true));
+    // A card's start is its right edge, which a host calls its end.
+    #[cfg(exact_native)]
+    {
+        let card = scene.item(rail).unwrap().children[0];
+        let (area, _) = scene.row::<exact_scene::SnapArea>(card).unwrap();
+        assert_eq!((area.x_align, area.x), (2, 200.));
+    }
+    for (motion, offset, left) in [
+        (ScrollMotion::End, 0., "-100"),
+        (ScrollMotion::By(30.), 30., "-70"),
+        (ScrollMotion::Offset(80.), 80., "-20"),
+        (ScrollMotion::Start, 100., "0"),
+        (ScrollMotion::Offset(60.), 60., "-40"),
+    ] {
+        let event = Event::Scroll {
+            node: rail,
+            motion,
+            position: None,
+        };
+        turn(&mut engine, &mut scene, event);
+        let Cause::Event(Event::Scroll {
+            position: Some(at), ..
+        }) = engine.turns(0).last().unwrap().cause
+        else {
+            panic!("missing scroll position");
+        };
+        assert_eq!((at.offset, at.maximum), (offset, 100.), "{motion:?}");
+        assert_eq!(scene.row::<Text>(seen).unwrap().1, left, "{motion:?}");
+    }
+    // A new card moves the ones before it, which the turn did not lay out again.
+    turn(&mut engine, &mut scene, Event::Press { node: more });
+    let four = (vec![300., 200., 100., 0.], 90., 400., true);
+    assert_eq!(shown(&scene), four);
+    // The reader stays 40 from the start: a step continues from there.
+    let step = Event::Scroll {
+        node: rail,
+        motion: ScrollMotion::By(-10.),
+        position: None,
+    };
+    turn(&mut engine, &mut scene, step);
+    assert_eq!(scene.row::<Text>(seen).unwrap().1, "-50");
+    // One card fits, at the right edge.
+    turn(&mut engine, &mut scene, Event::Press { node: fewer });
+    assert_eq!(shown(&scene), (vec![100.], 90., 0., false));
+}
+
+#[test]
+fn wide_content_of_a_right_to_left_page_shows_its_start() {
+    use exact_scene::flag;
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column direction="rtl" width=200:
+      scroll overflow-x="hidden" overflow-y="auto" height=40:
+        view width=300 height=80 background-color="gray"
+      scroll overflow-x="auto" overflow-y="auto" height=40:
+        view width=300 height=80 background-color="gray"
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    super::present(&mut engine, &mut scene);
+    let tables = scene.tables();
+    let mut pages = tables.items.iter().map(|item| item.node.node);
+    // Hidden content stays out of view at the left. A page that also scrolls sideways reaches it.
+    for (x, left) in [(-100., false), (0., true)] {
+        let scrolls = |id: &u32| scene.item(*id).unwrap().node.flags & flag::SCROLLS != 0;
+        let page = scene.item(pages.find(scrolls).unwrap()).unwrap();
+        assert_eq!(scene.item(page.children[0]).unwrap().node.x, x);
+        assert_eq!(page.node.flags & flag::LAYOUTRTL != 0, left);
     }
 }
 

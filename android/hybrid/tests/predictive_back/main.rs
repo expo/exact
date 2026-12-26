@@ -2,6 +2,8 @@
 //! regression tests for Android API 34+ interactive Predictive Back (`OnBackAnimationCallback` +
 //! `BackEvent`).
 
+#[cfg(exact_native)]
+mod flight;
 mod incoming;
 mod jvm;
 #[cfg(exact_native)]

@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -335,6 +336,7 @@ open class ExactActivity : AudioActivity() {
                 invalidate()
             }
         }
+        if (SHARED_ELEMENTS) scene.shared.view = canvasView
         scene.layoutMotion.onFrame {
             canvasView.layoutFrame()
             if (::dialogHost.isInitialized) {
@@ -400,6 +402,10 @@ open class ExactActivity : AudioActivity() {
         scene.videoTailHook = { buf ->
             videoHost.applyTail(buf)
             if (EXACT_AUDIO) applyAudio(buf)
+            if (MEDIA_SEEK) buf.readSeeks { node, ms ->
+                videoHost.seek(node, ms)
+                if (EXACT_AUDIO) seekAudio(node, ms)
+            }
         }
         scene.videoClearHook = { hardReset ->
             if (hardReset) videoHost.resetAll() else videoHost.clear()
@@ -665,6 +671,10 @@ open class ExactActivity : AudioActivity() {
             requestTheme(if (VIEWPORT_SCHEME || APP_SCHEME) isNightMode(resources.configuration) else darkMode, paletteChanged)
         }
         syncAuthFenceAsync()
+    }
+
+    override fun onWindowAttributesChanged(params: WindowManager.LayoutParams) {
+        window.keepBarIcons { super.onWindowAttributesChanged(params) }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1181,6 +1191,7 @@ open class ExactActivity : AudioActivity() {
                                     }) { id, blur ->
                                         val fields = if (sheet) dialogHost.topFields() else fieldHost
                                         fields?.applyFieldCommand(id, blur)
+                                        if (KEY_SURFACES) (if (sheet) sheetCanvas else canvasView)?.commandKeys(id, blur)
                                     }
                                 } else {
                                     commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true) }
@@ -1361,6 +1372,10 @@ open class ExactActivity : AudioActivity() {
         if (DATE_PICKERS) scene.dismissPicker()
         if (SELECT_MENUS) scene.dismissMenu()
         scene.layoutMotion.clear()
+        if (SHARED_ELEMENTS) {
+            scene.shared.clear()
+            scene.shared.view = null
+        }
         deadlineWake.onDestroy()
         if (EXACT_WALL_CLOCK) wallClock?.onDestroy()
         if (::dialogHost.isInitialized) dialogHost.onDestroy()

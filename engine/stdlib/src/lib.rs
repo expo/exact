@@ -10,6 +10,7 @@ pub mod number;
 pub mod shortcut;
 pub mod text;
 pub mod time;
+pub mod unicode;
 
 #[cfg(test)]
 mod tests;

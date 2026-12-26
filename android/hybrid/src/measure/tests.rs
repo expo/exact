@@ -162,13 +162,36 @@ fn later_spans_and_their_boundaries_stay_in_the_key() {
         ("🌱", "ab", tight),
         ("🌱a", "b", b),
     ];
+    let mut cases = cases.to_vec();
+    if LANGUAGE {
+        for tag in ["ja", "zh-Hans"] {
+            let language = exact_schema::Language::parse(tag);
+            cases.push(("🌱", "ab", ResolvedStyle { language, ..b }));
+        }
+    }
     for _ in 0..2 {
-        for (start, end, style) in cases {
+        for &(start, end, style) in &cases {
             let runs = [TextRun::new(start, a), TextRun::new(end, style)];
             ask(&cache, &runs, 120.0);
         }
         assert_eq!(cache.inner.0.get(), cases.len());
     }
+}
+
+#[test]
+fn a_text_measures_again_in_another_language() {
+    let cache = CachedMeasure::new(Calls::default());
+    for _ in 0..2 {
+        for tag in ["", "ja", "zh-Hans"] {
+            let language = exact_schema::Language::parse(tag);
+            let style = ResolvedStyle {
+                language,
+                ..ResolvedStyle::initial()
+            };
+            ask(&cache, &[TextRun::new("骨", style)], 120.0);
+        }
+    }
+    assert_eq!(cache.inner.0.get(), if LANGUAGE { 3 } else { 1 });
 }
 
 #[test]
