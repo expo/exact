@@ -22,7 +22,9 @@ extension ExactMacAppDelegate {
       let view = paragraph(name)
       guard let image = (view.trimInk ?? view.layer)?.contents
       else { fatalError("\(name) drew nothing") }
+      // The picture has the color space of the display, where red is not pure on a wide one.
       let bitmap = NSBitmapImageRep(cgImage: image as! CGImage)
+        .converting(to: .sRGB, renderingIntent: .default)!
       let scale = CGFloat(bitmap.pixelsHigh) / view.bitmapHeight
       func red(_ x: Int, _ y: Int) -> Bool {
         guard let color = bitmap.colorAt(x: x, y: y) else { return false }
