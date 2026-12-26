@@ -406,7 +406,7 @@ pub(super) fn runs(
     runs
 }
 
-/// The language a text or a field inherits.
+/// The language a text inherits.
 pub(super) fn language(scene: &exact_scene::Snapshot, node: u32) -> Language {
     scene
         .row::<TextLanguage>(node)
