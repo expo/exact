@@ -290,14 +290,7 @@ pub(crate) fn classify_and_compile(
                 "Use a host with the built-in copyText writer or a per-app link.",
             );
         }
-        classify_manifest(
-            &manifest,
-            template,
-            unused,
-            plan.router.is_some(),
-            stock_copy,
-            &mut reasons,
-        );
+        classify_manifest(&manifest, template, unused, stock_copy, &mut reasons);
         if req.app_dir.join("delivery.json").is_file() {
             push(
                 &mut reasons,
@@ -622,7 +615,6 @@ fn classify_manifest(
     manifest: &contract::Manifest,
     template: &HostTemplate,
     unused_local_packages: bool,
-    routed: bool,
     stock_copy: bool,
     reasons: &mut Vec<NativeReason>,
 ) {
@@ -665,8 +657,6 @@ fn classify_manifest(
                 }
                 _ => {}
             },
-            Some(NativeBinary)
-                if key == "start_url" && (!routed || matches!(value.as_str(), Some("" | "/"))) => {}
             Some(NativeBinary) if key == "packages" && unused_local_packages => {}
             Some(NativeBinary)
                 if stock_copy
