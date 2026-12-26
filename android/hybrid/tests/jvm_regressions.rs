@@ -256,7 +256,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         .map(|name| root.join(format!("android/hybrid/tests/jvm/stubs/{name}.java"))),
     );
     gestures.push(root.join("android/hybrid/tests/jvm/AtomCanvasTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/FadedHolesTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/FrameFitTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/MovingPanelTest.java"));
     gestures.push(
         root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/images/ImageStore.java"),
     );
@@ -550,6 +552,7 @@ object PlainStubParityTest {
     let placement = b"exact/android/PlacementStub";
     assert!(!drags.windows(placement.len()).any(|w| w == placement));
     fs::remove_file(stub_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
+    fs::remove_file(stub_classes.join("exact/android/TimePickerStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/SelectMenuStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
@@ -1136,6 +1139,7 @@ object PlainStubParityTest {
         .join("exact/android/images/AppImages.class")
         .exists());
     fs::remove_file(stub_video_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/TimePickerStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SelectMenuStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();

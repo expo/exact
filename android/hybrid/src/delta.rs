@@ -188,9 +188,11 @@ impl Session {
             {
                 *entry |= MASK_TEXT_STYLE;
             }
-            // Each calendar button caption combines the ISO value and current bounds.
+            // The record of a date or time button combines the ISO value and current bounds.
             #[cfg(all(exact_native, exact_date_input))]
-            if _item.node.kind == Kind::Date as u32 && bit & (MASK_TEXT_STR | MASK_META_STR) != 0 {
+            if bit & (MASK_TEXT_STR | MASK_META_STR) != 0
+                && crate::fields::date_or_time(snapshot, id).is_some()
+            {
                 *entry |= MASK_META_STR | MASK_TEXT_STR;
             }
             #[cfg(all(exact_native, exact_select_control))]
@@ -446,7 +448,7 @@ impl Session {
             mark_rows!(images, MASK_META_STR | MASK_TEXT_STYLE);
             #[cfg(all(exact_native, exact_date_input))]
             for row in &rev.form_controls {
-                if crate::fields::is_date(snapshot, row.node) {
+                if crate::fields::date_or_time(snapshot, row.node).is_some() {
                     add_mask(row.node, MASK_META_STR);
                 }
             }

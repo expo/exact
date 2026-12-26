@@ -518,6 +518,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// sampled when the turn began.
     pub fn set_route(&mut self, value: Value, now: Option<f64>) -> Result<(), ActionError> {
         let slot = self.plan.router.ok_or(ActionError::MissingRouter)?;
+        self.write_slot(slot, value, now)
+    }
+
+    /// One turn that writes a slot for the host.
+    fn write_slot(
+        &mut self,
+        slot: SlotsId,
+        value: Value,
+        now: Option<f64>,
+    ) -> Result<(), ActionError> {
         self.sampled(now, ActionError::MissingRouter, |s| {
             s.settle(
                 &Context::default(),

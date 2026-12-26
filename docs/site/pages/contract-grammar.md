@@ -1260,7 +1260,7 @@ The compiler has 105 tags, including the headings `h1` to `h6`. Other tags with 
 | `ul`, `ol`, `li` | A list and its items. | All five |
 | `list` | A list of rows. `virtualized=true` creates only rows near the visible area. Use `listStyle="inset-grouped"` for groups of sections. To virtualize a grouped list, repeat a single `section` in a keyed `for`. The list builds the sections near the visible area, and in an app only the nearby rows of a long section. | All five. A browser has no list cell, so the web draws the rows as written. |
 | `table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td` | A table. `colspan` and `rowspan` go on a cell, and `scope` on a `th`. A `rowspan` of 0 covers the rest of the row group. | All five. Linux refuses `colspan` and `rowspan`. |
-| `dl`, `dt`, `dd` | A list of terms and descriptions. | All five. Only the web accepts a `dd` directly inside a `for`. |
+| `dl`, `dt`, `dd` | A list of terms and descriptions. | All five. |
 | `dialog` | A modal dialog. | All five |
 | `head` | A page's `title`, `description`, `image`, `canonical`, `robots`, `status` and `edited`. | All five. The web refuses `edited`; Linux accepts only `title`, `description` and `status`. |
 
@@ -1289,7 +1289,9 @@ component App:
 
 A text uses the nearest `lang`, its own or that of an element around it. `lang=""` leaves the language unspecified there, and the platform chooses as it does without `lang`. The device needs a font with the shapes of the language. Without one, the platform falls back to a font it has.
 
-`lang` works on the web, Android and Linux. `exact check` refuses it for iOS, tvOS, macOS and Windows. Android and Linux read the first 11 characters of a tag, up to a whole subtag, so `zh-cmn-Hans-CN` is `zh-cmn-Hans` there. There, the text in an editable field stays in the system's language.
+`lang` works on the web, Android and Linux. `exact check` refuses it for iOS, macOS and Windows. For an app that also runs on those hosts, put the text in a component and give each of them [its own file](contract.md#use-another-file-on-one-platform) without `lang`.
+
+Android and Linux read the first 11 characters of a tag, up to a whole subtag, so `zh-cmn-Hans-CN` is `zh-cmn-Hans`. On these two hosts, the text in an editable field stays in the system's language.
 
 #### Vertical text on the web
 
@@ -1536,7 +1538,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `select` | A Markdown editor | `selection: MarkdownSelection` | | Web |
 | `selectionchange` | A text field | | `InputEvent` | Web, iOS, macOS |
 | `selectionchange` | A plain text `input` or `textarea` | | `TextRange`, in place of the `InputEvent` | iOS, macOS |
-| `press` | A button with `-exact-menu="selection"` | | `MouseEvent` or [`TextRange`](#replace-a-range-later) | iOS, macOS |
+| `press` | A button with `-exact-menu="selection"` or `"selection only"` | | `MouseEvent` or [`TextRange`](#replace-a-range-later) | iOS, macOS |
 | `selectionchange` | A `text` | | `Selection` | Web, macOS |
 | `selectionchange` | A [preview column with `data-markdown-source`](../../@main/web/DATA.md#quote-across-a-markdown-preview) | | `Selection` | Web |
 | `atompress` | [Text or a field with `atoms`](#press-a-pill) | | `AtomEvent` | [Web](../../@main/web/DATA.md#open-something-from-a-label-in-a-message), iOS, macOS, Android (`text`) |

@@ -577,23 +577,46 @@ pub(super) fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow)
     }
 }
 
-/// Whether a native host can shrink this text to its box.
+/// Whether a native host can shrink this text to its box, if it does not wrap.
 pub fn shrinks_one_line(
     p: &Plan,
     id: NodesId,
     fit: &BindingsRow,
     leaf: impl Fn(NodesId) -> bool,
 ) -> bool {
-    let none = |fit: &str| fit.trim().eq_ignore_ascii_case("none");
-    fit.direct_text(p).is_some_and(none) || plain_line(p, id, leaf)
+    never_shrinks(p, fit) || plain_line(p, id, leaf)
 }
 
-/// A line of its own that never wraps. A paragraph with nested elements has several sizes, and a
-/// native control lays out its own text.
+/// Whether a host that also shrinks a text that wraps can shrink this one.
+#[cfg(exact_text_fit)]
+pub fn shrinks_lines(
+    p: &Plan,
+    id: NodesId,
+    fit: &BindingsRow,
+    leaf: impl Fn(NodesId) -> bool,
+) -> bool {
+    never_shrinks(p, fit) || plain_text(p, id, leaf)
+}
+
+fn never_shrinks(p: &Plan, fit: &BindingsRow) -> bool {
+    fit.direct_text(p)
+        .is_some_and(|fit| fit.trim().eq_ignore_ascii_case("none"))
+}
+
+/// A line of its own that never wraps.
 pub fn plain_line(p: &Plan, id: NodesId, leaf: impl Fn(NodesId) -> bool) -> bool {
-    use NodeType::{Control, Text, TextInput};
     let node = p.node(id);
     let white_space = styles(p, &node).filter(|(id, _)| *id == StyleId::WhiteSpace);
+    white_space.last().is_some_and(|(_, b)| {
+        crate::style_selection::unthemed_literal(p, &b)
+            .is_some_and(|v| v.as_str() == Some("nowrap"))
+    }) && plain_text(p, id, leaf)
+}
+
+/// A paragraph of its own, whose elements `leaf` accepts. A native control lays out its own text.
+fn plain_text(p: &Plan, id: NodesId, leaf: impl Fn(NodesId) -> bool) -> bool {
+    use NodeType::{Control, Text, TextInput};
+    let node = p.node(id);
     // The compiler expands a component inside a paragraph, so its text has the paragraph around it.
     let owned = || {
         enclosing(p, id).is_some_and(|at| {
@@ -602,10 +625,6 @@ pub fn plain_line(p: &Plan, id: NodesId, leaf: impl Fn(NodesId) -> bool) -> bool
         })
     };
     node.node_type == Text as u8
-        && white_space.last().is_some_and(|(_, b)| {
-            crate::style_selection::unthemed_literal(p, &b)
-                .is_some_and(|v| v.as_str() == Some("nowrap"))
-        })
         && !node_bindings(p, &node).any(|b| b.is_prop(PropId::Markup))
         && leaf(id)
         && !owned()
@@ -789,9 +808,16 @@ pub fn alert_checkboxes(p: &Plan) -> bool {
     })
 }
 
-/// Products with a date control need the native calendar picker.
+/// Products with a date or time control need the native calendar or clock.
 pub fn needs_date_picker(p: &Plan) -> bool {
-    controls_of_kind(p, LayoutKind::Date).next().is_some()
+    needs_time_picker(p) || controls_of_kind(p, LayoutKind::Date).next().is_some()
+}
+
+/// Whether the plan mounts an input for a time, or for a date with a time.
+pub fn needs_time_picker(p: &Plan) -> bool {
+    [LayoutKind::Time, LayoutKind::DateTimeLocal]
+        .into_iter()
+        .any(|kind| controls_of_kind(p, kind).next().is_some())
 }
 
 /// File inputs need a document picker on the target host.

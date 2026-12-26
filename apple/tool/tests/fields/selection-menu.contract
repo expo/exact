@@ -57,9 +57,11 @@ component App:
       input id="word" value=word input=edit selectionchange=select aria-label="Word" testId="word" padding=6 width=240 height=40
       button "Edit Reading" aria-controls="word" -exact-menu="selection" disabled=locked press=ask testId="ask"
       textarea id="note" bind=note markup="markdown" selectionchange=selectNote aria-label="Note" testId="note" disabled=closed width=240 height=60
-      button "Quote" aria-controls="note" -exact-menu="selection" press=quote testId="quote"
+      button "Quote" aria-controls="note" -exact-menu="selection only" aria-keyshortcuts="Meta+Shift+Y" press=quote testId="quote"
+      button "Hidden" aria-controls="note" -exact-menu="selection" display="none" press=quote testId="hidden"
       input id="other" value=other change=commit aria-label="Other" testId="other" width=240 height=40
-      button "Look Up" aria-controls="other" -exact-menu="selection" press=quote testId="lookup"
+      button "Look Up" aria-controls="other" -exact-menu="selection only" press=quote testId="lookup"
+      input type="checkbox" switch checked=locked display="none" aria-label="Locked"
       button "Elsewhere" aria-controls="word" press=ask testId="elsewhere"
       button "Save" press=save testId="save"
       button "Change" press=change testId="change"

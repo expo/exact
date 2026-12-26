@@ -124,6 +124,7 @@ impl LayoutRow {
             ..*self
         })
     }
+    #[cfg(test)]
     pub(super) fn output(&self) -> LayoutOutput {
         self.output_with_style(&self.style.get())
     }

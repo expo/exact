@@ -396,6 +396,7 @@ pub(crate) struct Hooks {
     text_multi: bool,
     select_change: bool,
     select_default: bool,
+    option_groups: bool,
     input: bool,
     development: bool,
     /// A managed control is not mounted unconditionally: a region (`if`, `match`, `for`), a list
@@ -607,6 +608,7 @@ impl Hooks {
                     hooks.select = true;
                     hooks.select_change |= change;
                     hooks.select_default |= !props::has_prop(plan, site, PropId::Value);
+                    hooks.option_groups = exact_core_plan::option_groups(plan).next().is_some();
                 }
                 _ => {}
             }
@@ -912,7 +914,12 @@ impl Hooks {
         ])).transpose()?.unwrap_or_default();
         #[rustfmt::skip]
         let choices = self.select.then(|| compact_parts(include_str!("select.js"), &[
-                ("default", pick(self.select_default, "if(!o.disabled&&!c.has())c.set(undefined,i);")),
+                ("default", match (self.select_default, self.option_groups) {
+                    (false, _) => "",
+                    (true, false) => "if(!o.disabled&&!c.has())c.set(undefined,i);",
+                    // `disabled` is the option's own state, without its group's.
+                    (true, true) => "if(!o.matches(':disabled')&&!c.has())c.set(undefined,i);",
+                }),
                 ("disabled", pick(self.select_default, "n.disabled&&n.model===undefined?0:")),
                 ("shown", shown),
         ])).transpose()?.unwrap_or_default();

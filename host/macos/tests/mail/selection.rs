@@ -248,6 +248,20 @@ fn inline_pills_on_appkit() {
 }
 
 #[test]
+#[ignore = "draws shrunk paragraphs in an AppKit window on both session owners"]
+fn a_text_that_wraps_is_drawn_at_the_largest_size_that_fits() {
+    let app = include_str!("../../../../apple/tool/tests/fields/fitting.contract");
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "Fitting",
+            &with_list(app),
+            include_str!("FittingWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "reads the colours of a shaped line in both appearances in an AppKit window"]
 fn a_shaped_line_draws_each_run_in_its_own_light_and_dark_ink() {
     super::exercise_list_fixture(

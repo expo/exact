@@ -173,9 +173,10 @@ pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, canvas_keyboard, clock_minutes,
     cuts_middle, disclosures, enclosing_row, file_inputs, follows_box_around, gaps_lines, handles,
     hosts_spinbutton, is_own_spinbutton, key_surfaces, keyboard_dismissal, mount_parents,
-    needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_toggle, node_bindings,
-    own_spinbutton, permanent_title, plain_line, pressed_look, pressed_row, pressed_rows,
-    range_input, range_inputs, scroll_drags, shrinks_one_line, sizing_titles, BindingKey, Site,
+    needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_time_picker,
+    needs_toggle, node_bindings, own_spinbutton, permanent_title, plain_line, pressed_look,
+    pressed_row, pressed_rows, range_input, range_inputs, scroll_drags, shrinks_one_line,
+    sizing_titles, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -294,7 +295,9 @@ pub use links::{
     TEXT_ROOT, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
 };
 pub(crate) use links::{forest, held};
-pub use regions::{paragraph_regions, select_mounts, DescriptionMargins, RegionLinks, RegionTree};
+pub use regions::{
+    option_groups, paragraph_regions, select_mounts, DescriptionMargins, RegionLinks, RegionTree,
+};
 pub use theme::{
     colour_with as theme_colour_with, css_colours as theme_css_colours,
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
@@ -477,7 +480,10 @@ fn word_binding(b: &exact_plan::BindingsRow, native: bool) -> bool {
         || b.is_prop(Type)
         || b.is_prop(SemanticTag)
         || b.is_prop(AccessibilityRole)
-        || (native && (b.is_prop(NavigationBar) || b.is_prop(AccessibilityActions)))
+        || (native
+            && [NavigationBar, AccessibilityActions, AccessibilityDetails]
+                .into_iter()
+                .any(|prop| b.is_prop(prop)))
         || (!native && (b.is_prop(NavigationDetent) || b.is_prop(NavigationGrabber)))
 }
 
@@ -508,6 +514,16 @@ pub fn slider_neutral(plan: &Plan) -> bool {
 /// Whether an element offers the presses of other buttons to assistive technology.
 pub fn access_actions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActions)
+}
+
+/// Whether an element offers a description list to assistive technology.
+pub fn access_details(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityDetails)
+}
+
+/// Whether a text says how a screen reader reads it.
+pub fn speak_as(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilitySpeakAs)
 }
 
 /// Whether an element can fly in from another place (LLP 1013.000).

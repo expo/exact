@@ -18,7 +18,13 @@ fn properties() -> impl Iterator<Item = PropId> {
     PropId::ALL
         .into_iter()
         .filter(move |&id| interest || id != PropId::Interestfor)
-        .filter(move |&id| invokers || id != PropId::AccessibilityActions)
+        .filter(move |&id| {
+            invokers
+                || !matches!(
+                    id,
+                    PropId::AccessibilityActions | PropId::AccessibilityDetails
+                )
+        })
 }
 
 /// Builds that are not made for one plan always resolve the buttons an element names.
