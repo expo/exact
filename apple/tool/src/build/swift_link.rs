@@ -215,6 +215,7 @@ pub(super) fn text_sources(
     let mut cache = Default::default();
     let mounts = Mounts::new(plan, &mut cache);
     let pressed = exact_core_plan::atom_press(plan);
+    let rooms = reloadable || exact_core_plan::pads_runs(plan);
     if typography {
         let markdown = reloadable || selection::markdown_labels(plan);
         let trim = reloadable || plan.bindings.iter().any(|b| b.is_style(TextBoxTrim));
@@ -225,6 +226,11 @@ pub(super) fn text_sources(
             sources.group("fonts", &["AtomPill", "AtomText"]);
             sources.push(root().join(ATOM_PRESS[usize::from(pressed)]));
         }
+        sources.swift(rooms, "fonts/RunRoom");
+        sources.swift(
+            rooms || exact_core_plan::atom_faces(plan),
+            "fonts/ShownWords",
+        );
         sources.swift(
             reloadable || needs_ink_edges(plan, &mounts),
             "fonts/LineHeight",
@@ -277,7 +283,7 @@ pub(super) fn context_sources(
     sources.swift(hooks.context_events, "swift/ContextClick");
     sources.swift(hooks.context_events && hooks.gestures, "motion/OwnHold");
     if hooks.context_events && character {
-        sources.swift(true, "swift/CharacterRange");
+        sources.swift(true, "selection/CharacterRange");
         sources.swift(tier2, "selection/GlyphCharacter");
         link_label_layout(sources);
     }
@@ -415,13 +421,15 @@ pub(super) fn select_opt_in_hosts(
     };
     sources.swift(hooks.control_label, "controls/ControlLabel");
     sources.swift(hooks.radio_segments, "controls/RadioSegments");
+    sources.swift(hooks.radio_segments, "controls/RepeatTap");
     sources.swift(hooks.native_views, "native-views/NativeViewHost");
     sources.swift(hooks.hatches, "native-views/HatchHost");
     sources.swift(hooks.select_control, "swift/Select");
     sources.swift(hooks.slider, "swift/Slider");
     sources.swift(hooks.stepper, "swift/Stepper");
-    hooks.slider_text =
-        (hooks.slider || hooks.stepper) && (reloadable || exact_core_plan::needs_slider_text(plan));
+    hooks.slider_text = (reloadable && (hooks.slider || hooks.stepper))
+        || exact_core_plan::needs_slider_text(plan)
+        || exact_core_plan::own_spinbutton(plan);
     hooks.slider_neutral = hooks.slider && (reloadable || exact_core_plan::slider_neutral(plan));
     sources.swift(hooks.switch_control, "swift/Switch");
     sources.swift(hooks.switch_control, "controls/SwitchSurround");
@@ -475,9 +483,9 @@ pub(super) fn select_opt_in_hosts(
     hooks.native_tab_bar = host(tabs, "native UITabBarController")? || (!canvas && dynamic_core);
     hooks.app_fonts = exact_apple_stamp::plist::collect_bundled_fonts(app_dir, plan);
     // The system faces have no line gap, also in italics and in the generic families.
-    hooks.font_lines =
-        reloadable || !hooks.app_fonts.is_empty() || link::plan_uses_custom_fonts(plan);
-    hooks.custom_fonts = hooks.font_lines || link::plan_uses_font_typography(plan);
+    hooks.font_lines = reloadable || link::plan_uses_custom_fonts(plan);
+    hooks.custom_fonts =
+        hooks.font_lines || !hooks.app_fonts.is_empty() || link::plan_uses_font_typography(plan);
     hooks.middle_ellipsis = reloadable || selection::middle_ellipsis(plan);
     hooks.line_room = reloadable || selection::line_room(plan);
     sources.swift(hooks.refresh, "refresh/RefreshHost");
@@ -486,6 +494,7 @@ pub(super) fn select_opt_in_hosts(
     let sidebar = hooks.native_tab_bar && (reloadable || link::plan_uses_sidebar_tabs(plan));
     sources.swift(sidebar, "tabs/SidebarTabs");
     sources.swift(hooks.custom_fonts, "fonts/FontsHost");
+    sources.swift(hooks.font_lines, "fonts/NormalBox");
     sources.swift(hooks.font_lines, "fonts/NormalLine");
     Ok(hooks)
 }

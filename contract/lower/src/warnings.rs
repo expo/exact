@@ -16,11 +16,12 @@ use contract_types::Checked;
 use exact_kernel_style::StyleId;
 use std::collections::BTreeSet;
 
+mod byte_bound;
 mod clock;
 mod container;
 mod contrast;
 mod counts;
-mod first_page;
+pub(crate) mod first_page;
 mod fixed_beside;
 mod geometry;
 mod header_bar;
@@ -39,6 +40,7 @@ mod routeless_header;
 mod rows;
 mod screens;
 mod scroll_bound;
+mod shared_then;
 mod sounds;
 mod stale_answer;
 mod states;
@@ -70,13 +72,16 @@ pub(crate) fn refusals_view(
     refused
 }
 
-/// Every warning the checked file earns, in source order of its checks.
-pub fn warnings(checked: &Checked<'_>) -> Vec<LowerError> {
-    let cx = crate::cx::LowerCx::default();
+/// Every warning the checked file earns on `platform`, in source order of its checks.
+pub fn warnings(checked: &Checked<'_>, platform: Option<&'static str>) -> Vec<LowerError> {
+    let cx = crate::cx::LowerCx {
+        shortcut_platform: platform,
+        ..Default::default()
+    };
     with_text_styles(&cx, checked, &TextStyles::new(), Vec::new())
 }
 
-pub(crate) use text_styles::{TextStyle, TextStyles};
+pub(crate) use text_styles::TextStyles;
 
 pub(crate) fn with_text_styles(
     cx: &crate::cx::LowerCx,
@@ -181,6 +186,7 @@ pub(crate) fn with_text_styles(
     out.extend(crate::swipe_rows::unplaced(
         &root.view,
         &checked.file.styles,
+        cx.shortcut_platform,
     ));
     // @ref LLP 1116.011 D2.1 — a RoundButton label of more than a word.
     out.extend(parts::round_button_label(checked));
@@ -205,6 +211,8 @@ pub(crate) fn with_text_styles(
     stale_answer::check(checked, &mut out);
     first_page::check(checked, &mut out);
     unheard_failure::check(checked, &mut out);
+    byte_bound::check(checked, &mut out);
+    shared_then::check(checked, &mut out);
     let styles = width::StyleIndex::new(&checked.file.styles);
     width::width_padding(&root.view, &styles, &mut out);
     scroll_bound::scroll_grows(&root.view, &checked.file.styles, &mut out);

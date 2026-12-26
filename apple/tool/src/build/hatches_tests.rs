@@ -388,6 +388,7 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
         if hatches {
             sources.push(r.join("apple/native-views/HatchHost.swift"));
         }
+        super::super::link_moments(&dir, &mut sources).unwrap();
 
         let mut args: Vec<String> = vec![
             "--sdk",

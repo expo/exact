@@ -161,7 +161,7 @@ impl<
             native_aim: None,
             #[cfg(feature = "range-text")]
             replacement: None,
-            #[cfg(feature = "pages")]
+            #[cfg(any(feature = "pages", feature = "reader"))]
             asks: Vec::new(),
             #[cfg(feature = "pages")]
             entry: Default::default(),

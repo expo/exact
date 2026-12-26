@@ -82,6 +82,12 @@ pub(super) struct WindowState {
     pub(super) missed_reveal: Option<String>,
     #[cfg(not(exact_core_no_std))]
     pub(super) in_flight_host_commands: Option<(exact_scene::Acknowledgement, Vec<HostCommand>)>,
+    /// The mutations that wait for the host's answer to a [`HostCommand::CommitRange`].
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(not(exact_core_product), exact_text_ranges)
+    ))]
+    pub(super) range_commits: Vec<Capability>,
     pub(super) points: Option<[f32; 2]>,
     pub(super) insets: [i32; 4],
     /// The host's body font, which the session's roots are styled at.

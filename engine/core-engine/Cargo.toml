@@ -34,6 +34,8 @@ vector-roles = []
 desktop-audio = ["exact-core-plan/desktop-audio"]
 display-list-seek = []
 shortcut-menu = []
+# A secondary click as an input with writes, for a window that shows a collection.
+context-input = ["exact-engine-api/context-input"]
 dialog-facts = []
 web-links = ["exact-core-plan/web-links"]
 kept-window = ["exact-core-plan/kept-window"]

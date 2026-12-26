@@ -411,6 +411,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// Whether an action has called `preventDefault()` since the last call.
+    #[cfg(any(exact_context_events, not(exact_core_no_std)))]
+    pub fn take_prevented(&mut self) -> bool {
+        let session = self.session.as_mut();
+        session.is_some_and(|session| !session.drain_named_commands("preventDefault").is_empty())
+    }
+
     /// Deliver committed cues in action order as indices into [`exact_plan::HAPTIC_KINDS`].
     pub fn take_haptics(&mut self, mut emit: impl FnMut(u8)) {
         let Some(session) = self.session.as_mut() else {
@@ -933,7 +940,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    fn land_reply(
+    pub(super) fn land_reply(
         &mut self,
         cap: &Capability,
         reply: Option<Reply>,
@@ -1097,6 +1104,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Err(WorkFailure::new("error", &why, ""))
             }
         };
+        #[cfg(feature = "ssr")]
+        {
+            self.reply_failure = answer.as_ref().err().cloned();
+        }
         #[cfg(exact_live_reads)]
         if let Some(reading) = &mut reading {
             let answer = answer.as_ref().ok();

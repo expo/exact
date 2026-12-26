@@ -12,6 +12,7 @@ paths = [
     "android/hybrid/host-products.sh",
     "android/hybrid/plan-features.sh",
     "android/hybrid/play-input.sh",
+    "android/hybrid/package-apk.sh",
     "android/hybrid/tests/build_script.rs",
 ]
 

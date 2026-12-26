@@ -78,12 +78,30 @@ pub(crate) enum Missed {
 pub(crate) enum ObservedEntry {
     Box(CacheKind, Solver, SpaceId, FragmentId),
     Intrinsic(Solver, alloc::rc::Rc<IntrinsicAnswer>),
+    /// The parent read only that the widths allow one it gave: the sizes are the most the
+    /// minimum and the least the maximum can be.
+    Allows(Solver, alloc::rc::Rc<IntrinsicAnswer>),
+}
+
+/// Whether the widths `now`, or other limits, are within `limits`.
+pub(crate) fn within(now: MinMaxSizes, limits: MinMaxSizes) -> bool {
+    now.min_content <= limits.min_content && now.max_content >= limits.max_content
+}
+
+/// How a record holds the answer that the parent read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reads {
+    Answer,
+    /// As [`ObservedEntry::Allows`] does.
+    Limits,
+    /// The parent read more than the record holds.
+    More,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct IntrinsicAnswer {
     pub(super) input: CompactIntrinsicKey,
-    pub(super) sizes: MinMaxSizes,
+    pub(crate) sizes: MinMaxSizes,
 }
 
 impl IntrinsicAnswer {
@@ -103,6 +121,10 @@ impl IntrinsicAnswer {
         now.max_content == self.sizes.max_content
             && (self.input().max_content_only || now.min_content == self.sizes.min_content)
     }
+    /// Whether `now` is within the sizes, which are limits.
+    pub(crate) fn allows(&self, now: MinMaxSizes) -> bool {
+        within(now, self.sizes)
+    }
 }
 
 const _: () = assert!(core::mem::size_of::<ObservedEntry>() <= 16);
@@ -112,7 +134,9 @@ impl ObservedEntry {
     #[inline(always)]
     pub(crate) fn solver(&self) -> Solver {
         match *self {
-            Self::Box(_, solver, _, _) | Self::Intrinsic(solver, _) => solver,
+            Self::Box(_, solver, _, _) | Self::Intrinsic(solver, _) | Self::Allows(solver, _) => {
+                solver
+            }
         }
     }
     pub(crate) fn retain(&self, arena: &FragmentArena) {
@@ -127,6 +151,62 @@ impl ObservedEntry {
             arena.release(fragment);
         }
     }
+    /// The same question at one epoch has one answer. A run that has not read the minimum says so
+    /// in its question.
+    #[cfg(debug_assertions)]
+    fn assert_same(
+        &self,
+        arena: &FragmentArena,
+        node: NodeKey,
+        question: CacheInput,
+        answer: FrameAnswer,
+    ) {
+        match (self, question, answer) {
+            (
+                Self::Intrinsic(_, old),
+                CacheInput::Intrinsic(asked),
+                FrameAnswer::Intrinsic(new),
+            ) => {
+                assert!(
+                    old.input().epoch != asked.epoch || old.agrees(new),
+                    "{node:?} has two widths: {:?} and {new:?}",
+                    old.sizes
+                );
+            }
+            (Self::Box(.., old), CacheInput::Box(.., epoch), FrameAnswer::Layout(new)) => {
+                arena.with_pair(*old, new, |old, new| {
+                    assert!(
+                        old.key.1 != epoch || new.key.1 != epoch || old.size == new.size,
+                        "{node:?} has two sizes: {:?} and {:?}",
+                        old.size,
+                        new.size
+                    );
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// Limits are true when they are recorded: the exact answer beside them is within them.
+    #[cfg(debug_assertions)]
+    fn assert_allowed(
+        &self,
+        node: NodeKey,
+        question: CacheInput,
+        answer: FrameAnswer,
+        limits: bool,
+    ) {
+        let (CacheInput::Intrinsic(asked), FrameAnswer::Intrinsic(new)) = (question, answer) else {
+            return;
+        };
+        let holds = match self {
+            Self::Intrinsic(_, old) if limits && old.input() == asked => within(old.sizes, new),
+            Self::Allows(_, old) if !limits && old.input() == asked => old.allows(new),
+            _ => true,
+        };
+        assert!(holds, "{node:?} is over its limits: {self:?} and {new:?}");
+    }
+
     /// The layout whose run asked the children, if the answer was one.
     #[inline]
     pub(crate) fn layout(&self) -> Option<FragmentId> {
@@ -551,6 +631,7 @@ impl crate::job::JobState {
                     cache.store_intrinsic(solver, input, sizes);
                     continue;
                 }
+                ObservedEntry::Allows(..) => continue,
             };
             // Nobody reads the boxes inside a measure.
             let measure = kind == CacheKind::Measure;
@@ -649,7 +730,8 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
         answer: FrameAnswer,
         node_run: Option<u64>,
     ) {
-        self.record_observation_inner(caller, node, solver, kind, answer, node_run, false);
+        let reads = Reads::Answer;
+        self.record_observation_inner(caller, node, solver, kind, answer, node_run, reads);
     }
 
     #[inline(never)]
@@ -662,7 +744,7 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
         kind: CacheInput,
         answer: FrameAnswer,
         node_run: Option<u64>,
-        force_ineligible: bool,
+        reads: Reads,
     ) {
         if node.is_anonymous_text() || caller.is_some_and(|c| c.node == node) {
             return;
@@ -676,7 +758,7 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
         // Fast path for unchanged siblings during a parent re-run: match questions in order
         // and advance `(parent_epoch, parent_run)` via `TxnUndo::ObservedHeader` once all
         // match, avoiding `ObservedNode` cloning and arena refcount churn.
-        if node_run.is_none() && !force_ineligible {
+        if node_run.is_none() && reads != Reads::More {
             if let Some(caller) = caller {
                 let &Caller {
                     solver: parent_solver,
@@ -713,7 +795,16 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                                         CacheInput::Intrinsic(input),
                                         FrameAnswer::Intrinsic(sizes),
                                         ObservedEntry::Intrinsic(_, ia),
-                                    ) => ia.input.matches(solver, input) && ia.sizes == sizes,
+                                    ) if reads == Reads::Answer => {
+                                        ia.input.matches(solver, input) && ia.sizes == sizes
+                                    }
+                                    (
+                                        CacheInput::Intrinsic(input),
+                                        FrameAnswer::Intrinsic(sizes),
+                                        ObservedEntry::Allows(_, ia),
+                                    ) if reads == Reads::Limits => {
+                                        ia.input.matches(solver, input) && within(ia.sizes, sizes)
+                                    }
                                     _ => false,
                                 }
                         };
@@ -878,7 +969,7 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                 obs.set_parent(Some(parent));
                 obs.parent_epoch = parent_epoch;
                 let style = tree.style(node);
-                if force_ineligible
+                if reads == Reads::More
                     || parent_solver == Solver::Columns
                     || style_ineligible(parent_solver, style)
                 {
@@ -895,13 +986,25 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                     obs.miss(stands);
                     return;
                 }
+                // Limits as strict as the ones needed now stand for them.
+                let covers = |strict: &IntrinsicAnswer| match answer {
+                    FrameAnswer::Intrinsic(limits) => within(strict.sizes, limits),
+                    _ => false,
+                };
                 let asked = obs.questions.as_slice();
                 let already = asked.iter().position(|a| match (kind, a) {
                     (CacheInput::Box(ck, sp, _), ObservedEntry::Box(ak, s, asp, _)) => {
                         *s == solver && *ak == ck && *asp == sp
                     }
-                    (CacheInput::Intrinsic(inp), ObservedEntry::Intrinsic(s, ia)) => {
+                    (CacheInput::Intrinsic(inp), ObservedEntry::Intrinsic(s, ia))
+                        if reads == Reads::Answer =>
+                    {
                         *s == solver && ia.input.matches(solver, inp)
+                    }
+                    (CacheInput::Intrinsic(inp), ObservedEntry::Allows(s, ia))
+                        if reads == Reads::Limits =>
+                    {
+                        *s == solver && ia.input.matches(solver, inp) && covers(ia)
                     }
                     _ => false,
                 });
@@ -911,11 +1014,19 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                     obs.miss(stands);
                     return;
                 }
+                #[cfg(debug_assertions)]
+                for (i, old) in asked.iter().enumerate() {
+                    if i == at {
+                        old.assert_same(arena, node, kind, answer);
+                    }
+                    old.assert_allowed(node, kind, answer, reads == Reads::Limits);
+                }
                 let unchanged = match (asked.get(at), answer) {
                     (Some(ObservedEntry::Box(_, _, _, old)), FrameAnswer::Layout(f)) => *old == f,
                     (Some(ObservedEntry::Intrinsic(_, old)), FrameAnswer::Intrinsic(s)) => {
                         old.sizes == s
                     }
+                    (Some(ObservedEntry::Allows(..)), _) => true,
                     _ => false,
                 };
                 if !unchanged {
@@ -924,10 +1035,12 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                             ObservedEntry::Box(ck, solver, sp, f)
                         }
                         (CacheInput::Intrinsic(input), FrameAnswer::Intrinsic(sizes)) => {
-                            ObservedEntry::Intrinsic(
-                                solver,
-                                alloc::rc::Rc::new(IntrinsicAnswer::new(solver, input, sizes)),
-                            )
+                            let answer =
+                                alloc::rc::Rc::new(IntrinsicAnswer::new(solver, input, sizes));
+                            match reads {
+                                Reads::Limits => ObservedEntry::Allows(solver, answer),
+                                _ => ObservedEntry::Intrinsic(solver, answer),
+                            }
                         }
                         _ => return,
                     };

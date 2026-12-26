@@ -74,7 +74,6 @@ func routeInitialDetent(_: SessionView, _ route: UInt32)
 
 func sheetKeyboardDepth(_: SessionView, _: CGRect, in _: UIView?) -> CGFloat { 0 }
 final class SessionView: UIView {
-  var contentRect: CGRect { bounds }
   var viewport: CGSize { bounds.size }
   var reportedColumns: [CGRect] = []
   var splitSpecs: [UInt32: (width: CGFloat, min: CGFloat, max: CGFloat)] = [:]
@@ -89,7 +88,6 @@ final class SessionView: UIView {
   var paintProbe = InspectorPaintProbe()
   var routeDetents: [UInt32: [UISheetPresentationController.Detent]] = [:]
   var entryByNode: [UInt32: ExactSceneEntry] = [:]
-  var viewport: CGSize { bounds.size }
   var installing = false
   var departingLayers: Set<CALayer> = []
   var pendingPops: [UInt32: UIViewController] = [:]
