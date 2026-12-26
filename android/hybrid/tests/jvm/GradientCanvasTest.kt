@@ -232,6 +232,28 @@ object GradientCanvasTest {
         requireChannelNear(0xFF808080.toInt(), bmpDiag.getPixel(50, 50), 4, "135deg center")
         requireChannelNear(0xFF808080.toInt(), bmpDiag.getPixel(99, 0), 4, "135deg top-right perpendicular")
         requireChannelNear(0xFFFFFFFF.toInt(), bmpDiag.getPixel(99, 99), 4, "135deg bottom-right")
+
+        // A sheet shows a handle above its page and a strip behind the navigation bar below it.
+        val card = Bitmap.createBitmap(100, 140, Bitmap.Config.ARGB_8888)
+        val sheet = Canvas(card).apply { translate(0f, 20f) }
+        fun beyond(id: Int, above: Int, end: Int) =
+            scene.gradients.drawBeyond(sheet, scene.nodes.getValue(id), 1f, above, end)
+        for (id in 1..3) beyond(id, 0, 100)
+        requireEquals(0, card.getPixel(50, 120), "nothing beyond a page that fills its card")
+        for ((id, left, right) in listOf(
+            Triple(1, 0xFF0000FF.toInt(), 0xFF0000FF.toInt()),
+            Triple(2, 0xFFFF0000.toInt(), 0xFF0000FF.toInt()),
+            Triple(3, 0xFF8C8C8C.toInt(), 0xFFFFFFFF.toInt()),
+        )) {
+            beyond(id, 0, 120)
+            requireEquals(0, card.getPixel(50, 10), "$id: no handle")
+            requireEquals(0, card.getPixel(50, 110), "$id: the page keeps its own rows")
+            requireChannelNear(left, card.getPixel(0, 130), 4, "$id: left below the page")
+            requireChannelNear(right, card.getPixel(99, 130), 4, "$id: right below the page")
+        }
+        beyond(1, 20, 100)
+        requireChannelNear(0xFFFF0000.toInt(), card.getPixel(50, 10), 4, "behind the handle")
+        requireEquals(0, card.getPixel(50, 30), "the page below the handle keeps its own rows")
     }
 
     private fun testTintedGlass() {
@@ -323,6 +345,12 @@ object GradientCanvasTest {
         )
         requireTrue(!scene.gradients.isOpaque(2)) { "translucent scrim gradient must report isOpaque=false" }
         requireTrue(scene.gradients.isOpaque(3)) { "all-opaque gradient must report isOpaque=true" }
+        val white = 0xFFFFFFFF.toInt()
+        for ((id, surface, ground) in listOf(
+            Triple(2, white, 0xFF333333.toInt()),
+            Triple(2, 0, 0),
+            Triple(9, white, white),
+        )) requireEquals(ground, scene.gradients.bottomColor(id, surface), "ground of the bar's icons: $id")
 
         val bmp = renderBox(scene, 2)
         // Bottom pixel: 0xCC (204/255 = 0.8) black over white -> 0x33 gray.

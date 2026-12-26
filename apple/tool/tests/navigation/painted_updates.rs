@@ -411,6 +411,75 @@ fn check_search_between_bottom_actions(device: &mut Simulator) -> Result<()> {
     Ok(())
 }
 
+#[test]
+#[ignore = "opens and closes the search of a header on an owned simulator"]
+fn a_command_ends_an_open_header_search() -> Result<()> {
+    prepare_native()?;
+    let mut device = Simulator::create()?;
+    let source = fixture("header-search", include_str!("header_search.contract"));
+    let product = build::build_app_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "header-search",
+        &source,
+    )?;
+    let settle = |mut step: Value| {
+        step["check-search"] = "yes".into();
+        step["wait-for-clock"] = "settle".into();
+        step
+    };
+    let search = |text: &str, end: &str| {
+        [
+            json!({"toolbar-search":text}),
+            json!({"unmark":"yes", "editor":"Search"}),
+            json!({"press":end}),
+        ]
+        .map(settle)
+    };
+    let mut steps = [
+        search("word", "Keep"),
+        search("next", "Done"),
+        search("last", "Hide"),
+    ]
+    .concat();
+    steps.push(settle(json!({"press":"Done"})));
+    let record = walk(&mut device, &product, "/", &steps, "")?;
+    let states = record["walk"].as_array().unwrap();
+    let read = |state: &Value, name: &str| {
+        let text = |v: &Value| Some(v["text"].as_str()?.strip_prefix(name)?.trim().to_owned());
+        let labels = state["labels"].as_array().unwrap();
+        labels.iter().find_map(text).expect(name)
+    };
+    for state in states {
+        assert_eq!(state["refusal"], "");
+    }
+    for open in [&states[2], &states[5], &states[8]] {
+        assert_eq!(open["searchActive"], true, "{open}");
+        assert!(!read(open, "Query:").is_empty(), "{open}");
+    }
+    let [kept, cleared, hidden, last] = [3, 6, 9, 10].map(|i| &states[i]);
+    for (state, turns, cancels) in [
+        (kept, "open closed", "1"),
+        (cleared, "open closed open closed", "2"),
+        (hidden, "open closed open closed open closed", "2"),
+        // The page shows the field now, and no search is open.
+        (last, "open closed open closed open closed", "2"),
+    ] {
+        assert_ne!(state["searchActive"], true, "{state}");
+        assert_eq!(read(state, "Turns:"), turns, "{state}");
+        assert_eq!(read(state, "Cancels:"), cancels, "{state}");
+        assert_eq!(read(state, "Settled:"), read(state, "Query:"), "{state}");
+    }
+    assert_eq!(read(kept, "Query:"), "word");
+    assert_eq!(kept["searchText"], "word");
+    assert_eq!(read(cleared, "Query:"), "");
+    assert_eq!(cleared["searchText"], "");
+    device.delete()
+}
+
 fn check_search_title_after_inline_header(device: &mut Simulator) -> Result<()> {
     let source = fixture("search-title", include_str!("search_title.contract"));
     let product = build::build_app_from(

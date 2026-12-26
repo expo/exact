@@ -442,7 +442,9 @@ underline passes; intentional marker examples are quoted or indented, including
 test fixtures. There is no path exemption.
 
 The source cap is 1,500 lines. Source extensions and executable script shebangs
-are recognized. The privacy built-ins detect token-initial, case-sensitive
+are recognized. `queue check --admission` leaves this cap and the line counts of
+`pieces.toml` to the checks of `main`; it still refuses a raised ceiling without a
+`Ceiling-Reason:`. The privacy built-ins detect token-initial, case-sensitive
 filesystem home paths, email outside URL authorities and reserved example
 domains, issue references and dated personal or decision attributions.
 Internal hosts are built in: names ending in `.internal`, `.corp`, `.lan`,

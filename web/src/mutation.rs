@@ -506,6 +506,7 @@ pub(crate) fn script(
         bare,
         direct,
         app_mutations,
+        misfit: crate::resource::sources::misfit(plan),
         account: crate::admission::auth::declared(plan),
         modules: !plan.modules.is_empty(),
         timeouts: plan.has_timeouts(),
@@ -626,7 +627,18 @@ pub(crate) fn script(
         && cold_writer
         && !viewport_lists
         && crate::tx_opt::cold_patch_eligible(plan, census);
-    let first = cold_patch.then(|| First::new(plan, &mut page.boot, [routed, has_kept, guards]));
+    let first = cold_patch.then(|| {
+        First::new(
+            plan,
+            &mut page.boot,
+            [
+                routed,
+                has_kept,
+                guards,
+                crate::request_answers::enabled(plan, census),
+            ],
+        )
+    });
     if plan.facts.live_rows.borrow().kept && !cold_patch {
         return Err("A static subtree has no row, and this page's patch needs every row".into());
     }
@@ -748,6 +760,7 @@ pub(crate) fn script(
     }
     // Register derives read only by stream callbacks before selecting the caches to retire.
     let callbacks = crate::live_replies::stream_callbacks(plan, census);
+    let tools = crate::webmcp::runtime(plan)?;
     if f.binding_graph.get() {
         js.push_str(&crate::bindings::cache_runtime(
             plan,
@@ -810,6 +823,7 @@ pub(crate) fn script(
             .values()
             .for_each(|b| definitions.push_str(b));
     }
+    crate::webmcp::turn(plan, &mut runtime)?;
     js.push_str(&crate::control_emission::compact(&runtime));
     let omit_dead_each = !development
         && !plan
@@ -1053,6 +1067,7 @@ pub(crate) fn script(
         first.as_ref(),
         (published, &boot_validation),
         locals,
+        &tools,
     )?;
     let tail_length = js.len();
     if plan.facts.tx_split {

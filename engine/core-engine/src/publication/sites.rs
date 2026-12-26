@@ -8,6 +8,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         links: exact_core_plan::Links,
     ) -> Result<Self, String> {
         let plan = &*shared;
+        let uikit = !cfg!(target_os = "android") && links.uikit_scene();
         let stacking =
             SELECT & exact_core_plan::PAINT_ORDER != 0 && exact_core_plan::needs_paint_order(_uses);
         #[cfg(exact_core_no_std)]
@@ -81,10 +82,11 @@ impl<const SELECT: u32> Sites<SELECT> {
             unsupported_colours: crate::border::unsupported_colours(plan),
             back_guards: false,
             drawn_bars: false,
-            uikit: links.uikit_scene(),
+            uikit,
             #[cfg(exact_dynamic_slider_text)]
-            slider_text: (cfg!(exact_slider_text) || links.uikit_scene())
-                && exact_core_plan::needs_slider_text(plan),
+            slider_text: (cfg!(exact_slider_text) || uikit)
+                && exact_core_plan::needs_slider_text(plan)
+                || uikit && exact_core_plan::own_spinbutton(plan),
             #[cfg(exact_canvas_images)]
             portable_symbols: false,
             #[cfg(exact_native)]

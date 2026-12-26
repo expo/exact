@@ -21,6 +21,8 @@ internal class ToggleBox(
     val ink: Int = if (flags and FLAG_AX_CHECKED != 0) ACCENT else QUIET,
     val ground: Int = 0,
     val range: List<Float>? = null,
+    /** Whether the box has a `contextmenu` action, and its menu or 0. */
+    val context: Pair<Boolean, Int>? = null,
 )
 
 internal fun SceneState.publish(revision: Long, whole: Boolean, boxes: List<ToggleBox>) {
@@ -43,6 +45,7 @@ internal fun SceneState.publish(revision: Long, whole: Boolean, boxes: List<Togg
         buf.putInt(box.children.size)
         for (child in box.children) buf.putInt(child)
         zeros(5 * 4)
+        box.context?.let { (acts, menu) -> buf.put(if (acts) 0x25 else 0x24).putInt(menu) }
         buf.put(if (box.range == null) 0 else 10)
         box.range?.forEach(buf::putFloat)
     }

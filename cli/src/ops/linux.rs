@@ -29,14 +29,27 @@ fn platform() -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn probe(provider: api::Provider, status_item: bool) -> Result<PathBuf, String> {
+/// Find a presenter, with the optional parts that the app needs.
+pub(super) fn probe(provider: api::Provider, needs: &[Part]) -> Result<PathBuf, String> {
     let (path, answer) = stage::installed(provider.runner());
     let protocol = provider.protocol();
-    match answer.as_deref().and_then(|a| a.strip_prefix(&protocol)) {
-        Some("") if status_item => Err(format!("{}: {}", path.display(), api::TRAY_REPAIR)),
-        Some("" | api::TRAY) => Ok(path),
-        _ => Err(absent(&path)),
+    let linked = answer.as_deref().and_then(|a| a.strip_prefix(&protocol));
+    let Some(linked) = linked.filter(|parts| parts.is_empty() || parts.starts_with('+')) else {
+        return Err(absent(&path));
+    };
+    match needs.iter().find(|(part, _)| !linked.contains(part)) {
+        Some((_, repair)) => Err(format!("{}: {repair}", path.display())),
+        None => Ok(path),
     }
+}
+
+/// The end of a protocol that names an optional part, and how to get it.
+type Part = (&'static str, &'static str);
+
+fn parts(plan: &exact_plan::Plan) -> Vec<Part> {
+    let tray = api::status_item(plan).then_some((api::TRAY, api::TRAY_REPAIR));
+    let reader = api::iframe(plan).then_some((api::READER, api::READER_REPAIR));
+    tray.into_iter().chain(reader).collect()
 }
 
 fn probe_runner(runner: &str, protocol: &str) -> Result<PathBuf, String> {
@@ -335,7 +348,7 @@ fn stamp(
         )?)
     } else {
         (!linked)
-            .then(|| probe(provider, api::status_item(plan)))
+            .then(|| probe(provider, &parts(plan)))
             .transpose()?
     };
     let worker = if drawing {
@@ -415,15 +428,7 @@ fn stamp(
         }
     }
     let package = release
-        .map(|(version, depends)| {
-            debian(
-                dir.path(),
-                app,
-                version,
-                depends,
-                exact_module_schema::local::routed_reminders(plan),
-            )
-        })
+        .map(|(version, depends)| debian(dir.path(), app, version, depends, plan))
         .transpose()
         .map_err(|e| format!("Debian package: {e}"))?;
     Ok(Product {
@@ -458,11 +463,11 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
     if app.provider(plan).base() == api::Provider::Account {
         packages.extend(["libsecret-1-0", "desktop-file-utils", "libglib2.0-bin"]);
     }
-    if let Some((_, page)) = api::live::drawing(app) {
+    if api::live::drawing(app).is_some() {
         packages.extend(["libvulkan1", "libgl1"]);
-        if page {
-            packages.extend(["libwebkitgtk-6.0-4", "bubblewrap", "xdg-dbus-proxy"]);
-        }
+    }
+    if api::iframe(plan) {
+        packages.extend(["libwebkitgtk-6.0-4", "bubblewrap", "xdg-dbus-proxy"]);
     }
     if world.is_some() {
         packages.push("libvulkan1");
@@ -496,8 +501,9 @@ fn debian(
     app: &api::App,
     version: &str,
     dependencies: &str,
-    routed: bool,
+    plan: &exact_plan::Plan,
 ) -> std::io::Result<PathBuf> {
+    let routed = exact_module_schema::local::routed_reminders(plan);
     let temp = tempfile::tempdir_in(dir)?;
     let root = temp.path();
     let id = &app.id;
@@ -574,6 +580,9 @@ fn debian(
             fs::set_permissions(item, fs::Permissions::from_mode(mode))?;
         }
     }
+    if api::iframe(plan) {
+        app_armor(root, id)?;
+    }
     let dest = dir.join(format!("{id}_{version}_amd64.deb"));
     let result = Command::new("dpkg-deb")
         .args(["--build", "--root-owner-group", "-Zgzip", "-z1"])
@@ -586,6 +595,32 @@ fn debian(
         ));
     }
     Ok(dest)
+}
+
+/// Let the app start the sandbox of WebKitGTK where AppArmor keeps user namespaces from programs
+/// without a profile. The profile restricts nothing else (LLP 1231.000 D20).
+fn app_armor(root: &Path, id: &str) -> std::io::Result<()> {
+    let folder = root.join("etc/apparmor.d");
+    fs::create_dir_all(&folder)?;
+    let profile = format!(
+        "abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile {id} /usr/lib/{id}/app flags=(unconfined) {{\n  userns,\n}}\n"
+    );
+    fs::write(folder.join(id), profile)?;
+    let control = root.join("DEBIAN");
+    fs::write(control.join("conffiles"), format!("/etc/apparmor.d/{id}\n"))?;
+    let load = control.join("postinst");
+    // A system without AppArmor needs no profile, and the app installs where one does not load.
+    let script = format!(
+        "#!/bin/sh\nset -e\nif [ \"$1\" = configure ] && aa-enabled --quiet 2>/dev/null; then\n  apparmor_parser -r -T -W /etc/apparmor.d/{id} || true\nfi\n"
+    );
+    fs::write(&load, script)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(folder.join(id), fs::Permissions::from_mode(0o644))?;
+        fs::set_permissions(load, fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
 }
 
 pub(super) fn build(request: &Request) -> Outcome {

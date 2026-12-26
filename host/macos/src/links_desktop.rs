@@ -60,6 +60,14 @@ pub(crate) fn emit_disclosures(selected: &SelectedPlan, swift: &mut String) {
 "#);
 }
 
+pub(crate) fn emit_spinbuttons(selected: &SelectedPlan, swift: &mut String) {
+    swift_sources!(swift; selected.archive_plan.slider_text => [include_str!("../swift/Spinbutton.swift")]
+        else r#"typealias MacSpinbuttonBox = SceneBoxView
+@inline(__always) func isMacSpinbutton(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
+@inline(__always) func syncMacSpinbutton(_ box: SceneBoxView, _ snapshot: Snapshot) {}
+"#);
+}
+
 pub(crate) fn emit_default_focus(selected: &SelectedPlan, swift: &mut String) {
     if selected.default_focus {
         let mask = exact_scene::state::DEFAULTFOCUS;
@@ -225,7 +233,13 @@ struct MacExportCommand {
             concat!(include_str!("../../../apple/fonts/AtomPress.swift"), include_str!("../swift/AtomPress.swift"))
         } else {
             include_str!("../../../apple/fonts/NoAtomPress.swift")
-        },
+        }
+    ]);
+    swift_sources!(swift; selected.run_room => [include_str!("../../../apple/fonts/RunRoom.swift")] else r#"struct RunRoom: Hashable {}
+@inline(__always) func readRoom(_: Snapshot, _: UInt32) -> RunRoom { RunRoom() }
+"#);
+    swift_sources!(swift; selected.archive_plan.inline_atoms || selected.run_room => [
+        include_str!("../../../apple/fonts/ShownWords.swift"),
         optional(selected.text_selection && selected.native_hints, include_str!("../swift/AtomReader.swift"))
     ]);
     swift_sources!(swift; selected.inline_paragraphs || selected.origin => [

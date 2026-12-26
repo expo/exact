@@ -183,6 +183,7 @@ const SECTIONS: &[Section] = &[
             "character-range-",
             "event-stream-",
             "focus-",
+            "image-load-",
             "ios-",
             "mouse-",
             "ndjson-",
@@ -221,6 +222,7 @@ const NOT_DIAGNOSTICS: &[&str] = &[
     "padding-left",
     "padding-right",
     "scroll-snap-type",
+    "text-entry",
     "text-transform",
     "time-zone",
     "type-projection-fallback", // A reason in the component census.

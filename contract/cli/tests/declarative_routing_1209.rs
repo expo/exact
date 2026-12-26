@@ -560,7 +560,6 @@ fn route_fragments_locate_declarations_and_mounts() {
         ("EditorSteps()", "syntax-fragment-cycle"),
         ("sentence \"picker\" Picker", "route-duplicate"),
         ("picker \"sentence\" Picker", "route-shadowed"),
-        ("picker \":step\" Picker", "route-pattern"),
         ("picker \":id\" Picker", "route-pattern"),
         ("picker \"picker\" ?id: string Picker", "route-pattern"),
     ] {
@@ -570,6 +569,8 @@ fn route_fragments_locate_declarations_and_mounts() {
         assert_eq!(err.span.line, 5, "{bad}: {err}");
         assert!(err.message.contains("8:7"), "{bad}: {err}");
     }
+    let literal_first = EDITORS.replace("\"picker\" modal Picker", "\":step\" Picker");
+    contract::compile(&literal_first).unwrap();
     let overlap = EDITORS.replace(
         "  notfound Cards",
         "  clash \"/cards/7/edit/sentence\" Cards\n  notfound Cards",
@@ -631,23 +632,25 @@ fn relative_paths_require_a_child_at_every_use_of_the_caller() {
 
 #[test]
 fn route_fragments_compare_decoded_literals_before_reporting_an_overlap() {
-    let source = r#"routes nav:
+    let special = "  special \"/caf%C3%A9/new\"\n";
+    let home = "  home \"/\":\n    Steps()\n";
+    let source = |rows: &str| {
+        format!(
+            r#"routes nav:
   fragment Steps():
     step "café/:id"
-  special "/caf%C3%A9/new"
-  home "/":
-    Steps()
-component App:
+{rows}component App:
   view:
     text top(nav).name
-"#;
-    let e = contract::compile(source).unwrap_err();
-    assert_eq!(e.id, "route-pattern");
-    assert_eq!(e.span.line, 3);
-    assert!(
-        e.message.contains("6:5") && e.message.contains("/caf%C3%A9/new"),
-        "{e}"
-    );
+"#
+        )
+    };
+    contract::compile(&source(&format!("{special}{home}"))).unwrap();
+    let e = contract::compile(&source(&format!("{home}{special}"))).unwrap_err();
+    assert_eq!((e.id.as_str(), e.span.line), ("route-shadowed", 6));
+    for expected in ["5:5", "/caf%C3%A9/new", "Declare special first"] {
+        assert!(e.message.contains(expected), "{e}");
+    }
 }
 
 #[test]

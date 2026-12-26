@@ -187,12 +187,12 @@ fn transitions(list: &Transitions, changes: impl Fn(StyleId) -> bool) -> Result<
                 let mut sides = AT_ONCE.iter().filter(|(_, p)| named.covers(*p));
                 ("border-color", sides.any(|(_, p)| starts(*p)))
             }
-            // The engine has no property for it.
-            TransitionProperty::Filter => {
+            // The engine has no property for either.
+            TransitionProperty::Filter | TransitionProperty::Transform => {
                 let covers =
                     |t: &&Transition| [named, TransitionProperty::All].contains(&t.property);
                 let last = list.0.iter().rfind(covers);
-                ("filter", last.is_some_and(|t| t.starts()))
+                (named.css_name(), last.is_some_and(|t| t.starts()))
             }
         };
         if unplayed {

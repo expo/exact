@@ -130,6 +130,7 @@ fn seeded_last_matching_entry_decides_whether_a_property_is_refused() {
         (border, "border-color 1s, border-color 0s", None),
         ("", "filter 1s", Some("filter")),
         ("", "filter 1s, all 0s", None),
+        ("", "transform 1s", Some("transform")),
         ("", "-exact-tint-color 1s", Some("-exact-tint-color")),
     ] {
         let source = SOURCE

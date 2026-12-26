@@ -211,6 +211,11 @@ impl SourceMap {
         (&self.sites, &self.sources)
     }
 
+    /// The packages that `app.json` lists and only the files of other targets use.
+    pub fn used_elsewhere(&self) -> &std::collections::BTreeSet<String> {
+        &self.sources.used_elsewhere
+    }
+
     /// The full plan and its locations for target checks, when a literal
     /// argument let the compiler omit an arm from the published plan.
     pub fn unpruned(&self) -> Option<&(exact_plan::Plan, SourceMap)> {
@@ -388,12 +393,13 @@ impl SourceMap {
         self.event_streams.as_deref().map_err(String::as_str)
     }
 
-    /// A hostless runner cannot retain a TypeScript realm between calls.
+    /// Only a test keeps a TypeScript module between calls. The replay of an opened session and
+    /// the verifier's walk cannot restore one.
     pub fn admit_hostless_calls(&self) -> Result<(), String> {
-        if let Some((manifest, _)) = self.admitted_manifest() {
-            manifest.admit_data_actor(false, true)?;
+        match self.admitted_manifest() {
+            Some((manifest, _)) if !manifest.data_actor().is_empty() => Err("app.json/dataActor cannot run in `exact open` or `exact verify`. Run `exact test`, or build the app with `exact build ios --sdk simulator` or `exact build macos`.".into()),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     /// The manifest selected for this compilation and its input bytes.

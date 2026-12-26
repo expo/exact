@@ -564,6 +564,18 @@ component App:
         .admit_on(AdmissionHost::AppKit, &popover, |_, _| {})
         .unwrap();
     assert!(popover.missing.is_empty(), "{:?}", popover.missing);
+    let toggles = |view: &str| {
+        let action = "component App:\n  state seen = \"\"\n  action changed(e: ToggleEvent):\n    seen = e.newState\n";
+        let plan = contract::compile(&format!("{action}  view:\n    column:\n{view}")).unwrap();
+        let admitted = DYNAMIC.admit_on(AdmissionHost::UIKit, &plan, |_, _| {});
+        admitted.unwrap().missing
+    };
+    let search = r#"      header:
+        input type="search" aria-label="Find" toggle=changed
+"#;
+    assert!(toggles(search).is_empty(), "{:?}", toggles(search));
+    let list = "      column popover=\"auto\" toggle=changed:\n        text \"Open\"\n";
+    assert!(toggles(list).contains_key("handlers.toggle-target"));
     let apple_keys = [
         "command.showPopover",
         "command.hidePopover",
@@ -708,6 +720,11 @@ component App:
         if host != AdmissionHost::UIKit {
             assert_eq!(lookup("style.press_haptic"), Some(Lower::Metadata));
             for key in ["style.filter", "style.text_shadow", "style.scroll_behavior"] {
+                // The Android canvas blurs images.
+                if host == AdmissionHost::AndroidCanvas && key == "style.filter" {
+                    assert!(matches!(lookup(key), Some(Lower::Paint(_))));
+                    continue;
+                }
                 assert!(expected.remove(key), "{key}");
                 assert_eq!(lookup(key), None, "{key}");
             }
@@ -753,7 +770,7 @@ component App:
             assert!(expected.remove("stdlib.rangeFrame"));
             assert!(lookup("stdlib.rangeFrame").is_none());
             let reads = |key: &str| match host {
-                AdmissionHost::UIKit => key != "handlers.event.toggle",
+                AdmissionHost::UIKit => true,
                 AdmissionHost::AndroidCanvas => key == "handlers.event.resize",
                 _ => false,
             };

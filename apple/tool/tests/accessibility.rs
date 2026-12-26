@@ -210,6 +210,18 @@ fn scrolling_a_label_cancels_its_press() -> Result<()> {
 }
 
 #[test]
+#[ignore = "presses the corners of a rounded UIKit button through XCTest"]
+fn a_rounded_clip_shapes_where_a_button_is_pressed() -> Result<()> {
+    observe_controls(
+        "hit-shape",
+        "apple/tool/tests/accessibility/hit-shape.contract",
+        false,
+        include_str!("accessibility/HitShape.swift"),
+        "HitShape",
+    )
+}
+
+#[test]
 #[ignore = "opens the menu of a UIKit select through XCTest"]
 fn the_options_of_a_select_say_their_accessible_names() -> Result<()> {
     observe_controls(
