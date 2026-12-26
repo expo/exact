@@ -698,6 +698,7 @@ grow = [
   [5, "Show the question of an alert that names it with `aria-label`, as the other platforms do."],
   [26, "A guard that refuses a person's tab from the start leaves the open screen and the other tabs alone (LLP 1212.001 D1)."],
   [25, "Load a page from before the last `reset` as a new visit, so that no browser fills its fields (LLP 1172.007.000 D5)."],
+  [1, "End a kept answer when the server refuses it."],
 ]
 
 [[piece]]
@@ -3526,6 +3527,7 @@ grow = [
   [17, "Show a page or a Mac window full screen from a press."],
   [3, "Match the corners and footers of UIKit's inset-grouped lists."],
   [27, "A guard that refuses a person's tab from the start leaves the open screen and the other tabs alone (LLP 1212.001 D1)."],
+  [16, "End a kept answer when the server refuses it."],
 ]
 
 [[piece]]

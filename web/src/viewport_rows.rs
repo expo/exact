@@ -8,7 +8,7 @@ use super::{
 use crate::control_emission::{choose, pick};
 use crate::events::Template;
 use exact_plan::TypeKind;
-use exact_plan_analysis::viewport_reads::Reads;
+use exact_plan_analysis::{viewport::NOT_IN_A_BROWSER, viewport_reads::Reads};
 
 pub(crate) fn viewport_field(name: &str) -> bool {
     viewport_size(name).is_some()
@@ -90,9 +90,7 @@ pub(crate) fn viewport_admit(
                     continue;
                 }
                 None if name == "screenReader" => (TypeKind::String, "string"),
-                None if matches!(name, "accessibilityTextSize" | "arrangementAvailable") => {
-                    (TypeKind::Bool, "bool")
-                }
+                None if NOT_IN_A_BROWSER.contains(&name) => (TypeKind::Bool, "bool"),
                 None if !viewport_field(name) => {
                     return Err((
                         row.name,
@@ -188,10 +186,7 @@ fn number_order(plan: &Plan, ty: exact_plan::TypesId, name: &str) -> Checked<Vec
 }
 
 fn constant_field(name: &str) -> bool {
-    matches!(
-        name,
-        "screenReader" | "accessibilityTextSize" | "arrangementAvailable"
-    )
+    name == "screenReader" || NOT_IN_A_BROWSER.contains(&name)
 }
 
 fn sampled_fields(reads: &Reads) -> impl Iterator<Item = &'static str> + '_ {
@@ -359,8 +354,7 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
                 && plan.type_(field.ty).kind == TypeKind::Option
         });
     let default = |name: &str| match name {
-        // Browsers have no native accessibility text categories.
-        "accessibilityTextSize" | "arrangementAvailable" => Ok("false".to_owned()),
+        _ if NOT_IN_A_BROWSER.contains(&name) => Ok("false".to_owned()),
         "segments" => Ok("[]".to_owned()),
         _ if matches!(Field::named(name), Some(Field::SafeArea(..))) => Ok("0".to_owned()),
         "devicePixelRatio" if !optional_density => Ok("1".to_owned()),
@@ -454,7 +448,7 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
         let check = match *name {
             "pointer" => "n==='fine'||n==='coarse'||n==='none'".to_owned(),
             "screenReader" => "n==='unknown'".to_owned(),
-            "accessibilityTextSize" | "arrangementAvailable" => "n===false".to_owned(),
+            _ if NOT_IN_A_BROWSER.contains(name) => "n===false".to_owned(),
             "devicePixelRatio" if optional_density => {
                 "n===null||(Number.isFinite(n)&&n>0)".to_owned()
             }

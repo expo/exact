@@ -108,6 +108,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// Let actions ask the host where a field draws a range of its text.
+    #[cfg(any(exact_range_frames, not(exact_core_product)))]
+    pub fn read_ranges(&mut self, reader: exact_core_plan::RangeReader) {
+        self.view.ranges = Some(reader);
+        self.view.forget_frames();
+    }
+
     /// Only actions that read geometry need the current root-relative frames.
     pub(super) fn sync_geometry_frames(&mut self) {
         if let Some(session) = &mut self.session {
@@ -143,21 +150,45 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             None => return,
         };
         let reader = session.reader();
-        let mut langs = Vec::new();
-        let (layout, transformed) = tables.action_frames(|node| {
+        let mut geometry = exact_core_plan::Geometry::default();
+        (geometry.frames, geometry.transformed) = tables.action_frames(|node| {
             let row = reader.get(reader.resolve(node.node)?)?;
             let name = row.properties.owned(StringProperty::Id).ok().flatten();
             if let Some(name) = name.as_ref().filter(|_| reads.langs) {
-                langs.push((name.clone(), lang(&reader, row.id)));
+                geometry.langs.push((name.clone(), lang(&reader, row.id)));
             }
             let travel = if node.flags & exact_scene::flag::SCROLLS != 0 {
                 Self::travel(session, &view.numbers, row.id)
             } else {
                 [0.; 2]
             };
+            #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+            if let Some(id) = name.as_ref().filter(|_| reads.scrollers) {
+                // A later element with the same id replaces an earlier one, as in `frames`.
+                geometry.scrollers.remove(id);
+                let insets = view.scroll_insets.get(&row.id);
+                let insets = insets.filter(|(generation, _)| *generation == node.generation);
+                let insets = insets.map_or([0.; 4], |(_, edges)| *edges);
+                if let Some(numbers) = Self::scroll_metrics(session, row.id, travel, insets) {
+                    geometry.scrollers.insert(id.clone(), numbers);
+                }
+            }
+            #[cfg(any(exact_range_frames, not(exact_core_product)))]
+            if let Some(id) = name
+                .as_ref()
+                .filter(|_| node.kind == exact_scene::Kind::Field as u32)
+            {
+                geometry
+                    .fields
+                    .insert(id.clone(), [node.node, node.generation]);
+            }
             Some((row.id, row.layout.and_then(|l| l.parent), name, travel))
         });
-        session.set_action_frames(layout, transformed, langs);
+        #[cfg(any(exact_range_frames, not(exact_core_product)))]
+        {
+            geometry.ranges.clone_from(&view.ranges);
+        }
+        session.set_action_geometry(geometry);
         view.frame_epoch = view.last.as_ref().map(|_| epoch);
     }
 
@@ -186,6 +217,74 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         exact_core_plan::mouse_record(release.modifiers, x, y, release.detail.into(), offset)
     }
 
+    /// The answer of `scrollMetrics`, in the order of its record. A browser counts the
+    /// content and the part of the box that shows it, so the edges under a bar of the
+    /// host count as neither, and a scroller that reads from the right counts below zero.
+    #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+    fn scroll_metrics(
+        session: &Session<DATA, SELECT>,
+        id: exact_core::SlotId,
+        travel: [f64; 2],
+        insets: [f32; 4],
+    ) -> Option<[f64; 6]> {
+        const HIDDEN: u16 = 1;
+        let core = session.core();
+        let style = core.computed_style(id)?;
+        let window = session.observed_window_position(id);
+        if !core.is_scroller(id) && !style.overflow.contains(&HIDDEN) {
+            return None;
+        }
+        let port = core.scroll_port(id)?;
+        let [top, right, bottom, left] = insets.map(f64::from);
+        let covered = [left + right, top + bottom];
+        let size = [port.width, port.height].map(f64::from);
+        let maximum = [
+            port.horizontal_maximum,
+            window.map_or(port.maximum, |(_, maximum)| maximum),
+        ];
+        let mut offset = travel;
+        // Such a scroller starts at its right end, and a browser counts down from there.
+        let left = style.scrolls_left() && Self::scrolls_across(&style, &port);
+        if left {
+            offset[0] = port.horizontal_maximum - offset[0];
+        }
+        let mut content = [0.; 2];
+        let mut client = [0.; 2];
+        for axis in 0..2 {
+            client[axis] = (size[axis] - covered[axis]).max(0.);
+            content[axis] = if maximum[axis] > 0. || covered[axis] == 0. {
+                size[axis] + maximum[axis]
+            } else if let Some(rows) = session.window_extent(id).filter(|_| axis == 1) {
+                rows
+            } else {
+                let padding = port.padding[[1, 2][axis]];
+                Self::children_end(session, id, &port, axis == 0) + f64::from(padding)
+            };
+            content[axis] = content[axis].max(client[axis]);
+            let end = content[axis] - client[axis];
+            // A device stops at a whole pixel, just before or after a fractional end.
+            if offset[axis] > 0. && offset[axis] > end - 1. {
+                offset[axis] = end;
+            }
+        }
+        if left && offset[0] != 0. {
+            offset[0] = -offset[0];
+        }
+        let ([x, y], [w, h], [cw, ch]) = (offset, content, client);
+        Some([x, y, w, h, cw, ch])
+    }
+
+    /// Content that overflows on one side only cannot move along the other.
+    fn scrolls_across(
+        style: &exact_core::style_ir::ComputedStyle,
+        port: &exact_core::layout_seam::ScrollPort,
+    ) -> bool {
+        match (port.horizontal_maximum > 0., port.maximum > 0.) {
+            (across, down) if across != down => across,
+            _ => style.horizontal_scroll(),
+        }
+    }
+
     /// How far a scroller's content has travelled across and down.
     pub(crate) fn travel(
         session: &Session<DATA, SELECT>,
@@ -197,18 +296,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let offset = numbers.scroll_offset(id);
         let core = session.core();
-        let [horizontal, left] = core.computed_style(id).map_or([false; 2], |style| {
-            [style.horizontal_scroll(), style.scrolls_left()]
-        });
-        // The children lie to the right of the left edge that a host scrolls from.
-        let end = || {
-            core.scroll_port(id)
-                .map_or(0., |port| port.horizontal_maximum)
+        let Some((style, port)) = core.computed_style(id).zip(core.scroll_port(id)) else {
+            return [0., offset];
         };
-        match (horizontal, left) {
-            (true, true) => [end() - offset, 0.],
-            (true, false) => [offset, 0.],
-            (false, _) => [0., offset],
+        if !Self::scrolls_across(&style, &port) {
+            [0., offset]
+        } else if style.horizontal_scroll() && style.scrolls_left() {
+            // The children lie to the right of the left edge that a host scrolls from.
+            [port.horizontal_maximum - offset, 0.]
+        } else {
+            [offset, 0.]
         }
     }
 

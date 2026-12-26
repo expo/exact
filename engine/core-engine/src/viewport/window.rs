@@ -34,6 +34,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             // The display-mode bits: `fullscreen` is 2, and 0 is the host's usual mode.
             next.preferences = (next.preferences & !(7 << 11)) | (u32::from(on) << 12);
         }
+        if let Some(bits) = window.display {
+            let mask = exact_engine_api::WindowInsets::DISPLAY;
+            next.preferences = (next.preferences & !mask) | (bits & mask);
+        }
         let gap = self.window.layout_env().keyboard_gap;
         // Keep the host values for hierarchy readers. Only layout uses page points.
         let frames = window.frames.take();
