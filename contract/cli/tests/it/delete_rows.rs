@@ -337,7 +337,7 @@ fn a_cards_delete_leaves_the_card_in_its_place() {
                 let k = swiped.kernel();
                 let card = k.node(id(&swiped, "note-1").unwrap()).unwrap();
                 let scroll = k.node(card.parent.unwrap()).unwrap();
-                assert_eq!(scroll.frame.width, width, "{what}: the scroll");
+                assert_eq!(scroll.frame, card.frame, "{what}: the scroll");
                 assert_eq!(
                     scroll.props.str(PropId::SwipeTrailing),
                     Some("delete exact-swipe-delete")
