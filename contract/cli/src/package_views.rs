@@ -525,69 +525,9 @@ pub(crate) fn map_children(
         if children.is_empty() {
             continue;
         }
-        let mut lists = BTreeMap::<&str, Vec<Expr>>::new();
-        for child in std::mem::take(children) {
-            let span = child.span();
-            let invalid = || {
-                crate::sources::name_error("contract-view-prop",
-                "Use map-marker, map-polyline or map-polygon directly under map. Put a single child under each optional if.".into(), span)
-            };
-            let (child, guard) = match child {
-                Node::When {
-                    cond,
-                    mut then,
-                    otherwise,
-                    ..
-                } if then.len() == 1 && otherwise.is_empty() => (then.pop().unwrap(), Some(cond)),
-                n => (n, None),
-            };
-            let Node::Element {
-                tag,
-                positional,
-                attrs,
-                children,
-                span,
-                ..
-            } = child
-            else {
-                return Err(invalid());
-            };
-            if !positional.is_empty() || !children.is_empty() {
-                return Err(invalid());
-            }
-            let prop = match tag.as_str() {
-                "map-polyline" => "polylines",
-                "map-polygon" => "polygons",
-                "map-marker" => "markers",
-                _ => return Err(invalid()),
-            };
-            let record = view
-                .declared
-                .props
-                .get(prop)
-                .and_then(|s| s.strip_prefix("option<")?.strip_suffix("[]>"))
-                .ok_or_else(invalid)?;
-            let fields = attrs
-                .into_iter()
-                .map(|a| Expr::NamedArg(a.name, Box::new(a.value), a.span))
-                .collect();
-            let item = Expr::Call(record.into(), fields, span);
-            let chunks = lists.entry(prop).or_default();
-            if let Some(cond) = guard {
-                chunks.push(Expr::Ternary(
-                    Box::new(cond),
-                    Box::new(Expr::List(vec![item], span)),
-                    Box::new(Expr::List(vec![], span)),
-                    span,
-                ));
-            } else if let Some(Expr::List(items, _)) = chunks.last_mut() {
-                items.push(item);
-            } else {
-                chunks.push(Expr::List(vec![item], span));
-            }
-        }
-        for (name, mut chunks) in lists {
-            let span = chunks[0].span();
+        let lists = map_lists(view, std::mem::take(children), None)?;
+        for (name, value) in lists {
+            let span = value.span();
             if parent.iter().any(|a| a.name == name) {
                 return Err(crate::sources::name_error(
                     "contract-view-prop",
@@ -595,15 +535,6 @@ pub(crate) fn map_children(
                     span,
                 ));
             }
-            let value = if chunks.len() == 1 {
-                chunks.pop().unwrap()
-            } else {
-                Expr::Call(
-                    contract_types::BUILTIN_FLAT.into(),
-                    vec![Expr::List(chunks, span)],
-                    span,
-                )
-            };
             parent.push(Attr {
                 name: name.into(),
                 span,
@@ -613,4 +544,135 @@ pub(crate) fn map_children(
         }
     }
     Ok(())
+}
+
+/// The records that a map's children stand for, one list per prop of the view. A loop maps its
+/// list and a condition chooses between lists, so a record comes and goes with its child.
+fn map_lists(
+    view: &PackageView,
+    nodes: Vec<contract_syntax::Node>,
+    key: Option<&Expr>,
+) -> Result<BTreeMap<&'static str, Expr>, crate::CompileError> {
+    use contract_syntax::Node;
+    let mut chunks = BTreeMap::<&'static str, Vec<Expr>>::new();
+    for node in nodes {
+        match node {
+            Node::When {
+                cond,
+                then,
+                otherwise,
+                span,
+                ..
+            } => {
+                let mut other = map_lists(view, otherwise, key)?;
+                let empty = || Expr::List(vec![], span);
+                let mut choose = |name, then, other| {
+                    let list = Expr::Ternary(
+                        Box::new(cond.clone()),
+                        Box::new(then),
+                        Box::new(other),
+                        span,
+                    );
+                    chunks.entry(name).or_default().push(list);
+                };
+                for (name, list) in map_lists(view, then, key)? {
+                    choose(name, list, other.remove(name).unwrap_or_else(empty));
+                }
+                for (name, list) in other {
+                    choose(name, empty(), list);
+                }
+            }
+            Node::Each {
+                var,
+                index,
+                list,
+                key,
+                body,
+                span,
+                ..
+            } => {
+                for (name, items) in map_lists(view, body, Some(&key))? {
+                    let (body, nested) = match items {
+                        Expr::List(mut items, _) if items.len() == 1 => (items.remove(0), false),
+                        items => (items, true),
+                    };
+                    let row = Expr::Arrow {
+                        params: std::iter::once(var.clone()).chain(index.clone()).collect(),
+                        body: Box::new(body),
+                        span,
+                    };
+                    let rows = Expr::Call("map".into(), vec![list.clone(), row], span);
+                    chunks.entry(name).or_default().push(if nested {
+                        Expr::Call(contract_types::BUILTIN_FLAT.into(), vec![rows], span)
+                    } else {
+                        rows
+                    });
+                }
+            }
+            node => {
+                let (name, item) = map_record(view, node, key)?;
+                let chunks = chunks.entry(name).or_default();
+                if let Some(Expr::List(items, _)) = chunks.last_mut() {
+                    items.push(item);
+                } else {
+                    let span = item.span();
+                    chunks.push(Expr::List(vec![item], span));
+                }
+            }
+        }
+    }
+    let join = |mut chunks: Vec<Expr>| {
+        if chunks.len() == 1 {
+            return chunks.remove(0);
+        }
+        let span = chunks[0].span();
+        let lists = Expr::List(chunks, span);
+        Expr::Call(contract_types::BUILTIN_FLAT.into(), vec![lists], span)
+    };
+    Ok(chunks.into_iter().map(|(k, v)| (k, join(v))).collect())
+}
+
+/// One child as a call of its record. In a loop, the key is the ID of a child that names none.
+fn map_record(
+    view: &PackageView,
+    node: contract_syntax::Node,
+    key: Option<&Expr>,
+) -> Result<(&'static str, Expr), crate::CompileError> {
+    let span = node.span();
+    let invalid = || {
+        crate::sources::name_error("contract-view-prop",
+        "Use map-marker, map-polyline or map-polygon under map. An if or a for can hold them, and nothing can be inside them.".into(), span)
+    };
+    let contract_syntax::Node::Element {
+        tag,
+        positional,
+        attrs,
+        children,
+        ..
+    } = node
+    else {
+        return Err(invalid());
+    };
+    if !positional.is_empty() || !children.is_empty() {
+        return Err(invalid());
+    }
+    let prop = match tag.as_str() {
+        "map-polyline" => "polylines",
+        "map-polygon" => "polygons",
+        "map-marker" => "markers",
+        _ => return Err(invalid()),
+    };
+    let record = view
+        .declared
+        .props
+        .get(prop)
+        .and_then(|s| s.strip_prefix("option<")?.strip_suffix("[]>"))
+        .ok_or_else(invalid)?;
+    let id = key.filter(|_| attrs.iter().all(|a| a.name != "id"));
+    let fields = attrs
+        .into_iter()
+        .map(|a| Expr::NamedArg(a.name, Box::new(a.value), a.span))
+        .chain(id.map(|key| Expr::NamedArg("id".into(), Box::new(key.clone()), key.span())))
+        .collect();
+    Ok((prop, Expr::Call(record.into(), fields, span)))
 }

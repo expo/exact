@@ -24,6 +24,9 @@ type MapMarker = {
   id: string,
   coordinate: MapCoordinate,
   label: string,
+  title: string? = none,
+  image: string? = none,
+  anchor: string? = none,
 }
 
 module:
