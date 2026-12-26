@@ -174,6 +174,8 @@ The component can use `column`, `row`, `view`, `text` and `time`, `if` and `for`
 
 The app saves the value when it leaves the front, and after each change in the background. It saves nothing until every resource that the value reads has answered, so without a network the widget keeps its last values. An empty list clears the widget. A value holds at most 100 entries and 256 KiB. An app with a collection or with canvas drawers cannot give its widgets values yet.
 
+A [signed update](../../toolchain/guides/app.md) can change the values of a widget, and not the widget itself, because iOS keeps the widgets of the installed binary. The installed app and `exact push --check` refuse an update in which a widget differs, and name its `kind`. A widget differs when its entry in `app.json`, what its component draws, or a resource that the `refresh` value reads is another one, or when it is new or gone. Ship a new binary for it. A picture that an update replaces under the same name stays the old one in the widget.
+
 Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. For a device, provision the app and its `<bundle-id>.widgets` extension separately. Both profiles need the App Group `group.<bundle-id>.widgets`, which holds the values. Sign `PlugIns/ExactWidgets.appex` first with `widgets-entitlements.plist`, then sign the app with `entitlements.plist`. No other host shows these widgets, and `exact check` says so there.
 
 ### Receiving a share on iOS
