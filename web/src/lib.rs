@@ -510,6 +510,7 @@ fn prepare_inner(
     plan.facts.asset_dims = std::sync::Arc::new(collected.dims());
     plan.facts.asset_urls = std::sync::Arc::new(collected.urls());
     plan.facts.templates = std::sync::Arc::new(collected.templates);
+    plan.facts.data_symbols = projection::props::artwork::data_symbols(&plan);
     let fonts = projection::styles::font_faces(&plan)
         .map_err(input_error("Use a local font file in the assets directory"))?;
     let mut assets = collected.files;
