@@ -1055,9 +1055,9 @@ test('a press is told to each element that hears it, and only a drag takes the p
   action pressStopped:
     log = log + "quiet "
     stopPropagation()
-  action moved(e: PointerEvent):
+  action moved(name: string, e: PointerEvent):
     if e.buttons == 1:
-      log = log + "move "
+      log = log + name + "~ "
   action slid(dx: number, dy: number):
     log = log + "pan "
   view:
@@ -1075,8 +1075,11 @@ test('a press is told to each element that hears it, and only a drag takes the p
         view height=40 pointerdown=pressStopped testId="quiet"
         column height=80 pan=slid pointerup=note("group"):
           view height=40 pointerdown=pressed("held") pointerup=lifted("held") testId="held"
-          button "Drag" height=40 pointerdown=pressed("drag") pointermove=moved pointerup=lifted("drag") press=note("click")
-        view height=40 pointermove=moved pointerup=note("over") testId="over"
+          button "Drag" height=40 pointerdown=pressed("drag") pointermove=moved("drag") pointerup=lifted("drag") press=note("click")
+        column pointerdown=pressed("wrap") pointermove=moved("wrap") pointerup=lifted("wrap"):
+          column height=40 pointerdown=pressed("grab") pointermove=moved("grab") pointerup=lifted("grab"):
+            view width=100 height=40 pointermove=moved("inner") testId="inner"
+        view height=40 pointermove=moved("over") pointerup=note("over") testId="over"
       text log testId="log"
       text left.toString() testId="left"
 `, async page => {
@@ -1157,13 +1160,31 @@ test('a press is told to each element that hears it, and only a drag takes the p
     await down(button('Drag'));
     await move(button('Drag'), 3);
     await page.mouse.up();
-    await heard('drag+ page+ move drag- page- group click ', 'a press that does not drag');
+    await heard('drag+ page+ drag~ drag- page- group click ', 'a press that does not drag');
 
     await down(button('Drag'));
     await move(button('Drag'), 5);
     await move(id('over'));
     await page.mouse.up();
-    await heard('drag+ page+ move move drag- page- ', 'a drag');
+    await heard('drag+ page+ drag~ drag~ drag- page- ', 'a drag');
+
+    await down(id('inner'));
+    await move(id('inner'), 3);
+    await move(id('inner'), 10);
+    await page.mouse.up();
+    await heard('grab+ wrap+ page+ inner~ grab~ grab- wrap- page- ', 'a drag over an element that hears moves');
+
+    const [x, y] = await at(id('over'), 100);
+    await page.mouse.move(x, y - 21);
+    await page.mouse.down();
+    await page.mouse.move(x, y - 19);
+    await page.mouse.up();
+    await heard('grab+ wrap+ page+ over~ grab- wrap- page- over ', 'a move to another element before the drag');
+
+    await down(id('inner'), -29);
+    await move(id('inner'), -32);
+    await page.mouse.up();
+    await heard('grab+ wrap+ page+ grab~ grab- wrap- page- ', 'a move outside before the drag');
     await move(id('words'));
   }, undefined, [
     // A pair that takes the pointer as a drag does.
@@ -1175,5 +1196,10 @@ test('a press is told to each element that hears it, and only a drag takes the p
     // A drag that leaves the press to itself, and one that shares its lift.
     ['for(let p=node.parentElement;p&&!e.cancelBubble', 'for(let p=null;p&&!e.cancelBubble'],
     ['if(draggedNode===node)handlers.stopped=e;', ''],
+    // A drag that an element inside can keep from starting.
+    ['if(!draggedNode&&moved(e)){', 'if(!draggedNode&&moved(e)&&outside(e)){'],
+    // An element that is not dragged yet and hears a move that another one took.
+    ['if(draggedNode===node&&outside(e))', 'if(outside(e))'],
+    ['||e.cancelBubble||!outside(e)', '||!outside(e)'],
   ]);
 }, 60000);

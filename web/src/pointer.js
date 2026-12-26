@@ -26,15 +26,7 @@ function pressPointer(node,handlers,start,run){
   const options={signal:listeners.signal};
   const moved=e=>Math.hypot(e.clientX-start.clientX,e.clientY-start.clientY)>4;
   handlers.suppress=null;
-  handlers.press={id,listeners,move(e,run){
-    if(e.pointerId!==id)return;
-    if(!draggedNode&&moved(e)){
-      draggedNode=node;
-      handlers.suppress=id;
-      node.setPointerCapture(id);
-    }
-    run(e);
-  }};
+  handlers.press={id,listeners};
   function lift(e){
     if(e.pointerId!==id||(e.type==='lostpointercapture'&&e.target!==node))return;
     if(e.type!=='pointerup'||moved(e))handlers.suppress=id;
@@ -45,10 +37,24 @@ function pressPointer(node,handlers,start,run){
   r.addEventListener('exact-retire',()=>retirePointer(node),options);
   if(handlers.drags){
     node.addEventListener('lostpointercapture',lift,options);
+    const outside=e=>!e.composedPath().includes(node);
+    const tell=e=>tellPointer(node,handlers,handlers.pointermove,e);
+    // The window begins the drag, because an element inside keeps its moves to itself.
     window.addEventListener('pointermove',e=>{
-      if((!draggedNode||draggedNode===node)&&!e.composedPath().includes(node))
-        handlers.press.move(e,e=>tellPointer(node,handlers,handlers.pointermove,e));
+      if(e.pointerId!==id)return;
+      if(!draggedNode&&moved(e)){
+        draggedNode=node;
+        handlers.suppress=id;
+        node.setPointerCapture(id);
+      }
+      if(draggedNode===node&&outside(e))tell(e);
     },{capture:true,...options});
+    // Before the drag, a move outside the node reaches the window only if no element kept it.
+    window.addEventListener('pointermove',e=>{
+      if(e.pointerId!==id||draggedNode||e.cancelBubble||!outside(e))return;
+      tell(e);
+      e.stopPropagation();
+    },options);
   }
   run(start);
 }
@@ -59,7 +65,7 @@ function attachPointer(node,type,run){
   node.addEventListener(type,e=>{
     if(handlers.stopped===e)return e.stopPropagation();
     if(!e.isPrimary||node._retired||(draggedNode&&draggedNode!==node))return;
-    if(type==='pointermove')return handlers.press?handlers.press.move(e,run):run(e);
+    if(type==='pointermove')return handlers.press&&handlers.press.id!==e.pointerId?undefined:run(e);
     if(type==='pointerup')return handlers.pointerdown?undefined:run(e);
     const held=handlers.press;
     pressPointer(node,handlers,e,run);
