@@ -663,7 +663,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         sample: PointerSample,
     ) -> Result<(), String> {
         let button = match event {
-            EventKind::Pointerdown | EventKind::Pointerup => 0.,
+            EventKind::Pointerdown | EventKind::Pointerup | EventKind::Pointercancel => 0.,
             EventKind::Pointermove => -1.,
             _ => return Err("invalid companion pointer event".into()),
         };
@@ -918,6 +918,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             EventKind::Pointermove => meta.pointer.moves = true,
                             #[cfg(feature = "pointer-events")]
                             EventKind::Pointerup => meta.pointer.up = true,
+                            #[cfg(feature = "pointer-events")]
+                            EventKind::Pointercancel => meta.pointer.cancel = true,
                             #[cfg(feature = "shortcut-menu")]
                             EventKind::Contextmenu => meta.has_context = true,
                             EventKind::Key => meta.has_key = true,
