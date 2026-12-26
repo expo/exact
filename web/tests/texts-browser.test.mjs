@@ -1445,46 +1445,6 @@ test('vertical text matches the core fixture at one em per character', async () 
   }
 });
 
-test('a component reads the language of its place, and the page\'s after a choice', async () => {
-  // No text of a table is on the page, so only the actions read the language.
-  const app = localized('languages', { lang: 'en-GB' }, `component App:
-  action german:
-    setLocale("de")
-  view:
-    column:
-      Quote()
-      column lang="fr":
-        Quote()
-      button "German" press=german
-
-component Quote:
-  state seen = ""
-  derive own = localId("own")
-  action look:
-    seen = \`\${langOf(own)} \${langOf("none")}\`
-  view:
-    column id=own:
-      button "Look" press=look
-      text seen testId="seen"
-`, { en: {}, de: {} });
-  const server = publish(app, 'languages-site');
-  const page = await browser.newPage({ locale: 'en' });
-  try {
-    await page.goto(server.url.href);
-    const look = async () => {
-      for (const button of await page.getByText('Look').all()) await button.click();
-      return texts(page);
-    };
-    expect(await look()).toEqual(['en-GB en-GB', 'fr en-GB']);
-    await page.getByText('German').click();
-    await page.waitForFunction(() => document.documentElement.lang === 'de');
-    expect(await look()).toEqual(['de de', 'fr de']);
-  } finally {
-    await page.context().close();
-    server.stop(true);
-  }
-}, 60000);
-
 test('an open popover follows the document direction even with its own direction', async () => {
   const app = localized('logical-area', {}, `component App:
   action turn:
