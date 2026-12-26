@@ -226,6 +226,7 @@ impl Frames {
             let web = matches!(open.content, Content::Web(_));
             match ask {
                 Ask::Post(_) if web || !open.scripts() => (),
+                Ask::Navigate(_) | Ask::Traverse(_) | Ask::Stop if !web => (),
                 Ask::Reload { .. } if !web => {
                     let page = open.page.clone();
                     self.open[at].1 = self.open(page, false);

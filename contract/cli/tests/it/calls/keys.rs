@@ -59,15 +59,8 @@ fn archive_keeps_the_local_key_out_of_the_source_signature() {
         assert!(ops.contains(&op), "{ops:?}");
     }
     for target in ["ios", "macos", "android", "linux", "windows", "web"] {
-        let errors =
-            contract::check_plan_target(&p, target, None, "app.contract".as_ref()).unwrap_err();
-        assert!(
-            errors.iter().any(|e| e.id == "send-key-target"
-                && e.message.contains("archived")
-                && e.message.contains("distinct mutations")
-                && e.message.contains("app-owned write store")),
-            "{errors:?}"
-        );
+        contract::check_plan_target(&p, target, None, "app.contract".as_ref())
+            .unwrap_or_else(|e| panic!("{target}: {e:?}"));
     }
 }
 
@@ -115,22 +108,13 @@ fn every_send_and_pending_read_uses_the_same_scalar_type() {
     );
     let plain = source.replace("pending(archived, id)", "pending(archived)");
     let plain = contract::compile(&plain).unwrap();
-    assert!(Plan::decode_runtime(&plain.encode())
-        .unwrap()
-        .send_keys
-        .is_empty());
+    assert!(Plan::decode(&plain.encode()).unwrap().send_keys.is_empty());
 }
 
 #[test]
 fn decoding_checks_key_rows_send_pairing_and_failure_parameters() {
     let plan = contract::compile(ARCHIVE).unwrap();
-    assert!(matches!(
-        Plan::decode_runtime(&plan.encode()),
-        Err(exact_plan::PlanError::UnadmittedTable {
-            table: "send_keys",
-            ..
-        })
-    ));
+    Plan::decode(&plan.encode()).unwrap();
     let mut bad = plan.clone();
     bad.send_keys.push(bad.send_keys[0].clone());
     assert!(Plan::decode(&bad.encode()).is_err());
@@ -151,7 +135,6 @@ fn decoding_checks_key_rows_send_pairing_and_failure_parameters() {
     assert!(Plan::decode(&bad.encode()).is_err());
     let mut bad = plan.clone();
     bad.send_keys.clear();
-    assert!(Plan::decode_runtime(&bad.encode()).is_err());
     assert!(Plan::decode(&bad.encode()).is_err());
     let mut bad = plan;
     let key = instructions(&bad.code_bytes())
@@ -160,6 +143,77 @@ fn decoding_checks_key_rows_send_pairing_and_failure_parameters() {
         .unwrap();
     bad.code_mut()[key.pc] = Opcode::PendingMutation as u8;
     assert!(Plan::decode(&bad.encode()).is_err());
+}
+
+#[test]
+fn decoding_refuses_a_key_of_another_type() {
+    use exact_plan::{
+        asm::{Arg, Asm},
+        builder::PlanBuilder,
+        MutationsId, PlanError,
+    };
+    let plan = contract::compile(ARCHIVE).unwrap();
+    let decoded = |key: bool, read: bool| {
+        let mut b = PlanBuilder::from_plan(plan.clone());
+        let id = b.str("a");
+        let action = b.plan().failure_action(0).unwrap();
+        let mut asm = Asm::new();
+        asm.str(id);
+        if key {
+            asm.str(id);
+        } else {
+            asm.bool(true);
+        }
+        if read {
+            asm.op(Opcode::PendingKey, &[Arg::Idx(0)]);
+            asm.op(Opcode::Pop, &[]).op(Opcode::Pop, &[]);
+        } else {
+            let source = b.str("archive");
+            asm.op(Opcode::SendKey, &[Arg::Idx(0)]);
+            asm.send(MutationsId(0), source, 1);
+        }
+        let body = b.code(asm);
+        let mut plan = b.plan().clone();
+        plan.actions[action.0 as usize].body = body;
+        Plan::decode(&plan.encode())
+    };
+    for read in [false, true] {
+        decoded(true, read).unwrap();
+        assert!(matches!(
+            decoded(false, read),
+            Err(PlanError::BadReference {
+                table: "send_keys",
+                field: "key",
+                ..
+            })
+        ));
+    }
+}
+
+#[test]
+fn a_built_plan_refuses_a_key_for_a_mutation_without_keys() {
+    use exact_plan::{
+        asm::{Arg, Asm},
+        builder::PlanBuilder,
+        PlanError,
+    };
+    let mut b = PlanBuilder::from_plan(contract::compile(ARCHIVE).unwrap());
+    let action = b.plan().failure_action(0).unwrap();
+    let mut asm = Asm::new();
+    asm.str(b.str("a"));
+    asm.op(Opcode::PendingKey, &[Arg::Idx(1)])
+        .op(Opcode::Pop, &[]);
+    let body = b.code(asm);
+    let mut plan = b.plan().clone();
+    plan.actions[action.0 as usize].body = body;
+    assert!(matches!(
+        plan.validate_semantics(),
+        Err(PlanError::BadReference {
+            table: "send_keys",
+            field: "mutation",
+            ..
+        })
+    ));
 }
 
 #[test]
@@ -257,10 +311,6 @@ component Row(title: string):
     let mut unsorted = plan.clone();
     unsorted.send_keys.reverse();
     assert!(Plan::decode(&unsorted.encode()).is_err());
-    let errors =
-        contract::check_plan_target(&plan, "web", None, "app.contract".as_ref()).unwrap_err();
-    let refusal = errors.iter().find(|e| e.id == "send-key-target").unwrap();
-    assert!(refusal.message.contains("`archived`"), "{refusal}");
     for row in &plan.send_keys {
         let action = plan.action(plan.failure_action(row.mutation.0 as usize).unwrap());
         assert_eq!(action.params.len, 2);

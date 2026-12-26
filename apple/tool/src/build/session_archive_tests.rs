@@ -66,6 +66,19 @@ fn a_returned_selection_selects_its_session_reader() {
 }
 
 #[test]
+fn a_keyed_send_selects_its_session_reader() {
+    let source = "component App:\n  mutation saved as shape number parallel\n  action save:\n    send saved = save() key=\"a\"\n  view:\n    button \"Save\" press=save\n";
+    for (source, selected) in [
+        (source.to_owned(), true),
+        (source.replace(" key=\"a\"", ""), false),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        assert_eq!(archive.send_keys, selected);
+    }
+}
+
+#[test]
 fn a_select_alone_needs_intrinsic_sizing_without_a_javascript_carrier() {
     let text = contract::compile("component App:\n  view:\n    text \"Dark\"\n").unwrap();
     assert!(SessionArchive::for_plan(&text, false, None).is_none());
@@ -128,10 +141,11 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             assert!(args
                 .iter()
                 .any(|arg| arg.contains("exact_no_route_results")));
+            assert!(args.iter().any(|arg| arg.contains("exact_no_send_keys")));
         }
     }
     let mut directories = std::collections::BTreeSet::new();
-    for mask in 1..262144 {
+    for mask in 1..524288 {
         let selected = SessionArchive {
             functions: mask & 4096 != 0,
             scalars: mask & 65536 != 0,
@@ -142,7 +156,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             timeouts: mask & 16384 != 0,
             date_styles: mask & 131072 != 0,
             route_results: mask & 65536 != 0,
+            shared_answers: mask & 1024 != 0,
+            send_keys: mask & 262144 != 0,
             app_http: mask & 1024 != 0,
+            app_upload: mask & 32 != 0,
             bundle_version: mask & 128 != 0,
             development: mask & 256 != 0,
             markdown_runs: mask & 512 != 0,
@@ -187,6 +204,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             .find(|arg| arg.starts_with("build.rustflags="))
             .unwrap();
         assert_eq!(flags.contains("exact_app_http"), selected.app_http);
+        assert_eq!(flags.contains("exact_app_upload"), selected.app_upload);
         assert!(flags.contains("exact_literal_timers"), "{flags}");
         assert_eq!(flags.contains("exact_no_functions"), !selected.functions);
         assert_eq!(flags.contains("exact_no_count_scalars"), !selected.scalars);
@@ -200,6 +218,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         );
         assert_eq!(flags.contains("exact_no_live_reads"), !selected.live_reads);
         assert_eq!(flags.contains("exact_no_rereads"), !selected.rereads);
+        assert_eq!(
+            flags.contains("exact_no_shared_answers"),
+            !selected.shared_answers
+        );
         assert_eq!(flags.contains("exact_no_timeouts"), !selected.timeouts);
         assert_eq!(
             flags.contains("exact_no_date_styles"),
@@ -209,6 +231,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             flags.contains("exact_no_route_results"),
             !selected.route_results
         );
+        assert_eq!(flags.contains("exact_no_send_keys"), !selected.send_keys);
         for flag in [
             "exact_vectors",
             "exact_typography",

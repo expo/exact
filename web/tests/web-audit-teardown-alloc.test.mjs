@@ -26,6 +26,7 @@ function plainAuth() {
     'instances',
     'handlers',
     'current',
+    'answers',
   ]) {
     const block = new RegExp(
       `/\\*${feature}\\{\\*/[\\s\\S]*?/\\*\\}else\\{\\*/([\\s\\S]*?)/\\*\\}${feature}\\*/`,
