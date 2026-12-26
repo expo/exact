@@ -53,11 +53,13 @@ internal fun AudioActivity.seekAudio(node: Int, ms: Int) {
  * system controls plays on when the app leaves the screen.
  */
 internal class ExactAudioHost(
-    private val context: Context,
+    internal val context: Context,
     private val stories: StoryHost,
-    private val address: (String) -> String,
+    internal val address: (String) -> String,
 ) {
-    private class Sound(val node: Int, val generation: Int, val src: String) {
+    internal class Sound(val node: Int, val generation: Int, val src: String) {
+        /** The element's `id`, in an app that reads how loud it plays. */
+        var id = ""
         var player: MediaPlayer? = null
         var prepared = false
         var started = false
@@ -79,10 +81,14 @@ internal class ExactAudioHost(
         val audible get() = volume > 0f && !has(MUTED)
         val wanted get() = !(userPaused ?: has(PAUSED))
         val stopped get() = ended || has(COVERED) || !wanted
+        // Only an `audio` plays a bundled file by its `app:` address.
+        val bundled get() = has(BUNDLED) || src.startsWith("app:/assets/")
+        val path get() = if (bundled) src.removePrefix("app:") else src
     }
 
-    private val sounds = HashMap<Int, Sound>(4)
-    private var onScreen = false
+    internal val sounds = HashMap<Int, Sound>(4)
+    internal var onScreen = false
+        private set
     private val reports get() = stories.reports
 
     init {
@@ -110,6 +116,7 @@ internal class ExactAudioHost(
             val length = buf.int
             check(length in 0..end - buf.position()) { "invalid EXAU src length $length" }
             val payload = String(ByteArray(length).also(buf::get), Charsets.UTF_8)
+            val id = if (PLAYBACK_LEVEL) String(ByteArray(buf.int).also(buf::get), Charsets.UTF_8) else ""
             val src = if (BACKGROUND_PLAYBACK) payload.substringBefore('\u0000') else payload
             val old = sounds[node]
             val sound = if (old?.generation == generation && old.src == src) old else Sound(node, generation, src)
@@ -117,6 +124,7 @@ internal class ExactAudioHost(
             val plays = sound.has(PAUSED) && flags and PAUSED == 0
             if (plays) sound.ended = false
             if ((sound.flags xor flags) and PAUSED != 0) sound.userPaused = null
+            if (PLAYBACK_LEVEL) sound.id = id
             sound.payload = payload
             sound.flags = flags
             sound.volume = volume
@@ -167,9 +175,6 @@ internal class ExactAudioHost(
 
     private fun open(sound: Sound) {
         if (sound.src.isEmpty()) return
-        // Only an `audio` plays a bundled file by its `app:` address.
-        val bundled = sound.has(BUNDLED) || sound.src.startsWith("app:/assets/")
-        val src = if (bundled) sound.src.removePrefix("app:") else sound.src
         val player = MediaPlayer()
         sound.player = player
         if (PLAYER_REPORTS) reports?.watch(sound.node, sound.generation, sound.src, sound.flags) {
@@ -208,7 +213,7 @@ internal class ExactAudioHost(
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build(),
             )
-            if (player.open(context, src, bundled, TYPES, address)) {
+            if (player.open(context, sound.path, sound.bundled, TYPES, address)) {
                 player.prepareAsync()
             } else {
                 fail(sound, "has a source that it may not open")
@@ -240,6 +245,7 @@ internal class ExactAudioHost(
                     player.playbackParams = player.playbackParams.setSpeed(sound.rate)
                     sound.appliedRate = sound.rate
                 }
+                if (PLAYBACK_LEVEL) context.soundRuns()
             }
             publish(sound, player)
             if (PLAYER_REPORTS) reports?.follow(sound.node, sound.started, !sound.wanted)
@@ -304,7 +310,7 @@ internal class ExactAudioHost(
         sound.appliedRate = 1f
     }
 
-    private companion object {
+    internal companion object {
         const val AUDIO_TAIL_MAGIC = 0x45584155
         const val PAUSED = 1
         const val LOOP = 1 shl 1

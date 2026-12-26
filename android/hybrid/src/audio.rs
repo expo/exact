@@ -72,6 +72,15 @@ impl crate::Session {
                 list.extend(word.to_le_bytes());
             }
             list.extend(src.as_bytes());
+            // A reader of the level names the sound by its `id`.
+            #[cfg(exact_audio_level)]
+            match self.engine.element_id(node, item.node.generation) {
+                Some(id) => id.with_str(|id| {
+                    list.extend((id.len() as u32).to_le_bytes());
+                    list.extend(id.as_bytes());
+                }),
+                None => list.extend([0; 4]),
+            }
         }
         if whole || list != self.sent_audio {
             buf.extend(AUDIO_TAIL_MAGIC.to_le_bytes());

@@ -25,9 +25,12 @@ internal object AudioPlaybackTest {
     private const val TICKS = 1 shl 8
     private const val SONG = "https://example.org/song.mp3"
 
-    private class Row(val node: Int, val flags: Int = 0, val volume: Float = 1f, val payload: String = SONG)
+    class Row(
+        val node: Int, val flags: Int = 0, val volume: Float = 1f, val payload: String = SONG,
+        val id: String = "", val rate: Float = 1f,
+    )
 
-    private class Room(clip: Clip? = null, reports: PlayerReports? = null) : AudioActivity() {
+    class Room(clip: Clip? = null, reports: PlayerReports? = null) : PlaybackLevelActivity() {
         val manager = clip?.manager ?: AudioManager()
         val service = PlaybackService()
         var refuses = false
@@ -45,11 +48,13 @@ internal object AudioPlaybackTest {
 
         fun send(vararg rows: Row) {
             val buf = ByteBuffer.allocate(1024).order(ByteOrder.LITTLE_ENDIAN)
-            buf.putInt(0x45584155).putInt(rows.sumOf { 24 + it.payload.length })
+            buf.putInt(0x45584155).putInt(0)
             for (row in rows) {
-                buf.putInt(row.node).putInt(1).putInt(row.flags).putFloat(row.volume).putFloat(1f)
+                buf.putInt(row.node).putInt(1).putInt(row.flags).putFloat(row.volume).putFloat(row.rate)
                 buf.putInt(row.payload.length).put(row.payload.toByteArray())
+                if (PLAYBACK_LEVEL) buf.putInt(row.id.length).put(row.id.toByteArray())
             }
+            buf.putInt(4, buf.position() - 8)
             buf.flip()
             applyAudio(buf)
             Handler.settle()
