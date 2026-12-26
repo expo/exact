@@ -770,6 +770,12 @@ fn shown_rows_on_appkit() {
     let mut parts = appkit::sources();
     parts.push(include_str!("../../../../host/macos/swift/Scroll.swift"));
     parts.push(include_str!("../../../../host/macos/tests/ShownRows.swift"));
+    // The link step's stubs for an app that does not ask how a reveal ended.
+    parts.push(
+        r#"func measuresReveal(_: SessionView) -> Bool { false }
+func measureReveal(_: SessionView, _: UInt32, _: CGPoint) -> Bool { false }
+func followMacReveal(_: SessionView, _: UInt32, _: UInt32, _: (id: UInt32, row: Bool)?, _: () -> Void) -> Bool { false }"#,
+    );
     std::fs::write(&script, parts.join("\n")).unwrap();
     let program = dir.path().join("replay");
     let mut compile = Command::new("xcrun");
