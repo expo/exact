@@ -883,7 +883,10 @@ fn a_host_that_cannot_skip_transitions_names_the_command_and_what_works_there() 
     let check = |host| {
         run(
             &format!("exact check {host} app.contract"),
-            &[("app.contract", source.as_bytes())],
+            &[
+                ("app.contract", source.as_bytes()),
+                ("app.json", br#"{"app":{"id":"com.example.restore","name":"Restore"}}"#),
+            ],
         )
         .0
     };
