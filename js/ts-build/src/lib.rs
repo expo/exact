@@ -17,7 +17,7 @@ pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
 pub use collected::check_collected;
 pub use define::{define_args, PublicEnv};
 use exact_js_admit::secrets;
-pub use exact_js_admit::{app_grant_export, check_app_grants, GrantedCapabilities};
+pub use exact_js_admit::{app_grant_export, check_app_grants, GrantExport, GrantedCapabilities};
 pub use local::bundle_local_esm;
 pub use snapshot::watch_hoisted_inputs;
 pub use web::{account_esm, bundle_app_sources, AppBundleCache};
@@ -492,9 +492,8 @@ fn build_staged(
         match built {
             Ok(built) if typed => return Ok(built),
             Ok(built) => reasons.extend(built.bundle_mjs.native_error),
-            // The checker has already named an import that the bundler cannot follow.
-            Err(error) if !typed && error.code == "contract-ts-bundle" => {}
-            Err(error) => reasons.push(error),
+            Err(error) if typed || error.code != "contract-ts-bundle" => reasons.push(error),
+            Err(error) => reasons.extend(unnamed(error, &reasons[0].message)),
         }
         Err(BuildError::joined(reasons).expect("a refusal"))
     };
@@ -940,6 +939,35 @@ fn bundle(
 
 fn bundle_error(message: impl Into<String>) -> BuildError {
     BuildError::new("contract-ts-bundle", message)
+}
+
+/// `error` without the unresolved imports at a place that the checker names in `checked`.
+fn unnamed(mut error: BuildError, checked: &str) -> Option<BuildError> {
+    let checked = checked.replace('\\', "/");
+    let named = |rest: &[&str]| {
+        // A place is `file:line:column:`, whose column counts from zero.
+        let place = rest.iter().find(|line| !line.is_empty())?;
+        let mut place = place.trim().strip_suffix(':')?.rsplitn(3, ':');
+        let column = place.next()?.parse::<u32>().ok()? + 1;
+        let (line, file) = (place.next()?, place.next()?);
+        Some(checked.contains(&format!("/{file}({line},{column}) TS")))
+    };
+    let lines: Vec<_> = error.message.lines().collect();
+    let mut kept: Vec<&str> = Vec::new();
+    let mut repeated = false;
+    for (at, line) in lines.iter().enumerate() {
+        if line.contains(" [ERROR] ") || line.contains(" [WARNING] ") {
+            repeated = line.contains(" [ERROR] Could not resolve ")
+                && named(&lines[at + 1..]).unwrap_or(false);
+        }
+        // The last line counts the errors.
+        if !repeated && !line.ends_with(" errors") {
+            kept.push(line);
+        }
+    }
+    let message = kept.join("\n").trim().to_owned();
+    error.message = message;
+    (!error.message.is_empty()).then_some(error)
 }
 
 fn node_module_pkg(path: &str) -> Option<&str> {

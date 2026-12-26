@@ -86,7 +86,7 @@ fn only_cooked_fetch_grant_lines_reach_the_app_check() {
 #[test]
 fn seeded_grants_join_only_strings_that_the_file_fixes() {
     let before = "const api = 'https://api.test';\nexport const cdn = `https://cdn.test`;\n\
-        const list = ['clock'];\nlet port = '1';\nconst a = b, b = a;\nimport { far } from './far';\n";
+        const list = ['clock'];\nlet port = '1';\nconst a = b, b = a, joined = ['clock'].join();\nimport { far } from './far';\n";
     for (value, lines) in [
         (
             "`net.fetch ${api}\nclock`",
@@ -113,11 +113,15 @@ fn seeded_grants_join_only_strings_that_the_file_fixes() {
         "`net.fetch https://a.test:${port}`",
         "a",
         "['clock'].map(x => x).join('\\n')",
+        "joined",
+        "below; const below = 'clock'",
+        "grants",
     ] {
         let source = format!("{before}export const grants = {value};");
         let error = check_app_grants(&source).expect_err(value);
         assert_eq!(error.position(&source), (7, 1), "{value}");
         assert!(error.message.contains("standalone export const"), "{value}");
+        assert!(error.message.contains("declared above it"), "{value}");
     }
 }
 

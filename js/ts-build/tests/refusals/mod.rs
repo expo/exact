@@ -362,3 +362,51 @@ export function other(): string { return \"\"; }
     }
     assert_eq!(said.matches("`window`").count(), 1, "{said}");
 }
+
+/// An import that both the checker and the bundler cannot resolve is named once.
+/// A bundler error that the checker did not report stays.
+#[test]
+fn seeded_a_type_error_keeps_the_bundle_errors_that_only_the_bundler_reports() {
+    if resolve_tools_or_skip("a_type_error_keeps").is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let said = |hidden: &str| {
+        let entry = format!(
+            "import * as path from \"node:path\";
+export async function read(): Promise<string> {{
+  const count: number = \"1\";
+  // @ts-ignore
+  const hidden = await import(\"{hidden}\");
+  return path.sep + count + hidden;
+}}
+"
+        );
+        let error = beside_words(dir.path(), &entry, "").err().unwrap();
+        assert_eq!(error.code(), "contract-ts-typecheck");
+        error.to_string()
+    };
+    let unresolved = said("exact:fs");
+    for reason in [
+        "TS2322",
+        "'node:path'",
+        "[contract-ts-bundle]",
+        "Could not resolve \"exact:fs\"",
+    ] {
+        assert!(unresolved.contains(reason), "{reason}: {unresolved}");
+    }
+    assert_eq!(
+        unresolved.matches("Could not resolve").count(),
+        1,
+        "{unresolved}"
+    );
+    assert!(!unresolved.contains("errors"), "{unresolved}");
+
+    // The checker names both imports, so the bundler adds nothing.
+    let entry = "import * as path from \"node:path\";
+export async function read() { return path.sep + (await import(\"exact:fs\")); }
+";
+    let named = beside_words(dir.path(), entry, "").err().unwrap();
+    assert!(named.message.contains("'exact:fs'"), "{named}");
+    assert!(!named.message.contains("Could not resolve"), "{named}");
+}
