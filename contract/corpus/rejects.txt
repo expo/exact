@@ -3730,6 +3730,16 @@ component App:
   view:
     text `${chats.length}`
 ---
+== type-motion
+component App:
+  state x = 0
+  action restore:
+    motion(transition="opacity 200ms")
+    x = 0
+  view:
+    button press=restore:
+      text `${x}`
+---
 == type-refreshes-not-resource
 component App:
   state page = 0

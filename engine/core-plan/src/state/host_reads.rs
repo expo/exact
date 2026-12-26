@@ -33,9 +33,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             writeln!(out, "source {i} readers {:?}", r.iter().collect::<Vec<_>>()).unwrap();
         }
         if let Some(region) = &state.region {
-            match &region.rows {
-                Some((k, rows)) => (k.fns.describe)(rows.as_ref(), &mut out),
-                None => writeln!(out, "region reads {:?}", region.reads).unwrap(),
+            if let Some((k, rows)) = &region.rows {
+                (k.fns.describe)(rows.as_ref(), &mut out);
+            }
+            if region.has_sites() {
+                writeln!(out, "region reads {:?}", region.reads).unwrap();
             }
             if let Some(windows) = self.windows() {
                 windows.describe(&mut out);
@@ -62,7 +64,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// rendered whole; `None` without a region.
     #[doc(hidden)]
     pub fn keeps_rows(&self) -> Option<bool> {
-        Some(self.state.as_ref()?.region.as_ref()?.rows.is_some())
+        let region = self.state.as_ref()?.region.as_ref()?;
+        Some(
+            region.rows.as_ref().is_some_and(|(k, rows)| {
+                !k.fns.around || super::rows::beside::keeps(rows.as_ref())
+            }),
+        )
     }
     /// The fields the mounted region caches for a row, as its last render evaluated them.
     #[doc(hidden)]

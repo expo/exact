@@ -236,6 +236,18 @@ impl CoreLeaf {
                                 self.fit_sizing_titles(&measurer, font, size);
                             }
                             let mut chrome_size = chrome.dimensions(def_h);
+                            // UIKit breaks a title that is wider than its button into lines.
+                            #[cfg(any(target_os = "ios", test))]
+                            if let Some(room) = known[0]
+                                .map(|w| w.raw() - chrome_size[0])
+                                .filter(|&room| chrome.standard && 0 < room && room < text_w)
+                            {
+                                let offer = exact_scene::text::line_offer(room);
+                                let (lines, _) = measurer
+                                    .receipt(label, font, offer)
+                                    .map_err(|_| LeafFailure::InvalidReply)?;
+                                text_h = text_h.max(lines.height);
+                            }
                             if BUTTON_SUBTITLES {
                                 let size = [&mut text_w, &mut text_h];
                                 self.add_subtitle(&measurer, size, &mut chrome_size);

@@ -1377,6 +1377,40 @@ pub(super) fn advisory(
     Ok((!hint.is_empty()).then_some(hint))
 }
 
+#[cfg(all(exact_access_options, not(exact_host_appkit)))]
+pub(super) fn places_touch(set: &dyn Set) -> bool {
+    column_text(set, PropId::AccessibilityActivationPoint).is_some()
+}
+
+/// What the accessibility of Apple's platforms reads beside the advice, which it follows:
+/// the names for Voice Control, then where a touch of VoiceOver starts. The point is a share
+/// of the width and an offset, then the same of the height. U+0001 stands before each part.
+#[cfg(exact_access_options)]
+pub(super) fn access_options(
+    advice: Option<String>,
+    set: Option<&dyn Set>,
+) -> Result<Option<String>, exact_core::CoreFault> {
+    let text = |id| {
+        let text = set.and_then(|s| column_text(s, id));
+        Ok::<_, exact_core::CoreFault>(
+            text.map(|t| t.try_string())
+                .transpose()?
+                .unwrap_or_default(),
+        )
+    };
+    let labels = text(PropId::AccessibilityInputLabels)?;
+    let point = text(PropId::AccessibilityActivationPoint)?;
+    let point = exact_schema::activation_point::parse(&point);
+    if labels.is_empty() && point.is_none() {
+        return Ok(advice);
+    }
+    let mut row = advice.unwrap_or_default() + "\u{1}" + &labels;
+    if let Some([x, y]) = point {
+        row += &format!("\u{1}{} {} {} {}", x.0, x.1, y.0, y.1);
+    }
+    Ok(Some(row))
+}
+
 pub(super) fn display_fields(
     row: &exact_core::scene_delta::TextNode,
     kind: exact_scene::Kind,

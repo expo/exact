@@ -81,7 +81,7 @@ internal class SharedElements {
         holders = now
         // Read each start first, while the flights that end here still show how their element looks.
         val starts = ArrayList<Pair<Int, Look>>()
-        if (!whole && (held != null || view?.predictiveBack?.isActive != true)) {
+        if (!whole && !(MOTION_TRANSACTION && scene.still) && (held != null || view?.predictiveBack?.isActive != true)) {
             for ((name, holder) in now) {
                 val old = before[name] ?: continue
                 if (holder == null || holder.id == old.id && holder.generation == old.generation) continue
