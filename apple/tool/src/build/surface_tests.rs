@@ -45,10 +45,11 @@ fn app_json_names_each_drawer_once() {
 }
 
 #[test]
-fn a_canvas_needs_a_declared_drawer_and_passes_it_no_arguments() {
+fn a_canvas_needs_a_declared_drawer_and_only_a_surface_raises_errors() {
     let refusals = |canvas: &str, rows: &Rows| {
-        let source =
-            format!("component App:\n  view:\n    canvas surface={canvas} width=9 height=9\n");
+        let source = format!(
+            "component App:\n  state why = \"\"\n  action failed(reason: string):\n    why = reason\n  view:\n    column:\n      canvas surface={canvas} width=9 height=9\n      text why\n"
+        );
         canvas_refusals(&contract::compile(&source).unwrap(), rows)
     };
     assert_eq!(refusals("meter()", &meter()), [""; 0]);
@@ -56,12 +57,17 @@ fn a_canvas_needs_a_declared_drawer_and_passes_it_no_arguments() {
         refusals("terminal()", &meter()),
         ["surface \"terminal\" has no drawer. Name its Rust type under \"surfaces\" in app.json."]
     );
-    assert_eq!(
-        refusals("meter(level=1)", &meter()),
-        ["surface \"meter\" cannot take arguments yet. Send the setting with postMessage."]
-    );
+    assert_eq!(refusals("meter(level=1) error=failed", &meter()), [""; 0]);
     let worlds = BTreeMap::from([("garden".into(), "exact-game-greybox".into())]);
     assert_eq!(refusals("terminal()", &worlds), [""; 0]);
+    for name in ["garden", "terminal"] {
+        assert_eq!(
+            refusals(&format!("{name}() error=failed"), &worlds),
+            [format!(
+                "surface {name:?} raises no error. Remove error= from its canvas."
+            )]
+        );
+    }
 }
 
 /// The manifest and the rows of the table that the build writes.
@@ -75,12 +81,14 @@ fn table(app: &Path, out: &Path, rows: &Rows) -> (toml::Value, String) {
 #[test]
 fn a_table_of_surfaces_links_no_game_session() {
     let out = scratch("surface-table");
-    let app = root().join("apps/surface-meter");
-    let (doc, source) = table(&app, out.path(), &meter());
+    let app = Path::new("../../apps/surface-meter");
+    let (doc, source) = table(app, out.path(), &meter());
     let world = &doc["dependencies"]["exact-apple-world"];
+    for entry in [world, &doc["dependencies"]["meter-view"]] {
+        assert!(Path::new(entry["path"].as_str().unwrap()).is_absolute());
+    }
     assert_eq!(world["default-features"], false.into());
     assert_eq!(world["features"], vec!["surface"].into());
-    assert!(doc["dependencies"].get("meter-view").is_some());
     let release = |doc: &toml::Value| doc["profile"]["release"].get("lto").cloned();
     assert_eq!(release(&doc), Some("fat".into()));
     let row =
@@ -89,7 +97,7 @@ fn a_table_of_surfaces_links_no_game_session() {
 
     let mut both = meter();
     both.insert("garden".into(), "exact-game-greybox".into());
-    let (doc, source) = table(&app, out.path(), &both);
+    let (doc, source) = table(app, out.path(), &both);
     let world = &doc["dependencies"]["exact-apple-world"];
     assert!(
         world.get("default-features").is_none(),
@@ -97,6 +105,20 @@ fn a_table_of_surfaces_links_no_game_session() {
     );
     assert_eq!(release(&doc), None);
     assert!(source.contains("surface-1.shaders"), "{source}");
+}
+
+#[test]
+fn a_turn_passes_arguments_before_the_messages_that_it_posts() {
+    let hooks = |surfaces| {
+        let mut out = String::new();
+        super::world::emit_swift_hooks(&mut out, true, "", &[], surfaces);
+        out
+    };
+    let with = hooks(true);
+    assert!(with.contains("as? SurfaceView)?.attach(to: self, id)"));
+    let turned = with.find("as? SurfaceView)?.turned()").unwrap();
+    assert!(turned < with.find("exact_session_take_surface_message").unwrap());
+    assert!(!hooks(false).contains("SurfaceView"));
 }
 
 #[cfg(unix)]
@@ -121,7 +143,8 @@ fn a_linked_checkout_keeps_the_path_that_the_surface_crate_uses() {
     );
 }
 
-/// Bakes a surface whose crate asks a registry for a package that only the app's patch has.
+/// Bakes a surface whose crate asks a registry for a package that only the app's patch has,
+/// and refuses it for a canvas that passes another argument.
 #[test]
 #[ignore = "builds the shader baker"]
 fn a_bake_uses_the_patches_of_the_app() {
@@ -147,6 +170,7 @@ fn a_bake_uses_the_patches_of_the_app() {
 use exact_only_patched as _;
 pub struct Terminal;
 impl Surface for Terminal {
+    const ARGS: &'static [Arg] = &[Arg::number(\"font\")];
     const PIPELINES: &'static [Pipeline] = &[];
     fn new(_cx: &mut Cx) -> Result<Self, Refusal> { Ok(Self) }
     fn device(&mut self, _gpu: &mut Gpu<'_>) -> Result<(), Refusal> { Ok(()) }
@@ -159,8 +183,14 @@ impl Surface for Terminal {
     let manifest = super::world::table_crate(&root(), &app, &rows, &app).unwrap();
     let lock = manifest.with_file_name("Cargo.lock");
     let out = manifest.parent().unwrap();
-    let bundles = bake(&root(), &rows, &dirs, Some(&lock), "macos", out).unwrap();
-    assert_eq!(bundles.len(), 1);
+    let bake = |argument: &str| {
+        let call = vec![(argument.into(), "number".into())];
+        let calls = Calls::from([("terminal".into(), [call].into())]);
+        bake(&root(), (&rows, &calls), &dirs, Some(&lock), "macos", out).map_err(|e| e.to_string())
+    };
+    assert_eq!(bake("font").unwrap().len(), 1);
+    let why = "surface terminal takes font, not fnt.";
+    assert_eq!(bake("fnt").unwrap_err(), why);
 }
 
 /// Runs Cargo on a crate that uses a name only a device has.
@@ -178,6 +208,51 @@ fn a_crate_that_does_not_build_here_is_refused_by_name() {
     let manifest = super::world::table_crate(&root(), app.path(), &rows, app.path()).unwrap();
     let lock = manifest.with_file_name("Cargo.lock");
     let out = manifest.parent().unwrap();
-    let why = bake(&root(), &rows, &dirs, Some(&lock), "macos", out).unwrap_err();
+    let rows = (&rows, &Calls::new());
+    let why = bake(&root(), rows, &dirs, Some(&lock), "macos", out).unwrap_err();
     assert_eq!(why.to_string(), "terminal_view must also build on this machine, which bakes its shaders. Move device-only dependencies under [target.…dependencies].");
+}
+
+/// The types come from the compiler, for each place that uses a component.
+#[test]
+fn each_canvas_that_names_a_surface_is_one_call_with_its_types() {
+    let app = scratch("surface-calls");
+    let source = r#"component App:
+  state size = 12
+  state name = "thin"
+  view:
+    column:
+      Terminal(font=size)
+      Terminal(font=14)
+      canvas surface=terminal(font=name, frame=name, on=size > 3) width=9 height=9
+      canvas surface=meter() width=9 height=9
+
+component Terminal(font: number):
+  view:
+    canvas surface=terminal(font=font, frame="thin") width=9 height=9
+"#;
+    let entry = app.path().join("app.contract");
+    fs::write(&entry, source).unwrap();
+    let compiled = contract::CompileSession::new()
+        .compile_path_ported_for_target(&entry, "ios")
+        .unwrap();
+    let contract::PortCompiled::Ordinary(plan, map) = &compiled else {
+        panic!("a plan")
+    };
+    let call = |args: &[(&str, &str)]| -> Vec<(String, String)> {
+        let args = args
+            .iter()
+            .map(|(name, kind)| (name.to_string(), kind.to_string()));
+        args.collect()
+    };
+    let (font, frame) = (("font", "number"), ("frame", "string"));
+    let terminal = [
+        call(&[font, frame]),
+        call(&[("font", "string"), frame, ("on", "boolean")]),
+    ];
+    let expected = Calls::from([
+        ("meter".into(), [call(&[])].into()),
+        ("terminal".into(), terminal.into()),
+    ]);
+    assert_eq!(calls(plan, map), expected);
 }

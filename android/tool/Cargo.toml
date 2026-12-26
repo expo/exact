@@ -38,6 +38,8 @@ toml = "1"
 contract = { path = "../../contract/cli", default-features = false }
 
 [dev-dependencies]
+# An app with an app.ts compiles only with this feature.
+contract = { path = "../../contract/cli", features = ["ts-imports"] }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 ring = "0.17"
 

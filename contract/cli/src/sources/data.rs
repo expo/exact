@@ -11,12 +11,15 @@ use crate::resolve::{resolve_view_in, resolve_within_in, Origin, Resolved};
 use contract_syntax::Span;
 #[cfg(feature = "ts-imports")]
 use oxc_ast::ast::{
-    BindingIdentifier, BindingPattern, ExportAllDeclaration, ExportFromDeclaration, Expression,
-    ImportDeclaration, ImportDeclarationSpecifier, ImportExpression, MemberExpression,
-    VariableDeclarator,
+    BindingPattern, ExportAllDeclaration, ExportFromDeclaration, Expression, ImportDeclaration,
+    ImportDeclarationSpecifier, ImportExpression,
 };
 #[cfg(feature = "ts-imports")]
+use oxc_ast::AstKind;
+#[cfg(feature = "ts-imports")]
 use oxc_ast_visit::{walk, Visit};
+#[cfg(feature = "ts-imports")]
+use oxc_semantic::{Semantic, SemanticBuilder};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -452,27 +455,29 @@ fn needs_press(op: &str, package: &str, host: &str, span: Span) -> crate::Compil
     )
 }
 
-/// A standard operation that TypeScript can call on some hosts, but not on this one.
-fn refused_on(
+/// The refusal of the package `id` on this host, if its TypeScript `reads` an
+/// operation that TypeScript can call only on other hosts.
+fn refused_operation(
     host: &str,
-    names: &BTreeMap<(PathBuf, String), ImportedNames>,
+    id: &str,
+    reads: impl Fn(&str) -> bool,
 ) -> Option<crate::CompileError> {
-    names.iter().find_map(|((_, id), used)| match id.as_str() {
+    match id {
         // Contract compiles this statement to a host command, so no
         // provider is linked for TypeScript to call.
-        "@exact/clipboard" if host != "web" && used.reads("writeText") => Some(super::name_error(
+        "@exact/clipboard" if host != "web" && reads("writeText") => Some(super::name_error(
             "contract-module-target-unsupported",
             format!("On {host}, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action."),
             Span::default(),
         )),
         // The Apple provider starts from the screen that holds the press.
-        "@exact/media" if matches!(host, "ios" | "macos") && used.reads("startAudioRecording") => {
+        "@exact/media" if matches!(host, "ios" | "macos") && reads("startAudioRecording") => {
             let on = format!("On {host}, ");
             Some(needs_press("startAudioRecording", id, &on, Span::default()))
         }
         // The Linux worker for app.ts sends no calls to a provider.
         "@exact/notifications" if host == "linux" => {
-            let name = ["scheduleLocal", "cancelLocal"].into_iter().find(|name| used.reads(name))?;
+            let name = ["scheduleLocal", "cancelLocal"].into_iter().find(|name| reads(name))?;
             Some(super::name_error(
                 "contract-module-target-unsupported",
                 format!("On {host}, `{name}` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action."),
@@ -480,6 +485,21 @@ fn refused_on(
             ))
         }
         _ => None,
+    }
+}
+
+fn refused_on(
+    host: &str,
+    names: &BTreeMap<(PathBuf, String), ImportedNames>,
+) -> Option<crate::CompileError> {
+    names.iter().find_map(|((_, id), used)| {
+        refused_operation(host, id, |name| used.reads(name)).or_else(|| {
+            let mut error = refused_operation(host, id, |_| used.reads(WHOLE))?;
+            error.message.push_str(
+                " This code uses the whole package as a value. Import the operations it calls by name.",
+            );
+            Some(error)
+        })
     })
 }
 
@@ -728,7 +748,7 @@ struct Exports {
 }
 
 /// Whether TypeScript or an installed package can export `name` from `file`.
-/// Otherwise `packages` receives each local module that `export *` reaches.
+/// If not, and always for [`WHOLE`], `packages` receives each package that `export *` reaches.
 #[cfg(feature = "ts-imports")]
 fn exported(
     exports: &BTreeMap<PathBuf, Exports>,
@@ -742,8 +762,9 @@ fn exported(
     };
     packages.extend(own.packages.iter().cloned());
     own.names.contains(name)
-        || (own.packages.iter())
-            .any(|(_, id)| !id.starts_with("local/") && !id.starts_with("@exact/"))
+        || name != WHOLE
+            && (own.packages.iter())
+                .any(|(_, id)| !id.starts_with("local/") && !id.starts_with("@exact/"))
         || (own.files.iter()).any(|file| exported(exports, file, name, seen, packages))
 }
 
@@ -804,6 +825,9 @@ fn ts_file(base: &Path) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// The member that stands for every name, where code uses a namespace as a value.
+const WHOLE: &str = "*";
+
 /// Runtime imports are expression and module nodes. TypeScript import types
 /// use separate AST nodes, including when nested in a type query.
 #[derive(Default)]
@@ -811,7 +835,7 @@ struct ImportedNames {
     all: bool,
     names: BTreeSet<String>,
     types: BTreeSet<String>,
-    /// Names read from a namespace import or requested through `export *`.
+    /// Names read from a namespace import or requested through `export *`, or [`WHOLE`].
     members: BTreeSet<String>,
     #[cfg(feature = "ts-imports")]
     star: bool,
@@ -831,8 +855,51 @@ struct Imports {
     secrets: Option<oxc_span::Span>,
     /// Each namespace binding and the index of its import in `rows`.
     namespaces: Vec<(String, usize)>,
-    bound: Vec<String>,
-    members: Vec<(String, String)>,
+}
+
+/// The names that code reads from the namespace import `binding`.
+#[cfg(feature = "ts-imports")]
+fn members(semantic: &Semantic<'_>, binding: &str) -> BTreeSet<String> {
+    let nodes = semantic.nodes();
+    let symbol = semantic.scoping().get_root_binding(binding.into());
+    let references = symbol
+        .into_iter()
+        .flat_map(|s| semantic.symbol_references(s));
+    let mut read = BTreeSet::new();
+    for reference in references.filter(|reference| reference.is_value()) {
+        let mut id = reference.node_id();
+        while matches!(
+            nodes.parent_kind(id),
+            AstKind::ParenthesizedExpression(_)
+                | AstKind::TSNonNullExpression(_)
+                | AstKind::TSAsExpression(_)
+                | AstKind::TSSatisfiesExpression(_)
+        ) {
+            id = nodes.parent_id(id);
+        }
+        let names = match nodes.parent_kind(id) {
+            AstKind::StaticMemberExpression(member) => Some(vec![member.property.name.to_string()]),
+            AstKind::ComputedMemberExpression(member) if member.object.node_id() == id => member
+                .static_property_name()
+                .and_then(|name| Some(vec![name.as_str()?.to_owned()])),
+            AstKind::VariableDeclarator(row)
+                if row.init.as_ref().is_some_and(|init| init.node_id() == id) =>
+            {
+                match &row.id {
+                    BindingPattern::ObjectPattern(pattern) if pattern.rest.is_none() => {
+                        let names = pattern.properties.iter();
+                        names
+                            .map(|p| Some(p.key.static_name()?.as_str()?.to_owned()))
+                            .collect()
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        read.extend(names.unwrap_or_else(|| vec![WHOLE.into()]));
+    }
+    read
 }
 
 #[cfg(feature = "ts-imports")]
@@ -859,54 +926,17 @@ impl Imports {
             ImportedNames {
                 all: true,
                 star,
+                // `export *` forwards names, and each is asked for by itself.
+                members: (!star).then(|| WHOLE.into()).into_iter().collect(),
                 ..Default::default()
             },
             span,
         );
     }
-
-    /// A name bound twice may hide the namespace, so its members stay with the
-    /// TypeScript check.
-    fn finish(mut self) -> Vec<(String, ImportedNames)> {
-        for (binding, row) in self.namespaces {
-            if self.bound.iter().filter(|name| **name == binding).count() == 1 {
-                let read = self.members.iter().filter(|(object, _)| *object == binding);
-                let members = &mut self.rows[row].1.members;
-                members.extend(read.map(|(_, member)| member.clone()));
-            }
-        }
-        self.rows
-    }
 }
 
 #[cfg(feature = "ts-imports")]
 impl<'a> Visit<'a> for Imports {
-    fn visit_binding_identifier(&mut self, node: &BindingIdentifier<'a>) {
-        self.bound.push(node.name.to_string());
-    }
-
-    fn visit_member_expression(&mut self, node: &MemberExpression<'a>) {
-        if let (Expression::Identifier(object), Some(name)) =
-            (node.object(), node.static_property_name())
-        {
-            let name = name.as_str().unwrap_or_default();
-            self.members.push((object.name.to_string(), name.into()));
-        }
-        walk::walk_member_expression(self, node);
-    }
-
-    fn visit_variable_declarator(&mut self, node: &VariableDeclarator<'a>) {
-        if let (BindingPattern::ObjectPattern(pattern), Some(Expression::Identifier(object))) =
-            (&node.id, &node.init)
-        {
-            for name in pattern.properties.iter().filter_map(|p| p.key.name()) {
-                let name = name.as_str().unwrap_or_default();
-                self.members.push((object.name.to_string(), name.into()));
-            }
-        }
-        walk::walk_variable_declarator(self, node);
-    }
-
     fn visit_import_expression(&mut self, node: &ImportExpression<'a>) {
         if let Expression::StringLiteral(source) = &node.source {
             self.namespace(literal_string(source), false, source.span);
@@ -926,7 +956,6 @@ impl<'a> Visit<'a> for Imports {
             let (name, ty) = match specifier {
                 ImportDeclarationSpecifier::ImportNamespaceSpecifier(row) => {
                     bindings.all = !type_only;
-                    self.bound.push(row.local.name.to_string());
                     if !type_only {
                         self.namespaces
                             .push((row.local.name.to_string(), self.rows.len()));
@@ -1002,7 +1031,15 @@ fn imports(
     let mut imports = Imports::default();
     imports.visit_program(&parsed.program);
     inspect(&parsed.program, imports.secrets);
-    imports.finish()
+    if !imports.namespaces.is_empty() {
+        let built = SemanticBuilder::new()
+            .with_build_nodes(true)
+            .build(&parsed.program);
+        for (binding, row) in &imports.namespaces {
+            imports.rows[*row].1.members = members(&built.semantic, binding);
+        }
+    }
+    imports.rows
 }
 
 #[cfg(all(test, not(feature = "ts-imports")))]

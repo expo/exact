@@ -1127,7 +1127,7 @@ compile_host() {
     if [ "$has_native_views$has_local_calls" != "00" ]; then
         mkdir -p "$nv_stage/api/exact/android" "$nv_stage/api/META-INF"
         for cls in \
-            ExactActivityResult ExactOperationEntry ExactModule ExactModuleEntry ExactModuleContext ExactTicket ExactFrameTick \
+            ExactActivityResult ExactOperationEntry ExactPromptSlot ExactModule ExactModuleEntry ExactModuleContext ExactTicket ExactFrameTick \
             ExactNativeEvents ExactNativeInstance ExactNativeFactory ExactNativeApiKt; do
             for cf in "$stage/classes/exact/android/${cls}.class" "$stage/classes/exact/android/${cls}"'$'*.class; do
                 if [ -f "$cf" ]; then

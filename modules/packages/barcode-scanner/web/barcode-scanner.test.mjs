@@ -18,7 +18,7 @@ const manifest = {
   packages: ['@exact/barcode-scanner'],
   grants: ['media.camera'],
 };
-const source = `use barcode-scanner, BarcodePoint, DetectedBarcode, ScannerRefusal from "@exact/barcode-scanner"
+const source = `use barcode-scanner, getSupportedFormats, BarcodeFormat, BarcodePoint, DetectedBarcode, ScannerRefusal from "@exact/barcode-scanner"
 
 fn across(corner: BarcodePoint?) -> number = match corner { case some(p) => p.x, case none => -1 }
 
@@ -26,6 +26,8 @@ component App:
   state open = false
   state lit = false
   state kinds = 0
+  state front = false
+  resource known = getSupportedFormats() as shape BarcodeFormat[]
   state codes = ""
   state refused = ""
   action scan:
@@ -33,6 +35,8 @@ component App:
     refused = ""
   action light:
     lit = !lit
+  action turn:
+    front = !front
   action kind:
     kinds = kinds + 1
   action found(code: DetectedBarcode):
@@ -44,12 +48,15 @@ component App:
       button "Scan" press=scan
       button "Light" press=light
       button "Kind" press=kind
+      button "Turn" press=turn
       if kinds < 2:
-        barcode-scanner active=open torch=lit formats=(kinds == 0 ? ["qr_code"] : ["ean_13"]) detect=found unavailable=refuse width=320 height=320 padding=10 border-width=2 border-style="solid"
+        barcode-scanner active=open facing=(front ? "user" : "environment") torch=lit formats=(kinds == 0 ? ["qr_code"] : ["ean_13"]) detect=found unavailable=refuse width=320 height=320 padding=10 border-width=2 border-style="solid"
       if kinds >= 2:
         barcode-scanner active=open detect=found unavailable=refuse width=320 height=320
       text codes testId="codes"
       text refused testId="refused"
+      for name in known key=name:
+        text name testId="known"
       box height=2000
 `;
 
@@ -108,7 +115,10 @@ async function code(format, text, x, y) {
   return {png: drawn.get(key), x, y};
 }
 
-/** The camera is a canvas of 1280 by 720 pixels, so the test chooses what it sees. */
+/**
+ * The camera is a canvas of 1280 by 720 pixels, so the test chooses what it sees. `faces` lists the
+ * cameras of the device. A device with none of them has a webcam that does not say where it looks.
+ */
 function camera(settings) {
   const camera = globalThis.camera = {asks: [], light: [], tracks: [], ...settings};
   const canvas = document.createElement('canvas');
@@ -141,8 +151,12 @@ function camera(settings) {
     camera.asks.push(options.video.facingMode);
     if (camera.refuse) throw new DOMException('A name inside the browser', camera.refuse);
     const stream = canvas.captureStream(25), [track] = stream.getVideoTracks();
+    const {faces = []} = camera, wanted = options.video.facingMode;
+    const facingMode = faces.includes(wanted) ? wanted : faces[0];
+    track.getSettings = camera.mute ? undefined : () => ({facingMode});
+    camera.others = camera.tracks.filter(track => track.readyState === 'live').length;
     track.getCapabilities = () => ({torch: true});
-    track.applyConstraints = async ({advanced: [{torch}]}) => void camera.light.push(torch);
+    track.applyConstraints = async wanted => void camera.light.push(JSON.stringify(wanted));
     camera.tracks.push(track);
     return stream;
   };
@@ -317,6 +331,76 @@ test.each(engines)('%s: the camera stops wherever nobody sees the view', async e
   expect(errors).toEqual([]);
 }, 60000);
 
+test.each(engines)('%s: the view switches the camera and shows the front one as a mirror', async engine => {
+  const {page, press, codes, read, show, until, live, errors} = await open(engine, {faces: ['environment', 'user']});
+  // Only the left half of the view shows the code, and its mirror is in the right half.
+  const one = code('QRCode', 'TICKET-1', 300, 100);
+  const scale = 320 / 720, side = 168 * scale, left = 12 + 20 * scale, right = 12 + 320 - 20 * scale - side;
+  const near = (found, x) => {
+    const numbers = found.split(' ').slice(2).map(Number);
+    for (const [i, wanted] of [x, 12 + 100 * scale, side, side, x, x + side].entries()) {
+      expect(Math.abs(numbers[i] - wanted), found).toBeLessThan(2);
+    }
+  };
+  const mirrored = () => page.evaluate(() => getComputedStyle(document.querySelector('video')).transform);
+  await show(one);
+  await press('Scan');
+  near((await codes(1))[0], left);
+  expect(await mirrored()).toBe('none');
+  await page.evaluate(() => { globalThis.video = document.querySelector('video'); });
+  await press('Turn');
+  near((await codes(2))[1], right);
+  expect(await mirrored()).toBe('matrix(-1, 0, 0, 1, 0, 0)');
+  await press('Turn');
+  near((await codes(3))[2], left);
+  expect(await mirrored()).toBe('none');
+  expect(await page.evaluate(() => [camera.asks, camera.others, video === document.querySelector('video')]))
+    .toEqual([['environment', 'user', 'environment'], 0, true]);
+  expect(await live()).toBe(1);
+  // A camera that is off stays off, and the next start asks for the new one.
+  await press('Scan');
+  await until(0);
+  await press('Turn');
+  await pause(300);
+  expect(await live()).toBe(0);
+  await press('Scan');
+  near((await codes(4))[3], right);
+  expect(await read()).toHaveLength(4);
+  expect(errors).toEqual([]);
+}, 90000);
+
+test('a device with one camera uses it, and only a camera that can face the person is a mirror', async () => {
+  for (const [faces, mirrors] of [[['environment'], [false, false]], [['user'], [false, true]], [[], [false, true]]]) {
+    const {page, press, codes, show} = await open('chromium', {faces});
+    await show(code('QRCode', 'TICKET-1', 300, 100));
+    await press('Scan');
+    for (const [i, mirror] of mirrors.entries()) {
+      if (i) await press('Turn');
+      await codes(i + 1);
+      expect(await page.evaluate(() => document.querySelector('video').style.transform !== ''), `${faces} ${i}`).toBe(mirror);
+    }
+    expect(await page.evaluate(() => camera.asks)).toEqual(['environment', 'user']);
+  }
+}, 60000);
+
+test('a mirror goes with its camera, and only an outline of four corners is turned', async () => {
+  const detector = {takes: 0, formats: ['qr_code', 'ean_13'], codes: [
+    {rawValue: 'A', format: 'qr_code', cornerPoints: [{x: 540, y: 310}, {x: 740, y: 310}, {x: 640, y: 410}]},
+  ]};
+  const {page, press, codes, refused} = await open('chromium', {detector, mute: true});
+  const mirrored = () => page.evaluate(() => document.querySelector('video').style.transform);
+  await press('Turn');
+  await press('Scan');
+  const [x, , , , first, second] = (await codes(1))[0].split(' ').slice(2).map(Number);
+  expect(first).toBeGreaterThan(second);
+  expect(second).toBeCloseTo(x);
+  expect(await mirrored()).toBe('scaleX(-1)');
+  await page.evaluate(() => { camera.refuse = 'NotReadableError'; });
+  await press('Turn');
+  await refused('failed: The camera did not start. Another app may be using it.');
+  expect(await mirrored()).toBe('');
+}, 60000);
+
 const texts = {
   aztec: ['Aztec', 'Aztec 1'], codabar: ['Codabar', 'A12345B'], code_39: ['Code39', 'EXACT 39'],
   code_93: ['Code93', 'EXACT 93'], code_128: ['Code128', 'Exact-128'], data_matrix: ['DataMatrix', 'Matrix'],
@@ -325,7 +409,10 @@ const texts = {
 };
 
 test.each(engines)('%s: the decoder names every format and gives its printed text', async engine => {
-  const {press, codes, show, read} = await open(engine);
+  const {page, press, codes, show, read} = await open(engine);
+  await page.getByTestId('known').first().waitFor();
+  expect((await page.getByTestId('known').allTextContents()).sort()).toEqual(Object.keys(texts).sort());
+  expect(await page.evaluate(() => camera.asks)).toEqual([]);
   await show(code('UPCA', '036000291452', 400, 300), code('QRCode', 'NOT ASKED FOR', 560, 80));
   // The formats change while the first picture waits for its decoder.
   hold = 1000;
@@ -395,9 +482,12 @@ test('a camera that cannot run gives a reason and a sentence to show', async () 
   await press('Scan');
   await press('Scan');
   await until(1);
-  await page.waitForFunction(() => String(camera.light) === 'true');
+  const lit = '{"advanced":[{"torch":true}]}';
+  await page.waitForFunction(() => camera.light.length === 1);
   await press('Light');
-  await page.waitForFunction(() => String(camera.light) === 'true,false');
+  await page.waitForFunction(() => camera.light.length === 2);
+  // The torch does not choose a camera again.
+  expect(await page.evaluate(() => camera.light)).toEqual([lit, lit.replace('true', 'false')]);
   await show(code('QRCode', 'TICKET-1', 400, 100));
   await codes(1);
   await page.evaluate(() => camera.tracks.at(-1).dispatchEvent(new Event('ended')));
@@ -467,9 +557,37 @@ test('Chromium reads the film of its own camera, and an insecure page says what 
   await page.addInitScript(() => { delete globalThis.BarcodeDetector; });
   await scan();
   expect(loaded().length).toBeGreaterThan(0);
-  await page.goto(`http://scan.example:${server.port}/`);
-  await page.getByRole('button', {name: 'Scan'}).click();
-  await page.waitForFunction(() => document.querySelector('[data-testid=refused]').textContent === 'failed: Open this page over HTTPS to scan a code.');
+  // A page with a resource does not start over plain HTTP.
+  const plain = source.replace(/ {2}resource known.*\n/, '').replace(/ {6}for name in known[^]*?testId="known"\n/, '');
+  site = publish('plain', plain, manifest);
+  try {
+    await page.goto(`http://scan.example:${server.port}/`);
+    await page.getByRole('button', {name: 'Scan'}).click();
+    await page.waitForFunction(() => document.querySelector('[data-testid=refused]').textContent === 'failed: Open this page over HTTPS to scan a code.');
+  } finally {
+    site = join(work, 'app-site');
+  }
+}, 60000);
+
+test('an app that only lists the formats needs no camera, grant or decoder', async () => {
+  const listed = publish('listed', `use getSupportedFormats, BarcodeFormat from "@exact/barcode-scanner"
+component App:
+  resource known = getSupportedFormats() as shape BarcodeFormat[]
+  view:
+    text \`\${known.length} formats\` testId="count"
+`, {...manifest, grants: undefined}, false);
+  const files = [...new Bun.Glob('**/*').scanSync(listed)];
+  expect(files.filter(file => /decoder|wasm/.test(file))).toEqual([]);
+  site = listed;
+  try {
+    const browser = await suiteBrowser('chromium');
+    const page = await browser.newPage();
+    asked = [];
+    await page.goto(server.url.href);
+    await page.getByText('13 formats').waitFor();
+  } finally {
+    site = join(work, 'app-site');
+  }
 }, 60000);
 
 test('the build asks for the decoder and records a policy that admits its worker', async () => {

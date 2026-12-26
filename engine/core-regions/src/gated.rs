@@ -1,8 +1,8 @@
 //! Ordinary and panel renders share the same forest walk. Only the panel
 //! link supplies a gate that can defer children until selection (LLP 1190 C4).
 use super::{
-    address, address_tag, push_decimal, single_node, Enclosing, Forest, Hook, Link, Occurrence,
-    Rendered, ScopePath, Sole, SoleSite,
+    address, address_tag, push_decimal, reads_later, single_node, Enclosing, Forest, Hook, Link,
+    Occurrence, Rendered, ScopePath, Sole, SoleSite,
 };
 use crate::{Item, Run};
 use alloc::borrow::Cow;
@@ -366,7 +366,7 @@ impl<G: Gate> Walk<'_, G> {
         slots: ScopePath<'_>,
     ) -> Result<(), Trap> {
         let p = self.p;
-        if !p.node(NodesId(id)).handlers.is_empty() {
+        if reads_later(&p.node(NodesId(id))) {
             self.live.bind(path.clone(), id, context);
         }
         run.charge(p, path.len(), 0)?;
