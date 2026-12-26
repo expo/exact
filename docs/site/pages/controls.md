@@ -85,6 +85,21 @@ On macOS, `plain` and `borderless` hide the bezel. AppKit also draws the four gl
 
 On Android, `filled` and `bordered-prominent` use the accent with a contrasting label. `tinted` and `bordered-tinted` use a lighter wash of the accent, `gray` uses a secondary fill and `bordered` draws an outline. The glass styles use a translucent fill. The other styles show just the caption. To use a parent’s font on a native button, write `appearance="auto" font-family="inherit"` on the button.
 
+On the web and iOS, `flex-direction="column"` puts the second `text` of a native button under the first:
+
+```contract
+component App:
+  state next = "10 minutes"
+  action grade:
+    next = "2 days"
+  view:
+    button press=grade buttonStyle="bordered-prominent" flex-direction="column":
+      text "Good"
+      text next
+```
+
+iOS shows the second line as the button's [subtitle](https://developer.apple.com/documentation/uikit/uibutton/configuration-swift.struct/subtitle), in UIKit's font for it, and VoiceOver reads one button, "Good 10 minutes". A `font-size`, `font-weight` or `color` on that `text` wins. UIKit starts both lines at the leading edge, and `text-align="center"` on the button centres them as the web does. Without the column, iOS shows both texts as one title. The other hosts cannot stack them, and `exact check` refuses the column there (`lower-button-style-attr`): write one `text`, or a custom button.
+
 A button whose title changes can keep one width: see [Keep a button as wide as its longest title](styles.md#keep-a-button-as-wide-as-its-longest-title).
 
 Linux refuses `buttonStyle`. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
