@@ -3437,6 +3437,7 @@ grow = [
   [1, "Keep the box of a refused layout behind one pointer in the session. Every session held 72 bytes for the box that a solver refused last, and every host outside a product 24 more for the id that a reveal did not find."],
   [2, "A symbol in a Mac app, such as the chevron of a disclosure, points along the text in a section that runs right to left."],
   [19, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
+  [4, "Give the reading of a site its own file in the engine. `engine/core-engine/src/publication.rs` stood at 1,405 lines and changes often."],
 ]
 
 [[piece]]
