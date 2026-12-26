@@ -520,7 +520,7 @@ fn build_at(
         own.config.reveal_results = commands.reveal_results;
         hooks.field = commands.field;
         hooks.canvas_keyboard = canvas_config.is_some_and(|config| config.canvas_keyboard);
-        own.config.field_length = origin.is_none() && enabled(selection::field_length);
+        own.config.field_length = (origin.is_none() || account) && enabled(selection::field_length);
         hooks.field_length = hooks.field && own.config.field_length;
         hooks.padded_fields = hooks.field && enabled(selection::field_insets);
         hooks.spaced_fields = hooks.field && enabled(selection::spaced_field);
@@ -1043,7 +1043,9 @@ fn build_at(
             swift(canvas, "exact_canvas_", CapturedInputs::publisher(false)),
             is_resident && !canvas,
             [
-                flags.field_policy,
+                // An account app is refused if it needs more of the policy than the limit, and its
+                // archive has no installer.
+                flags.field_policy && origin.is_none(),
                 field_submit,
                 keys,
                 hooks.hover,

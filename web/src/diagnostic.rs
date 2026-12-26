@@ -40,6 +40,7 @@ pub(crate) const CANVAS_KEYBOARD: Id = warning(
 );
 pub(crate) const MOTION_IGNORED: Id =
     warning("web.motion-ignored", "Web motion playback is unavailable");
+pub(crate) const KEPT_OFF: Id = warning("web.kept-values-disabled", "Kept values are off");
 pub(crate) const REPEATED: Id = error(
     "web.repeated-active-site",
     "An active plan site needs separate instances",
