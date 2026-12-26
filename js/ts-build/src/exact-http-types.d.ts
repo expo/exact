@@ -11,8 +11,9 @@ declare module "exact:http" {
      */
     exactBodyFrom?: string | { path: string; start?: number; end?: number };
     /**
-     * An `app:/` file path to stream the response body into instead of buffering it in `body`.
-     * `grants` needs an `fs.write` line that covers the path.
+     * An app file that takes the body of a 2xx reply. The host writes it as it arrives and
+     * replaces the file once the whole body is there. Any other reply leaves the file as it was
+     * and comes back in `body`. `grants` needs an `fs.write` line that covers the path.
      */
     exactBodyTo?: string;
   }
@@ -24,7 +25,7 @@ declare module "exact:http" {
     readonly setCookies: readonly string[];
     /** The whole body, held in the call's heap. */
     readonly body: ArrayBuffer;
-    /** The `app:/` path the response body was streamed into when `exactBodyTo` was set. */
-    readonly exactBodyTo?: string;
+    /** The file that `exactBodyTo` wrote and its size. `body` is then empty. */
+    readonly exactBodyTo?: { readonly path: string; readonly bytes: number };
   }
 }

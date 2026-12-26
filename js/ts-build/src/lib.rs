@@ -471,6 +471,7 @@ fn build_staged(
                 if !fetch.is_empty() && built.bundle_mjs.contains("exactBodyFrom") {
                     fetch.extend(export.files);
                 }
+                // These tell a host that writes no reply to a file to refuse the app.
                 if !fetch.is_empty() && built.bundle_mjs.contains("exactBodyTo") {
                     fetch.extend(export.write_files);
                 }
