@@ -22,6 +22,9 @@ extension ExactMacAppDelegate {
       expect(
         page.bounds.height == host.bounds.height,
         "the second page opens at \(page.bounds.height) of \(host.bounds.height)")
+      expect(
+        window.frame.width == self.window?.frame.width,
+        "the second window is \(window.frame.width) wide")
       return SidebarChecks(window: window, host: page, sidebar: sidebar)
     }
     /// AppKit saves the sidebar a moment after it has moved.

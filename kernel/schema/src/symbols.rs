@@ -15,6 +15,10 @@ pub fn apple_symbol_name(role: &str) -> &str {
         .unwrap_or("")
 }
 
+/// The image source that stands for the system's spinner in a native button. The words that say
+/// what the button waits for can follow it after a `|`.
+pub const BUTTON_SPINNER: &str = "symbol:sf/-exact-progress";
+
 /// The portable role `name` spells (itself, Apple's name for it or a table
 /// alias), or `name` as given when it spells none.
 fn portable_role(name: &str) -> &str {

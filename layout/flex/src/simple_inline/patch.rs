@@ -948,7 +948,7 @@ pub(super) fn solve_child_container(
             break 'cold None;
         }
         if display == Display::Flex {
-            if cold.is_declined(child) {
+            if cold.is_declined(child, || child_space.fixed[1].is_some()) {
                 break 'cold None;
             }
             let saved = core::mem::replace(&mut cold.prev, child_prev);

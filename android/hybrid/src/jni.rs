@@ -1025,10 +1025,14 @@ session_jni!(Java_exact_android_NativeMeasurement_report(
     generation: JInt,
     width: JFloat,
     height: JFloat,
+    baseline: JFloat,
 ) -> JBoolean, fallback(0) {
     let target = exact_scene::Target::new(revision as u64, node as u32, generation as u32);
+    let baseline = (!baseline.is_nan()).then_some(baseline);
     u8::from(
-        session.engine.set_native_intrinsic(target, (width, height))
+        session
+            .engine
+            .set_native_intrinsic(target, (width, height), baseline)
             == exact_engine_api::Verdict::Accepted,
     )
 });

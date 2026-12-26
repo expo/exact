@@ -24,6 +24,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Some(reader.get(id)?.properties)
     }
 
+    /// The name that ties a mounted node to its place in another layout (LLP 1013.000).
+    pub fn shared_element(&self, node: u32) -> Option<String> {
+        owned_text(&self.properties(node)?, PropId::SharedElement)
+    }
+
     /// The carried columns of the node a host numbers `node`: each property ordinal and
     /// its value written as the kernel's property value of that kind is.
     #[doc(hidden)]
@@ -1345,6 +1350,11 @@ pub(super) fn display_fields(
             if let Some(accept) = column_text(set.as_ref(), PropId::Accept) {
                 fields.text = Some(accept.try_string()?);
             }
+        }
+        // AppKit keeps a folder under the input's `id`, which follows the accept list after a NUL.
+        #[cfg(exact_host_appkit)]
+        if let Some(id) = (row.properties.owned(StringProperty::Id)?).filter(|id| !id.is_empty()) {
+            fields.text = Some(fields.text.take().unwrap_or_default() + "\0" + &id);
         }
     }
     // The label row of an option carries its value. An accessible name follows it after a NUL.

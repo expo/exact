@@ -222,7 +222,7 @@ const SEEDS = [
   { tag: "photos-revoke", file: "photos/web/photos.mjs", edits: [["    for (const url of objectUrls) {\n      revokeObjectURL(url);\n    }\n", ""]], fails: "photos: destroy revokes the staged object URLs" },
   { tag: "local-server-refusal", file: "local-server/web/local-server.mjs", edits: [['throw new DeclaredRefusalError("bindLoopback");', "return { listenerId: 1 };"]], fails: "local-server: bindLoopback is the declared Web refusal" },
   { tag: "notifications-permission", file: "notifications/web/notifications.mjs", edits: [["    requireGranted();\n    clearTimer(reminder.id);", "    clearTimer(reminder.id);"]], fails: "notifications: a reminder without the permission is refused and leaves no record" },
-  { tag: "sign-in-apple-destroy", file: "sign-in/web/apple.mjs", edits: [["      endActive?.();\n", ""]], fails: "sign-in: destroy ends an Apple sign-in the provider never answers" },
+  { tag: "sign-in-apple-destroy", file: "sign-in/web/apple.mjs", edits: [['      attempt?.abort(makeError("SESSION_DESTROYED"', '      void (makeError("SESSION_DESTROYED"']], fails: "sign-in: destroy ends an Apple sign-in the provider never answers" },
   { tag: "media-fragmented-by-type", file: "media/web/audio.mjs", edits: [["fragmentedMp4 = await hasMovieFragment(blob);", 'fragmentedMp4 = /mp4/i.test(String(rec?.mimeType ?? ""));']], fails: "media: an MP4 recording with one moov and no moof is not fragmented MP4" },
   { tag: "media-moof", file: "media/web/audio.mjs", edits: [['if (type === "moof") return true;', 'if (type === "moof") return false;']], fails: "media: an MP4 recording with a moof box is fragmented MP4" },
   { tag: "media-camera-revoke", file: "media/web/camera.mjs", edits: [["          URLObj.revokeObjectURL(url);\n", ""]], fails: "media: destroy revokes the photo's object URL" },
@@ -397,6 +397,113 @@ component App:
       } finally {
         await context.close();
       }
+    });
+  } finally {
+    await browser.close();
+    rmSync(app, {recursive: true, force: true});
+  }
+}, 60000);
+
+for (const engine of ["chromium", "firefox", "webkit"]) test(`a package call that waits for a person holds no other package's call in ${engine}`, async () => {
+  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
+  const app = mkdtempSync(join(tmpdir(), "exact-waiting-calls-"));
+  const browser = await suiteBrowser(engine);
+  try {
+    writeFileSync(join(app, "app.json"), JSON.stringify({
+      app: {id: "dev.exact.waiting", name: "Waiting"},
+      packages: ["clipboard", "device", "media", "notifications", "photos"].map(name => "@exact/" + name),
+      grants: ["clipboard.read", "clipboard.write", "media.camera", "media.microphone", "notifications.deliver"],
+    }));
+    writeFileSync(join(app, "app.contract"), `use readText, writeText, ClipboardText from "@exact/clipboard"
+use getInfo, DeviceInfo from "@exact/device"
+use startAudioRecording, stopAudioRecording, takePhoto, RecordingOutput from "@exact/media"
+use scheduleLocal from "@exact/notifications"
+use pickMedia, PhotoAsset from "@exact/photos"
+component App:
+  mutation info as shape DeviceInfo
+  mutation pasted as shape ClipboardText
+  mutation clip as shape RecordingOutput
+  mutation photo as shape string
+  mutation picked as shape PhotoAsset[]
+  action read:
+    send info = getInfo()
+  action clear:
+    info = none
+  action paste:
+    writeText(text="copied")
+    send pasted = readText()
+  action record:
+    startAudioRecording()
+  action stop:
+    send clip = stopAudioRecording()
+  action shoot:
+    send photo = takePhoto()
+  action pick:
+    send picked = pickMedia()
+  action remind:
+    scheduleLocal(id="review", title="Read", requestPermission=true)
+  view:
+    column:
+      button "Read" press=read
+      button "Clear" press=clear
+      button "clipboard" press=paste
+      button "microphone" press=record
+      button "Stop" press=stop
+      button "camera" press=shoot
+      button "picker" press=pick
+      button "notifications" press=remind
+      text (match info { case some(_) => "read", case none => "none" }) testId="info"
+      text (match clip { case some(c) => \`clip \${c.durationMs}\`, case none => "none" }) testId="clip"
+      text (failed(photo) || failed(picked) ? "failed" : "well") testId="calls"
+`);
+    const site = join(app, "site");
+    const built = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"], {cwd: ROOT});
+    expect(built.exitCode, built.stdout.toString()).toBe(0);
+    writeFileSync(site + ".json", built.stdout);
+    await withStaticHandler(site, async origin => {
+      const page = await browser.newPage();
+      await page.addInitScript(() => {
+        // Nobody answers what the browser asks.
+        window.asked = [];
+        const ask = what => { window.asked.push(what); return new Promise(() => {}); };
+        const set = (name, value) => Object.defineProperty(navigator, name, {value, configurable: true});
+        set("clipboard", {
+          readText: () => ask("clipboard"),
+          writeText: () => new Promise(done => setTimeout(done, 50)).then(() => { window.asked.push("copy"); }),
+        });
+        set("mediaDevices", {getUserMedia: ({video}) => ask(video ? "camera" : "microphone")});
+        window.MediaRecorder ??= class {};
+        window.Notification = class {
+          static permission = "default";
+          static requestPermission() { return ask("notifications"); }
+        };
+        HTMLInputElement.prototype.showPicker = () => { ask("picker"); };
+      });
+      await page.goto(origin);
+      const press = name => page.getByRole("button", {name, exact: true}).click();
+      const shows = (id, text) => page.getByTestId(id).filter({hasText: text}).waitFor({timeout: 5000});
+      const asked = list => page.waitForFunction(list => window.asked.join() === list, list.join(), {timeout: 5000});
+      const waiting = ["clipboard", "microphone", "camera", "picker", "notifications"];
+      for (const [i, name] of waiting.entries()) {
+        await press("Clear");
+        await shows("info", "none");
+        await press(name);
+        await asked(["copy", ...waiting.slice(0, i + 1)]);
+        await press("Read");
+        await shows("info", "read");
+      }
+      // A second press replaces the call and asks again.
+      for (const name of ["camera", "picker"]) {
+        await press(name);
+        await asked(["copy", ...waiting, ...(name === "camera" ? ["camera"] : ["camera", "picker"])]);
+      }
+      await shows("calls", "well");
+      // A recording that has not opened the microphone ends without a file, and the next one can start.
+      await press("Stop");
+      await shows("clip", "clip 0");
+      await press("microphone");
+      await asked(["copy", ...waiting, "camera", "picker", "microphone"]);
+      await page.close();
     });
   } finally {
     await browser.close();
@@ -666,29 +773,38 @@ export function implementation({storage}) {
   }
 }, 30000);
 
-test("published sign-in passes each configured client ID to its browser SDK", async () => {
+for (const engine of ["chromium", "firefox", "webkit"]) test(`published sign-in passes each configured client ID to its browser SDK in ${engine}`, async () => {
   const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
-  const browser = await suiteBrowser();
+  const browser = await suiteBrowser(engine);
   const app = mkdtempSync(join(tmpdir(), "exact-published-sign-in-"));
   const site = join(app, "site");
   const apple = "dev.example.notes", google = "notes.apps.googleusercontent.com";
   try {
     writeFileSync(join(app, "app.json"), JSON.stringify({
       app: {id: "dev.exact.notes", name: "Notes"},
-      packages: ["@exact/sign-in"],
+      packages: ["@exact/sign-in", "@exact/device"],
       grants: ["signin.apple", "signin.google"],
       config: {"@exact/sign-in": {"apple.clientId": apple, "google.serverClientId": google}},
     }));
     writeFileSync(join(app, "app.contract"), `use signInWithApple, signInWithGoogle, SignInCredential from "@exact/sign-in"
+use getInfo, DeviceInfo from "@exact/device"
 component App:
+  mutation info as shape DeviceInfo
   mutation apple as shape SignInCredential
   mutation google as shape SignInCredential
   action openApple:
     send apple = signInWithApple(nonce="apple-test-12345678")
   action openGoogle:
     send google = signInWithGoogle(nonce="google-test-12345678")
+  action stop:
+    google = none
+  action read:
+    send info = getInfo()
   view:
     column:
+      button "Stop" press=stop
+      button "Read" press=read
+      text (match info { case some(_) => "read", case none => "" }) testId="info"
       button "Apple" press=openApple
       text (match apple { case some(x) => x.userId, case none => match failure(apple) { case some(e) => e.code, case none => "" } }) testId="Apple"
       button "Google" press=openGoogle
@@ -708,7 +824,8 @@ component App:
         let request;
         window.google = {accounts: {id: {
           initialize(options) { request = options; },
-          prompt() { request.callback({credential: token(request.client_id, request.nonce)}); },
+          prompt() { if (window.held) window.shown = true; else request.callback({credential: token(request.client_id, request.nonce)}); },
+          cancel() { window.held = false; },
         }}};
       });
       await page.goto(origin);
@@ -717,8 +834,23 @@ component App:
         await page.getByRole("button", {name: provider}).click();
         replies.push(await page.getByTestId(provider).filter({hasText: /\S/}).textContent());
       }
-      await page.close();
       expect(replies).toEqual([apple, google]);
+      // A prompt that nobody answers holds no other package, and a cancelled one makes room.
+      const hold = async () => {
+        await page.evaluate(() => { window.held = true; window.shown = false; });
+        await page.getByRole("button", {name: "Google"}).click();
+        await page.waitForFunction(() => window.shown, null, {timeout: 5000});
+      };
+      await hold();
+      await page.getByRole("button", {name: "Read"}).click();
+      await page.getByTestId("info").filter({hasText: "read"}).waitFor({timeout: 5000});
+      await page.getByRole("button", {name: "Stop"}).click();
+      await page.waitForFunction(() => !window.held, null, {timeout: 5000});
+      await page.getByTestId("Google").filter({hasNotText: /\S/}).waitFor({state: "attached", timeout: 5000});
+      await hold();
+      await page.getByRole("button", {name: "Google"}).click();
+      await page.getByTestId("Google").filter({hasText: google}).waitFor({timeout: 5000});
+      await page.close();
     });
   } finally {
     await browser.close();
@@ -908,15 +1040,16 @@ test("the published meter shows 28 bars from one microphone and resets on stop",
               if (value > 0) controller.abort();
             }).catch(error => error.message);
             await host.call("media", "startAudioRecording");
+            const dropped = await host.call("media", "stopAudioRecording", [], AbortSignal.abort()).catch(error => error.message);
             const ended = await levels;
             const live = window.track.readyState;
             await host.call("media", "stopAudioRecording");
-            return [ended, live, window.track.readyState];
+            return [dropped, ended, live, window.track.readyState];
           } finally {
             host.destroy();
           }
         }, scripts);
-        expect(result).toEqual(["module-cancelled", "live", "ended"]);
+        expect(result).toEqual(["Cancelled", "module-cancelled", "live", "ended"]);
         const runtime = readFileSync(scriptIn(site, "exact-modules.*.mjs"), "utf8");
         for (const helper of ["function pinned", "function $href", "function mapFields", "unknown view command"])
           expect(runtime).not.toContain(helper);
@@ -1052,9 +1185,11 @@ test("published web push registers on demand and forwards receipt and click", as
         };
         const sub = {
           endpoint: "https://push.example/alerts", keys: {auth: "auth", p256dh: "key"},
-          async unsubscribe() { window.stopped = true; return true; },
+          async unsubscribe() { window.calls.push("off"); return true; },
         };
+        window.calls = [];
         PushManager.prototype.subscribe = async function (options) {
+          window.calls.push("on");
           window.subscriptionOptions = options;
           return sub;
         };
@@ -1104,12 +1239,44 @@ test("published web push registers on demand and forwards receipt and click", as
       const runtime = readFileSync(scriptIn(site, "exact-modules.*.mjs"), "utf8");
       expect(runtime).not.toContain('"types":{"PushEvent"');
       await page.getByText("Stop alerts").click();
-      await page.waitForFunction(() => window.stopped);
+      await page.waitForFunction(() => window.calls.join() === "on,off");
+      // Push stays off when the person turns it off while the browser still asks.
+      await page.evaluate(() => {
+        window.permission = "default";
+        window.calls = [];
+        Notification.requestPermission = () => new Promise(resolve => { window.answer = resolve; });
+      });
+      await enable.click();
+      await page.waitForFunction(() => window.answer);
+      await page.getByText("Stop alerts").click();
+      await page.evaluate(async () => {
+        // A call that did not wait for its turn would be done after its own look at the workers.
+        await navigator.serviceWorker.getRegistrations();
+        window.permission = "granted";
+        window.answer("granted");
+      });
+      await page.waitForFunction(() => window.calls.length === 2);
+      expect(await page.evaluate(() => window.calls)).toEqual(["on", "off"]);
       const push = scriptIn(site, "exact-pkg/notifications/*/push.mjs").slice(site.length);
       expect(await page.evaluate(async ([key, push]) => {
         const {implementation} = await import(push);
         const adapter = implementation({config: {"web.vapidPublicKey": key}});
         const token = JSON.parse((await adapter.subscribePush()).token);
+        // One call is cancelled while the browser asks, the other while it waits for its turn.
+        window.permission = "default";
+        window.calls = [];
+        Object.defineProperty(navigator, "userActivation", {value: {isActive: true}});
+        let prompts = 0;
+        const calls = new AbortController(), asked = new Promise(started => {
+          Notification.requestPermission = () => prompts++ ? "default" : new Promise(started);
+        });
+        const cancelled = [0, 1].map(() => adapter.subscribePush({}, calls.signal).catch(error => error.code));
+        const answer = await asked;
+        calls.abort();
+        // The person dismisses the question. Nothing may ask it again.
+        answer("default");
+        const ended = [...await Promise.all(cancelled), prompts, window.calls.length];
+        window.permission = "granted";
         const workers = navigator.serviceWorker;
         const [own] = await workers.getRegistrations();
         workers.getRegistrations = async () => [
@@ -1124,10 +1291,10 @@ test("published web push registers on demand and forwards receipt and click", as
         const sender = new BroadcastChannel(own.active.scriptURL);
         sender.postMessage("after destroy");
         sender.close();
-        return {token, occupied, unavailable, done: (await read).done};
+        return {token, ended, occupied, unavailable, done: (await read).done};
       }, [key, push])).toEqual({
         token: {endpoint: "https://push.example/alerts", keys: {auth: "auth", p256dh: "key"}},
-        occupied: "Unavailable", unavailable: "Unavailable", done: true,
+        ended: ["Cancelled", "Cancelled", 1, 0], occupied: "Unavailable", unavailable: "Unavailable", done: true,
       });
       await page.close();
     });

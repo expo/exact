@@ -635,6 +635,7 @@ class SceneControlView: MacInterestControl {
     view.faceSpec = resolvedSpec
     view.isRtl = isRtl
     view.userInterfaceLayoutDirection = isRtl ? .rightToLeft : .leftToRight
+    cell.userInterfaceLayoutDirection = view.userInterfaceLayoutDirection
     cell.isBordered = bordered
     switch resolvedSpec.textAlign {
     case 1: cell.alignment = isRtl ? .right : .left
@@ -713,6 +714,7 @@ class SceneControlView: MacInterestControl {
   }
 
   func setPressed(_ value: Bool) {
+    if value != pressed { drawMacPress(self, value) }
     pressed = value
     needsDisplay = true
   }
@@ -751,6 +753,7 @@ class SceneControlView: MacInterestControl {
   override func resetForRecycle(newId: UInt32) {
     super.resetForRecycle(newId: newId)
     bindDragLink(self, nil, nil)
+    if pressed { forgetMacPress(self) }
     (onPress, pressed) = (nil, false)
     if choiceSelected { setAccessibilitySelected(false) }
     clearNativeButton()

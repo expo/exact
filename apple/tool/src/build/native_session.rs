@@ -230,7 +230,7 @@ impl Host {
         need.appearance = need.select_appearance(plan, false, &mut sources)
             || host.select_appearance(plan, false, &mut sources);
         let (inline, text) =
-            swift_link::text_sources(&mut sources, true, need.typography, plan, false);
+            swift_link::text_sources(&mut sources, true, need.typography, plan, None);
         let presses = need.button
             || need.control_label
             || inline
@@ -360,6 +360,7 @@ impl Host {
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
         files.swift(hooks.button, "glass/ButtonConfiguration");
+        files.swift(hooks.button, "swift/BoxlessControl");
         files.swift(hooks.alerts, "swift/AlertUpdate");
         files.swift(hooks.line_room, "fonts/LineRoom");
         files.swift(hooks.key_releases, "keyboard/KeyRelease");

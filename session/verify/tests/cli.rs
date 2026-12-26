@@ -119,7 +119,7 @@ fn verification_walks_selection_styles_without_changing_the_portable_preview() {
     let runtime = fact(&verified, "no-runtime-error");
     assert_eq!(runtime["evidence"]["walk"]["states"], 2);
     let preview = run_any(&app.0, &["open", "/"]);
-    assert!(preview.to_string().contains("value.style.user_select"), "{preview}");
+    assert!(preview.to_string().contains("`user-select`"), "{preview}");
 }
 
 #[test]
@@ -156,7 +156,10 @@ fn verification_reaches_the_diary_without_changing_preview_admission() {
     assert_eq!(runtime["evidence"]["walk"]["states"], 2);
     let preview = run_any(&app.0, &["open", "/"]);
     assert!(
-        preview["findings"][0]["message"].as_str().unwrap().contains("value.style.press_haptic"),
+        preview["findings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("`press-haptic` (app.contract:10)"),
         "{preview}"
     );
 }

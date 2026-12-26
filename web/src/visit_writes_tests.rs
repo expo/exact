@@ -101,6 +101,19 @@ component App:
     };
     // The branch condition, the paste event and the response carry no field value.
     assert_eq!(read(source), ["argument", "request"]);
+    // A `share` for a mutation has an address as the statement has.
+    for share in [
+        "share(url=viaArgument)",
+        "send told = share(url=viaArgument)",
+    ] {
+        let shared = source
+            .replace(
+                "  mutation reply",
+                "  mutation told as shape string\n  mutation reply",
+            )
+            .replace("openURL(viaArgument)", share);
+        assert_eq!(read(&shared), ["argument", "request"], "{share}");
+    }
     let ordinary = source.replace("send reply = write(draft)", "send reply = write(ordinary)");
     assert_eq!(read(&ordinary), ["argument"]);
     let carried = source

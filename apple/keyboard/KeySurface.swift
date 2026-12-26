@@ -1,6 +1,6 @@
 import UIKit
 
-// Linked for a canvas or box with `tabindex` and `keydown`. The key window delivers the first
+// Linked for a canvas or box with `tabindex` and a key handler. The key window delivers the first
 // press of a key. The surface takes the focus and repeats a held key.
 @MainActor
 protocol KeySurface: UIView {
@@ -26,8 +26,7 @@ final class SurfaceKeys: NSObject, UIGestureRecognizerDelegate {
 
   func update(_ session: SessionView, _ node: ExactSceneNode, enabled: Bool) {
     self.session = session
-    let takesKeys = SceneFlag.fieldKey | SceneFlag.focusable
-    self.enabled = enabled && node.flags & takesKeys == takesKeys
+    self.enabled = enabled && takesKeys(node)
     let opens = node.flags & SceneFlag.fieldEditable != 0
     defer { opensKeyboard = opens }
     guard let view, view.isFirstResponder else { return }
@@ -126,17 +125,23 @@ class KeyBox: PlatformBox, KeySurface {
   }
 }
 
-// Only a view can be the first responder. A plain box is a layer, or nothing.
-func keySurfaceView(_: SessionView, _ node: ExactSceneNode) -> Bool {
-  let takesKeys = SceneFlag.fieldKey | SceneFlag.focusable
-  return node.flags & takesKeys == takesKeys
+// An element that hears only a release has `keyCapture` alone.
+private func hearsKeys(_ node: ExactSceneNode) -> Bool {
+  node.flags & (SceneFlag.fieldKey | SceneFlag.keyCapture) != 0
 }
+
+private func takesKeys(_ node: ExactSceneNode) -> Bool {
+  hearsKeys(node) && node.flags & SceneFlag.focusable != 0
+}
+
+// Only a view can be the first responder. A plain box is a layer, or nothing.
+func keySurfaceView(_: SessionView, _ node: ExactSceneNode) -> Bool { takesKeys(node) }
 
 private func keyCanvasType(_: some Any) -> UIView.Type? { nil }
 
 @MainActor
 func keySurfaceType(_: SessionView, _ node: ExactSceneNode, _ type: UIView.Type) -> UIView.Type {
-  guard node.flags & SceneFlag.fieldKey != 0 else { return type }
+  guard hearsKeys(node) else { return type }
   if type == PlatformBox.self { return KeyBox.self }
   return node.kind == SceneKind.canvas.rawValue ? keyCanvasType(type) ?? type : type
 }

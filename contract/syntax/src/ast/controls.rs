@@ -169,6 +169,11 @@ pub fn stepper(attrs: &[Attr]) -> Option<&Attr> {
     })
 }
 
+/// Whether an `-exact-menu` adds its button to the menu of selected text.
+pub fn selection_menu(placement: &str) -> bool {
+    matches!(placement, "selection" | "selection only")
+}
+
 /// A plain text field's `select` carries an `InputEvent`. A textarea with
 /// atoms or Markdown supplies a `MarkdownSelection` instead. Its other field
 /// events still report the source text (LLP 1045 D6).
@@ -179,7 +184,7 @@ pub fn payload_control(tag: &str, attrs: &[Attr]) -> Option<&'static str> {
         "iframe" => Some("iframe"),
         "image" => Some("image"),
         "button" => (attrs.iter().rev().find(|a| a.name == "-exact-menu"))
-            .filter(|a| matches!(&a.value, Expr::Str(menu, _) if menu == "selection"))
+            .filter(|a| matches!(&a.value, Expr::Str(menu, _) if selection_menu(menu)))
             .map(|_| "selection"),
         "input" if input_control(tag, attrs).is_none() => Some("field"),
         "textarea" if attrs.iter().any(|a| a.name == "atoms") => Some("markdown"),

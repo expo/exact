@@ -91,7 +91,7 @@ component Search:
 
 The screens of a stack share the `outlet`. Here the outermost element of each one has `position="absolute"` and `inset=0`, so it fills the box around the `outlet`. A screen without them starts where the screen below it started, and is as tall as its content.
 
-This app passes `exact check` on the web, iOS, macOS and Android. For Linux, remove `split width=320 minWidth=700 empty=NoMessage` and the route's `modal`.
+This app passes `exact check` on the web, iOS, macOS, Android and Linux. For Windows, remove `empty=NoMessage`.
 
 `follow` replaces an open message at the top of the stack, so `back(nav)` returns to the list. The browser keeps its own history. After you follow links to two messages, the browser's Back button returns to the first message.
 
@@ -428,7 +428,7 @@ Below `minWidth`, the app shows one screen at a time, and the message opens on t
 - The split needs a route line. A list and a detail in one window do not split by themselves.
 - The detail must be a route indented under the split route, and not a `modal` one (`route-split-leaf`).
 - A split can hold one more split, for three columns.
-- Linux refuses `empty`.
+- Windows refuses `empty`.
 
 A page can change its own column while the split is open. In a hand-written stack, give the list's pane a computed `navigationSplit`:
 
@@ -446,7 +446,34 @@ column navigationKey=`${e.id}` navigationSplit=pane:
 
 The columns move at once, and the URL stays the same. Each visit to the list has its own value. `splitCollapsed` does not change when a page hides its column.
 
-`navigationSplit="split"` on the first pane of a hand-written stack means the same as the route line. Without a split route, `navigationSplit=320`, with a number, splits only the published web page, from 900 pixels. iOS, macOS and Android ignore it, and Linux refuses it.
+`navigationSplit="split"` on the first pane of a hand-written stack means the same as the route line. Without a split route, `navigationSplit=320`, with a number, splits only the published web page, from 900 pixels. iOS, macOS and Android ignore it, and Linux and Windows refuse it.
+
+### Hide the list
+
+On an iPad and a Mac, a person can hide the list to read at the full width of the window. Give them a button, or let the system's own controls do it:
+
+```text
+component Article:
+  derive hidden = paneHidden(nav, "library")
+  action toggle:
+    if hidden:
+      showPane("library")
+    else:
+      hidePane("library")
+  view:
+    button (hidden ? "Show Library" : "Hide Library") press=toggle
+```
+
+`paneHidden(nav, "library")` is true while the person has the list hidden, whether they used your button, the system's button, a swipe or a menu. All three calls take the literal name of a route with `split`.
+
+- Hiding the list is no navigation. The address, Back, and the article's scroll position and state stay as they are. The hidden list keeps its own scroll position and state.
+- The choice does not depend on the width of the window. While the app shows one screen at a time, `splitCollapsed` is true, `paneHidden` keeps its value, and `showPane` and `hidePane` set what happens when there is room for both again.
+- On iPadOS 26 or later the bar has the system's sidebar button. An app that uses one of the three calls keeps the two side by side in portrait too. Where the system has no room for both, it shows the list over the article, and `paneHidden` is false while the list is on screen.
+- On macOS an app that uses one of the three calls also has **View > Hide Sidebar** and Control-Command-S. They act on the key window. Your own command with the same shortcut wins, and the menu item then has no shortcut.
+- `navigationSplit="collapsed"`, with which a page hides its own column, does not change `paneHidden`. The list is on screen only while neither hides it.
+- Only the first column can hide. Each window has its own choice, and a new launch starts with the list shown.
+- The component in `empty` can ask `paneHidden(nav, "library")` and call `showPane`. It reads `nav` but cannot assign it.
+- Android, Linux, Windows and the web refuse the three calls (`route-split-target`).
 
 ## Sheets
 
@@ -477,7 +504,7 @@ Otherwise it shows as a full page, so include a way back such as Cancel. For exa
 - An action uses `open` to show the modal route together with a parent page that was not on the screen.
 - A guard redirects to the modal route, and no page that was on the screen is left under it.
 
-On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. Keep `navigationDetent` for dialogs and popovers. On a route, iOS, macOS, Android and Linux refuse it.
+On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. Keep `navigationDetent` for dialogs and popovers. On a route, iOS, macOS, Android, Linux and Windows refuse it.
 
 Three other route options change the presentation.
 
@@ -486,6 +513,23 @@ Three other route options change the presentation.
 - `inspector` is a column at the trailing edge, beside the page it belongs to. macOS and iOS 26 or later show the column when that page is the second column of a `split` and the window has room. Everywhere else the route is a sheet, as with `modal`. Nest it under the route of that page.
 
 [Recipe: edit in a sheet](../../@main/contract/reference/docs/recipes/edit-sheet.md) fills a form from a row and saves it.
+
+### Let a page ask for a sheet
+
+In a stack that you write with `for e in stack(nav)`, a page whose route line has no `modal` can still open as a sheet on iOS and macOS. Set `navigationPresentation` to `"modal"` on the page's outer element, the one with `navigationKey`. The value can be computed for each visit:
+
+```text
+main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+  for e in stack(nav) key=e.id:
+    column navigationKey=`${e.id}` navigationPresentation=(e.name == "add" ? "modal" : "") background-color="-exact-background" position="absolute" inset=0:
+```
+
+- With an empty value, a page whose route line has no `modal` opens as an ordinary pushed screen.
+- On iOS, macOS and Android, a computed value works only inside a navigation root: put `navigationKey` on the app's outer root element, or `navigationBack` on an enclosing element. Outside one, the page opens in place.
+- The value can read state or `exactViewport()`. An open page then changes its presentation when the value changes.
+- On Android the page covers the whole window, as a `modal` route without `detents` does. For a sheet with heights there, write `modal` and `detents` on the route line.
+- In a browser, a computed `"modal"` makes the page a modal dialog with the size that you give it, not a sheet. The page below stays visible behind it, so set a `background-color`. For a sheet in the browser, write `modal` on the route line and leave out `navigationPresentation`.
+- Linux and Windows refuse the attribute.
 
 ### Return a choice from a sheet
 
@@ -582,7 +626,7 @@ component App:
 - The `header` must be the navigation bar of a route in `routes`. If the compiler cannot confirm that, it refuses the role as `lower-route-bar` and says why, for example a second heading or a condition before the `header`.
 - The role changes no behaviour. Your `press` or command still closes the sheet, asks or saves.
 - Write the role as one of the three words. When it depends on state, put one button in each arm of an `if`, as above.
-- The web, Android, Linux and Windows refuse the attribute. `exact check` names the line to change.
+- The web, Android, Linux and Windows have no words of their own for these buttons and refuse a role without a title. To keep one source, add `-exact-fallback-title="Done"`: those hosts show it as the button's title, and iOS and macOS ignore it. `button press=save -exact-button-role="confirm" -exact-fallback-title="Done"` is a checkmark on an iPhone and a button that says "Done" in a browser test. An `aria-label` does not become a visible title.
 
 ## Test it
 

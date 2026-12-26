@@ -211,11 +211,14 @@ selection_flags! {
         paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),
         field_length: true from selection::field_length(plan),
+        range_frames: true from exact_core_plan::uses_range_frame(plan),
+        scroll_metrics: true from exact_core_plan::uses_scroll_metrics(plan),
         popover_side: true from selection::mac_popover_side(plan),
         text_popover: true from selection::text_popover(plan),
         popover_anchor: true from selection::mac_popover_anchor(plan),
         background_layers: true from exact_core_link::plan_uses_background_layers(plan),
         mac_split_resize: false,
+        pane_choice: true from plan.pane_slots().next().is_some(),
         mac_replacements: false,
         mac_focus: true derived(base.focus_events),
         mac_characters: true derived(base.character_ranges),
@@ -238,6 +241,7 @@ selection_flags! {
         app_module_views: false from local_views,
         wakelock: false from exact_core_plan::wakelock_required(plan),
         sounds: false from exact_core_plan::sounds_required(plan),
+        worker_haptics: false,
         inline_atoms: false from exact_core_plan::atom_faces(plan),
         atom_press: false [shown] from exact_core_plan::atom_press(plan),
         clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
@@ -249,7 +253,8 @@ selection_flags! {
         file_picker: true from selection::native(plan, "File"),
         file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),
-        slider_text: true from exact_core_plan::own_spinbutton(plan),
+        slider_text: true from exact_core_plan::own_spinbutton(plan)
+            || exact_core_plan::needs_slider_text(plan),
         slider_neutral: true from exact_core_plan::slider_neutral(plan),
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
@@ -326,7 +331,11 @@ selection_flags! {
             || base.color_differentiation || base.show_borders),
         default_focus: true from exact_core_plan::default_focus(plan),
         access_actions: true from exact_core_plan::access_actions(plan),
+        access_details: true from exact_core_plan::access_details(plan),
+        speak_as: true from exact_core_plan::speak_as(plan),
         stepper: true from exact_core_plan::needs_stepper(plan),
+        range_text: true from exact_core_plan::needs_slider_text(plan),
+        own_spinbutton: true from exact_core_plan::own_spinbutton(plan),
         live_regions: true from selection::native_property(plan, &[PropId::AccessibilityLive])
             || selection::has_role(plan, &["alert", "status"]),
         window_content_insets: true,
@@ -371,6 +380,7 @@ selection_flags! {
         choice_states: true from selection::native_property(plan, &[
             AccessibilityChecked, AccessibilityPressed, AccessibilitySelected,
         ]),
+        button_spinner: true from exact_core_plan::button_spinner(plan),
         disclosures: true from selection::native_property(plan, &[AccessibilityExpanded]),
         vectors: true from selection::native(plan, "Svg"),
         template_icons: true from exact_apple_stamp::vectors::has_templates(plan),
@@ -403,6 +413,7 @@ selection_flags! {
         dialogs: true [shown] => "macosHasDialogs",
         prompt_fields: true,
         alert_default: true [hint] from selection::alert_default(plan),
+        critical_alerts: true from exact_core_plan::critical_alert(plan),
         alert_checkboxes: true,
         dialog_commands: true from exact_core_link::dialog_commands_required(plan),
         dialog_sheets: true,
@@ -418,7 +429,7 @@ selection_flags! {
         textarea_input: true,
         document_selection: true,
         label_selection: false,
-        range_frame: true from exact_core_plan::uses_range_frame(plan),
+        range_frame: true derived(base.field && exact_core_plan::uses_range_frame(plan)),
         replace_text: true,
         context_menus: true [shown],
         menu_titles: true from !crate::menu_titles::for_language(&config.lang).is_empty(),
@@ -473,10 +484,14 @@ selection_flags! {
         run_symbol: true from exact_core_plan::symbol_runs(plan),
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
+        press_look: true [hint] from exact_core_link::plan_uses_press_feedback(plan),
+        press_cues: true [hint] from selection::press_haptics(plan),
+        haptic_commands: true from exact_core_plan::haptic_commands_required(plan),
         scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),
         scale_pairs: true => "macScalePairs" derived(base.fades && exact_core_link::appkit_scale_pairs(plan)),
         transitions: true,
         layout_transitions: true,
+        height_transitions: true from presentation::uses_height_transition(plan),
         hover: true [input] => "macosHasHover" from handles(plan, &[Hover]),
         hover_record: true from plan.takes_event_record(Hover, 1),
         run_hover: true from selection::appkit::hovered_runs(plan),
@@ -548,6 +563,15 @@ impl SelectedPlan {
             "exact_worker_"
         } else {
             "exact_mac_"
+        }
+    }
+
+    /// The entries that the session view calls, those of a collection's engine included.
+    pub(crate) fn view_prefix(&self) -> &'static str {
+        match (self.origin, &self.account) {
+            (true, Some(_)) => "exact_account_view_",
+            (true, None) => "exact_origin_view_",
+            (false, _) => self.session_prefix(),
         }
     }
 
@@ -733,13 +757,12 @@ pub(crate) fn select_with_modules(
     s.replace_text = s.field && (command("setRangeText") || command("format") || text_ranges);
     s.textarea_input = s.textarea && selection::textarea_input(plan);
     s.field_selection = s.field
-        && (s.range_frame
-            || text_ranges
+        && (text_ranges
             || command("setSelectionRange")
             || listens(NodeType::TextInput)
             || (command("setRangeText") && plan.takes_event_record(Input, 1)));
-    s.document_selection = s.text_selection
-        && (s.range_frame || command("removeAllRanges") || listens(NodeType::Text));
+    s.document_selection =
+        s.text_selection && (command("removeAllRanges") || listens(NodeType::Text));
     // A shaped label takes a selection without `user-select`.
     s.label_selection = s.tier2 && command("removeAllRanges");
     let selection_input = s.textarea_input || s.field_selection || s.document_selection;
@@ -857,9 +880,11 @@ pub(crate) fn select_with_modules(
                 && exact_core_plan::any_command(plan, |name, _| {
                     matches!(name, "focus" | "blur" | "setRangeText" | "format")
                 })));
-    s.archive_plan.mac_split_resize = s.worker_engine && !s.route_dividers.is_empty();
+    s.archive_plan.mac_split_resize =
+        s.worker_engine && (!s.route_dividers.is_empty() || s.archive_plan.pane_choice);
     s.archive_plan.mac_replacements = s.worker_engine && s.replace_text;
     s.archive_plan.mac_reader = s.worker_engine && s.webview;
+    s.archive_plan.worker_haptics = s.worker_engine && s.haptic_commands;
 
     s.opening_cover = s.worker_engine
         && s.viewport

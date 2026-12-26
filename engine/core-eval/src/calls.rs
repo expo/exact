@@ -213,6 +213,7 @@ roster! {
     Fragment => fragment,
     Frame => frame,
     RangeFrame => range_frame,
+    ScrollMetrics => scroll_metrics,
     Measure => measure,
     LangOf => lang_of,
     T => t,
@@ -338,6 +339,10 @@ impl Args<'_> {
     }
     fn measure(&mut self) -> Result<Value, Trap> {
         self.scope.geometry(Stdlib::Measure, self.values, self.pc)
+    }
+    fn scroll_metrics(&mut self) -> Result<Value, Trap> {
+        self.scope
+            .geometry(Stdlib::ScrollMetrics, self.values, self.pc)
     }
     fn lang_of(&mut self) -> Result<Value, Trap> {
         self.scope.geometry(Stdlib::LangOf, self.values, self.pc)

@@ -588,6 +588,13 @@ impl Collecting {
         }
     }
 
+    /// Demand the window's rows again: another window's commit moved the store's head.
+    pub fn read_again(&mut self) {
+        if let Some(mut state) = self.state_mut() {
+            state.read_again();
+        }
+    }
+
     /// The settled head.
     pub fn head(&self) -> Option<Head> {
         self.state().and_then(|s| s.head())
@@ -630,6 +637,12 @@ impl Collecting {
     /// Lend the open origin engine the release host's sample of elapsed time.
     pub fn live_clock(&mut self, sample: Box<dyn FnMut() -> f64>) -> Verdict {
         self.engine.lend_uncaptured_clock(sample)
+    }
+
+    /// Let actions ask the host where a field draws a range of its text.
+    #[cfg(any(exact_range_frames, not(exact_core_product)))]
+    pub fn read_ranges(&mut self, reader: exact_core_plan::RangeReader) {
+        self.engine.read_ranges(reader);
     }
 
     /// Settle every timer due by `cutoff_ms` on the live clock independently of its current

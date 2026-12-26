@@ -847,6 +847,7 @@ fn build_compiled(
     if !ordinary_core || use_pack || generation.is_some() {
         selected.worker_engine = false;
         selected.archive_plan.mac_split_resize = false;
+        selected.archive_plan.worker_haptics = false;
     }
     // Origin, stores, worlds and signed updates can supply app-specific host inputs.
     let local_dev = !options.release && ordinary_core && manifest.data_actor().is_empty();

@@ -38,6 +38,9 @@ pub(super) struct Receiver {
     pub dispatched: Verdict,
     #[cfg(all(exact_native, exact_canvas_pans))]
     pub pan: Option<(Target, exact_core::SlotId)>,
+    /// The node and generation of the scroller that a finger drags.
+    #[cfg(all(exact_native, exact_scroll_drags))]
+    pub scroll_drag: Option<(u32, u32)>,
     #[cfg(exact_native)]
     pub refused: Vec<u64>,
     #[cfg(all(test, debug_assertions, exact_native))]
@@ -60,6 +63,8 @@ impl Receiver {
             dispatched: Verdict::Idle,
             #[cfg(all(exact_native, exact_canvas_pans))]
             pan: None,
+            #[cfg(all(exact_native, exact_scroll_drags))]
+            scroll_drag: None,
             #[cfg(exact_native)]
             refused: Vec::new(),
             #[cfg(all(test, debug_assertions, exact_native))]
@@ -223,13 +228,7 @@ pub(super) fn native_flags<const SELECT: u32>(
                 EventKind::Keycapture => flags |= flag::FIELDKEY | flag::KEYCAPTURE,
                 #[cfg(any(exact_host_appkit, exact_key_routes))]
                 EventKind::Keyup => release = true,
-                EventKind::Key => {
-                    flags |= flag::FIELDKEY;
-                    #[cfg(any(not(exact_core_product), exact_key_routes))]
-                    if site.node_type == NodeType::Canvas as u8 && opens_keyboard(&row.properties) {
-                        flags |= flag::FIELDEDITABLE;
-                    }
-                }
+                EventKind::Key => flags |= flag::FIELDKEY,
                 EventKind::Focus => flags |= flag::FIELDFOCUS,
                 EventKind::Blur => flags |= flag::FIELDBLUR,
                 _ => {}
@@ -239,6 +238,15 @@ pub(super) fn native_flags<const SELECT: u32>(
         #[cfg(any(exact_host_appkit, exact_key_routes))]
         if release && flags & flag::FIELDKEY == 0 {
             flags |= flag::KEYCAPTURE;
+        }
+        #[cfg(any(not(exact_core_product), exact_key_routes))]
+        if site.node_type == NodeType::Canvas as u8
+            && [EventKind::Key, EventKind::Keyup]
+                .into_iter()
+                .any(|event| exact_core_plan::handles(&sites.plan, &node, event))
+            && opens_keyboard(&row.properties)
+        {
+            flags |= flag::FIELDEDITABLE;
         }
     }
     (flags, preview)
@@ -341,7 +349,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             return Verdict::AppRefused;
         };
-        self.apply_native_size(target, size)
+        self.apply_native_size(target, size, None)
     }
 
     #[cfg(exact_native)]
@@ -349,6 +357,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &mut self,
         target: Target,
         size: Option<(f32, f32)>,
+        baseline: Option<f32>,
     ) -> Verdict {
         let refused = &self.receiver.refused;
         let Some(id) = self.displayed(target, |scene, t| {
@@ -365,10 +374,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if size.is_some_and(|(w, h)| !(w.is_finite() && h.is_finite() && w > 0. && h > 0.)) {
             return Verdict::AppRefused;
         }
+        // A baseline belongs to the size it was reported with.
+        if baseline.is_some_and(|b| !size.is_some_and(|(_, h)| (0. ..=h).contains(&b))) {
+            return Verdict::AppRefused;
+        }
         let Some(session) = self.session.as_mut() else {
             return Verdict::Ended;
         };
-        if session.set_intrinsic_size(id, size).is_err() {
+        if session.set_native_measurement(id, size, baseline).is_err() {
             return Verdict::AppRefused;
         }
         self.view.status.changed(false);
@@ -769,10 +782,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .sites
                 .site(s.core(), id)
                 .is_some_and(|(k, _)| k == Kind::Scroll)
-                && s.handler(id, event).is_some()
+                && (s.handler(id, event).is_some()
+                    || cfg!(exact_scroll_drags)
+                        && event == EventKind::Scrolldragstart
+                        && s.handler(id, EventKind::Scrolldragend).is_some())
         });
         if !accepts {
             return Verdict::Dropped;
+        }
+        #[cfg(exact_scroll_drags)]
+        if event == EventKind::Scrolldragstart {
+            self.receiver.scroll_drag = Some((target.node, target.generation));
+            if self.session.as_ref().unwrap().handler(id, event).is_none() {
+                return Verdict::Accepted;
+            }
         }
         self.deliver_action(id, event, None, writes)
     }
