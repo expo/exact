@@ -65,6 +65,19 @@ fn seeded_a_dedicated_host_survives_an_edit_that_uses_another_feature() {
     });
 }
 
+/// `exact build macos` then links the archive that `exact dev macos` has compiled.
+#[test]
+fn an_app_that_the_shared_host_can_open_has_the_archive_of_that_host() {
+    let config = MacosAppConfig::defaults_for("trial");
+    let host = dynamic_dev_selection(&config.minimum_os);
+    for view in ["text \"{n}\"", "input aria-label=\"Name\" value=\"\""] {
+        let mut app = select("", view);
+        assert!(app.widen(&config));
+        let recipe = |app| recipe_args(app, None).unwrap();
+        assert_eq!(recipe(&app), recipe(&host), "{view}");
+    }
+}
+
 fn edits_keep_the_host(needs: &str, add: impl Fn(&mut SelectedPlan)) {
     let config = MacosAppConfig::defaults_for("trial");
     let build = |view: &str| {

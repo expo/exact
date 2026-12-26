@@ -793,7 +793,7 @@ fn build_compiled(
         .unwrap_or_else(|| app_dir.join(".exact/build/macos"));
     compiled.resources.check_output(&out_dir)?;
     // Keep build caches outside the disposable generation.
-    let (_, work_dir, _lock) = publish::locked_work(out_dir.clone())?;
+    let (output, work_dir, _lock) = publish::locked_work(out_dir.clone())?;
     if let Some(id) = generation {
         out_dir = out_dir.join(format!("app-gen-{id}"));
         fs::create_dir_all(&out_dir).map_err(|e| format!("create {}: {e}", out_dir.display()))?;
@@ -853,9 +853,9 @@ fn build_compiled(
     let reuse_host =
         local_dev && !config.store && launch_sources.is_empty() && packages.can_reuse_host();
     // An edit to the plan leaves the archive and Swift of such a host as they are.
-    let dynamic = local_dev && decision.is_some() && selected.widen(&config);
+    let dynamic = local_dev && !use_pack && selected.widen(&config);
     let share = local_dev
-        && decision.is_some()
+        && !use_pack
         && packages.shares_compiler_work()
         && (dynamic || (config.store && !packages.selected()));
     let framed = dynamic || compiled.framed();
@@ -863,7 +863,7 @@ fn build_compiled(
         crate::links::emit_with_updates(&selected, delivery_json.is_some(), ibc.is_some(), framed);
     links_h.push_str(&delivery_header);
 
-    let (mut layers, mut links_source) = (None, None);
+    let (mut layers, mut links_source, mut _template) = (None, None, None);
     let origin_archive = if let Some(envelope) = origin {
         let (archive, header, swift) = apple_tool!("build macOS Origin staticlib" =>
             build_origin(&work_dir, envelope, selected.clock, &selected.archive_plan));
@@ -884,10 +884,18 @@ fn build_compiled(
         if let Some(links) = &mut links_source {
             exact_apple_tool::build::select_code(links, delivery_json.is_some(), fixed_ibc);
         }
-        if let Some((output, _)) = decision.as_ref().filter(|_| share) {
+        if share {
             let recipe = prebuilt::recipe_args(&selected, links_source.as_deref())?;
             let key = recipe.join(" ") + &config.minimum_os;
-            layers = publish::native_workspace(&root(), output, &key);
+            layers = publish::native_workspace(&root(), &output, &key);
+            // Use the archive that the shared host has compiled, and hold it until the app is linked.
+            let host = select::dynamic_dev_selection(&config.minimum_os);
+            if let Some((core, ..)) = &mut layers {
+                if dynamic && recipe == prebuilt::recipe_args(&host, None)? {
+                    let (_, work, lock) = publish::template_workspace(&root(), &output)?;
+                    (*core, _template) = (work, Some(lock));
+                }
+            }
         }
         if layers.is_some() {
             if let Some(package) = &mut selected.archive_plan.mac_store_package {

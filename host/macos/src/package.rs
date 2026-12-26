@@ -39,6 +39,9 @@ impl ReleaseOptions<'_> {
         let signed = if product.signed { "signed" } else { "unsigned" };
         let bundle = product.bundle.display();
         let mut summary = format!("build macos ({flavor}, {signed}): {bundle}");
+        if flavor != "release" {
+            summary.push_str("\nThis app carries features that it does not use. Measure and share an app built with --release.");
+        }
         result["bundle"] = json!(bundle.to_string());
         result["signed"] = json!(product.signed);
         result["plan_digest"] = json!(product.plan_digest);
