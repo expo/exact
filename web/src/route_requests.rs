@@ -599,7 +599,36 @@ pub(crate) fn guard_opening(foreign: bool, waits: bool, part: bool) -> String {
         "||routeHolding&&routeGuards.get(top[1])?.some(g=>g[3].length)",
     );
     let keep = pick(part, "if(routeHolding&&!part)routePart=[top,hash];");
-    format!("{{const top=routeTop(),part=top[5],hash={hash}.slice(1);if(!part)top[5]=hash;routeGuardEnforce();top[5]=part;{keep}const left=routeTop()!==top;{leave}if(r._refused=left{held})for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();{show}}}")
+    let ask = ask_guards(hash);
+    format!("{{{ask}{keep}const left=routeTop()!==top;{leave}if(r._refused=left{held})for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();{show}}}")
+}
+
+/// Asks the guards about the page at the address, whose fragment is `hash`.
+fn ask_guards(hash: &str) -> String {
+    format!("const top=routeTop(),part=top[5],hash={hash}.slice(1);if(!part)top[5]=hash;routeGuardEnforce();top[5]=part;")
+}
+
+/// Where the activation of a split client shell with guards waits for its first views
+/// (`data_split::GUARDED_START`). It hands the loader a function that names the routes the page will
+/// draw, from what the guards answer now, and leaves the router as it was. A page whose own guard
+/// waits for an answer draws none. The address can change while a view loads: `startup` reads it
+/// again at every start, and any other activation follows it here.
+pub(crate) fn opening_views(plan: &crate::plan::Plan, startup: bool) -> String {
+    let ask = ask_guards("location.hash");
+    let visits = if crate::active::reached(plan).stack {
+        "nav.stack"
+    } else {
+        "[routeTop()]"
+    };
+    let held = pick(
+        crate::resource::sources::guards_wait(plan),
+        "if(routeHolding)return routeGuards.get(top[1])?.some(g=>g[3].length)?[]:[top[1]];",
+    );
+    let names = format!("{ask}{held}return {visits}.map(e=>e[1]);");
+    if startup {
+        return format!("regionPause(()=>{{const kept=nav;try{{if(routeOpen())return[];{names}}}finally{{nav=kept;}}}});");
+    }
+    format!("let viewsAt=routeAddress();regionPause(()=>{{if(viewsAt!==(viewsAt=routeAddress())&&!published)nav=routeMove('go',nav,viewsAt,undefined,current().router);const kept=nav;try{{{names}}}finally{{nav=kept;}}}});")
 }
 
 /// Keeps a guarded page out of sight until its guard is asked. It keeps its layout, for the scroll

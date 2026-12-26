@@ -61,17 +61,18 @@ fn runtime(
     cooperative: bool,
     deferred: bool,
     shell: bool,
+    guarded: bool,
     contexts: &BTreeMap<String, &str>,
     late: &[String; 3],
     inert: Inert,
 ) -> String {
-    let restore = if groups.is_empty() {
-        String::new()
-    } else {
+    // With guards the session names the views (`GUARDED_START`).
+    let restore = optional(!groups.is_empty(), || {
         let names = serde_json::to_string(groups).unwrap();
-        format!("const regionGroups={names};for(const r of routes)if(Object.hasOwn(regionGroups,r))for(const g of regionGroups[r])if(!routes.includes(g))routes.push(g);")
-    };
-    let context = optional(!contexts.is_empty(), || {
+        let add = pick(!guarded, "for(const r of routes)if(Object.hasOwn(regionGroups,r))for(const g of regionGroups[r])if(!routes.includes(g))routes.push(g);");
+        format!("const regionGroups={names};{add}")
+    });
+    let context = optional(!contexts.is_empty() && !guarded, || {
         let names = serde_json::to_string(contexts).unwrap();
         format!("if(!rs)add([[,{names}[new URLSearchParams(location.search).get('_context')?.split(/[?#]/)[0]]]]);")
     });
@@ -90,7 +91,32 @@ fn runtime(
         )
     };
     let remove = "if(map?.type==='importmap')map.remove();r.exactLaunchScript?.remove();regionScript.remove();";
-    let open = format!("m.default(r{argument})");
+    let open = if guarded {
+        "door.run.next().value".to_owned()
+    } else {
+        format!("m.default(r{argument})")
+    };
+    let saved = pick(
+        !guarded,
+        concat!(
+            "function add(stack){if(Array.isArray(stack))for(const e of stack)",
+            "if(Object.hasOwn(regionPaths,e?.[1])&&!routes.includes(e[1]))routes.push(e[1])}",
+            "add(rs?.stack);if(Array.isArray(rs?.tabs))for(const t of rs.tabs)if(t?.[0]===rs.tab)add(t?.[1]);",
+        ),
+    );
+    let wait = pick(cooperative, "async");
+    let (views, root) = if guarded {
+        let grouped = pick(
+            !groups.is_empty(),
+            ".flatMap(n=>[n,...Object.hasOwn(regionGroups,n)?regionGroups[n]:[]])",
+        );
+        let views = GUARDED_START
+            .replace("/*argument*/", argument)
+            .replace("/*groups*/", grouped);
+        (format!("{views}{wait}()"), "door.root")
+    } else {
+        (format!("{wait}([m])"), "regionScript.parentElement")
+    };
     // Keep the capture listener installed between tasks. Read the last draft
     // after the last yield, before activation can publish a new field value.
     let prepare = format!("const [match,resume]={open}??[];if(background&&match)await pause();");
@@ -165,13 +191,10 @@ fn runtime(
             "{begin}function regionModule(name){{return regionLoads[name]??=import(regionPaths[name])",
             ".then(m=>{{regionLoaded.set(name,m);return m}},e=>{{delete regionLoads[name];throw Object.assign(e,{{path:regionPaths[name]}})}})}}",
             "{export}",
-            "const rs=(globalThis.navigation?navigation.currentEntry?.getState():history.state)?.router;",
-            "function add(stack){{if(Array.isArray(stack))for(const e of stack)",
-            "if(Object.hasOwn(regionPaths,e?.[1])&&!routes.includes(e[1]))routes.push(e[1])}}",
-            "add(rs?.stack);if(Array.isArray(rs?.tabs))for(const t of rs.tabs)if(t?.[0]===rs.tab)add(t?.[1]);",
-            "{context}",
-            "{restore}return regionOpening??=Promise.all(routes.map(regionModule)).then({wait}([m])=>{{",
-            "const r=regionScript.parentElement,held=door.held,map=regionScript.previousElementSibling{before}",
+            "{history}",
+            "{saved}{context}",
+            "{restore}return regionOpening??=Promise.all(routes.map(regionModule)).then({views}=>{{",
+            "const r={root},held=door.held,map=regionScript.previousElementSibling{before}",
             "now=door.values(),{late}{opens}put=(values,was)=>{{for(const[i,[n,value,checked]]of values.entries())",
             "if({present}(n.value!==value||n.checked!==checked)&&!(was?.[i]?.[1]===value&&was[i][2]===checked)){{",
             "{change}}}}};",
@@ -221,9 +244,27 @@ fn runtime(
         restore = restore,
         before = before,
         after = after,
-        wait = if cooperative { "async" } else { "" },
+        history = pick(
+            !guarded || cooperative,
+            "const rs=(globalThis.navigation?navigation.currentEntry?.getState():history.state)?.router;",
+        ),
+        saved = saved,
+        views = views,
+        root = root,
     )
 }
+
+/// The start of a client shell with guards. The guards read the session, so the document knows no
+/// view that they allow. The session starts first and stops before it changes the page
+/// (`route_requests::opening_views`). The loader then fetches the views that the session names,
+/// asks again in case an answer changed while they loaded, and lets the start go on. A failed fetch
+/// keeps the started session at the door, for the boot's next try.
+const GUARDED_START: &str = concat!(
+    "async()=>{door.root??=regionScript.parentElement;",
+    "if(!door.run){door.run=regionLibrary.start(door.root/*argument*/);door.views=door.run.next().value}",
+    "for(let names;(names=door.views?.()/*groups*/.filter(n=>Object.hasOwn(regionPaths,n)&&!regionLoaded.has(n)))?.length;)",
+    "await Promise.all(names.map(regionModule))}).then(",
+);
 
 const YIELD_BOOT: &str = concat!(
     "const pause=()=>globalThis.scheduler?.postTask?scheduler.postTask(()=>{},{priority:'background'}):",
@@ -396,6 +437,7 @@ fn shell_boot(
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
+    hides: bool,
 ) -> String {
     let continuation = super::continuation_declaration(runtime);
     let manifest = crate::sanitize::escape_inline_script(manifest);
@@ -412,16 +454,35 @@ fn shell_boot(
         );
         format!("const rows=codec.routeRows;for(let p=d.row.notfound?rows[{root}]:rows[d.row.parent];p;p=rows[p.parent]){{{check}names.push(p.name)}}")
     };
+    // Only the session can tell whether a guard allows the page.
+    let refusable: Vec<_> = plan
+        .routes
+        .iter()
+        .map(|row| plan.str(row.name))
+        .filter(|name| super::eligibility::refusable(plan, name))
+        .collect();
+    let asks = optional(!refusable.is_empty(), || {
+        let names = serde_json::to_string(&refusable).unwrap();
+        format!("if({names}.includes(d.row.name))return[];")
+    });
     setup.push_str(&format!(
-        "const opening=()=>{{const d=codec.routeURL(location.pathname+location.search,true),names=[d.row.name];{parents}return names}};"
+        "const opening=()=>{{const d=codec.routeURL(location.pathname+location.search,true),names=[d.row.name];{asks}{parents}return names}};"
     ));
+    let start = pick(hides, "document.body.exactStart=");
     let open = concat!(
         "Promise.resolve().then(()=>{let names;try{names=opening()}",
         "catch(e){r.removeEventListener('click',d,1);r.textContent=JSON.stringify(e);return}",
         "return Promise.all([import(regionContinuation),...names.map(n=>import(regionPaths[n]))])",
         ".then(([m])=>m.default(s,names,d,regionPaths))})"
     );
-    capture(&setup, open, mouse, drawings, cold, markup)
+    capture(
+        &setup,
+        &format!("{start}{open}"),
+        mouse,
+        drawings,
+        cold,
+        markup,
+    )
 }
 
 /// `route` and the routes it is declared under, up to its tab, and the first root under a not-found
@@ -468,7 +529,6 @@ pub(crate) fn shell_blockers(plan: &Plan, documents: &[(String, String)]) -> Vec
             documents.len() != 1,
             "A route has a document of its own for its head or web_entries",
         ),
-        (!plan.route_guards.is_empty(), "The routes table has guards"),
         (
             plan.routes.iter().any(|r| r.tab),
             "The routes table declares tabs",
@@ -611,7 +671,7 @@ pub(crate) fn split(
     } else {
         None
     };
-    let library = match shared {
+    let mut library = match shared {
         Some((library, split)) => {
             modules = split;
             let split = super::data_arms::split(&library, &modules, &mut views, plan, census)?;
@@ -628,8 +688,9 @@ pub(crate) fn split(
         None => None,
     };
     let moved = !views.is_empty();
+    let guarded = shell && !plan.route_guards.is_empty();
     if shell {
-        if !moved {
+        if !moved || guarded && !pausable(library.as_mut()) {
             return Ok(outcome);
         }
         // The shell has one activation. Extract it once before adding each view.
@@ -713,6 +774,7 @@ pub(crate) fn split(
         cooperative,
         deferred,
         shell,
+        guarded,
         &contexts,
         &late.unwrap_or_default(),
         Inert::for_plan(plan),
@@ -788,13 +850,13 @@ pub(crate) fn split(
             event: mouse.event || plan.facts.tab_keys.menus(),
             ..mouse
         };
+        let guarded = !plan.route_guards.is_empty()
+            && String::from_utf8_lossy(markup).contains(crate::routes::requests::GUARDED_HEAD);
         let boot = if let Some(codec) = &census.shell_codec {
             shell_boot(
-                plan, &runtime, &manifest, codec, mouse, drawings, cold, markup,
+                plan, &runtime, &manifest, codec, mouse, drawings, cold, markup, guarded,
             )
         } else {
-            let guarded = !plan.route_guards.is_empty()
-                && String::from_utf8_lossy(markup).contains(crate::routes::requests::GUARDED_HEAD);
             boot(&runtime, &routes, mouse, drawings, cold, markup, guarded)
         };
         map.attach(import_map, &file, range.start);
@@ -850,6 +912,24 @@ fn share_start(library: &mut String, modules: &mut BTreeMap<&str, String>) -> Re
         .into();
     }
     Ok(())
+}
+
+const SHARED_START: &str = "regionLibrary.start=function";
+
+/// Lets the shared start of a client shell stop where its session names the first views. A start
+/// that `share_start` left in the route modules cannot run before one of them is there.
+fn pausable(library: Option<&mut String>) -> bool {
+    let Some((library, start)) = library.and_then(|text| {
+        let start = text.strip_prefix(SHARED_START)?.to_owned();
+        Some((text, start))
+    }) else {
+        return false;
+    };
+    *library = format!(
+        "{SHARED_START}*{}",
+        start.replacen("regionPause(", "yield(", 1)
+    );
+    true
 }
 
 #[cfg(test)]

@@ -120,6 +120,41 @@ fn a_client_shell_splits_with_a_press_command_a_mode_media_motion_or_a_module() 
     }
 }
 
+/// The document asks for a view by its address only where no guard can refuse the page.
+#[test]
+fn a_client_shell_with_guards_splits_and_asks_only_for_views_no_guard_refuses() {
+    let guarded = |rows, tail: &str| {
+        let app = local_routes(true, rows);
+        let path = app.path().join("app.contract");
+        let mut source = std::fs::read_to_string(&path).unwrap();
+        for i in 2..8 {
+            let route = format!("  page{i} \"/page{i}\" render=client\n");
+            let guard = format!("{route}    when count == 1 else redirect page1\n");
+            source = source.replace(&route, &guard);
+        }
+        std::fs::write(&path, source.replace("count = 0\n", tail)).unwrap();
+        app
+    };
+    let app = guarded(48, "count = 0 persist\n");
+    let (regions, files) = published(app.path(), Default::default());
+    let read = |url: &str| std::str::from_utf8(&files[Path::new(url)]).unwrap();
+    let html = read("index.html");
+    let runtime = read(&regions["continuation"].as_str().unwrap()[1..]);
+    assert!(!html.contains("Screen ") && !runtime.contains("Screen "));
+    assert!(runtime.contains("regionLibrary.start=function*("));
+    assert_eq!(runtime.matches("yield(").count(), 1);
+    assert!(!runtime.contains("regionPause"));
+    let refusable: Vec<_> = (2..8).map(|i| format!("page{i}")).collect();
+    let asks = serde_json::to_string(&refusable).unwrap();
+    assert!(html.contains(&format!("if({asks}.includes(d.row.name))return[];")));
+    for i in 1..8 {
+        let view = regions["templates"][format!("page{i}")].as_str().unwrap();
+        assert_eq!(read(&view[1..]).matches("Screen ").count(), 48);
+    }
+    // Without a view worth a fetch of its own the shell keeps its one script.
+    assert_cached_session(guarded(1, "count = 0\n").path());
+}
+
 /// The compiler writes a `notfound` route for an app that draws its stack. The report lists only
 /// the routes of the author.
 #[test]
