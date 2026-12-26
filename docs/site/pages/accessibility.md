@@ -58,7 +58,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 - These hosts ignore an `id` that they cannot match, without a message. A field then has no name unless it also has an `aria-label` or a `label` around it with a title.
 - `aria-description` adds a hint on the web and on iOS. macOS and Android accept it without using it, and Linux and Windows refuse it.
 - `aria-describedby` describes a control with the text of another element on the web, Linux and Windows. For example, `button "Save" press=save aria-describedby="help"` takes its description from `text "Saves a copy" id="help"`. iOS, macOS and Android accept the attribute without using it.
-- On Linux, `aria-describedby` works on buttons, links, checkboxes, switches, sliders and single-line text fields. A `select` and a date, time or file input keep a description of their own, such as the current value. A `textarea` accepts the attribute, but a screen reader gets no description from it.
+- On Linux, `aria-describedby` works on buttons, links, checkboxes, switches, sliders and text fields, including `textarea`. A `select` and a date, time or file input keep a description of their own, such as the current value.
 - Put help that everyone needs in visible text.
 
 ## Read a title before the label above it
@@ -124,7 +124,7 @@ On the web, a `list virtualized=true` with no role numbers its rows for you. So 
 
 Write the positions yourself when the app has loaded only part of the set, in a virtualized list of sections with a `listStyle`, or when you build a partial list from other elements. Give each item its position in the full set. This web listbox shows the third of 200 options.
 
-```contract
+```text
 column role="listbox" aria-label="Fruits" aria-multiselectable=true aria-readonly=false:
   row role="option" aria-selected=true aria-posinset=3 aria-setsize=200:
     text "Apple"
@@ -196,7 +196,7 @@ The hosts move the screen reader themselves when a screen changes:
 - On the web, iOS, macOS and Android, it hides that part from input and from the screen reader.
 - On Linux and Windows, it blocks input and reports the controls in that part as disabled. They stay in the accessibility tree.
 
-On iOS, macOS, Android, Linux and Windows, a modal `dialog` without a `popover` attribute still works inside an inert part, so an action in the dialog can lock the page behind it. An `inert` on the dialog itself, or on a part of it, still applies, and a popover is inert with the page around it. On the web, place the modal `dialog` beside the inert part instead. Inside it, form controls and some buttons in a `for` loop ignore input.
+A modal `dialog` without a `popover` attribute still works inside an inert part, so an action in the dialog can lock the page behind it. An `inert` on the dialog itself, or on a part of it, still applies, and a popover is inert with the page around it. On the web, controls, focus and keys work in such a dialog, but drags, swipes, video and audio that your app plays, views from native modules, block handles and Tab inside a popover do not. If the dialog needs one of those, place it beside the inert part.
 
 On macOS, buttons, links and form controls without text, such as a checkbox or a select, follow the system Keyboard Navigation setting. Set `host.macos.keyboardNavigation` to `true` in `app.json` to include them even when that setting is off. Tab and Shift-Tab then leave a text area. Set `tabindex=0` on one button or link to make it a stop without either setting. An explicit `tabindex=-1` still skips a control.
 
@@ -279,7 +279,7 @@ A terminal app is characters on a grid. A screen reader reads what the terminal 
 
 Save this test in `app.test.contract` beside the inbox example. Run `exact test` to check the button's name and the text of the live region.
 
-```contract
+```contract-test
 test "archiving a message says so":
   expect name "archive-m1" == "Archive Picnic on Sunday"
   tap "archive-m1"

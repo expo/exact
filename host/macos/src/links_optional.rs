@@ -831,6 +831,10 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
         @MainActor r#"handleAppDialogPress(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ mouseValue: String = "") -> Bool"# =>
             "(host.dialogHostStorage as? MacDialogHost)?.handleInvokerOrPart(id, snapshot, mouseValue) ?? false", "false";
     }
+    hooks! { swift, selected.dialogs && selected.native_hints && selected.archive_plan.popover_anchor;
+        "followAppNamedBoxes(_ host: SessionView, _ snapshot: Snapshot)" =>
+            "(host.dialogHostStorage as? MacDialogHost)?.stack.forEach { $0.movePopover?(snapshot) }";
+    }
     let custom_sheet = selected.focus_events || orders_items(selected);
     swift_sources!(swift; selected.dialogs && selected.native_hints => [
         if selected.archive_plan.popover_side {
@@ -841,6 +845,13 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
 @inline(__always) func macPopoverOrigin(_: Snapshot, _: UInt32, _: UInt32?, _: NSView, rect: NSRect, _: CGFloat, _: CGFloat) -> NSPoint {
   NSPoint(x: rect.minX, y: rect.maxY + 6)
 }
+"#
+        },
+        if selected.archive_plan.popover_anchor {
+            include_str!("../swift/PopoverAnchor.swift")
+        } else {
+            r#"@inline(__always) func macStandsAtBox(_: SessionView, _: UInt32, _: Snapshot, _: inout MacPopoverHost.Anchor) -> Bool { false }
+@inline(__always) func macNamedMovement(_: SessionView, _: Snapshot, _: UInt32, _: UInt32?, _: MacPopoverHost.Anchor?, _: MacPopoverHost.Anchor, _: NSView?, _: NSPopover?) -> ((Snapshot) -> Void)? { nil }
 "#
         },
         if selected.alert_default {
@@ -1009,6 +1020,9 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
     swift_sources!(swift; search => [include_str!("../swift/ToolbarSearch.swift")]
         else "@inline(__always) func appSearchField(_ host: SessionView, _ id: UInt32) -> NSTextField? { nil }\n\
              @inline(__always) func focusAppSearchField(_ host: SessionView, _ id: UInt32, _ notifyEngine: Bool) -> Bool? { nil }\n");
+    if search && selected.archive_plan.field_length {
+        swift.push_str(&crate::links::asks_before_edits("MacHeaderSearch"));
+    }
     swift_sources!(swift; selected.nav_chrome && selected.native_hints => [
         include_str!("../swift/NavigationCover.swift"),
         optional(!search, "@inline(__always) func macToolbarSearch(_: SessionView, _: Snapshot, _: NSWindow, _: MacToolbarHost, _: Set<UInt32>, _: [MacToolbarHost.Action]) -> NSToolbarItem? { nil }\n"),
@@ -1101,7 +1115,8 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     let item = MacToolbarHost.ItemSpec(identifier: "exact.chrome.\(id)", title: display,
       toolTip: macAdvisoryTitle(snapshot, id), symbolName: symbol.isEmpty ? nil : symbol,
       nodeId: id, enabled: enabled, leading: (row.flags & 1) == 0,
-      flags: row.flags & (2048 | 512 | 1024 | macHeaderDefaultFlag), scopeContents: scopes ? title : nil)
+      flags: row.flags & (2048 | 512 | 1024 | macHeaderDefaultFlag), scopeContents: scopes ? title : nil,
+      hasMenu: snapshotContextMenuTarget(snapshot, id) != nil)
     return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item)
   }
   let backChanged = appToolbarBack(host).map { changed.contains($0.id) || removed.contains($0.id) } ?? false
