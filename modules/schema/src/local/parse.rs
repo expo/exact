@@ -1,6 +1,6 @@
 //! Compile the public surface using Contract's existing type parser.
 use super::*;
-use contract_syntax::{parse, FieldLiteral, TypeExpr};
+use contract_syntax::{parse, TypeExpr};
 use serde_json::{json, Value};
 
 fn ty(expr: &TypeExpr) -> Result<TypeRef, String> {
@@ -315,17 +315,10 @@ pub(super) fn read(
         "providers":[{"name":"default","targets":[]}]
     }))
     .map_err(|e| e.to_string())?;
-    let initial = header.names.vnext().map(|v| &v.field_defaults);
     for s in header.shapes {
-        let fields = s.fields.iter().map(|f| {
-            let mut decl = field(f)?;
-            let default = initial.and_then(|d| d.get(&(s.name.clone(), f.name.clone())));
-            decl.optional = default.is_some_and(|d| d.literal == FieldLiteral::None);
-            Ok::<_, String>(decl)
-        });
         schema.shapes.push(ShapeDecl {
-            fields: fields.collect::<Result<_, _>>()?,
-            name: s.name.clone(),
+            name: s.name,
+            fields: s.fields.iter().map(field).collect::<Result<_, _>>()?,
             doc: String::new(),
         });
     }

@@ -32,6 +32,16 @@ fn field(name: &str, ty: TypeRef) -> FieldDecl {
     }
 }
 
+const TEXT: TypeRef = TypeRef::String { max_bytes: None };
+
+fn optional(name: &str, ty: TypeRef, doc: &str) -> FieldDecl {
+    FieldDecl {
+        optional: true,
+        doc: doc.into(),
+        ..field(name, ty)
+    }
+}
+
 fn number(min: f64, max: f64) -> TypeRef {
     TypeRef::Float {
         min: Some(min),
@@ -221,5 +231,11 @@ pub fn projected(layers: bool) -> ModuleSchema {
             .into_iter()
             .filter(|s| s.name != "MapCenter"),
     );
+    let marker = schema.shapes.iter_mut().find(|s| s.name == "MapMarker");
+    marker.expect("maps interface").fields.extend([
+        optional("title", TEXT, "The name for assistive technology. The default is the label."),
+        optional("image", TEXT, "A PNG, JPEG or WebP file under assets/, or on iOS and macOS `symbol:sf/<name>`, in place of the pin and its label."),
+        optional("anchor", TEXT, "The part of the image at the coordinate: `center`, the default, or `bottom`."),
+    ]);
     schema
 }
