@@ -1102,10 +1102,21 @@ class Products(ActivityRepack, AppleSigning, ArchiveIcons, AndroidDebugMetadata,
                         with patch.dict(profile["Entitlements"], {key: value}), \
                              self.assertRaisesRegex(ValueError, f"{container}.*{key}"):
                             grants()
-            for wrong in ([], ["device.cloudkit", shared], ["device.cloudkit iCloud.a iCloud.b"]):
-                config["grants"] = wrong
-                with self.assertRaisesRegex(ValueError, "Approve device.cloudkit once"):
-                    grants()
+            config["grants"] = []
+            with self.assertRaisesRegex(ValueError, "Approve device.cloudkit in app.json"):
+                grants()
+            # `exact check` answers the same cases, in the tests of device.rs.
+            cases = json.loads((worker.ROOT / "plan/analysis/src/cloudkit_grants.json").read_bytes())
+            with patch.dict(profile["Entitlements"], dict.fromkeys((services, containers, environment), "*")):
+                for case in cases:
+                    config["grants"] = case["grants"]
+                    with self.subTest(case=case):
+                        if "refused" in case:
+                            with self.assertRaises(ValueError) as error:
+                                grants()
+                            self.assertIn(case["refused"][0], str(error.exception))
+                        else:
+                            self.assertEqual(grants()[containers], [case["container"] or "iCloud.dev.exact.shop"])
 
     def test_store_checks_declared_apple_purposes_without_a_provider(self):
         root, meta, app, info = self.unsigned_archive()

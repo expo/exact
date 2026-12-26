@@ -25,7 +25,7 @@ mod apple;
 pub use apple::{
     apple_access, apple_provider, check_ios_background, icloud_container, ios_background_audio,
     ios_calls_requested, ios_entitlements, requests_background_audio, signs_entitlements,
-    AppleAccess, AppleAccessError, AppleProvider, LAUNCH,
+    AppleAccess, AppleAccessError, AppleProvider, CLOUDKIT, LAUNCH,
 };
 mod info_keys;
 pub use info_keys::info_keys;

@@ -160,7 +160,9 @@ component App:
     manifest["grants"] = serde_json::json!([
         "device.health-read",
         "device.health-write",
-        "device.photos-add"
+        "device.photos-add",
+        // No module requires it, so its container is not read.
+        "device.cloudkit purpose.sync"
     ]);
     manifest["apple"] = serde_json::json!({"permissions":{
         "NSHealthShareUsageDescription":"Read workouts.",

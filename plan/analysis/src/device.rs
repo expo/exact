@@ -645,11 +645,13 @@ pub const DEVICES: &[Device] = &[
 pub const CLOUDKIT_CONTAINERS: &str = "com.apple.developer.icloud-container-identifiers";
 pub const CLOUDKIT_ENVIRONMENT: &str = "com.apple.developer.icloud-container-environment";
 
-/// The container that grant lines name for CloudKit. `None` stands for `iCloud.<app.id>`.
+/// The container that grant lines name for CloudKit, or an error for each malformed line.
+/// `None` stands for `iCloud.` and the iOS bundle ID.
+/// The store publisher repeats this rule, and both answer `cloudkit_grants.json`.
 pub fn cloudkit_container<'a>(
     lines: impl IntoIterator<Item = &'a str>,
-) -> Result<Option<&'a str>, String> {
-    let mut found = None;
+) -> Result<Option<&'a str>, Vec<String>> {
+    let (mut found, mut errors) = (None, Vec::new());
     for line in lines {
         let mut words = line.split_whitespace();
         if words.next() != Some("device.cloudkit") {
@@ -667,20 +669,25 @@ pub fn cloudkit_container<'a>(
             })
         });
         if !valid || words.next().is_some() {
-            return Err(format!(
-                "`{line}`: write `device.cloudkit`, or `device.cloudkit iCloud.<name>` for a container other than `iCloud.<app.id>`"
+            errors.push(format!(
+                "`{line}`: write `device.cloudkit`, or `device.cloudkit iCloud.<name>` for a container other than `iCloud.<bundle ID>`"
             ));
+            continue;
         }
         if let Some(first) = found.replace(container).filter(|first| *first != container) {
-            let name = |c: Option<&'a str>| c.unwrap_or("iCloud.<app.id>");
-            return Err(format!(
+            let name = |c: Option<&'a str>| c.unwrap_or("iCloud.<bundle ID>");
+            errors.push(format!(
                 "`device.cloudkit` names two containers, `{}` and `{}`: keep one",
                 name(first),
                 name(container)
             ));
         }
     }
-    Ok(found.flatten())
+    if errors.is_empty() {
+        Ok(found.flatten())
+    } else {
+        Err(errors)
+    }
 }
 
 /// One `device.<name> <key>` line.
@@ -722,13 +729,8 @@ pub fn device_grants(spec: &str) -> Result<Vec<DeviceGrant<'_>>, Vec<String>> {
             continue;
         }
         if !device.purpose {
-            let word = if name == "cloudkit" {
-                errors.extend(cloudkit_container(spec.lines()).err());
-                None
-            } else {
-                words.next()
-            };
-            match word {
+            // `cloudkit_container` reads the rest of its lines below.
+            match words.next().filter(|_| name != "cloudkit") {
                 Some(word) => errors.push(format!(
                     "`{line}`: nothing asks the person for `device.{name}`, so its line names no purpose: write `device.{name}` (not `{word}`)"
                 )),
@@ -755,6 +757,7 @@ pub fn device_grants(spec: &str) -> Result<Vec<DeviceGrant<'_>>, Vec<String>> {
             None => grants.push(DeviceGrant { device, purpose }),
         }
     }
+    errors.extend(cloudkit_container(spec.lines()).err().into_iter().flatten());
     for g in &grants {
         if let Some(needed) = g.device.needs {
             if !grants.iter().any(|h| h.device.name == needed) {
@@ -958,33 +961,31 @@ mod tests {
         assert!(errors[0].contains("names no purpose"), "{errors:?}");
     }
 
+    /// The store publisher's tests read the same cases.
     #[test]
-    fn cloudkit_takes_one_container_and_no_purpose() {
-        for (spec, container) in [
-            ("device.cloudkit", None),
-            (
-                "device.cloudkit iCloud.org.example.shared",
-                Some("iCloud.org.example.shared"),
-            ),
-        ] {
-            assert_eq!(cloudkit_container(spec.lines()), Ok(container));
-            let row = device_grants(spec).unwrap()[0].device;
-            assert!(!row.tvos && row.ios.is_empty() && row.web.is_none());
+    fn seeded_cloudkit_takes_one_container_and_reports_each_line_once() {
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("cloudkit_grants.json")).unwrap();
+        for case in cases.as_array().unwrap() {
+            let texts = |key: &str| {
+                let items = case[key].as_array().into_iter().flatten();
+                items.map(|v| v.as_str().unwrap()).collect::<Vec<_>>()
+            };
+            let (lines, refused) = (texts("grants"), texts("refused"));
+            let found = cloudkit_container(lines.iter().copied());
+            if refused.is_empty() {
+                assert_eq!(found, Ok(case["container"].as_str()), "{case}");
+                continue;
+            }
+            let errors = found.unwrap_err();
+            assert_eq!(errors.len(), refused.len(), "{errors:?}");
+            for (error, says) in errors.iter().zip(refused) {
+                assert!(error.contains(says), "{error}");
+            }
+            assert_eq!(device_grants(&lines.join("\n")), Err(errors));
         }
-        for (spec, says) in [
-            ("device.cloudkit purpose.sync", "iCloud.<name>"),
-            ("device.cloudkit iCloud.", "iCloud.<name>"),
-            ("device.cloudkit iCloud.a..b", "iCloud.<name>"),
-            ("device.cloudkit iCloud.a iCloud.b", "iCloud.<name>"),
-            (
-                "device.cloudkit\ndevice.cloudkit iCloud.b",
-                "two containers",
-            ),
-        ] {
-            let error = cloudkit_container(spec.lines()).unwrap_err();
-            assert!(error.contains(says), "{error}");
-            assert!(device_grants(spec).is_err(), "{spec}");
-        }
+        let row = device_grants("device.cloudkit").unwrap()[0].device;
+        assert!(!row.tvos && row.ios.is_empty() && row.web.is_none());
     }
 
     #[test]

@@ -16,8 +16,9 @@ from xml.parsers import expat
 APP = "application-identifier"
 TEAM = "com.apple.developer.team-identifier"
 HEALTH = "com.apple.developer.healthkit"
-ICLOUD = "com.apple.developer.icloud-"
-CONTAINERS = ICLOUD + "container-identifiers"
+SERVICES = "com.apple.developer.icloud-services"
+CONTAINERS = "com.apple.developer.icloud-container-identifiers"
+ENVIRONMENT = "com.apple.developer.icloud-container-environment"
 PREFIX = "$(AppIdentifierPrefix)"
 LIMIT = 2 * 1024 * 1024
 
@@ -129,8 +130,10 @@ def grants(profile, required, device, now):
                     "Enable Sign in with Apple for the App ID. Regenerate the development "
                     f'provisioning profile with {key} = ["Default"] and build again. '
                     "Use --unsigned if this build does not need to sign in.")
-        elif key.startswith(ICLOUD):
-            require(allows(grant, value), field,
+        elif key in (SERVICES, CONTAINERS, ENVIRONMENT):
+            require(strings(required.get(CONTAINERS)), "Entitlements." + CONTAINERS)
+            require((value == "Development" if key == ENVIRONMENT else strings(value))
+                    and allows(grant, value), field,
                     "Turn on iCloud with CloudKit for the App ID, assign it the container "
                     f"{required[CONTAINERS][0]} and regenerate the development profile. "
                     f"It must allow {key} = {json.dumps(value)}.")

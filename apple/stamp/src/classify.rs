@@ -358,8 +358,6 @@ pub(crate) fn classify_and_compile(
     );
     let signs = |grant: &str| grant == APPLE_SIGN_IN || local::signs_entitlements(grant);
     if local && strings(&manifest.json["grants"]).any(signs) {
-        let container = local::icloud_container(&manifest.json)
-            .map_err(|e| StampError::new("stamp.manifest-invalid", e))?;
         for id in packages.values().filter(|id| local::slug(id).is_ok()) {
             let schema = local::interface(req.app_dir, id)
                 .map_err(|e| StampError::new("stamp.compile-failed", e))?;
@@ -373,6 +371,12 @@ pub(crate) fn classify_and_compile(
                 if name == APPLE_SIGN_IN {
                     entitlements.enable_apple_sign_in();
                 } else {
+                    let container = if name == local::CLOUDKIT {
+                        local::icloud_container(&manifest.json)
+                            .map_err(|e| StampError::new("stamp.manifest-invalid", e))?
+                    } else {
+                        None
+                    };
                     let development = development || req.sdk == SdkTarget::Simulator;
                     entitlements.enable_device(name, container.as_deref(), development);
                 }

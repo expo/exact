@@ -3409,8 +3409,9 @@ A Swift provider that uses
 `requires device.cloudkit`, and the app adds `"device.cloudkit"` to `grants`.
 This needs no purpose text. The builder requests the CloudKit
 [service](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.icloud-services)
-and the container `iCloud.<app.id>`. For another container, name it in the
-app's grant:
+and one container. Its name is `iCloud.` and the iOS bundle ID, which is
+`app.id` unless `host.ios.bundleId` names another. For another container, name
+it in the app's grant:
 
 ```json
 {

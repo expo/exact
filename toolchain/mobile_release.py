@@ -584,11 +584,19 @@ def allows(allowed, value):
 
 
 def icloud_container(grants, identifier):
-    lines = {tuple(line.split()) for line in grants if isinstance(line, str)
-             and line.split()[:1] == ["device.cloudkit"]}
-    check(len(lines) == 1 and len(min(lines)) <= 2,
-          "Approve device.cloudkit once in app.json grants or remove the provider and rebuild.")
-    return (*min(lines), "iCloud." + identifier)[1]
+    """The rule of cloudkit_container in plan/analysis/src/device.rs, held to the same cases."""
+    named = set()
+    for line in grants:
+        words = line.split() if isinstance(line, str) else []
+        if words[:1] == ["device.cloudkit"]:
+            name = " ".join(words[1:])
+            check(not name or name.startswith("iCloud.") and re.fullmatch(IOS_IDENTIFIER, name),
+                  f"app.json grants: `{line}`: write `device.cloudkit`, or `device.cloudkit iCloud.<name>` "
+                  "for a container other than `iCloud.<bundle ID>`, and rebuild.")
+            named.add(name)
+    check(named, "Approve device.cloudkit in app.json grants or remove the provider and rebuild.")
+    check(len(named) == 1, "app.json grants: `device.cloudkit` names two containers. Keep one and rebuild.")
+    return named.pop() or "iCloud." + identifier
 
 
 def profile_grants(profile, meta):

@@ -19,7 +19,7 @@ pub struct AppleAccess {
     pub live_activities: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub passkey_domain: Option<String>,
-    /// The CloudKit container that the grant names. Without one it follows the app's ID.
+    /// The CloudKit container that the grant names. Without one it follows the iOS bundle ID.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icloud_container: Option<String>,
     /// iOS `Info.plist` keys set to true. A release pins them through `names`.
@@ -66,7 +66,7 @@ impl From<String> for AppleAccessError {
 
 pub(super) const CALLS: &str = "device.calls";
 pub(super) const PUSH: &str = "device.calls-push";
-pub(super) const CLOUDKIT: &str = "device.cloudkit";
+pub const CLOUDKIT: &str = "device.cloudkit";
 const LIVE_ACTIVITIES: &str = "device.live-activities";
 pub(super) const NO_PUSH: &str =
     "Remove device.calls-push. Exact cannot wake the app for a VoIP push. \
@@ -191,7 +191,7 @@ pub fn ios_entitlements(
 /// The container named by the CloudKit grant in `app.json`.
 pub fn icloud_container(manifest: &Value) -> Result<Option<String>, String> {
     let container = cloudkit_container(grant_lines(manifest))
-        .map_err(|error| format!("app.json grants: {error}"))?;
+        .map_err(|errors| format!("app.json grants: {}", errors.join("; ")))?;
     Ok(container.map(str::to_owned))
 }
 
