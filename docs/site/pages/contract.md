@@ -1290,7 +1290,8 @@ resource feed = articles(cursor ?? 0)
   limit 10
 ```
 
-- Changing another input, such as a search query, clears the pages and starts again at the first page. When a `when` condition turns false, the list clears and waits for the condition to become true again.
+- Changing another argument, such as a search query, clears the pages and starts again at the first page. An answer or a record that the arguments or `next` read counts as a whole: with `articles(floor(latest.revision / 100), cursor)`, every new answer of `latest` starts the list again. Read the value through a derive, as in `derive cutoff = floor(latest.revision / 100)`. Then only a new `cutoff` starts it again.
+- When a `when` condition turns false, the list clears and waits for the condition to become true again. A change that leaves the condition true keeps the pages.
 - If a later page returns the same token that asked for it, the request fails with the code `pagination`.
 - A paginated resource takes no `else`, `with`, `keep` or `for`.
 - A route's screen cannot declare one (`syntax-resource-pages-for`). Declare it in the root component, and pass its pages and actions to the screen as props.
