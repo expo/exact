@@ -459,7 +459,7 @@ fn a_tint_edit_alone_or_with_a_moving_inset_reaches_one_image_frame() {
 fn fixture(image: bool) -> Vec<u8> {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../images/tests/scroll/app.contract");
     let source = std::fs::read_to_string(fixture).unwrap();
-    let image_row = "            image \"symbol:star\" width=16 height=16\n";
+    let image_row = "            image \"symbol:star\" alt=\"\" width=16 height=16\n";
     assert_eq!(source.matches(image_row).count(), 1);
     let source = if image {
         source

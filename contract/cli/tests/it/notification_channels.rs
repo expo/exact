@@ -69,6 +69,31 @@ fn a_literal_channel_is_one_that_the_app_declares() {
 }
 
 #[test]
+fn a_reminder_has_one_time_that_a_clock_shows() {
+    let dir = folder("time");
+    let compile = |call: &str| {
+        write(&dir, "[]", call);
+        contract::compile_path(&dir.join("app.contract"))
+    };
+    for call in [
+        ", at=1800000000000",
+        ", daily=kind",
+        r#", daily="00:00""#,
+        r#", daily="23:59""#,
+    ] {
+        compile(call).unwrap_or_else(|e| panic!("{call}: {e:?}"));
+    }
+    let both = compile(r#", at=1800000000000, daily="08:30""#).unwrap_err();
+    assert!(both.message.contains("not both"), "{both:?}");
+    for time in ["8:30", "24:00", "08:60", "08:30:00", "08.30", "+8:30", ""] {
+        let error = compile(&format!(r#", daily="{time}""#)).unwrap_err();
+        assert!(error.message.contains(r#"as in "08:30""#), "{error:?}");
+        assert_eq!((error.span.line, error.span.col), (6, 44), "{error:?}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn an_android_build_reads_each_channel_and_its_sound() {
     let dir = folder("read");
     fs::write(dir.join("assets/ring.ogg"), "OggS").unwrap();

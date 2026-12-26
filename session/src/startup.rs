@@ -235,7 +235,8 @@ fn process(
     let mut engine = match build.host {
         Some(build) => build(&compiled.plan().encode(), session),
         None => mode.start(&compiled, session),
-    }?;
+    }
+    .map_err(|why| build.refusals(why, &app, compiled.plan(), &map, mode))?;
     if build.offline_images {
         engine.test_offline_images();
     }

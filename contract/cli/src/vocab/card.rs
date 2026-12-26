@@ -216,7 +216,7 @@ pub fn card() -> String {
         out += &format!("{s}\n");
     }
     out += &format!("\n{}\n\n", operations());
-    out += "how (snippets compile)\n";
+    out += "how\n";
     for h in hows() {
         out += &format!("{}: {}\n", h.title, h.rule);
         for line in h.code.lines() {

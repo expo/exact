@@ -69,6 +69,29 @@ pub struct OwnedTextRun {
     /// Points before and after the text, which the padding of the elements around it adds.
     #[cfg(exact_run_room)]
     pub room: [f32; 2],
+    /// The size in 1/64 px and the line height it was authored with, for a paragraph that shrinks.
+    #[cfg(exact_text_fit)]
+    pub own: (i32, crate::style_ir::named::FontStart),
+}
+
+#[cfg(exact_text_fit)]
+impl OwnedTextRun {
+    /// The run in a paragraph whose own size `from` shrank to `to`, both in 1/64 px.
+    pub fn shrunk(&self, to: i32, from: i32) -> Self {
+        let (units, start) = self.own;
+        let size = shrunk_size(units, to, from) as f32 / 64.;
+        Self {
+            size,
+            leading: start.line_height(size),
+            ..self.clone()
+        }
+    }
+}
+
+/// The size of a run where its paragraph shrank from one size to another, in 1/64 px.
+#[cfg(exact_text_fit)]
+pub(super) fn shrunk_size(units: i32, to: i32, from: i32) -> i32 {
+    (i64::from(units) * i64::from(to) / i64::from(from.max(1))) as i32
 }
 
 /// What a point-space host measures: the text, its resolved style and the offered width,

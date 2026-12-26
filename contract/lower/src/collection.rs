@@ -338,7 +338,7 @@ fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<(String, Expr, 
             return None;
         };
         let content = match (name, positional.as_slice()) {
-            ("text", [_]) => true,
+            ("text" | "strong", [_]) => true,
             ("image", [Expr::Str(s, _)]) => s == "symbol:reorder",
             ("image" | "text", _) => false,
             (_, args) => args.is_empty(),
@@ -357,7 +357,7 @@ fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<(String, Expr, 
         let Some((_, [title])) = part(node, "header", &[]) else {
             return false;
         };
-        text(title)
+        text(title) || matches!(part(title, "strong", &[]), Some((_, [])))
     }
     let size = |attrs: &[Attr], name| match literal(attrs, name)?.value {
         Expr::Number(n, _) if n.is_finite() => Some(n),
@@ -367,8 +367,8 @@ fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<(String, Expr, 
     if id.trim().is_empty()
         || size(attrs, "height")? < 44.
         || !matches!(
-            literal(attrs, "listStyle").and_then(string),
-            Some("grouped" | "inset-grouped")
+            crate::grouped::style("list", attrs),
+            Ok(Some("grouped" | "inset-grouped"))
         )
         || attrs.iter().any(|a| {
             a.written

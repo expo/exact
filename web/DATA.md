@@ -439,6 +439,8 @@ With `-exact-block-handles=true` on iOS and macOS, VoiceOver offers both moves a
 
 Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. The field formats up to 64 KiB of UTF-8. The lines after the last one that fits show their source and stay editable. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
 
+A press on the box of a task, or beside it before the words of its first line, ticks or clears it. The field sends one `input` and keeps the focus, the caret and any word being composed. The press is one step of Undo. If the field does not have the focus and the action keeps the edit, a `change` follows at once. A `readonly` or `disabled` field ignores the press. While the field has the focus, a swipe that starts on the box does not scroll. From the keyboard or a screen reader, edit the character between the brackets.
+
 List items hang and nest in this field. It dims each paragraph of a quotation beside a bar for each level, strikes through a done task, shades fenced code and draws a divider as a line. Each paragraph is an element with these attributes, which a style sheet on the page can select:
 
 - `data-exact-line` names the kind: `body`, `h1` to `h6`, `bullet`, `ordered`, `task`, `done`, `rule`, `fence`, `code`, `footnote`, `table`, `embed`, `image` or `video`. A blank line has none.

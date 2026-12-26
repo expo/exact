@@ -165,6 +165,8 @@ than the beta still needs that reason answered.
 
 - **`@exact/passkeys`** (LLP 1133.011, requested 2026-12-25). An app can register a passkey, sign in with it and derive a secret on iOS, macOS, Android 14 and the web. Conditional sign-in, security keys on Apple's systems, `largeBlob` and earlier Android stay out.
 
+- **`@exact/local-network`** (LLP 1133.036, the owner's standing waiver of 2026-12-23 for requested features). A companion app can find its device by the service that it announces on iOS, macOS and Android. Plain HTTP to that device, announcing a service, Linux and Windows stay out.
+
 - **`@exact/dictionary`** (LLP 1172.008.000 §3.7, the owner's standing waiver of 2026-12-23 for requested features). Study cards can check for a definition and show it in the system dictionary on iOS and macOS. Android, the web, Linux and Windows stay out, because they have no system dictionary to open.
 
 - **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit and on the web with MapLibre GL JS. Markers can show pictures of the app and give way to each other. MapKit offers its map types. The owner also released bottom camera padding for MapKit and both web maps.
@@ -419,6 +421,11 @@ than the beta still needs that reason answered.
   host, the fixed-tick input stream, recording and replay, and cancellation when
   the scene loses focus. Games select this per world. The default is one primary
   pointer. UIKit object identities stay on the device.
+
+- **Multi-touch for games on Android and the web** (owner waiver of 2026-12-23 for
+  requested improvements, LLP 1225.004 D2). A world or page opts in and receives up
+  to sixteen contacts, each in its own slot. The default stays one pointer. Other
+  hosts refuse the opt-in.
 
 - **Declared web SSE and selected Markdown replies** (2026-12-13, LLP 1016.000 and
   LLP 1264.002 D4). The project owner pulled declared streaming HTTP into beta.

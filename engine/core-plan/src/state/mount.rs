@@ -101,6 +101,13 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
             enable(core, insets);
         }
     }
+    #[cfg(exact_theme_modes)]
+    {
+        let parse = links.styles.map(|unit| unit.parse);
+        core.link_modes(crate::theme::in_batch(&links, p, || {
+            crate::modes::open(p, parse, 0)
+        }));
+    }
     if let Some(resolve) = links.styles.and_then(|s| s.font_math) {
         core.link_font_calculations(resolve, viewport_sample.points);
     }
@@ -983,7 +990,9 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         }
         if p.router.is_some()
             && (used.contains_key("prop.navigationPresentation")
-                || !p.route_splits.is_empty() && used.contains_key("prop.navigationSplit"))
+                || !p.route_splits.is_empty()
+                    && used.contains_key("prop.navigationSplit")
+                    && splits::asks_width(p))
         {
             state.split_saved_styles.requests = Some(Default::default());
         }

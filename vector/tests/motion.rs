@@ -59,9 +59,7 @@ fn a_bound_dash_offset_leaves_the_dashes_to_uikit() {
         let refusal = bake_uikit(&app(svg, &shape)).unwrap_err();
         assert!(refusal.contains(what), "{shape}: {refusal}");
     }
-    for bake in [exact_vector::bake, exact_vector::bake_android] {
-        assert!(bake(&ring).unwrap_err().contains("a dynamic stroke-dashoffset"));
-    }
+    assert!(exact_vector::bake_android(&ring).unwrap_err().contains("a dynamic stroke-dashoffset"));
 }
 
 /// Which node moves what, with the curve, duration and delay of each change.

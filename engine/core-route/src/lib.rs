@@ -17,7 +17,7 @@ pub use exact_route::{
     active_split_layout, back, compute_column_rects, encode_uri_component, go, open,
     project_stacks_for_viewport, project_stacks_with_presentation_requests, replace_entity, reset,
     top, ActiveSplitLayout, ColumnRect, Entry, HingeRect, PaneRequest, ProjectedVisit, Router,
-    SplitPanes, SplitSpec, StackPresentation, Table, ViewportGeometry, WidthClass,
+    SplitPanes, SplitSpec, StackPresentation, Table, ViewportGeometry, WidthClass, PANES,
     PLACEHOLDER_VISIT_BIT,
 };
 use exact_route::{loc, Tab};

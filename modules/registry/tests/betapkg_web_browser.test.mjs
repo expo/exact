@@ -404,6 +404,113 @@ component App:
   }
 }, 60000);
 
+for (const engine of ["chromium", "firefox", "webkit"]) test(`a package call that waits for a person holds no other package's call in ${engine}`, async () => {
+  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
+  const app = mkdtempSync(join(tmpdir(), "exact-waiting-calls-"));
+  const browser = await suiteBrowser(engine);
+  try {
+    writeFileSync(join(app, "app.json"), JSON.stringify({
+      app: {id: "dev.exact.waiting", name: "Waiting"},
+      packages: ["clipboard", "device", "media", "notifications", "photos"].map(name => "@exact/" + name),
+      grants: ["clipboard.read", "clipboard.write", "media.camera", "media.microphone", "notifications.deliver"],
+    }));
+    writeFileSync(join(app, "app.contract"), `use readText, writeText, ClipboardText from "@exact/clipboard"
+use getInfo, DeviceInfo from "@exact/device"
+use startAudioRecording, stopAudioRecording, takePhoto, RecordingOutput from "@exact/media"
+use scheduleLocal from "@exact/notifications"
+use pickMedia, PhotoAsset from "@exact/photos"
+component App:
+  mutation info as shape DeviceInfo
+  mutation pasted as shape ClipboardText
+  mutation clip as shape RecordingOutput
+  mutation photo as shape string
+  mutation picked as shape PhotoAsset[]
+  action read:
+    send info = getInfo()
+  action clear:
+    info = none
+  action paste:
+    writeText(text="copied")
+    send pasted = readText()
+  action record:
+    startAudioRecording()
+  action stop:
+    send clip = stopAudioRecording()
+  action shoot:
+    send photo = takePhoto()
+  action pick:
+    send picked = pickMedia()
+  action remind:
+    scheduleLocal(id="review", title="Read", requestPermission=true)
+  view:
+    column:
+      button "Read" press=read
+      button "Clear" press=clear
+      button "clipboard" press=paste
+      button "microphone" press=record
+      button "Stop" press=stop
+      button "camera" press=shoot
+      button "picker" press=pick
+      button "notifications" press=remind
+      text (match info { case some(_) => "read", case none => "none" }) testId="info"
+      text (match clip { case some(c) => \`clip \${c.durationMs}\`, case none => "none" }) testId="clip"
+      text (failed(photo) || failed(picked) ? "failed" : "well") testId="calls"
+`);
+    const site = join(app, "site");
+    const built = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"], {cwd: ROOT});
+    expect(built.exitCode, built.stdout.toString()).toBe(0);
+    writeFileSync(site + ".json", built.stdout);
+    await withStaticHandler(site, async origin => {
+      const page = await browser.newPage();
+      await page.addInitScript(() => {
+        // Nobody answers what the browser asks.
+        window.asked = [];
+        const ask = what => { window.asked.push(what); return new Promise(() => {}); };
+        const set = (name, value) => Object.defineProperty(navigator, name, {value, configurable: true});
+        set("clipboard", {
+          readText: () => ask("clipboard"),
+          writeText: () => new Promise(done => setTimeout(done, 50)).then(() => { window.asked.push("copy"); }),
+        });
+        set("mediaDevices", {getUserMedia: ({video}) => ask(video ? "camera" : "microphone")});
+        window.MediaRecorder ??= class {};
+        window.Notification = class {
+          static permission = "default";
+          static requestPermission() { return ask("notifications"); }
+        };
+        HTMLInputElement.prototype.showPicker = () => { ask("picker"); };
+      });
+      await page.goto(origin);
+      const press = name => page.getByRole("button", {name, exact: true}).click();
+      const shows = (id, text) => page.getByTestId(id).filter({hasText: text}).waitFor({timeout: 5000});
+      const asked = list => page.waitForFunction(list => window.asked.join() === list, list.join(), {timeout: 5000});
+      const waiting = ["clipboard", "microphone", "camera", "picker", "notifications"];
+      for (const [i, name] of waiting.entries()) {
+        await press("Clear");
+        await shows("info", "none");
+        await press(name);
+        await asked(["copy", ...waiting.slice(0, i + 1)]);
+        await press("Read");
+        await shows("info", "read");
+      }
+      // A second press replaces the call and asks again.
+      for (const name of ["camera", "picker"]) {
+        await press(name);
+        await asked(["copy", ...waiting, ...(name === "camera" ? ["camera"] : ["camera", "picker"])]);
+      }
+      await shows("calls", "well");
+      // A recording that has not opened the microphone ends without a file, and the next one can start.
+      await press("Stop");
+      await shows("clip", "clip 0");
+      await press("microphone");
+      await asked(["copy", ...waiting, "camera", "picker", "microphone"]);
+      await page.close();
+    });
+  } finally {
+    await browser.close();
+    rmSync(app, {recursive: true, force: true});
+  }
+}, 60000);
+
 test("a published app makes a passkey, signs in with it and keeps the derived value from its server", async () => {
   const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
   const app = mkdtempSync(join(tmpdir(), "exact-passkeys-"));
@@ -666,9 +773,9 @@ export function implementation({storage}) {
   }
 }, 30000);
 
-test("published sign-in passes each configured client ID to its browser SDK", async () => {
+for (const engine of ["chromium", "firefox", "webkit"]) test(`published sign-in passes each configured client ID to its browser SDK in ${engine}`, async () => {
   const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
-  const browser = await suiteBrowser();
+  const browser = await suiteBrowser(engine);
   const app = mkdtempSync(join(tmpdir(), "exact-published-sign-in-"));
   const site = join(app, "site");
   const apple = "dev.example.notes", google = "notes.apps.googleusercontent.com";
@@ -933,15 +1040,16 @@ test("the published meter shows 28 bars from one microphone and resets on stop",
               if (value > 0) controller.abort();
             }).catch(error => error.message);
             await host.call("media", "startAudioRecording");
+            const dropped = await host.call("media", "stopAudioRecording", [], AbortSignal.abort()).catch(error => error.message);
             const ended = await levels;
             const live = window.track.readyState;
             await host.call("media", "stopAudioRecording");
-            return [ended, live, window.track.readyState];
+            return [dropped, ended, live, window.track.readyState];
           } finally {
             host.destroy();
           }
         }, scripts);
-        expect(result).toEqual(["module-cancelled", "live", "ended"]);
+        expect(result).toEqual(["Cancelled", "module-cancelled", "live", "ended"]);
         const runtime = readFileSync(scriptIn(site, "exact-modules.*.mjs"), "utf8");
         for (const helper of ["function pinned", "function $href", "function mapFields", "unknown view command"])
           expect(runtime).not.toContain(helper);
@@ -1077,9 +1185,11 @@ test("published web push registers on demand and forwards receipt and click", as
         };
         const sub = {
           endpoint: "https://push.example/alerts", keys: {auth: "auth", p256dh: "key"},
-          async unsubscribe() { window.stopped = true; return true; },
+          async unsubscribe() { window.calls.push("off"); return true; },
         };
+        window.calls = [];
         PushManager.prototype.subscribe = async function (options) {
+          window.calls.push("on");
           window.subscriptionOptions = options;
           return sub;
         };
@@ -1129,12 +1239,44 @@ test("published web push registers on demand and forwards receipt and click", as
       const runtime = readFileSync(scriptIn(site, "exact-modules.*.mjs"), "utf8");
       expect(runtime).not.toContain('"types":{"PushEvent"');
       await page.getByText("Stop alerts").click();
-      await page.waitForFunction(() => window.stopped);
+      await page.waitForFunction(() => window.calls.join() === "on,off");
+      // Push stays off when the person turns it off while the browser still asks.
+      await page.evaluate(() => {
+        window.permission = "default";
+        window.calls = [];
+        Notification.requestPermission = () => new Promise(resolve => { window.answer = resolve; });
+      });
+      await enable.click();
+      await page.waitForFunction(() => window.answer);
+      await page.getByText("Stop alerts").click();
+      await page.evaluate(async () => {
+        // A call that did not wait for its turn would be done after its own look at the workers.
+        await navigator.serviceWorker.getRegistrations();
+        window.permission = "granted";
+        window.answer("granted");
+      });
+      await page.waitForFunction(() => window.calls.length === 2);
+      expect(await page.evaluate(() => window.calls)).toEqual(["on", "off"]);
       const push = scriptIn(site, "exact-pkg/notifications/*/push.mjs").slice(site.length);
       expect(await page.evaluate(async ([key, push]) => {
         const {implementation} = await import(push);
         const adapter = implementation({config: {"web.vapidPublicKey": key}});
         const token = JSON.parse((await adapter.subscribePush()).token);
+        // One call is cancelled while the browser asks, the other while it waits for its turn.
+        window.permission = "default";
+        window.calls = [];
+        Object.defineProperty(navigator, "userActivation", {value: {isActive: true}});
+        let prompts = 0;
+        const calls = new AbortController(), asked = new Promise(started => {
+          Notification.requestPermission = () => prompts++ ? "default" : new Promise(started);
+        });
+        const cancelled = [0, 1].map(() => adapter.subscribePush({}, calls.signal).catch(error => error.code));
+        const answer = await asked;
+        calls.abort();
+        // The person dismisses the question. Nothing may ask it again.
+        answer("default");
+        const ended = [...await Promise.all(cancelled), prompts, window.calls.length];
+        window.permission = "granted";
         const workers = navigator.serviceWorker;
         const [own] = await workers.getRegistrations();
         workers.getRegistrations = async () => [
@@ -1149,10 +1291,10 @@ test("published web push registers on demand and forwards receipt and click", as
         const sender = new BroadcastChannel(own.active.scriptURL);
         sender.postMessage("after destroy");
         sender.close();
-        return {token, occupied, unavailable, done: (await read).done};
+        return {token, ended, occupied, unavailable, done: (await read).done};
       }, [key, push])).toEqual({
         token: {endpoint: "https://push.example/alerts", keys: {auth: "auth", p256dh: "key"}},
-        occupied: "Unavailable", unavailable: "Unavailable", done: true,
+        ended: ["Cancelled", "Cancelled", 1, 0], occupied: "Unavailable", unavailable: "Unavailable", done: true,
       });
       await page.close();
     });

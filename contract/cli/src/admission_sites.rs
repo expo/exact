@@ -88,7 +88,7 @@ fn heard_keys(plan: &Plan) -> BTreeSet<HandlersId> {
     let mounts = exact_core_plan::Mounts::new(plan, &mut index);
     let bubbling = exact_core_plan::bubbling_keys(plan);
     let mut heard = BTreeSet::new();
-    for surface in exact_core_plan::key_surfaces(plan) {
+    for surface in exact_core_plan::key_surfaces(plan, &[EventKind::Key]) {
         let around = mounts.ancestors(&surface);
         let mut bubbles = true;
         for node in [surface]
@@ -222,6 +222,55 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
         Some(refusal.into())
     };
     plan.nodes.iter().enumerate().filter_map(refusal).collect()
+}
+
+/// A button in the menu bar or the tray has no place in a window that these rows could change.
+fn status_place_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    use exact_core_plan::{native_tables::binding_uses_menu_placement, node_bindings, BindingKey};
+    const MOVES: [(StyleId, &str); 9] = [
+        (StyleId::PositionType, "position"),
+        (StyleId::Top, "top"),
+        (StyleId::Right, "right"),
+        (StyleId::Bottom, "bottom"),
+        (StyleId::Left, "left"),
+        (StyleId::InsetBlockStart, "inset-block-start"),
+        (StyleId::InsetBlockEnd, "inset-block-end"),
+        (StyleId::InsetInlineStart, "inset-inline-start"),
+        (StyleId::InsetInlineEnd, "inset-inline-end"),
+    ];
+    let place = match target {
+        "macos" => "the menu bar",
+        "linux" | "windows" => "the tray",
+        _ => return Vec::new(),
+    };
+    let mut errors = Vec::new();
+    for (index, node) in plan.nodes.iter().enumerate() {
+        let mut bindings = node_bindings(plan, &node);
+        if !bindings.any(|b| binding_uses_menu_placement(plan, &b, "status")) {
+            continue;
+        }
+        let mut places: Vec<(Option<Span>, &str)> = Vec::new();
+        for (row, name) in MOVES {
+            if !node_bindings(plan, &node).any(|b| b.is_style(row)) {
+                continue;
+            }
+            let source = map.and_then(|m| m.binding_source(index, BindingKind::Style, row as u16));
+            let span = source.map(|(_, span)| span);
+            match places.last_mut() {
+                // One `inset` sets all four sides.
+                Some((at, said)) if span.is_some() && *at == span => *said = "inset",
+                _ => places.push((span, name)),
+            }
+        }
+        errors.extend(places.into_iter().map(|(span, name)| {
+            CompileError::from(contract_lower::LowerError {
+                id: "lower-attr-value",
+                span: span.unwrap_or_default(),
+                message: format!("`{target}` shows a button with `-exact-menu=\"status\"` in {place}, and it takes no room in a window. Remove `{name}`, or remove `-exact-menu` to place the button in the window."),
+            })
+        }));
+    }
+    errors
 }
 
 fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
@@ -439,8 +488,25 @@ pub(crate) fn check_saved_host_support(
     errors.extend(middle_ellipsis_refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
     errors.extend(value_refusals(plan, target, None));
+    errors.extend(status_place_refusals(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
+    }
+    // Only the rows that Contract writes name a look: an app's own text can hold any words. A list
+    // that takes no row from its word, as `readable` never does, leaves no trace.
+    let sheet: BTreeSet<_> = (plan.bindings.iter())
+        .filter(|b| b.kind == BindingKind::Style && !b.written)
+        .flat_map(|b| exact_plan::bytecode::instructions_of(plan.read_code_at(b.expr).0).flatten())
+        .filter(|op| op.op == Opcode::Str)
+        .map(|op| plan.str(StrId(op.args[0] as u32)))
+        .collect();
+    for (word, metric) in [
+        ("compact", "-exact-grouped-compact-"),
+        ("strong", "-exact-grouped-heading-"),
+    ] {
+        if sheet.iter().any(|s| s.starts_with(metric)) {
+            errors.extend(list_look_error(target, word, Span::default()));
+        }
     }
     if target != "web" && crate::has_mounted_reorder(plan) {
         errors.push(crate::collection::grid_refusal(target, Span::default()).into());
@@ -480,6 +546,22 @@ fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
         message: format!("`-exact-system` is the distance that SwiftUI puts between views, and `{target}` has none. Write a number or a token of the app's design: `gap=\"space.sm\" padding=\"space.md\"`."),
         span,
     }.into())
+}
+
+/// A look of a grouped list that the platform has and Exact does not draw there.
+fn list_look_error(target: &str, word: &str, span: Span) -> Option<CompileError> {
+    let (look, remedy) = match (word, target) {
+        ("compact", "ios") => ("the `compact` spacing of a `listStyle`", "Remove `compact`. For less space now, set `margin-top` and `margin-bottom` on the sections."),
+        ("readable", "ios") => ("the `readable` margins of a `listStyle`", "Remove `readable`. For those margins now, pad each row and header by the `readableContentGuide` of `exactGeometry`."),
+        ("strong", "ios" | "macos") => ("the prominent heading of a section, a `strong` in its `header`,", "Write a `text` there. For a larger one now, set `font-size=\"-exact-title3\"` on the `header`."),
+        _ => return None,
+    };
+    let error = contract_lower::LowerError {
+        id: "lower-grouped-list",
+        message: format!("`{target}` does not draw {look} yet. {remedy}"),
+        span,
+    };
+    Some(error.into())
 }
 
 fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
@@ -546,6 +628,7 @@ impl SourceMap {
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         errors.extend(value_refusals(full, target, Some(map)));
+        errors.extend(status_place_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
@@ -569,11 +652,20 @@ impl SourceMap {
                 Plan::SPLIT_REMEDY.into(),
             ));
         }
+        if let Some((name, span)) = &sites.pane_choice {
+            let name = format!("`{name}`");
+            errors.extend(crate::module_targets::pane_choice_refusal(
+                target, &name, *span,
+            ));
+        }
         if let Some(span) = sites
             .list_selection
             .filter(|_| !crate::module_targets::can_select_rows(target))
         {
             errors.push(crate::module_targets::list_selection_refusal(target, span));
+        }
+        for (word, &span) in &sites.list_looks {
+            errors.extend(list_look_error(target, word, span));
         }
         for only in &crate::module_targets::APPLE_ONLY {
             errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));
@@ -689,6 +781,13 @@ impl SourceMap {
             errors.push(refusal(
                 "lower-atom-field", span,
                 format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source, or target web, iOS, macOS or Android."),
+            ));
+        }
+        if let Some(span) = sites.input_decorations.filter(|_| target == "ios") {
+            errors.push(refusal(
+                "lower-decoration-field",
+                span,
+                "`ios` paints `decorations` in a plain `textarea`, not in an `input`. Use a `textarea`, or remove `decorations` to keep the plain field. The web and Android paint both.".into(),
             ));
         }
         for (tag, uses) in &sites.svg_filters {

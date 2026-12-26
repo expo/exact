@@ -14,6 +14,15 @@ fn lit(value: &str) -> Expr {
 }
 
 #[test]
+fn a_class_choice_agrees_on_a_list_style_with_its_words() {
+    let arm = |style: &str| [attr("listStyle", lit(style))];
+    let agree = |a: &str, b: &str| crate::grouped::grouped_choice(&[], &arm(a), &arm(b)).unwrap();
+    assert!(agree("grouped compact", "grouped compact"));
+    assert!(!agree("grouped compact", "grouped"));
+    assert!(!agree("plain", "plain readable"));
+}
+
+#[test]
 fn default_axes_follows_computed_vertical_overflow() {
     let cond = Expr::Ident("wide".into(), Span::default());
     let both_clipped = Expr::Ternary(
