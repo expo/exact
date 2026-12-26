@@ -527,8 +527,12 @@ final class Observe: XCTestCase {
 
     // The first mark stands above the card. The second one is in the card and moves with it.
     let finger = CGPoint(x: card.midX, y: card.midY)
-    let holds: [([CGFloat], Double)] = [([], 0), ([100], 0.48), ([100, 0], 0), ([-100], 0)]
-    for (stops, opacity) in holds {
+    // The card starts 4 points behind the finger and takes a fifth of the way past its knee.
+    let holds: [(stops: [CGFloat], card: CGFloat, opacity: Double, presses: Double)] = [
+      ([], 0, 0, 1), ([36], 32, 0.5, 1), ([100], 70, 1, 0), ([100, 0], 0, 0, 0),
+      ([-100], -70, 0, 0),
+    ]
+    for (stops, moved, opacity, presses) in holds {
       let held = stops.last ?? 0
       var picture: XCUIScreenshot?
       let taken = DispatchSemaphore(value: 0)
@@ -544,13 +548,13 @@ final class Observe: XCTestCase {
       try touches([[(finger, 0)] + there + [(last, 3), (lift, 3.4)]])
       XCTAssertEqual(taken.wait(timeout: .now() + 5), .success)
       for spot in [
-        CGPoint(x: 30, y: card.minY - 30), CGPoint(x: max(5, 30 + held), y: card.maxY + 30),
+        CGPoint(x: 30, y: card.minY - 30), CGPoint(x: max(5, 30 + moved), y: card.maxY + 30),
       ] {
         let color = try pixel(spot, of: XCTUnwrap(picture))
         XCTAssertEqual(
           1 - Double(color[0]) / 255, opacity, accuracy: 0.06, "mark at \(spot) held at \(stops)")
       }
-      expect("held at \(stops)", [stops.isEmpty ? 1 : 0, 0, 0])
+      expect("held at \(stops)", [presses, 0, 0])
     }
   }
 
