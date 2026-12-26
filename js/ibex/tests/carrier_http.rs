@@ -14,6 +14,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[cfg(unix)]
+#[path = "carrier_http/download.rs"]
+mod download;
+#[cfg(unix)]
 #[path = "carrier_http/upload.rs"]
 mod upload;
 

@@ -947,8 +947,7 @@ impl ModuleSchema {
                 });
             }
             if op.read_only
-                && (self.kind != ModuleKind::AppLocal
-                    || op.result == TypeRef::Unit
+                && (op.result == TypeRef::Unit
                     || op.requires_user_activation
                     || op.requires_foreground
                     || op.durable.is_some())
@@ -956,7 +955,7 @@ impl ModuleSchema {
                 errors.push(SchemaError {
                     code: "module.schema.read",
                     path: format!("operations.{}", op.name),
-                    message: "a read must be a repeatable local call with a non-unit result".into(),
+                    message: "a read must be a repeatable call with a non-unit result".into(),
                     fix: "return a value or declare an async or present operation".into(),
                 });
             }

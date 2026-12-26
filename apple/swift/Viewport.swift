@@ -273,12 +273,11 @@ import UIKit
     // UIKit can clamp the offset as soon as the document shrinks. Record
     // edge attachment against the old extent, before assigning contentSize.
     struct Position {
-      var offset: CGPoint
-      let leading: CGPoint
-      let size: CGSize
-      let height, frameY: CGFloat
-      let atBottom, sameCardsAtEnd: Bool
-      var top, bottom, left, right: Bool
+      var offset, leading: CGPoint
+      var size: CGSize
+      var height, frameY: CGFloat
+      let atBottom: Bool
+      var top, bottom, left, right, sameCardsAtEnd: Bool
       @MainActor init(
         _ scroll: UIScrollView, sameChildren: Bool = false, destination: CGPoint? = nil
       ) {
@@ -302,17 +301,9 @@ import UIKit
       // UIKit may already have moved both axes. Keep the original reading
       // on the untouched axis, including its attachment to an edge.
       init(horizontal x: Self, vertical y: Self) {
-        offset = CGPoint(x: x.offset.x, y: y.offset.y)
-        leading = CGPoint(x: x.leading.x, y: y.leading.y)
-        size = CGSize(width: x.size.width, height: y.size.height)
-        height = y.height
-        frameY = y.frameY
-        atBottom = y.atBottom
-        top = y.top
-        bottom = y.bottom
-        left = x.left
-        right = x.right
-        sameCardsAtEnd = x.sameCardsAtEnd
+        self = y
+        (offset.x, leading.x, size.width) = (x.offset.x, x.leading.x, x.size.width)
+        (left, right, sameCardsAtEnd) = (x.left, x.right, x.sameCardsAtEnd)
       }
     }
     struct Policy: Equatable {

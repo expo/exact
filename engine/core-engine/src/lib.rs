@@ -79,7 +79,7 @@ pub mod ibex_carrier;
 #[cfg(not(exact_core_no_std))]
 mod image_sizes;
 #[cfg(not(exact_core_no_std))]
-pub use image_sizes::{ImageNodeRow, VectorNodeRow};
+pub use image_sizes::{CaptionAxis, ImageNodeRow, VectorNodeRow};
 #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
 pub mod drag;
 #[cfg(any(exact_native, all(feature = "form-controls", not(exact_core_no_std))))]
@@ -189,6 +189,8 @@ pub mod terminal_height;
 #[cfg(not(exact_core_no_std))]
 pub mod terminal_menus;
 #[cfg(not(exact_core_no_std))]
+mod terminal_motion;
+#[cfg(not(exact_core_no_std))]
 mod terminal_reload;
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::CarryReport;
@@ -199,6 +201,8 @@ pub use terminal_companion::{
 };
 #[cfg(all(feature = "desktop-audio", not(exact_core_no_std)))]
 pub use terminal_companion::{AudioEvent, AudioTrack};
+#[cfg(not(exact_core_no_std))]
+pub use terminal_motion::MotionStyle;
 
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use exact_core::layout_seam::{Constraints, LayoutRefusalKey, LayoutRetirement, SessionInputs};
@@ -1088,14 +1092,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-        let origin = if !cfg!(exact_host_appkit)
-            && queued.captured
-            && queued.order == clock_arm::PostedOrder::Arrival
-            && !self.plan.modules.is_empty()
-        {
-            self.person_behind(input)
-        } else {
-            None
+        let origin = {
+            // AppKit itself says whether a person is behind a call. It needs only the element.
+            let person = cfg!(exact_host_appkit)
+                || queued.captured && queued.order == clock_arm::PostedOrder::Arrival;
+            (person && !self.plan.modules.is_empty())
+                .then(|| self.person_behind(input))
+                .flatten()
         };
         #[cfg(all(exact_native, feature = "app-modules", exact_names_issuers))]
         let issuer = self.issuing_action(input);

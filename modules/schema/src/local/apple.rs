@@ -586,6 +586,7 @@ pub fn apple_provider(
         (schema, folder, sources)
     } else if let package @ (contacts::PACKAGE_ID
     | device::PACKAGE_ID
+    | dictionary::PACKAGE_ID
     | local_auth::PACKAGE_ID
     | location::PACKAGE_ID
     | passkeys::PACKAGE_ID) = provider_interface(id)
@@ -593,6 +594,7 @@ pub fn apple_provider(
         let schema = match package {
             contacts::PACKAGE_ID => contacts_provider(plan, id, contacts_schema()),
             device::PACKAGE_ID => device_provider(plan, id, device_schema()),
+            dictionary::PACKAGE_ID => dictionary_provider(plan, id),
             local_auth::PACKAGE_ID => local_auth_provider(plan, id, local_auth_schema()),
             location::PACKAGE_ID => location_provider(plan, id, location_schema()),
             _ => passkeys_provider(plan, id, passkeys_schema()),
@@ -603,6 +605,12 @@ pub fn apple_provider(
             .adapter_sources(target)
             .ok_or_else(|| format!("No {name} provider for {}", target.as_str()))?;
         let sources = paths.iter().map(|path| folder.join(path)).collect();
+        (schema, folder, sources)
+    } else if target == Target::Ios && id == SCANNER_PROVIDER {
+        let schema = scanner::linked(plan)?;
+        let folder = root.join("modules/packages/barcode-scanner");
+        let sources = scanner::sources(&schema);
+        let sources = sources.into_iter().map(|name| folder.join(name)).collect();
         (schema, folder, sources)
     } else if matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == translation::PACKAGE_ID
@@ -654,11 +662,6 @@ pub fn apple_provider(
             (
                 webview::provider(plan, target)?,
                 root.join("modules/packages/webview"),
-            )
-        } else if id == SCANNER_PROVIDER {
-            (
-                scanner::provider(plan, target)?,
-                root.join("modules/packages/barcode-scanner"),
             )
         } else if id == MAPS_PROVIDER {
             use sha2::{Digest, Sha256};

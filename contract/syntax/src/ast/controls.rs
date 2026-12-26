@@ -174,7 +174,9 @@ pub fn stepper(attrs: &[Attr]) -> Option<&Attr> {
 /// events still report the source text (LLP 1045 D6).
 pub fn payload_control(tag: &str, attrs: &[Attr]) -> Option<&'static str> {
     match tag {
-        "iframe" => Some("iframe"), // its `navigate=` is the guest's (LLP 1020.002 D2)
+        // Its `navigate=` is the guest's (LLP 1020.002 D2), and so is a `message=` with origins.
+        "iframe" if attrs.iter().any(|a| a.name == "messageOrigins") => Some("iframe origins"),
+        "iframe" => Some("iframe"),
         "image" => Some("image"),
         "button" => (attrs.iter().rev().find(|a| a.name == "-exact-menu"))
             .filter(|a| matches!(&a.value, Expr::Str(menu, _) if menu == "selection"))

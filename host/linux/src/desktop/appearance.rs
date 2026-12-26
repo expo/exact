@@ -7,6 +7,8 @@ use gtk4::{gio, glib, prelude::*, Settings, Window};
 pub(super) struct System {
     pub dark: bool,
     pub accent: Option<u32>,
+    /// The person turned the desktop's animations off.
+    pub reduced: bool,
 }
 
 pub(super) fn resolve(preference: u8, system: System) -> Palette {
@@ -48,7 +50,7 @@ fn dark(gtk: &Settings, desktop: Option<&gio::Settings>) -> bool {
 
 pub(super) struct Watch {
     gtk: Settings,
-    signals: Option<[glib::SignalHandlerId; 2]>,
+    signals: Option<[glib::SignalHandlerId; 3]>,
     desktop: Option<(gio::Settings, glib::SignalHandlerId)>,
 }
 
@@ -66,6 +68,7 @@ fn read(window: &Window, desktop: Option<&gio::Settings>) -> System {
     System {
         dark: dark(&window.settings(), desktop),
         accent,
+        reduced: !window.settings().is_gtk_enable_animations(),
     }
 }
 
@@ -92,6 +95,7 @@ impl Watch {
             move |_: &Settings| changed(os.as_ref())
         };
         let theme = gtk.connect_gtk_theme_name_notify(update.clone());
+        let moves = gtk.connect_gtk_enable_animations_notify(update.clone());
         let prefer = gtk.connect_gtk_application_prefer_dark_theme_notify(update);
         let desktop = desktop.map(|os| {
             let id = os.connect_changed(Some("color-scheme"), move |os, _| changed(Some(os)));
@@ -103,7 +107,7 @@ impl Watch {
         }
         Self {
             gtk,
-            signals: Some([theme, prefer]),
+            signals: Some([theme, moves, prefer]),
             desktop,
         }
     }
