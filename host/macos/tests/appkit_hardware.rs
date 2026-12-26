@@ -258,7 +258,10 @@ fn appkit_reports_title_and_toolbar_bands_at_fixed_size() {
         include_str!("../swift/ViewInsets.swift"),
         include_str!("Viewport.swift"),
     ]);
-    let leaked = source.replace(", window.contentView === view", "");
+    let leaked = source.replace(
+        "window.contentView === view || pageBesideSidebar(window) === view",
+        "true",
+    );
     assert_ne!(leaked, source);
     let result = Command::new("xcrun")
         .args(["swift", "-e", &leaked])
