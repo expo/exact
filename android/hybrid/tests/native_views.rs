@@ -1432,6 +1432,15 @@ fn build_script_uses_positional_args_for_all_optional_kotlin_sources_and_stub_om
         let entry = format!("\"$has_{flag}:{source}\"");
         assert!(build_sh.contains(&entry), "build.sh misses {source}");
     }
+    let activity =
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactActivity.kt"))
+            .unwrap();
+    let (_, acknowledged) = activity.split_once("Native.acknowledgeDelta(").unwrap();
+    let (before_the_next_update, _) = acknowledged.split_once("drainOwner(").unwrap();
+    assert!(
+        before_the_next_update.contains("nativeViewHost?.sendWaitingSizes(cur, rev)"),
+        "a size that waited goes to the engine before the next update starts"
+    );
     let stub = std::fs::read_to_string(
         root.join("app/src/main/java/exact/android/ExactNativeViewHostStub.kt"),
     )
