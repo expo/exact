@@ -17,6 +17,11 @@ impl Catalogue {
         self != Self::Android
     }
 
+    /// Whether the host copies a shape for each item of a loop.
+    fn draws_loops(self) -> bool {
+        matches!(self, Self::Appkit | Self::Uikit)
+    }
+
     /// Whether the host cuts the dashes of a literal shape into its outline.
     fn cuts_dashes(self) -> bool {
         matches!(self, Self::Appkit | Self::Uikit)
@@ -64,6 +69,12 @@ pub fn has_live_dashes(plan: &exact_plan::Plan) -> bool {
     records.iter().any(|r| !r.record.live_dashes().is_empty())
 }
 
+/// Whether a drawing on an Apple host has a loop.
+pub fn has_loops(plan: &exact_plan::Plan) -> bool {
+    let (records, _) = lower::lower_catalogue_inner::<false>(plan, None, Catalogue::Uikit);
+    records.iter().any(|r| !r.parts.is_empty())
+}
+
 /// App-owned catalogue: entry count, then (site, byte count, bytes).
 /// A zero byte count names an earlier site instead. Paint row sites are relative to the root.
 /// Refusals are collected before any bytes are published.
@@ -88,11 +99,15 @@ fn bake_catalogue(plan: &exact_plan::Plan, catalogue: Catalogue) -> Result<Vec<u
         for row in &mut r.record.rows {
             row.site -= r.site;
         }
+        for part in &mut r.parts {
+            part.site -= r.site;
+        }
         record::try_encode_into(&r.record, &mut scratch)
             .and_then(|()| record::append_clips(&mut scratch, &r.clips))
             .and_then(|()| record::append_gradients(&mut scratch, &r.gradients))
             .and_then(|()| record::append_motions(&mut scratch, &r.motions))
             .and_then(|()| record::append_path_lengths(&mut scratch, &r.path_lengths))
+            .and_then(|()| record::append_parts(&mut scratch, &r.parts))
             .map_err(|error| format!("svg plan node {}: {error}", r.site))?;
         bytes.extend_from_slice(&r.site.to_le_bytes());
         let hash = buckets.hasher().hash_one(&scratch);

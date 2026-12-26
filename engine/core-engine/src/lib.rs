@@ -54,9 +54,11 @@ mod development;
 mod dialogs;
 #[cfg(not(exact_core_no_std))]
 pub use clock_arm::PostedInputs;
+#[cfg(any(exact_engine_development, exact_event_streams))]
+pub use data::events::{StreamCommand, StreamInput, StreamTurn};
 #[cfg(exact_engine_development)]
 pub use development::{
-    Compiled, Declaration, Detail, Exclusion, Place, SelectionMount, SourceSites, TestStream,
+    Compiled, Declaration, Detail, Exclusion, Place, SelectionMount, SourceSites,
 };
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::{
@@ -186,6 +188,8 @@ mod submit;
 pub use submit::ExternalHrefOutcome;
 #[cfg(not(exact_core_no_std))]
 mod terminal_companion;
+#[cfg(not(exact_core_no_std))]
+pub use carried::WidgetFacts;
 #[cfg(not(exact_core_no_std))]
 pub mod terminal_height;
 #[cfg(not(exact_core_no_std))]

@@ -1,7 +1,7 @@
 //! Compile the scoped declarations once. The editor never parses CSS.
 use super::style;
 use exact_core_plan::{handles, node_bindings, AdmissionHost, BindingKey};
-use exact_kernel_style::{ColorValue, PropId, StyleId, StyleProps, StyleTable};
+use exact_kernel_style::{style::theme, ColorValue, PropId, StyleId, StyleProps, StyleTable};
 use exact_plan::{EventKind, Plan};
 use std::{collections::BTreeSet, fmt::Write};
 
@@ -69,6 +69,21 @@ pub(super) fn opened(plan: &Plan, table: &str, name: &str) -> Option<[u32; 5]> {
     paint(plan, name, StyleTable::decode(table).ok()?.get(name)?).ok()
 }
 
+/// The styles of a table whose readers keep one colour. They cannot follow a mode.
+pub(super) fn decode(plan: &Plan, kind: &str, table: &str) -> Result<StyleTable, String> {
+    let (styles, read) = theme::recorded(|| StyleTable::decode(table));
+    let varies = |name: &&Box<str>| {
+        let mut rows = plan.theme.iter().filter(|row| row.slices.len != 0);
+        rows.any(|row| plan.str(row.name) == &***name)
+    };
+    if let Some(name) = read.iter().find(varies) {
+        return Err(format!(
+            "A mode changes `{name}`, and a native `{kind}` keeps one colour. Use a token without `when` lines."
+        ));
+    }
+    styles.map_err(|e| format!("{kind}s: {e}"))
+}
+
 /// The link's `decoration` field.
 pub(super) fn field(plan: &Plan, host: AdmissionHost) -> Result<String, String> {
     let mut tables = BTreeSet::new();
@@ -94,7 +109,7 @@ pub(super) fn field(plan: &Plan, host: AdmissionHost) -> Result<String, String> 
     let _theme = style::theme_batch::bind(plan);
     let mut rows = String::new();
     for table in tables {
-        let styles = StyleTable::decode(table).map_err(|e| format!("decorations: {e}"))?;
+        let styles = decode(plan, "decoration", table)?;
         for name in styles.names() {
             let paint = paint(plan, name, styles.get(name).unwrap())?;
             writeln!(rows, "({table:?}, {name:?}) => Some({paint:?}),").unwrap();

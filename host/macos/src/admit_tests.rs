@@ -259,18 +259,11 @@ fn seeded_text_export_needs_a_document_grant_and_a_standalone_window() {
 }
 
 #[test]
-fn a_keyed_loop_of_paths_offers_one_drawing_for_each_series() {
+fn a_drawing_admits_a_keyed_loop_of_paths() {
     let chart = "component App:\n  view:\n    svg width=24 height=24:\n      for k in range(2) key=k:\n        path d=\"M0 0L10 10\" stroke=\"red\"\n";
     let plan = contract::compile(chart).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let refusals = admit_plan(&plan, dir.path(), false).unwrap_err();
-    let hint = exact_vector::lower::SERIES_HINT;
-    assert!(
-        refusals
-            .iter()
-            .any(|r| r.guidance.as_deref() == Some(hint) && r.message.contains(hint)),
-        "{refusals:?}"
-    );
+    admit_plan(&plan, dir.path(), false).unwrap();
 }
 
 #[test]
@@ -303,4 +296,31 @@ component App:
             "{refusals:?}"
         );
     }
+}
+
+/// A development build asks this before it opens the plan in its host, as a release does.
+#[test]
+fn an_atom_cannot_use_a_colour_that_a_mode_changes() {
+    let source = r#"atom who link="who:" color="ink"
+component App:
+  view:
+    text "[Sam](who:1)" markup="markdown" atoms="who" atomFaces=[]
+"#;
+    let check = |when: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let design = format!(
+            "forma atoms\n\naxes\n  brand = blue | green\n\ntheme\n  ink = #1d9bf0\n{when}"
+        );
+        std::fs::write(dir.path().join("app.forma"), design).unwrap();
+        let app = dir.path().join("app.contract");
+        std::fs::write(&app, source).unwrap();
+        admit_plan(&contract::compile_path(&app).unwrap(), dir.path(), false)
+    };
+    check("").unwrap();
+    let refusals = check("    when brand=green: #00ba7c\n").unwrap_err();
+    let named = "A mode changes `ink`, and a native `atom` keeps one colour.";
+    assert!(
+        refusals.iter().any(|r| r.message.contains(named)),
+        "{refusals:?}"
+    );
 }

@@ -33,6 +33,7 @@ pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
     lists::repair::<{ u32::MAX }>(missing, &mut advice);
     for hint in missing.keys().filter_map(|key| match key.as_str() {
         "select.optgroup" => Some("Put the options directly in the select, without headings."),
+        "select.option.subtitle" => Some("Give each option one text."),
         "select.options" => Some("Use fixed options or put a button for each choice in a column."),
         "handlers.event.compositionend" => Some("Use submit instead."),
         "command.hideWindow" => Some(HIDE_REPAIR),
@@ -63,12 +64,12 @@ pub(super) fn commands(plan: &Plan) -> Commands {
     found
 }
 
-pub(super) fn viewport_only(plan: &Plan) -> bool {
+/// Whether the window itself supplies each source. A surface's record is one of them where
+/// `surfaces` draw its canvases.
+pub(super) fn viewport_only(plan: &Plan, surfaces: bool) -> bool {
+    let mut names = plan.sources.iter().map(|s| plan.str(s.name));
     plan.fetches.is_empty()
-        && plan
-            .sources
-            .iter()
-            .all(|s| plan.str(s.name) == "exactViewport")
+        && names.all(|name| name == "exactViewport" || name == "exactSurface" && surfaces)
 }
 
 pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
@@ -535,6 +536,7 @@ impl App {
             match plan.str(source.name) {
                 "exactViewport" => viewport = true,
                 "exactPage" => {}
+                "exactSurface" if self.surfaces.is_some() => {}
                 _ => self_contained = false,
             }
         }

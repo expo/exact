@@ -4,6 +4,7 @@
 plan_answers \
     --has-accent-color \
     --has-access-actions \
+    --has-access-sets \
     --has-app-sources \
     --has-atom-faces \
     --has-atom-press \
@@ -43,7 +44,9 @@ plan_answers \
     --has-inline-controls \
     --has-invokers \
     --has-key-routes \
+    --has-key-shortcuts \
     --has-keyboard-dismissal \
+    --has-keyframes \
     --has-layout-motion \
     --has-link-role \
     --has-list-placement \
@@ -71,12 +74,14 @@ plan_answers \
     --has-route-zoom \
     --has-routes \
     --has-scene-overflow \
+    --has-scroll-clip \
     --has-scroll-drags \
     --has-scroll-snap \
     --has-select \
     --has-set-scheme \
     --has-share \
     --has-shared-elements \
+    --has-shared-settings \
     --has-sizing-titles \
     --has-slider \
     "--has-sounds=$app_dir/app.json" \
@@ -90,6 +95,7 @@ plan_answers \
     --has-toggles \
     --has-transforms \
     --has-vectors \
+    --has-vertical-input \
     --has-video \
     --has-video-controls \
     --has-video-policy \
@@ -101,6 +107,7 @@ plan_answers \
 read -r \
     has_accent_color \
     has_access_actions \
+    has_access_sets \
     has_ibc \
     has_atoms \
     has_atom_press \
@@ -140,7 +147,9 @@ read -r \
     has_inline_controls \
     has_invokers \
     has_key_routes \
+    has_key_shortcuts \
     has_keyboard_dismissal \
+    has_keyframes \
     has_layout_motion \
     has_link_role \
     has_placement \
@@ -168,12 +177,14 @@ read -r \
     has_route_zoom \
     has_routes \
     has_scene_overflow \
+    has_scroll_clip \
     has_scroll_drags \
     has_scroll_snap \
     has_select \
     has_set_scheme \
     has_share \
     has_shared_elements \
+    has_shared_settings \
     has_sizing_titles \
     has_slider \
     sound_session \
@@ -187,6 +198,7 @@ read -r \
     has_toggles \
     has_transforms \
     has_vectors \
+    has_vertical_input \
     has_video \
     has_video_controls \
     has_video_policy \

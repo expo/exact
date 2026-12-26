@@ -115,7 +115,7 @@ fn only_a_plan_with_room_between_lines_links_it() {
     for (height, linked) in [("1.5", false), ("\"-exact-gap(4px)\"", true)] {
         let plan = plan(&format!("text \"One\" line-height={height}"));
         let mut sources = Vec::new();
-        super::super::swift_link::text_sources(&mut sources, true, true, &plan, false);
+        super::super::swift_link::text_sources(&mut sources, true, true, &plan, None);
         for files in [
             sources,
             host_without("").emit(&plan).unwrap().required_sources,
@@ -352,6 +352,17 @@ fn seeded_button_hosts_link_the_configuration_and_read_overrides_with_native_hin
         let b = host.emit(&plan).unwrap();
         assert!(b.required_sources.contains(&config));
         assert_eq!(b.swift.contains("func sceneButtonFace("), face);
+    }
+}
+
+#[test]
+fn seeded_button_hosts_link_the_ink_of_prominent_glass_only_for_that_style() {
+    let ink = crate::root().join("apple/glass/ButtonInk.swift");
+    for (style, linked) in [("glass", false), ("prominent-glass", true)] {
+        let plan = plan(&format!("button \"Save\" buttonStyle=\"{style}\""));
+        let host = Host::default().button().heading().native_hints();
+        let sources = host.emit(&plan).unwrap().required_sources;
+        assert_eq!(sources.contains(&ink), linked, "{style}");
     }
 }
 

@@ -316,6 +316,10 @@ impl StyleSite {
         if let Some(p) = parent.filter(|_| style.inherits & INHERITS_COLOR != 0) {
             style.color = p.color;
             style.dark = p.dark;
+            #[cfg(exact_theme_modes)]
+            {
+                style.ink = p.ink;
+            }
         }
         if super::ANDROID_IMAGE_SIZES && !kind.is_top_layer() {
             let definite = style

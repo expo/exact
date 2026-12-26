@@ -296,6 +296,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 #[cfg(exact_send_keys)]
                     send_key: _,
                 mut commands,
+                #[cfg(feature = "clipboard-order")]
+                    carried: _,
                 #[cfg(any(not(exact_core_product), exact_reveal_results))]
                 around,
                 head,
@@ -401,6 +403,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     next_size = font.stage(turn, &mut commands, &mut journal)?;
                 }
             }
+            #[cfg(exact_theme_modes)]
+            crate::modes::stage(&self.plan, turn, &mut commands, &mut journal)?;
             if let Some((routes, link)) = state.routing() {
                 (link.operations.windows)(routes, &mut commands)
                     .map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
@@ -430,18 +434,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             for (resource, sample) in samples {
                 match sample {
                     data::Sample::Value(value) => staging.reply(turn, resource, Ok(value))?,
-                    #[cfg(not(exact_core_product))]
+                    #[cfg(any(not(exact_core_product), exact_event_streams))]
                     data::Sample::Clear => {
                         if let Some(book) = &state.data {
                             staging.value(turn, resource, book.stand_in(resource).clone())?;
                         }
                     }
-                    #[cfg(not(exact_core_product))]
+                    #[cfg(any(not(exact_core_product), exact_event_streams))]
                     data::Sample::Lost => {
                         let current = state.data.as_ref().is_some_and(|d| d.is_current(resource));
                         staging.flags(turn, resource, true, false, current)?
                     }
-                    #[cfg(not(exact_core_product))]
+                    #[cfg(any(not(exact_core_product), exact_event_streams))]
                     data::Sample::End { failure, current } => {
                         staging.end(turn, resource, failure, current)?
                     }
@@ -1202,6 +1206,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if let (Some(font), Some(size)) = (font, next_size) {
                 font.size = size;
             }
+        }
+        // The turn's own requests take their tickets later, so their answers are kept.
+        if turn_did_reset {
+            state.end_kept();
         }
         #[cfg(exact_shared_answers)]
         if let (true, Some(data)) = (turn_did_reset || other_login, state.data.as_mut()) {

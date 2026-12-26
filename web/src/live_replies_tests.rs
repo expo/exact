@@ -102,3 +102,29 @@ component Tokens:
         );
     }
 }
+
+/// Only Markdown draws the box of a task, so a field with atoms alone does not listen for a press on it.
+#[test]
+fn a_plain_atom_field_links_no_task_box() {
+    for (markup, linked) in [(" markup=\"markdown\"", true), ("", false)] {
+        let (_temp, request) = crate::regressions_tests::fixture(&format!(
+            "atom mention prefix=\"@\"
+component Tokens:
+  state draft = \"\"
+  view:
+    textarea bind=draft atoms=\"mention\"{markup} aria-label=\"Draft\"
+"
+        ));
+        let result = crate::build(&request);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let page: String = std::fs::read_dir(&request.out)
+            .unwrap()
+            .map(|file| {
+                String::from_utf8_lossy(&std::fs::read(file.unwrap().path()).unwrap()).into_owned()
+            })
+            .collect();
+        assert!(page.contains("function styledEditor("));
+        assert_eq!(page.contains("function boxAt("), linked);
+        assert_eq!(page.contains("'mousedown'"), linked);
+    }
+}

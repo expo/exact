@@ -87,7 +87,7 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 
 In a hostless test, type `"true"`, `"on"` or `"1"` to turn a checkbox or switch on, and `"false"`, `"off"` or `"0"` to turn it off. These values ignore case and surrounding whitespace.
 
-A radio takes its own `value`, or `"on"` if it has none. A `select` takes the value of an enabled option. If the option has no `value`, use its text with leading and trailing ASCII whitespace removed and internal runs collapsed to one space. A range clamps a finite number to its bounds and snaps to its step unless `step="any"`.
+A radio takes its own `value`, or `"on"` if it has none. A `select` takes the value of an enabled option. If the option has no `value`, use its text with leading and trailing ASCII whitespace removed and internal runs collapsed to one space. On a `select multiple`, the value adds that option to the chosen ones or removes it. A range clamps a finite number to its bounds and snaps to its step unless `step="any"`.
 
 For these controls, a new value runs `input`, then `change` if the control and chosen option remain available. Repeating the value shown by `checked` or `value` runs neither action. For example, on a range with `min=0` and `step=5`, typing `"42"` when the value is already `40` does nothing. An unbound control reports every edit.
 
@@ -345,7 +345,8 @@ test "Sign out after loading the profile":
 ```
 
 Use the name in `app.json`’s `auth.secret` or one declared with
-`secret.keep`. Seeding `auth.secret` makes `exactAccount` return
+`secret.keep`. In `app.ts`, that takes [grants in one plain literal](typescript.md#what-a-function-can-use).
+Seeding `auth.secret` makes `exactAccount` return
 `signed-in` with subject `fixture`. Otherwise it returns `signed-out`.
 An explicit `answer call` takes precedence. By default `exactSignIn`
 returns cancelled and `exactSignOut` removes the account secret.
@@ -792,7 +793,7 @@ The app can use anything that only a host shows or performs, such as an SVG filt
 
 - A style that only paints has no effect. A style that changes the layout keeps its initial value while `exact test` cannot apply it, as with `field-sizing`, or cannot read its value, as with `row-gap="10vw"`. `expect layout` on a box that the style can move is `unknown`, and names the style and its line.
 - `visibility="hidden"` works. The control takes no tap or focus and has no name, and a visible element inside it still works.
-- A command such as `showPicker`, `saveFile` or `setMode` asks a host for something, so it does nothing. The rest of the action runs. A text command such as `selectText` still makes the test `unknown`.
+- A command such as `showPicker` or `saveFile` asks a host for something, so it does nothing. The rest of the action runs. A text command such as `selectText` still makes the test `unknown`.
 - `toggle` runs when a step or a command opens or closes a popover, and when a step opens or closes a `details`. Tapping, typing in or calling `close` on the search field of a route's `header` does not run it. `beforeinput`, `playing`, `waiting` and `drop` never run.
 - `stopPropagation()` keeps a key or a focus change from the elements around the control. A `keydown` handler that takes only the key’s name does so too, as on iOS and macOS. Add a `KeyboardEvent` parameter to let the key go on.
 

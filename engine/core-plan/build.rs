@@ -135,6 +135,7 @@ macro_rules! admission {
                 paint_field::field::<false>
             };
             let appkit = env::var_os("CARGO_CFG_EXACT_HOST_APPKIT").is_some();
+            let modes = product::marked("exact_theme_modes", product::code_links::THEME_MODES);
             for &id in styles {
                 let name = id.name();
                 // Mounting reads this table without a host, so only an AppKit build parses it.
@@ -148,6 +149,7 @@ macro_rules! admission {
                     StyleId::FontStyle => Some("FONT_STYLE"),
                     StyleId::FontVariantNumeric => Some("FONT_VARIANT_NUMERIC"),
                     StyleId::FontFamily => Some("FONT_FAMILY"),
+                    StyleId::Mode if modes => Some("MODE"),
                     _ => None,
                 };
                 if let Some(prop) = text {
@@ -176,6 +178,11 @@ macro_rules! admission {
                 && (clips || gradients || $key != "node.SvgDefs") {
                 emit($key, stringify!($lower));
             })*
+            if modes {
+                for key in ["command.setMode", "table.axes", "table.theme_slices"] {
+                    emit(key, "Metadata");
+                }
+            }
             if native { $(emit($native, "Metadata");)* }
             if metadata || !native {
                 $(emit(&format!("node.{}", NodeType::$node.name()), concat!("Node(LayoutKind::", stringify!($kind), ")"));)*
@@ -290,6 +297,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
+    println!("cargo:rustc-check-cfg=cfg(exact_vertical_input)");
     println!("cargo:rustc-check-cfg=cfg(exact_atom_press)");
     println!("cargo:rustc-check-cfg=cfg(exact_live_options)");
     product::marked("exact_format_hours", product::code_links::FORMAT_HOURS);
@@ -349,6 +357,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_range_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
@@ -464,6 +473,9 @@ fn main() {
     }
     if !selected.dates {
         tables.retain(|t| t["name"] != "date_styles");
+    }
+    if !selected.dials {
+        tables.retain(|t| t["name"] != "dials");
     }
     if !selected.functions {
         tables.retain(|t| t["function_extension"] != true);

@@ -316,13 +316,18 @@ pub(super) fn shadow_refusal<'p, const SELECT: u32>(
             // A drop shadow can cover children. A blur needs its own drawing surface.
             let mut invalid = false;
             let closed = crate::binding_closed_values_with::<SELECT>(plan, &binding, true, |v| {
-                match read(plan, &binding, &v) {
-                    Some(crate::Declaration::Shadows(_)) => drop = true,
-                    Some(crate::Declaration::Paint(op)) => {
-                        blur |= op.value != crate::paint::PaintValue::Points(0)
+                let Some(declared) = read(plan, &binding, &v) else {
+                    invalid = true;
+                    return Some(());
+                };
+                for declared in declared.in_modes() {
+                    match declared {
+                        crate::Declaration::Shadows(_) => drop = true,
+                        crate::Declaration::Paint(op) => {
+                            blur |= op.value != crate::paint::PaintValue::Points(0)
+                        }
+                        _ => {}
                     }
-                    None => invalid = true,
-                    _ => {}
                 }
                 Some(())
             });
@@ -559,13 +564,19 @@ fn system_gap(p: &Plan, computed: impl Fn(exact_plan::Code) -> bool) -> bool {
     })
 }
 
+/// Whether this is an `input` that wraps its value (LLP 1245.001 D4).
+pub fn vertical_input(plan: &Plan, node: &NodesRow) -> bool {
+    node_bindings(plan, node).any(|b| b.is_prop(PropId::TextAxis))
+}
+
 pub(super) fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
-    if !crate::native_tables::editor(plan, node, false) {
+    let textarea = crate::native_tables::editor(plan, node, false);
+    if !textarea && !vertical_input(plan, node) {
         return false;
     }
     let value = binding.direct_text(plan);
     if binding.id == StyleId::Resize as u16 {
-        return value == Some("none");
+        return textarea && value == Some("none");
     }
     match value {
         Some("fixed") => true,
@@ -916,9 +927,24 @@ pub fn scroll_drags(p: &Plan) -> bool {
         .any(|h| matches!(h.event, Scrolldragstart | Scrolldragend))
 }
 
-/// The canvases and boxes that take keys: each has `tabindex` and `keydown`.
-pub fn key_surfaces(p: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
-    crate::native_tables::listeners(p, EventKind::Key)
+/// Whether an `aria-keyshortcuts` can hold a string that `names` accepts. A computed one can be
+/// any string of the plan.
+pub fn names_shortcut(p: &Plan, names: impl Fn(&str) -> bool) -> bool {
+    (p.bindings.iter())
+        .filter(|b| b.is_prop(PropId::AccessibilityKeyShortcuts))
+        .any(|b| match crate::native_tables::literal_string(p, b.expr) {
+            Some(keys) => names(keys),
+            None => p.strings.iter().any(&names),
+        })
+}
+
+/// The canvases and boxes that take keys: each has `tabindex` and hears one of these events.
+pub fn key_surfaces<'a>(
+    p: &'a Plan,
+    events: &'a [EventKind],
+) -> impl Iterator<Item = NodesRow> + 'a {
+    (events.iter())
+        .flat_map(move |&event| crate::native_tables::listeners(p, event))
         .map(|(_, node)| node)
         .filter(|node| {
             [NodeType::View as u8, NodeType::Canvas as u8].contains(&node.node_type)
@@ -927,8 +953,8 @@ pub fn key_surfaces(p: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
 }
 
 /// Whether a canvas that takes keys can open the software keyboard.
-pub fn canvas_keyboard(p: &Plan) -> bool {
-    key_surfaces(p).any(|node| {
+pub fn canvas_keyboard(p: &Plan, events: &[EventKind]) -> bool {
+    key_surfaces(p, events).any(|node| {
         node.node_type == NodeType::Canvas as u8
             && node_bindings(p, &node).any(|b| b.is_prop(PropId::InputMode))
     })

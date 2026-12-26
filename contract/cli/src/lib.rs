@@ -45,6 +45,7 @@ pub use formatting::format_source_at;
 pub mod testing;
 pub use excerpt::cap_diagnostics;
 mod declaration;
+mod dials;
 /// A faced tool's signature and digest (LLP 1133.023 D8).
 pub mod faces;
 pub mod functions;
@@ -114,6 +115,7 @@ mod sources;
 mod strings;
 mod surface;
 pub use surface::SURFACE_ARGUMENTS_FILE;
+mod share;
 mod symbols;
 mod termination;
 mod text_ranges;
@@ -428,6 +430,7 @@ fn vars(file: &mut contract_syntax::File) -> Result<Vec<CompileError>, CompileEr
 pub fn compile(src: &str) -> Result<Plan, CompileError> {
     let mut file = contract_syntax::parse(src)?;
     contract_syntax::resolve_clock_timelines(&mut file)?;
+    share::name_sends(&mut file, |_| "app.contract".into()).map_err(first)?;
     params(&mut file)?;
     vars(&mut file)?;
     sources::check_text_inputs(&file)?;
@@ -445,6 +448,13 @@ pub fn compile(src: &str) -> Result<Plan, CompileError> {
             related: Box::new([]),
         });
     }
+    // Without a design no dial can follow, so each use of the two words is refused.
+    dials::expand(
+        &mut file,
+        &[Default::default()],
+        dials::named(&[src.into()]),
+    )
+    .map_err(|mut all| all.remove(0))?;
     compile_file(file, None)
 }
 
@@ -1281,7 +1291,7 @@ fn first_frame<D: DataSource>(
     fact_shape(
         plan,
         "exactActivities",
-        &["activities", "frequentPushesEnabled", "linked"],
+        exact_plan_analysis::activity::FIELDS,
         "bake-activities-field",
     )?;
     activities::shape(plan)?;

@@ -64,6 +64,7 @@ impl From<String> for Refusal {
 const ANY: &[StyleId] = {
     use StyleId::*;
     &[
+        Mode,
         Width,
         Height,
         MinWidth,
@@ -390,6 +391,8 @@ const COMMANDS: &[(&str, u64)] = &[
     ("openURL", 1),
     ("saveFile", 4),
     ("setScheme", 1),
+    // The engine runs it, so no host sees the command.
+    ("setMode", 2),
     ("setLocale", 1),
     // The third argument says that it goes to an `iframe`.
     ("postMessage", 3),
@@ -640,8 +643,8 @@ impl Report<'_> {
                                 attr.name
                             )
                         }
-                        None if prop == PropId::WritingSuggestions => {
-                            exact_core_plan::lists::repair_for("prop.writingSuggestions")
+                        None if matches!(prop, PropId::WritingSuggestions | PropId::TextAxis) => {
+                            exact_core_plan::lists::repair_for(&format!("prop.{}", prop.name()))
                                 .expect("a repair")
                                 .into()
                         }
@@ -820,6 +823,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             Some(AdmissionSite::Node(id)),
         );
     }
+    for id in exact_core_plan::option_lines(plan) {
+        report.refuse(
+            "Windows does not support a second line of an option (select.option.subtitle). Give the option one text.".into(),
+            Some(AdmissionSite::Node(id)),
+        );
+    }
     for id in exact_core_plan::select_mounts(plan).collect::<BTreeSet<_>>() {
         report.refuse(
             "Windows does not support changing options in a select (select.options). Use fixed options or put a button for each choice in a column.".into(),
@@ -840,6 +849,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             report.refuse(
                 if swipe {
                     "Windows does not support `toggle` on a row with swipe actions. Only Android reports it. Use explicit action buttons.".into()
+                } else if handler.event == EventKind::Pointercancel {
+                    exact_core_plan::lists::repair_for("handlers.event.pointercancel")
+                        .expect("a repair")
+                        .into()
                 } else if handler.event == EventKind::Compositionstart {
                     "Windows does not deliver `compositionstart` yet. Use `input`, which also runs while an input method composes.".into()
                 } else if matches!(handler.event, EventKind::Scrolldragstart | EventKind::Scrolldragend) {
@@ -909,6 +922,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         }
         false
     });
+    if let Some(refusal) = exact_core_plan::modes::refusal(plan) {
+        report.refuse(refusal, None);
+    }
     for resource in &plan.resources {
         let name = plan.str(resource.source);
         if exact_plan::host_owned_source(name)

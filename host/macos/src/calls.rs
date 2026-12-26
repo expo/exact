@@ -108,8 +108,12 @@ void exact_mac_calls_close(void *);
         @MainActor "takeDroppedMacPresses(_ host: SessionView, posting: Bool) -> Int" =>
             "Int(host.session.map { exact_worker_take_dropped_presses($0, posting) } ?? 0)", "0";
     }
+    // A development host has the worker, and the app that it opens can have no app.ts.
+    let optional = archive.development && archive.ibex_carrier && !store;
     swift_sources!(swift; calls => [r#"@MainActor func macLocalTurnsSettled(_ host: SessionView) -> Bool {
-  guard let worker = host.callsStorage as? MacCalls else { return false }
+"#,
+        if optional { "  if (NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc == nil { return macEditsSettled(host) }\n" } else { "" },
+        r#"  guard let worker = host.callsStorage as? MacCalls else { return false }
   return macEditsSettled(host) && exact_mac_calls_idle(worker.raw)
 }
 "#] else "@MainActor @inline(__always) func macLocalTurnsSettled(_ host: SessionView) -> Bool { macEditsSettled(host) }\n");
@@ -193,6 +197,7 @@ void exact_mac_calls_close(void *);
         true => [r#"func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool {
   if host.callsStorage is MacCalls { return true }
 "#];
+        optional => ["  if (NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc == nil { return true }\n"];
         archive.ibex_carrier => [r#"  guard let bytes = (NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc else {
     host.presentRefusal("Missing app.ibc. Rebuild the app with app.ts.")
     return false

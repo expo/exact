@@ -23,6 +23,16 @@ pub(super) fn height_release_allowed<const DATA: bool, const SELECT: u32>(
     }
 }
 
+/// Whether a condition has the layout pan of this element off (LLP 1215.003 D1). `exact check`
+/// refuses the condition on every native host, so a product does not link this.
+#[cfg(all(exact_native, not(exact_core_product)))]
+pub(crate) fn pan_off(properties: &exact_core::scene_delta::Properties) -> bool {
+    properties.carried().is_some_and(|set| {
+        crate::carried::column_text(set.as_ref(), PropId::Dataset)
+            .is_some_and(|data| data.with_str(exact_core_plan::presentation::pan_off))
+    })
+}
+
 fn parse_n(s: &str, expected: usize) -> Option<Vec<f64>> {
     if s.len() > 256 {
         return None;
@@ -332,16 +342,28 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             reader.extended(id).and_then(|ext| ext.interactive) != Some(false)
                 && self.navigable(target, kind) == Some(id)
         });
+        #[cfg(not(exact_core_product))]
+        let off = matches!(kind, NativeEvent::Pan | NativeEvent::PanRelease)
+            && slot.is_some_and(|id| {
+                let reader = session.reader();
+                reader.get(id).is_some_and(|row| pan_off(&row.properties))
+            });
+        #[cfg(exact_core_product)]
+        let off = false;
+        if off && kind == NativeEvent::Pan {
+            return Verdict::Dropped;
+        }
+        let interruption = |id| match session.handler(id, EventKind::Pancancel) {
+            Some(_) => (EventKind::Pancancel, Vec::new()),
+            None => (EventKind::Panrelease, vec![Value::Number(0.); 2]),
+        };
         #[cfg(exact_canvas_pans)]
         if let Some(id) = self.finishing_pan(target, kind) {
-            use exact_plan::EventKind::{Pancancel, Panrelease};
             self.receiver.pan = None;
-            let (event, values) = if slot.is_some() && event_kind != Pancancel {
+            let (event, values) = if slot.is_some() && !off && event_kind != EventKind::Pancancel {
                 (event_kind, args)
-            } else if session.handler(id, Pancancel).is_some() {
-                (Pancancel, Vec::new())
             } else {
-                (Panrelease, vec![Value::Number(0.); 2])
+                interruption(id)
             };
             return if session.handler(id, event).is_some() {
                 self.deliver_action_args(id, event, &values, writes)
@@ -361,6 +383,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         {
             return Verdict::Dropped;
         }
+        // The lift came before the host learned that the pan is off.
+        let (event_kind, args) = if off {
+            interruption(id)
+        } else {
+            (event_kind, args)
+        };
         if session.handler(id, event_kind).is_none()
             || (kind == NativeEvent::HeightRelease && !height_release_allowed(session, id))
         {

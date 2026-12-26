@@ -568,12 +568,14 @@ fn drawing_a_shape_for_each_row_names_the_unsupported_loop() {
     let source =
         "component App:\n  view:\n    svg width=24 height=24:\n      for k in range(2) key=k:\n        circle r=4\n";
     let plan = contract::compile(source).unwrap();
-    let error = exact_vector::bake(&plan).unwrap_err();
-    assert!(error.contains("`for` loop inside an SVG"), "{error}");
+    for bake in [exact_vector::bake, exact_vector::bake_android] {
+        let error = bake(&plan).unwrap_err();
+        assert!(error.contains("`for` loop inside an SVG"), "{error}");
+    }
 }
 
 #[test]
-fn a_loop_over_an_independent_path_offers_an_overlay() {
+fn a_host_without_loops_offers_an_overlay_for_an_independent_path() {
     let chart = r#"component App:
   view:
     svg width=24 height=24:
@@ -582,8 +584,6 @@ fn a_loop_over_an_independent_path_offers_an_overlay() {
 "#;
     let plan = contract::compile(chart).unwrap();
     let hint = "stable series ID";
-    assert!(exact_vector::bake_uikit(&plan).unwrap_err().contains(hint));
-    assert!(exact_vector::bake_appkit(&plan).unwrap_err().contains(hint));
     assert!(exact_vector::bake(&plan).unwrap_err().contains(hint));
     assert!(exact_vector::bake_android(&plan).unwrap_err().contains(hint));
     for (before, after) in [
@@ -596,7 +596,7 @@ fn a_loop_over_an_independent_path_offers_an_overlay() {
         ("for ", "circle r=4\n      for "),
     ] {
         let plan = contract::compile(&chart.replace(before, after)).unwrap();
-        let error = exact_vector::bake_uikit(&plan).unwrap_err();
+        let error = exact_vector::bake(&plan).unwrap_err();
         assert!(error.contains("`for` loop inside an SVG") && !error.contains(hint), "{after}: {error}");
     }
 }

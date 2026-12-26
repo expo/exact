@@ -221,7 +221,8 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
         }
     }
     swift_sources!(swift; pane_choice => [include_str!("../swift/PaneChoice.swift")]
-        else "@inline(__always) func macPaneHidden(_: ExactSceneEntry) -> Bool { false }
+        else "struct AppPaneChoice { @inline(__always) func retry(_: SessionView) {} }
+@inline(__always) func macPaneHidden(_: ExactSceneEntry) -> Bool { false }
 @inline(__always) func macPaneSuccessor(_: [ExactSceneEntry], _: Set<UInt32>, _: (UInt32) -> Bool) -> UInt32? { nil }
 @inline(__always) func enterMacPage(_ host: SessionView, _ page: UInt32, _ target: UInt32) -> Bool { false }
 ");
@@ -255,6 +256,11 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
         exact_apple_tool::build::sounds::register(prefix, &selected.sound_files, header, swift);
     } else {
         swift.push_str("@inline(__always) func drainSounds(_: SessionView) {}\n@inline(__always) func closeSounds(_: SessionView) {}\n");
+    }
+    if selected.archive_plan.event_streams.is_empty() {
+        swift.push_str("@inline(__always) func drainEventStreams(_: SessionView) {}\n@inline(__always) func closeEventStreams(_: SessionView) {}\n");
+    } else {
+        exact_apple_tool::build::streams::register(prefix, header, swift);
     }
     if selected.haptic_commands {
         let prefix = if selected.account.is_some() {
@@ -485,7 +491,16 @@ struct MacLayoutViewport {
 }
 "#),
         include_str!("../../../apple/transform/TransitionTiming.swift"),
-        include_str!("../swift/Transitions.swift")
+        include_str!("../swift/Pose.swift"),
+        include_str!("../swift/Transitions.swift"),
+        if selected.height_transitions { include_str!("../swift/Heights.swift") } else { r#"
+struct MacHeights {
+  @inline(__always) static func drop(_ view: NSView) {}
+  @inline(__always) mutating func placing(_ id: UInt32, _ view: NSView, _ row: ExactSceneTransform?) {}
+  @inline(__always) mutating func follow(_ box: NSView, _ timing: ExactSceneTransitionTiming, _ now: CFTimeInterval, _ host: SessionView, _ snapshot: Snapshot) {}
+  @inline(__always) func mirror(_ view: NSView, _ host: SessionView) {}
+}
+"# }
     ] else r#"
 struct MacBackground {
   @inline(__always) mutating func configure(_ snapshot: Snapshot, _ node: ExactSceneNode) {}
@@ -865,6 +880,16 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
   guard let menus = host.menuHostStorage as? MacMenuHost, let chord = MacKeyChord.parse(spec)
   else { return false }
   return menus.dispatchShortcut(chord)
+}"#], "false";
+    }
+
+    hooks! { swift, selected.shortcuts && selected.native_hints;
+        "dispatchAppChord(_ host: SessionView, _ event: NSEvent) -> Bool" => [r#"{
+  // Window delivery bypasses the menu bar. Queue a matched command by identity
+  // before a pending worker action can change which button owns the chord.
+  event.type == .keyDown
+    && !event.modifierFlags.isDisjoint(with: [.command, .control, .option])
+    && dispatchAppMenuKeyEquivalent(host, event)
 }"#], "false";
     }
 

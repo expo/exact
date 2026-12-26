@@ -717,7 +717,7 @@ component App:
     tagged = value
   action before(e: InputEvent):
     seen = e.inputType + "|" + (match e.data { case some(d) => d, case none => "none" }) + "|" + e.value + "|" + e.selectionStart.toString()
-    if e.inputType == "historyUndo" || e.inputType == "historyRedo" || e.data == some("#") || e.data == some("no") || e.inputType == "deleteByCut" && e.value == "keep":
+    if e.inputType == "historyUndo" || e.inputType == "historyRedo" || e.data == some("#") || e.data == some("no") || e.inputType == "deleteByCut" && e.value == "keep" || e.data == some("x") && e.value == "- [ ] keep":
       preventDefault()
   view:
     column:
@@ -733,6 +733,22 @@ component App:
       document.querySelector(`[aria-label=${label}]`).value === value
       && document.querySelector('[data-testid=seen]').textContent === seen, [label, value, seen]);
     await page.getByRole('button', {name: 'Open'}).click();
+    // A press on the box of a task is an edit that the editor makes by itself.
+    const notes = page.getByRole('textbox', {name: 'Notes'});
+    await notes.focus();
+    for (const [text, left] of [['- [ ] keep', '- [ ] keep'], ['- [ ] go', '- [x] go']]) {
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.insertText(text);
+      await notes.locator('[data-exact-marker]').click();
+      await shows('Notes', left, `insertReplacementText|x|${text}|${text.length}`);
+    }
+    // The limit counts as it is after the action.
+    await notes.evaluate(node => node.addEventListener('beforeinput', () => node.setAttribute('maxlength', 3), {once: true}));
+    await notes.locator('[data-exact-marker]').click();
+    await shows('Notes', '- [x] go', 'insertReplacementText| |- [x] go|8');
+    await notes.evaluate(node => node.removeAttribute('maxlength'));
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('Backspace');
     for (const label of ['Plain', 'Notes']) {
       const field = page.getByRole('textbox', {name: label});
       // The editor of Notes answers its own Undo, Redo and paste.
@@ -778,6 +794,8 @@ component App:
     ['stopPropagation(){}}),true);', 'stopPropagation(){}}));'],
     ["if(type==='insertFromPaste'&&!propose(type,data))return;", ''],
     ["propose('deleteByCut')&&", ''],
+    ['if(!propose(type,data)||!runs.includes(run))return;', ''],
+    ['if(closed()||overLimit(text))return false;', 'if(closed()||!box&&overLimit(text))return false;'],
     ["propose(k==='z'&&!e.shiftKey?'historyUndo':'historyRedo')", "history(k==='z'&&!e.shiftKey)"],
   ]);
 }, 60000);
@@ -1203,5 +1221,97 @@ test('a press is told to each element that hears it, and only a drag takes the p
     // An element that is not dragged yet and hears a move that another one took.
     ['if(draggedNode===node&&outside(e))', 'if(outside(e))'],
     ['||e.cancelBubble||!outside(e)', '||!outside(e)'],
+  ]);
+}, 60000);
+
+test('a page preview ends once, and a cancelled drag returns to the saved page', async () => {
+  await published(`component App:
+  state page = 2
+  state saved = 2
+  state previewing = false
+  state log = ""
+  action begin(e: PointerEvent):
+    previewing = true
+    log = log + (e.buttons == 1 ? "begin " : "? ")
+  action preview(n: number):
+    page = n
+    log = log + \`\${n} \`
+  action commit(n: number):
+    saved = n
+    log = log + \`saved \${n} \`
+  action finish:
+    previewing = false
+    log = log + "finish "
+  action cancel(e: PointerEvent):
+    previewing = false
+    page = saved
+    log = log + (e.buttons == 0 ? "cancel " : "? ")
+  action note(name: string):
+    log = log + name + " "
+  view:
+    column width=400 pointerdown=note("down") pointerup=note("up"):
+      input type="range" min=1 max=5 value=page pointerdown=begin pointerup=finish pointercancel=cancel input=preview change=commit aria-label="Page" width=400 height=40 touch-action="none"
+      column pointercancel=note("lone"):
+        view height=40 pointerdown=note("in") pointercancel=note("out") testId="pair"
+      if previewing:
+        text "Preview" testId="preview"
+      text \`\${page}, \${saved}\` testId="pages"
+      text log testId="log"
+`, async page => {
+    const id = name => page.getByTestId(name), slider = page.getByRole('slider');
+    const at = async page => {
+      const box = await slider.boundingBox();
+      return [box.x + 8 + (page - 1) / 4 * (box.width - 16), box.y + box.height / 2];
+    };
+    let before = '';
+    const heard = async words => {
+      const wanted = before + words;
+      await page.waitForFunction(log => document.querySelector('[data-testid=log]').textContent.trim() === log.trim(), wanted)
+        .catch(async () => expect((await id('log').textContent()).slice(before.length)).toBe(words));
+      before = wanted;
+    };
+    const drag = async (...pages) => {
+      await page.mouse.move(...await at(pages[0]));
+      await page.mouse.down();
+      for (const next of pages.slice(1)) await page.mouse.move(...await at(next));
+    };
+
+    await drag(2, 4, 2);
+    await heard('begin down 4 2 ');
+    expect(await id('preview').count()).toBe(1);
+    await page.mouse.up();
+    await heard('finish up ');
+    expect(await id('preview').count()).toBe(0);
+    await drag(2, 3);
+    await page.mouse.up();
+    await heard('begin down 3 finish up saved 3 ');
+
+    const pair = await id('pair').boundingBox();
+    await page.mouse.move(pair.x + 5, pair.y + 5);
+    await page.mouse.down();
+    await page.mouse.up();
+    await heard('in down up ');
+
+    if (engine !== 'chromium') return;
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, ...points) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: points.map(([x, y]) => ({x, y}))});
+    await touch('touchStart', await at(3));
+    await touch('touchMove', await at(4));
+    await heard('begin down 4 ');
+    expect(await id('preview').count()).toBe(1);
+    await touch('touchCancel');
+    await heard('cancel up ');
+    await page.waitForFunction(() => document.querySelector('input').value === '3');
+    expect(await id('preview').count()).toBe(0);
+    expect(await id('pages').textContent()).toBe('3, 3');
+    await touch('touchStart', [pair.x + pair.width / 2, pair.y + 30]);
+    await touch('touchCancel');
+    await heard('in down out up lone ');
+  }, undefined, [
+    // A cancelled press that ends as a lift, and a lift that ends as a cancelled press.
+    ["(e.type!=='pointerup'&&handlers.pointercancel)||", ''],
+    ["(e.type!=='pointerup'&&handlers.pointercancel)", 'handlers.pointercancel'],
+    // A cancelled press for an element that hears no press.
+    ["||type==='pointercancel')return handlers", ')return handlers'],
   ]);
 }, 60000);

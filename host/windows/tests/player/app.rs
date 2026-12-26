@@ -578,6 +578,11 @@ fn seeded_video_frames_belong_to_the_active_clip() {
     app.dispatch(Input::Tick, show).unwrap();
     let clip = track(&app);
     assert_eq!(app.host.find("video"), Some(clip.node));
+    // Placement must be available before the decoder supplies its first picture.
+    let video = app.host.presented().unwrap().video.unwrap();
+    assert_eq!(video.node, clip.node);
+    assert!(!video.covered);
+    assert!(!video.clip.rect.is_empty());
     assert!(!clip.paused);
     assert_eq!(app.host.title(), Some("Harbor — Player"));
     assert!(app.host.find("back10").is_none());

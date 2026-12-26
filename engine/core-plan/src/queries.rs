@@ -18,7 +18,8 @@ pub fn uses_media_seek(plan: &Plan) -> bool {
 
 /// Whether an Android host links the key route and the elements that take keys.
 pub fn routes_keys(p: &Plan) -> bool {
-    crate::key_surfaces(p).next().is_some() || any_command(p, |name, _| name == "stopPropagation")
+    crate::key_surfaces(p, &[EventKind::Key]).next().is_some()
+        || any_command(p, |name, _| name == "stopPropagation")
 }
 
 /// What an Android `iframe` reports. The page host has bit `n + 1` of its flags for row `n`.
@@ -44,11 +45,19 @@ pub fn frame_command(name: &str, arity: usize) -> bool {
 /// Whether the name and argument count are those of a command to a document that the app holds.
 /// Lowering gives a post to an `iframe` a third argument.
 pub fn document_command(name: &str, arity: usize) -> bool {
-    matches!((name, arity), ("postMessage", 3) | ("reload", 2))
+    matches!(
+        (name, arity),
+        ("postMessage", 3) | ("reload", 2) | ("openFind", 1)
+    )
 }
 
 pub fn document_commands_required(plan: &Plan) -> bool {
     any_command(plan, |name, n| document_command(name, n as usize))
+}
+
+/// Whether an action opens the system's Find bar over a document.
+pub fn opens_find(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == "openFind")
 }
 
 pub fn uses_range_frame(plan: &Plan) -> bool {
