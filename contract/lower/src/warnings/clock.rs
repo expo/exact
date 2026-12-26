@@ -103,6 +103,8 @@ impl Clock<'_> {
                     // A count, a position or a truth is no time.
                     Some(f) if f.returns() == "bool" => CONST,
                     Some(Stdlib::Length | Stdlib::IndexOf) => CONST,
+                    // An index chooses what is read and is not in the answer.
+                    Some(Stdlib::At | Stdlib::Slice) => args.first().map_or(UNSEEN, k),
                     _ => args
                         .iter()
                         .map(k)
