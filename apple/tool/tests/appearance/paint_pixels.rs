@@ -595,13 +595,13 @@ fn alpha_shadows_follow_glyphs_and_filtered_children() -> Result<()> {
     )
 }
 
-/// The share of its bounding box that a colour covers. The other channels stay dark.
-fn coverage(image: &Pixels, channel: usize) -> f64 {
+/// The share of its bounding box that a colour covers. A faded colour is at most half as bright.
+fn coverage(image: &Pixels, lit: [bool; 3], faded: bool) -> f64 {
     let (mut count, mut low, mut high) = (0, (usize::MAX, usize::MAX), (0, 0));
     for y in image.height / 8..image.height * 7 / 8 {
         for x in 0..image.width {
             let rgb = image.rgb(x, y);
-            if (0..3).all(|i| (rgb[i] > 40) == (i == channel)) {
+            if (0..3).all(|i| (rgb[i] > 40) == lit[i] && (!faded || rgb[i] < 160)) {
                 count += 1;
                 low = (low.0.min(x), low.1.min(y));
                 high = (high.0.max(x), high.1.max(y));
@@ -624,11 +624,15 @@ fn outer_shadows_stop_at_the_border_of_their_box() -> Result<()> {
   to opacity=0.5
 
 component App:
+  state taps = 0
+  action tap:
+    taps = taps + 1
   view:
     column height="100%" justify-content="center" align-items="center" gap=48 background-color="#000000":
       view width=100 height=60 box-shadow="0 0 0 10px #ff0000"
       view width=100 height=60 opacity=0.5 background-color="#000000" box-shadow="0 0 0 10px #00ff00"
       view width=100 height=60 background-color="#000000" box-shadow="0 0 0 10px #0000ff" animation="dim 100ms linear forwards"
+      button width=100 height=60 aria-label="Off" press=tap disabled=true background-color="#000000" box-shadow="0 0 0 10px #ffff00"
 "##,
     )?;
     let product = build::build_app_core_from(
@@ -645,18 +649,25 @@ component App:
     device.install(&product)?;
     let pid = device.start(&product, &[])?;
     let path = source.with_extension("png");
-    let mut rings = [0.0; 3];
+    let mut rings = [0.0; 4];
     for _ in 0..SCREENSHOT_ATTEMPTS {
         simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
         let image = Pixels::read(&path)?;
-        rings = [0, 1, 2].map(|channel| coverage(&image, channel));
+        // A disabled button that draws its own box fades like the two boxes before it.
+        rings = [
+            ([true, false, false], false),
+            ([false, true, false], true),
+            ([false, false, true], true),
+            ([true, true, false], true),
+        ]
+        .map(|(lit, faded)| coverage(&image, lit, faded));
         // A 10-point ring covers 3,600 of the 120 by 80 points that it spans.
         if rings.iter().all(|ring| (ring - 0.375).abs() < 0.01) {
-            eprintln!("Red, green and blue rings cover {rings:?}");
+            eprintln!("Red, green, blue and yellow rings cover {rings:?}");
             device.stop(pid)?;
             return device.delete();
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-    Err(format!("expected three hollow rings, their colours cover {rings:?}").into())
+    Err(format!("expected four hollow rings, their colours cover {rings:?}").into())
 }
