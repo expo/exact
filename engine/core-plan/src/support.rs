@@ -88,9 +88,13 @@ const HOST_TOOL: bool = !cfg!(any(
 pub(crate) const URL_ROWS: bool = HOST_TOOL || crate::ANDROID_URL_BRIDGE;
 pub(crate) const SHARE_ROWS: bool = HOST_TOOL || crate::host_facts::NATIVE_SHARE;
 pub(crate) const FRAME_ROWS: bool = HOST_TOOL || cfg!(exact_android_frames);
+/// The dynamic host and an app with a command to its own document can open Find in it.
+pub(crate) const FIND_ROWS: bool = cfg!(any(not(exact_core_product), exact_mac_frames));
 pub(crate) const SEEK_ROWS: bool = HOST_TOOL || cfg!(exact_media_seek);
+pub(crate) const MOTION_ROWS: bool = HOST_TOOL || cfg!(exact_motion_transaction);
 pub(crate) const WHEEL_ROWS: bool = cfg!(any(not(exact_core_product), exact_native));
 pub(crate) const FIELD_PAINT: bool = HOST_TOOL || cfg!(exact_field_decorations);
+pub(crate) const VERTICAL_INPUT: bool = HOST_TOOL || cfg!(exact_vertical_input);
 pub(crate) const INLINE_ATOMS: bool = HOST_TOOL || cfg!(exact_inline_atoms);
 pub(crate) const ATOM_PRESS: bool = HOST_TOOL || cfg!(exact_atom_press);
 pub(crate) const VIDEO_POLICY: bool = HOST_TOOL || cfg!(exact_video_policy);
@@ -140,6 +144,12 @@ pub(crate) fn held_kind(prop: u16) -> Option<K> {
     })
 }
 
+/// A property of a binding that a host reads from the plan itself. The core keeps nothing of it.
+pub(crate) fn noted(b: &exact_plan::BindingsRow) -> bool {
+    use crate::sites::BindingKey;
+    VERTICAL_INPUT && b.is_prop(crate::vocab::PropId::TextAxis)
+}
+
 /// The name of the property a field of a node's own is lowered from.
 pub(crate) fn named(field: Field) -> Option<&'static str> {
     let own = |row: &&(&str, Lower)| matches!(row.1, Lower::Property(f) if f == field);
@@ -172,13 +182,14 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
             crate::vocab::PropId::NavigationHistory as u16,
             K::Str,
         )),
-        "prop.decorations" if FIELD_PAINT && host == crate::AdmissionHost::UIKit => {
+        "prop.decorations" if FIELD_PAINT && (canvas || host == crate::AdmissionHost::UIKit) => {
             Some(Column(crate::vocab::PropId::Decorations as u16, K::Str))
         }
         #[cfg(any(not(exact_core_product), exact_inline_atoms))]
         "prop.atomFaces" if INLINE_ATOMS && apple_canvas => {
             Some(Column(crate::vocab::PropId::AtomFaces as u16, K::Str))
         }
+        "prop.textAxis" if VERTICAL_INPUT && canvas => Some(Metadata),
         "style.cursor" if appkit => Some(Paint(crate::vocab::StyleId::Cursor as u16)),
         "style.font_smoothing" if appkit => {
             Some(Paint(crate::vocab::StyleId::FontSmoothing as u16))
@@ -219,17 +230,17 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         {
             None
         }
-        #[cfg(any(not(exact_core_product), exact_vectors))]
-        "style.transform" if !apple_canvas => None,
         "style.field_sizing" if !apple_canvas => None,
         "style.scroll_behavior" if !uikit => None,
+        #[cfg(any(not(exact_core_product), exact_native))]
+        "style.scroll_timeline_name" | "style.scroll_timeline_axis" if !uikit => None,
+        // The Android canvas follows a drag but no scroller.
         #[cfg(any(not(exact_core_product), exact_native))]
         "style.animation_timeline"
         | "style.animation_range"
         | "style.timeline_scope"
-        | "style.scroll_timeline_name"
-        | "style.scroll_timeline_axis"
-            if !uikit =>
+        | "style.drag_timeline"
+            if !uikit && !canvas =>
         {
             None
         }

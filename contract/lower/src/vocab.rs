@@ -55,11 +55,26 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "-exact-accessibility-default-focus" => Some(
             "Where VoiceOver starts when a window opens on iOS or macOS. The first marked element in the window's opening scene is suggested once. Keyboard focus stays where it is.",
         ),
+        "speak-as" => Some(
+            "How a screen reader reads a `text`, or a `text` inside one: \"spell-out\" letter by letter, \"literal-punctuation\" with the names of the punctuation, \"normal\" as usual. The shown and the copied words stay the same. iOS and macOS support it. The web writes the CSS property, which few browsers follow yet. Android, Linux and Windows refuse it.",
+        ),
+        "aria-details" => Some(
+            "The `id` of a `dl` in the same component, or several, whose terms and descriptions VoiceOver offers on this element under More Content on iOS and macOS. On a box with `role=\"group\" a11y-merge=true` the list can stand inside the box and stays out of its name. In a browser the attribute points at the list. Android, Linux and Windows refuse it.",
+        ),
         "-exact-neutral-value" => Some(
             "Where the fill of an `input type=\"range\"` starts on iOS and macOS 26, such as 1 for a playback speed from 0.5 to 2. The fill runs from there to the value, and at the neutral value there is none. The value, its bounds, its step and what VoiceOver reads stay the same. Earlier systems fill from `min`.",
         ),
+        "-exact-scroll-clip-margin" => Some(
+            r#"How many pixels, from 0 to 64, a `scroll` shows past its edges, for the shadows of its cards. `scroll overflow-x="scroll" overflow-y="hidden" -exact-scroll-clip-margin=8` shows 8 above and 8 below. Its size, its snap positions and the area that takes touches stay the same, and a box around it that clips still does. The web and Android support it. On the web the cards are the scroll's own children, in `display="flex" flex-direction="row"` with `scrollbar-width="none"`. On the other targets leave room inside the scroll, such as `padding-top=8 padding-bottom=8`."#,
+        ),
         "-exact-button-role" => Some(
-            r#""close", "cancel" or "confirm" on a button directly in a route's `header`, on iOS and macOS. A button with no title gets the system's: iOS draws its own symbol, macOS shows the word, and both speak it in the app's language. A title replaces what the button shows. An `aria-label` replaces the word and leaves the symbol. "confirm" is prominent on iOS. For Return on a Mac add `-exact-return-presses="default"`. The button's `press` or command still decides what happens."#,
+            r#""close", "cancel" or "confirm" on a button directly in a route's `header`, on iOS and macOS. A button with no title gets the system's: iOS draws its own symbol, macOS shows the word, and both speak it in the app's language. A title replaces what the button shows. An `aria-label` replaces the word and leaves the symbol. "confirm" is prominent on iOS. For Return on a Mac add `-exact-return-presses="default"`. The button's `press` or command still decides what happens. The web, Android, Linux and Windows show an ordinary button with its title, or with its `-exact-fallback-title`, and refuse a role without either."#,
+        ),
+        "-exact-fallback-title" => Some(
+            r#"The title of a button with an `-exact-button-role` on the web, Android, Linux and Windows and in `exact test`, which have no system toolbar buttons. iOS and macOS leave it out and show the system's symbol or word."#,
+        ),
+        "-exact-severity" => Some(
+            r#""critical" on a `dialog role="alertdialog"`. macOS then shows the caution symbol with the app's icon. Keep it for an unexpected loss of data, such as quitting after a save that failed. Deleting what the person chose to delete is no such case. iOS shows the alert as usual."#,
         ),
         "searchBarPlacement" => Some(
             r#""stacked" on the `input type="search"` of a route's `header`, on iOS. The field gets a row of its own below the title on every width. "automatic" (the default) lets UIKit choose, which puts it beside the title on iPad and in the bottom toolbar on iPhone."#,
@@ -151,9 +166,15 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
     },
     CompileAttr {
         name: crate::row_look::ROW_LOOK,
-        accepts: "`-exact-row-look=\"platform\"`",
+        accepts: "`-exact-row-look=\"platform\"`, or `\"count\"` on the `text` that `Count` of `exact:content` draws",
         only: "an element; takes effect when it is a grouped list's row",
         note: "Yields background, border, padding and box-shadow rows to the grouped list's platform row. Elsewhere the element keeps its own look.",
+    },
+    CompileAttr {
+        name: "selected",
+        accepts: "true or false",
+        only: "an `option` of `select multiple`, on web",
+        note: "Whether the option is chosen. The select's `change` hands its action the values of all chosen options as a `string[]`, in the order they are written, and the state it sets decides what stays chosen.",
     },
 ];
 
@@ -171,7 +192,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("start", "`progress` with `end`"),
     ("end", "`progress` with `start`"),
     ("sandbox", "`iframe`"),
-    ("src", "`iframe` or `video`"),
+    ("src", "`iframe`, `video`, `audio` or `source`"),
     ("load", "`iframe`, `image` or a native module"),
     ("message", "`iframe`, `canvas` or a native module"),
     ("document", "`scroll`"),
@@ -195,6 +216,10 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("compositionend", "plain text `input` or `textarea`"),
     ("name", "`input type=\"radio\"` or `iframe`"),
     ("markup", "`text` or `textarea`"),
+    (
+        "-exact-fallback-title",
+        "a `button` with an `-exact-button-role`",
+    ),
     ("-exact-lift-shape", "a draggable link"),
     ("-exact-lift-background", "a draggable link"),
     ("draggable", "`link` with `href` and `dataTransfer`"),
@@ -260,7 +285,9 @@ pub const BUTTON_DEFAULT_NOTE: &str = button_default!();
 /// What a tag means beyond its node, where the hosts make more of it than
 /// the web: `contract vocab <tag>` prints it under the tag.
 pub const TAG_NOTES: &[(&str, &str)] = &[
-    ("optgroup", "In a `select`, options under a heading in the menu: `optgroup label=\"Installed\":` and its `option`s. `label` is required, and `disabled` disables them all. Web only."),
+    ("source", "In a `video` or `audio` without a `src`, one of its files: `source \"assets/clip.webm\" type=\"video/webm; codecs=vp9\"`. The browser plays the first that it can, by `type`. Web only."),
+    ("optgroup", "In a `select`, options under a heading in the menu: `optgroup label=\"Installed\":` and its `option`s. `label` is required, and `disabled` disables them all. Web, iOS and macOS."),
+    ("option", "One choice of a `select`: `option \"Team\" value=\"team\"`. On the web, iOS and macOS it can hold two `text`s, its title and the line under it in the menu, and then needs a `value`."),
     ("text", "A `text` can hold others, each with its own style, `href` or `press`: `contract vocab rich-text`."),
     (
         "iframe",
@@ -269,7 +296,7 @@ pub const TAG_NOTES: &[(&str, &str)] = &[
     ("time", "HTML time: `datetime` is an instant in epoch milliseconds from a source's numeric field, e.g. `datetime=event.at`. Parse date strings in the data module. For the current instant, use `datetime=(wall.epochAtZero + performanceNow())`, where `wall` is an `exactTime()` resource (see `contract vocab date`). `format` is a literal named presentation: relative, timer, countdown, date-short, date-medium (default), date-long, date-full, time-short or time-medium. The platform formats it in the viewer locale and time zone. Relative time advances on minute boundaries; timer and countdown advance each second on the runner clock, with no app task. Apple timers use the platform's unpadded first field (`0:05`, `1:00:00`). A timer counts away from either side of its instant; countdown stops at zero. On snapshots, timer uses `Text(date, style: .timer)`, countdown uses `Text(timerInterval: entryDate...instant, countsDown: true)` to stop at zero, and calendar formats draw the kernel’s formatted string without ticking. Children are fallback content when the host cannot format the instant. A standalone live time reserves its box at its font: two localized units for relative time, one extra hour digit for timer, and the first displayed shape for countdown. An inline time among other runs in a text reflows as on the web. Ticking formats use tabular digits by default."),
     ("head", "The document's metadata; it draws nothing. `title` is the whole document title (the app's name is not added to it), `description` the description meta, `image` the share image (og:image), `canonical` the canonical URL, `robots` the robots meta. A rendered page writes them as HTML with the OpenGraph and Twitter tags, `canonical` and `image` absolute against the manifest's `app.origin`. `status` is a literal 404, 410 or 503: a rendered page's HTTP status (a location the router sends to its notfound route is 404 unless its head says 410). `edited=true` says the document has unsaved changes. Put a head anywhere in a route's view, under an `if`, its fields bound or templates (head title=`${p.name} | Pokédex`): the innermost head of the shown route wins, field by field, and a covered route's head does not count. docs/contract-for-humans.md"),
     ("scroll", "A box whose content scrolls inside its bound: give it one (a `height`, or `flex=1 min-height=0` in a flex column that has one). In a route it is the navigation bar's scroller (`navigationScroll` on the route names another by its `id`). `scroll document` (or `document=(expr)`) makes it the web page's own scroll: the page scrolls, not the box, so the mobile browser's toolbar collapses and `#id` anchors, printing and scroll restoration work. A website's pages each use one; in a stack that keeps its routes mounted (`for e in stack(nav)`), each route keeps its own place in the page's scroll. Natively it scrolls as without `document`. docs/patterns/site/app.contract"),
-    ("section", "In a `list`, a group of rows. In a grouped list (`listStyle=\"inset-grouped\"`) a `header` child holding one `text` is the section's title, drawn in the list's header style, and a `footer` child holding one `text` the note under its rows: `section` / `header` / `text \"Results\"`, then its `row`s, then `footer` / `text \"Tap an option to vote.\"`. With its `text` under an `if`, a `footer` and its space are there only while the condition holds, and the rows stay as they are. A `header` in a section is never the navigation bar. Its `box-shadow` belongs to the card around its rows, with the platform's corners, excluding its header and footer; a section without a card takes no shadow. Outside a list it is HTML's section. docs/recipes/grouped-form.md"),
+    ("section", "In a `list`, a group of rows. In a grouped list (`listStyle=\"inset-grouped\"`) a `header` child holding one `text` is the section's title, drawn in the list's header style (one `strong` in its place is a more prominent heading, except on iOS and macOS), and a `footer` child holding one `text` the note under its rows: `section` / `header` / `text \"Results\"`, then its `row`s, then `footer` / `text \"Tap an option to vote.\"`. With its `text` under an `if`, a `footer` and its space are there only while the condition holds, and the rows stay as they are. A `header` in a section is never the navigation bar. Its `box-shadow` belongs to the card around its rows, with the platform's corners, excluding its header and footer; a section without a card takes no shadow. Outside a list it is HTML's section. docs/recipes/grouped-form.md"),
     ("progress", "HTML progress: `value` and optional `max` (1 by default) make a determinate bar; with neither it is the platform activity indicator. `start` and `end` instead name epoch millisecond instants: the runner advances the bar from 0 to 1 over that interval, clamps before and after it, and executes no app task. Write both, with end after start; do not combine them with value or max. It remains a native control with no children; name it with aria-label."),
     // @ref LLP 1153 D7
     ("table", "HTML table: a `table` holds an optional `caption`, then `thead`, `tbody` and `tfoot` row groups or `tr`s directly (each run of which is a `tbody` of its own, as HTML's parser makes it); a `tr` holds `th` (a header cell, bold and centred; `scope=\"col\"` or `\"row\"`, and `aria-sort` on a sortable column's) and `td` cells, each with `colspan` and `rowspan` (`rowspan=0` is the rest of its row group). Rows and cells may come from a `for`. On the web these are the elements themselves, laid out by the browser's table algorithm. On iOS, macOS, Linux and Android the kernel places the cells as HTML's table algorithm does and shares width among its columns and height among its rows as the browser does (LLP 1186.000 S12): from the cells' contents, `width`, `min-width`, `max-width` and `height`. As in the browser, `min-height` and `max-height` do nothing on a cell, row or row group. macOS, Linux and Windows expose the table, its rows and its cells by their roles; iOS announces the table as a data table, its rows and cells with no role of their own. docs/contract-for-humans.md"),
@@ -341,9 +368,10 @@ pub fn child(parent: &str, tag: &str) -> bool {
         return crate::svg::holds(parent, tag);
     }
     !crate::svg::is_element(tag)
-        && crate::controls::check_nesting(tag, Some(parent), Span::default()).is_ok()
+        && crate::options::check_nesting(tag, Some(parent), Span::default()).is_ok()
         && (tag != "legend" || parent == "fieldset")
         && (tag != "summary" || parent == "details")
+        && (tag == "source") == matches!(parent, "video" | "audio")
         && crate::tables::check(tag, Some(parent), false, &[], &[], Default::default()).is_ok()
 }
 

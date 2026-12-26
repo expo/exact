@@ -56,6 +56,8 @@ pub(super) struct WindowState {
     pub(super) app: Option<alloc::sync::Arc<app::ExactApp>>,
     #[cfg(not(exact_core_no_std))]
     pub(super) seen_auth_epoch: u64,
+    #[cfg(not(exact_core_no_std))]
+    pub(super) seen_resets: u64,
     #[cfg(exact_android_open_url)]
     pub(super) android_launches: Vec<String>,
     #[cfg(all(not(exact_core_no_std), any(exact_data_actor, not(exact_core_product))))]
@@ -135,6 +137,7 @@ impl WindowState {
             webpage_origin: self.webpage_origin.clone(),
             app: self.app.clone(),
             seen_auth_epoch: self.seen_auth_epoch,
+            seen_resets: self.seen_resets,
             is_primary: self.is_primary,
             local_app_scheme: self.local_app_scheme,
             insets: self.insets,
@@ -453,6 +456,24 @@ impl ClockState {
     }
 }
 
+/// What a host reports for actions to measure, made by its first report.
+#[cfg(any(
+    exact_scroll_metrics,
+    not(exact_core_product),
+    all(exact_range_frames, not(exact_core_no_std))
+))]
+#[derive(Default)]
+pub(super) struct Measured {
+    /// How far the host's own bars reach over each scroller: top, right, bottom, left.
+    #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+    pub(super) insets: BTreeMap<SlotId, (u32, [f32; 4])>,
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(exact_range_frames, not(exact_core_product))
+    ))]
+    pub(super) ranges: Option<exact_core_plan::RangeReader>,
+}
+
 /// Scene publication, node numbering, projection cache, route entries, and native chrome state.
 pub(super) struct PublicationState<const SELECT: u32> {
     pub(super) scene: Scene,
@@ -466,14 +487,12 @@ pub(super) struct PublicationState<const SELECT: u32> {
     /// Live reader epoch used with the last publication and current scroll offsets.
     #[cfg(not(exact_core_no_std))]
     pub(super) frame_epoch: Option<u64>,
-    /// How far the host's own bars reach over each scroller: top, right, bottom, left.
-    #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
-    pub(super) scroll_insets: BTreeMap<SlotId, (u32, [f32; 4])>,
-    #[cfg(all(
-        not(exact_core_no_std),
-        any(exact_range_frames, not(exact_core_product))
+    #[cfg(any(
+        exact_scroll_metrics,
+        not(exact_core_product),
+        all(exact_range_frames, not(exact_core_no_std))
     ))]
-    pub(super) ranges: Option<exact_core_plan::RangeReader>,
+    pub(super) measured: Option<Box<Measured>>,
     pub(super) entries: routing::Entries,
     pub(super) covered: covered::Covered,
     #[cfg(exact_native)]
@@ -531,13 +550,12 @@ impl<const SELECT: u32> PublicationState<SELECT> {
             last: None,
             #[cfg(not(exact_core_no_std))]
             frame_epoch: None,
-            #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
-            scroll_insets: BTreeMap::new(),
-            #[cfg(all(
-                not(exact_core_no_std),
-                any(exact_range_frames, not(exact_core_product))
+            #[cfg(any(
+                exact_scroll_metrics,
+                not(exact_core_product),
+                all(exact_range_frames, not(exact_core_no_std))
             ))]
-            ranges: None,
+            measured: None,
             entries: Default::default(),
             covered: Default::default(),
             #[cfg(exact_native)]
@@ -700,6 +718,8 @@ pub(super) struct CallMetrics {
     pub(super) issuers: BTreeMap<Ticket, exact_plan::StrId>,
     #[cfg(feature = "app-modules")]
     pub(super) streams: data::subscriptions::Streams,
+    #[cfg(any(exact_engine_development, exact_event_streams))]
+    pub(super) live: data::events::Live,
     pub(super) refusals: BTreeMap<Ticket, String>,
     pub(super) keep_finished: core::cell::Cell<bool>,
     pub(super) settled: core::cell::Cell<usize>,
@@ -714,6 +734,8 @@ impl CallMetrics {
             self.activated.clear();
             self.streams = Default::default();
         }
+        #[cfg(any(exact_engine_development, exact_event_streams))]
+        self.live.reset();
         #[cfg(exact_names_issuers)]
         self.issuers.clear();
         self.refusals.clear();
@@ -760,6 +782,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return None;
         }
         store.dirty = false;
+        if store.image.entries.is_empty() {
+            return Some(Vec::new());
+        }
         Some(store.image.encode())
     }
 }

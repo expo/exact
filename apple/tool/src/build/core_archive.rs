@@ -74,6 +74,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         "tier2-text"
     };
     let actor = !plan.data_actor.is_empty();
+    let streams = !plan.event_streams.is_empty();
     let modules = plan.app_modules;
     let mut features = selected([
         (plan.tier2, text),
@@ -83,6 +84,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (actor, "data-actor"),
         (plan.ibex_carrier && !actor, "ibex-carrier"),
         (plan.clipboard_writer, "clipboard-writer"),
+        (streams, "event-streams"),
     ])
     .map(|name| {
         if piece == "session" || (name == "clipboard-writer" && matches!(piece, "inputs" | "shown"))
@@ -104,6 +106,9 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     if actor {
         force(&mut args, "EXACT_DATA_ACTOR", &plan.data_actor.join("\n"));
     }
+    if streams {
+        force(&mut args, "EXACT_EVENT_STREAMS", &plan.event_streams);
+    }
     if plan.worker_haptics {
         features.push("worker-haptics".to_owned());
     }
@@ -123,6 +128,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.app_download, "exact_app_download"),
         (plan.worlds, "exact_apple_world"),
         (actor, "exact_data_actor"),
+        (streams, "exact_event_streams"),
         (plan.tier2, TIER2_TEXT),
         (plan.control_label, "exact_control_label"),
         (plan.switch_control, "exact_switch_control"),
@@ -143,6 +149,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.uikit.watch_state, "exact_watch_state"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.uikit.page, "exact_page"),
+        (plan.uikit.activities, "exact_activities"),
     ]));
     if product {
         // An update can bring what the app does not have yet.
@@ -194,6 +201,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.atom_press, "exact_atom_press"),
             (plan.uikit.orientationlock, "exact_orientationlock"),
             (plan.playback.audio, "exact_audio"),
+            (plan.playback.audio_level, "exact_audio_level"),
             (
                 plan.playback.audio_reports || plan.playback.drives_video(),
                 "exact_audio_reports",
@@ -253,6 +261,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_text_popover"),
         (true, "exact_popover_anchor"),
         (true, "exact_background_layers"),
+        (true, "exact_pane_choice"),
         (true, "exact_wall_clock"),
         (true, "exact_page"),
         (true, "exact_localized"),
@@ -269,6 +278,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_text_ranges"),
         (true, "exact_range_frames"),
         (true, "exact_scroll_metrics"),
+        (true, "exact_text_language"),
         (true, "exact_key_routes"),
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
@@ -285,6 +295,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_section_reorder"),
         (true, "exact_select_control"),
         (true, "exact_live_options"),
+        (true, SHARED_SETTINGS),
         (host.config.app_http, "exact_app_http"),
         (host.config.app_upload, "exact_app_upload"),
         (host.config.app_download, "exact_app_download"),
@@ -363,6 +374,8 @@ pub struct UIKitFeatures {
     pub(super) section_rows: bool,
     /// The plan reads the scene's visibility or focus, or polls while it is visible.
     pub(super) page: bool,
+    /// The plan reads the push-to-start token.
+    pub(super) activities: bool,
     pub(super) button_metrics: bool,
     pub(super) sheet_return: bool,
     pub(super) modal_blur: bool,
@@ -396,6 +409,7 @@ pub struct CoreArchivePlan {
     /// A virtualized AppKit list presents a local WebKit document on the worker.
     pub mac_reader: bool,
     pub reader_links: bool,
+    pub reader_place: bool,
     pub mac_table: bool,
     pub mac_type_select: bool,
     /// An AppKit box moves under a drag and sends `swipeleft` or `swiperight`.
@@ -414,6 +428,8 @@ pub struct CoreArchivePlan {
     pub popover_anchor: bool,
     pub background_layers: bool,
     pub mac_split_resize: bool,
+    /// The app shows and hides the first column of a split.
+    pub pane_choice: bool,
     pub mac_replacements: bool,
     pub mac_focus: bool,
     pub mac_characters: bool,
@@ -432,10 +448,14 @@ pub struct CoreArchivePlan {
     pub app_download: bool,
     /// The `app.ts` sources that share one retained realm (LLP 1192 D1).
     pub data_actor: Vec<String>,
+    /// The rows of `event_streams`, from `Manifest::native_streams`.
+    pub event_streams: String,
     pub app_modules: bool,
     /// Resources that read one live stream share its provider call (LLP 1172.008.003 D4).
     pub shared_streams: bool,
     pub app_module_views: bool,
+    /// The windows of a signed-in app share its account origin (LLP 1172.009.001).
+    pub account_windows: bool,
     pub clipboard_writer: bool,
     /// The plan binds `wakelock`: the archive compiles its holders (`exact_wakelock`) and
     /// the app links `Wakelock.swift`.
@@ -476,8 +496,9 @@ pub struct CoreArchivePlan {
     pub text_ranges: bool,
     pub range_frames: bool,
     pub scroll_metrics: bool,
+    pub text_language: bool,
     pub root_settings: bool,
-    /// An AppKit plan that opens a second window and persists root state: its
+    /// A plan that opens a second window or scene and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
     pub shared_settings: bool,
     pub timer_delays: bool,
@@ -569,6 +590,7 @@ impl CoreArchivePlan {
             && !self.ibex_carrier
             && !self.app_modules
             && !self.clipboard_writer
+            && self.event_streams.is_empty()
             && self.mac_store.is_none()
             && self.catalogue == "rust"
             && self.piece == "session"
@@ -624,8 +646,10 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_swipes, "exact_mac_swipes"),
         (mac && plan.font_smoothing, "exact_font_smoothing"),
         (plan.list_selection, "exact_list_selection"),
+        (plan.pane_choice, "exact_pane_choice"),
         (plan.range_frames, "exact_range_frames"),
         (plan.scroll_metrics, "exact_scroll_metrics"),
+        (plan.text_language, "exact_text_language"),
     ])
 }
 
@@ -649,7 +673,7 @@ fn host_cfgs(
             mac && plan.development && links_path.is_none(),
             "exact_names_issuers",
         ),
-        (mac && plan.shared_settings, SHARED_SETTINGS),
+        (plan.shared_settings, SHARED_SETTINGS),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.share_html, "exact_share_html"),
         (plan.reveal_results, "exact_reveal_results"),
@@ -669,6 +693,7 @@ fn host_cfgs(
         (mac && plan.mac_export_check, "exact_mac_export_check"),
         (mac && plan.mac_reader, "exact_mac_reader"),
         (mac && plan.reader_links, "exact_reader_links"),
+        (mac && plan.reader_place, "exact_reader_place"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (
             mac && calls && plan.data_actor.is_empty(),

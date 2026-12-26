@@ -283,6 +283,7 @@ pub(super) struct Display {
     #[cfg(feature = "tray")]
     pub(super) asks: std::collections::VecDeque<tray::Ask>,
     pub(super) fill: Option<bool>,
+    pub(super) closes: bool,
     presented: Option<Painted>,
     typed: HashMap<u32, String>,
     scroll: HashMap<u32, f32>,
@@ -322,6 +323,9 @@ impl Backend for Device {
     #[cfg(feature = "tray")]
     fn take_ask(&mut self) -> Option<tray::Ask> {
         self.view.asks.pop_front()
+    }
+    fn take_close(&mut self) -> bool {
+        std::mem::take(&mut self.view.closes)
     }
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
@@ -546,10 +550,7 @@ impl Display {
                 _ => {}
             }
         }
-        #[cfg(feature = "tray")]
-        if engine.take_window_close() {
-            self.asks.push_back(tray::Ask::Close);
-        }
+        self.closes |= engine.take_window_close();
         if !self.held && self.revision.is_none() {
             #[cfg(feature = "commands")]
             if engine.take_terminal_dialog_change() {
@@ -578,7 +579,7 @@ impl Display {
                 }
                 self.scene.apply(&delta)?;
                 if let Some(media) = self.media.as_deref_mut() {
-                    *media = engine.engine().image_and_vector_rows()?;
+                    media.read(engine.engine())?;
                 }
                 let core = engine.engine();
                 let nav = Navigation::read(&self.scene, &companion, Default::default());
@@ -635,6 +636,7 @@ impl Display {
                     self.companion.open_modals = open;
                     self.dirty = true;
                 }
+                self.dirty |= crate::host::Media::follow(&mut self.media, engine.engine())?;
             }
             let open = self.menus.hint.is_some();
             #[cfg(feature = "context-menus")]
@@ -947,6 +949,10 @@ impl Display {
             #[cfg(feature = "commands")]
             Action::Control(t, edit) => {
                 return self.shown_field(engine, t, FieldAction::Control(edit));
+            }
+            #[cfg(feature = "commands")]
+            Action::Contact(t, contact) => {
+                return self.shown_field(engine, t, FieldAction::Contact(contact));
             }
             #[cfg(feature = "commands")]
             Action::Choose(t, _, choice) => {

@@ -48,6 +48,9 @@ pub enum FrameCommand {
     /// A text for a document of the app (LLP 1253.002 D4).
     #[cfg(exact_mac_frames)]
     Post(Box<str>),
+    /// The system's Find bar over the document (LLP 1253.002 D7).
+    #[cfg(exact_mac_frames)]
+    Find,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +75,7 @@ pub enum HostCommand<Id = u32, Target = u32> {
     BlurField(Id),
     FocusWindow,
     HideWindow,
+    CloseWindow,
     SetWindowOpacity(u32),
     SetPageZoom(u64),
     /// The window enters or leaves full screen.
@@ -93,8 +97,13 @@ pub enum HostCommand<Id = u32, Target = u32> {
     FloatVideo(Option<Id>),
     /// The authored URL. The host checks it, since only the host knows its schemes.
     OpenUrl(String),
+    /// The focus interval of the press, then the file's name, a NUL and the command's `id`, and
+    /// the text.
     #[cfg(exact_mac_text_export)]
     TextExport(u32, Box<(String, String)>),
+    /// The revision that carries this shows its changes without playing a transition.
+    #[cfg(exact_motion_transaction)]
+    StillTransitions,
 }
 
 pub use exact_scene::selection_payload::RangeMode;
@@ -196,6 +205,8 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         // The app holds its documents, so there is no cache to ignore.
         #[cfg(all(exact_native, exact_mac_frames))]
         ("reload", [_]) => Some(Frame(id, FrameCommand::Reload)),
+        #[cfg(all(exact_native, exact_mac_frames))]
+        ("openFind", []) => Some(Frame(id, FrameCommand::Find)),
         #[cfg(all(exact_native, exact_android_frames))]
         ("reload", [Value::Option(None)]) => Some(Frame(id, FrameCommand::Reload)),
         #[cfg(all(exact_native, exact_android_frames))]
@@ -318,8 +329,7 @@ fn text_export(args: &[Value]) -> Option<Box<(String, String)>> {
     let [id, Value::Option(None), name, text] = args else {
         return None;
     };
-    id.as_str()?;
-    let (name, text) = (name.as_str()?, text.as_str()?);
+    let (id, name, text) = (id.as_str()?, name.as_str()?, text.as_str()?);
     let (stem, ext) = name.rsplit_once('.')?;
     if name.len() > 255
         || stem.trim().is_empty()
@@ -335,7 +345,7 @@ fn text_export(args: &[Value]) -> Option<Box<(String, String)>> {
     {
         return None;
     }
-    Some(Box::new((name.to_owned(), text.to_owned())))
+    Some(Box::new(([name, id].join("\0"), text.to_owned())))
 }
 
 fn share(args: &[Value], origin: Option<u32>) -> Option<Box<ShareRequest<String>>> {
@@ -441,7 +451,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         exact_list_reveals,
         exact_field_commands,
         exact_android_frames,
-        exact_media_seek
+        exact_media_seek,
+        exact_motion_transaction
     ))]
     pub fn take_scene_commands(&mut self, shown: Acknowledgement, out: &mut Vec<HostCommand>) {
         if let Some((ack, commands)) = &mut self.window.in_flight_host_commands {
@@ -451,6 +462,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Frame(..) => true,
                     #[cfg(exact_media_seek)]
                     SeekMedia(..) => true,
+                    #[cfg(exact_motion_transaction)]
+                    StillTransitions => true,
                     Reveal(..) | RevealInsets(..) => cfg!(exact_list_reveals),
                     #[cfg(any(not(exact_core_product), exact_reveal_results))]
                     RevealTicket(..) => cfg!(exact_list_reveals),
@@ -516,6 +529,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     && (apple || exact_core_plan::ANDROID_URL_BRIDGE || cfg!(feature = "web-links"))
             }
             "removeAllRanges" => appkit,
+            #[cfg(exact_motion_transaction)]
+            "motion" => n == 1,
+            "close" => n == 0 && appkit,
             // Keep its place among the commands that show the window.
             "hideWindow" if cfg!(feature = "kept-window") => true,
             "requestFullscreen" => n == 0 && (appkit || cfg!(feature = "full-screen")),
@@ -610,12 +626,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 ("focus", []) if appkit || cfg!(feature = "kept-window") => FocusWindow,
                 ("removeAllRanges", []) => RemoveAllRanges,
+                #[cfg(exact_motion_transaction)]
+                ("motion", [_]) => StillTransitions,
                 #[cfg(any(exact_modal_blur, not(exact_core_product)))]
                 (exact_core_plan::BLUR_BEFORE_MODAL, [id]) => {
                     BlurBeforeModal(id.as_str().expect("validated modal target").to_owned())
                 }
                 ("blur", args) if args.is_empty() || !cfg!(exact_field_commands) => Blur,
                 ("hideWindow", []) => HideWindow,
+                ("close", []) => CloseWindow,
                 ("requestFullscreen", []) => Fullscreen(true),
                 ("exitFullscreen", []) => Fullscreen(false),
                 (exact_core_plan::PAGE_ZOOM_COMMAND, [Value::Number(value)]) => {
@@ -793,6 +812,35 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         targets
     }
 
+    /// The id of a mounted element, for a host that keeps it beside its own copy of the element.
+    #[cfg(any(not(exact_core_product), exact_audio_level))]
+    pub fn element_id(&self, node: u32, generation: u32) -> Option<exact_core::scene_delta::Text> {
+        let (session, slot) = self.shown_node(node, generation)?;
+        session
+            .reader()
+            .get(slot)?
+            .properties
+            .string(StringProperty::Id)
+    }
+
+    /// Gives every mounted element with this id, in the order of the page.
+    #[cfg(any(not(exact_core_product), exact_audio_level))]
+    pub fn named_elements(&self, id: &str, mut each: impl FnMut(u32)) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        let reader = session.reader();
+        for slot in self.mounted_slots(&reader) {
+            let own = reader
+                .get(slot)
+                .and_then(|row| row.properties.string(StringProperty::Id));
+            if own.is_some_and(|own| own == id) {
+                let node = self.view.numbers.held(slot);
+                node.or_else(|| reader.number(slot)).map(&mut each);
+            }
+        }
+    }
+
     /// The one element in the open with this id, as the origin of a call that presents beside it.
     /// Without exactly one, an origin that no element has.
     #[cfg(all(feature = "app-modules", exact_host_appkit))]
@@ -940,9 +988,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 BlurBeforeModal(id) => Some(node(&id).map_or(Blur, BlurBeforeModal)),
                 FocusWindow => Some(FocusWindow),
                 HideWindow => Some(HideWindow),
+                CloseWindow => Some(CloseWindow),
                 SetPageZoom(bits) => Some(SetPageZoom(bits)),
                 SetWindowOpacity(bits) => Some(SetWindowOpacity(bits)),
                 Fullscreen(on) => Some(Fullscreen(on)),
+                #[cfg(exact_motion_transaction)]
+                StillTransitions => Some(StillTransitions),
             };
             self.window.resolved_host_commands.extend(command);
         }

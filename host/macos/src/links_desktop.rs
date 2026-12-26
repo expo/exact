@@ -66,10 +66,21 @@ pub(crate) fn emit_disclosures(selected: &SelectedPlan, swift: &mut String) {
 }
 
 pub(crate) fn emit_spinbuttons(selected: &SelectedPlan, swift: &mut String) {
-    swift_sources!(swift; selected.archive_plan.slider_text => [include_str!("../swift/Spinbutton.swift")]
+    swift_sources!(swift; selected.own_spinbutton => [include_str!("../swift/Spinbutton.swift")]
         else r#"typealias MacSpinbuttonBox = SceneBoxView
 @inline(__always) func isMacSpinbutton(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 @inline(__always) func syncMacSpinbutton(_ box: SceneBoxView, _ snapshot: Snapshot) {}
+"#);
+}
+
+pub(crate) fn emit_button_spinner(selected: &SelectedPlan, swift: &mut String) {
+    swift_sources!(swift; selected.button_spinner => [
+        include_str!("../../../apple/scene/SpinnerWords.swift"),
+        include_str!("../swift/ButtonSpinner.swift")
+    ] else r#"@inline(__always) func macButtonSpinner(_ face: MacButtonFace, _ source: String) -> NSImage? { nil }
+@inline(__always) func placeMacButtonSpinner(_ face: MacButtonFace) {}
+@inline(__always) func isMacToolbarSpinner(_ symbol: String?) -> Bool { false }
+@inline(__always) func showMacToolbarSpinner(_ symbol: String?, in button: NSButton) {}
 "#);
 }
 
@@ -88,6 +99,34 @@ pub(crate) fn emit_access_actions(selected: &SelectedPlan, swift: &mut String) {
     let swipes = selected.swipe_actions && selected.scroll;
     swift_sources!(swift; selected.access_actions || swipes || selected.archive_plan.gestures => [
         include_str!("../swift/ElementActions.swift")
+    ]);
+}
+
+/// VoiceOver's details of an element, and how it reads a text.
+pub(crate) fn emit_spoken_details(selected: &SelectedPlan, swift: &mut String) {
+    swift_sources!(swift; selected.access_details => [
+        include_str!("../../../apple/scene/SceneDetails.swift"),
+        include_str!("../swift/AccessDetails.swift")
+    ] else "struct MacAccessDetails { @inline(__always) func applied(_: SessionView, _: Revision) {} }\n");
+    if selected.spoken_ranges {
+        use exact_scene::state::{HIDDEN, LITERALPUNCTUATION, SPEAKNORMAL, SPELLOUT};
+        writeln!(
+            swift,
+            "enum SpokenState {{
+  static let normal: UInt32 = {SPEAKNORMAL}
+  static let spellOut: UInt32 = {SPELLOUT}
+  static let literalPunctuation: UInt32 = {LITERALPUNCTUATION}
+  static let hidden: UInt32 = {HIDDEN}
+}}"
+        )
+        .unwrap();
+    }
+    swift_sources!(swift; selected.spoken_ranges => [
+        include_str!("../../../apple/scene/SceneSpeech.swift"),
+        include_str!("../swift/SpokenText.swift")
+    ] else "struct MacSpokenText { @inline(__always) func applied(_: SessionView, _: Revision) {} }\n");
+    swift_sources!(swift; selected.spoken_ranges && selected.text_selection && selected.native_hints => [
+        include_str!("../swift/SpokenParagraph.swift")
     ]);
 }
 
@@ -175,10 +214,19 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
     }
     let prefix = selected.session_prefix();
     swift_sources!(swift; selected.workspace || !selected.route_dividers.is_empty() => [include_str!("../swift/Dividers.swift")]);
-    if !selected.route_dividers.is_empty() {
+    let pane_choice = selected.archive_plan.pane_choice;
+    if pane_choice || !selected.route_dividers.is_empty() {
         bindings! { header, swift, prefix;
             true, "int32_t", "set_split_width", "void *, uint32_t, uint32_t" => "private let macSetSplitWidth";
         }
+    }
+    swift_sources!(swift; pane_choice => [include_str!("../swift/PaneChoice.swift")]
+        else "struct AppPaneChoice { @inline(__always) func retry(_: SessionView) {} }
+@inline(__always) func macPaneHidden(_: ExactSceneEntry) -> Bool { false }
+@inline(__always) func macPaneSuccessor(_: [ExactSceneEntry], _: Set<UInt32>, _: (UInt32) -> Bool) -> UInt32? { nil }
+@inline(__always) func enterMacPage(_ host: SessionView, _ page: UInt32, _ target: UInt32) -> Bool { false }
+");
+    if !selected.route_dividers.is_empty() {
         swift.push_str("private let macRouteDividers: [UInt32: (CGFloat, CGFloat, CGFloat)] = [\n");
         for (route, width, min, max) in &selected.route_dividers {
             writeln!(swift, "  {route}: ({width}, {min}, {max}),").unwrap();
@@ -208,6 +256,11 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
         exact_apple_tool::build::sounds::register(prefix, &selected.sound_files, header, swift);
     } else {
         swift.push_str("@inline(__always) func drainSounds(_: SessionView) {}\n@inline(__always) func closeSounds(_: SessionView) {}\n");
+    }
+    if selected.archive_plan.event_streams.is_empty() {
+        swift.push_str("@inline(__always) func drainEventStreams(_: SessionView) {}\n@inline(__always) func closeEventStreams(_: SessionView) {}\n");
+    } else {
+        exact_apple_tool::build::streams::register(prefix, header, swift);
     }
     if selected.haptic_commands {
         let prefix = if selected.account.is_some() {
@@ -263,6 +316,18 @@ struct MacExportCommand {
     ]);
     swift_sources!(swift; selected.run_room => [include_str!("../../../apple/fonts/RunRoom.swift")] else r#"struct RunRoom: Hashable {}
 @inline(__always) func readRoom(_: Snapshot, _: UInt32) -> RunRoom { RunRoom() }
+"#);
+    if selected.archive_plan.text_language {
+        header.push_str(exact_apple_tool::build::text_language::HEADER);
+    }
+    swift_sources!(swift; selected.archive_plan.text_language => [
+        include_str!("../../../apple/fonts/TextLanguage.swift"),
+        include_str!("../swift/ButtonLanguage.swift")
+    ] else r#"let macosHasLanguages = false
+struct TextLanguage: Hashable {}
+@inline(__always) func textLanguage(_: Snapshot, _: UInt32) -> TextLanguage { TextLanguage() }
+@inline(__always) func withLanguages(_ nodes: [UInt32], _: Revision) -> [UInt32] { nodes }
+@inline(__always) func showLanguage(_: MacButtonFace, _: Snapshot, _: UInt32) {}
 "#);
     swift.push_str(optional(
         selected.run_symbol,
@@ -438,7 +503,16 @@ struct MacLayoutViewport {
 }
 "#),
         include_str!("../../../apple/transform/TransitionTiming.swift"),
-        include_str!("../swift/Transitions.swift")
+        include_str!("../swift/Pose.swift"),
+        include_str!("../swift/Transitions.swift"),
+        if selected.height_transitions { include_str!("../swift/Heights.swift") } else { r#"
+struct MacHeights {
+  @inline(__always) static func drop(_ view: NSView) {}
+  @inline(__always) mutating func placing(_ id: UInt32, _ view: NSView, _ row: ExactSceneTransform?) {}
+  @inline(__always) mutating func follow(_ box: NSView, _ timing: ExactSceneTransitionTiming, _ now: CFTimeInterval, _ host: SessionView, _ snapshot: Snapshot) {}
+  @inline(__always) func mirror(_ view: NSView, _ host: SessionView) {}
+}
+"# }
     ] else r#"
 struct MacBackground {
   @inline(__always) mutating func configure(_ snapshot: Snapshot, _ node: ExactSceneNode) {}
@@ -703,6 +777,8 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
         }
         swift_sources!(swift; selected.archive_plan.slider_neutral => [include_str!("../swift/SliderNeutral.swift")]
             else "@inline(__always) func fillMacSlider(_: NSSlider, _: ExactSceneFormControl?) {}\n");
+        swift_sources!(swift; selected.range_text => [include_str!("../swift/SliderText.swift")]
+            else "@inline(__always) func speakMacRange(_: MacFormView, _: Snapshot?) {}\n");
         let checked = exact_scene::state::CHECKED;
         writeln!(swift, "let macFormCheckedMask: UInt32 = {checked}").unwrap();
         let node = "nodeId: id";
@@ -816,6 +892,16 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
   guard let menus = host.menuHostStorage as? MacMenuHost, let chord = MacKeyChord.parse(spec)
   else { return false }
   return menus.dispatchShortcut(chord)
+}"#], "false";
+    }
+
+    hooks! { swift, selected.shortcuts && selected.native_hints;
+        "dispatchAppChord(_ host: SessionView, _ event: NSEvent) -> Bool" => [r#"{
+  // Window delivery bypasses the menu bar. Queue a matched command by identity
+  // before a pending worker action can change which button owns the chord.
+  event.type == .keyDown
+    && !event.modifierFlags.isDisjoint(with: [.command, .control, .option])
+    && dispatchAppMenuKeyEquivalent(host, event)
 }"#], "false";
     }
 

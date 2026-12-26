@@ -41,6 +41,8 @@ pub(super) struct Control {
     pub transfer: Option<Box<drag::Site>>,
     #[cfg(feature = "reader")]
     pub document: Option<Box<reader::Packet>>,
+    #[cfg(feature = "surfaces")]
+    pub drawn: Option<Box<surface::Packet>>,
     #[cfg(feature = "showcase")]
     pub region: Option<Box<regions::Packet>>,
     pub port: Option<Port>,
@@ -135,11 +137,16 @@ pub(super) struct Frame {
     /// Such a frame carries nothing else.
     #[cfg(feature = "tray")]
     pub asked: Option<tray::Ask>,
+    /// An action called `close()`. Such a frame carries nothing else.
+    pub closes: bool,
     /// The app asked for the full screen, or for its window back. Such a frame carries
     /// nothing else.
     pub fill: Option<bool>,
     #[cfg(feature = "reader")]
     pub asks: Vec<(u32, crate::host::asks::Ask)>,
+    /// Such a frame carries nothing else.
+    #[cfg(feature = "surfaces")]
+    pub drawn: Vec<surface::Pass>,
     pub title: Option<String>,
     pub url: String,
     /// The visits of the page and of the dialog over it.
@@ -276,6 +283,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut queued = std::collections::VecDeque::new();
         #[cfg(feature = "reader")]
         let mut asks = Vec::new();
+        #[cfg(feature = "surfaces")]
+        let mut drawn = surface::Told::default();
         let mut hold = None;
         let mut edit = 0;
         let mut previous = None;
@@ -326,6 +335,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             while let asked @ Some(_) = host.take_ask() {
                 let _ = frames.unbounded_send(Ok(Frame {
                     asked,
+                    ..Default::default()
+                }));
+            }
+            if host.take_close() {
+                let _ = frames.unbounded_send(Ok(Frame {
+                    closes: true,
                     ..Default::default()
                 }));
             }
@@ -473,7 +488,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 let scene = surface.view.snapshot;
                 let (rows, vectors) = surface
                     .media
-                    .map(|(r, v)| (r.as_slice(), v.as_slice()))
+                    .map(|m| (m.images.as_slice(), m.drawings.as_slice()))
                     .unwrap_or_default();
                 // One item stands for the app, whatever its number of windows.
                 #[cfg(all(feature = "tray", feature = "commands"))]
@@ -570,6 +585,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 receipt.id += 1;
                 *serial = receipt.id;
                 receipt.hold = hold.take();
+                #[cfg(feature = "surfaces")]
+                drawn.stage(&controls);
                 let (background, next) = next_ground(&shown, &staged.frame, &surface, fills);
                 let frame = Frame {
                     #[cfg(feature = "origin")]
@@ -585,6 +602,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     status,
                     #[cfg(feature = "tray")]
                     asked: None,
+                    closes: false,
                     fill: None,
                     #[cfg(feature = "account")]
                     screen: screen.clone(),
@@ -596,6 +614,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     },
                     #[cfg(feature = "reader")]
                     asks: std::mem::take(&mut asks),
+                    #[cfg(feature = "surfaces")]
+                    drawn: Vec::new(),
                     parts,
                     folded: disclosure::folded(scene),
                     url: surface.engine.url(),
@@ -627,6 +647,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 host.hold();
                 pending = Some((staged, sizes, outcomes, palette, next));
+            }
+            #[cfg(feature = "surfaces")]
+            if let Some(frame) = drawn.turn(host) {
+                if frames.unbounded_send(Ok(frame)).is_err() {
+                    return Ok(());
+                }
             }
             let ready = if draining || flushing || pending.is_none() {
                 queued.pop_front()
@@ -701,6 +727,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(feature = "activities")]
                 Action::Activity(_) => {
+                    host.input(action)?;
+                    continue;
+                }
+                #[cfg(feature = "surfaces")]
+                Action::Drawn(_) => {
                     host.input(action)?;
                     continue;
                 }
@@ -934,6 +965,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     use exact_core_engine::forms::ControlEdit::Adjust;
                     changed |= !matches!(edit, Adjust { commit: false, .. });
                 }
+                #[cfg(feature = "commands")]
+                Action::Contact(t, contact)
+                    if shown(*t) == Some(Kind::Range)
+                        // A press also ends on a slider that is disabled or covered by now.
+                        || contact.edge != exact_engine_api::ContactEdge::Down
+                            && surface.view.snapshot.item(t.node).is_some_and(|i| {
+                                i.node.generation == t.generation
+                            }) => {}
                 #[cfg(feature = "commands")]
                 Action::Pick(t, picker, text) => {
                     changed = true;

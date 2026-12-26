@@ -87,6 +87,7 @@ extension ExactMacAppDelegate {
     check(first.sheetParent === window && first.allowsMultipleSelection)
     check(first.canChooseFiles && !first.canChooseDirectories)
     check(first.allowedContentTypes == [.plainText, .png])
+    check(first.identifier?.rawValue == "attachments")
     attach.performClick(nil)
     input("unheard").performClick(nil)
     check(window.attachedSheet === first && window.sheets == [first], "a second panel")
@@ -112,6 +113,7 @@ extension ExactMacAppDelegate {
     // Without `accept` and `multiple` the panel offers every file and takes one.
     let unheard = open("unheard")
     check(!unheard.allowsMultipleSelection && unheard.allowedContentTypes == [.data])
+    check(unheard.identifier == nil)
     answer(unheard, [sources[0]])
     settle("no second copy") { input("unheard").panel == nil && copies() == 2 }
 
@@ -146,15 +148,19 @@ extension ExactMacAppDelegate {
     settle("the message stayed") { window.attachedSheet == nil && input("attach").panel == nil }
     check(copies() == 2 && text("log") == log)
 
-    // An input that turns single under an open panel refuses several files.
+    // A panel keeps the `multiple` it opened with. The next one takes the new one.
     let several = open("attach")
     press("single")
     let row = { (host.snapshot?.row(find("attach")!, .formcontrol) as ExactSceneFormControl?)! }
     settle("still several") { row().flags & 32 == 0 }
-    answer(several, Array(sources.prefix(2)))
-    settle("the copy ended") { input("attach").panel == nil && copies() == 2 }
-    check(text("log") == log)
+    check(several.allowsMultipleSelection)
+    answer(several, [sources[1], sources[0]])
+    logs("[b.png,été 50%.txt image/png 4 text/plain 3]")
+    check(input("attach").panel == nil && copies() == 3)
     let one = open("attach")
+    check(!one.allowsMultipleSelection)
+    press("several")
+    settle("still single") { row().flags & 32 != 0 }
     check(!one.allowsMultipleSelection)
     answer(one, [])
     logs("[cancel]")
@@ -174,7 +180,7 @@ extension ExactMacAppDelegate {
     press("toggle")
     settle("the input stayed") { find("attach") == nil }
     FileManager.copyMayEnd.signal()
-    settle("kept the copy of an input that left") { copies() == 2 }
+    settle("kept the copy of an input that left") { copies() == 3 }
     check(text("log") == log)
 
     // The copies last as long as the window, and an unfinished one goes with it.
@@ -182,7 +188,7 @@ extension ExactMacAppDelegate {
     settle("the input stayed away") { find("attach") != nil }
     answer(open("attach"), [sources[2]])
     settle("no copy") { FileManager.copyStarted.wait(timeout: .now()) == .success }
-    check(copies() == 3)
+    check(copies() == 4)
     host.teardownForTermination()
     settle("kept copies after the window") { copies() == 0 }
     FileManager.copyMayEnd.signal()

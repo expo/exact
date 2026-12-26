@@ -290,6 +290,7 @@ fn entry(name: &str) -> Option<Entry> {
     });
     let command = match name {
         "exactMIDI" => Some(MIDI_SOURCE.to_string()),
+        "dial" | "setDial" => Some(DIALS.to_string()),
         "scheduleLocal"
         | "cancelLocal"
         | "subscribePush"
@@ -685,9 +686,12 @@ fn function_text(f: &Function) -> String {
 /// the notes an app sends are listed whether or not an output is connected.
 const MIDI_SOURCE: &str = "reserved source, `resource midi = exactMIDI() as shape MIDI`: `state`, `inputs` and `outputs` by Web MIDI's names, and `sent`, the last 128 messages that went out ({output, data, timeStamp}) by the runner's clock. `\"\"` is no output: a track's `output=\"\"` and `sendMIDI(\"\", …)` reach no device and need no access, and `sent` lists them with `output: \"\"`, so an activity log shows what plays with no device connected (filter on `output` for what reached one). A message to a named output that is not connected, or before access is granted, goes nowhere: `sendMIDI` and a sequence's notes drop it, the journal (`logs`) says so, and `sent` never lists it (LLP 1125 D6, D7)";
 
+/// The two words of a dial that changes while the app runs (LLP 1172.020 E3).
+const DIALS: &str = "`dial(\"hue\")` is the number of a dial that `app.forma` declares with `runtime`, in any expression; `setDial(\"hue\", value)`, an action statement, sets it within the dial's range and on a step. The colours that follow the dial change with it. Web only";
+
 /// See `modules/registry/declarations/notifications.json` (LLP 1209.003 D1/D2).
 const NOTIFICATIONS: &str = "On the web, on Linux and in standalone iOS, macOS and Android apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. \
-    Linux supports device-local collections and an app worker built from `app.ts`. Pass `tapUrl` on Android and Linux to open a local route on click. There, use `cancelLocal(id=...)` to dismiss a reminder. On Android, `group` bundles reminders under the one that passes `groupSummary=true`. On Linux, omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. The desktop controls visibility without a permission prompt. \
+    Linux supports device-local collections and an app worker built from `app.ts`. Pass `tapUrl` on Android and Linux to open a local route on click. On iOS and macOS, pass `at` in epoch milliseconds or `daily=\"08:30\"` for a reminder that the system keeps after the app ends. On all of these hosts except the web, `cancelLocal(id=...)` dismisses a reminder. With the same grant, `setAppBadge(count=...)` and `clearAppBadge()` write the number on the app's icon in the iOS and macOS apps that can call `scheduleLocal` and in installed web apps. iOS asks for permission at the first number. On Android, `group` bundles reminders under the one that passes `groupSummary=true`. On Linux, omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. The desktop controls visibility without a permission prompt. \
     Grant `notifications.push` for `subscribePush()` and `unsubscribePush()`. Standalone iOS apps need an APNs provisioning profile. Android apps need `google-services.json` from Firebase beside app.json. \
     On the web, set `config[\"@exact/notifications\"][\"web.vapidPublicKey\"]` in app.json and subscribe from a button press. \
     With the same grant, open web pages can read receipts and clicks through `resource alert = pushEvents() as shape PushEvent`.";
@@ -697,6 +701,7 @@ fn command_text(name: &str) -> String {
     let what = match name {
         "copyText" => "; declare `clipboard.write` in app.json. The foreground clipboard adapter writes the text after commit on iOS, macOS, Android and web",
         "requestMIDIAccess" | "sendMIDI" => "; `sendMIDI` to an output that is not connected drops the message; to `\"\"`, no output, it reaches no device and `exactMIDI().sent` lists it, with no access needed (`contract vocab exactMIDI`); MIDI answers only under the grant `device.midi purpose.midi` (a line of app.ts's `export const grants`), whose second word is a strings key: `\"purpose.midi\": \"…\"` in strings/en.json, the text the person is shown when asked",
+        "motion" => "; `motion(transition=\"none\")` shows every change that this action makes at once: no `transition` or `-exact-layout-transition` plays, on any element. A transition that already runs on something else goes on, and the next action plays its transitions as usual. Web and Android",
         "setRangeText" =>"; `setRangeText(id, text[, start, end[, selectionMode]])`: web/macOS/iOS/Linux plain text field replacement, and on web/macOS/iOS the Markdown editor's, over its source; UTF-16 offsets, selectionMode preserve (default), select, start or end; one input (InputEvent.inputType insertReplacementText); no undo step on a plain field, one undo step each on the Markdown editor (LLP 1045 D1). Markdown on Linux, Windows, Android and terminal are not supported yet (LLP 1069.001)",
         "format" => "; `format(id, command[, value])` edits a `textarea markup=\"markdown\"` at its selection as one undo step, on web, iOS and macOS. The commands are `bold`, `italic`, `strike`, `code`, `link` (value: the address), `heading` (value: `\"1\"` to `\"6\"`), `bullet`, `ordered`, `task`, `toggleTask`, `quote`, `codeblock`, `footnote`, `figure` (value: the address), `indent` and `outdent`. Write `\"moveBlockUp\"` or `\"moveBlockDown\"` as a literal to move the whole block at the selection of the focused field",
         "startTrace_EXPERIMENTAL" | "stopTrace_EXPERIMENTAL" => "; experimental: `startTrace_EXPERIMENTAL()` records each display-link callback from now, in any build; `stopTrace_EXPERIMENTAL()` ends the recording and puts its trace on the clipboard as JSON: on iOS each drag and glide of an element's scroller, a route's page or the document with an estimate of its hitch time ratio, and each late frame with what the main thread did in it; `stopTrace_EXPERIMENTAL(maxBytes)` copies it cut to that many bytes, the frames late the longest first, for a conversation that limits a message (a budget too small for its totals copies a note naming the size that fits them). Apple hosts (tvOS, with no clipboard, only saves the file); the web and Linux refuse it in the journal",
@@ -732,6 +737,7 @@ fn kind(a: &AttrTarget) -> &'static str {
         AttrTarget::Surface => "surface",
         AttrTarget::MediaMetadata | AttrTarget::DataTransfer => "record",
         AttrTarget::RequiredLayout => "check",
+        AttrTarget::FallbackTitle => "prop",
     }
 }
 
@@ -805,7 +811,7 @@ fn only_on(name: &str) -> Option<&'static str> {
         return Some("a `textarea` with `markup=\"markdown\"`: one HTML `dir` word per source line (a Markdown paragraph broken over three source lines takes three), in order, which the web, macOS and iOS draw as that line's base direction; a line past the last word takes the last, so one word sets every line. A list is bound to what the app derives from the value: a literal says one word (`lower-paragraph-dirs-literal`). Words stay with their lines through edits until the app's next words, and a line an edit adds takes the word above it. A line without a word takes the field's `direction`; `auto` is the line's first strong letter outside its syntax and atoms. Linux, Windows and Android show the source as a plain field and ignore it (LLP 1045 D11)");
     }
     if name == "decorations" {
-        return Some("plain `textarea`: paint only, each span's name a `decoration` declaration (color, background-color, text-decoration, text-shadow); the web paints it where `createValueRange` exists, Linux and Windows paint it, Apple paints all but text-shadow, Android and the terminal not yet (LLP 1114.007)");
+        return Some("a plain `textarea` on the web, Android and iOS, or a text `input` on the web and Android, with `value` and an `input` handler: paint only, each span's name a `decoration` declaration (color, background-color, text-decoration-line); the web paints it where the browser has `createValueRange`; iOS and Android need a standalone app; other targets refuse it (LLP 1114.007)");
     }
     // `title` is every element's, HTML's tooltip; `head`'s is the document's.
     if tags::HEAD_FIELDS.contains(&name) && name != "title" {
@@ -1019,6 +1025,7 @@ fn attr_detail(name: &str, a: &AttrTarget) -> Vec<String> {
         AttrTarget::Surface => vec!["a canvas's surface binding: surface=name(args)".into()],
         AttrTarget::DataTransfer => vec![format!("record {TRANSFER}")],
         AttrTarget::RequiredLayout => vec![format!("check {REQUIRES}")],
+        AttrTarget::FallbackTitle => vec!["string".into()],
         AttrTarget::MediaMetadata => vec![
             format!("record {METADATA}"),
             "props mediaTitle, mediaArtist, mediaAlbum, mediaArtwork, its fields".into(),
@@ -1096,6 +1103,7 @@ fn listing() -> String {
             AttrTarget::InvertedBoolProp(p) => format!("bool (inverse of {})", p.name()),
             AttrTarget::DataTransfer => TRANSFER.into(),
             AttrTarget::RequiredLayout => REQUIRES.into(),
+            AttrTarget::FallbackTitle => "string".into(),
             AttrTarget::MediaMetadata => METADATA.into(),
             _ => "surface=name(args), on `canvas`".into(),
         };

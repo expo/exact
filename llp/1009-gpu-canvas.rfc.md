@@ -1,10 +1,10 @@
 # LLP 1009: The GPU canvas
 
 **Type:** RFC
-**Status:** Partly built: the trait, its test stage, the grid of text cells and the iOS and macOS hosts
-**Systems:** a canvas's drawer (`gpu/surface`); a grid of text cells for one (`gpu/cells`); its adapter to the frame thread (`game/surface`); the build's shader bake (`gpu/bake`); the Apple world table (`apple/world`)
+**Status:** Partly built: the trait, its test stage, the grid of text cells and the iOS, macOS and Linux hosts
+**Systems:** a canvas's drawer (`gpu/surface`); a grid of text cells for one (`gpu/cells`); its adapter to the frame thread (`game/surface`); the build's shader bake (`gpu/bake`); the Apple world table (`apple/world`); the Linux library (`game/surface/linux`) and the GTK window that loads it (`host/linux`)
 **Related:** LLP 1172 (P9, P11, P12); LLP 1183 D0 to D2; LLP 1187.000 A14; LLP 1221.000 D6
-**Governs:** `gpu/surface/`, `gpu/cells/`, `game/surface/`, `gpu/bake/src/surface.rs`, `apple/world/src/surface.rs`, `apple/surface/`, `apple/tool/src/build/surface.rs`, `apps/surface-meter/`
+**Governs:** `gpu/surface/`, `gpu/cells/`, `game/surface/`, `gpu/bake/src/surface.rs`, `apple/world/src/surface.rs`, `apple/surface/`, `apple/tool/src/build/surface.rs`, `apple/tool/src/build/surface/linux.rs`, `game/os-text/src/apple_glyphs.rs`, `game/surface/linux/`, `host/linux/api/src/surfaces.rs`, `host/linux/src/desktop/surface.rs`, `cli/src/ops/linux/surface.rs`, `apps/surface-meter/`
 
 ## Properties
 
@@ -19,6 +19,8 @@
 | `1009/loss-redraws` | After a device loss `device` runs again and the picture is the same (D3). | `cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test metal_surface` | holds |
 | `1009/cells-upload-changes` | A grid uploads its changed rows and no others (D12). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
 | `1009/cells-keep-their-glyphs` | No cell shows the glyph of another, however many characters pass (D13). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
+| `1009/glyphs-by-name` | A surface draws in the font that it names: the system's monospaced one, whose ASCII characters are all as wide as its metrics say, or one that the Contract declares (D11). | `cargo test --manifest-path game/Cargo.toml -p exact-game-os-text apple_glyphs` | holds |
+| `1009/linux-canvas` | On Linux a surface draws in the size and place of its canvas, hears the wheel, a press, a key and a message, and answers through `message=` and `error=`. In ten seconds at rest it draws nothing and the window gets no picture (D3, D16). | `xvfb-run -a dbus-run-session -- python3 host/linux/trials/gtk/surface_test.py "$EXACT"` | holds |
 
 ## Summary
 
@@ -122,9 +124,30 @@ is a shader that `draw` makes from WGSL.
 
 ## 4. Text
 
-**D11. A surface draws text through the trait `Glyphs`.** It measures a monospaced font and draws one
-cluster in a family, weight, slant and pixel size, as coverage or in colour. `gpu/surface` declares it,
-and no host supplies one yet, so an app brings its own.
+**D11. A surface draws text through the trait `Glyphs`.** It measures a font and draws one cluster in a
+family, weight, slant and pixel size, as coverage or in colour. `gpu/surface` declares it and the host
+supplies one. `cx.glyphs()` answers one that the surface owns, because `draw` has no `cx`. It keeps at
+most 16 fonts and no bitmaps, which belong in the surface's atlas. A `Stage` draws every cluster as a
+box, so that a test does not depend on the fonts of its machine. An app may bring its own.
+
+On Apple platforms `game/os-text` implements it with Core Text:
+
+- `ui-monospace` and `system-ui` come from
+  [`UIFont`](https://developer.apple.com/documentation/uikit/uifont/monospacedsystemfont(ofsize:weight:))
+  or [`NSFont`](https://developer.apple.com/documentation/appkit/nsfont/monospacedsystemfont(ofsize:weight:)),
+  since Core Text names no monospaced system font.
+- A `font` of the Contract comes from its file in the bundle. The build writes the plan's faces into the
+  generated table, because the name in the file need not be the declared one.
+- Any other name is a font that the device has, or else `system-ui`.
+- The nearest face is the one with the right slant, then with the nearest weight. A style without a face
+  is not imitated, as in the app's text.
+- A character that the font lacks comes from Core Text's fallback fonts. One that no font has gives no
+  bitmap, and the grid leaves its cell blank.
+
+The host hands the source over at run time, so every app with a surface links it, which is 12 KB of code.
+
+On Linux `game/surface/linux` implements it with Pango, as the rest of the window's text. The window loads
+no `font` files, so neither does a surface.
 
 **D12. `gpu/cells` is a grid of text cells for any `Surface`.** The 2D canvas is no short cut to one: a
 text operation for each cell would be about 2 MB a frame. The surface lists the grid's two pipelines
@@ -149,8 +172,16 @@ no gap between them.
 
 | Host | State |
 |---|---|
-| iOS, macOS | Built. A view in the canvas's node, arguments, fingers, mouse, wheel, pinch, keys, focus, `postMessage`, `message=`, `error=`, `exactSurface` and the described text. iOS gives no momentum after a scroll with a trackpad. |
-| Android, web, Linux, Windows | `exact check` refuses `surfaces` by name |
+| iOS, macOS | Built. A view in the canvas's node, arguments, fingers, mouse, wheel, pinch, keys, focus, `postMessage`, `message=`, `error=`, `exactSurface`, the described text and glyphs. iOS gives no momentum after a scroll with a trackpad. |
+| Linux | Built for the GTK window (D16). As iOS and macOS, except that glyphs come from installed fonts alone. |
+| Android, web, Windows | `exact check` refuses `surfaces` by name |
+
+**D16. On Linux the surfaces are a library beside the app.** The window's program comes from the
+toolchain and cannot link the app's crate. `exact build linux` therefore compiles the crate and its
+SPIR-V to `surface.so` and writes the digest of that file into the app, which the window checks before
+it loads the file. The window and the library meet at a versioned C interface, as for a game (LLP
+1231.000 D11). The surface draws on a Vulkan device of its own, on its own thread, and hands the window
+a copy of the pixels in the canvas's physical size. A surface at rest hands over nothing.
 
 Each mounted surface has its own device and thread; sharing a device is deferred (LLP 1221.000 D6). One
 at a time is supported, since two have not been measured.

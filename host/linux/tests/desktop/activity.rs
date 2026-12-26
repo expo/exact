@@ -44,6 +44,16 @@ fn seeded_activity_refuses_push_and_unsupported_sends_before_linking() {
     copy("app.json", "\"title\":", "\"push\": true, \"title\":");
     assert!(load(staging.path()).is_err(), "push needs a remote service");
     copy("app.json", "", "");
+    copy(
+        "app.contract",
+        "      text \"Mountain View\"",
+        "      button \"Leave\" press=leave\n      text \"Mountain View\"",
+    );
+    let source = std::fs::read_to_string(staging.path().join("app.contract")).unwrap();
+    let source = source.replacen("  view:", "  action leave:\n    close()\n  view:", 1);
+    std::fs::write(staging.path().join("app.contract"), source).unwrap();
+    let refused = load(staging.path()).err().unwrap();
+    assert!(refused.contains("Remove `close()`"), "{refused}");
     copy("app.contract", "\"immediate\"", "\"default\"");
     assert!(
         load(staging.path()).is_err(),

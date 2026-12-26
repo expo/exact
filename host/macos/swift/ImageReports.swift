@@ -4,7 +4,21 @@ func macSymbolWeight(_ snapshot: Snapshot, _ id: UInt32) -> NSFont.Weight {
   return weight == 0 ? .regular : macTextWeight(weight)
 }
 
-func configureMacButtonSymbol(
+/// A cell does not tell its image the direction, so a chevron would point the wrong way.
+private func macRightToLeft(_ symbol: NSImage) -> NSImage {
+  let turned = NSImage(size: symbol.size, flipped: false) { rect in
+    symbol.draw(
+      in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
+      hints: [
+        .userInterfaceLayoutDirection: NSUserInterfaceLayoutDirection.rightToLeft.rawValue
+      ])
+    return true
+  }
+  (turned.isTemplate, turned.alignmentRect) = (symbol.isTemplate, symbol.alignmentRect)
+  return turned
+}
+
+@MainActor func configureMacButtonSymbol(
   _ view: MacButtonFace, _ id: UInt32?, leading: Bool, _ snapshot: Snapshot, _ host: SessionView
 ) {
   let cell = view.cell
@@ -12,6 +26,7 @@ func configureMacButtonSymbol(
   let hadImage = cell.image != nil
   if id != nil || hadImage { view.invalidateDisplay() }
   guard let id, let node = snapshot.node(id) else {
+    _ = macButtonSpinner(view, "")
     cell.image = nil
     cell.imagePosition = .noImage
     if hadImage { view.fitBezel() }
@@ -31,12 +46,14 @@ func configureMacButtonSymbol(
   } else if let tint {
     config = config.applying(.init(paletteColors: [tint]))
   }
+  let spinner = macButtonSpinner(view, source)
+  defer { placeMacButtonSpinner(view) }
   cell.image =
     source.isEmpty
     ? nil
-    : macTemplateIcon(source, points, tint: tint)
+    : spinner ?? macTemplateIcon(source, points, tint: tint)
       ?? NSImage(systemSymbolName: source, accessibilityDescription: nil)?
-      .withSymbolConfiguration(config)
+      .withSymbolConfiguration(config).map { view.isRtl ? macRightToLeft($0) : $0 }
   if cell.image == nil {
     cell.imagePosition = .noImage
   } else if cell.title.isEmpty {

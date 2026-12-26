@@ -2,8 +2,8 @@
 
 Caltrain shows train departures, a station picker with search, nearby stations
 and a line map. It has no JavaScript: Contract draws the app, and a Rust crate
-supplies its data. Around the app are a widget, a watch screen and two Live
-Activities that use the same schedule.
+supplies its data. Around the app are a widget and two Live Activities that use
+the same schedule.
 
 The schedule is invented and built in, so the app needs no server.
 
@@ -13,7 +13,7 @@ The schedule is invented and built in, so the app needs no server.
 | --- | --- |
 | `/` | The next trains in each direction, with countdowns, and the line map |
 | `/stations` | Every station, with search and the distance to each |
-| `/web-deck` | An HTML page from `deck/` in an `iframe` |
+| `/web-deck` | An HTML page from `deck/` in an `iframe`, or the same card drawn in Contract on iOS, macOS and Android |
 
 ## Run the example
 
@@ -79,8 +79,9 @@ See [testing](testing.md) for more steps and expectations.
 | `logic/` | A small crate that exports the data crate as the app's module |
 | `widget.contract` | The Next Trains widget, for the Home Screen and the Lock Screen |
 | `activities.contract` | The departure and service alert Live Activities |
-| `watch.contract` | The Apple Watch screen |
+| `watch.contract` | An Apple Watch screen that `app.json` leaves out, because the watch cannot call an app's Rust crate yet |
 | `deck/` | The HTML page that `/web-deck` opens in an `iframe` |
+| `deck.contract` | That `iframe`. `deck.ios.contract`, `deck.macos.contract` and `deck.android.contract` draw the same card in Contract |
 | `projector/` | The Linux GTK adapter that draws the map and train cards |
 | `app.json` | The manifest that names all of them |
 
@@ -93,11 +94,11 @@ resource northBoard = board(selectedId, "north", nowMs) as shape Departure[]
 ```
 
 When `selectedId` or `nowMs` changes, the resource asks again. In `data/`, one
-`query` function receives the name and the arguments. The widget and the watch
-ask the same crate, so all of them agree on the next train.
+`query` function receives the name and the arguments. The widget asks the same
+crate, so both agree on the next train.
 
 The [app.json reference](../../@main/contract/reference/APP-JSON.md#system-integration)
-describes the `widgets`, `live_activities` and `watch` entries.
+describes the `widgets` and `live_activities` entries.
 
 ## Build for Linux
 
@@ -136,15 +137,16 @@ installation. See [developing for Linux](platforms/linux.md) for the Linux tools
 
 ## Check a platform
 
-`exact check android` accepts the app. The other platforms each refuse a part of
-it. To check the Rust resources on the web, you also need `exact-web-bake`.
+`exact check ios` and `exact check android` accept the app. To open it on an
+iPhone Simulator, run `exact dev ios`: a [built iPhone app](rust-data.md) cannot
+call the Rust crate yet. The other platforms each refuse a part of the app. To
+check the Rust resources on the web, you also need `exact-web-bake`.
 If you installed only the CLI, run `cargo build --locked -p exact-web-bake` at
 the root of the checkout, then `export EXACT_WEB_BAKE="$PWD/target/debug/exact-web-bake"`
 before returning to `apps/caltrain`.
 
 | Command | What it refuses |
 | --- | --- |
-| `exact check ios` | The `iframe`, and the `region` role on three elements |
-| `exact check macos` | The `iframe`, because macOS refuses `allow-same-origin` (it accepts `sandbox=""`, or `sandbox="allow-scripts"` with a `message` handler). After changing that, it also refuses `caltrain-logic` until you configure `host.macos.store` with `store.rs` or supply `app.ts` |
+| `exact check macos` | `caltrain-logic`, until you configure `host.macos.store` with `store.rs` or supply `app.ts` |
 | `exact check linux` | The service alert, until `app.json` names its public HTTPS address in `host.linux.activityUpdates` inside a signed drawing release (`delivery.json` and `host.linux.updates`) |
 | `exact check web` | The station data, because a static site needs [Rust resources](../../@main/web/REFERENCE.md#refusals) with arguments that are known when it is built |

@@ -9,7 +9,7 @@ use crate::routes::select_template;
 use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
 use exact_kernel_style::{NodeType, PropId};
 use exact_module_schema::local::{device, media, MAPS, MAPS_PROVIDER, NOTIFICATIONS};
-use exact_pkg_clipboard::PACKAGE_ID as CLIPBOARD;
+use exact_pkg_clipboard::{PACKAGE_ID as CLIPBOARD, WRITE_HTML, WRITE_URL};
 use exact_plan::{EventKind, NodesRow, Opcode, ResourcesRow, StrId};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -36,11 +36,14 @@ pub(crate) const PUSH_WORKER: &str = "exact-pkg/notifications/push-worker.js";
 const PICTURES: [&str; 8] = ["avif", "gif", "ico", "jpeg", "jpg", "png", "svg", "webp"];
 const BROWSER: &str = "in-app-browser";
 /// The standard packages whose calls wait for a person.
-const WAITS: [&str; 5] = [
+const WAITS: [&str; 8] = [
     "auth-session",
     "contacts",
     "location",
+    "media",
+    "notifications",
     "passkeys",
+    "photos",
     "sign-in",
 ];
 const BETA: &[(&str, &[Adapter])] = &[
@@ -266,6 +269,7 @@ impl Modules {
                 continue;
             } else if pkg == NOTIFICATIONS {
                 let has = |slice: &str| reached.iter().any(|(p, s)| p == pkg && s == slice);
+                let others = ["local", "push", "events"].into_iter().any(has);
                 let mut entry = "exact-pkg/notifications/notifications.mjs";
                 if has("local") {
                     let local = include_bytes!(
@@ -288,6 +292,20 @@ impl Modules {
                     }
                     assets.insert(entry.into(), source.into_bytes());
                 }
+                if has("badge") {
+                    let badge =
+                        include_bytes!("../../modules/packages/notifications/web/badge.mjs");
+                    assets.insert("exact-pkg/notifications/badge.mjs".into(), badge.to_vec());
+                    if others {
+                        let join = format!("import {{implementation as badge}} from \"./badge.mjs\";\nimport {{implementation as rest}} from \"./{}\";\nexport const implementation = context => ({{...rest(context), ...badge()}});\n", &entry["exact-pkg/notifications/".len()..]);
+                        assets.insert("exact-pkg/notifications/both.mjs".into(), join.into_bytes());
+                    }
+                    entry = if others {
+                        "exact-pkg/notifications/both.mjs"
+                    } else {
+                        "exact-pkg/notifications/badge.mjs"
+                    };
+                }
                 loaders.insert(ext.to_owned(), entry.into());
             } else if let Some(&(_, files)) = BETA.iter().find(|(name, _)| *name == slug) {
                 let mut slices = reached.iter().filter(|(name, _)| name == pkg);
@@ -302,6 +320,10 @@ impl Modules {
                         .get(ext)
                         .is_some_and(|s| !s["streams"][name].is_null())
                 };
+                let calls = |name: &str| {
+                    let mut rows = plan.modules.iter();
+                    rows.any(|m| plan.str(m.package) == pkg && plan.str(m.declared) == name)
+                };
                 for &(name, bytes) in files {
                     let bytes = if pkg == media::PACKAGE_ID {
                         if name == media::PLAYBACK && !live(media::PLAYBACK_LEVEL) {
@@ -311,6 +333,12 @@ impl Modules {
                         let source = select_template(source, "levels", live(media::LEVEL));
                         select_template(&source, "playback", live(media::PLAYBACK_LEVEL))
                             .into_bytes()
+                    } else if pkg == CLIPBOARD {
+                        let (html, link) = (calls(WRITE_HTML), calls(WRITE_URL));
+                        let source = std::str::from_utf8(bytes).unwrap();
+                        let source = select_template(source, "markup", html || link);
+                        let source = select_template(&source, "html", html);
+                        select_template(&source, "link", link).into_bytes()
                     } else {
                         bytes.to_vec()
                     };
@@ -478,6 +506,10 @@ impl Modules {
             );
         }
         runtime = select_template(&runtime, "files", files);
+        let reads = waits(&loaders, "clipboard")
+            && plan.modules.iter().any(|row| {
+                row_name(plan, row) == "clipboard" && plan.str(row.declared) == "readText"
+            });
         let waits: Vec<_> = WAITS
             .into_iter()
             .filter(|name| waits(&loaders, name))
@@ -485,6 +517,7 @@ impl Modules {
             .collect();
         runtime = select_template(&runtime, "waits", !waits.is_empty())
             .replace("extension === \"location\"", &waits.join(" || "));
+        runtime = select_template(&runtime, "reads", reads);
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account_sources);
         let runtime = runtime.into_bytes();

@@ -178,7 +178,8 @@ const TEXT_FIT_REPAIR: &str = r#"Put `text-fit` on a `text` that has a literal `
 fn binding_repair(key: &str) -> Option<&'static str> {
     Some(match key {
         "select.options" => "For a changing list, put a button for each choice in a column.",
-        "select.optgroup" => "Put the options directly in the `select` for this host. Only the web shows headings in the menu.",
+        "select.optgroup" => "Put the options directly in the `select` for this host. The web, iOS and macOS show headings in the menu.",
+        "select.option.subtitle" => "Give the `option` one `text` for this host. The web, iOS and macOS show a second one in the menu.",
         "select.child" => "Return only option elements inside a select.",
         _ if picture_in_picture(key) => "Keep the video inline on this host. Remove the picture-in-picture commands and listeners.",
         "command.requestFullscreen" | "handlers.event.fullscreenchange" => "Remove this use from the native entry. Only the web can show an individual element full screen.",
@@ -190,6 +191,8 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.scrolldragend" => "Use `scrollend` here: it runs once the content has come to rest, momentum included. Only Android reports that a finger let go or lost the touch.",
         "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => "Only the web answers what is under a point. Put the handler on each element that can be under it, or compare the point with `frame(id)`.",
         "command.format" => FORMAT_REPAIR,
+        "command.motion" => exact_core_link::MOTION_REPAIR,
+        "command.openFind" => "Remove `openFind` from this entry. Only macOS opens the system's Find bar in an `iframe`.",
         "command.setSelectionRange.then" => "Remove `then=` from this call. Only the web, iOS and macOS can say what a field has selected.",
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.fit" => "Omit `text-fit`. `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"` cuts off a long line at its font size.",
@@ -199,10 +202,11 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",
         "value.style.control_size" => exact_apple_tool::admit::CONTROL_SIZE_HINT,
         "style.control_size" => "Omit `-exact-control-size` to use the default size for this control.",
-        "style-binding.control-inheritance" => "Give this control a fixed `direction` and `appearance`. A native text field follows the direction of the words in it.",
+        "style-binding.control-inheritance" => "Give this control a fixed `appearance`.",
         "handlers.event.paste" => "Use `input` or `change` to read the updated field value, including pasted text.",
         exact_core_plan::presentation::CANCEL_PRESS => "Omit `cancel-press`. A drag on this host cancels the press after a few pixels.",
-        "prop.decorations" => "Omit `decorations` to keep the plain editable text on this host.",
+        exact_core_plan::presentation::SWIPE_HAPTIC => "Omit `haptic` or write `haptic=none`. A swipe on this host plays no cue.",
+        "prop.decorations" => "Omit `decorations` to keep the plain editable text on this host. The web and Android paint them in a `textarea` and an `input`, and a standalone iOS app in a `textarea`.",
         "value.SwipeActions" => "Use explicit action buttons on this host. SwipeActions requires iOS or macOS.",
         "node.Audio" => "Omit audio from this entry. Use audio on the web, on Android or in a standalone iOS app. On Android, omit `currentTime`.",
         "handlers.player-target" => "Put this handler on a `video` or an `audio`.",
@@ -468,6 +472,11 @@ pub(super) fn push_admission_missing(
         })) {
             let hint = "Keep `user-select=\"text\"` and put the action on a separate button on iOS. macOS and the web support both on the same paragraph.";
             (format!("On iOS, a context menu (`contextmenu` or `contextPopover`) and `user-select=\"text\"` need the same long press to open the context menu and the edit menu. {hint}"), Some(hint.into()))
+        } else if let Some(refusal) = (key == "theme.contextual")
+            .then(|| exact_core_plan::modes::refusal(ctx.plan))
+            .flatten()
+        {
+            (refusal, None)
         } else {
             let hint = guidance_for(key, count, sites).or_else(|| binding_repair(key).map(String::from));
             let mut msg = format!("{host} host does not admit `{key}` ({uses})");
@@ -715,9 +724,9 @@ fn select_repairs_distinguish_host_support_from_invalid_children() {
     assert!(binding_repair("select.options")
         .unwrap()
         .contains("button for each choice"));
-    assert!(binding_repair("select.optgroup")
-        .unwrap()
-        .contains("Only the web"));
+    for key in ["select.optgroup", "select.option.subtitle"] {
+        assert!(binding_repair(key).unwrap().contains("iOS and macOS"));
+    }
     assert!(binding_repair("select.child")
         .unwrap()
         .contains("only option"));

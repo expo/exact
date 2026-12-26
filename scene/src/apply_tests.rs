@@ -210,6 +210,7 @@ pub(super) fn populate_all_sides_for_node(
             .row_templates
             .insert(key, (RowTemplate { node, template_id: node % 4 }, String::new()));
         sides.sparse.text_languages.insert(key, (TextLanguage::new(node), "ja".into()));
+        sides.sparse.scroll_clips.insert(key, (ScrollClip::new(node, 0., 8.), String::new()));
         sides.sparse.runtime_vectors.insert(
             key,
             (
@@ -259,6 +260,10 @@ pub(super) fn populate_all_sides_for_node(
     sides.hatches.insert(key, (Hatch::new(node), "marker\0{}".into()));
     #[cfg(exact_field_decorations)]
     sides.field_decorations.insert(key, (FieldDecorations::new(node), String::new()));
+    #[cfg(exact_access_sets)]
+    sides
+        .access_sets
+        .insert(key, (AccessSet { node, size: 200, ..Default::default() }, "deck".into()));
     #[cfg(exact_native)]
     {
         sides
@@ -370,6 +375,7 @@ pub(super) fn populate_all_sides_for_node(
             .paragraph_links
             .insert(key, (ParagraphLinks::new(node), "0:1:https://example.org/".into()));
         sides.access_actions.insert(key, (AccessActions::new(node), node.to_string()));
+        sides.access_details.insert(key, (AccessDetails::new(node), format!("{node}:{node}")));
         sides.text_selections.insert(key, (TextSelection::new(node, 1), String::new()));
         let mut ramp = GradientRamp { count: 2, ..Default::default() };
         ramp.stops[0] = GradientStop::new(0., 0xff000000);

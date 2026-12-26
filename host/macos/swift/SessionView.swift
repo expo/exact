@@ -53,6 +53,8 @@ final class SessionView: SessionViewBase {
   var liveRegions = MacLiveRegions()
   var defaultFocus = MacDefaultFocus()
   var accessActions = MacAccessActions()
+  var accessDetails = MacAccessDetails()
+  var spokenText = MacSpokenText()
   var press = MacPress()
   var hoverPath = MacHoverPath()
   var currentCursor: NSCursor = .arrow
@@ -70,6 +72,7 @@ final class SessionView: SessionViewBase {
   let routeRoots = AppRouteRoots()
   var routeOwners = AppRouteOwners()
   let routeDividers = AppRouteDividers()
+  let paneChoice = AppPaneChoice()
   let scrollGeometry = MacScrollGeometry()
   var deferredWrites = MacDeferredWrites()
   var swipePresentation = MacSwipe.Presentation()
@@ -172,6 +175,7 @@ final class SessionView: SessionViewBase {
     retired = true
     closeMacWakelock(self)
     closeSounds(self)
+    closeEventStreams(self)
     retirePointerAndSheets()
     retireMacStatusItems(self)
     callsStorage = nil
@@ -190,6 +194,7 @@ final class SessionView: SessionViewBase {
     importedFiles.close()
     closeMacWakelock(self)
     closeSounds(self)
+    closeEventStreams(self)
     retirePointerAndSheets()
     openingKeys.stop()
     shortcutInput.cancel()
@@ -224,30 +229,38 @@ final class SessionView: SessionViewBase {
   }
 
   private func installInputMonitor() {
-    // Dispatch the pending blur before a keystroke can reach the next responder.
     localEventMonitor = NSEvent.addLocalMonitorForEvents(
       matching: macInputEvents
     ) { [weak self] event in
       guard let self else { return event }
-      if event.type == .keyUp {
-        heldKeys.release(event, self)
-        return event
-      }
-      pendingContextMenu = nil
-      if event.type == .leftMouseDown { cueMacPress(self, event) }
-      if event.window === window { editorIdle.activity() }
-      flushPendingFocusOut()
-      prepareMacNativeTab(self, event)
-      // Only AppKit-supplied windows lack our sendEvent override.
-      if let owner = event.window, owner !== window, owner !== routeSheets.front,
-        owner === macInputWindow(self)
-      {
-        if shortcutInput.hold(event, self) || routeAppEditorKey(self, owner, event) {
-          return nil
-        }
-      }
+      return monitorInput(event)
+    }
+  }
+
+  /// Returns the event for AppKit to dispatch, or nil if the page has taken it.
+  func monitorInput(_ event: NSEvent) -> NSEvent? {
+    if event.type == .keyUp {
+      heldKeys.release(event, self)
       return event
     }
+    pendingContextMenu = nil
+    if event.type == .leftMouseDown { cueMacPress(self, event) }
+    if event.window === window { editorIdle.activity() }
+    // Dispatch the pending blur before a keystroke can reach the next responder.
+    flushPendingFocusOut()
+    prepareMacNativeTab(self, event)
+    guard let owner = event.window, owner !== window, macHearsKeys(self, owner) else {
+      return event
+    }
+    // The menu bar would hear a chord before the window of a sheet does.
+    if dispatchAppChord(self, event) { return nil }
+    // Only AppKit-supplied windows lack our sendEvent override.
+    if owner !== routeSheets.front, owner === macInputWindow(self),
+      shortcutInput.hold(event, self) || routeAppEditorKey(self, owner, event)
+    {
+      return nil
+    }
+    return event
   }
 
   override var isFlipped: Bool { true }
@@ -453,6 +466,7 @@ final class SessionView: SessionViewBase {
           pendingCompletions.retry(self)
           routeOwners.retry(self)
           routeDividers.retry()
+          paneChoice.retry(self)
           routeSheets.retry(self)
           scrollGeometry.retry(self)
         }
@@ -471,6 +485,7 @@ final class SessionView: SessionViewBase {
       drainAppHostCommands(self, session)
       drainClipboardWrites(self)
       drainSounds(self)
+      drainEventStreams(self)
       drainHapticCommands(self)
       let err = sessionError()
       completeModuleCommands(self, err.isEmpty)
@@ -520,6 +535,8 @@ final class SessionView: SessionViewBase {
         if accepted {
           liveRegions.applied(self, revision)
           accessActions.applied(self, revision)
+          accessDetails.applied(self, revision)
+          spokenText.applied(self, revision)
           defaultFocus.offer(self)
           scrollGeometry.schedule(self)
           drainAppHostCommands(self, session, ack)
@@ -530,6 +547,7 @@ final class SessionView: SessionViewBase {
       }
       drainClipboardWrites(self)
       drainSounds(self)
+      drainEventStreams(self)
       drainHapticCommands(self)
       drainAppWindowIntents(self)
       guard !retired else { return }
@@ -613,7 +631,7 @@ final class SessionView: SessionViewBase {
     case 60: selectMacFieldText(self, arg)
     case 66: clearMacDocumentSelection(self)
     case 80...85: videoSeek.apply(self, kind, arg)
-    case 86...89: frameCommands.apply(self, kind, arg)
+    case 86...89, 103: frameCommands.apply(self, kind, arg)
     case 3: blurMacNode(activeFocusedMacNodeId())
     default: applyMacWindowCommand(self, kind, arg)
     }

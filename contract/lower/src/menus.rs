@@ -132,10 +132,47 @@ pub(crate) fn check_menu_remove(attrs: &[Attr], root: bool) -> Result<(), LowerE
     Ok(())
 }
 
-pub(crate) fn shortcut(value: &mut Expr, command: Option<&'static str>) -> Result<(), LowerError> {
+/// Why `host` cannot press a button for this chord of a game controller.
+fn gamepad(chord: &str, host: Option<&str>) -> Option<String> {
+    use exact_stdlib::shortcut::GAMEPAD;
+    let key = chord.rsplit('+').next()?;
+    let named = key.get(..7)?.eq_ignore_ascii_case("gamepad");
+    if !named {
+        return None;
+    }
+    if !GAMEPAD.contains(&key) {
+        return Some(format!(
+            "does not know the controller button `{key}`. Use one of {}",
+            GAMEPAD.join(", ")
+        ));
+    }
+    if key != chord {
+        return Some(format!(
+            "takes `{key}` without a modifier. A controller has no Shift or Control"
+        ));
+    }
+    let name = match host? {
+        "web" | "ios" | "macos" => return None,
+        "android" => "Android",
+        "linux" => "Linux",
+        "windows" => "Windows",
+        "tvos" => "tvOS",
+        _ => "A terminal",
+    };
+    Some(format!(
+        "cannot use `{key}` here. {name} does not press a button from a game controller. The web, iOS and macOS do. Keep `{key}` out of this build with a file for the platform (`use … by platform`)"
+    ))
+}
+
+pub(crate) fn shortcut(
+    value: &mut Expr,
+    command: Option<&'static str>,
+    host: Option<&str>,
+) -> Result<(), LowerError> {
     if let Expr::Str(text, span) = value {
         for chord in text.split_whitespace() {
-            if let Err(why) = contract_analyze::split_chord(chord, "Mod") {
+            let why = contract_analyze::split_chord(chord, "Mod").err();
+            if let Some(why) = why.or_else(|| gamepad(chord, host)) {
                 return err(
                     "lower-attr-value",
                     format!("`aria-keyshortcuts` {why}"),
@@ -546,7 +583,7 @@ pub(crate) fn menu_only(
     if let Some(display) = attrs.iter().find(|a| a.name == "display") {
         return err(
             "lower-menu-placement",
-            "a button with `-exact-menu=\"selection only\"` has no box, so `display` has no effect. Remove it, and put the button inside `if` to take the action away",
+            "a button with `-exact-menu=\"selection only\"` has no box, so `display` has no effect. Remove it. To take the action away, set `disabled`, or put the button and its field together inside `if`",
             display.span,
         );
     }
@@ -627,6 +664,9 @@ fn literal<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
 /// The system button that a header button stands for (LLP 1172.023.000 R10).
 pub(crate) const BUTTON_ROLE: &str = "-exact-button-role";
 
+/// How serious a native alert is (LLP 1258.001).
+const SEVERITY: &str = "-exact-severity";
+
 fn has(attrs: &[Attr], name: &str) -> bool {
     attrs.iter().any(|a| a.name == name)
 }
@@ -664,6 +704,35 @@ impl Row<'_> {
         }
         false
     }
+}
+
+/// Where a button says which system button it stands for, if it says so in the right place.
+pub(crate) fn check_button_role(
+    tag: &str,
+    parent: Option<&str>,
+    attrs: &[Attr],
+) -> Result<Option<Span>, LowerError> {
+    let Some(a) = attrs.iter().rev().find(|a| a.name == BUTTON_ROLE) else {
+        return Ok(None);
+    };
+    if tag != "button"
+        || parent != Some("header")
+        || !(has(attrs, "press") || has(attrs, "commandfor"))
+    {
+        return err(
+            "lower-attr-tag",
+            "`-exact-button-role` needs a button with `press` or `commandfor` directly in a route’s `header`. Move the action there or remove the attribute",
+            a.span,
+        );
+    }
+    if literal(attrs, BUTTON_ROLE).is_none() {
+        return err(
+            "lower-attr-value",
+            r#"Write `-exact-button-role` as "close", "cancel" or "confirm". For a role that changes, put one button in each arm of an `if`"#,
+            a.span,
+        );
+    }
+    Ok(Some(a.span))
 }
 
 impl Lowerer<'_> {
@@ -722,26 +791,9 @@ impl Lowerer<'_> {
                 );
             }
         }
-        if let Some(a) = attrs.iter().rev().find(|a| a.name == BUTTON_ROLE) {
-            if tag != "button"
-                || parent != Some("header")
-                || !(has(attrs, "press") || has(attrs, "commandfor"))
-            {
-                return err(
-                    "lower-attr-tag",
-                    "`-exact-button-role` needs a button with `press` or `commandfor` directly in a route’s `header`. Move the action there or remove the attribute",
-                    a.span,
-                );
-            }
-            if literal(attrs, BUTTON_ROLE).is_none() {
-                return err(
-                    "lower-attr-value",
-                    r#"Write `-exact-button-role` as "close", "cancel" or "confirm". For a role that changes, put one button in each arm of an `if`"#,
-                    a.span,
-                );
-            }
+        if let Some(at) = check_button_role(tag, parent, attrs)? {
             if let Some(sites) = &mut self.sites {
-                sites.button_role.get_or_insert(a.span);
+                sites.button_role.get_or_insert(at);
             }
         }
         if tag == "header" {
@@ -776,7 +828,28 @@ impl Lowerer<'_> {
             }
         }
         let dialog = tag == "dialog";
-        if literal(attrs, "role") != Some("alertdialog") || !(dialog || has(attrs, "popover")) {
+        let confirmation =
+            literal(attrs, "role") == Some("alertdialog") && (dialog || has(attrs, "popover"));
+        if let Some(a) = attrs.iter().rev().find(|a| a.name == SEVERITY) {
+            if !confirmation {
+                return err(
+                    "lower-attr-tag",
+                    r#"`-exact-severity` needs a `dialog` with `role="alertdialog"`. Write it there or remove it"#,
+                    a.span,
+                );
+            }
+            if literal(attrs, SEVERITY) != Some("critical") {
+                return err(
+                    "lower-attr-value",
+                    r#"Write `-exact-severity="critical"`, or leave it out for an ordinary alert. For a severity that changes, use two dialogs"#,
+                    a.span,
+                );
+            }
+            if let Some(sites) = &mut self.sites {
+                sites.severity.get_or_insert(a.span);
+            }
+        }
+        if !confirmation {
             return Ok(false);
         }
         let mut rows = Vec::new();

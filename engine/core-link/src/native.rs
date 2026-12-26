@@ -325,6 +325,7 @@ pub fn enable_plan_updates(links: &mut String) {
         LOCALE_CHOICE,
         FULL_DATES,
         FILE_SIZES,
+        THEME_MODES,
     ] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);
@@ -636,7 +637,7 @@ pub(super) fn admit_product(
         }
     })?;
     if host == AdmissionHost::UIKit && admission.missing.contains_key("table.profiles") {
-        super::check_uikit_decorations(plan)?;
+        super::check_decorations(plan, host)?;
         super::check_atoms(plan)?;
     }
     reported.retain(|key, _| admission.missing.contains_key(key));
@@ -1022,6 +1023,9 @@ mod android;
 pub use android::{
     android_presenter_refusals, check_android_commands, check_android_source_plan, PresenterRefusal,
 };
+
+/// On iOS, macOS and Linux, which play a transition and cannot yet skip it for one update.
+pub const MOTION_REPAIR: &str = "Remove `motion(transition=\"none\")` from this entry. Only the web and Android skip the transitions of one update. Here, bind `transition` to a state that each action sets, as in `transition=(still ? \"none\" : \"opacity 200ms ease\")`.";
 
 /// What an app can do where the host does not report `compositionstart`.
 pub const COMPOSITION_START_REPAIR: &str = "Only the web and Android report `compositionstart`. On iOS, set the flag when the `InputEvent` of `input` has `isComposing` true and clear it in `compositionend`. macOS and Linux run `input` only after a composition ends, so they need no flag.";

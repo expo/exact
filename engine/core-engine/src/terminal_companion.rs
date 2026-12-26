@@ -258,6 +258,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if preferences(row, control, colour) != prev.preferences
                 || carried::markdown_in(row.properties.carried().as_deref()) != prev.markup_markdown
                 || navigation(row) != prev.navigation
+                || widget(row) != prev.widget
                 || carried_str(row, PropId::HeadTitle) != prev.head_title
                 || carried_str(row, PropId::AccessibilityKeyShortcuts) != prev.aria_keyshortcuts
                 // Advisory titles are read on demand by command presenters.
@@ -320,6 +321,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Frame(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
                     SeekMedia(..) => continue,
+                    #[cfg(exact_motion_transaction)]
+                    StillTransitions => continue,
                     #[cfg(any(not(exact_core_product), exact_video_picture))]
                     FloatVideo(_) => continue,
                     #[cfg(any(not(exact_core_product), exact_reveal_results))]
@@ -331,6 +334,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     | RemoveAllRanges | ScrollBy(..) | Reveal(..) => continue,
                     FocusWindow => ("focus", Vec::new()),
                     HideWindow => ("hideWindow", Vec::new()),
+                    CloseWindow => ("close", Vec::new()),
                     Fullscreen(true) => ("requestFullscreen", Vec::new()),
                     Fullscreen(false) => ("exitFullscreen", Vec::new()),
                     SetWindowOpacity(bits) => {
@@ -640,6 +644,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     pub fn terminal_hover(&mut self, node: u32, entered: bool) -> Result<(), String> {
         self.companion_event(node, EventKind::Hover, Some(Value::Bool(entered)))
+    }
+
+    /// Runs the action of a canvas for a text that its surface sent, or for why it ended.
+    pub fn surface_event(
+        &mut self,
+        node: u32,
+        generation: u32,
+        ended: bool,
+        text: &str,
+    ) -> Result<(), String> {
+        if self.surface_name(node, generation).is_none() {
+            return Ok(());
+        }
+        let event = if ended {
+            EventKind::Error
+        } else {
+            EventKind::Message
+        };
+        self.companion_event(node, event, Some(Value::str(text)))
     }
 
     pub(super) fn companion_event(

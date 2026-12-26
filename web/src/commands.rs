@@ -68,6 +68,8 @@ pub(crate) struct Selection {
     pub(crate) field_command: Cell<bool>,
     pub(crate) block_moves: Cell<bool>,
     pub(crate) outbound: bool,
+    /// A mutation takes the outcome of a `share`.
+    share_send: bool,
     copy_text: bool,
     blur: bool,
     event_commands: bool,
@@ -76,6 +78,8 @@ pub(crate) struct Selection {
     pub(crate) locale: bool,
     pub(crate) root_font: bool,
     haptic: bool,
+    /// `motion(transition="none")`, which ends the transitions that its update starts.
+    pub(crate) still: bool,
     sounds: bool,
     /// A sound that repeats until it is stopped or its page is left.
     sound_loops: bool,
@@ -95,6 +99,10 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
 }
 pub(crate) fn browser(plan: &Plan) -> bool {
     selected(plan).browser
+}
+/// Whether the request transport carries the script of `share`, for a mutation and for commands.
+pub(crate) fn sends_share(plan: &Plan) -> bool {
+    selected(plan).share_send
 }
 /// Whether a synchronous handler reaches an activation-requiring browser command
 /// (`openWindow` / `focus`). `showModal` requires no transient user activation under the
@@ -152,7 +160,12 @@ fn admits(event: EventKind, name: &str) -> bool {
     crate::events::keyboard(event)
         || matches!(
             event,
-            E::Contextmenu | E::Press | E::Pointerdown | E::Pointerup | E::Pointermove
+            E::Contextmenu
+                | E::Press
+                | E::Pointerdown
+                | E::Pointerup
+                | E::Pointercancel
+                | E::Pointermove
         )
         || name == "preventDefault"
             && matches!(
@@ -379,6 +392,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 }
             }
             if instruction.op != Opcode::Command {
+                seen.share_send |= crate::outbound::sent(plan, &instruction);
                 continue;
             }
             let name = plan.str(exact_plan::StrId(instruction.args[0] as u32));
@@ -434,6 +448,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.blur |= name == "blur";
                     seen.root_font |= name == "setRootFontSize";
                     seen.haptic |= name == "haptic";
+                    seen.still |= name == "motion";
                     seen.sounds |= exact_plan::SOUND_COMMANDS.contains(&name);
                     seen.sound_loops |= name == "playSound" && instruction.args[1] == 7;
                     seen.event_commands |= matches!(name, "preventDefault" | "stopPropagation");
@@ -459,7 +474,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             matches!(e, EventKind::Press | EventKind::Submit)
         });
         seen.activation_gated_handler =
-            reached(plan, sync_handler_codes).any(|name| needs_activation(plan, name));
+            (crate::active::walk(plan, sync_handler_codes).iter()).any(|op| gated(plan, op));
         seen
     })
 }
@@ -487,6 +502,7 @@ pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
             | "setLocale"
             | "setRootFontSize"
             | "haptic"
+            | "motion"
             | "showModal"
             | "close"
             | "exitFullscreen"
@@ -494,6 +510,12 @@ pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
             | "scrollIntoView"
     ) && !name.starts_with(exact_plan::SELECTION_THEN)
         && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
+}
+/// Whether the browser can refuse this command, or this `share` for a mutation, outside a press.
+pub(crate) fn gated(plan: &Plan, op: &exact_plan::bytecode::Instruction) -> bool {
+    crate::outbound::sent(plan, op)
+        || op.op == Opcode::Command
+            && needs_activation(plan, plan.str(exact_plan::StrId(op.args[0] as u32)))
 }
 fn reached<'a>(plan: &'a Plan, codes: Vec<Code>) -> impl Iterator<Item = &'a str> {
     crate::active::walk(plan, codes)
@@ -824,6 +846,8 @@ pub(crate) fn lower(
             ));
         }
         ("haptic", [kind]) => return Ok(format!("browserCommands.push([hapticCue,{kind}]);")),
+        // The transitions that already run are noted once, before the patch. See `focus-turn.js`.
+        ("motion", [_]) => return Ok("browserCommands.still??=beginStill();".into()),
         ("blur", []) => return Ok("browserCommands.push([blurActive]);".into()),
         ("blur", [id]) => return Ok(format!("browserCommands.push([blurActive,{id}]);")),
         ("focus" | "selectText", _) => {
@@ -907,6 +931,7 @@ impl Selection {
             || self.root_font
             || self.locale
             || self.haptic
+            || self.still
             || self.sounds
             || self.close_dialog
             || self.dialog && self.defer_dialog
@@ -1171,7 +1196,7 @@ pub(crate) fn wire(
     {
         script.push_str(include_str!("popover-tab.js"));
     }
-    if selection.outbound {
+    if selection.outbound && !selection.share_send {
         script.push_str(&crate::outbound::script(plan));
     }
     if selection.copy_text {
@@ -1225,6 +1250,11 @@ pub(crate) fn wire(
         script.push_str(&format!("const hapticKinds={kinds};"));
         script.push_str(include_str!("haptic.js"));
     }
+    if selection.still {
+        script.push_str(&crate::events::compact_script(include_str!(
+            "still-update.js"
+        )));
+    }
     if selection.blur {
         script.push_str(&idref::field::read_authored(
             plan,
@@ -1247,11 +1277,10 @@ pub(crate) fn wire(
         // A `behavior` or a `scroll-behavior` names a smooth scroll.
         let glides = selection.scrolls && plan.strings.iter().any(|s| s == "smooth");
         let turn = select_template(&turn, "glides", glides);
-        script.push_str(&select_template(
-            &turn,
-            "commit-blur",
-            plan.facts.route_blur.get(),
-        ));
+        let turn = select_template(&turn, "commit-blur", plan.facts.route_blur.get());
+        // The transitions that an update started end before a command measures the page. What a
+        // blur changed shows in the patch of the outer turn, which ends them.
+        script.push_str(&select_template(&turn, "still", selection.still));
     }
     script.push_str(&runtime);
     // A reply or a landing that arrives while a dialog turn is open waits for it whole, so

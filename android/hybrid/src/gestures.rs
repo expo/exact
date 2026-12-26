@@ -66,6 +66,8 @@ pub struct HybridGestureSession {
     pending_haptics: Vec<HapticCue>,
     pending_commits: Vec<GestureCommit>,
     height_handles: std::collections::BTreeSet<u64>,
+    #[cfg(any(test, exact_android_drag_timelines))]
+    follows: std::collections::BTreeMap<u64, crate::keyframes::Follow>,
 }
 
 impl HybridGestureSession {
@@ -83,6 +85,8 @@ impl HybridGestureSession {
             pending_haptics: Vec::new(),
             pending_commits: Vec::new(),
             height_handles: Default::default(),
+            #[cfg(any(test, exact_android_drag_timelines))]
+            follows: Default::default(),
         }
     }
 
@@ -118,6 +122,11 @@ impl HybridGestureSession {
                     .and_then(|p| self.runtime.primary_gesture_id(*p).map(|g| g.0))
             })
             .unwrap_or(0)
+    }
+
+    /// Gives the swipes of `node` the cues of `to`, if it differs from `from` in nothing else.
+    pub fn retune(&mut self, node: u64, from: &str, to: &str) -> bool {
+        self.runtime.retune(node, from, to)
     }
 
     /// Gives the layout width of `node` before a contact begins on it.
@@ -166,6 +175,15 @@ impl HybridGestureSession {
         parameters: [f64; 4],
         now: f64,
     ) -> bool {
+        // `motion(transition="none")` ends the transition that this update started. The
+        // property keeps its declared transition for the next one.
+        #[cfg(exact_motion_transaction)]
+        if curve == -2 {
+            return self
+                .engine
+                .snap(node, property, Value::four(x, y, z, w))
+                .is_ok();
+        }
         // Zero duration still covers a running transition to the same target.
         let transitions = if curve == -1 {
             Transitions::NONE
@@ -187,6 +205,48 @@ impl HybridGestureSession {
         (now <= self.engine.now() || self.engine.advance(now).is_ok())
             && self.engine.set_transitions(node, transitions).is_ok()
             && self.observe_value(node, property, Value::four(x, y, z, w))
+    }
+
+    #[cfg(any(test, exact_android_keyframes))]
+    pub(crate) fn set_animations(
+        &mut self,
+        node: u64,
+        list: &exact_motion::Animations,
+        now: f64,
+    ) -> bool {
+        (now <= self.engine.now() || self.engine.advance(now).is_ok())
+            && self.engine.set_animations(node, list).is_ok()
+    }
+
+    /// Bind `node`'s keyframes to a drag, or return them to the clock.
+    #[cfg(any(test, exact_android_drag_timelines))]
+    pub(crate) fn follow(&mut self, node: u64, follow: Option<crate::keyframes::Follow>) {
+        match follow {
+            Some(follow) => _ = self.follows.insert(node, follow),
+            None if self.follows.remove(&node).is_some() => {
+                self.engine.set_animation_timeline(node, None);
+            }
+            None => {}
+        }
+        self.seek(node);
+    }
+
+    /// Move a follower to where its source is now. The source can have registered again since.
+    #[cfg(any(test, exact_android_drag_timelines))]
+    fn seek(&mut self, node: u64) {
+        use exact_motion::NamedTimeline;
+        let Some(&follow) = self.follows.get(&node) else {
+            return;
+        };
+        let timeline = follow.source.map_or(NamedTimeline::Inactive, |source| {
+            // A source whose gesture is off stands at rest.
+            self.seed_node(source);
+            self.engine
+                .set_drag_timeline(source, Some(follow.horizontal));
+            NamedTimeline::Source(source)
+        });
+        self.engine
+            .set_animation_timeline(node, Some((timeline, follow.range)));
     }
 
     /// Queries the scroll arbitration bitmask for `(gesture_id, scroller_axes)`.
@@ -276,6 +336,8 @@ impl HybridGestureSession {
     pub fn detach_node(&mut self, node: u64) {
         let evs = self.runtime.detach_node(node, &mut self.engine);
         self.height_handles.remove(&node);
+        #[cfg(any(test, exact_android_drag_timelines))]
+        self.follows.remove(&node);
         self.engine.remove(node);
         self.pending_commits.retain(|commit| commit.node != node);
         self.pending_haptics.retain(|cue| cue.node != node);
@@ -290,7 +352,13 @@ impl HybridGestureSession {
             let _ = self.engine.advance(now_s);
             let _ = self.engine.frame();
         }
+        // A move of the finger takes no time, so no frame seeks its followers.
+        #[cfg(any(test, exact_android_drag_timelines))]
+        self.seek(node);
+        #[cfg(not(any(test, exact_android_keyframes)))]
         let value = |property| self.engine.value(node, property);
+        #[cfg(any(test, exact_android_keyframes))]
+        let value = |property| self.engine.sampled_value(node, property);
         let tr = value(Property::Translate).unwrap_or(Value::ZERO);
         // A gesture sets only the first factor.
         let [scale, scale_y] = value(Property::Scale).map_or([1.0; 2], |v| [v.x, v.y]);
@@ -302,6 +370,14 @@ impl HybridGestureSession {
         let active = STYLE_PROPERTIES
             .iter()
             .any(|p| self.engine.is_active(node, *p));
+        #[cfg(any(test, exact_android_keyframes))]
+        let active = active || {
+            let (now, plays) = (self.engine.now(), self.engine.animation_plays(node));
+            plays.iter().any(|play| {
+                play.hold.is_none()
+                    && exact_motion::AnimationPlay::local(play, now) < play.animation.end_time()
+            })
+        };
         (
             [
                 tr.x, tr.y, scale, rotation, opacity, height, tr.z, tr.w, scale_y,
@@ -722,6 +798,7 @@ fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<Reorde
                 key,
                 y,
                 height,
+                selected: false,
             });
         }
         slots.sort_by_key(|s| s.logical_index);
@@ -739,6 +816,7 @@ fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<Reorde
             content_extent,
             total_count,
             slots,
+            several: false,
         });
     }
     let handle_count = read_u32(&mut off)? as usize;

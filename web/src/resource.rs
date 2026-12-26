@@ -36,7 +36,7 @@ pub(crate) fn link_color(plan: &Plan, b: &exact_plan::BindingsRow, tag: &str) ->
 pub(crate) fn live(plan: &Plan, snapshot: bool) -> bool {
     !snapshot
         && (independent_live(plan)
-            || crate::window_mode::enabled(plan)
+            || crate::window_mode::repaints(plan)
             || extended_events(plan) && !active::form(plan)
             || active::needs_turns(plan))
 }
@@ -52,6 +52,7 @@ fn independent_turns(plan: &Plan) -> bool {
         || plan.takes_mouse_record()
         || !plan.mutations.is_empty()
         || plan.facts.replies.enabled()
+        || crate::decorations::used(plan)
         || crate::live_reads::enabled(plan)
         || plan.has_timeouts()
         || !plan.resource_pages.is_empty()
@@ -126,7 +127,7 @@ fn transactional_fact(plan: &Plan) -> bool {
     independent_turns(plan)
         || crate::height_drag::releases(plan)
         || plan.facts.local_turn()
-        || crate::window_mode::enabled(plan)
+        || crate::window_mode::repaints(plan)
         || extended_events(plan)
         // A live page without turns gets the resource script, which has no writer for a control.
         // A list with `virtualized` makes a page live on its own.
@@ -420,6 +421,9 @@ impl<'a> NodeContext<'a> {
         if crate::scroll_start::opens_at_end(plan, node_site, &node) {
             attrs.push(format!("'{}':''", crate::scroll_start::ATTRIBUTE));
         }
+        if crate::scroll_clip::margin(plan, &node).is_some() {
+            attrs.push(format!("'{}':{node_site}", crate::scroll_clip::ATTRIBUTE));
+        }
         let label = range_rows::plain_label(plan, node_id, tag);
         for id in node.bindings.iter().chain(label.map(|l| l.text)) {
             let b = plan.binding(id);
@@ -531,6 +535,14 @@ impl<'a> NodeContext<'a> {
                     if atom && atom_field.is_none() {
                         return Ok(());
                     }
+                    if prop == PropId::DecorationStyles {
+                        let table = props::direct(plan, node_site, prop).unwrap_or("{}");
+                        match crate::decorations::paints(plan, census, node_site, table) {
+                            Ok(paints) => editor.push_str(&format!(",paints:{paints}")),
+                            Err(why) => census.refuse(&site, why),
+                        }
+                        return Ok(());
+                    }
                     let inert_prop =
                         matches!(props::disposition(prop), props::Disposition::Inert(_));
                     if props::dataset(&b) {
@@ -547,10 +559,13 @@ impl<'a> NodeContext<'a> {
                     let value = match (shape, prop) {
                         (_, PropId::AccessibilityRole) if tag == "select" => {
                             use crate::projection::nodes;
+                            let implicit = nodes::select_role(plan, node_site);
                             match split::literal_value(plan, b.expr) {
-                                Some(nodes::SELECT_ROLE) => return Ok(()),
+                                Some(role) if role == implicit => return Ok(()),
                                 Some(_) => read(census),
-                                None => nodes::live_select_role(plan, b.expr, inner_scope)?,
+                                None => {
+                                    nodes::live_select_role(plan, b.expr, implicit, inner_scope)?
+                                }
                             }
                         }
                         (Some(_), PropId::TestId) => "s[4]".into(),
@@ -620,6 +635,8 @@ impl<'a> NodeContext<'a> {
                         }
                     } else if let Some(field) = atom_field {
                         editor.push_str(&format!(",{field}:{}", keep(census, value)?));
+                    } else if prop == PropId::Decorations {
+                        editor.push_str(&format!(",decorations:{}", keep(census, value)?));
                     } else if prop == PropId::Text {
                         text = Some(keep(census, value)?);
                     } else if !(prop == PropId::AccessibilityRole
@@ -766,6 +783,9 @@ impl<'a> NodeContext<'a> {
                 &mut attrs,
             );
         }
+        if plan.facts.motion.scopes_drags(plan, node_id) {
+            attrs.push("'data-exact-scope':''".into());
+        }
         let mut handlers = Vec::new();
         let mut mounted_action = None;
         let mut within = String::new();
@@ -814,6 +834,9 @@ impl<'a> NodeContext<'a> {
                     census.media.recorded.player_event(event)
                 }
                 Ok(event) if node.node_type == NodeType::Text as u8 => events::on_text(plan, event),
+                Ok(event) if crate::projection::nodes::several(plan, node_site) => {
+                    events::on_control(event, "select multiple")
+                }
                 Ok(event) if node.node_type == NodeType::Control as u8 => {
                     let kind = props::literal(plan, node_site, PropId::Type).unwrap_or_default();
                     crate::active::events::on_control(event, &kind)
@@ -941,7 +964,8 @@ impl<'a> NodeContext<'a> {
                 Content::Children(children) => {
                     let children =
                         crate::drawing::children(plan, &node, id, scope, census, children);
-                    let children = if tag == "select" {
+                    let blank = tag == "select" && !crate::projection::nodes::several(plan, id);
+                    let children = if blank {
                         format!(
                             "[{{tag:'option',key:'b{id}'+k,attrs:{{'data-control-blank':'',role:'none',hidden:'',disabled:''}},text:''}},...{children}]"
                         )

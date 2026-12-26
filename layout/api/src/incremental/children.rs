@@ -556,6 +556,7 @@ impl crate::job::JobState {
                     return;
                 }
                 frame.run_serial = serial.or(frame.joins).unwrap_or_else(|| {
+                    self.assert_new_runs(node);
                     self.pass_serial = self.pass_serial.wrapping_add(1).max(1);
                     self.pass_serial
                 });

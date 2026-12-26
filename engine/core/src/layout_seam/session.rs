@@ -172,6 +172,8 @@ impl LayoutRow {
                 2 | 4 => 0,
                 _ => style.order(),
             },
+            #[cfg(exact_theme_modes)]
+            mode: style.mode,
             text,
             appearance: style.appearance
                 | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
@@ -611,6 +613,16 @@ impl SessionInputs {
     }
 }
 impl CoreSession {
+    /// Give a session its design's modes before anything is mounted.
+    #[cfg(exact_theme_modes)]
+    pub fn link_modes(&mut self, modes: crate::layout_seam::Modes) {
+        self.layout.modes = Box::new(modes);
+    }
+    #[cfg(exact_theme_modes)]
+    pub fn modes(&self) -> &crate::layout_seam::Modes {
+        &self.layout.modes
+    }
+
     /// Link the declarations whose paint reads the body, including repeated mounts.
     pub fn link_body_paint(&mut self, reads: impl Fn(u32, Option<u32>) -> bool + 'static) {
         let held = self
@@ -862,8 +874,10 @@ impl CoreSession {
         let Some(row) = self.layout.rows.get(id) else {
             return Ok(());
         };
-        let parent = row.parent.and_then(|p| self.layout.rows.get(p));
-        if !parent.is_some_and(|p| p.kind == LayoutKind::Select) {
+        // An option stands in the select or in one of its groups.
+        let holder = |row: &LayoutRow| row.parent.and_then(|p| self.layout.rows.get(p));
+        let select = |row: &LayoutRow| row.kind == LayoutKind::Select;
+        if !holder(row).is_some_and(|p| select(p) || holder(p).is_some_and(select)) {
             return Ok(());
         }
         if let Some(driver) = self.layout_links.driver.as_mut() {
@@ -1397,6 +1411,20 @@ impl Turn<'_> {
                 &mut s.layout_links.driver,
             )
         })
+    }
+    /// Show the design in `modes`, whose tokens are those of the modes in force unless the
+    /// design itself changed.
+    #[cfg(exact_theme_modes)]
+    pub fn set_modes(&mut self, modes: crate::layout_seam::Modes) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            let journal = &mut s.scratch.journal;
+            s.layout
+                .set_modes(modes, journal, &mut s.layout_links.driver)
+        })
+    }
+    #[cfg(exact_theme_modes)]
+    pub fn modes(&self) -> &crate::layout_seam::Modes {
+        self.session.modes()
     }
     pub fn is_text(&self, id: SlotId) -> bool {
         self.session.layout.is_text_paragraph(id)

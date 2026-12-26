@@ -174,7 +174,11 @@ fn binding_in<const SELECT: u32>(
         (Lower::Metadata, _) if SELECT & crate::LISTS != 0 => Some(Binding::NoLayout),
         // A style row another host honours: its literal is held by the plan and read by
         // nothing here.
-        (Lower::Metadata, _) if binding.kind == BindingKind::Style => Some(Binding::NoLayout),
+        (Lower::Metadata, _)
+            if binding.kind == BindingKind::Style || crate::support::noted(binding) =>
+        {
+            Some(Binding::NoLayout)
+        }
         (Lower::Property(Field::Text), Value::Str(s)) => Some(Binding::Text(s)),
         // A literal of the column's kind, as the current engine's rule for a property
         // value takes it: a number is also a string, and an integer has no fraction.
@@ -198,7 +202,8 @@ fn binding_in<const SELECT: u32>(
             let raw = exact_plan::Value::str(plan.str(s));
             let value = resolve_theme_literal(plan, binding, links.theme, raw);
             let decl = styles?(plan, binding, &value)?;
-            matches!(decl, Declaration::PlaceholderColour(_)).then_some(Binding::NoLayout)
+            matches!(decl.in_modes()[0], Declaration::PlaceholderColour(_))
+                .then_some(Binding::NoLayout)
         }
         (Lower::Paint(_), _) if SELECT & STYLE_MASK != 0 => {
             let value = crate::literal_value(plan, binding)?;
@@ -207,7 +212,7 @@ fn binding_in<const SELECT: u32>(
                 .styles
                 .and_then(|s| s.metric?(plan, binding, &value, links.style_column?))
                 .or_else(|| styles?(plan, binding, &value))?;
-            Some(match decl {
+            Some(match &decl.in_modes()[0] {
                 Declaration::Palette(_)
                 | Declaration::Gradient(_)
                 | Declaration::Shadows(_)

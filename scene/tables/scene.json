@@ -970,6 +970,34 @@
       "prop": "accessibilityDefaultFocus",
       "uikit": "",
       "source": "The element a new window suggests to VoiceOver first (LLP 1172.015 E3)."
+    },
+    {
+      "name": "critical",
+      "prop": "severity",
+      "word": "critical",
+      "uikit": "",
+      "source": "An alert about an unexpected loss of data, which AppKit shows with the caution symbol (LLP 1258.001)."
+    },
+    {
+      "name": "speakNormal",
+      "prop": "accessibilitySpeakAs",
+      "word": "normal",
+      "uikit": "",
+      "source": "speak-as=\"normal\": a part of a text that is read as usual inside one that is not (LLP 1172.015 E3)."
+    },
+    {
+      "name": "spellOut",
+      "prop": "accessibilitySpeakAs",
+      "word": "spell-out",
+      "uikit": "",
+      "source": "speak-as=\"spell-out\": a text that is read letter by letter (LLP 1172.015 E3)."
+    },
+    {
+      "name": "literalPunctuation",
+      "prop": "accessibilitySpeakAs",
+      "word": "literal-punctuation",
+      "uikit": "",
+      "source": "speak-as=\"literal-punctuation\": a text whose punctuation is read aloud (LLP 1172.015 E3)."
     }
   ],
   "relations": [
@@ -1537,7 +1565,7 @@
       "uikit_refusal": {
         "key": "host.ios.unpresented-iframe",
         "description": "an `iframe`",
-        "guidance": "Use Contract content or an app-owned widget. For hosted pages, see “Build a widget” in `modules/AUTHORING.md`."
+        "guidance": "Use Contract content or an app-owned widget. For hosted pages, see “Build a widget” in `modules/AUTHORING.md`. To keep the `iframe` on other platforms, move it to a component file that you import `by platform`, and add an `.ios.contract` file without it."
       },
       "uikit_catalogue": "native"
     },
@@ -5142,6 +5170,52 @@
       }
     },
     {
+      "name": "AccessDetails",
+      "rows": "access_details",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "items",
+          "str"
+        ]
+      ],
+      "raises": {
+        "uikit": "Nothing",
+        "appkit": "Nothing",
+        "painted": "Nothing",
+        "android": "Nothing"
+      },
+      "rules": {
+        "items": "The terms and descriptions of the lists that assistive technology offers on this element, as `term,term:description` with node numbers, separated by spaces (LLP 1114.008)."
+      }
+    },
+    {
+      "name": "AccessSet",
+      "rows": "access_sets",
+      "feature": "access_sets",
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["position", "u32", "`aria-posinset`. In this record 0 is a number the author did not write."],
+        ["size", "u32", "`aria-setsize`. In this record 0xffffffff is a total the author does not know, and 0xfffffffe one the author did not write."],
+        ["rows", "u32", "`aria-rowcount`."],
+        ["columns", "u32", "`aria-colcount`."],
+        ["row", "u32", "`aria-rowindex`."],
+        ["column", "u32", "`aria-colindex`."],
+        ["multiselectable", "u32", "`aria-multiselectable`: 1 for `false` and 2 for `true`."],
+        ["role", "str", "`aria-roledescription`."]
+      ]
+    },
+    {
       "name": "ColourRoles",
       "rows": "colour_roles",
       "sparse_extension": true,
@@ -5311,6 +5385,18 @@
         ["node", "u32"],
         ["tag", "str", "The BCP 47 tag that the text inherits from the nearest `lang`."]
       ]
+    },
+    {
+      "name": "ScrollClip",
+      "rows": "scroll_clips",
+      "feature": "scroll_clip",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["x", "f32", "How far past its left and right edges a scroller draws its content. Hits keep the edges."],
+        ["y", "f32", "The same past its top and bottom edges."]
+      ]
     }
   ],
   "uikit_styles": {
@@ -5350,7 +5436,8 @@
       "cursor",
       "content_visibility",
       "contain_intrinsic_height",
-      "direction"
+      "direction",
+      "mode"
     ],
     "heading": [
       "line_height",
@@ -5963,9 +6050,10 @@
   "shortcuts_version_bit": 262144,
   "advisory_version_bit": 524288,
   "field_decorations_version_bit": 2097152,
+  "access_sets_version_bit": 4194304,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 334,
-  "admission_version": 335,
+  "native_version": 342,
+  "admission_version": 343,
   "field_traits": {
     "content": [
       [
@@ -6254,7 +6342,8 @@
     "textReplacement",
     "enterKeyHint",
     "inputMode",
-    "accessibilityActions"
+    "accessibilityActions",
+    "accessibilityDetails"
   ],
   "field_sources": {
     "placeholder": "https://developer.apple.com/documentation/uikit/uitextfield/placeholder",
@@ -6518,6 +6607,10 @@
     [
       "scroll-drag-end",
       65
+    ],
+    [
+      "document-scroll",
+      66
     ]
   ],
   "geometry_events": [
@@ -6587,6 +6680,7 @@
     "press_background_color": "press_feedback",
     "timeline_scope": "keyframe_anim",
     "scroll_timeline_name": "keyframe_anim",
+    "drag_timeline": "keyframe_anim",
     "scroll_timeline_axis": "keyframe_anim",
     "animation_timeline": "keyframe_anim",
     "animation_range": "keyframe_anim",
@@ -6711,8 +6805,8 @@
   },
   "vector_version": 338,
   "typography_vector_version": 339,
-  "native_vector_version": 340,
-  "admission_vector_version": 341,
+  "native_vector_version": 344,
+  "admission_vector_version": 345,
   "vector_kinds": [
     {
       "name": "Svg",

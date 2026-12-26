@@ -274,8 +274,16 @@ public class View {
     public void setAttachedToWindowForTest(boolean a) { attachedToWindow = a; }
     public boolean isShown() { return visibility == VISIBLE; }
     public int getWindowVisibility() { return windowVisibility; }
+    protected void onWindowVisibilityChanged(int visibility) {}
+    public void setWindowVisibilityForTest(int visibility) {
+        windowVisibility = visibility;
+        onWindowVisibilityChanged(visibility);
+    }
     public void sendAccessibilityEvent(int eventType) {}
-    public void sendAccessibilityEventUnchecked(AccessibilityEvent event) {}
+    public int contentChangesForTest = 0;
+    public void sendAccessibilityEventUnchecked(AccessibilityEvent event) {
+        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) contentChangesForTest++;
+    }
     public void announceForAccessibility(CharSequence text) {}
     public void draw(Canvas canvas) { onDraw(canvas); }
     protected void onDraw(Canvas canvas) {}

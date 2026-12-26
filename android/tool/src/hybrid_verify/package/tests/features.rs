@@ -32,6 +32,25 @@ fn only_translucent_glass_selects_the_backdrop_renderer() {
 }
 
 #[test]
+fn only_a_decorated_field_selects_its_paint() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let spans = r#" decorations=TextDecorations(value=note, spans=[])"#;
+    for field in ["input", "textarea"] {
+        for paint in ["", spans] {
+            let source = format!("component App:\n  state note = \"\"\n  action typed(value: string):\n    note = value\n  view:\n    {field} value=note input=typed aria-label=\"Note\"{paint}\n");
+            let plan = contract::compile(&source).unwrap();
+            let sources = Features::for_plan(&plan)
+                .kotlin_sources(&root, dir.path())
+                .unwrap();
+            let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+            assert_eq!(has("fields/FieldDecorations.kt"), !paint.is_empty());
+            assert_eq!(has("FieldDecorationsStub.kt"), paint.is_empty());
+        }
+    }
+}
+
+#[test]
 fn only_a_drag_listener_selects_the_drag_reports() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -243,6 +262,31 @@ fn a_language_selects_its_scene_row_and_the_paint_that_reads_it() {
 }
 
 #[test]
+fn a_scroll_clip_margin_selects_its_scene_row_and_the_canvas_that_reads_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let scroll = "scroll overflow-x=\"scroll\" overflow-y=\"hidden\"";
+    for (body, selected) in [
+        (format!("{scroll} -exact-scroll-clip-margin=8"), true),
+        (scroll.into(), false),
+    ] {
+        let body = format!("{body}:\n      text \"Card\"");
+        let features = Features::for_plan(&hello_plan(dir.path(), &body));
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        for (flag, with) in [
+            ("--cfg=exact_scroll_clip", selected),
+            ("--cfg=exact_no_scene_colours", true),
+        ] {
+            assert_eq!(features.link_flags.contains(&flag), with, "{body} {flag}");
+        }
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("ScrollClip.kt"), selected, "{body}");
+        assert_eq!(has("ScrollClipStub.kt"), !selected, "{body}");
+    }
+    assert!(!compile_only_classes(&root).any(|name| name == "ScrollClipKt"));
+}
+
+#[test]
 fn set_scheme_selects_its_bridge_in_kotlin_and_rust() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -287,6 +331,21 @@ fn a_button_that_names_its_titles_selects_their_layout() {
         let plan = hello_plan(dir.path(), &format!(r#"button "Show"{titles}"#));
         let flags = Features::for_plan(&plan).link_flags;
         assert_eq!(flags.contains(&"--cfg=exact_sizing_titles"), selected);
+    }
+}
+
+#[test]
+fn only_changing_options_link_support_for_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let option = r#"option "Small" value="s""#;
+    let changing = format!("if shown:\n        {option}");
+    for (options, selected) in [(option, false), (&changing, true)] {
+        let body = format!("select aria-label=\"Size\":\n      {options}");
+        let source = format!("component App:\n  state shown = true\n  view:\n    {body}\n");
+        write_contract(dir.path(), &source);
+        let plan = android::compile(dir.path(), Some(dir.path()), false).unwrap();
+        let flags = Features::for_plan(&plan).link_flags;
+        assert_eq!(flags.contains(&"--cfg=exact_live_options"), selected);
     }
 }
 
@@ -498,6 +557,7 @@ fn each_box_feature_ships_only_its_own_reader() {
         ("paint/BoxShadow.kt", "BoxShadowStub.kt"),
         ("press/PressFeedback.kt", "PressFeedbackStub.kt"),
         ("paint/ImageBlur.kt", "ImageBlurStub.kt"),
+        ("keyframes/Keyframes.kt", "KeyframesStub.kt"),
     ];
     for (style, selected) in [
         ("", None),
@@ -514,6 +574,11 @@ fn each_box_feature_ships_only_its_own_reader() {
             "\n      image \"assets/a.png\" filter=\"blur(4px)\"",
             Some(4),
         ),
+        (r#" animation="none""#, None),
+        (
+            " animation=\"show 200ms\"\n\nkeyframes show:\n  to opacity=1",
+            Some(5),
+        ),
     ] {
         let body = format!("button \"Add\"{style}");
         let sources = Features::for_plan(&hello_plan(dir.path(), &body))
@@ -524,6 +589,12 @@ fn each_box_feature_ships_only_its_own_reader() {
             assert_eq!(has(source), selected == Some(i), "{source}{style}");
             assert_eq!(has(stub), selected != Some(i), "{stub}{style}");
         }
+        // TalkBack finds a box where its keyframes draw it.
+        assert_eq!(
+            has("geometry/VirtualHitTest.kt"),
+            selected == Some(5),
+            "{style}"
+        );
     }
 }
 
@@ -552,6 +623,53 @@ fn only_aria_actions_ship_the_actions_of_an_element() {
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("press/ElementActions.kt"), ships);
         assert_eq!(has("ElementActionsStub.kt"), !ships);
+    }
+}
+
+#[test]
+fn only_an_apps_own_set_ships_its_collection() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (attributes, ships) in [
+        (r#"role="group""#, false),
+        (r#"role="list""#, false),
+        (r#"role="tree""#, true),
+        (r#"role=(open ? "grid" : "group")"#, true),
+        (r#"role="group" aria-roledescription="slide""#, true),
+    ] {
+        let source = format!(
+            r#"component App:
+  state open = true
+  view:
+    column {attributes} aria-label="Files":
+      text "One"
+"#
+        );
+        write_contract(app, &source);
+        let plan = android::compile(app, Some(app), false).unwrap();
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, app)
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("controls/AccessSets.kt"), ships, "{attributes}");
+        assert_eq!(has("AccessSetsStub.kt"), !ships, "{attributes}");
+    }
+}
+
+#[test]
+fn only_aria_keyshortcuts_ship_the_keys_of_a_button() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (keys, ships) in [("", false), (r#" aria-keyshortcuts="Mod+K""#, true)] {
+        let plan = hello_plan(dir.path(), &format!(r#"button "Search"{keys}"#));
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("keyboard/Shortcuts.kt"), ships);
+        assert_eq!(has("keyboard/KeyNames.kt"), ships);
+        assert_eq!(has("ShortcutsStub.kt"), !ships);
     }
 }
 
@@ -689,4 +807,129 @@ fn source_catalog_selects_the_clock_and_language_list() {
         assert_eq!(has("clock/PreferredLanguages.kt"), localized);
     }
     assert!(compile_only_classes(&src).any(|name| name == "PreferredLanguagesStubKt"));
+}
+
+/// `build.sh` and this builder choose the same editor for a field that grows.
+#[cfg(unix)]
+#[test]
+fn a_growing_field_has_the_sources_and_flags_of_the_shell_build() {
+    let script = include_str!("../../../../../hybrid/build.sh");
+    let part = |from: &str, to: &str| {
+        let part = &script[script.find(from).unwrap()..];
+        &part[..part.find(to).unwrap() + to.len()]
+    };
+    let probe = [
+        part("if [ \"$has_field_sizing\" = \"1\" ]", "\nfi\n"),
+        part("if [ \"$has_vertical_input\" = \"1\" ]", "\nfi\n"),
+        part("for f in \"$host_dir\"/*.kt; do", "\ndone\n"),
+        "printf '%s\\n' $rustflags \"$@\"",
+    ]
+    .concat();
+    // The flags and the files of the editors, with their stubs.
+    let editors = |lines: Vec<String>| {
+        let mut names: Vec<String> = lines
+            .iter()
+            .map(|line| line.rsplit(['/', '=']).next().unwrap().to_owned())
+            .filter(|name| {
+                [
+                    "GrowingField",
+                    "VerticalInput",
+                    "InputEditText",
+                    "exact_field_sizing",
+                    "exact_vertical_input",
+                ]
+                .iter()
+                .any(|editor| name.starts_with(editor))
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (field, expected) in [
+        (
+            "textarea",
+            &[
+                "GrowingFieldStub.kt",
+                "InputEditTextStub.kt",
+                "VerticalInputStub.kt",
+            ][..],
+        ),
+        (
+            r#"textarea field-sizing="content""#,
+            &[
+                "GrowingField.kt",
+                "InputEditTextStub.kt",
+                "VerticalInputStub.kt",
+                "exact_field_sizing",
+            ],
+        ),
+        (
+            r#"input field-sizing="content" -exact-text-axis="vertical""#,
+            &[
+                "GrowingField.kt",
+                "InputEditText.kt",
+                "VerticalInput.kt",
+                "exact_field_sizing",
+                "exact_vertical_input",
+            ],
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state draft = \"\"\n  action edit(next: string):\n    draft = next\n  view:\n    {field} aria-label=\"Draft\" value=draft input=edit\n"
+        ))
+        .unwrap();
+        let answer = |yes: bool| if yes { "1" } else { "0" };
+        let shell = Command::new("/bin/sh")
+            .args(["-ec", &probe])
+            .env("host_dir", &root)
+            .env("has_inputs", answer(crate::uses_single_line_inputs(&plan)))
+            .env(
+                "has_field_sizing",
+                answer(exact_core_link::plan_uses_growing_textarea(&plan)),
+            )
+            .env(
+                "has_vertical_input",
+                answer(exact_core_link::plan_uses_vertical_input(&plan)),
+            )
+            .output()
+            .unwrap();
+        assert!(shell.status.success(), "{field}: {shell:?}");
+        let shell = String::from_utf8(shell.stdout).unwrap();
+        assert_eq!(
+            editors(shell.lines().map(str::to_owned).collect()),
+            expected,
+            "build.sh: {field}"
+        );
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let built = sources
+            .iter()
+            .map(|path| path.to_str().unwrap().to_owned())
+            .chain(features.link_flags.iter().map(|flag| flag.to_string()))
+            .collect();
+        assert_eq!(editors(built), expected, "{field}");
+    }
+}
+
+#[test]
+fn only_an_animation_on_a_drag_links_the_code_that_follows_one() {
+    let dir = tempfile::tempdir().unwrap();
+    for (animation, timeline, flags) in [
+        ("show 1s", "auto", [true, false]),
+        ("show 1s", "--grade", [true, true]),
+        // The follower is part of the player, which this app does not link.
+        ("none", "--grade", [false, false]),
+    ] {
+        let source = format!(
+            "keyframes show:\n  from opacity=0\n  to opacity=1\ncomponent App:\n  view:\n    box gesture=\"swipe(right)\" -exact-drag-timeline=\"--grade x\":\n      text \"Good\" animation=\"{animation}\" animation-timeline=\"{timeline}\" animation-range=\"0px 64px\"\n"
+        );
+        write_contract(dir.path(), &source);
+        let plan = android::compile(dir.path(), Some(dir.path()), false).unwrap();
+        let linked = Features::for_plan(&plan).link_flags;
+        let has = ["keyframes", "drag_timelines"]
+            .map(|part| linked.contains(&&*format!("--cfg=exact_android_{part}")));
+        assert_eq!(has, flags, "{animation} on {timeline}");
+    }
 }

@@ -3,6 +3,8 @@ import UIKit
 private func finishSelectPicks(_: some UIView) {}
 private func offerDefaultFocus(_: some UIView) {}
 private func refreshAccessActions(_: some UIView, _: Revision) {}
+private func refreshAccessDetails(_: some UIView, _: Revision) {}
+private func refreshSpokenText(_: some UIView, _: Revision?) {}
 private func flushOwnerLayout(_: some UIView, _: Revision) -> Bool { false }
 private func refreshUnpublishedPadding(_: some UIView) {}
 
@@ -137,6 +139,9 @@ extension SessionView {
         refreshUnpublishedPadding(self)
         drainWorldCommands()
         guard sequence == publication.sequence else { return }
+        // An answer or a timer can open or close a window and change nothing on the screen.
+        drainWindowIntents()
+        guard hatchSessionAlive(self, session), sequence == publication.sequence else { return }
       }
       #if FIELD
         settleFields(queuedEdits)
@@ -253,6 +258,8 @@ extension SessionView {
     markDeliveryFirstPixel(self)
     syncTestIdentifiers(session)
     refreshAccessActions(self, revision)
+    refreshAccessDetails(self, revision)
+    refreshSpokenText(self, revision)
     guard hatchSessionAlive(self, session) else { return }
     renewNearbyImagesHook(self)
     takeLaterRowsHook(self, revision)

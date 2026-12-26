@@ -35,6 +35,7 @@ use alloc::{borrow::Cow, collections::BTreeMap, string::String, vec, vec::Vec};
 mod answers;
 mod components;
 mod defaults;
+mod dials;
 mod family_name;
 mod fetch_body;
 mod functions;
@@ -139,6 +140,10 @@ pub const TEXT_RANGE_TEXT: &str = "@text";
 
 /// The send that replaces a range only while the field still holds that text.
 pub const COMMIT_TEXT_RANGE: &str = "commitTextRange";
+
+/// The source of `send outcome = share(url=link)` (LLP 1069.003). An app can have a source of
+/// its own named `share`, and authored names exclude `@`.
+pub const SHARE_SEND: &str = "@share";
 
 /// Commands drained together after a successful turn (LLP 1096).
 pub const SOUND_COMMANDS: [&str; 4] = ["playSound", "playSounds", "stopSounds", "setSounds"];
@@ -372,6 +377,8 @@ impl Plan {
         self.validate_base_semantics_in(&mut code)?;
         #[cfg(exact_send_keys)]
         self.validate_send_keys_in(&mut code)?;
+        #[cfg(exact_dials)]
+        self.validate_dials()?;
         self.validate_mutation_failures()?;
         self.validate_resource_pages_in(&mut code)?;
         #[cfg(exact_functions)]

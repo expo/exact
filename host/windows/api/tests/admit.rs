@@ -520,6 +520,8 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         element,
         "Windows does not run `requestFullscreen` with these arguments yet."
     );
+    let motion = using("motion(transition=\"none\")");
+    assert!(motion.contains("each change already shows at once"));
     // Nobody could bring back the window of an app that does not keep running.
     let hidden = using("hideWindow()");
     assert!(hidden.contains("requires a primary window with keepRunning or a status item"));
@@ -583,18 +585,24 @@ fn changing_options_name_the_select_once_and_offer_fixed_options() {
 }
 
 #[test]
-fn a_heading_in_a_select_is_refused_by_name() {
-    let refusals = admit(
-        &view("select aria-label=\"Plan\":\n        optgroup label=\"Paid\":\n          option \"Team\""),
-        &App::default(),
-    )
-    .unwrap_err();
-    assert!(
-        refusals
-            .iter()
-            .any(|r| r.message.contains("select.optgroup")),
-        "{refusals:?}"
-    );
+fn a_heading_and_a_second_line_in_a_select_are_refused_by_name() {
+    for (option, key) in [
+        (
+            "optgroup label=\"Paid\":\n          option \"Team\"",
+            "select.optgroup",
+        ),
+        (
+            "option value=\"team\":\n          text \"Team\"\n          text \"Ten people\"",
+            "select.option.subtitle",
+        ),
+    ] {
+        let select = format!("select aria-label=\"Plan\":\n        {option}");
+        let refusals = admit(&view(&select), &App::default()).unwrap_err();
+        assert!(
+            refusals.iter().any(|r| r.message.contains(key)),
+            "{refusals:?}"
+        );
+    }
 }
 
 #[test]
@@ -682,7 +690,7 @@ fn an_app_surface_is_refused_by_the_build() {
     let app = r#"{"app": {"id": "a.b"}, "surfaces": {"meter": "meter_view::Meter"}}"#;
     std::fs::write(dir.path().join("app.json"), app).unwrap();
     let why = describe(dir.path(), false).unwrap_err();
-    assert_eq!(why, "Windows does not draw app surfaces yet. Build this app for iOS or macOS, or leave the canvas out.");
+    assert_eq!(why, "Windows does not draw app surfaces yet. Build this app for iOS, macOS or Linux, or leave the canvas out.");
 }
 
 #[test]

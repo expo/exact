@@ -145,6 +145,12 @@ impl Window {
         self.engine.take_window_intents();
     }
 
+    /// Whether a host that draws only what changed draws on this wake.
+    fn draws(&mut self) -> bool {
+        let fenced = self.engine.sync_auth_fence();
+        self.engine.take_adopted_settings() || fenced
+    }
+
     fn saved(&mut self) -> String {
         let node = self.node("saved");
         match self.engine.sync(Question::Text { node }) {
@@ -196,6 +202,30 @@ fn a_save_in_one_window_reaches_the_other_before_its_next_write() {
     assert_eq!(store.text("draft"), "ABAB");
     main.wake();
     assert_eq!(main.saved(), "Saved [ABAB] ABAB! 0 ");
+}
+
+#[test]
+fn a_wake_reports_each_adopted_save_once_also_after_an_input_took_it() {
+    let (app, store) = (app(), Arc::new(Store::default()));
+    let mut writer = Window::open(&app, &store, 1);
+    let mut reader = Window::open(&app, &store, 2);
+    assert!(!reader.draws());
+
+    writer.press("a");
+    assert!(reader.draws());
+    assert!(!reader.draws());
+    assert!(!writer.draws());
+
+    // The reader's own turn takes the save before the wake arrives.
+    writer.press("b");
+    reader.press("note");
+    assert_eq!(reader.saved(), "Saved [AB] AB! 0 x");
+    assert!(reader.draws());
+
+    // The store did not keep this save, so the reader has nothing new.
+    writer.press("a");
+    store.put("draft", None);
+    assert!(!reader.draws());
 }
 
 #[test]

@@ -39,6 +39,8 @@ mod forms;
 mod reminders;
 #[cfg(feature = "facts")]
 pub use facts::run_facts;
+#[cfg(all(test, feature = "origin"))]
+mod close_tests;
 mod gesture;
 mod ground;
 mod heif;
@@ -500,7 +502,7 @@ impl WindowState {
                 workspace.observe(&c, &native.widget);
             }
             #[cfg(feature = "commands")]
-            if let (Some(select), Some(choices)) = (&native.select, &c.choices) {
+            if let (Some(forms::Kept::Select(select)), Some(choices)) = (&native.kept, &c.choices) {
                 select.update(choices.clone(), frame.receipt.id, &c.name);
             }
             #[cfg(feature = "transfers")]
@@ -726,6 +728,8 @@ pub use origin::run_product as run_origin;
 pub use origin::run_script_product as run_origin_script;
 
 mod start;
+#[cfg(feature = "surfaces")]
+mod surface;
 #[cfg(feature = "providers")]
 pub use start::run_providers;
 #[cfg(feature = "queries")]
@@ -775,6 +779,8 @@ struct Options {
     collection: Option<opening::Collection>,
     #[cfg(feature = "reader")]
     pages: Rc<reader::App>,
+    #[cfg(feature = "surfaces")]
+    surfaces: surface::App,
     dev: bool,
     /// The app's hover and focus delays for `interestfor`, in milliseconds.
     hint_delays: [Option<u16>; 2],
@@ -846,6 +852,8 @@ impl Options {
             settings: settings::open(plan, || data_dir(app)),
             #[cfg(feature = "reader")]
             pages: reader::App::shared(app),
+            #[cfg(feature = "surfaces")]
+            surfaces: surface::App::new(app),
             system_titlebar: entry::system_titlebar(plan),
             skip_theme_row: plan.nodes.iter().all(visual),
             drain_on_close: cfg!(feature = "local") && app.binding.is_some(),
@@ -1081,8 +1089,12 @@ async fn session(
         }
     });
     let mounted = ground.downgrade();
-    #[cfg_attr(not(feature = "reader"), allow(unused_mut))]
+    #[cfg_attr(not(any(feature = "reader", feature = "surfaces")), allow(unused_mut))]
     let mut mounts = native::Mounts::default();
+    #[cfg(feature = "surfaces")]
+    {
+        mounts.surfaces = options.surfaces;
+    }
     #[cfg(feature = "reader")]
     {
         mounts.pages = options.pages;
@@ -1250,9 +1262,25 @@ async fn session(
             _,
         )) = &event
         {
-            tray::ask(&window, state.tray.as_ref(), *ask);
+            tray::ask(state.tray.as_ref(), *ask);
             continue;
         }
+        if matches!(&event, Either::Right((Some(Ok(frame)), _)) if frame.closes) {
+            #[cfg(feature = "tray")]
+            if let Some(tray) = &state.tray {
+                tray.release();
+            }
+            window.close();
+            continue;
+        }
+        #[cfg(feature = "surfaces")]
+        let event = match event {
+            Either::Right((Some(Ok(Frame { drawn, .. })), _)) if !drawn.is_empty() => {
+                state.mounts.surfaces.pass(drawn);
+                continue;
+            }
+            event => event,
+        };
         // The worker needs its viewport before it can accept preference changes.
         if let Either::Right((Some(Ok(frame)), _)) = &event {
             #[cfg(feature = "notifications")]

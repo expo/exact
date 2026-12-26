@@ -1,10 +1,10 @@
 #[path = "../navigation_forms/observer.rs"]
-mod observer;
+pub mod observer;
 
 use exact_apple_tool::{build, root, simulator::simctl, Result};
 use std::path::Path;
 
-struct Device(String);
+pub struct Device(pub String);
 
 impl Drop for Device {
     fn drop(&mut self) {

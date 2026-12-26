@@ -201,7 +201,7 @@ const seeds = {
   touchTap: ["if ((e.pointerType || pressedBy) === 'mouse') grab();", 'grab();'],
   mouseCapture: ["if (!phase) absolute = !owns() && (!playing() || event.pointerType !== 'mouse');", 'if (!phase) absolute = !owns();'],
   emptyPointerType: ["listen(canvas, 'pointerdown', e => { pressedBy = e.pointerType || ''; });", "listen(canvas, 'pointerdown', e => { pressedBy = e.pointerType || 'mouse'; });"],
-  oneContact: ['    if (contacts.size && !contacts.has(e.pointerId)) return;\n', ''],
+  oneContact: [' : contacts.size && !contacts.has(e.pointerId)) return;\n', ' : false) return;\n'],
   keyTarget: ['const { onError: _, keyTarget: __, ...workerOptions } = options;', 'const { onError: _, ...workerOptions } = options;'],
   typing: ['if (BRIDGE && outside(event))', 'if (false)'],
   editor: ["'focusin'", "'ignored'"],

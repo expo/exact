@@ -60,6 +60,10 @@ pub(super) trait Backend {
     fn take_ask(&mut self) -> Option<tray::Ask> {
         None
     }
+    /// Whether an action called `close()`. A game and a drawing admit no such action.
+    fn take_close(&mut self) -> bool {
+        false
+    }
     /// Whether the app asked for the full screen or for its window back. A game and a drawing
     /// admit neither command.
     fn take_screen(&mut self) -> Option<bool> {
@@ -72,6 +76,11 @@ pub(super) trait Backend {
     /// What actions asked of the page in an `iframe`, by its node.
     #[cfg(feature = "reader")]
     fn take_asks(&mut self) -> Vec<(u32, crate::host::asks::Ask)> {
+        Vec::new()
+    }
+    /// The texts of `postMessage`, oldest first.
+    #[cfg(feature = "surfaces")]
+    fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
         Vec::new()
     }
     #[cfg(feature = "commands")]
@@ -195,15 +204,15 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     }
     #[cfg(feature = "tray")]
     fn take_ask(&mut self) -> Option<tray::Ask> {
-        if self.take_close() {
-            return Some(tray::Ask::Close);
-        }
         let shows = self.take_window()?;
         Some(if shows {
             tray::Ask::Show
         } else {
             tray::Ask::Hide
         })
+    }
+    fn take_close(&mut self) -> bool {
+        self.take_close()
     }
     fn take_screen(&mut self) -> Option<bool> {
         self.take_screen()
@@ -214,6 +223,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     #[cfg(feature = "reader")]
     fn take_asks(&mut self) -> Vec<(u32, crate::host::asks::Ask)> {
         self.take_asks()
+    }
+    #[cfg(feature = "surfaces")]
+    fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
+        self.engine.take_surface_messages()
     }
     #[cfg(feature = "commands")]
     fn revoke(&mut self) -> Result<(), String> {
@@ -310,6 +323,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 value.apply(&mut self.engine)?;
                 self.settle()
             }
+            #[cfg(feature = "surfaces")]
+            Action::Drawn(event) => {
+                event.apply(&mut self.engine)?;
+                self.settle()
+            }
             #[cfg(feature = "commands")]
             Action::Active(focused) => {
                 if self.engine.set_window_focus(focused) != exact_engine_api::Verdict::Accepted {
@@ -391,6 +409,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             #[cfg(feature = "commands")]
             Action::Control(t, edit) => {
                 self.engine.edit_control(t.node, edit)?;
+                self.settle()
+            }
+            #[cfg(feature = "commands")]
+            Action::Contact(t, contact) => {
+                self.engine.contact(t.node, &contact)?;
                 self.settle()
             }
             #[cfg(feature = "commands")]

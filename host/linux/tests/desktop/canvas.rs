@@ -567,7 +567,7 @@ fn seeded_canvas_reports_the_displayed_image_and_reflows_once() {
     let mut cache = raster::Cache::new(inputs, mpsc::channel().0);
     for frame in 0..2 {
         let surface = app.surface();
-        let rows = &surface.media.unwrap().0;
+        let rows = &surface.media.unwrap().images;
         let (photos, sizes) = cache.resolve(app.provider(), &app.scene, rows, 16.);
         assert!(photos.contains_key(&logo));
         assert_eq!((sizes[0].width, sizes[0].height), (320., 120.));

@@ -3,7 +3,7 @@ use sha2::{Digest, Sha256};
 
 pub const EXPRESSION_RECORD: &str = "linked-expressions.json";
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinkedValues {
     pub bodies: Vec<Vec<u8>>,
@@ -13,7 +13,7 @@ pub struct LinkedValues {
     pub any_expression: Option<AnyExpression>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AnyExpression {
     /// The evaluator's instructions and functions. A later compiler can write one that the
@@ -295,6 +295,7 @@ fn vector_parts(plan: &exact_plan::Plan) -> impl Iterator<Item = String> {
         ("clips", has([SvgClipPath, SvgMask])),
         ("gradients", has([SvgLinearGradient, SvgRadialGradient])),
         ("moving", exact_vector::uikit_moves(plan)),
+        ("loops", exact_vector::has_loops(plan)),
     ];
     let parts = parts.into_iter().filter(|(_, used)| *used);
     let colours = exact_vector::uikit_system_colors(plan).into_iter();
@@ -461,8 +462,11 @@ pub(super) fn stage_bundle_assets(
     origin: Option<&origin::Origin>,
     plan: &[u8],
     ibc: Option<&[u8]>,
+    launches: bool,
 ) -> Result<()> {
-    let exls = exact_loader::exls::encode_for_plan(plan);
+    // Without this file the app reads its launch requests from the plan, where the loader
+    // leaves out a declared stream.
+    let exls = (launches.then(|| exact_loader::exls::encode_for_plan(plan))).flatten();
     write_bundle(bundle, canonical, origin, plan, ibc, exls.as_deref())?;
     fs::write(bundle.join("hello.plan"), plan)?;
     for (name, bytes) in [("launch.exls", exls.as_deref()), ("app.ibc", ibc)] {
@@ -597,6 +601,10 @@ pub(super) fn archive_command(
         ),
         (account.is_some_and(|a| a.archive.localized), "-localized"),
         (
+            account.is_some_and(|a| a.archive.text_language),
+            "-language",
+        ),
+        (
             account.is_some_and(|a| a.archive.bundle_version),
             "-version",
         ),
@@ -607,6 +615,10 @@ pub(super) fn archive_command(
         (
             account.is_some_and(|a| a.archive.list_selection),
             "-list-selection",
+        ),
+        (
+            account.is_some_and(|a| a.origin.account_windows),
+            "-windows",
         ),
     ])
     .collect();
@@ -635,6 +647,7 @@ pub(super) fn archive_command(
             (account.background_layers, "exact_background_layers"),
             (account.live_options, "exact_live_options"),
             (account.archive.localized, "exact_localized"),
+            (account.archive.text_language, "exact_text_language"),
             (account.archive.bundle_version, "exact_bundle_version"),
             (
                 !(account.archive.system_spacing || development),
@@ -647,6 +660,7 @@ pub(super) fn archive_command(
             (clipboard, "exact-apple-session/clipboard-writer"),
             (app.account_gestures, "exact-apple-session/gestures"),
             (app.account_files, "account-files"),
+            (app.account_windows, "windows"),
             (app.account_sources && !app.account_files, "app-sources"),
         ]) {
             args.extend(strings(&["--features", feature]));

@@ -67,7 +67,7 @@ struct Probe {
     do {
       try await session.scheduleLocal(context: call, args: note)
       fatalError("a denied reminder was accepted")
-    } catch ModuleCallError.custom(code: "PermissionDenied", message: _) {
+    } catch ModuleCallError.permissionDenied {
       precondition(center.bodies.isEmpty)
     } catch { fatalError("unexpected refusal") }
     center.permitted = true
@@ -115,15 +115,19 @@ fn run(dir: &Path, args: &[&str]) -> Result<(), String> {
 /// Compiles `adapter` with the generated interface and the runtime, runs the probe, and
 /// returns its failure report.
 fn run_probe(adapter: &str, tag: &str) -> Result<(), String> {
+    run_slice_probe("local", adapter, PROBE, tag)
+}
+
+fn run_slice_probe(slice: &str, adapter: &str, probe: &str, tag: &str) -> Result<(), String> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let runtime = root.join("../../apple-runtime/ExactModules.swift");
     let tmp = std::env::temp_dir().join(format!("exact-notif-probe-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
-    let stub = generate_swift6(&schema(), "local", "ExactModules").unwrap();
+    let stub = generate_swift6(&schema(), slice, "ExactModules").unwrap();
     std::fs::write(tmp.join("Stub.swift"), stub.content).unwrap();
     std::fs::write(tmp.join("Adapter.swift"), adapter).unwrap();
-    std::fs::write(tmp.join("Probe.swift"), PROBE).unwrap();
+    std::fs::write(tmp.join("Probe.swift"), probe).unwrap();
     let result = run(
         &tmp,
         &[
@@ -193,4 +197,58 @@ fn ios_tap_reaches_a_session_delivered_right_after_initialization() {
         err.contains("no route was installed when the session was returned"),
         "{err}"
     );
+}
+
+const DOCK_PROBE: &str = r#"
+import AppKit
+import ExactModules
+
+// Stands in for the generated base class.
+@MainActor class ExactModule {
+  func destroy() {}
+}
+
+@main
+struct Probe {
+  @MainActor
+  static func main() async throws {
+    let tile = NSApplication.shared.dockTile
+    let module = ExactNotificationsModule()
+    let call = CallContext(
+      sessionId: 7, generation: 1, owner: 0, requestId: 1, origin: .userGesture,
+      userActivation: true, foreground: true)
+    try await module.setAppBadge(context: call, args: .init(count: 1234))
+    precondition(tile.badgeLabel == Int64(1234).formatted(), "\(tile.badgeLabel ?? "none")")
+    do {
+      try await module.setAppBadge(context: call, args: .init(count: -1))
+      fatalError("a negative number was accepted")
+    } catch {}
+    precondition(tile.badgeLabel != nil, "a refused number cleared the tile")
+    try await module.setAppBadge(context: call, args: .init(count: 0))
+    precondition(tile.badgeLabel == nil, "zero stayed on the tile")
+    try await module.setAppBadge(context: call, args: .init(count: 2))
+    try await module.clearAppBadge(context: call, args: .init())
+    precondition(tile.badgeLabel == nil, "the number stayed on the tile")
+    print("ok")
+  }
+}
+"#;
+
+#[test]
+#[ignore = "hourly: compiles DockBadge.swift with swiftc"]
+fn the_dock_tile_shows_and_clears_the_number() {
+    let module = include_str!("../swift/PushOnly.swift");
+    let badge = include_str!("../swift/DockBadge.swift");
+    let adapter = format!("{badge}\n{module}").replace("import ExactAppModules\n", "");
+    assert_eq!(
+        run_slice_probe("badge", &adapter, DOCK_PROBE, "dock"),
+        Ok(())
+    );
+
+    // Seeded: zero written as a number stays on the tile.
+    let anchor = "args.count == 0 ? nil : args.count.formatted()";
+    assert_eq!(adapter.matches(anchor).count(), 1);
+    let seeded = adapter.replace(anchor, "args.count.formatted()");
+    let err = run_slice_probe("badge", &seeded, DOCK_PROBE, "zero").unwrap_err();
+    assert!(err.contains("zero stayed on the tile"), "{err}");
 }
