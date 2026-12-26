@@ -852,7 +852,7 @@ public func setArchived(_ archived: Bool, ids: [Int]) async throws {
 
 If a row is missing or already has the requested state, throwing rolls back the whole batch. Add `async archive() -> bool` to `module.contract` and import `archive` with the other operations in `app.contract`. Add a mutation and an action to `App`.
 
-```contract
+```text
   mutation archived as shape bool
   action archiveWords:
     send archived = archive()
@@ -860,7 +860,7 @@ If a row is missing or already has the requested state, throwing rolls back the 
 
 Under `main`, add the button and a place to try text undo.
 
-```contract
+```text
       button "Archive" press=archiveWords disabled=pending(archived) testId="archive"
       if failed(archived):
         text "Archive failed" testId="archive-error"
