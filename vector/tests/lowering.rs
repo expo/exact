@@ -315,7 +315,7 @@ fn baking_keeps_the_fixture_and_names_the_bound_path_target() {
 }
 
 #[test]
-fn paint_only_catalogues_refuse_each_bound_shape_property() {
+fn a_bound_shape_draws_on_each_host_that_reads_it_from_the_scene() {
     for (shape, property) in [
         ("path d=outline", "d"),
         ("polyline points=outline", "points"),
@@ -340,9 +340,13 @@ fn paint_only_catalogues_refuse_each_bound_shape_property() {
 "#
         ))
         .unwrap();
-        exact_vector::bake_uikit(&p).expect(shape);
+        let android = exact_vector::bake_android(&p).expect(shape);
+        assert_eq!(android, exact_vector::bake_appkit(&p).expect(shape));
+        assert_eq!(android, exact_vector::bake_uikit(&p).expect(shape));
+        assert!(exact_vector::lower::binds_shapes(&p), "{shape}");
+        let outline = !["r", "stroke-width", "stroke-opacity"].contains(&property);
+        assert_eq!(exact_vector::lower::binds_outlines(&p), outline, "{shape}");
         let refusal = exact_vector::bake(&p).expect_err(shape);
-        assert_eq!(refusal, exact_vector::bake_android(&p).expect_err(shape));
         assert!(
             refusal.contains(&format!("a dynamic {property};")) && refusal.contains("literal"),
             "{shape}: {refusal}"

@@ -15,7 +15,7 @@ pub fn bake(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
     bake_catalogue(plan, Catalogue::Desktop)
 }
 
-/// Android reads the name from the scene and draws fixed geometry.
+/// Android reads the name and AppKit's bound shapes from the scene.
 pub fn bake_android(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
     bake_catalogue(plan, Catalogue::Android)
 }

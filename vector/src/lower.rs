@@ -679,7 +679,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let mut name = None;
         // Scalar updates target a retained shape. Inherited group metrics still
         // require literals because one group can feed many descendants.
-        let metrics = matches!(self.catalogue, Catalogue::Uikit | Catalogue::Appkit) && !definition && ty != SvgGroup;
+        let metrics = self.catalogue != Catalogue::Desktop && !definition && ty != SvgGroup;
         let mut take_metric = |s: StyleId| {
             metrics
                 && b.styles
