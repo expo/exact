@@ -19,6 +19,7 @@ const QUERIES: &[&str] = &[
     "--has-color-scheme",
     "--has-colour-roles",
     "--has-composition-end",
+    "--has-context-menus",
     "--has-date-picker",
     "--has-dialogs",
     "--has-field-commands",
@@ -193,7 +194,13 @@ fn main() {
                     plan.router.is_some()
                         && bindings.iter().any(|b| b.is_prop(PropId::NavigationSource))
                 }
-                "--has-popover-anchor" => native_tables::popover_anchor(&plan),
+                "--has-context-menus" => exact_core_link::plan_uses_context_menus(&plan),
+                // A menu that a finger asks for opens at a point, as another opens at its anchor.
+                "--has-popover-anchor" => {
+                    native_tables::popover_anchor(&plan)
+                        || bindings.iter().any(|b| b.is_prop(PropId::ContextPopover))
+                            && bindings.iter().any(|b| b.is_prop(PropId::Popover))
+                }
                 "--has-popovers" => bindings.iter().any(|b| b.is_prop(PropId::Popover)),
                 "--has-composition-end" => exact_core_link::plan_uses_composition_end(&plan),
                 "--has-field-sizing" => exact_core_link::plan_uses_growing_textarea(&plan),

@@ -253,6 +253,7 @@ class ExactCanvasView(
         downTargetGen = 0
         if (ripple.targetId != 0) ripple.cancel()
         if (PRESS_FEEDBACK) press?.cancel()
+        if (CONTEXT_MENUS) scene.dropContext(this)
     }
 
     internal fun cancelActiveInteractionForPredictiveBack() {
@@ -1000,6 +1001,7 @@ class ExactCanvasView(
         }
         if (SLIDERS && action != MotionEvent.ACTION_DOWN && scene.slide(this, event)) return true
         if (TEXT_SELECTION && action != MotionEvent.ACTION_DOWN && scene.touchSelection(this, event)) return true
+        if (CONTEXT_MENUS && action != MotionEvent.ACTION_DOWN && scene.touchContext(this, event)) return true
         // The controller retires its owner on lift. Keep the id for the canvas release.
         val pan = LAYOUT_PANS && gestures.hasActivePan
         val route = action != MotionEvent.ACTION_DOWN && !pan && gestures.hasGestures()
@@ -1060,6 +1062,10 @@ class ExactCanvasView(
                     releaseVelocityTracker()
                     return false
                 }
+                if (CONTEXT_MENUS && scene.holdContext(this, hits, event)) {
+                    finishTouch()
+                    return true
+                }
                 downTargetId = hits.pressableId
                 downTargetGen = hits.pressableGen
                 downTargetRev = scene.revision
@@ -1068,6 +1074,7 @@ class ExactCanvasView(
                 if (LAYOUT_PANS && hits.hasPan) hits.rememberPanDown(event)
                 if (passThroughUnclaimedTouches && downTargetId == 0 && activeScrollId == 0 &&
                     !(LAYOUT_PANS && hits.hasPan) && hits.gestures.isEmpty() && !(TEXT_SELECTION && hits.textId != 0) &&
+                    !(CONTEXT_MENUS && hits.contextId != 0) &&
                     !(nativeViewsEnabled && hits.hitAny && hasVisibleNativeViewAt?.invoke(event.x, event.y) == true)
                 ) {
                     releaseVelocityTracker()
@@ -1098,7 +1105,7 @@ class ExactCanvasView(
             MotionEvent.ACTION_MOVE -> {
                 // The finger can leave the tap radius and return within one batch.
                 for (i in 0 until event.historySize) {
-                    if (downTargetId == 0) break
+                    if (downTargetId == 0 && !(CONTEXT_MENUS && downHit?.contextId != 0)) break
                     val dx = event.getHistoricalX(i) - event.x + x - downX
                     val dy = event.getHistoricalY(i) - event.y + y - downY
                     if (exceededTouchSlop(dx, dy, touchSlop.toFloat())) cancelActivePress()

@@ -725,6 +725,7 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     assert!(plain.contains("ImageBlurStubKt"));
     assert!(plain.contains("HitSlopStubKt"));
     assert!(plain.contains("PressFeedbackStubKt"));
+    assert!(plain.contains("ContextPressStubKt"));
     assert!(!plain.contains("PlacementNative"));
     assert!(!plain.contains("PlacementStub"));
     for file in [field, list] {
@@ -972,6 +973,26 @@ fn set_scheme_selects_its_bridge_in_kotlin_and_rust() {
         assert_eq!(has("scheme/AppScheme.kt"), selected);
         assert_eq!(has("AppSchemeStub.kt"), !selected);
         assert_eq!(features.jni_map().contains("SchemeNative_take;"), selected);
+    }
+}
+
+#[test]
+fn a_context_menu_selects_the_long_press_and_the_place_it_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (event, selected) in [("contextmenu", true), ("press", false)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state n = 0\n  action go:\n    n = n + 1\n  view:\n    button `${{n}}` {event}=go\n"
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let flag = features.link_flags.contains(&"--cfg=exact_context_events");
+        assert_eq!(flag, selected, "{event}");
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.contains(&root.join(name));
+        assert_eq!(has("press/ContextPress.kt"), selected);
+        assert_eq!(has("ContextPressStub.kt"), !selected);
+        assert_eq!(has("gestures/TapPositions.kt"), selected);
     }
 }
 
