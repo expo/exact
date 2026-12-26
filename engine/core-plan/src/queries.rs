@@ -193,6 +193,15 @@ pub fn direct_dialog_commands_required(plan: &Plan) -> bool {
         })
 }
 
+/// Whether the handler clears the item of a dialog with `bind` (LLP 1259.003).
+/// `contract_syntax::BOUND_DIALOG_CLOSE` names the action.
+pub fn closes_bound_dialog(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
+    handler.event == EventKind::Close
+        && plan
+            .str(plan.action(handler.action).name)
+            .contains("@__dialog_close_")
+}
+
 /// Whether the text of a binding can pass `test`. A computed text can.
 fn may_be(plan: &Plan, b: &exact_plan::BindingsRow, test: &dyn Fn(&str) -> bool) -> bool {
     if let Some(word) = b.direct_text(plan) {

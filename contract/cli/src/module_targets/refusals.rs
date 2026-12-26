@@ -201,12 +201,10 @@ pub fn binds_dialog(plan: &Plan) -> bool {
     plan.handlers.iter().any(|h| closes_bound_dialog(plan, h))
 }
 
-/// Whether the handler clears the item of a bound dialog.
-pub fn closes_bound_dialog(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
-    handler.event == exact_plan::EventKind::Close
-        && plan
-            .str(plan.action(handler.action).name)
-            .contains(contract_syntax::BOUND_DIALOG_CLOSE)
+pub use exact_core_plan::closes_bound_dialog;
+
+pub(crate) fn can_bind_dialog(target: &str) -> bool {
+    target != "tvos"
 }
 
 pub(crate) fn dialog_bind_refusal(target: &str, span: Span) -> CompileError {

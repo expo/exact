@@ -10,6 +10,18 @@ pub(super) struct Opener {
     after: usize,
 }
 
+/// Where a dialog with `bind` is between two items. The host reports a close after the
+/// opening it ends, so the event can arrive when the state already holds the next item.
+#[derive(Clone, Copy, PartialEq)]
+enum Turnover {
+    /// The engine closed the dialog. Its `close` event still belongs to the item.
+    Closing,
+    /// The engine opened the dialog again. The host still presents the last opening.
+    Leaving,
+    /// The host has not presented the dialog since the engine opened it.
+    Opening,
+}
+
 #[derive(Default)]
 pub(super) struct DialogState {
     pub(super) selected: bool,
@@ -18,6 +30,7 @@ pub(super) struct DialogState {
     pub(super) openers: Vec<Opener>,
     pub(super) in_flight: Option<(Acknowledgement, Vec<DialogCommand>)>,
     pub(super) presented: Vec<Node>,
+    turnovers: Vec<(Node, Turnover)>,
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
     pub(super) pan_interrupted: bool,
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
@@ -42,12 +55,20 @@ impl DialogState {
         self.openers.clear();
         self.in_flight = None;
         self.presented.clear();
+        self.turnovers.clear();
         #[cfg(all(exact_canvas_pans, exact_dialogs))]
         {
             self.pan_interrupted = false;
             self.invoker_shows.clear();
             self.live_request = None;
         }
+    }
+}
+
+fn turn_over(turnovers: &mut Vec<(Node, Turnover)>, node: Node, next: Turnover) {
+    match turnovers.iter_mut().find(|(id, _)| *id == node) {
+        Some((_, now)) => *now = next,
+        None => turnovers.push((node, next)),
     }
 }
 
@@ -234,10 +255,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             cfg!(exact_host_appkit)
                 && matches!(scene.row::<exact_scene::Dialog>(id), Some((r, _)) if r.kind == 1)
         };
+        let dialogs = &self.view.dialogs;
+        let targets = dialogs.pending.iter().map(|c| c.target);
+        let targets = targets.chain(dialogs.turnovers.iter().map(|&(node, _)| node));
+        let bound: Vec<_> = targets.filter(|&node| self.binds_dialog(node)).collect();
         let dialogs = &mut self.view.dialogs;
+        let turnovers = &mut dialogs.turnovers;
+        turnovers.retain(|(node, _)| bound.contains(node));
         // Only the host can tell whether a named anchor is visible and attached.
         // Keep a distinct fallback until a window show or a confirmed presentation.
         let mut open: Vec<_> = dialogs.presented.iter().map(|&id| (id, None)).collect();
+        // A close also withdraws an opening that the host still holds back.
+        let waiting = turnovers.iter().filter(|(_, t)| *t == Turnover::Opening);
+        open.extend(waiting.map(|&(id, _)| (id, None)));
         dialogs.pending.retain(|command| {
             let id = command.target;
             let dead = |p: PopoverTarget| !live((id, p.generation)) || !p.source.is_none_or(live);
@@ -246,8 +276,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let source = command.popover.and_then(|p| p.source);
             let pos = open.iter().position(|&(node, _)| node == id);
+            let closing = turnovers.contains(&(id, Turnover::Closing));
             match (command.action, pos) {
-                (Close, None) if is_search(id) => {}
+                (DialogAction::ShowModal, _)
+                    if (pos.is_none() || closing) && bound.contains(&id) =>
+                {
+                    let leaving = dialogs.presented.contains(&id);
+                    let next = [Turnover::Opening, Turnover::Leaving][usize::from(leaving)];
+                    turn_over(turnovers, id, next);
+                }
+                (Close, Some(_)) if bound.contains(&id) => {
+                    turn_over(turnovers, id, Turnover::Closing);
+                }
+                _ => {}
+            }
+            match (command.action, pos) {
+                (Close, None) if closing || is_search(id) => {}
                 (Close | Hide, None) => return false,
                 (Show, Some(i)) if open[i].1.is_none() || open[i].1 == source => return false,
                 (Show, Some(i)) => open[i].1 = source,
@@ -433,6 +477,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .any(|&(id, modal)| self.dialog_can_open(id, false, modal))
     }
 
+    /// Whether a `close` event ends an opening whose item the state no longer holds.
+    pub(super) fn retires_close(&mut self, node: Node) -> bool {
+        self.collect_dialog_commands();
+        let dialogs = &mut self.view.dialogs;
+        let last = dialogs.pending.iter().rfind(|c| c.target == node);
+        if last.is_some_and(|c| c.action == DialogAction::ShowModal) {
+            return self.binds_dialog(node);
+        }
+        let turnovers = &mut dialogs.turnovers;
+        let Some(at) = turnovers.iter().position(|&(id, _)| id == node) else {
+            return false;
+        };
+        let turnover = turnovers[at].1;
+        if turnover != Turnover::Opening {
+            turnovers.swap_remove(at);
+        }
+        turnover != Turnover::Closing
+    }
+
     /// A queued Back invocation also fences dismissal before its revision is taken.
     pub fn has_pending_dialog_show(&self) -> bool {
         let (d, s) = (&self.view.dialogs, DialogAction::ShowModal);
@@ -467,7 +530,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     fn set_presented_dialogs(&mut self, open: &[Node]) {
-        self.view.dialogs.presented = open.to_vec();
+        let dialogs = &mut self.view.dialogs;
+        let shown = |node: &Node| dialogs.presented.contains(node);
+        dialogs.turnovers.retain_mut(|(node, turnover)| {
+            if open.contains(node) {
+                // A new presentation settles every earlier one.
+                return shown(node) && *turnover != Turnover::Opening;
+            }
+            if *turnover == Turnover::Leaving {
+                *turnover = Turnover::Opening;
+            }
+            true
+        });
+        dialogs.presented = open.to_vec();
     }
 }
 
