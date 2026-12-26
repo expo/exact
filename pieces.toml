@@ -2199,6 +2199,7 @@ grow = [
   [10, "Open an app at its start_url when the iOS development host launches it."],
   [15, "Sliders, steppers, switches and date inputs report what the person chose in iOS apps with an account."],
   [15, "Give the Apple host hooks and the last link step their own files. The files that most changes to the Apple build touch, `swift_hooks.rs` (1,413 lines) and `swift_link.rs` (1,431), were close to the 1,500 lines that a file may have."],
+  [61, "A symbol in a Mac app, such as the chevron of a disclosure, points along the text in a section that runs right to left."],
 ]
 
 [[piece]]
