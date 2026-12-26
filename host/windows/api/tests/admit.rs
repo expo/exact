@@ -126,6 +126,23 @@ fn a_page_with_a_source_is_an_ordinary_page() {
     assert_eq!(refused(&page), "");
 }
 
+/// An app for a Mac too asks for its sidebar only there. Windows draws the row.
+#[test]
+fn a_sidebar_for_another_host_is_admitted() {
+    let row = |role: &str, word: &str| {
+        plan(&format!(
+            r#"component App:
+  state wide = false
+  view:
+    row role="{role}" toolbarPlacement=(wide ? "{word}" : ""):
+      text "One"
+"#
+        ))
+    };
+    assert_eq!(refused(&row("tablist", "sidebar-adaptable")), "");
+    assert!(refused(&row("toolbar", "bottom")).contains("ToolbarPlacement"));
+}
+
 #[test]
 fn seeded_what_the_window_does_not_perform_is_refused() {
     for (body, reason) in [
@@ -603,6 +620,15 @@ fn seeded_an_app_id_cannot_leave_its_folder() {
         std::fs::write(dir.path().join("app.json"), json.to_string()).unwrap();
         assert!(describe(dir.path(), false).is_err(), "{id}");
     }
+}
+
+#[test]
+fn an_app_surface_is_refused_by_the_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = r#"{"app": {"id": "a.b"}, "surfaces": {"meter": "meter_view::Meter"}}"#;
+    std::fs::write(dir.path().join("app.json"), app).unwrap();
+    let why = describe(dir.path(), false).unwrap_err();
+    assert_eq!(why, "Windows does not draw app surfaces yet. Build this app for iOS or macOS, or leave the canvas out.");
 }
 
 #[test]
