@@ -262,6 +262,9 @@ struct QueuedInput {
     secure: bool,
     #[cfg(not(exact_core_no_std))]
     captured: bool,
+    /// Ends a use of a control that took input when this was posted.
+    #[cfg(all(exact_native, not(exact_core_no_std)))]
+    finishes: bool,
     #[cfg(not(exact_core_no_std))]
     wake: Option<(ArmedDeadline, f64)>,
     #[cfg(not(exact_core_no_std))]
@@ -1024,14 +1027,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Some((arm, end)) = queued.wake {
             return self.fire_deadline(arm, end);
         }
-        #[cfg(not(exact_core_no_std))]
-        let mut event = match self.admit_shown_input(queued.event, queued.captured) {
-            Ok(event) => event,
-            Err(verdict) => return verdict,
-        };
-        #[cfg(exact_core_no_std)]
-        let mut event = queued.event;
-        if self.session.is_none() && matches!(event, Event::Clock { .. }) {
+        if self.session.is_none() && matches!(queued.event, Event::Clock { .. }) {
             return Verdict::Ended;
         }
         #[cfg(not(exact_core_no_std))]
@@ -1046,7 +1042,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if let Some(arrival) = queued.arrival_ms {
                 self.live_due(arrival);
             }
-            if let Event::Clock { by_ms } = event {
+            if let Event::Clock { by_ms } = queued.event {
                 if let Some(verdict) = self.clock_due(by_ms) {
                     #[cfg(not(exact_core_no_std))]
                     self.finish_timed_arrival(false);
@@ -1054,6 +1050,33 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
         }
+        // The due work above can cover, disable or remove the input's target.
+        #[cfg(not(exact_core_no_std))]
+        let admitted = match queued.event {
+            #[cfg(exact_native)]
+            Event::Shown {
+                revision, input, ..
+            } if queued.finishes
+                && (1..=self.view.scene.snapshot().header.revision).contains(&revision) =>
+            {
+                Ok(*input)
+            }
+            event => self.admit_shown_input(event, queued.captured),
+        };
+        #[cfg(not(exact_core_no_std))]
+        let mut event = match admitted {
+            Ok(event) => event,
+            Err(verdict) => {
+                self.finish_timed_arrival(false);
+                // A refused input does not hide a failure of the due work.
+                return match due_verdict {
+                    Verdict::Accepted => verdict,
+                    failed => failed,
+                };
+            }
+        };
+        #[cfg(exact_core_no_std)]
+        let mut event = queued.event;
         let input = if let Event::Shown {
             revision,
             generation,

@@ -922,6 +922,38 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         )
     }
 
+    /// Whether the event reports that a person left or closed a control that takes input now.
+    /// The app hears it even if earlier work then disables or covers the control.
+    #[cfg(exact_native)]
+    pub(super) fn finishes_live_control(&self, event: &Event) -> bool {
+        let Event::Shown {
+            revision,
+            generation,
+            input,
+        } = event
+        else {
+            return false;
+        };
+        let Event::Native {
+            mut target, kind, ..
+        } = **input
+        else {
+            return false;
+        };
+        if (*revision, *generation) != (target.revision, target.generation) {
+            return false;
+        }
+        let scene = self.view.scene.snapshot();
+        // A drawing numbers its own revisions, so judge the control by the current scene.
+        target.revision = scene.header.revision;
+        (matches!(kind, NativeEvent::Blur | NativeEvent::Close)
+            || kind == NativeEvent::RequestClose
+                && scene
+                    .item(target.node)
+                    .is_some_and(|item| item.node.kind == Kind::Field as u32))
+            && self.navigable(target, kind).is_some()
+    }
+
     pub(super) fn admit_shown_input(
         &mut self,
         event: Event,
