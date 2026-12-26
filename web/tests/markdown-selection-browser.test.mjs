@@ -379,6 +379,11 @@ test.each(engines)('%s: Markdown block handle moves whole source ranges with one
     await page.evaluate(()=>window.addEventListener('keydown',e=>window.prevented=e.defaultPrevented,{once:true}));
     await page.keyboard.press('Escape');
     expect(await page.evaluate(()=>window.prevented)).toBe(false);
+    // The field is the last control of the page.
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(()=>document.activeElement===document.body)).toBe(true);
+    await page.keyboard.press('Tab');
+    expect(await field.evaluate(n=>n===document.activeElement)).toBe(true);
     const hover=async offset=>{
       const [x,y]=await field.evaluate((n,i)=>{
         const rect=n.createValueRange(i,i+1).getBoundingClientRect();
@@ -538,6 +543,12 @@ component App:
   state inset = 7
   action widen:
     inset = 37
+  state visits = 0
+  action visit:
+    visits = visits + 1
+  action leave(key: string):
+    if key == "Escape":
+      blur()
   action indent(key: string):
     if key == "Tab":
       preventDefault()
@@ -548,10 +559,16 @@ component App:
       textarea aria-label="Plan" ${draft} padding-inline-start=6
       textarea aria-label="Locked" ${draft} readonly=true
       textarea aria-label="Disabled" ${draft} disabled=true
-      textarea aria-label="Limited" ${draft} padding-left=(vp.width >= 600 ? 16 : 42) maxlength=31
+      textarea aria-label="Limited" ${draft} padding-left=(vp.width >= 600 ? 16 : 42) maxlength=31 focus=visit keydown=leave
       textarea aria-label="Pointer" ${draft} padding-inline-start=(vp.pointer == "coarse" ? 48 : 12)
       textarea aria-label="Live" ${draft} padding-right=(inset + 1) keydown=indent
       button "Widen" press=widen
+      text visits.toString() testId="visits"
+      button "Box" commandfor="box" command="show-modal"
+      dialog id="box" aria-label="Box":
+        textarea aria-label="Boxed" ${draft}
+        input aria-label="Title"
+        button "Close" commandfor="box" command="close"
       for i in range(48) key=i:
         text i.toString()
 `);
@@ -566,15 +583,17 @@ component App:
     await field.getByText('Weekly review',{exact:true}).waitFor();
     const padding=()=>page.getByRole('textbox').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).paddingInlineStart));
     expect(await padding()).toEqual(['36px','28px','28px','0px','0px','28px','28px','28px']);
-    const limited=page.getByLabel('Limited');
+    const limited=page.getByLabel('Limited'),focused=()=>page.evaluate(()=>document.activeElement.ariaLabel);
     await limited.focus();
     await limited.evaluate(n=>n.setSelectionRange(3,3));
     // The handle stands between its field and the next one.
     for(const [key,name] of [['Tab','Move block'],['Tab','Pointer'],['Shift+Tab','Limited'],['Tab','Move block'],
       ['Shift+Tab','Limited'],['Tab','Move block']]){
       await page.keyboard.press(key);
-      expect(await page.evaluate(()=>document.activeElement.ariaLabel)).toBe(name);
+      expect(await focused()).toBe(name);
     }
+    // Tab passes the field on its way out of the handle, without a focus event.
+    expect(await page.getByTestId('visits').textContent()).toBe('3');
     const live=page.getByLabel('Live');
     await live.focus();
     await page.keyboard.press('Tab');
@@ -585,6 +604,12 @@ component App:
     // Swapping the heading and paragraph needs one more newline.
     expect(await page.getByRole('menuitem',{name:'Move block down'}).isDisabled()).toBe(true);
     await page.keyboard.press('Escape');
+    // Nothing outside a modal dialog can have the focus, and the handle is outside.
+    await page.getByRole('button',{name:'Box'}).click();
+    await page.getByLabel('Boxed').click();
+    await page.keyboard.press('Tab');
+    expect(await focused()).toBe('Title');
+    await page.getByRole('button',{name:'Close'}).click();
     await page.setViewportSize({width:540,height:640});
     expect(await limited.evaluate(n=>getComputedStyle(n).paddingLeft)).toBe('42px');
     await page.evaluate(()=>document.documentElement.dir='rtl');

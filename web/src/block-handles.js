@@ -8,8 +8,8 @@ if(matchMedia('(any-hover:hover)').matches){
   handle.textContent='⠿';
   handle.ariaLabel='Move block';
   handle.ariaHasPopup='menu';
-  // Without an explicit index, Safari gives a pressed button no focus.
-  handle.tabIndex=0;
+  // Safari focuses a pressed button only with an explicit index. Tab reaches it through `stop`.
+  handle.tabIndex=-1;
   handle.style.cssText='cursor:grab;width:24px;height:24px;border:0;border-radius:4px;padding:0;font:18px system-ui';
   menu.role='menu';
   menu.ariaLabel='Move block';
@@ -29,6 +29,18 @@ if(matchMedia('(any-hover:hover)').matches){
     menu.append(item);
     return item;
   });
+  // Only Chromium tabs from a field to a popover that names it as its source. This stop stands
+  // after the field while Tab is pressed, so the browser finds it unless the app cancels the key.
+  const stop=document.createElement('span');
+  stop.tabIndex=0;
+  stop.style.position='fixed';
+  stop.onfocus=()=>handle.focus({preventScroll:true});
+  stop.onblur=()=>stop.remove();
+  function step(){
+    field.after(stop);
+    // A canceled key leaves it without the focus.
+    setTimeout(stop.onblur);
+  }
   function close(){
     menu.hidden=true;
     handle.ariaExpanded='false';
@@ -47,7 +59,8 @@ if(matchMedia('(any-hover:hover)').matches){
     source=blocks=null;
   }
   const valid=()=>liveReader&&canMove(field)&&field.value===source&&r.contains(field)&&
-    !field.closest('[inert]')&&field.getClientRects().length;
+    // A modal dialog makes the panel inert.
+    !field.closest('[inert],:modal')&&field.getClientRects().length;
   function firstLine(i){
     const range=field.createValueRange(...blocks[i]);
     return Array.from(range.getClientRects()).find(box=>box.width)??range.getBoundingClientRect();
@@ -232,9 +245,13 @@ if(matchMedia('(any-hover:hover)').matches){
   };
   panel.onkeydown=e=>{
     if(e.key==='Tab'){
+      if(!e.shiftKey){
+        step();
+        // The hidden handle leaves the focus to the stop, and the browser goes on from there.
+        hide();
+        return stop.focus({preventScroll:true});
+      }
       field.focus({preventScroll:true});
-      // The browser goes on from the field.
-      if(!e.shiftKey)return;
     }else if(e.key==='Escape'&&!menu.hidden){
       close();
       handle.focus();
@@ -259,18 +276,14 @@ if(matchMedia('(any-hover:hover)').matches){
     if(touch)hide();
   },true);
   r.addEventListener('compositionstart',hide,true);
-  // Only Chromium tabs from a field to a popover that names it as its source.
+  // Tab follows the caret even before selectionchange or after hovering another block.
   r.addEventListener('keydown',e=>{
-    if(e.key!=='Tab'||e.shiftKey||e.ctrlKey||e.metaKey||e.defaultPrevented||
-      !e.target.hasAttribute('data-exact-block-handles'))return;
-    // The caret can be ahead of its selectionchange, and the pointer can rest on another block.
+    if(e.key!=='Tab'||!e.target.hasAttribute('data-exact-block-handles'))return;
     show(e.target);
-    if(!panel.matches(':popover-open'))return;
-    e.preventDefault();
-    handle.focus({preventScroll:true});
-  });
+    if(!e.shiftKey&&panel.matches(':popover-open'))step();
+  },true);
   for(const type of ['focusin','selectionchange','compositionend'])r.addEventListener(type,e=>{
-    if(e.target===document.activeElement)show(e.target,undefined,type==='selectionchange');
+    if(e.target!==stop&&e.target===document.activeElement)show(e.target,undefined,type==='selectionchange');
   },true);
   const scroll=()=>{if(field)place()};
   window.addEventListener('scroll',scroll,true);
