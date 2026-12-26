@@ -79,6 +79,7 @@ public class ViewGroup extends View implements ViewParent {
         dispatchDraw(canvas);
     }
 
+    public void onDescendantInvalidated(View child, View target) {}
     protected boolean drawChild(Canvas canvas, View child, long drawingTime) { return false; }
     protected void dispatchDraw(Canvas canvas) {
         for (View c : children) {

@@ -101,6 +101,7 @@ plan_answers \
     --has-vectors \
     --has-vertical-input \
     --has-video \
+    --has-video-alpha \
     --has-video-controls \
     --has-video-policy \
     --has-wakelock \
@@ -208,6 +209,7 @@ read -r \
     has_vectors \
     has_vertical_input \
     has_video \
+    has_video_alpha \
     has_video_controls \
     has_video_policy \
     has_wakelock \

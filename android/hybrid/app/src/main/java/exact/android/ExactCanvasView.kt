@@ -64,6 +64,12 @@ class ExactCanvasView(
         if (hardwareLayerRefs > 0 && --hardwareLayerRefs == 0) setLayerType(LAYER_TYPE_NONE, null)
     }
     internal var videoVisibleCheck: ((Int) -> Boolean)? = null
+    /** Draws a stacked video, and without a canvas only says whether the node is one. */
+    internal var stackedVideo: ((SceneNode, Canvas?, Float, Float) -> Boolean)? = null
+
+    private fun isStackedVideo(node: SceneNode) =
+        VIDEO_ALPHA && node.kind == KIND_VIDEO && stackedVideo?.invoke(node, null, 0f, 0f) == true
+
     internal var videoLiveSpecCheck: ((Int) -> Boolean)? = null
     internal var videoSpecAncestorCheck: ((Int) -> Boolean)? = null
     internal var nativeViewAncestorCheck: ((Int) -> Boolean)? = null
@@ -663,7 +669,7 @@ class ExactCanvasView(
         val hasVideoDescendant = videoAncestorCheck?.invoke(node.id) == true
         val hasNativeViewDescendant = nativeViewsEnabled && nativeViewAncestorCheck?.invoke(node.id) == true
         val hasOverlayDescendant = hasVideoDescendant || hasNativeViewDescendant
-        val isOverlayLeaf = node.kind == KIND_VIDEO || (WEB_FRAMES && node.kind == KIND_FRAME) || (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW)
+        val isOverlayLeaf = (node.kind == KIND_VIDEO && !isStackedVideo(node)) || (WEB_FRAMES && node.kind == KIND_FRAME) || (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW)
         if (nativeViewsEnabled && gt != null && gt.opacity <= 0f && (isOverlayLeaf || hasNativeViewDescendant)) return
 
         if (MATERIAL_BACKDROPS) node.updateBackdropLayer(scene, minOf(opacity, gt?.opacity ?: 1f))
@@ -679,6 +685,7 @@ class ExactCanvasView(
             (!PRESS_FEEDBACK || press?.repaints(node) != true) &&
             (pb == null || !pb.isBypassCacheNode(node.id)) &&
             !isOverlayLeaf &&
+            (!VIDEO_ALPHA || node.kind != KIND_VIDEO) &&
             node.kind != KIND_SVG &&
             !hasOverlayDescendant &&
             node.children.isNotEmpty() &&
@@ -782,6 +789,7 @@ class ExactCanvasView(
     }
 
     private fun punchVideoShape(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float) {
+        if (isStackedVideo(node)) return
         if (EXACT_NATIVE_VIEWS_ENABLED && node.kind == KIND_NATIVE_VIEW) {
             val s = nativeViewPunchClipOut?.invoke(canvas, node.id, density, wPx, hPx) ?: PUNCH_SKIP_HIDDEN
             if (s == PUNCH_SKIP_HIDDEN) return
@@ -810,7 +818,8 @@ class ExactCanvasView(
     ) {
         // Overlays apply their own opacity. Clear the enclosing canvas before the alpha
         // layer so opaque pixels behind the layer cannot hide a mounted overlay.
-        val isOverlayLeaf = node.kind == KIND_VIDEO || (WEB_FRAMES && node.kind == KIND_FRAME) || (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW)
+        val stacked = isStackedVideo(node)
+        val isOverlayLeaf = (node.kind == KIND_VIDEO && !stacked) || (WEB_FRAMES && node.kind == KIND_FRAME) || (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW)
         val hasNativeViewDescendant = nativeViewsEnabled && nativeViewAncestorCheck?.invoke(node.id) == true
         val opacity = if (EXIT_MOTION && scene.exits.records(node)) 1f else if (NODE_TRANSFORMS) gestureTransform(node.id).opacityOr(node.opacity) else node.opacity
         val alphaSave = if (opacity < 0.999f && !isOverlayLeaf && !scene.backdrops.holds(scene, node.id)) {
@@ -826,7 +835,7 @@ class ExactCanvasView(
 
         val hasRadius = node.radiusTL > 0f || node.radiusTR > 0f || node.radiusBR > 0f || node.radiusBL > 0f
         val shouldPunch = !suppressVideoPunch && wPx > 0f && hPx > 0f &&
-            (((node.kind == KIND_VIDEO || (WEB_FRAMES && node.kind == KIND_FRAME)) && renderRootOverride == 0) ||
+            (((node.kind == KIND_VIDEO && !stacked || (WEB_FRAMES && node.kind == KIND_FRAME)) && renderRootOverride == 0) ||
                 (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW))
         if (EXACT_BACKDROP_BLUR_ENABLED && primitives.drawBackdropBlur(canvas, scene, node, wPx, hPx, hasRadius)) return
         if (BOX_SHADOWS) scene.drawShadow(canvas, primitives, node, wPx, hPx, if (isOverlayLeaf) gestures else null)
@@ -838,7 +847,12 @@ class ExactCanvasView(
         // An overlay hides an inset shadow, as it hides the background.
         if (BOX_SHADOWS && !isOverlayLeaf) scene.drawShadow(canvas, primitives, node, wPx, hPx, null, inset = true)
 
-        if (PROGRESS && node.kind == KIND_PROGRESS && wPx > 0f && hPx > 0f) {
+        if (stacked) {
+            val save = canvas.save()
+            if (hasRadius) canvas.clipPath(primitives.roundPath(node, wPx, hPx))
+            stackedVideo?.invoke(node, canvas, wPx, hPx)
+            canvas.restoreToCount(save)
+        } else if (PROGRESS && node.kind == KIND_PROGRESS && wPx > 0f && hPx > 0f) {
             val spin = !node.isAxValued && android.animation.ValueAnimator.areAnimatorsEnabled()
             canvas.drawProgress(node, wPx, hPx, density, primitives.fillPaint, if (spin) SystemClock.uptimeMillis() else 0L)
         } else if (TOGGLES && node.isToggle && wPx > 0f && hPx > 0f) {

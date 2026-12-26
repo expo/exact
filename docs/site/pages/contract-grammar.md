@@ -1339,7 +1339,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | --- | --- | --- |
 | `image` | A picture or a `symbol:` icon. | All five |
 | `video` | A video. | Web, iOS, macOS, Android |
-| `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs two. | Web, iOS, and in a `video` on macOS. On the other hosts, write one `src`. |
+| `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs one for each system. | Web, iOS, Android, and in a `video` on macOS. On Linux and Windows, write one `src`. |
 | `audio` | A sound with playback events. | Web and standalone iOS and Android apps. Omit `controls` on iOS and Android. Android refuses `currentTime` and takes `fastSeek`. For background audio, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
 | `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | macOS, Android. Web, iOS and Linux need a drawing module or a game. On iOS and Linux, the app's Rust data crate can draw it instead. Only the web draws [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`. The web, macOS, Linux and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Android and Windows refuse `surfaces`, and Windows refuses `canvas`. |
 | `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS takes a local HTML file or a `data:text/html` URL. Windows and [Linux](platforms/linux.md#show-a-page-in-an-iframe) take all three. |
@@ -1347,7 +1347,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 
 #### Let the page show through a video
 
-The background of a video file can be transparent, and the page then shows through it. No file does this everywhere. Safari, iOS and macOS need HEVC with alpha, and Chrome, Edge and Firefox need VP9 with alpha. Name both files in `source` elements:
+The background of a video file can be transparent, and the page then shows through it. No file does this everywhere. Safari, iOS and macOS need HEVC with alpha, and Chrome, Edge and Firefox need VP9 with alpha. Android's player shows neither with a clear background, so an Android app takes an ordinary MP4 file whose frames hold the picture and its mask. Name the files in `source` elements:
 
 ```contract
 component App:
@@ -1356,17 +1356,26 @@ component App:
       video autoplay=true loop=true muted=true playsinline=true width=240 height=320 aria-label="The mascot waves":
         source "assets/mascot.mov" type="video/quicktime; codecs=hvc1"
         source "assets/mascot.webm" type="video/webm; codecs=vp9"
+        source "assets/mascot-stacked.mp4" type="video/mp4" alpha="stacked"
 ```
 
-Keep this order, and copy both types whole. Safari also plays the second file, but without its transparency. If the first `type` names no codec, Firefox plays the HEVC file on a black background.
+Keep this order, and copy the types whole. Safari also plays the second file, but without its transparency. If the first `type` names no codec, Firefox plays the HEVC file on a black background.
 
 On a Mac, `avconvert --preset PresetHEVCHighestQualityWithAlpha --source mascot-master.mov --output mascot.mov` makes the first file from a movie with transparency, such as ProRes 4444. `ffmpeg -i mascot-master.mov -c:v libvpx-vp9 -pix_fmt yuva420p mascot.webm` makes the second.
+
+`alpha="stacked"` says that each frame of a file is twice as high as the picture. The upper half holds the colours, not multiplied by the opacity, and the lower half the mask: white shows the picture, black shows the page, and grey mixes them. This makes such a file:
+
+```sh
+ffmpeg -i mascot-master.mov -filter_complex "[0:v]format=rgba,split[a][b];[b]alphaextract,format=rgba[m];[a][m]vstack,format=yuv420p" -c:v libx264 -movflags +faststart mascot-stacked.mp4
+```
 
 - Write each `source` directly in the `video` or `audio`, which then takes no `src`.
 - When the path of a `source` changes, the browser chooses again.
 - `error` runs with `src-not-supported` when the browser can play none of the files.
 - A browser chooses while the page runs. An iOS or macOS app keeps the first file whose `type` is not WebM or Ogg, so it plays the HEVC file here. Without a `type`, the ending of the file decides.
-- The other hosts take no `source`, and a check that names one of them, such as `exact check android`, refuses it (`lower-media-source`). Put the `video` in a component and [use another file on one platform](contract.md#use-another-file-on-one-platform), where it takes one `src`.
+- An Android app keeps the first stacked file, and without one the first that is no WebM, Ogg or QuickTime file. No other host takes a stacked file.
+- Android draws a stacked video as part of the page, so other elements can lie below and above it. The page is drawn again for each of its frames, so keep such a video small. It has no `controls`: draw buttons that set `paused` and `muted`.
+- Linux and Windows take no `source`, and a check that names one of them, such as `exact check linux`, refuses it (`lower-media-source`). Put the `video` in a component and [use another file on one platform](contract.md#use-another-file-on-one-platform), where it takes one `src`.
 
 ### SVG
 

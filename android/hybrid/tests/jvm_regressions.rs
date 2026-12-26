@@ -216,6 +216,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/FrameDocumentTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FrameTabsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/StackedVideoTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ListPlacementTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/WallClockTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoControlsTest.kt"));
@@ -940,6 +941,7 @@ object PlainStubParityTest {
         "exact/android/MediaSeekStubKt.class",
         "exact/android/MotionTransactionStubKt.class",
         "exact/android/PlaybackLevelStubKt.class",
+        "exact/android/VideoAlphaStubKt.class",
         "exact/android/ExactDocumentActivityStubKt.class",
         "exact/android/MotionPreferenceStubKt.class",
         "exact/android/WindowSchemeStubKt.class",
@@ -1210,6 +1212,14 @@ object PlainStubParityTest {
     fs::remove_file(stub_video_classes.join("exact/android/MotionTransactionStubKt.class"))
         .unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/PlaybackLevelStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/VideoAlphaStubKt.class")).unwrap();
+    let plain_video = run_checked(
+        jdk.command("javap")
+            .args(["-p", "-c"])
+            .arg(stub_video_classes.join("exact/android/ExactVideoHost.class")),
+        "javap ExactVideoHost",
+    );
+    assert!(!plain_video.contains("VideoAlphaStubKt."));
     fs::remove_file(stub_video_classes.join("exact/android/TogglesStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/KeySurfaceStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ShortcutsStubKt.class")).unwrap();
@@ -1291,6 +1301,7 @@ object PlainStubParityTest {
     for suite in [
         "exact.android.BackdropBlurTest",
         "exact.android.FieldDecorationsTest",
+        "exact.android.StackedVideoTest",
         "exact.android.AppHttpRequestTest",
         "exact.android.HttpTransportTest",
         "exact.android.ListPlacementTest",
