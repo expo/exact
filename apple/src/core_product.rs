@@ -56,10 +56,15 @@ const LINKS: exact_core_plan::Links = {
 ))]
 const LINKS: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
 #[cfg(all(exact_core_product, not(exact_apple_world), exact_core_dynamic))]
-const LINKS: exact_core_plan::Links =
-    exact_core_link::dynamic_window(COLUMN, cfg!(exact_canvas_images))
+const LINKS: exact_core_plan::Links = {
+    let mut links = exact_core_link::dynamic_window(COLUMN, cfg!(exact_canvas_images))
         .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
         .with_wakelock(cfg!(exact_wakelock));
+    if cfg!(exact_host_appkit) {
+        links.columns = Some(exact_core_link::STATUS_COLUMNS);
+    }
+    links
+};
 #[cfg(any(not(exact_core_product), exact_apple_world))]
 pub(super) const LINKS: exact_core_plan::Links = {
     let mut links = exact_core_link::dynamic_window(COLUMN, true)

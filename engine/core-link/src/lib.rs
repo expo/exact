@@ -632,9 +632,15 @@ fn link_product<const EMIT: bool>(
         }
         own += &atoms::field(p)?;
     }
-    if !own.is_empty() {
+    let placed =
+        host == AdmissionHost::AppKit && plan::native_tables::plan_uses_menu_placement(p, "status");
+    if !own.is_empty() || placed {
         let base = if panels { "TAB_COLUMNS" } else { "COLUMNS" };
-        own = format!("Some(&exact_core_plan::ColumnLink {{ {own}..exact_core_plan::{base} }})");
+        own = format!("exact_core_plan::ColumnLink {{ {own}..exact_core_plan::{base} }}");
+        own = match placed {
+            true => format!("Some(&const {{ {own}.with_status_items() }})"),
+            false => format!("Some(&{own})"),
+        };
     }
     let columns = match (columns, panels) {
         _ if !own.is_empty() => own.as_str(),
