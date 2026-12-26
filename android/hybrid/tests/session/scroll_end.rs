@@ -91,8 +91,10 @@ fn a_long_scroll_ends_at_the_offset_it_last_reported() {
     let feed = scene.by_test_id("feed").unwrap();
     let node = &scene.nodes[&feed];
     let (generation, top) = (node.generation, node.frame[1]);
-    let mut end = |offset: f32, text: String, now| {
-        assert!(session.scroll(feed, f64::from(offset), now));
+    let mut end = |last: Option<f32>, text: String, now| {
+        if let Some(offset) = last {
+            assert!(session.scroll(feed, f64::from(offset), now));
+        }
         let ended = session.native_event(scene.revision, feed, generation, 255, text, now + 1);
         while let Some(delta) = session.take_and_acknowledge_delta() {
             scene.apply(&delta);
@@ -102,7 +104,11 @@ fn a_long_scroll_ends_at_the_offset_it_last_reported() {
     };
 
     for (moves, offset) in [96.5_f32, 1181.3, 2400.].into_iter().enumerate() {
-        let (ended, status) = end(offset, format!("{offset:?}/2400.0"), 10 * moves as u64);
+        let (ended, status) = end(
+            Some(offset),
+            format!("{offset:?}/2400.0"),
+            10 * moves as u64,
+        );
         assert!(ended);
         let mark = (top + 1500. - offset).round();
         assert_eq!(
@@ -114,7 +120,10 @@ fn a_long_scroll_ends_at_the_offset_it_last_reported() {
             )
         );
     }
-    let (_, rested) = end(2400., "2400.0/2400.0".into(), 50);
+    // The canvas can keep its last movement to itself, so the end is the first to bring it.
+    let (_, rested) = end(None, "1200.5/2400.0".into(), 50);
+    let mark = (top + 1500. - 1200.5).round();
+    assert_eq!(rested, format!("offset 1200.5 after 4, mark at {mark}"));
     // Each scroll moves the feed, so an end that ran would write another offset or count.
     for (now, bad) in [
         "",
@@ -128,7 +137,7 @@ fn a_long_scroll_ends_at_the_offset_it_last_reported() {
     .into_iter()
     .enumerate()
     {
-        let (_, status) = end(100. * now as f32, bad.into(), 60 + 2 * now as u64);
+        let (_, status) = end(Some(100. * now as f32), bad.into(), 60 + 2 * now as u64);
         assert_eq!(status, rested, "{bad:?} ends nothing");
     }
 }
