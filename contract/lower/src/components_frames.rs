@@ -361,15 +361,16 @@ fn bare_signatures<'a>(
             collect_expr_idents(e, &mut reads);
         }
         for a in attrs {
-            let called = split_action_arg(&a.value).filter(|(name, _)| {
+            let (action, switch) = contract_syntax::switched_handler(&a.name, &a.value);
+            let called = split_action_arg(action).filter(|(name, _)| {
                 bare.contains(name) && contract_analyze::is_handler(&a.name, &a.value)
             });
             let Some((name, args)) = called else {
                 collect_expr_idents(&a.value, &mut reads);
                 continue;
             };
-            for arg in args {
-                collect_expr_idents(arg, &mut reads);
+            for value in args.iter().chain(switch.map(|s| s.condition)) {
+                collect_expr_idents(value, &mut reads);
             }
             let control = contract_syntax::payload_control(tag, attrs);
             let params = supplied(&a.name, control, args, scope, types);

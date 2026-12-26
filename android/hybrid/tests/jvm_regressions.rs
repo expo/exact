@@ -275,6 +275,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/KeyboardDismissalTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ScrollDragsTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PullRefreshTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/ScrollClipTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/KeySurfaceTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasHandoffTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasContactTest.java"));
@@ -611,6 +612,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("PullRefreshStubKt.class")).unwrap();
     fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
     fs::remove_file(android.join("TextLanguageStubKt.class")).unwrap();
+    fs::remove_file(android.join("ScrollClipStubKt.class")).unwrap();
     fs::remove_file(android.join("TextSelectionStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactControlsStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactFrameHostStubKt.class")).unwrap();
@@ -689,6 +691,7 @@ object PlainStubParityTest {
                 // Kotlin keeps the inline stub file name in its source map.
                 // Only a class reference has the name's length before it.
                 "\0\u{19}exact/android/AtomsStubKt",
+                "\0\u{1e}exact/android/ScrollClipStubKt",
                 "dispatchWheel",
                 "holdForWheel",
                 "getScaledVerticalScrollFactor",
@@ -908,6 +911,7 @@ object PlainStubParityTest {
         "exact/android/MotionPreferenceStubKt.class",
         "exact/android/WindowSchemeStubKt.class",
         "exact/android/GrowingFieldStubKt.class",
+        "exact/android/VerticalInputStubKt.class",
     ] {
         let path = stub_classes.join(facade);
         if path.exists() {
@@ -1188,10 +1192,11 @@ object PlainStubParityTest {
     if stub_video_facade.exists() {
         fs::remove_file(&stub_video_facade).unwrap();
     }
-    let stub_video_growing_facade =
-        stub_video_classes.join("exact/android/GrowingFieldStubKt.class");
-    if stub_video_growing_facade.exists() {
-        fs::remove_file(&stub_video_growing_facade).unwrap();
+    for facade in ["GrowingFieldStubKt", "VerticalInputStubKt"] {
+        let path = stub_video_classes.join(format!("exact/android/{facade}.class"));
+        if path.exists() {
+            fs::remove_file(&path).unwrap();
+        }
     }
     let playback_cp =
         std::env::join_paths([&gesture_classes, &stub_video_classes, &android_jar, &stdlib])

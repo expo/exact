@@ -776,6 +776,9 @@ component App:
         if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) {
             assert!(expected.insert("prop.decorations".into()));
         }
+        if host == AdmissionHost::AndroidCanvas {
+            assert!(expected.insert("prop.textAxis".into()));
+        }
         if apple || host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
@@ -818,6 +821,11 @@ component App:
                 assert!(expected.remove(&format!("style.scroll_padding_{edge}")));
             }
         }
+        for prop in catalog::PROPS {
+            if lookup(&format!("prop.{}", prop.1)) == Some(Lower::Metadata) {
+                a_note_needs_no_link(host, prop.0);
+            }
+        }
         assert_eq!(classified.used.len(), keys.len());
         assert_eq!(
             classified.missing.keys().cloned().collect::<BTreeSet<_>>(),
@@ -828,6 +836,36 @@ component App:
             host == AdmissionHost::Gtk
         );
     }
+}
+
+/// A product links no part for a property that the host only notes, so the smallest one admits it,
+/// also in a branch.
+fn a_note_needs_no_link(host: AdmissionHost, prop: u16) {
+    let mut plan = contract::compile(
+        r#"component App:
+  state open = true
+  view:
+    column:
+      input aria-label="First" testId="first"
+      if open:
+        input aria-label="Second" testId="second"
+"#,
+    )
+    .unwrap();
+    let mut links = DYNAMIC;
+    links.property_mask = 0;
+    links.columns = None;
+    let missing = |plan: &Plan| {
+        let admitted = links.admit_linked_on::<false, { STATEFUL | STYLED }>(host, plan, |_, _| {});
+        admitted.unwrap().missing
+    };
+    let before = missing(&plan);
+    for b in plan.bindings.to_mut() {
+        if b.is_prop(exact_schema::PropId::TestId) {
+            b.id = prop;
+        }
+    }
+    assert_eq!(missing(&plan), before, "property {prop}");
 }
 
 #[test]

@@ -528,6 +528,7 @@ pub(crate) fn check_saved_host_support(
     target_result: Result<(), Vec<CompileError>>,
 ) -> Result<(), Vec<CompileError>> {
     let mut errors = image_refusals(plan, target, None);
+    errors.extend(crate::dials::refusals(plan, target, None));
     errors.extend(writing_mode_refusals(plan, target, None));
     errors.extend(column_refusals(plan, target, None));
     errors.extend(pressed_child_refusal(plan, target, None));
@@ -693,7 +694,7 @@ impl SourceMap {
         let (full, map) = self.unpruned().map_or((plan, self), |(p, m)| (p, m));
         let sites = &map.sites;
         let mut errors = image_refusals(full, target, Some(map));
-        errors.extend(map.dial_refusals(full, target));
+        errors.extend(crate::dials::refusals(full, target, Some(map)));
         errors.extend(crate::module_targets::reminder_refusal(full, target));
         errors.extend(writing_mode_refusals(full, target, Some(map)));
         errors.extend(column_refusals(full, target, Some(map)));
@@ -758,6 +759,12 @@ impl SourceMap {
         if let Some(error) = sites
             .text_language
             .and_then(|span| crate::module_targets::text_language_refusal(target, span))
+        {
+            errors.push(error);
+        }
+        if let Some(error) = sites
+            .scroll_clip_margin
+            .and_then(|span| crate::module_targets::scroll_clip_margin_refusal(target, span))
         {
             errors.push(error);
         }
@@ -832,6 +839,15 @@ impl SourceMap {
                 "lower-attr-tag",
                 span,
                 format!("`{target}` cannot limit where a `pan` starts. Remove `-exact-pan-start`{instead}, or target web."),
+            ));
+        }
+        // The other hosts refuse every `pan`.
+        let switches = matches!(target, "ios" | "macos" | "android");
+        if let Some(span) = sites.pan_switch.filter(|_| switches) {
+            errors.push(refusal(
+                "lower-attr-tag",
+                span,
+                format!("`{target}` cannot turn a `pan` off with a condition. Name one action in `pan=`, and draw the content in a box without `pan` while the pan is off, or target web."),
             ));
         }
         let apple_atoms = sites.apple_atoms.filter(|_| target == "android");

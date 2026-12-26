@@ -5,9 +5,30 @@ use url::Url;
 const ACCESS_NAME_HELP: &str =
     "Use an access secret name matching [a-z0-9._-]{1,64} without a leading period.";
 
+/// How a person signs in: what the first token request exchanges.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Grant {
+    /// An authorization code from the system browser, with S256 PKCE.
+    #[default]
+    Code,
+    /// The user name and password the host asked for (RFC 6749 §4.3). The authorization
+    /// endpoint and the callback are empty.
+    Password,
+}
+
+impl Grant {
+    fn is_code(&self) -> bool {
+        *self == Self::Code
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AuthConfig {
+    /// Left out for a code: a host derives an account's storage from this record.
+    #[serde(default, skip_serializing_if = "Grant::is_code")]
+    pub grant: Grant,
     pub issuer: String,
     pub authorization_endpoint: String,
     pub token_endpoint: String,
@@ -18,14 +39,15 @@ pub struct AuthConfig {
 }
 
 pub(crate) struct Endpoints {
-    pub(crate) authorization: Url,
     pub(crate) token: Url,
-    pub(crate) callback: Url,
+    /// The authorization endpoint and the callback of a browser sign-in.
+    pub(crate) browser: Option<(Url, Url)>,
 }
 
 impl Endpoints {
     pub(crate) fn resource(&self) -> Option<(&'static str, String)> {
-        self.authorization
+        let (authorization, _) = self.browser.as_ref()?;
+        authorization
             .query_pairs()
             .find(|(name, _)| name == "resource")
             .map(|(_, value)| ("resource", value.into_owned()))
@@ -61,23 +83,25 @@ impl AuthConfig {
             parse_endpoint(&self.issuer).is_some(),
             "Use an HTTPS or loopback HTTP URL without credentials or fragments.",
         )?;
-        let authorization = checked_url(
-            parse_endpoint(&self.authorization_endpoint),
-            "Use a valid authorization URL and omit OAuth parameters from its query.",
-            |k| {
-                matches!(k, "response_type" | "client_id" | "redirect_uri" | "scope")
-                    || matches!(k, "state" | "code_challenge" | "code_challenge_method")
-            },
-        )?;
+        let browser = match self.grant {
+            Grant::Code => Some((self.authorization()?, callback_url(&self.callback_uri)?)),
+            Grant::Password => {
+                ensure(
+                    self.authorization_endpoint.is_empty() && self.callback_uri.is_empty(),
+                    "Omit the authorization endpoint and the callback from a password sign-in.",
+                )?;
+                None
+            }
+        };
         let token = checked_url(
             parse_endpoint(&self.token_endpoint),
             "Use a valid token URL and omit OAuth parameters from its query.",
             |k| {
                 matches!(k, "grant_type" | "code" | "client_id" | "redirect_uri")
                     || matches!(k, "code_verifier" | "refresh_token" | "resource")
+                    || matches!(k, "username" | "password")
             },
         )?;
-        let callback = callback_url(&self.callback_uri)?;
         let bad_scope = self
             .scopes
             .iter()
@@ -94,11 +118,18 @@ impl AuthConfig {
             exact_secrets::check_app_name(&self.access_secret).is_ok(),
             ACCESS_NAME_HELP,
         )?;
-        Ok(Endpoints {
-            authorization,
-            token,
-            callback,
-        })
+        Ok(Endpoints { token, browser })
+    }
+
+    fn authorization(&self) -> Result<Url, AuthError> {
+        checked_url(
+            parse_endpoint(&self.authorization_endpoint),
+            "Use a valid authorization URL and omit OAuth parameters from its query.",
+            |k| {
+                matches!(k, "response_type" | "client_id" | "redirect_uri" | "scope")
+                    || matches!(k, "state" | "code_challenge" | "code_challenge_method")
+            },
+        )
     }
 }
 
