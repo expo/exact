@@ -329,14 +329,9 @@ impl Item {
         } else if self.minimum.is_none() {
             let replaced = s.leaf_sizing.is_replaced();
             let cross = 1 - a;
-            // A percentage width or maximum makes a replaced item's least contribution zero,
-            // not its automatic minimum.
-            let cyclic = !s.size[0].is_non_basis() || !s.max_size[0].is_non_basis();
-            let mut suggestion = if replaced && a == 0 && cyclic {
-                max
-            } else {
-                min
-            };
+            // A percentage width or maximum makes a replaced item's least contribution zero, and so
+            // does a native view. Its automatic minimum is still its natural width.
+            let mut suggestion = if replaced && a == 0 { max } else { min };
             if let Some(lower) = self.metrics.ratio(s, a, self.metrics.min[cross]) {
                 suggestion = suggestion.max(lower);
             }
