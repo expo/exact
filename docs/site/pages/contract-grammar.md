@@ -136,12 +136,14 @@ Write tests (`test`) and top-level properties (`always`, `after` and `never`) in
 ### use
 
 ```text
-use      = "use" ( names | "{" names "}" ) "from" STRING NL ;
+use      = "use" ( names | "{" names "}" ) "from" STRING [ "by" "platform" ] NL ;
 names    = use-name { "," use-name } [ "," ] ;
 use-name = NAME [ "as" NAME ] ;
 ```
 
 `use Card, Row as ListRow from "./parts.contract"` brings in declarations from another file. The specifier is a relative `.contract` path, a built-in `exact:` module (`exact:content`, `exact:motion`) or a package name. A TypeScript or JSON file cannot be imported (`contract-no-imports`): call its exports as a [source](typescript.md), or read a JSON file with [`data`](#data).
+
+With `by platform` at the end of the line, a build for iOS reads `parts.ios.contract` when it exists beside `parts.contract`. Both files declare each name in the line, with the same props, parameters, results, fields and values (`contract-use-interface`). See [Give a platform its own styles](styles.md#give-a-platform-its-own-styles).
 
 ### type and enum
 

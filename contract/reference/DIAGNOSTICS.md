@@ -9708,8 +9708,10 @@ saved entry `…` is no longer declared; rebuild the bake
 ### `contract-use-interface`
 
 ```text
-`by platform` chooses components, and `…` declares no component `…`: declare it there, or name it in a `use` line of its own without `by platform`
+`by platform` needs `…` to declare every name of the line, and it declares no `…`: declare it there, or `use` it from the file that does
+`…` declares `…`, and `…` declares `…`: both need the same parameters, result, fields or values
 `…` declares no component `…`, which `…` does: declare it with the same props and slot
+`…` declares no … `…`, which `…` does: declare it in both files
 `…` in `…` …: match the props, callbacks and slot that `…` declares
 …: the file does not parse…
 ```
