@@ -38,7 +38,8 @@ fn a_bound_dash_offset_leaves_the_dashes_to_uikit() {
     streamed[6 + 3] |= 128;
     assert!(decode_runtime(&streamed).is_err());
     // A line with no dashes or no stroke has nothing to move.
-    for shape in ["circle r=4 stroke=\"red\"", "circle r=4 stroke-dasharray=4"] {
+    let thin = "circle r=4 stroke=\"red\" stroke-width=0 stroke-dasharray=4";
+    for shape in ["circle r=4 stroke=\"red\"", "circle r=4 stroke-dasharray=4", thin] {
         let list = "transition=\"stroke-dashoffset 1s\"";
         assert!(!uikit_moves(&app("", &format!("{shape} stroke-dashoffset=n {list}"))), "{shape}");
     }
@@ -141,7 +142,9 @@ fn a_transition_that_no_layer_plays_is_refused_by_its_name_and_element() {
     assert!(root("\"opacity 1s steps(3), fill 1s\"").is_empty());
     assert!(root("(on ? \"opacity 1s\" : \"none\")").is_empty());
     assert_eq!(root("\"fill 1s steps(3)\""), ["the easing in the transition of fill on <svg>"]);
-    assert_eq!(root("(on ? \"fill 1s\" : \"none\")"), ["a computed transition on <svg>"]);
+    for computed in ["(on ? \"fill 1s\" : \"none\")", "(on ? \"r 1s\" : \"none\")"] {
+        assert_eq!(root(computed), ["a computed transition on <svg>"]);
+    }
     assert_eq!(root("\"r 1s, stroke-dashoffset 1s\""), ["a transition of r, stroke-dashoffset on <svg>"]);
     let (_, issues) = lower_catalogue(&app("transition=\"d 1s, opacity 1s\"", "circle r=4"), None, Catalogue::Appkit);
     assert_eq!(issues.iter().map(|i| &*i.what).collect::<Vec<_>>(), ["a transition of d on <svg>"]);

@@ -21,14 +21,14 @@ fn declared(plan: &Plan, site: u32) -> Option<exact_plan::Code> {
     bindings.filter(|b| b.kind == BindingKind::Style && b.id == StyleId::Transition as u16).last().map(|b| b.expr)
 }
 
-/// Whether a list that the expression can choose names the paint of the drawing.
-fn may_name_paint(plan: &Plan, code: exact_plan::Code) -> bool {
+/// Whether a list that the expression can choose names such a value.
+fn may_name(plan: &Plan, code: exact_plan::Code, such: impl Fn(TransitionProperty) -> bool) -> bool {
     use exact_plan::{bytecode::instructions_of, Operand};
     instructions_of(plan.read_code_at(code).0).flatten().any(|i| {
         i.op.operands().iter().zip(i.args).any(|(field, arg)| {
             matches!(field, Operand::Str)
                 && Transitions::parse(plan.str(exact_plan::StrId(arg as u32)))
-                    .is_ok_and(|list| list.0.iter().any(|t| is_paint_property(t.property)))
+                    .is_ok_and(|list| list.0.iter().any(|t| such(t.property)))
         })
     })
 }
@@ -66,7 +66,9 @@ impl<'a, const META: bool> Lowering<'a, META> {
             _ => None,
         };
         let Some(list) = list else {
-            if !root || self.catalogue != Catalogue::Android && may_name_paint(plan, code) {
+            let apple = matches!(self.catalogue, Catalogue::Uikit | Catalogue::Appkit);
+            let such = |p| apple && is_part_value(p) || self.catalogue != Catalogue::Android && is_paint_property(p);
+            if !root || may_name(plan, code, such) {
                 let what = format!("a computed transition on <{tag}>");
                 self.refuse_transition(site, what, if plays { "Write one literal list" } else { remove });
             }

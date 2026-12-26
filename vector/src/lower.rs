@@ -928,7 +928,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
             return;
         };
         let stroked = index + if split { 1 + u16::from(paint.shape.fill != Paint::None) } else { 0 };
-        let dashed = paint.shape.stroke != Paint::None && !paint.shape.dashes.is_empty();
+        let dashed = paint.strokes() && !paint.shape.dashes.is_empty();
         for (on, what) in [
             (live_path, Dynamic::Path(index)),
             (radius && !live_path, Dynamic::Radius(index)),
