@@ -134,7 +134,7 @@ mod state;
 pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
-pub use mounts::{ancestor_nodes, ComponentCache, Mounts};
+pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
 pub use sites::literal_text;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, cuts_middle,
