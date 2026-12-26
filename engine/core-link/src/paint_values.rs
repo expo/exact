@@ -408,6 +408,11 @@ pub(super) fn parse(
             return Some(PaintOp::vector_metric(i, 0));
         }
     }
+    // The catalogue also reads the units of a literal `stroke-dashoffset`, and names one it cannot.
+    #[cfg(any(not(exact_core_product), exact_vectors))]
+    if let (PaintField::VectorMetric(9), Some(_)) = (f, baked) {
+        return Some(PaintOp::vector_metric(9, 0));
+    }
     if matches!(f, PaintField::VectorMetric(_)) {
         return match super::super::parse_scalar_open(p, b, v)? {
             super::super::Declaration::Paint(op) => Some(op),

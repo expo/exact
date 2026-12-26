@@ -287,6 +287,8 @@ An iOS build reads `styles.ios.contract`, and every other build reads `styles.co
 
 A platform's file can also `use` a package that the other files do not. List the package in `packages` in `app.json`. A build links it only if its own files use it.
 
+To test a platform's own file, [run the tests as that platform](testing.md#run-the-tests-as-another-platform).
+
 ## Publish a value to a web stylesheet
 
 Declare a [CSS custom property](https://www.w3.org/TR/css-variables-1/) on a built-in element that takes styles. On an SVG, put it on `svg` itself. Shapes inside it cannot declare one. On an app-owned native view such as `map-view`, `--accent` is a module prop.

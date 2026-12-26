@@ -578,6 +578,7 @@ pub(super) fn host_defines(
         (flags.image_control_hit, "IMAGE_CONTROL_HIT"),
         (hooks.vectors, "VECTORS"),
         (hooks.vector_acceptance, "VECTOR_ACCEPTANCE"),
+        (hooks.vector_motion, "VECTOR_MOTION"),
         (hooks.accessibility, "ACCESSIBILITY"),
         (hooks.test_identifiers, "TEST_IDENTIFIERS"),
         (hooks.window_host, "NAVIGATION"),
@@ -898,6 +899,7 @@ pub(super) fn compile_and_link(
             [
                 ctx.shared_host || ctx.own.config.vector_clips,
                 ctx.shared_host || ctx.own.config.vector_gradients,
+                ctx.shared_host || hooks.vector_motion,
             ],
             &hooks.vector_colours,
             ctx.swift_cache_root,

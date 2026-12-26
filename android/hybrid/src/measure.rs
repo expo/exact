@@ -177,8 +177,12 @@ impl<M: AndroidMeasure> CachedMeasure<M> {
 
     fn cached(&self, r: &Measurement<'_>, max_width: f32, max_lines: u32) -> Metrics {
         let mut runs = Vec::new();
+        // A pill's run starts with this character, also when it is the whole text.
+        let styled = r.runs.len() > 1
+            || cfg!(exact_inline_atoms)
+                && r.runs.iter().any(|run| run.text.starts_with('\u{FFFC}'));
         let (mut combined, style) =
-            if cfg!(any(feature = "inline-text", not(exact_native))) && r.runs.len() > 1 {
+            if cfg!(any(feature = "inline-text", not(exact_native))) && styled {
                 let mut combined = String::new();
                 let mut end = 0u32;
                 for run in r.runs {

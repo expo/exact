@@ -298,3 +298,52 @@ fn strict_preview_names_each_filter_primitive_at_its_uses() {
     assert_eq!(finding_sites(&out, "node.feBlend"), [("app.contract", 6)]);
     assert!(finding(&out, "node.SvgFe").is_none());
 }
+
+#[test]
+fn a_refused_svg_transition_is_named_once_with_its_element() {
+    let source = br#"component App:
+  state n = 0
+  view:
+    column:
+      svg width=9 height=9:
+        circle r=(n) transition="r 200ms"
+        circle r=4 transition="all 200ms"
+      view opacity=(n) transition="opacity 200ms steps(3)"
+      view opacity=(n) transition="r 200ms, opacity 200ms"
+      svg opacity=(n) fill=(n == 0 ? "red" : "blue") transition="opacity 200ms, fill 200ms":
+        linearGradient id="g":
+          stop stop-color="red" transition="fill 200ms"
+        circle r=4
+"#;
+    let (r, all) = ((6, Some("r on <circle")), (7, Some("all on <circle")));
+    // A box has a refusal of its own, which does not repeat the drawing's.
+    for (host, expected) in [
+        (
+            "ios",
+            vec![all, (8, None), (9, None), (12, Some("fill on <stop"))],
+        ),
+        (
+            "macos",
+            vec![r, all, (8, None), (9, None), (10, Some("fill on <svg"))],
+        ),
+    ] {
+        let (check, _) = run(
+            &format!("exact check {host}"),
+            &[("app.contract", source.as_slice())],
+        );
+        let mut said = Vec::new();
+        for f in check
+            .findings
+            .iter()
+            .filter(|f| f.message.contains("transition"))
+        {
+            let named = f.message.split_once("a transition of ");
+            let named = named.and_then(|(_, rest)| Some(rest.split_once('>')?.0));
+            let lines = f.range.iter().chain(f.related.iter().map(|r| &r.range));
+            assert_eq!(f.message.contains("literal"), named.is_none(), "{f:?}");
+            said.extend(lines.map(|r| (r.line, named)));
+        }
+        said.sort_unstable();
+        assert_eq!(said, expected, "{:?}", check.findings);
+    }
+}

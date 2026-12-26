@@ -835,6 +835,17 @@ fn section_headers_on_main() {
     exercise_headers(false);
 }
 
+#[test]
+#[ignore = "swipes cards in a scrolling page to their Delete in an offscreen AppKit window"]
+fn cards_swipe_to_delete_on_appkit() {
+    exercise_list_fixture(
+        false,
+        "Cards",
+        include_str!("../../../../apple/tool/tests/gestures/card-delete/app.contract"),
+        include_str!("CardsWindow.swift"),
+    );
+}
+
 fn exercise_headers(worker: bool) {
     exercise_list_fixture(
         worker,

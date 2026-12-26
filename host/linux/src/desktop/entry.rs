@@ -245,8 +245,11 @@ pub(super) fn back_button(
     Some(back)
 }
 
-pub(super) fn launch(url: &str, parent: Option<&gtk4::Window>) {
-    gtk4::UriLauncher::new(url).launch(parent, None::<&gtk4::gio::Cancellable>, |result| {
+/// GTK gets no parent window. It would use the window again when the program has started, and by
+/// then the window can be closed.
+pub(super) fn launch(url: &str) {
+    let cancel = None::<&gtk4::gio::Cancellable>;
+    gtk4::UriLauncher::new(url).launch(None::<&gtk4::Window>, cancel, |result| {
         if let Err(error) = result {
             eprintln!("Could not open link: {error}");
         }
