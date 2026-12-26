@@ -163,7 +163,9 @@ extension ActivityJSON {
       await sending?.value
       for row in rows {
         guard let self else { return }
-        answerActivity(view, row[0], await self.perform(row[1].text, Array(row[2...])))
+        // An update may leave out its alert and its stale date.
+        let args = Array(row[2...]) + [.null, .null]
+        answerActivity(view, row[0], await self.perform(row[1].text, args))
       }
     }
   }

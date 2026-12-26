@@ -34,7 +34,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// A test of the app answers the sends itself.
     pub(super) fn issued_activity_sends(&mut self) -> Vec<ActivitySend> {
         let mut sends = Vec::new();
-        for name in SENDS.into_iter().filter(|_| !self.authored_test()) {
+        if self.authored_test() {
+            return sends;
+        }
+        for name in SENDS {
             let session = self.session.as_mut();
             for issued in session.map_or_else(Vec::new, |s| s.take_calls_to(name)) {
                 let capability = self.capability(issued.capability);

@@ -42,9 +42,11 @@ pub unsafe extern "C" fn exact_session_activities(
 /// `["7", "startActivity", "departure", { … }]`: the ticket, the name and the arguments.
 fn row(plan: &Plan, send: &ActivitySend) -> Vec<Json> {
     let ticket = send.capability.ticket().to_string();
-    let args = send.args.iter();
-    let args =
-        args.filter_map(|(value, ty)| to_json(value, &Shape::from_plan(plan, *ty).ok()?).ok());
+    let args = send.args.iter().map(|(value, ty)| {
+        let shape = Shape::from_plan(plan, *ty).ok();
+        let json = shape.and_then(|shape| to_json(value, &shape).ok());
+        json.unwrap_or_default()
+    });
     [ticket.into(), send.name.into()]
         .into_iter()
         .chain(args)
