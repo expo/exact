@@ -116,6 +116,7 @@ mod resource_heading;
 pub(crate) mod route_documents;
 pub mod route_embed;
 pub(crate) mod route_loading;
+pub(crate) mod route_results;
 mod route_scroll;
 pub(crate) mod route_window;
 pub(crate) mod routes;

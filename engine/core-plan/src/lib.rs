@@ -589,6 +589,11 @@ pub fn speak_as(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilitySpeakAs)
 }
 
+/// Whether a box moves the window by its empty space.
+pub fn app_region(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AppRegion)
+}
+
 /// Whether an element can fly in from another place (LLP 1013.000).
 pub fn shared_elements(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::SharedElement)
