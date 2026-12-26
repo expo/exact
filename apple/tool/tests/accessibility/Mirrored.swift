@@ -1,7 +1,7 @@
 import XCTest
 
-/// A slider, a progress bar, a switch and a select begin at the side at which their page's lines
-/// begin, also in a left-to-right part of a right-to-left page.
+/// A slider, a progress bar, a switch, a select and a stepper begin at the side at which their
+/// page's lines begin, also in a left-to-right part of a right-to-left page.
 final class Observe: XCTestCase {
   func testMirrored() {
     let app = XCUIApplication(bundleIdentifier: "BUNDLE_ID")
@@ -11,7 +11,7 @@ final class Observe: XCTestCase {
         arabic ? ["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"] : []
       app.launch()
       XCTAssertTrue(control(app, "ltr-slider").waitForExistence(timeout: 10), app.debugDescription)
-      let names = ["slider", "progress", "switch", "select", "chevron"]
+      let names = ["slider", "progress", "switch", "select", "chevron", "button-chevron"]
       for name in names {
         XCTAssertFalse(beginsAtRight(control(app, "ltr-\(name)")), "\(name) \(arabic)")
         XCTAssertTrue(beginsAtRight(control(app, "rtl-\(name)")), "right to left \(name) \(arabic)")
@@ -33,6 +33,15 @@ final class Observe: XCTestCase {
         let level = Double(app.staticTexts["\(side)-level"].label) ?? 3
         XCTAssertEqual(level > 3, raises, "\(side): a drag to the left led to \(level)")
         XCTAssertNotEqual(level, 3, "\(side): the thumb did not move")
+        // The first button of a stepper lowers the value.
+        control(app, "\(side)-stepper").coordinate(
+          withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)
+        ).tap()
+        let count = app.staticTexts["\(side)-count"]
+        let counted = XCTNSPredicateExpectation(
+          predicate: NSPredicate(format: "label == %@", raises ? "6" : "4"), object: count)
+        XCTAssertEqual(
+          XCTWaiter.wait(for: [counted], timeout: 10), .completed, "\(side): \(count.label)")
       }
       app.terminate()
     }
