@@ -77,8 +77,6 @@ extension PasteTests {
     // The system's clipboard would wait for that item too, so the editor gets these items directly.
     let items = class_getInstanceMethod(
       object_getClass(board), #selector(getter: UIPasteboard.itemProviders))!
-    let broken = class_getInstanceMethod(
-      UIPasteboard.self, #selector(getter: UIPasteboard.brokenItems))!
     let failed = data { $0(nil, CocoaError(.fileReadUnknown)) }
     // An answer that is dropped counts as a failure.
     var kept: [Answer] = []
@@ -88,10 +86,11 @@ extension PasteTests {
     ] {
       host.pastes = []
       board.setData(png, forPasteboardType: "public.png")
-      UIPasteboard.broken = [first, data { [png] in $0(png, nil) }]
-      method_exchangeImplementations(items, broken)
+      let given = [first, data { [png] in $0(png, nil) }]
+      let read: @convention(block) (UIPasteboard) -> [NSItemProvider] = { _ in given }
+      let system = method_setImplementation(items, imp_implementationWithBlock(read))
       area.paste(nil)
-      method_exchangeImplementations(items, broken)
+      method_setImplementation(items, system)
       board.string = "next"
       area.paste(nil)
       XCTAssertEqual(host.pastes, [], "\(label): the text passed the files")
@@ -100,9 +99,4 @@ extension PasteTests {
       XCTAssertEqual(copies(), before, "\(label) left a copy")
     }
   }
-}
-
-extension UIPasteboard {
-  static var broken: [NSItemProvider] = []
-  @objc var brokenItems: [NSItemProvider] { Self.broken }
 }
