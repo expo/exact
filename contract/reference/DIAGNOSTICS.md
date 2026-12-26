@@ -9587,7 +9587,9 @@ no `members "…"` line in `…` lists this text, so its members belong to no co
 ### `contract-module-argument`
 
 ```text
+Pass `at` for one time or `daily` for every day, not both.
 Pass `group` with `groupSummary`: a summary stands for the reminders of its group.
+Write `daily` as hours and minutes from "00:00" to "23:59", as in "08:30", not "…".
 `…` declares no word `…` for `…`; its words are …
 `…` has no option `…`; its options are …
 `…` is one of …, given `…`
@@ -9700,6 +9702,7 @@ Read the full message for this ID in the compiler output for your program.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
 On …, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action.
 On …, `…` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action.
+Remove `…` from scheduleLocal on …, or make the call in a component file for iOS or macOS chosen with `by platform`. On … a reminder shows when the call runs.
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
 Remove tapUrl from scheduleLocal on …. Only Android and Linux open reminder paths.
