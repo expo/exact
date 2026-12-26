@@ -57,7 +57,11 @@ fn boot(ios: bool) -> CoreEngine {
             font: 16.,
         },
         platform: Box::new(Fixed),
-        column: if ios { StyleColumn::Ios } else { StyleColumn::Web },
+        column: if ios {
+            StyleColumn::Ios
+        } else {
+            StyleColumn::Web
+        },
     };
     let links = exact_core_plan::Links {
         native: ios.then_some(&NativeTables::UIKIT_TEST),
