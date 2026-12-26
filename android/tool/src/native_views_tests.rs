@@ -135,7 +135,7 @@ fn resolves_two_namespaces_without_parsing_kotlin_and_only_grants_selected_permi
         let dir = app.join("modules").join(slug);
         std::fs::create_dir_all(dir.join("android")).unwrap();
         std::fs::write(dir.join("module.contract"),
-            "module:\n  async read(z: string, a: number) -> unit\n  async unused() -> number\n  async verify(key: Id<Meter>) -> Id<Meter>\n  present open() -> string\n  stream live: string lossless(3)\n  stream newest: string latest-value\n  view meter-box:\n    prop label: string\n").unwrap();
+            "module:\n  async read(z: string, a: number) -> unit\n  async unused() -> number\n  async verify(key: Id<Meter>) -> Id<Meter>\n  present open() -> string\n  stream live: string lossless(3)\n  stream newest: string latest-value\n  stream find(z: string, a: number): string latest-value\n  view meter-box:\n    prop label: string\n").unwrap();
         std::fs::write(
             dir.join("android/Meter.kt"),
             format!(
@@ -204,7 +204,15 @@ component App:
     assert!(verify.contains("val a0: String = args.text()"));
     assert!(verify.contains("val value: String = exact.local.one.`verify`(context, a0)"));
     assert!(verify.contains("out.text(value)"));
-    assert!(body.contains("`live`(context)"));
+    assert!(body.contains("`live`(context) { sample: String ->"));
+    // The arguments arrive in the order of their names and leave in the declared order.
+    let find = body.split_once("\"find\" -> {").unwrap().1;
+    assert!(find.contains("args.start(2)"));
+    assert!(
+        find.find("val a1: Double = args.number()").unwrap()
+            < find.find("val a0: String = args.text()").unwrap()
+    );
+    assert!(find.contains("`find`(context, a0, a1) { sample: String ->"));
     // The Android build looks for this call to keep the sharing of streams.
     assert!(body.contains("emit(out.finish(), true)"));
     assert!(body.contains("emit(out.finish(), false)"));
