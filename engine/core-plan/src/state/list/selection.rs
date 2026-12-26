@@ -88,6 +88,21 @@ impl Binding {
     }
 }
 
+/// A slot of the root, or of the visit or other component instance around a list.
+fn bound(
+    state: &State,
+    changes: &BTreeMap<usize, Value>,
+    context: &Context<Value>,
+    slot: SlotsId,
+) -> Option<Value> {
+    if let Some((_, value)) = context.owner_slot(slot.0) {
+        return Some(value.clone());
+    }
+    let index = slot.0 as usize;
+    let root = || Some(&state.graph.slots.get(index)?.value);
+    changes.get(&index).or_else(root).cloned()
+}
+
 /// Map an old position through the retained runs of a pending membership edit.
 /// With no runs, gaps between fresh rows retain their previous positions.
 fn retained_position(i: usize, edit: &exact_core_regions::template::Occurrences) -> Option<usize> {
@@ -124,8 +139,8 @@ fn selection(previous: &Value, values: impl Iterator<Item = Value>) -> Value {
 pub(in crate::state) struct RowSelection<'a> {
     list: &'a List,
     action: ActionsId,
-    value: &'a Value,
-    anchor: &'a str,
+    value: Value,
+    anchor: Value,
     row: usize,
     maximum: usize,
 }
@@ -137,15 +152,25 @@ impl State {
             let Some(binding) = Binding::at(plan, list.site.region) else {
                 continue;
             };
-            let value = &self.graph.slots[binding.keys.0 as usize].value;
-            if let Some(values) = keys(value).filter(|v| !v.is_empty()) {
-                let next = list.ordered(value, values);
-                if &next != value {
+            let context = &list.site.context;
+            let value = bound(self, &BTreeMap::new(), context, binding.keys)?;
+            if let Some(values) = keys(&value).filter(|v| !v.is_empty()) {
+                let next = list.ordered(&value, values);
+                if next == value {
+                    continue;
+                }
+                if plan.slot(binding.keys).owner.is_none() {
                     intents.writes.push((binding.keys, next));
+                } else {
+                    let writes = &mut intents.locals;
+                    context
+                        .stage(writes, binding.keys.0, next, |_, _| false)
+                        .ok()?;
+                    intents.opened.push(context.clone());
                 }
             }
         }
-        (!intents.writes.is_empty()).then_some(intents)
+        (!intents.writes.is_empty() || !intents.locals.is_empty()).then_some(intents)
     }
 }
 
@@ -159,22 +184,105 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         now: Option<f64>,
     ) -> Option<Result<Vec<SlotsId>, ActionError>> {
         let row = self.row_selection(target)?;
-        let (action, args) = row.change(false, true, Some(selected));
+        let (action, args) = row.change(false, true, Some(selected), &|_| false);
+        let context = row.list.site.context.clone();
         let missing = ActionError::Event(EventError::UnknownTarget(target));
         Some(self.sampled(now, missing, |s| {
-            s.invoke(action, &args, Context::default(), |_, _| Ok(()))
+            s.invoke(action, &args, context, |_, _| Ok(()))
         }))
+    }
+
+    pub(in crate::state) fn press_row(
+        &self,
+        row: &RowSelection<'_>,
+        mouse: Option<Value>,
+    ) -> (ActionsId, Vec<Value>, Context<Value>) {
+        let flag = |i: usize| match &mouse {
+            Some(Value::Record(fields)) => fields.get(i) == Some(&Value::Bool(true)),
+            _ => false,
+        };
+        let extend = cfg!(target_os = "ios") || flag(3);
+        let list = row.list;
+        let (action, args) = if flag(0) && crate::lists::refuses_rows(&self.plan, list.site.region)
+        {
+            row.change(true, extend, None, &|i| self.refuses_selection(list, i))
+        } else {
+            row.change(flag(0), extend, None, &|_| false)
+        };
+        (action, args, list.site.context.clone())
+    }
+
+    /// A range leaves out a disabled row, also one that is not built. AppKit's table does the
+    /// same with each row that its delegate refuses.
+    fn refuses_selection(&self, list: &List, row: usize) -> bool {
+        let render = || {
+            let state = self.state.as_ref()?;
+            let region = state.region.as_ref()?;
+            let refused_style = crate::field::RefusedStyle::default();
+            let publish = crate::field::repeated::<SELECT>(
+                &self.plan,
+                state.columns::<SELECT>(),
+                self.styles.as_deref(),
+                state.theme.as_ref(),
+                region.descriptions,
+                &refused_style,
+            );
+            let program = rows::Program::new::<SELECT>(
+                state,
+                region.kept_links?,
+                region.program::<SELECT>(),
+                region.positions,
+                &publish,
+            );
+            let changes = BTreeMap::new();
+            let mut image = Image::<DATA>::new(state, &changes);
+            let child = Child::Row(row);
+            let (writes, mut live) = (LocalWrites::new(), Instances::default());
+            within(&list.site.frames, &mut image, |scope| {
+                list.render(
+                    child,
+                    &program,
+                    &self.plan,
+                    scope,
+                    &region.live,
+                    &writes,
+                    &mut live,
+                    MAX_STRING,
+                    None,
+                )
+            })
+            .ok()
+        };
+        // A row that cannot be read stays out of a batch.
+        let Some(rendered) = render() else {
+            return true;
+        };
+        let refusal = [crate::vocab::PropId::Disabled, crate::vocab::PropId::Inert];
+        rendered.node.children.first().is_some_and(|row| {
+            row.fields.iter().any(|(field, value)| {
+                matches!(field, Field::Column(id, _) if refusal.iter().any(|&p| *id == p as u16))
+                    && *value == Some(Value::Bool(true))
+            })
+        })
     }
 
     pub(in crate::state) fn row_selection(&self, target: SlotId) -> Option<RowSelection<'_>> {
         let wrapper = self.core.layout_output(target)?.parent?;
         let list = self.list(self.core.layout_output(wrapper)?.parent?)?;
         let binding = Binding::at(&self.plan, list.site.region)?;
-        let value = self.slot(binding.keys)?;
+        let read = |slot| {
+            bound(
+                self.state.as_ref()?,
+                &BTreeMap::new(),
+                &list.site.context,
+                slot,
+            )
+        };
+        let value = read(binding.keys)?;
         let Child::Row(row) = list.mounted.iter().find(|m| m.slot == Some(wrapper))?.child else {
             return None;
         };
-        let anchor = self.slot(binding.anchor)?.as_str()?;
+        let anchor = read(binding.anchor)?;
         let mut ty = self.plan.slot(binding.keys).ty;
         if matches!(value, Value::Option(_)) {
             ty = self.plan.type_(ty).elem?;
@@ -195,53 +303,47 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
 impl RowSelection<'_> {
     pub(in crate::state) fn editing(&self) -> bool {
-        keys(self.value).is_some()
+        keys(&self.value).is_some()
     }
 
-    pub(in crate::state) fn press(&self, mouse: Option<Value>) -> (ActionsId, Vec<Value>) {
-        let flag = |i: usize| match &mouse {
-            Some(Value::Record(fields)) => fields.get(i) == Some(&Value::Bool(true)),
-            _ => false,
-        };
-        self.change(flag(0), cfg!(target_os = "ios") || flag(3), None)
-    }
-
-    fn change(&self, shift: bool, extend: bool, set: Option<bool>) -> (ActionsId, Vec<Value>) {
+    fn change(
+        &self,
+        shift: bool,
+        extend: bool,
+        set: Option<bool>,
+        refuses: &dyn Fn(usize) -> bool,
+    ) -> (ActionsId, Vec<Value>) {
         let index = self.list.index.borrow();
-        let mut selected = BTreeSet::new();
-        if extend {
-            selected.extend(
-                keys(self.value)
-                    .unwrap_or_default()
-                    .iter()
-                    .filter_map(|v| index.position(&key_identity(v)?)),
-            );
-        }
+        let before = self
+            .list
+            .selected_positions(keys(&self.value).unwrap_or_default());
         let anchor = if shift {
-            index.position(self.anchor).unwrap_or(self.row)
+            let anchor = self.anchor.as_str().and_then(|id| index.position(id));
+            anchor.unwrap_or(self.row)
         } else {
             self.row
         };
+        // The anchor stays selected when the app disables it later.
+        let kept = before.contains(&anchor);
+        let mut selected = if extend { before } else { BTreeSet::new() };
+        let unchanged = || (self.action, vec![self.value.clone(), self.anchor.clone()]);
         if set == Some(selected.contains(&self.row)) {
-            return (
-                self.action,
-                vec![self.value.clone(), Value::str(self.anchor)],
-            );
+            return unchanged();
         }
         if shift || !selected.remove(&self.row) {
             for i in anchor.min(self.row)..=anchor.max(self.row) {
+                if (i != anchor || !kept) && refuses(i) {
+                    continue;
+                }
                 selected.insert(i);
                 if selected.len() > self.maximum {
                     // A partial range could send the wrong keys to a batch action.
-                    return (
-                        self.action,
-                        vec![self.value.clone(), Value::str(self.anchor)],
-                    );
+                    return unchanged();
                 }
             }
         }
         let next = selection(
-            self.value,
+            &self.value,
             selected.into_iter().map(|i| self.list.row(i).key.clone()),
         );
         (
@@ -255,7 +357,7 @@ impl data::Staging<'_> {
     pub(in crate::state) fn reconcile_selection<const DATA: bool, const SELECT: u32>(
         &mut self,
         turn: &mut Turn<'_>,
-        locals: &LocalWrites<Value>,
+        locals: &mut LocalWrites<Value>,
         styles: Option<&dyn crate::baked::Operands>,
         refused_style: &crate::field::RefusedStyle,
     ) -> Result<bool, rows::Failure> {
@@ -332,13 +434,12 @@ impl data::Staging<'_> {
         region: &MountedRegion,
         site: &SoleSite,
         list: Option<&List>,
-        locals: &LocalWrites<Value>,
+        locals: &mut LocalWrites<Value>,
     ) -> Result<bool, rows::Failure> {
         let Some(binding) = Binding::at(self.plan, site.region) else {
             return Ok(false);
         };
         let slot = binding.keys.0 as usize;
-        let anchor = binding.anchor.0 as usize;
         let changes = &self.candidate.changes;
         let unchanged = list.filter(|list| {
             !(self.state.now_ms != self.state.settled_ms
@@ -347,13 +448,16 @@ impl data::Staging<'_> {
                 && list.enclosing_change(self.plan, site) != EnclosingChange::Membership
                 && !list.enclosing_reads(list.subject.iter().copied(), locals)
         });
-        if unchanged.is_some() && !changes.contains_key(&slot) {
+        if unchanged.is_some_and(|list| {
+            !changes.contains_key(&slot) && !list.enclosing_reads([slot].into_iter(), locals)
+        }) {
             return Ok(false);
         }
-        let read = |i: usize| changes.get(&i).unwrap_or(&self.state.graph.slots[i].value);
-        let previous = read(slot);
+        let read =
+            |slot| bound(self.state, changes, &site.context, slot).ok_or(CoreFault::StaleScope);
+        let previous = &read(binding.keys)?;
         let Some(values) = keys(previous).filter(|v| !v.is_empty()) else {
-            self.stage(turn, anchor, Value::str(""))?;
+            self.stage_bound(turn, locals, site, binding.anchor, Value::str(""))?;
             return Ok(false);
         };
         let mut clear_anchor = false;
@@ -383,7 +487,8 @@ impl data::Staging<'_> {
                 })
             })?;
             let retained = |id: &str| retained_position(index.as_ref()?.position(id)?, &found);
-            let origin = read(anchor).as_str().unwrap_or_default();
+            let origin = read(binding.anchor)?;
+            let origin = origin.as_str().unwrap_or_default();
             let mut anchored = origin.is_empty() || retained(origin).is_some();
             let mut wanted: BTreeMap<_, _> = values
                 .iter()
@@ -406,11 +511,35 @@ impl data::Staging<'_> {
         };
         let reordered = previous != &next;
         if clear_anchor {
-            self.stage(turn, anchor, Value::str(""))?;
+            self.stage_bound(turn, locals, site, binding.anchor, Value::str(""))?;
         }
         if reordered {
-            self.stage(turn, slot, next)?;
+            self.stage_bound(turn, locals, site, binding.keys, next)?;
         }
         Ok(reordered)
+    }
+
+    fn stage_bound(
+        &mut self,
+        turn: &mut Turn<'_>,
+        locals: &mut LocalWrites<Value>,
+        site: &SoleSite,
+        slot: SlotsId,
+        value: Value,
+    ) -> Result<(), CoreFault> {
+        if self.plan.slot(slot).owner.is_none() {
+            return self.stage(turn, slot.0 as usize, value);
+        }
+        let same = exact_core_eval::equivalent;
+        site.context.stage(locals, slot.0, value, same)?;
+        if self
+            .plan
+            .visit_inputs
+            .iter()
+            .any(|input| input.slot == slot)
+        {
+            self.opened.push(site.context.clone());
+        }
+        self.ask_visits(|id| id == slot.0)
     }
 }

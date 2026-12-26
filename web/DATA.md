@@ -61,7 +61,7 @@ Use `on failed(e)` to act once per accepted failure. The handler gets that send'
 
 When a resource's or mutation's TypeScript export throws or rejects, the `code` of its `Failure` is the error's `code` data property, such as `"E_CONFLICT"`, if that is a string of 1 to 64 printable ASCII characters without spaces. Otherwise the code is `"error"`. Read it with `match failure(saved) { case some(x) => x.code, case none => "" }`.
 
-On an HTTP status outside 200–299, Exact checks the JSON object's own top-level `reason` first, then the field named by `refusal` on the source or its `api`. The first nonempty string supplies both `Failure.code` and `Failure.reason`. For example, with `refusal "error"`, a 409 with `{"error":"duplicate_post"}` gives `"duplicate_post"` for both. If neither field qualifies, `code` is `"error"` and `reason` is `""`. Only successful replies use `pointer`.
+On an HTTP status outside 200–299, Exact checks the JSON object's own top-level `reason` first, then the member that `refusal` names on the source or its `api`, or the nested one at its JSON Pointer. The first nonempty string supplies both `Failure.code` and `Failure.reason`. For example, with `refusal "error"`, a 409 with `{"error":"duplicate_post"}` gives `"duplicate_post"` for both. If neither field qualifies, `code` is `"error"` and `reason` is `""`. Only successful replies use `pointer`.
 
 Move each authenticated write from the old `answer` dispatcher to a declared HTTP source. The source owns the method, URL, headers and body. The action sends the mutation and its `refreshes` clause names the reads to reload. Express an optimistic local change on the web as a Contract state write and handle the mutation's pending and failure states in the UI.
 
@@ -105,7 +105,7 @@ To receive each choice, bind `change=receive` to an `input type="file"` and decl
 
 For a file drop, bind `drop=receive` to the target and declare `action receive(e: DragEvent)`. The browser passes the dropped files to `pickFiles` as an array of `File` objects. Return one picked record per file in order. The action receives each record’s `path` in `e.files`. If the action takes no event, it needs no picker. Text drops keep their browser behavior.
 
-For pasted files and pictures, bind `paste=pasted` to a `textarea` or a text `input` and declare `action pasted(e: ClipboardEvent)`. The files go to `pickFiles` as dropped files do, and their paths arrive in `e.files`. An action that reads only `e.text` or `e.html` needs no picker.
+For pasted files and pictures, bind `paste=pasted` to a `textarea`, a text `input` or an element with `tabindex`, and declare `action pasted(e: ClipboardEvent)`. The files go to `pickFiles` as dropped files do, and their paths arrive in `e.files`. An action that reads only `e.text` or `e.html` needs no picker.
 
 To preview a picked file, return `URL.createObjectURL(file)` as its `path` and bind that value to an `image`, `video` or `audio` source. For streaming playback, the module can return `URL.createObjectURL(mediaSource)` for a `video` or `audio` element. Call `URL.revokeObjectURL(url)` when the app no longer needs the URL. Links and literal sources in Contract refuse `blob:` URLs.
 

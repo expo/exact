@@ -511,8 +511,8 @@ fn section(
         } = label
         {
             if !messages::text_label(tag, children) {
-                let message = messages::label(tag, children);
-                return err("lower-grouped-list", message, *span);
+                let (message, at) = messages::label(tag, children, *span);
+                return err("lower-grouped-list", message, at);
             }
         }
     }
@@ -704,8 +704,14 @@ fn section(
     // where it has one shape for both (the Mac's form), its inset and its
     // corners are the inset list's, and are no row elsewhere.
     let (edge, corner) = match style {
-        "inset-grouped" => (Some("card-inset"), Some("card-radius")),
-        "grouped" => (Some("edge-inset"), Some("edge-radius")),
+        "inset-grouped" => (
+            Some("card-inset"),
+            Some(("card-radius", "card-corner-shape")),
+        ),
+        "grouped" => (
+            Some("edge-inset"),
+            Some(("edge-radius", "edge-corner-shape")),
+        ),
         _ => (None, None),
     };
     if let Some(edge) = edge {
@@ -714,10 +720,12 @@ fn section(
             list.margin("margin-right", edge, span),
         ]);
     }
-    // No card, no card corners to clip a header image to; their curve is the platform's (the Mac's continuous).
-    if let Some(corner) = corner.filter(|_| !cardless) {
-        let shape = m("corner-shape", "card-corner-shape", span);
-        group.extend([m("border-radius", corner, span), shape]);
+    // No card, no card corners to clip a header image to; their curve is the platform's.
+    if let Some((radius, shape)) = corner.filter(|_| !cardless) {
+        group.extend([
+            m("border-radius", radius, span),
+            m("corner-shape", shape, span),
+        ]);
     }
     // Where a platform's separator stands between two rows and takes no
     // height from either (the Mac's), the rows are that far apart and the
@@ -902,10 +910,6 @@ fn separator(separated: bool, span: Span) -> Option<Attr> {
     })
 }
 
-fn s_val(value: &str, span: Span) -> Expr {
-    Expr::Str(value.into(), span)
-}
-
 /// A row and its direct parts: a cell's metrics (on iOS 52 high, 16 in, the
 /// text at 56 after an icon; on the Mac 36 high with 10 around its content),
 /// its separator, the icon, a value or subtitle in the secondary colour, an
@@ -924,8 +928,8 @@ pub(crate) fn row(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
 }
 
 /// A `details` is one row: its summary is the cell, and its content stands under it at the
-/// cell's inset. On iOS a line stands between the two, as between UIKit's cells. The Mac's form
-/// has none.
+/// cell's inset. On iOS a line stands between the two, as between UIKit's cells. The forms of
+/// the Mac and of Linux have none.
 fn disclosed(node: &Node, separated: bool, class: ClassRows<'_>, mut sheet: Vec<Attr>) -> Node {
     let span = node.span();
     sheet.extend(separator(separated, span));
@@ -1077,15 +1081,16 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
     // its push button: the button's height, its title at the button's
     // padding and no wider than its words, and `appearance`, which is how a
     // host is told the platform draws it. Elsewhere each is the row's own.
-    let destructive = tag == "button" && attrs.iter().any(|a| a.name == "destructive");
-    let button = |row: &str, pushed: &str, plain: Expr| -> Attr {
-        attr(
-            row,
-            flagged(attrs, "destructive", mv(pushed, span), plain, span),
-            span,
-        )
-    };
-    let unset = || Expr::Str("unset".into(), span);
+    // A button keeps one shape while the app runs: under a computed flag the
+    // row keeps its own, and only its ink changes.
+    let destructive = tag == "button"
+        && matches!(
+            attrs.iter().rev().find(|a| a.name == "destructive"),
+            Some(Attr {
+                value: Expr::Bool(true, _),
+                ..
+            })
+        );
     // The row's content starts at its inset; a leading symbol stands there
     // and its text after it, where the line under the row starts too
     // (`Kernel::grouped_separator`), so an author's start padding moves all
@@ -1158,7 +1163,7 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
         s("align-items", "center", span),
         m("gap", "row-gap", span),
         if destructive {
-            button("min-height", "button-min-height", row_height)
+            m("min-height", "button-min-height", span)
         } else {
             attr("min-height", row_height, span)
         },
@@ -1186,30 +1191,12 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
     // button's box instead, at the row's inset and the button's padding.
     if destructive {
         sheet.extend([
-            button("box-sizing", "button-box-sizing", s_val("border-box", span)),
-            button("margin-left", "button-margin-inline", unset()),
-            button("margin-right", "button-margin-inline", unset()),
-            attr(
-                "padding-left",
-                flagged(
-                    attrs,
-                    "destructive",
-                    mv("button-padding-start", span),
-                    start,
-                    span,
-                ),
-                span,
-            ),
-            button(
-                "padding-right",
-                "button-padding-end",
-                mv("row-padding-end", span),
-            ),
-            button(
-                "appearance",
-                "button-appearance",
-                Expr::Str("none".into(), span),
-            ),
+            m("box-sizing", "button-box-sizing", span),
+            m("margin-left", "button-margin-inline", span),
+            m("margin-right", "button-margin-inline", span),
+            m("padding-left", "button-padding-start", span),
+            m("padding-right", "button-padding-end", span),
+            m("appearance", "button-appearance", span),
         ]);
     } else {
         sheet.extend([
@@ -1224,17 +1211,10 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
     // The title grows to push a value to the far edge; a push button's is
     // as wide as its words.
     let title_grow = || {
-        let grows = Expr::Number(1.0, span);
         if destructive {
-            flagged(
-                attrs,
-                "destructive",
-                mv("button-title-grow", span),
-                grows,
-                span,
-            )
+            mv("button-title-grow", span)
         } else {
-            grows
+            Expr::Number(1.0, span)
         }
     };
     let mut texts = Count::Known(0);

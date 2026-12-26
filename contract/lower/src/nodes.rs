@@ -80,6 +80,8 @@ impl Lowerer<'_> {
         let grouped_row = self.sites.is_some() && placed_row;
         let omitted = self.without_inherited(attrs);
         let attrs = omitted.as_ref().unwrap_or(attrs);
+        let named = self.split_named(attrs, *instance);
+        let attrs = named.own.as_ref().unwrap_or(attrs);
         // Two layout refusals the compiler can make without measuring
         // (LLP 1017 P1c; the measured ones are bake's). Conservative:
         // only the case nothing on the path can bound is refused.
@@ -349,7 +351,12 @@ impl Lowerer<'_> {
         svg::check_svg_content(tag, in_svg, parent_tag, *span)?;
         // Keep a rejected transform out of the remaining attribute checks,
         // including containing-block validation, while preserving its refusal.
-        let (boxed, class_len) = match crate::box_transform::lower(tag, in_svg, expanded) {
+        let (boxed, class_len) = match crate::box_transform::lower(
+            tag,
+            in_svg,
+            expanded,
+            self.animates_transform(expanded),
+        ) {
             Ok(rows) => (rows, class_len),
             Err(error) => {
                 self.errors.push(native::name_the_fix(n, error));
@@ -364,6 +371,9 @@ impl Lowerer<'_> {
             }
         };
         let expanded = boxed.as_deref().unwrap_or(expanded);
+        if let Some(a) = (boxed.iter().flatten()).find(|a| a.name == "transform") {
+            self.note_transform(&a.value, a.span);
+        }
         self.check_svg(tag, parent_tag, expanded)?;
         let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
         let vertical =
@@ -447,7 +457,9 @@ impl Lowerer<'_> {
         let authored_children = children;
         let children: &[Node] = face.as_deref().unwrap_or(authored_children.as_slice());
         controls::check_nesting(tag, parent_tag, *span)?;
-        controls::check_search_results(tag, parent_tag, expanded)?;
+        search::check_results(tag, parent_tag, expanded)?;
+        search::check_placement(tag, self.in_header, expanded)?;
+        search::check_scopes(tag, self.in_header, expanded)?;
         controls::check_neutral_value(kind, expanded)?;
         controls::check_link_interactions(tag, t.node_type, expanded)?;
         crate::tables::check(tag, parent_tag, self.in_dl_group, expanded, children, *span)?;
@@ -602,20 +614,28 @@ impl Lowerer<'_> {
         } else {
             None
         };
+        let run = t.node_type == NodeType::Text
+            && parent_tag
+                .and_then(tags::tag)
+                .is_some_and(|p| p.node_type == NodeType::Text);
+        let from_around = self.child_looks(
+            tag,
+            &named,
+            (parent, arm),
+            *instance,
+            (target, run),
+            scope,
+            locals,
+        )?;
         let has_state_part = expanded
             .iter()
             .any(|a| contract_syntax::state::state_of(&a.name).is_some());
-        if has_state_part
-            && parent_tag
-                .and_then(tags::tag)
-                .is_some_and(|p| p.node_type == NodeType::Text)
-            && t.node_type == NodeType::Text
-        {
+        if run && (has_state_part || !named.rows.is_empty()) {
             let host = |a: &&Attr| {
                 contract_syntax::state::state_of(&a.name)
                     .is_some_and(|(s, _)| matches!(s, "active" | "hover" | "focus-visible"))
             };
-            if let Some(a) = expanded.iter().find(host) {
+            if let Some(a) = expanded.iter().chain(&named.rows).find(host) {
                 return err(
                     "lower-state-target",
                     "a state part on a run inside a paragraph: a run's press, hover and focus are its paragraph's; put the part on the paragraph or make the run a box",
@@ -857,7 +877,7 @@ impl Lowerer<'_> {
                 }
                 None => a,
             };
-            if let Some(e) = crate::handlers::unheard_toggle(tag, expanded, a) {
+            if let Some(e) = crate::handlers::unheard_toggle(tag, expanded, a, self.in_header) {
                 self.errors.push(e);
                 continue;
             }
@@ -1260,6 +1280,7 @@ impl Lowerer<'_> {
             };
             look_rows.push((state, bindings));
         }
+        look_rows.extend(from_around);
         // Synthesize navigation IR props from declarative `routes` when not authored explicitly (LLP 1212 D2/D3).
         let is_first_root = parent_tag.is_none() && arm.is_none() && order == 0;
         let has_prop = |rows: &[BindingsRow], prop: exact_kernel_style::PropId| {
@@ -1405,6 +1426,14 @@ impl Lowerer<'_> {
                     def: self.components.active_def,
                 });
             }
+        }
+        if !named.rows.is_empty() {
+            if let Some(sites) = &mut self.sites {
+                sites
+                    .pressed_children
+                    .extend(child_looks::pressed(&named.rows));
+            }
+            self.name_children(id, *instance, named.rows);
         }
         let children = if let Some(actions) = actions {
             std::borrow::Cow::Owned(actions)

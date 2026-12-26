@@ -405,3 +405,151 @@ fn a_crate_that_a_workspace_excludes_has_its_own_lock() {
     repository.file("Cargo.toml", "[workspace]\nexclude = [\"data\"]\n");
     assert_eq!(folder(), root.join("data"));
 }
+
+/// The part of the Linux host that the bindings of a view name.
+const LINUX: &str = r#"#![allow(unused_imports)]
+pub mod providers { pub use crate::module::{Context, Fields, Json, Service}; }
+pub mod desktop {
+    pub mod editor { pub struct Action; }
+    pub mod views {
+        use crate::module::{Fields, Json};
+        pub mod gtk { pub struct Widget; }
+        pub type Props = std::collections::BTreeMap<String, String>;
+        pub type Factory = fn(Events) -> Box<dyn View>;
+        #[derive(Clone)]
+        pub struct Events;
+        impl Events {
+            pub fn session(&self) -> &str { "one" }
+            pub fn emit(&self, name: &str, value: Option<Json>) {
+                assert_eq!((name, value), ("picked", Some(Json::String("d1".into()))));
+            }
+        }
+        pub trait View {
+            fn child(&self) -> gtk::Widget;
+            fn apply(&mut self, props: &Props) -> Result<(), String>;
+            fn dispatch(&mut self, name: &str, fields: &Fields) -> Result<(), String>;
+        }
+        pub struct Bindings {
+            pub package: &'static str,
+            pub views: &'static [(&'static str, Factory)],
+            pub present: Option<fn(&str, &str, &Fields) -> Result<super::editor::Action, String>>,
+        }
+    }
+}
+"#;
+
+const MOVES: &str = r#"
+use super::api::*;
+pub struct Provider;
+impl Operations for Provider {
+    fn r#move(&mut self, _: &Context, args: MoveArgs) -> Result<Moved, String> {
+        let rest = vec![args.card.clone(), ExactId_Card(args.card.0.clone() + "0")];
+        Ok(moved(args.card, args.destination, rest))
+    }
+}
+fn moved(card: ExactId_Card, deck: ExactId_Deck, rest: Vec<ExactId_Card>) -> Moved {
+    Moved { card, deck, last: None, rest }
+}
+"#;
+
+const VIEW: &str = r#"
+use super::api::card_panel::{Command, Events, Implementation, Props};
+use crate::exact_linux::desktop::views::gtk::Widget;
+pub struct CardPanel(Events);
+impl Implementation for CardPanel {
+    fn new(events: Events) -> Self { Self(events) }
+    fn widget(&self) -> Widget { Widget }
+    fn update(&mut self, props: Props) { assert_eq!(props.card, ExactId_Card("01".into())); }
+    fn command(&mut self, Command::Select { card }: Command) {
+        assert_eq!(card, ExactId_Card("02".into()));
+        self.0.emit_picked(ExactId_Deck("d1".into()));
+    }
+}
+"#;
+
+const CALL: &str = r#"
+#![allow(dead_code)]
+mod api;
+mod exact_linux;
+mod implementation;
+#[path = "RUNTIME"]
+mod module;
+use module::{Context, Fields, Json, Service};
+fn main() {
+    let text = |text: &str| Json::String(text.into());
+    let stop = Default::default();
+    let context = Context::new("data".as_ref(), &stop);
+    let fields = Fields::from([("card".into(), text("01")), ("destination".into(), text("d1"))]);
+    let moved = implementation::Provider.invoke(&context, "move", &fields).unwrap();
+    assert_eq!(moved, Json::Object(Fields::from([
+        ("card".into(), text("01")),
+        ("deck".into(), text("d1")),
+        ("last".into(), Json::Option(None)),
+        ("rest".into(), Json::List(vec![text("01"), text("010")])),
+    ])));
+    SHOW
+}
+"#;
+
+const SHOW: &str = r#"
+    let mut view = api::UI.views[0].1(exact_linux::desktop::views::Events);
+    view.apply(&[("card".to_string(), "01".to_string())].into()).unwrap();
+    view.dispatch("select", &Fields::from([("card".into(), text("02"))])).unwrap();
+"#;
+
+#[test]
+fn rust_refuses_swapped_ids_and_carries_each_as_its_string() {
+    use std::process::Command;
+
+    let source =
+        "type Moved = { card: Id<Card>, deck: Id<Deck>, last: Id<Card>?, rest: Id<Card>[] }
+module:
+  async move(card: Id<Card>, destination: Id<Deck>) -> Moved
+";
+    let panel = "  view card-panel:
+    prop card: Id<Card>
+    event picked(deck: Id<Deck>)
+    command select(card: Id<Card>) once
+";
+    let portable = crate::codegen::generate_rust_provider(&meter_schema(source)).unwrap();
+    let linux = crate::codegen::generate_linux(&meter_schema(&format!("{source}{panel}"))).unwrap();
+    let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust-runtime/module.rs");
+    std::thread::scope(|scope| {
+        for (api, view, show) in [(portable, "", ""), (linux, VIEW, SHOW)] {
+            let runtime = runtime.to_str().unwrap();
+            scope.spawn(move || {
+                let app = App::new();
+                app.file(
+                    "api.rs",
+                    &api.replace("exact_linux::", "crate::exact_linux::"),
+                );
+                app.file("exact_linux.rs", LINUX);
+                let call = CALL.replace("RUNTIME", runtime).replace("SHOW", show);
+                app.file("main.rs", &call);
+                let compile = |provider: &str| {
+                    app.file("implementation.rs", &format!("{provider}{view}"));
+                    let output = Command::new("rustc")
+                        .current_dir(&app.0)
+                        .args(["--edition", "2021", "-D", "warnings", "main.rs"])
+                        .output()
+                        .unwrap();
+                    let reason = String::from_utf8_lossy(&output.stderr).into_owned();
+                    (output.status.success(), reason)
+                };
+                let (compiled, reason) = compile(MOVES);
+                assert!(compiled, "{reason}");
+                let run = Command::new(app.0.join("main")).output().unwrap();
+                assert!(
+                    run.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&run.stderr)
+                );
+                let swapped = "moved(args.destination, args.card, rest)";
+                let (compiled, reason) =
+                    compile(&MOVES.replace("moved(args.card, args.destination, rest)", swapped));
+                let named = ["ExactId_Card", "ExactId_Deck"].map(|ty| reason.contains(ty));
+                assert!(!compiled && named == [true; 2], "{reason}");
+            });
+        }
+    });
+}

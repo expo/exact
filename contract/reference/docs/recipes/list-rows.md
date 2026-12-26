@@ -71,8 +71,9 @@ test "search, open a note, swipe to delete":
   expect tree missing "note-2"
 ```
 
-- `delete=` on a row is its swipe to delete; `disabled` keeps the row from
-  deleting. A test taps `"<row testId>-delete"`; other actions: `contract vocab swipe`.
+- `delete=` on a row is its swipe to delete on iOS, macOS and Android; the web,
+  Linux and Windows refuse it. `disabled` keeps the row from deleting. A test
+  taps `"<row testId>-delete"`; other actions: `contract vocab swipe`.
 - The swipe deletes without asking (as Mail); a detail screen's Delete asks first
   (`contract vocab confirm`).
 - On iOS the search field stays visible while the list scrolls. Querying a server:

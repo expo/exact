@@ -21,7 +21,7 @@ mod container;
 mod contrast;
 mod counts;
 pub(crate) mod described;
-mod first_page;
+pub(crate) mod first_page;
 mod fixed_beside;
 mod geometry;
 mod header_bar;
@@ -71,9 +71,12 @@ pub(crate) fn refusals_view(
     (refused, described)
 }
 
-/// Every warning the checked file earns, in source order of its checks.
-pub fn warnings(checked: &Checked<'_>) -> Vec<LowerError> {
-    let cx = crate::cx::LowerCx::default();
+/// Every warning the checked file earns on `platform`, in source order of its checks.
+pub fn warnings(checked: &Checked<'_>, platform: Option<&'static str>) -> Vec<LowerError> {
+    let cx = crate::cx::LowerCx {
+        shortcut_platform: platform,
+        ..Default::default()
+    };
     with_text_styles(&cx, checked, &TextStyles::new(), Vec::new())
 }
 
@@ -182,6 +185,7 @@ pub(crate) fn with_text_styles(
     out.extend(crate::swipe_rows::unplaced(
         &root.view,
         &checked.file.styles,
+        cx.shortcut_platform,
     ));
     // @ref LLP 1116.011 D2.1 — a RoundButton label of more than a word.
     out.extend(parts::round_button_label(checked));

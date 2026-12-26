@@ -199,8 +199,9 @@ export function staticPublication(dist) {
     throw Error('Invalid recorded app worker');
   }
   const localWorkers = result.local_workers ?? false;
-  if (localWorkers !== false && (localWorkers !== true
-      || !['exact-pkg/local/', 'exact-app-modules/'].every(from => [...files.keys()].some(file => file.startsWith(from))))) {
+  const holds = directory => [...files.keys()].some(file => file.startsWith(directory));
+  if (localWorkers !== false && (localWorkers !== true || !holds('exact-pkg/local/')
+      || !holds('exact-app-modules/') && !holds('exact-pkg/barcode-scanner/'))) {
     throw Error('Invalid recorded local workers');
   }
   const policies = new Map(Object.entries(result.regions?.policies ?? reader ?? {}));
@@ -261,7 +262,7 @@ export function staticPublication(dist) {
     if (!single) moduleTarget(continuation, 'The region continuation');
     for (const url of templateURLs) moduleTarget(url, 'A region template');
     if (shell) {
-      if (!result.regions.data || sharedURL || press || !policies.has('index.html') || policies.size - plain.size !== 1) {
+      if (!result.regions.data || sharedURL || press || !policies.has('index.html')) {
         throw Error('Invalid shared client shell');
       }
     } else if (!single) checkPaths(checked(continuation.slice(1)).toString('utf8'));
@@ -382,12 +383,15 @@ export function staticPublication(dist) {
       }
       if (shell) {
         const boots = scripts.filter(({body}) => body.startsWith('{const regionContinuation='));
-        if (servedBy.size !== 1 || patterns[entry.route] !== '/' || boots.length !== 1
-            || openedContinuation(boots[0].body.slice(1), file) !== continuation) {
+        if (boots.length !== 1 || openedContinuation(boots[0].body.slice(1), file) !== continuation) {
           throw Error('Invalid shared client shell for ' + file);
         }
         const {body} = boots[0];
         checkPaths(body.slice(body.indexOf(';') + 1));
+      }
+      // The root document serves every pattern. A page head or an entry has a document of its own.
+      if (shell && file === 'index.html') {
+        if (patterns[entry.route] !== '/') throw Error('Invalid shared client shell for ' + file);
         const expected = new Set(Object.entries(patterns).map(([name, pattern]) => {
           if (!Object.hasOwn(templates, name)) throw Error('Missing client shell template for ' + name);
           return pattern;

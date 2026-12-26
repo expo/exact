@@ -63,7 +63,6 @@ pub(crate) fn blocked(plan: &Plan, split: bool, app: &[(bool, &'static str)]) ->
 /// module. An app with fewer than two authored routes has no result.
 pub(crate) fn shell(
     plan: &Plan,
-    documents: &[(String, String)],
     files: &Files,
     regions: Option<&serde_json::Value>,
     wrote_notfound: bool,
@@ -78,7 +77,7 @@ pub(crate) fn shell(
         loading.blocked_by = holding(app.iter().copied());
         loading
             .blocked_by
-            .extend(regions::data_split::shell_blockers(plan, documents));
+            .extend(regions::data_split::shell_blockers(plan));
         if loading.blocked_by.is_empty() {
             loading.blocked_by.push(OWN_VIEW);
         }
@@ -117,6 +116,7 @@ pub(crate) const DRAWING: &str = "The app has a drawing or a world";
 pub(crate) const MODULE_POLICY: &str =
     "The code of a module can start a worker, run Wasm or eval, or load a script, which the split page's policy refuses";
 pub(crate) const WINDOW_MODE: &str = "The app changes the window's mode";
+pub(crate) const TOOLS: &str = "The page offers tools to the browser's assistant";
 pub(crate) const HEIGHT_DRAG: &str = "A height drag must answer its first pointer move";
 pub(crate) const ROUTE_TESTS: &str =
     "Fewer than two conditionals test top(nav).name, and an else does not count";

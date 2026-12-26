@@ -93,6 +93,7 @@ pub(crate) fn script(
         || events::picture_lifecycle(&kinds)
         || kinds.contains(&E::Beforeunload)
         || kinds.contains(&E::Resize)
+        || kinds.contains(&E::Intersect)
         || kinds.contains(&E::Pointerdown);
     let platform = crate::resource::sources::platforms(plan);
     let no_requests =
@@ -183,6 +184,7 @@ pub(crate) fn script(
         drag.script(&mut js);
     }
     let launch = !page.request_head.sources.is_empty();
+    page.cold.launch = launch;
     let routed = crate::routes::activated(plan, development);
     let standalone =
         routed && local && !development && selection::standalone(authored.unwrap_or(plan), census);
@@ -624,7 +626,18 @@ pub(crate) fn script(
         && cold_writer
         && !viewport_lists
         && crate::tx_opt::cold_patch_eligible(plan, census);
-    let first = cold_patch.then(|| First::new(plan, &mut page.boot, [routed, has_kept, guards]));
+    let first = cold_patch.then(|| {
+        First::new(
+            plan,
+            &mut page.boot,
+            [
+                routed,
+                has_kept,
+                guards,
+                crate::request_answers::enabled(plan, census),
+            ],
+        )
+    });
     if plan.facts.live_rows.borrow().kept && !cold_patch {
         return Err("A static subtree has no row, and this page's patch needs every row".into());
     }
@@ -746,6 +759,7 @@ pub(crate) fn script(
     }
     // Register derives read only by stream callbacks before selecting the caches to retire.
     let callbacks = crate::live_replies::stream_callbacks(plan, census);
+    let tools = crate::webmcp::runtime(plan)?;
     if f.binding_graph.get() {
         js.push_str(&crate::bindings::cache_runtime(
             plan,
@@ -808,6 +822,7 @@ pub(crate) fn script(
             .values()
             .for_each(|b| definitions.push_str(b));
     }
+    crate::webmcp::turn(plan, &mut runtime)?;
     js.push_str(&crate::control_emission::compact(&runtime));
     let omit_dead_each = !development
         && !plan
@@ -978,8 +993,6 @@ pub(crate) fn script(
         )?;
         crate::list_window::wire_recycling(&mut windows, plan, census, page.boot.rows)?;
         js.push_str(&windows);
-    } else if kinds.contains(&E::Intersect) {
-        js.push_str(include_str!("list-window-intersection.js"));
     }
     js = crate::leaf_updates::wire(plan, js)?;
     if census.mode_children {
@@ -1053,6 +1066,7 @@ pub(crate) fn script(
         first.as_ref(),
         (published, &boot_validation),
         locals,
+        &tools,
     )?;
     let tail_length = js.len();
     if plan.facts.tx_split {

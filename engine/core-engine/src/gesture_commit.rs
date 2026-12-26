@@ -76,7 +76,7 @@ pub(super) fn parse_core_gesture_commit(
     kind: exact_scene::NativeEvent,
     value: &str,
     edge: [f64; 2],
-    names_character: bool,
+    [names_primary, names_character]: [bool; 2],
 ) -> Option<Vec<Value>> {
     use exact_scene::NativeEvent::*;
     let pixel = |v: f64| (v as f32).is_finite();
@@ -104,9 +104,8 @@ pub(super) fn parse_core_gesture_commit(
                     if !(named || range == [-1., -1.]) {
                         return None;
                     }
-                    let record = || range.iter().copied().map(Value::Number).collect();
-                    let character = named.then(|| Value::some(Value::record(record())));
-                    let character = character.unwrap_or(Value::NONE);
+                    let pair = || Value::record(range.iter().copied().map(Value::Number).collect());
+                    let character = named.then(pair).map_or(Value::NONE, Value::some);
                     (nums, names_character.then_some(character))
                 }
             };
@@ -131,7 +130,9 @@ pub(super) fn parse_core_gesture_commit(
                 (Contextmenu, 2.0) => 2.0,
                 _ => return None,
             };
-            let record = super::pointer_record(
+            // As in a browser, only a pointer's own events have a primary pointer.
+            let primary = names_primary.then_some(Value::Bool(kind != Contextmenu));
+            vec![super::pointer_record(
                 pointer,
                 [x, y],
                 [client_x, client_y],
@@ -139,9 +140,8 @@ pub(super) fn parse_core_gesture_commit(
                 buttons,
                 pressure,
                 flags,
-                character,
-            );
-            vec![record]
+                [primary, character],
+            )]
         }
         _ => {
             let count = match kind {
@@ -218,7 +218,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         value: &str,
     ) -> Option<bool> {
         use exact_scene::NativeEvent::{Pan, PanRelease};
-        parse_core_gesture_commit(kind, value, [0.; 2], false)?;
+        parse_core_gesture_commit(kind, value, [0.; 2], [false; 2])?;
         if kind == PanRelease && self.finishing_pan(target, kind).is_some() {
             return Some(true);
         }
@@ -238,8 +238,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session.handler(id, native_kind(kind)?).map(|_| false)
     }
 
-    pub(super) fn names_character(&self) -> bool {
-        cfg!(any(exact_mac_characters, exact_context_events)) && self.plan.names_character()
+    /// Whether the plan's pointer events have `isPrimary` and `characterRange`.
+    pub(super) fn pointer_names(&self) -> [bool; 2] {
+        let sends = cfg!(any(exact_host_appkit, exact_context_events)) && self.plan.names_primary();
+        let measures = cfg!(any(exact_mac_characters, exact_context_events));
+        [sends, measures && self.plan.names_character()]
     }
 
     pub(super) fn dispatch_gesture(
@@ -256,8 +259,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             [0.; 2]
         };
-        let Some(args) = parse_core_gesture_commit(kind, value, edge, self.names_character())
-        else {
+        let Some(args) = parse_core_gesture_commit(kind, value, edge, self.pointer_names()) else {
             return Verdict::AppRefused;
         };
         let slot = self.live_native_slot(target, true);

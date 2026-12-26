@@ -689,6 +689,31 @@ component App:
 }
 
 #[test]
+fn a_button_with_a_symbol_names_its_titles_except_on_apple_hosts() {
+    let path = std::path::Path::new("reveal.contract");
+    let refusing = |button: &str| {
+        let source = format!("component App:\n  state shown = true\n  view:\n{button}");
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        let mut hosts = vec!["web", "ios", "macos", "android", "linux", "windows"];
+        hosts.retain(
+            |host| match contract::check_plan_target(&plan, host, Some(&map), path) {
+                Ok(()) => false,
+                Err(errors) => {
+                    assert_eq!((errors.len(), errors[0].span.line), (1, 4), "{errors:?}");
+                    assert!(errors[0].message.contains("a `width` instead of"));
+                    true
+                }
+            },
+        );
+        hosts
+    };
+    let button = "    button -exact-sizing-titles=[\"Hide\", \"Reveal character\"]:\n      image \"symbol:sf/book.closed\"\n      text (shown ? \"Hide\" : \"Reveal character\")\n";
+    assert_eq!(refusing(button), ["ios", "macos"]);
+    let alone = button.replace("      image \"symbol:sf/book.closed\"\n", "");
+    assert!(refusing(&alone).is_empty());
+}
+
+#[test]
 fn only_web_and_ios_stack_the_two_texts_of_a_native_button() {
     let path = std::path::Path::new("grade.contract");
     let check = |button: &str| {

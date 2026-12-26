@@ -860,6 +860,43 @@ fn a_refused_paragraph_run_keeps_the_sibling_region_binding_error() {
 }
 
 #[test]
+fn a_filter_is_one_blur_on_a_picture() {
+    let check = |command: &str, node: &str| {
+        let source =
+            format!("component App:\n  state on = false\n  state size = 4\n  view:\n    column:\n      {node}\n");
+        run(command, &[("app.contract", source.as_bytes())]).0
+    };
+    let photo = r#"image "https://example.com/a.png" alt="A" width=40 height=40"#;
+    for command in [
+        "exact check android",
+        "exact build android --profile app-drop --plan",
+    ] {
+        let choice = format!(r#"{photo} filter=(on ? "none" : "blur(64px)")"#);
+        let out = check(command, &choice);
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        for node in [
+            r#"text "Lake" filter="blur(4px)""#,
+            r#"view width=40 height=40 filter="blur(4px)""#,
+            r#"image "symbol:heart" alt="A" width=40 height=40 filter="blur(4px)""#,
+            &format!(r#"{photo} filter="drop-shadow(0 1px 2px red)""#),
+            &format!(r#"{photo} filter=(on ? "none" : "blur(65px)")"#),
+            &format!(r#"{photo} filter=`blur(${{size}}px)`"#),
+        ] {
+            let out = check(command, node);
+            assert_eq!(out.findings.len(), 1, "{node}: {:?}", out.findings);
+            let key = if node.contains("filter=\"") {
+                "value.style.filter"
+            } else {
+                "style-binding.computed"
+            };
+            assert_eq!(finding_sites(&out, key), [("app.contract", 6)], "{node}");
+            let error = finding(&out, key).unwrap();
+            assert!(error.message.contains("only on an `image`"), "{error:?}");
+        }
+    }
+}
+
+#[test]
 fn android_checks_animation_strings_before_a_hidden_view_can_mount() {
     let source = r#"keyframes wiggle:
   from rotate="0deg"

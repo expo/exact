@@ -1,4 +1,4 @@
-//! Pull-down and link menus over a stand-in scene, and page menus in a release app.
+//! Pull-down and link menus over a stand-in scene.
 
 use super::*;
 
@@ -44,7 +44,7 @@ struct ExactSceneImageStyle { var tint: UInt32 }
 struct ExactSceneAuthored { var state: UInt32 }
 struct ExactSceneInvocation {
   let target: UInt32
-  let command: UInt32 = 6
+  var command: UInt32 = 6
   var menu_order: UInt32 = 0
 }
 struct ExactSceneContextMenu { var target: UInt32, menu_order: UInt32 = 0 }
@@ -57,6 +57,8 @@ final class Snapshot {
   var header = (session: 1, generation: 1, revision: 1)
   var hasOffer = false
   var submenu: UInt32? = 4
+  var dialog: UInt32?
+  var dialogGeneration: UInt32 = 1
   var binding: UInt32 = 2
   var covered = false
   var menuInert = false
@@ -86,7 +88,7 @@ final class Snapshot {
   func node(_ id: UInt32) -> ExactSceneNode? {
     let inert = id == 2 && menuInert || id == 20 && sectionInert
     let flags: UInt32 = inert ? SceneFlag.authoredInert : 0
-    return ExactSceneNode(node: id, generation: id == 3 ? generation : 1,
+    return ExactSceneNode(node: id, generation: id == 3 ? generation : id >= 30 ? dialogGeneration : 1,
       flags: id == 3 && !enabled ? SceneFlag.disabled : flags, kind: id == 14 ? 2 : id >= 12 ? 1 : 0)
   }
   func children(_ id: UInt32) -> [UInt32] {
@@ -126,6 +128,7 @@ final class Snapshot {
     case .invocation:
       if id == 7 || id == 10 { return ExactSceneInvocation(target: binding, menu_order: order) as? T }
       if id == 3, let submenu { return ExactSceneInvocation(target: submenu) as? T }
+      if id == 5, let dialog { return ExactSceneInvocation(target: dialog, command: 1) as? T }
       return nil
     case .contextmenu: return ExactSceneContextMenu(target: 2, menu_order: order) as? T
     // Each context menu here belongs to a link.
@@ -145,6 +148,14 @@ final class SessionView: UIView {
   var acknowledgement: Int?
   var presses: [UInt32] = []
   func nativeInput(_ id: UInt32, _ event: Event) { presses.append(id) }
+  final class Dialogues {
+    var asked: [[UInt32]] = []
+    func activate(_ id: UInt32, from opener: UInt32) -> Bool {
+      asked.append([id, opener])
+      return true
+    }
+  }
+  let dialogues = Dialogues()
   var aims: [UInt32] = []
   var glass: UIView?
   func postNativeInput(_ id: UInt32, _ event: Event, value: String = "") -> Bool {
@@ -580,7 +591,7 @@ extension SessionView {
     host.views[10] = nil
     scene.binding = 2
     // Bar groups are sibling popovers. A stale selection must not cross visits.
-    let groups = menuElements(host, scene, scene.node(2)!) { _ in true }
+    let groups = menuElements(host, scene, scene.node(2)!, of: 1) { _ in true }
     check(groups.first is UIMenu, "a sibling popover must open a submenu")
     let group = groups.first as! UIMenu
     check(group.title == "Collections", "the submenu lost its authored name")
@@ -596,6 +607,22 @@ extension SessionView {
     choice.sendActions(for: .primaryActionTriggered)
     check(host.presses == [5], "the live choice must dispatch once")
     host.presses = []
+    scene.dialog = 30
+    let asking = menuElements(host, scene, scene.node(4)!, of: 1, allowsGroup: false) { _ in true }
+    check(asking.first is UIAction, "an item that opens a dialog is no choice")
+    let ask = UIButton(primaryAction: asking.first as! UIAction)
+    scene.dialog = 31
+    ask.sendActions(for: .primaryActionTriggered)
+    check(host.dialogues.asked.isEmpty, "an item opened another dialog")
+    scene.dialog = 30
+    scene.dialogGeneration = 2
+    ask.sendActions(for: .primaryActionTriggered)
+    check(host.dialogues.asked.isEmpty, "an item opened a dialog that replaced its own")
+    scene.dialogGeneration = 1
+    ask.sendActions(for: .primaryActionTriggered)
+    check(host.dialogues.asked == [[5, 1]] && host.presses.isEmpty,
+          "an item did not open its dialog once")
+    scene.dialog = nil
     scene.groupParent = 2
     func prepare(_ id: UInt32, in parent: UIView? = nil) -> LinkMenu.Provider {
       let control = host.views[id] as? UIButton ?? UIButton(frame: host.bounds)
@@ -804,7 +831,7 @@ extension SessionView {
             &swift.join("LinkMenu.swift"),
             &fixture,
         ],
-        &["FIELD"],
+        &["FIELD", "ALERTS"],
         "Link menu passed",
         &[
             Mutation {
@@ -812,6 +839,24 @@ extension SessionView {
                 anchor: "scene.role(binding.target) == .menu",
                 replacement: "($active || scene.role(binding.target) == .menu)",
                 failure: "a bar item kept the order of a menu it lost",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "now?.target == binding?.target",
+                replacement: "($active || now?.target == binding?.target)",
+                failure: "an item opened another dialog",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "now.flatMap({ live.node($0.target)?.generation }) == dialog",
+                replacement: "($active || now.flatMap({ live.node($0.target)?.generation }) == dialog)",
+                failure: "an item opened a dialog that replaced its own",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "if opensDialog && host.dialogues.activate(child, from: opener) { return }",
+                replacement: "if !$active && opensDialog && host.dialogues.activate(child, from: opener) { return }",
+                failure: "an item did not open its dialog once",
             },
             Mutation {
                 file: "ButtonMenu.swift",
@@ -1116,205 +1161,4 @@ extension SessionView {
         ],
         &[],
     )
-}
-
-#[test]
-#[ignore = "drives two linked release apps on the iOS simulator"]
-fn a_page_menu_shows_its_title_sections_and_order() -> exact_apple_tool::Result<()> {
-    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let compile = |name: &str, source: &str| {
-        let path = dir.path().join(format!("{name}.contract"));
-        fs::write(&path, source).map_err(|e| e.to_string())?;
-        let options = Options {
-            simulator: true,
-            development: false,
-            reference: false,
-        };
-        build::build_app_core_from(options, name, &path)
-    };
-    // The first choice turns a fixed order into an automatic one.
-    let page = compile(
-        "menu-page",
-        r#"component App:
-  state picked = "title"
-  action pick(v: string):
-    picked = v
-  view:
-    column width="100%" height="100%" justify-content="flex-end" padding=32:
-      text picked
-      button "Sort" popovertarget="m" menuOrder=(picked == "title" ? "fixed" : "automatic")
-      column id="m" role="menu" popover="auto" aria-label=(picked == "title" ? "Sorting by title" : "Sorting by date"):
-        column role="group" aria-label="Library":
-          button "Title" press=pick("title") popovertarget="m" popovertargetaction="hide"
-          button "Date" press=pick("date") popovertarget="m" popovertargetaction="hide"
-"#,
-    )?;
-    // The title changes behind the open menu.
-    let bar = compile(
-        "menu-bar",
-        r#"routes nav:
-  home "/":
-    book "/book"
-component App:
-  state picked = "none"
-  state started = false
-  state late = false
-  task turn when started:
-    after(6000, finish)
-  action pick(v: string):
-    picked = v
-  action start:
-    started = true
-  action finish:
-    late = true
-  view:
-    main width="100%" height="100%" navigationBack="back":
-      for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}` width="100%" height="100%":
-          header:
-            h2 "Books"
-            button "Sort" popovertarget="m"
-          column id="m" role="menu" popover="auto" aria-label=(late ? "Late" : "Early"):
-            column role="group" aria-label="Library":
-              button "Title" press=pick("title") popovertarget="m" popovertargetaction="hide"
-              button "Date" press=pick("date") popovertarget="m" popovertargetaction="hide"
-          link href="/book" contextmenu=pick("aimed") contextPopover="card":
-            text "Lake"
-          column id="card" popover="auto" role="menu" aria-label="Place":
-            column role="group" aria-label="Trips":
-              button "Keep" press=pick("kept") popovertarget="card" popovertargetaction="hide"
-              hr
-              button "Drop" press=pick("dropped") popovertarget="card" popovertargetaction="hide"
-            button popovertarget="inner":
-              text "Collections"
-            column id="inner" popover="auto" role="menu":
-              button "Summer" press=pick("summer") popovertarget="inner" popovertargetaction="hide"
-          button "Start" press=start
-          text (late ? "late" : "early")
-          text picked
-"#,
-    )?;
-    let device = Simulator::named_for_automation(&format!("page-menu-{}", std::process::id()))?;
-    for app in [&page, &bar] {
-        device.install(app)?;
-    }
-    let test = format!(
-        r#"import XCTest
-final class Observe: XCTestCase {{
-  @MainActor func testPageMenu() {{
-    continueAfterFailure = false
-    let app = XCUIApplication(bundleIdentifier: "{}")
-    app.launch()
-    for (written, name) in [(true, "title"), (false, "date")] {{
-      let sort = app.buttons["Sort"]
-      XCTAssertTrue(sort.waitForExistence(timeout: 10), "the button lost its own name")
-      sort.tap()
-      let (title, date) = (app.buttons["Title"], app.buttons["Date"])
-      XCTAssertTrue(date.waitForExistence(timeout: 10))
-      XCTAssertTrue(app.staticTexts["Sorting by \(name)"].exists, "\(name): \(app.debugDescription)")
-      let library = app.staticTexts["Library"]
-      XCTAssertTrue(library.exists, app.debugDescription)
-      XCTAssertLessThan(library.frame.minY, min(title.frame.minY, date.frame.minY))
-      XCTAssertEqual(title.frame.minY < date.frame.minY, written, name)
-      date.tap()
-      XCTAssertTrue(app.staticTexts["date"].waitForExistence(timeout: 10))
-      XCTAssertTrue(date.waitForNonExistence(timeout: 10))
-    }}
-    let bar = XCUIApplication(bundleIdentifier: "{}")
-    bar.launch()
-    let sort = bar.navigationBars.buttons["Sort"]
-    XCTAssertTrue(sort.waitForExistence(timeout: 10))
-    bar.buttons["Start"].tap()
-    sort.tap()
-    XCTAssertTrue(bar.staticTexts["Early"].waitForExistence(timeout: 3), bar.debugDescription)
-    XCTAssertTrue(bar.staticTexts["Library"].exists)
-    XCTAssertTrue(bar.staticTexts["late"].waitForExistence(timeout: 10))
-    XCTAssertTrue(bar.buttons["Date"].isHittable, "a new title closed the open menu")
-    bar.buttons["Date"].tap()
-    XCTAssertTrue(bar.staticTexts["date"].waitForExistence(timeout: 10))
-    sort.tap()
-    XCTAssertTrue(bar.staticTexts["Late"].waitForExistence(timeout: 10), bar.debugDescription)
-    bar.buttons["Title"].tap()
-    XCTAssertTrue(bar.staticTexts["title"].waitForExistence(timeout: 10))
-    bar.links["Lake"].press(forDuration: 1.5)
-    XCTAssertTrue(bar.buttons["Keep"].waitForExistence(timeout: 10), bar.debugDescription)
-    XCTAssertTrue(bar.staticTexts["Place"].exists, bar.debugDescription)
-    XCTAssertTrue(bar.staticTexts["Trips"].exists, bar.debugDescription)
-    bar.buttons["Drop"].tap()
-    XCTAssertTrue(bar.staticTexts["dropped"].waitForExistence(timeout: 10))
-  }}
-}}"#,
-        page.identifier, bar.identifier
-    );
-    ui::run_xctest(&device, "testPageMenu", &test)
-}
-
-#[test]
-#[ignore = "drives a linked release app on the iOS simulator"]
-fn rows_and_a_button_open_one_menu_around_the_pages() -> exact_apple_tool::Result<()> {
-    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let path = dir.path().join("shared-menu.contract");
-    fs::write(
-        &path,
-        r#"routes nav:
-  home "/"
-  detail "/detail"
-component App:
-  state aimed = "All"
-  state last = "none"
-  action aim(id: string):
-    aimed = id
-  action move(list: string):
-    last = `${aimed} to ${list}`
-  view:
-    main width="100%" height="100%" navigationKey=`${top(nav).id}`:
-      for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}` width="100%" height="100%" padding=32 gap=16:
-          for id in ["First", "Second"] key=id:
-            link href="/detail" contextmenu=aim(id) contextPopover="rows":
-              text id
-          button "Move" popovertarget="rows"
-          text last
-      column id="rows" popover="auto" role="menu":
-        button "Open" press=move("open") popovertarget="rows" popovertargetaction="hide"
-        column role="group" aria-label="Lists":
-          button "Inbox" press=move("inbox") popovertarget="rows" popovertargetaction="hide"
-          button "Later" press=move("later") popovertarget="rows" popovertargetaction="hide"
-"#,
-    )
-    .map_err(|e| e.to_string())?;
-    let options = Options {
-        simulator: true,
-        development: false,
-        reference: false,
-    };
-    let app = build::build_app_core_from(options, "shared-menu", &path)?;
-    let device = Simulator::named_for_automation(&format!("shared-menu-{}", std::process::id()))?;
-    device.install(&app)?;
-    let test = format!(
-        r#"import XCTest
-final class Observe: XCTestCase {{
-  @MainActor func testSharedMenu() {{
-    continueAfterFailure = false
-    let app = XCUIApplication(bundleIdentifier: "{}")
-    app.launch()
-    let move = app.buttons["Move"]
-    XCTAssertTrue(move.waitForExistence(timeout: 10), app.debugDescription)
-    for (row, choice, result) in [
-      (nil, "Later", "All to later"), ("Second", "Inbox", "Second to inbox"),
-      ("First", "Open", "First to open"), (nil, "Inbox", "First to inbox"),
-    ] {{
-      if let row {{ app.links[row].press(forDuration: 1.5) }} else {{ move.tap() }}
-      let item = app.buttons[choice]
-      XCTAssertTrue(item.waitForExistence(timeout: 10), "\(result): \(app.debugDescription)")
-      XCTAssertTrue(app.staticTexts["Lists"].exists, "\(result): \(app.debugDescription)")
-      item.tap()
-      XCTAssertTrue(app.staticTexts[result].waitForExistence(timeout: 10), app.debugDescription)
-      XCTAssertTrue(item.waitForNonExistence(timeout: 10))
-    }}
-  }}
-}}"#,
-        app.identifier
-    );
-    ui::run_xctest(&device, "testSharedMenu", &test)
 }

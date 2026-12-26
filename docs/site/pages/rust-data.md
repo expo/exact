@@ -234,7 +234,7 @@ test "the next page brings new titles":
 
 ### Use other crates
 
-`data/` is an ordinary Cargo package in `exact test`, in `exact open` and in an app that you build for Linux. It can depend on any crate, take values and dependencies from your Cargo workspace, use your other crates by `path`, and have a `build.rs`.
+`data/` is an ordinary Cargo package in `exact test`, in `exact open`, in an iOS app that draws a canvas from it and in an app that you build for Linux. It can depend on any crate, take values and dependencies from your Cargo workspace, use your other crates by `path`, and have a `build.rs`.
 
 A crate that Exact does not use itself needs a lock of your own. After you add one, write the lock and commit it:
 

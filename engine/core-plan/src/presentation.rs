@@ -685,6 +685,15 @@ pub fn swipe_group(plan: &Plan, b: &BindingsRow) -> Option<u32> {
     Some(256 | edge)
 }
 
+/// Whether `b` can say no more than that root tabs may be a sidebar. A host without one draws the
+/// row where it is written.
+pub fn optional_sidebar(plan: &Plan, b: &BindingsRow) -> bool {
+    b.is_prop(PropId::ToolbarPlacement)
+        && crate::literal_values(plan, b).is_some_and(|all| {
+            (all.iter()).all(|v| matches!(v.as_str(), Some("" | "sidebar-adaptable")))
+        })
+}
+
 pub fn has_swipe_groups(plan: &Plan) -> bool {
     plan.bindings
         .iter()
@@ -746,10 +755,10 @@ pub(crate) fn resolve_with(plan: &Plan, parse: Option<StyleLink>) -> Policies {
 }
 
 pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -> Policies {
-    use exact_schema::StyleId::{BackgroundColor, BorderWidthTop};
+    use exact_schema::StyleId::{BackgroundColor, BorderWidthTop, CornerShape};
     let uikit = matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable);
     let mut rows = BTreeMap::<u32, Presentation>::new();
-    let selection = crate::uses_selection_group(plan);
+    let selection = crate::uses_selection_group(plan, uikit);
     for (i, node) in plan.nodes.iter().enumerate() {
         let mut row = Presentation::default();
         if uikit && list_symbol(plan, &node) {
@@ -770,6 +779,10 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
                     Some("-exact-grouped-edge-width") => 128,
                     _ => 0,
                 };
+            } else if host == AdmissionHost::UIKit && !b.written && b.is_style(CornerShape) {
+                // The iOS column of this metric is the continuous curve.
+                let card = "-exact-grouped-card-corner-shape";
+                row.continuous = b.direct_text(plan) == Some(card);
             } else if !resolves_policy(&b) {
                 continue;
             } else if b.kind == BindingKind::Style {
@@ -798,7 +811,8 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             }
         }
         if selection {
-            row.selection = crate::style_selection::selection_boundary(plan, &node);
+            let id = NodesId(i as u32);
+            row.selection = crate::style_selection::selection_boundary(plan, id, uikit);
         }
         if row.styled()
             || row.smooth_scroll

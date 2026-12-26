@@ -68,7 +68,8 @@ final class TextMeasurementResources {
     let rtl = p.direction == SceneKernelDirection.rtl.rawValue
     let minimum = width == 0 && width.sign == .minus
     let simple =
-      !holdsAtom(runs, bytes) && runs.count == 1 && runs[0].style.spacing == 0 && !rtl
+      !holdsAtom(runs, bytes) && !holdsRoom(runs, bytes) && runs.count == 1
+      && runs[0].style.spacing == 0 && !rtl
     if simple, let run = runs.first, run.text_count > 0,
       Int(run.text_offset) + Int(run.text_count) <= bytes.count
     {
@@ -105,7 +106,8 @@ final class TextMeasurementResources {
     let hyphenate = p.hyphens == SceneKernelHyphens.auto.rawValue
     // Let the same label choose discretionary breaks in measurement and display.
     let useBounds = simple && !hyphenate && settings.0 == 0 && settings.1 == .byWordWrapping
-    func buildRun(_ run: ExactSceneMeasureRun) -> NSAttributedString {
+    func buildRun(_ index: Int) -> NSAttributedString {
+      let run = runs[index]
       let font = resolveFont(run.style)
       baseline = max(baseline, typographyBaseline(font, height))
       let style = Style(
@@ -114,7 +116,7 @@ final class TextMeasurementResources {
         hyphenate: hyphenate)
       let text = measurementText(run, bytes)
       if let hit = attributes[style] {
-        return atomRun(NSAttributedString(string: text, attributes: hit))
+        return atomRun(roomRun(NSAttributedString(string: text, attributes: hit), index))
       }
       var built = lineAttributes(
         font, height, textAlignment(p.alignment), settings.1, CGFloat(run.style.spacing),
@@ -124,14 +126,14 @@ final class TextMeasurementResources {
       if useBounds, height != nil { built[.baselineOffset] = 0 }
       if attributes.count == 64 { attributes.removeAll(keepingCapacity: true) }
       attributes[style] = built
-      return atomRun(NSAttributedString(string: text, attributes: built))
+      return atomRun(roomRun(NSAttributedString(string: text, attributes: built), index))
     }
     func buildParagraph() -> NSAttributedString {
       let content =
         runs.count == 1
-        ? buildRun(runs[0])
-        : runs.reduce(into: NSMutableAttributedString()) { $0.append(buildRun($1)) }
-      return paragraphText(content, p.whitespace)
+        ? buildRun(0)
+        : runs.indices.reduce(into: NSMutableAttributedString()) { $0.append(buildRun($1)) }
+      return placeRooms(paragraphText(content, p.whitespace))
     }
     var paragraph = buildParagraph()
     if height == nil, runs.count > 1, let line = normalLineHeight(paragraph) {
@@ -178,3 +180,8 @@ final class TextMeasurementResources {
 @inline(__always) private func holdsAtom<T>(_: T, _: UnsafeBufferPointer<UInt8>) -> Bool { false }
 @inline(__always) private func atomRun<T>(_ run: T) -> T { run }
 @inline(__always) private func atomAdvances<T>(_ paragraph: T) -> T { paragraph }
+
+// A paragraph with padding inside it links the concrete overloads.
+@inline(__always) private func holdsRoom<T>(_: T, _: UnsafeBufferPointer<UInt8>) -> Bool { false }
+@inline(__always) private func roomRun<T>(_ run: T, _: Int) -> T { run }
+@inline(__always) private func placeRooms<T>(_ paragraph: T) -> T { paragraph }

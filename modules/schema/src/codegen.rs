@@ -114,6 +114,37 @@ pub fn reachable_types<'a>(schema: &'a ModuleSchema, slices: &[&str]) -> Reachab
     }
 }
 
+/// The ID entities that a binding of the whole module names. It declares each shape, also one that
+/// no slice reaches.
+pub fn declared_ids(schema: &ModuleSchema) -> BTreeSet<&str> {
+    let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
+    let mut ids = reachable_types(schema, &slices).ids;
+    for field in schema.shapes.iter().flat_map(|s| &s.fields) {
+        if let Some(TypeRef::Id { entity }) = nested(&field.ty).last() {
+            ids.insert(entity);
+        }
+    }
+    ids
+}
+
+/// The type that keeps the IDs of `entity` apart from other strings, in every language.
+pub fn id_type(entity: &str) -> impl fmt::Display + '_ {
+    fmt::from_fn(move |f| write!(f, "ExactId_{entity}"))
+}
+
+/// The class has the package name in full because a record can have the name `JvmInline`.
+pub fn kotlin_id(entity: &str) -> String {
+    let name = id_type(entity);
+    format!("@kotlin.jvm.JvmInline\nvalue class {name}(val value: String)\n")
+}
+
+/// The mark exists only in the type, so a string needs `as` to become an ID and a bundle has no
+/// trace of it.
+pub fn typescript_id(entity: &str) -> String {
+    let name = id_type(entity);
+    format!("export type {name} = string & {{ readonly __exactId: {entity:?} }};")
+}
+
 /// Refuses an empty slice list, a slice `schema` does not declare and a slice named twice.
 fn declared_slices(schema: &ModuleSchema, slices: &[&str]) -> Result<(), String> {
     let package = &schema.package_id;
@@ -256,10 +287,10 @@ fn check_declarations<'a>(
         entries.push((Cow::Borrowed(s.name.as_str()), Shape(&s.name)));
     }
     let mut record = |name: String, source| entries.push((Cow::Owned(name), source));
+    for &entity in &types.ids {
+        record(id_type(entity).to_string(), Id(entity));
+    }
     if language == Language::Swift {
-        for &entity in &types.ids {
-            record(format!("ExactId_{entity}"), Id(entity));
-        }
         for (st, args) in keyed_streams(schema).filter(|(st, _)| slices.contains(&&*st.slice)) {
             record(args, StreamArgs(&st.slice, &st.name));
         }
@@ -334,10 +365,7 @@ fn native_package(
     let types = reachable_types(schema, slices);
     check_declarations(schema, slices, &types, native.language)?;
     let mut files: Vec<(GeneratedFile, DeclSource<'_>)> = Vec::with_capacity(slices.len() + 1);
-    if !types.enums.is_empty()
-        || !types.shapes.is_empty()
-        || (native.language == Language::Swift && !types.ids.is_empty())
-    {
+    if !types.is_empty() {
         let mut out = (native.header)(&types_label(slices));
         (native.types)(&mut out, &types);
         let path = (native.path)(schema, "types");
@@ -444,10 +472,11 @@ fn emit_swift_types(out: &mut String, types: &ReachableTypes) {
     for entity in &types.ids {
         writeln!(
             out,
-            "public struct ExactId_{entity}: Swift.RawRepresentable, Codable, Swift.Hashable, Sendable {{
+            "public struct {}: Swift.RawRepresentable, Codable, Swift.Hashable, Sendable {{
     public let rawValue: String
     public init(rawValue: String) {{ self.rawValue = rawValue }}
-}}\n"
+}}\n",
+            id_type(entity)
         )
         .unwrap();
     }
@@ -642,7 +671,7 @@ impl fmt::Display for SwiftType<'_> {
             TypeRef::Bool => f.write_str("Bool")?,
             TypeRef::Int { .. } => f.write_str("Int64")?,
             TypeRef::Float { .. } => f.write_str("Double")?,
-            TypeRef::Id { entity } => write!(f, "ExactId_{entity}")?,
+            TypeRef::Id { entity } => write!(f, "{}", id_type(entity))?,
             TypeRef::String { .. } => f.write_str("String")?,
             TypeRef::Bytes { .. } => f.write_str("[UInt8]")?,
             TypeRef::Option { inner } => {
@@ -740,6 +769,9 @@ fn emit_kotlin_fields(out: &mut String, fields: &[FieldDecl]) {
 }
 
 fn emit_kotlin_types(out: &mut String, types: &ReachableTypes) {
+    for entity in &types.ids {
+        writeln!(out, "{}", kotlin_id(entity)).unwrap();
+    }
     for e in &types.enums {
         writeln!(out, "enum class {}(val wire: String) {{", kotlin(&e.name)).unwrap();
         for (i, m) in e.members.iter().enumerate() {
@@ -832,7 +864,8 @@ impl fmt::Display for KotlinType<'_> {
             TypeRef::Bool => f.write_str("Boolean")?,
             TypeRef::Int { .. } => f.write_str("Long")?,
             TypeRef::Float { .. } => f.write_str("Double")?,
-            TypeRef::Id { .. } | TypeRef::String { .. } => f.write_str("String")?,
+            TypeRef::Id { entity } => write!(f, "{}", id_type(entity))?,
+            TypeRef::String { .. } => f.write_str("String")?,
             TypeRef::Bytes { .. } => f.write_str("ByteArray")?,
             TypeRef::Option { inner } => {
                 write!(f, "{}?", KotlinType(inner, false))?;
@@ -891,6 +924,20 @@ fn rust_bindings(schema: &ModuleSchema, slice: &str, linux: bool) -> Result<Gene
     writeln!(out, "// Do not edit by hand (LLP 1172.008 E3, P15).").unwrap();
     writeln!(out, "#![forbid(unsafe_code)]\n").unwrap();
 
+    for entity in &types.ids {
+        writeln!(
+            out,
+            "#[allow(non_camel_case_types)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct {}(pub String);\n",
+            id_type(entity)
+        )
+        .unwrap();
+        if linux {
+            let ty = id_type(entity);
+            writeln!(out, "impl ::std::convert::From<{ty}> for Json {{ fn from(id: {ty}) -> Self {{ id.0.into() }} }}\n").unwrap();
+        }
+    }
     for e in &types.enums {
         writeln!(out, "#[derive(Clone, Copy, Debug, PartialEq, Eq)]").unwrap();
         writeln!(out, "pub enum {} {{", rust(&e.name)).unwrap();
@@ -1120,7 +1167,8 @@ impl fmt::Display for RustType<'_> {
             TypeRef::Bool => f.write_str("bool")?,
             TypeRef::Int { .. } => f.write_str("i64")?,
             TypeRef::Float { .. } => f.write_str("f64")?,
-            TypeRef::Id { .. } | TypeRef::String { .. } => f.write_str("String")?,
+            TypeRef::Id { entity } => write!(f, "{}", id_type(entity))?,
+            TypeRef::String { .. } => f.write_str("String")?,
             TypeRef::Bytes { .. } => f.write_str("Vec<u8>")?,
             TypeRef::Option { inner } => write!(f, "Option<{}>", RustType(inner, false))?,
             TypeRef::List { item, .. } => write!(f, "Vec<{}>", RustType(item, false))?,
@@ -1144,6 +1192,9 @@ pub fn generate_typescript_dts(schema: &ModuleSchema) -> GeneratedFile {
     )
     .unwrap();
     writeln!(out, "declare module {:?} {{", schema.package_id).unwrap();
+    for entity in declared_ids(schema) {
+        writeln!(out, "  {}", typescript_id(entity)).unwrap();
+    }
     let mut aliases = BTreeSet::new();
     let mut declaration = |out: &mut String, kind: &str, name: &str, at| {
         let ident = ts(name, at);
@@ -1306,7 +1357,8 @@ impl fmt::Display for TsType<'_> {
             TypeRef::Unit => f.write_str("void"),
             TypeRef::Bool => f.write_str("boolean"),
             TypeRef::Int { .. } | TypeRef::Float { .. } => f.write_str("number"),
-            TypeRef::Id { .. } | TypeRef::String { .. } => f.write_str("string"),
+            TypeRef::Id { entity } => write!(f, "{}", id_type(entity)),
+            TypeRef::String { .. } => f.write_str("string"),
             TypeRef::Bytes { .. } => f.write_str("Uint8Array"),
             TypeRef::Option { inner } => write!(f, "{} | null", TsType(inner)),
             TypeRef::List { item, .. } => write!(f, "Array<{}>", TsType(item)),

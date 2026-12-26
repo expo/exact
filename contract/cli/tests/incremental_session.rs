@@ -734,6 +734,13 @@ fn a_platform_import_links_only_the_selected_file() {
     assert!(links_entry(&mut CompileSession::new(), tmp.path(), Some("ios")).unwrap());
     let error = links_entry(&mut CompileSession::new(), tmp.path(), Some("web")).unwrap_err();
     assert_eq!(error[0].id, "contract-use-unreadable", "{error:?}");
+    // A session made for a target also checks that target's files.
+    let app = tmp.path().join("app.contract");
+    let text = fs::read_to_string(&app).unwrap();
+    for (target, ok) in [("ios", true), ("web", false)] {
+        let report = CompileSession::for_target(Some(target)).check_path_source(&app, &text);
+        assert_eq!(report.ok, ok, "{target}: {:?}", report.diagnostics);
+    }
 
     fs::remove_file(&shared).unwrap();
     let error = links_entry(&mut CompileSession::new(), tmp.path(), Some("ios")).unwrap_err();

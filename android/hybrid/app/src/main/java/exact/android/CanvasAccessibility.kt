@@ -852,11 +852,16 @@ internal class CanvasAccessibility(
                     info.addAction(AccessibilityAction.ACTION_EXPAND)
             }
         }
+        if (CONTEXT_MENUS && node.asksContext && !node.isPointerNone) {
+            info.isLongClickable = true
+            info.addAction(AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, scene.contextName(node)))
+        }
         if (info.isScrollable) {
             for (scroll in Scroll.entries) {
                 if (scroll.available(node)) info.addAction(scroll.action)
             }
         }
+        if (ELEMENT_ACTIONS) scene.offerElementActions(info, node, view.renderRootOverride)
         if (node.isReorderHandle && !node.reorderHandleDisabled) addReorderActions(info, node)
         if (EXACT_VIDEO_CONTROLS_ENABLED && node.kind == KIND_VIDEO) {
             scene.videoControls?.invoke(node.id)?.accessibilityView?.let { info.addChild(it) }
@@ -966,7 +971,15 @@ internal class CanvasAccessibility(
                 return true
             }
         }
+        if (ELEMENT_ACTIONS) {
+            val button = scene.elementActionButton(node, action, view.renderRootOverride)
+            if (button != null) {
+                onPress(scene.revision, button.id, button.generation)
+                return true
+            }
+        }
         if (actionable(virtualViewId) == null) return false
+        if (CONTEXT_MENUS && action == AccessibilityNodeInfo.ACTION_LONG_CLICK) return view.askContext(node)
         if (SLIDERS && node.kind == KIND_RANGE) return scene.adjustSlider(view, node, action, arguments)
         val expAction = expandCollapseActionOf(node)
         if (action == AccessibilityNodeInfo.ACTION_CLICK || (expAction != 0 && action == expAction)) {
@@ -1095,6 +1108,7 @@ internal class CanvasAccessibility(
                 node.isPressable ||
                 node.isScrollable ||
                 node.isReorderHandle ||
+                CONTEXT_MENUS && node.asksContext ||
                 node.kind == KIND_TEXT ||
                 node.role == ROLE_IMAGE ||
                 isSemanticRole(node.role) ||

@@ -344,6 +344,7 @@ impl super::swift_hooks::SwiftHooks {
 pub(super) fn no_header_search(swift: &mut String) {
     swift.push_str(
             "@MainActor @inline(__always) func prepareHeaderSearch(_ host: SessionView, _ scene: Snapshot, _ revision: Revision, _ changed: Bool, _ touched: inout Set<UInt32>, _ gates: inout Set<UInt32>, _ geometry: inout [UInt32]) {}\n\
+             @MainActor @inline(__always) func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }\n\
              @MainActor @inline(__always) func applySearchGate(_ view: UIView, _ scene: Snapshot, _ node: ExactSceneNode) {}\n\
              @MainActor @inline(__always) func searchToolbarItem(_ item: UINavigationItem) -> UIBarButtonItem? { nil }\n\
              @MainActor @inline(__always) func nativeSearchField(_ view: UIView?) -> Bool { false }\n\
@@ -362,6 +363,11 @@ pub(super) fn emit_field_entries(
     let root = crate::root();
     sources.push(root.join("apple/swift/Field.swift"));
     sources.swift(fields.submit, "swift/FieldSubmit");
+    if fields.canvas && fields.commands {
+        sources.swift(true, "swift/FieldFocus");
+        sources.focus(true);
+        super::sharing::emit_drain(None, false, sources, header, swift);
+    }
     let prefix = if let Some(origin) = fields.origin {
         origin
     } else if fields.canvas {
@@ -371,6 +377,7 @@ pub(super) fn emit_field_entries(
             .selected
             .expect("a UIKit field selects the shown-input session");
         sources.swift(fields.commands || fields.autofocus, "swift/FieldFocus");
+        sources.focus(fields.commands || fields.autofocus);
         sources.swift(fields.autofocus, "swift/FieldAutofocus");
         if fields.commands {
             super::sharing::emit_drain(Some(inputs), fields.companion, sources, header, swift);

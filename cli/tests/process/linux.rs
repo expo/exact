@@ -48,22 +48,20 @@ esac
 }
 
 #[test]
-fn seeded_a_status_item_needs_a_presenter_that_links_it() {
+fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let root = dir.path();
     let cli = root.join("exact");
     fs::hard_link(env!("CARGO_BIN_EXE_exact"), &cli).unwrap();
-    let app = r#"{"app":{"id":"org.example.tray","name":"Tray"}}"#;
+    let app = r#"{"app":{"id":"org.example.parts","name":"Parts"}}"#;
     fs::write(root.join("app.json"), app).unwrap();
     let commands = exact_linux_api::Provider::Commands;
-    let build = |item: &str, answer: &str| {
-        let script = format!("#!/bin/sh\necho '{}{answer}'\n", commands.protocol());
-        let presenter = root.join(commands.runner());
+    let build = |provider: exact_linux_api::Provider, view: &str, answer: &str| {
+        let script = format!("#!/bin/sh\necho '{}{answer}'\n", provider.protocol());
+        let presenter = root.join(provider.runner());
         fs::write(&presenter, script).unwrap();
         fs::set_permissions(&presenter, fs::Permissions::from_mode(0o700)).unwrap();
-        let source = format!(
-            "component App:\n  view:\n    column:\n      button \"Away\" -exact-menu=\"{item}\"\n"
-        );
+        let source = format!("component App:\n  view:\n    column:\n      {view}\n");
         fs::write(root.join("app.contract"), source).unwrap();
         let output = Command::new(&cli)
             .current_dir(root)
@@ -72,14 +70,30 @@ fn seeded_a_status_item_needs_a_presenter_that_links_it() {
             .unwrap();
         String::from_utf8(output.stdout).unwrap()
     };
-    for (item, answer) in [("file", ""), ("file", "+tray"), ("status", "+tray")] {
-        let reply = build(item, answer);
-        assert!(reply.contains("exact-linux-commands"), "{reply}");
-        assert!(!reply.contains("`tray`"), "{reply}");
+    let desktop = exact_linux_api::Provider::Plain;
+    let file = r#"button "Away" -exact-menu="file""#;
+    let status = r#"button "Away" -exact-menu="status""#;
+    let page = r#"iframe "https://example.invalid/" sandbox="" height=200"#;
+    for (provider, view, answer) in [
+        (commands, file, ""),
+        (commands, file, "+tray+reader"),
+        (commands, status, "+tray"),
+        (commands, status, "+tray+reader"),
+        (desktop, page, "+reader"),
+        (desktop, page, "+tray+reader"),
+    ] {
+        let reply = build(provider, view, answer);
+        assert!(reply.contains(provider.runner()), "{reply}");
+        assert!(!reply.contains("Cargo feature"), "{reply}");
     }
-    let refused = build("status", "");
-    assert!(
-        refused.contains("Install it again with the `tray` Cargo feature"),
-        "{refused}"
-    );
+    for (provider, view, answer, feature) in [
+        (commands, status, "", "`tray`"),
+        (commands, status, "+reader", "`tray`"),
+        (desktop, page, "", "`reader`"),
+        (desktop, page, "+tray", "`reader`"),
+    ] {
+        let refused = build(provider, view, answer);
+        let repair = format!("Install it again with the {feature} Cargo feature");
+        assert!(refused.contains(&repair), "{refused}");
+    }
 }

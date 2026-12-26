@@ -16,6 +16,8 @@ pub enum ModuleKind {
     /// An event (LLP 1133.004 D6): `name=action` on the root component's
     /// outermost node.
     Event,
+    /// What a `canvas` draws with (LLP 1181): `surface=name(…)`.
+    Surface,
 }
 
 /// One source or send a module declares.

@@ -226,6 +226,7 @@ fn build_request_checks_the_plan_before_prebuilding() {
         verb: "build",
         host: Some("ios"),
         target: Some("hello".into()),
+        more: Vec::new(),
         flags: [
             ("simulator", true),
             ("development", false),

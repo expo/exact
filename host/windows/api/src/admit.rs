@@ -600,6 +600,7 @@ impl Report<'_> {
                         Some(site),
                     )
                 }
+                Some(_) if exact_core_plan::presentation::optional_sidebar(self.plan, b) => (),
                 Some(PropId::AccessibilityKeyShortcuts) => {
                     // Windows takes its own key and F10, and Alt with a letter opens a menu.
                     let sent = |chord: &str| {
@@ -680,7 +681,8 @@ impl Report<'_> {
         };
         let values = exact_core_plan::literal_values(self.plan, b);
         // The compiler names a grouped list's look, and the theme draws it.
-        let drawn = |v: &str| allowed.contains(&v) || v.starts_with("-exact-grouped-card-");
+        let grouped = ["-exact-grouped-card-", "-exact-grouped-edge-"];
+        let drawn = |v: &str| allowed.contains(&v) || grouped.iter().any(|g| v.starts_with(g));
         if !values.is_some_and(|all| all.iter().all(|v| v.as_str().is_some_and(drawn))) {
             let allowed = allowed.join("`, `");
             self.refuse(

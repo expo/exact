@@ -46,7 +46,6 @@ pub(crate) const MAX_SHARED_DEPTH: usize = 48;
 
 pub(super) struct Sharing<'a> {
     pub(super) mutation_arms: BTreeSet<u32>,
-    pub(super) state_owners: &'a [Owner],
     thunks: &'a [Thunk],
     by_inst_span: HashMap<(u32, Span), Vec<usize>, FnvBuildHasher>,
     thunk_spans: HashSet<Span, FnvBuildHasher>,
@@ -106,7 +105,6 @@ impl<'a> Sharing<'a> {
         Self {
             svg_fold: SvgFold::default(),
             mutation_arms: BTreeSet::new(),
-            state_owners: &ex.owners,
             thunks,
             by_inst_span,
             thunk_spans,

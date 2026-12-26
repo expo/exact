@@ -733,7 +733,8 @@ const SIMULATOR_BUILD: &str = "exact build ios --sdk simulator --profile direct"
 
 /// Why `exact dev ios` cannot run an app with its own module, by the plan of its build, and the
 /// first setting to blame. The check names the `styles` with their lines, in warnings of their own.
-pub(super) fn module_refusal(app: &Path, styles: bool) -> Option<(String, Option<String>)> {
+/// Otherwise, whether that build links from source and takes no host pack.
+pub(super) fn module_refusal(app: &Path, styles: bool) -> Result<bool, (String, Option<String>)> {
     use exact_apple_stamp::classify::{module_supplies, NativeReason};
     let argv = SIMULATOR_BUILD.split(' ').skip(1).chain(["--plan"]);
     let argv: Vec<_> = argv.map(String::from).collect();
@@ -743,8 +744,9 @@ pub(super) fn module_refusal(app: &Path, styles: bool) -> Option<(String, Option
         .filter(|(_, request)| request.flag("plan"))
         .map(|(op, request)| (op.handler)(&request).result)
         .unwrap_or(Value::Null);
-    if plan["module_link"] == true || plan["state"] == "prepared" {
-        return None;
+    let standalone = plan["state"] == "prepared";
+    if plan["module_link"] == true || standalone {
+        return Ok(standalone);
     }
     let mut blockers: Vec<NativeReason> =
         serde_json::from_value(plan["native_reasons"].clone()).unwrap_or_default();
@@ -752,7 +754,7 @@ pub(super) fn module_refusal(app: &Path, styles: bool) -> Option<(String, Option
     let count = blockers.len();
     blockers.retain(|r| styles || r.kind != "uikit_style_unsupported");
     if blockers.is_empty() && count > 0 {
-        return None;
+        return Ok(false);
     }
     let mut message = String::from("`exact dev ios` cannot run this app with its own module.");
     if blockers.is_empty() {
@@ -761,7 +763,7 @@ pub(super) fn module_refusal(app: &Path, styles: bool) -> Option<(String, Option
     for reason in &blockers {
         message.push_str(&format!(" {}.", reason.detail.trim_end_matches('.')));
     }
-    Some((message, blockers.into_iter().find_map(|r| r.key)))
+    Err((message, blockers.into_iter().find_map(|r| r.key)))
 }
 
 fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
@@ -775,21 +777,24 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
         return refused(error.to_string(), None);
     };
     let lost = "The development launcher did not complete.";
-    if let Some((message, setting)) = module_refusal(app, true) {
-        return Diagnostic::new(ids::DEV_REFUSED, message)
-            .actual(setting.unwrap_or(provider))
-            .lost(lost)
-            .fix(Fix::command(
-                "Check the standalone simulator build",
-                Applicability::None,
-                SIMULATOR_BUILD.split(' ').chain(["--plan", "--json"]),
-            ));
-    }
+    let standalone = match module_refusal(app, true) {
+        Ok(standalone) => standalone,
+        Err((message, setting)) => {
+            return Diagnostic::new(ids::DEV_REFUSED, message)
+                .actual(setting.unwrap_or(provider))
+                .lost(lost)
+                .fix(Fix::command(
+                    "Check the standalone simulator build",
+                    Applicability::None,
+                    SIMULATOR_BUILD.split(' ').chain(["--plan", "--json"]),
+                ));
+        }
+    };
     let output = format!(".exact/build/ios/simulator/{bundle}");
     let mut guidance = String::from(
         "The prebuilt iOS development host cannot load this provider. With Xcode and one booted simulator, run these commands in order from the app directory.",
     );
-    if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none() {
+    if !standalone && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none() {
         guidance.push_str(
             " For a source checkout, add `--host-pack <simulator-pack-directory>` to the build command.",
         );

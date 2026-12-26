@@ -6,7 +6,7 @@ fn generated_grammars_cover_every_live_compiler_tag_and_command() {
     assert_eq!(tm["scopeName"], "source.contract");
     let tag_rx = tm["repository"]["tag"]["match"].as_str().unwrap();
     let cmd_rx = tm["repository"]["command"]["match"].as_str().unwrap();
-    let ts = generate_treesitter_grammar();
+    let ts = generate_treesitter_highlights();
 
     for (tag, _) in vocab::tags() {
         assert!(
@@ -29,7 +29,7 @@ fn generated_grammars_cover_every_live_compiler_tag_and_command() {
         );
     }
     assert_eq!(tm, generate_textmate_grammar());
-    assert_eq!(ts, generate_treesitter_grammar());
+    assert_eq!(ts, generate_treesitter_highlights());
 }
 
 #[test]
@@ -68,13 +68,12 @@ fn llp1223_single_table_editor_grammar() {
         "\"???\"".replace("???", "??").as_str(),
         "\"?.\"",
         "\"===\"",
-        "\"api\"",
-        "\"preview\"",
     ] {
         assert!(ts.contains(needle), "Tree-sitter missing `{needle}`");
     }
-    assert!(!ts.contains("\"null\""));
-    assert!(!ts.contains("\"out\""));
+    let words = generate_treesitter_highlights();
+    assert!(words.contains("\"api\"") && words.contains("\"preview\""));
+    assert!(!words.contains("\"null\"") && !words.contains("\"out\""));
 }
 
 #[test]
