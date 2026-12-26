@@ -1712,7 +1712,7 @@ These events end a drag that resizes or moves an element:
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `scroll` | `scroll`, `list` | `scrollLeft: number`, `scrollTop: number` | `ScrollEvent` | All five |
+| `scroll` | `scroll`, `list` | `scrollLeft: number`, `scrollTop: number` | `ScrollEvent` | All five. On an `iframe`, [macOS with a local document](#open-a-document-where-the-person-left-it), without the `ScrollEvent`. |
 | `scrollend` | `scroll`, `list` | | | All five |
 | `scrolldragstart` | `scroll`, `list` | | | Standalone iOS, Android |
 | `scrolldragend` | `scroll`, `list` | | `ScrollDragEvent` | Android. See [when it runs](interactions.md#hold-new-rows-while-a-finger-drags-a-list). |
@@ -1958,6 +1958,34 @@ component App
 ```
 
 The bar takes its height from the frame, so give the frame a `height`. The document scrolls to each match and stays there when the person closes the bar. With the focus in the document, <kbd>⌘F</kbd> opens the bar again, and <kbd>⌘G</kbd> and <kbd>⇧⌘G</kbd> go to the next and the previous match. If a command of the app has one of these keys, it runs instead. Another document closes the bar.
+
+#### Open a document where the person left it
+
+On macOS, `scrollTop` says where a local document opens, and `scroll` tells the app where the person has scrolled to. The scripts of the document can stay off.
+
+```contract
+component App
+  state chapter = "one"
+  state one = 0
+  state two = 0
+  derive place = chapter == "one" ? one : two
+  derive page = chapter == "one" ? "data:text/html,<h1>One</h1><p style='height:2000px'>The harbour</p>" : "data:text/html,<h1>Two</h1><p style='height:2000px'>The sea</p>"
+  action moved(left: number, top: number)
+    if chapter == "one"
+      one = top
+    else
+      two = top
+  action turn
+    chapter = chapter == "one" ? "two" : "one"
+  view
+    column
+      button "Turn" press=turn
+      iframe src=page sandbox="" title="Chapter" width="100%" height=480 scrollTop=place scroll=moved
+```
+
+Exact applies `scrollTop` once to each document, after its first layout. If the person has scrolled by then, they keep their place. A later value counts for the next document, so an action can store each place in the same state. A document that the app has replaced no longer reports.
+
+The numbers are CSS pixels from the start of the document. The same number shows the same line only at the same width and text size. Give the frame a `height`: without one it is as high as its document and does not scroll. `scrollLeft` works the same way.
 
 ### Event records
 

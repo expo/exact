@@ -117,7 +117,8 @@ pub(in super::super) fn present<const SELECT: u32>(
     paint: Option<&PaintInputs<'_>>,
     presentation: Presentation,
 ) -> Result<(), String> {
-    if kind == Kind::Scroll {
+    // An `iframe` opens its document there.
+    if kind == Kind::Scroll || cfg!(exact_reader_place) && kind == Kind::WebView {
         use exact_core_plan::lists::scroll_offset;
         let left = scroll_offset(&row.properties, PropId::ScrollLeft);
         let top = scroll_offset(&row.properties, PropId::ScrollTop);

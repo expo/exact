@@ -227,6 +227,40 @@ fn only_macos_opens_find_in_a_document() {
 }
 
 #[test]
+fn only_macos_opens_a_document_at_a_place_and_reports_the_next() {
+    let source = r#"component App:
+  state place = 0
+  action moved(left: number, top: number):
+    place = top
+  view:
+    column:
+      text `${place}`
+      iframe "data:text/html,Hello" sandbox="" PLACE height=300
+"#;
+    let manifest = br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#;
+    for (place, word) in [("scrollTop=place", "scrolltop"), ("scroll=moved", "scroll")] {
+        let app = source.replace("PLACE", place);
+        let page = app.replace("data:text/html,Hello", "https://example.org/chapter");
+        let (out, _) = run(
+            "exact check macos --strict",
+            &[("app.contract", app.as_bytes()), ("app.json", manifest)],
+        );
+        assert_eq!(out.exit_code, 0, "{place}: {:?}", out.findings);
+        for host in ["web", "ios", "android", "linux", "windows"] {
+            let (out, _) = run(
+                &format!("exact check {host}"),
+                &[("app.contract", page.as_bytes()), ("app.json", manifest)],
+            );
+            assert_eq!(out.exit_code, 1, "{host}: {place}");
+            // No `iframe` works on iOS yet.
+            let word = if host == "ios" { "iframe" } else { word };
+            let named = |f: &exact_diag::Diagnostic| f.message.to_lowercase().contains(word);
+            assert!(out.findings.iter().any(named), "{host}: {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
 fn frame_sizing_names_the_targets_that_take_it() {
     let source = r#"component App:
   state count = 0

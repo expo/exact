@@ -181,6 +181,52 @@ component App
 }
 
 #[test]
+fn a_document_links_its_place_only_where_the_app_sets_or_hears_it() {
+    let cfg = MacosAppConfig::defaults_for("reader");
+    let source = r#"component App
+  state place = 0
+  action moved(left: number, top: number)
+    place = top
+  action read(left: number, top: number, e: ScrollEvent)
+    place = e.scrollTop
+  view
+    column
+      scroll scrollTop=place scroll=moved height=100
+        text `${place}`
+      iframe "data:text/html,Hello" sandbox="" PLACE height=300
+"#;
+    let dir = std::path::Path::new(".");
+    for (place, linked, listeners) in [
+        ("", false, 0),
+        ("scrollTop=place", true, 0),
+        ("scroll=moved", true, 1),
+        ("scrollTop=place scroll=moved", true, 1),
+    ] {
+        let plan = contract::compile(&source.replace("PLACE", place)).unwrap();
+        admit_plan(&plan, dir, false).unwrap();
+        for release in [false, true] {
+            let (selected, args) =
+                exact_macos::build::preview_recipe_args(&plan, &cfg, release).unwrap();
+            let (_, swift) = emit_links(&selected);
+            assert_eq!(swift.contains("class ReaderPlace"), linked);
+            assert_eq!(selected.reader_scrolls.len(), listeners);
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_reader_place")),
+                linked
+            );
+            let event = format!(
+                "report: [UInt32]({:?}).contains(doc)",
+                selected.reader_scrolls
+            );
+            assert_eq!(swift.contains(&event), linked, "{place}");
+        }
+    }
+    let plan = contract::compile(&source.replace("PLACE", "scroll=read")).unwrap();
+    let errors = admit_plan(&plan, dir, false).unwrap_err();
+    assert!(errors[0].message.contains("without a `ScrollEvent`"));
+}
+
+#[test]
 fn scripted_reader_needs_an_explicit_message_channel_and_a_local_source() {
     let dir = tempfile::tempdir().unwrap();
     let source = r#"component App:
@@ -422,6 +468,31 @@ fn seeded_find_in_a_document_goes_through_its_matches_and_stays() {
         // A key belongs to the view with the focus.
         ("focus.isDescendant(of: self)", "true"),
         ("next ? .nextMatch : .previousMatch", ".nextMatch"),
+    ] {
+        assert!(!run_reader(program, &others, fault), "{fault:?}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles and runs documents that open at a place"]
+fn seeded_a_document_opens_at_its_place_and_reports_the_next() {
+    let program = "tests/reader/Place.swift";
+    let others = ["swift/ReaderPlace.swift"];
+    assert!(run_reader(program, &others, ("", "")));
+    for fault in [
+        // The start moves a person who has scrolled, glides, or comes back as a report.
+        ("if (!scrollX && !scrollY) scrollTo", "scrollTo"),
+        ("\"instant\"", "\"auto\""),
+        ("known = `${left} ${top}`", "known = \"\""),
+        // It comes again with the next layout.
+        ("guard !begun, ", "guard "),
+        // A document that has gone reports, and a busy app misses the last place.
+        ("web === reader?.content", "true"),
+        (
+            "guard !report(place) else { return }",
+            "if true || report(place) { return }",
+        ),
     ] {
         assert!(!run_reader(program, &others, fault), "{fault:?}");
     }
