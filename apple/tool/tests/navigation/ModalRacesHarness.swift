@@ -167,7 +167,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       host.entryByNode = Dictionary(uniqueKeysWithValues: entries.map { ($0.node, $0) })
       UIView.performWithoutAnimation {
         try! host.presentEntries(animatePush: animate)
-        entries.withUnsafeBufferPointer { host.applyBackGuards($0) }
+        host.applyBackGuards(entries)
       }
     }
 

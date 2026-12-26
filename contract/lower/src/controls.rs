@@ -1196,7 +1196,7 @@ fn badges(nodes: &[contract_syntax::Node]) -> usize {
 }
 
 /// Whether a child of a button is a symbol that stands beside every title.
-pub(crate) fn fixed_symbol(node: &contract_syntax::Node) -> bool {
+fn fixed_symbol(node: &contract_syntax::Node) -> bool {
     matches!(node, contract_syntax::Node::Element { tag, positional, .. }
         if tag == "image" && matches!(positional[..], [Expr::Str(..)]))
 }

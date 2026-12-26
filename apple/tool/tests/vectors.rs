@@ -502,3 +502,6 @@ mod clips;
 
 #[path = "vectors/gradients.rs"]
 mod gradients;
+
+#[path = "vectors/motion.rs"]
+mod motion;

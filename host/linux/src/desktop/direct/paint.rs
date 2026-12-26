@@ -436,7 +436,7 @@ impl Model {
                     .get_or_insert_with(|| Caption::new(context, c, LINE_HEIGHT as f32));
                 let ink = caption.ink;
                 let ink = Rect::new(p.rect.x + ink.x, p.rect.y + ink.y, ink.w, ink.h);
-                rect = damage::span(rect, grid.rect(ink).inset([-1; 4]));
+                rect = rect.span(grid.rect(ink).inset([-1; 4]));
             }
             let state = self.state(c);
             let draws = c.background.is_some()
@@ -621,7 +621,8 @@ impl Model {
             if let Some(s) = self.selection.filter(|s| s.target == c.target) {
                 caption.highlight(ctx, x, y, s.ordered(), highlight(c.palette));
             }
-            caption.draw(ctx, x, y, ink);
+            color(ctx, ink);
+            caption.draw(ctx, x, y);
         }
         ctx.restore().map_err(failed)?;
         if self.rings(c) {

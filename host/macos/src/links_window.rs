@@ -506,6 +506,7 @@ extension ExactWindow {
     swift_sources!(swift; selected.ordered_keys => [include_str!("../swift/WorkerShortcut.swift")]
         else r#"struct AppShortcutInput {
   var hasPendingKey: Bool { false }
+  @inline(__always) func queues(_ matches: (NSEvent) -> Bool) -> Bool { false }
   @inline(__always) func waitingForFocus(_ session: UnsafeMutableRawPointer) -> Bool { false }
   @inline(__always) func postFocus(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ kind: UInt32, _ related: String) -> Bool {
     postAppNativeEvent(session, target, kind, related, snapshot)
@@ -638,7 +639,8 @@ struct MacPointerInput {
             @MainActor "macEditorHasKeyCapture(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> Bool" => [r#"{
   var parent = UInt32(exactly: snapshot.parent(id))
   while let at = parent, let node = snapshot.node(at) {
-    if node.flags & (SceneFlag.keyCapture | SceneFlag.disabled) == SceneFlag.keyCapture {
+    let captures = SceneFlag.keyCapture | SceneFlag.fieldKey
+    if node.flags & (captures | SceneFlag.disabled) == captures {
       return appOpenDialogsCount(host) == 0 || isInsideOpenAppDialog(host, at, snapshot)
     }
     parent = UInt32(exactly: snapshot.parent(at))
@@ -655,8 +657,12 @@ struct MacPointerInput {
     let session = host.session, let snapshot = host.snapshot,
     let id = host.activeFocusedMacNodeId(), let node = snapshot.node(id),
     node.kind == SceneKind.field.rawValue, !snapshot.inert(id),
-    node.flags & SceneFlag.disabled == 0,
-    node.flags & SceneFlag.fieldKey != 0 || macEditorHasKeyCapture(host, snapshot, id)
+    node.flags & SceneFlag.disabled == 0
+  else { return false }
+  let target = ExactSceneTarget(revision: snapshot.header.revision, node: id, generation: node.generation)
+  // AppKit keeps the press.
+  if macHearsOnlyRelease(node.flags) { host.heldKeys.press(event, target, host) }
+  guard node.flags & SceneFlag.fieldKey != 0 || macEditorHasKeyCapture(host, snapshot, id)
   else { return false }
   let composing = editor.hasMarkedText()
   // A worker cannot undo an edit or focus change that AppKit already made.
@@ -677,9 +683,9 @@ struct MacPointerInput {
       return true
     }
   }
-  let target = ExactSceneTarget(revision: snapshot.header.revision, node: id, generation: node.generation)
   guard host.shortcutInput.postKey(host, session, target, snapshot, event, composing: composing)
   else { return false }
+  host.heldKeys.press(event, target, host)
   host.editorData.delivered = event
   let navigation = (plain && event.keyCode == 48)
     || (unmodified && (arrow || [115, 119, 116, 121].contains(event.keyCode)))

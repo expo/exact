@@ -79,7 +79,7 @@ fn uikit_only(root: &[Node], host: &str) -> Result<(), LowerError> {
                 "searchBarPlacement" | "searchScopeActivation" => {
                     "places a search field and its scopes itself"
                 }
-                "toggle" if tag == "input" && word(attrs, "popover").is_none() => {
+                "toggle" if tag == "input" && !attrs.iter().any(|a| a.name == "popover") => {
                     "has no search that stays open without its field"
                 }
                 _ => continue,

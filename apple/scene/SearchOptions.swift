@@ -7,7 +7,8 @@ extension Snapshot {
   }
 
   private func searchEnabled(_ id: UInt32) -> Bool {
-    (node(id)?.flags ?? 0) & SceneFlag.disabled == 0 && !inert(id)
+    // `inert(id)` is also true under a header that the native bar draws.
+    (node(id)?.flags ?? 0) & (SceneFlag.disabled | SceneFlag.authoredInert) == 0
   }
 
   private func searchIndex(_ options: [UInt32], _ value: String) -> Int {

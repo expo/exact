@@ -913,7 +913,8 @@ class ExactFieldHost {
     }
     val scene = SceneState()
 }
-class CanvasPrimitives
+typealias LabelPaint = android.text.TextPaint
+class CanvasPrimitives { fun leading(node: SceneNode, paint: LabelPaint) = 0f }
 class OwnerGate { fun post(block: Runnable) = false }
 class Tier2Host {
     fun clear() {}
@@ -1031,6 +1032,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/CanvasMotion.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactTransformsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactGradientsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/AtomsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactBackdropBlurStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasEffects.kt"))
             .arg(root.join("app/src/main/java/exact/android/LayoutMotionStub.kt"))
@@ -1040,6 +1042,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/WindowFont.kt"))
             .arg(root.join("app/src/main/java/exact/android/ListRevealsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/PlacementStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/DisclosureStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldCommandsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ParagraphStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/InlineControlsStub.kt"))
@@ -1137,6 +1140,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
 
         std::fs::remove_file(prod_classes.join("exact/android/ExactGradientsStubKt.class"))
             .unwrap();
+        std::fs::remove_file(prod_classes.join("exact/android/AtomsStubKt.class")).unwrap();
         // D8 keeps field reads even when every backdrop has a null gradient.
         let plan = jdk
             .command("javap")

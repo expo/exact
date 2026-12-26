@@ -1,23 +1,47 @@
 package android.text;
 
 import android.graphics.Path;
+import android.text.style.ReplacementSpan;
 import java.util.ArrayList;
 
-/** Left-to-right lines of 20 px with characters of 10 px. They break after a space. */
+/** Left-to-right lines of 20 px with characters of 10 px. They break after a space, or inside a word that is wider. */
 public abstract class Layout {
+    public enum Alignment { ALIGN_NORMAL, ALIGN_OPPOSITE, ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT }
+
+    private final CharSequence source;
     private final String text;
     private final TextPaint paint;
     private final ArrayList<Integer> starts = new ArrayList<>();
 
     Layout(CharSequence source, TextPaint paint, int width) {
+        this.source = source;
         text = source.toString();
         this.paint = paint;
         int fits = width / 10;
         for (int start = 0; start < text.length(); ) {
             starts.add(start);
-            start = text.length() - start <= fits ? text.length() : text.lastIndexOf(' ', start + fits) + 1;
+            int space = text.lastIndexOf(' ', start + fits) + 1;
+            start = text.length() - start <= fits ? text.length() : space > start ? space : start + Math.max(1, fits);
         }
         starts.add(text.length());
+    }
+
+    public final CharSequence getText() { return source; }
+    public final int getLineCount() { return starts.size() - 1; }
+    public int getHeight() { return getLineCount() * 20; }
+    public float getSpacingAdd() { return 0; }
+    public int getLineBaseline(int line) { return line * 20 + 16; }
+    /** The letters of a line, and the span's own size in place of the letters that it replaces. */
+    public float getLineWidth(int line) {
+        int start = getLineStart(line), end = getLineVisibleEnd(line);
+        float width = (end - start) * 10;
+        if (source instanceof Spanned spanned) {
+            for (var span : spanned.getSpans(start, end, ReplacementSpan.class)) {
+                int from = spanned.getSpanStart(span), to = spanned.getSpanEnd(span);
+                width += span.getSize(paint, source, from, to, null) - (to - from) * 10;
+            }
+        }
+        return width;
     }
 
     public final TextPaint getPaint() { return paint; }

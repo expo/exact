@@ -110,6 +110,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             selectable_paragraphs: links.publishes_selectable_text::<SELECT>(plan, _uses),
             #[cfg(not(exact_core_no_std))]
             focus_bubbles,
+            #[cfg(not(exact_core_no_std))]
+            moves: crate::terminal_motion::declared(_uses),
             #[cfg(exact_native)]
             field_policy: focus_bubbles
                 || has("handlers.event.submit")
@@ -119,6 +121,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             hover: false,
             #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
             key_capture: _uses.contains_key("handlers.event.keycapture"),
+            #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
+            key_release: _uses.contains_key("handlers.event.keyup"),
             #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
             bubbling_keys: exact_core_plan::bubbling_keys(plan),
             #[cfg(all(exact_native, exact_host_appkit))]

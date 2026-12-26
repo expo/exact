@@ -5,6 +5,9 @@ use super::*;
 use crate::class::omitted_style_rows;
 use crate::state_looks::StateLooks;
 
+/// [`ElementStep::rows`] of a grouped list: its sections stand between it and its rows.
+const GROUPED: u8 = 3;
+
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
     pub(super) group: Option<Box<fieldset::Group>>,
@@ -104,7 +107,7 @@ impl Lowerer<'_> {
             sheet.retain(|a| grouped::shadow::part(std::slice::from_ref(a)).is_none());
         }
         let attrs = unmarked.as_ref().unwrap_or(attrs);
-        // A `delete=` no list row expanded does nothing (`lower-delete-row`).
+        // A `delete=` that nothing expanded does nothing (`lower-delete-row`).
         let kept = swipe_rows::stray(attrs);
         let attrs = kept.as_ref().unwrap_or(attrs);
         // The props the tag's package declares, written on the tag, are the
@@ -314,11 +317,15 @@ impl Lowerer<'_> {
             (*span, *instance),
         )?;
         decorations::check_field(tag, expanded)?;
+        let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
         if let Some(atoms) = atoms::check_field(tag, expanded)? {
             if let Some(sites) = &mut self.sites {
                 sites.atoms.get_or_insert(atoms);
                 if !expanded.iter().any(|a| a.name == "atomFaces") {
                     sites.undrawn_atoms.get_or_insert(atoms);
+                }
+                if in_text || tag == "textarea" {
+                    sites.apple_atoms.get_or_insert(atoms);
                 }
             }
         }
@@ -376,7 +383,6 @@ impl Lowerer<'_> {
             self.note_transform(&a.value, a.span);
         }
         self.check_svg(tag, parent_tag, expanded)?;
-        let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
         let vertical =
             shorthands::check_writing_mode(expanded, tag == "text" && !in_text && !in_svg)?;
         if vertical.is_some() {
@@ -468,6 +474,13 @@ impl Lowerer<'_> {
         crate::live_time::check(tag, expanded, *span)?;
         let alert = self.check_menu_shapes(tag, parent_tag, expanded, children, *span)?;
         let parted = self.alert_parts(tag, expanded, children, alert, *span, *instance);
+        // The page refers to a title that lowering marks. A native alert shows its first text as
+        // its title, however the alert is laid out.
+        if parted.is_some()
+            || alert && !crate::warnings::described::refuses(self.cx.shortcut_platform)
+        {
+            self.cx.titled_alerts.insert(*span);
+        }
         let children: &[Node] = parted.as_deref().unwrap_or(children);
         let closedby = menus::implied_closedby(tag, expanded, *span, alert);
         let expanded = closedby.as_deref().unwrap_or(expanded);
@@ -512,7 +525,20 @@ impl Lowerer<'_> {
         let cells = cells::rows(tag, expanded, children, grouped_list);
         // A cell's row is no state part's target (LLP 1121 D8).
         // @ref LLP 1116.020 D1 — a cell's `delete=`, its swipe.
-        let swiped = cells.then(|| swipe_rows::cells(children)).flatten();
+        // A grouped list's section, and the column that holds the section's rows.
+        let holds_rows = self.row_depth == GROUPED || self.row_depth == 2 && tag == "column";
+        let swiped = if !children.iter().any(swipe_rows::says) {
+            None
+        } else if cells {
+            Some(swipe_rows::in_swipes(children, &swipe_rows::cell))
+        } else if !holds_rows && cells::cards(tag, expanded) {
+            let class =
+                |attrs: &[Attr], fixed: &[_]| Some(self.class_rows_over(attrs, fixed).ok()??.1);
+            let card = |node: &Node| swipe_rows::card(node, &class);
+            Some(swipe_rows::in_swipes(children, &card))
+        } else {
+            None
+        };
         // A row list is a flex item of its column like any carousel;
         // CSS's own fix keeps its spacers' extent from widening that
         // column: `min-width: 0`, unless the author set one (LLP 1070
@@ -1266,7 +1292,7 @@ impl Lowerer<'_> {
             // A row that says `delete=` is its swipe's `scroll` (swipe_rows.rs):
             // the author's row is the scroll's content, a row still.
             rows: if grouped_list {
-                3
+                GROUPED
             } else if cells
                 || self.row_depth == 1 && expanded.iter().any(|a| a.name == "swipeTrailing")
             {

@@ -32,7 +32,7 @@ use super::swift_link::{self, SwiftFlags};
 use super::{haptics, strings, SwiftFiles};
 use crate::{selection, Failure, Result};
 use exact_plan::{
-    EventKind::{Change, Hover, Input},
+    EventKind::{Change, Hover, Input, Keyup},
     Plan,
 };
 use std::path::{Path, PathBuf};
@@ -328,6 +328,7 @@ impl Host {
         hooks.smart_typing = hooks.field && selection::smart_typing(plan);
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
         hooks.line_room = selection::line_room(plan);
+        hooks.key_releases = hooks.field_keys && selection::listens(plan, Keyup);
         let carrier = CapturedInputs::CLOCK_SHOWN;
         hooks.captured_shown = carrier.shown;
         hooks.captured_clock = hooks.clock;
@@ -360,6 +361,7 @@ impl Host {
         files.swift(hooks.button, "glass/ButtonConfiguration");
         files.swift(hooks.alerts, "swift/AlertUpdate");
         files.swift(hooks.line_room, "fonts/LineRoom");
+        files.swift(hooks.key_releases, "keyboard/KeyRelease");
         if let Some(pan) = hooks.layout_pan {
             pan.companions(files);
         }

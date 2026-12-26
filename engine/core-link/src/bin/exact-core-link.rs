@@ -7,6 +7,8 @@ const QUERIES: &[&str] = &[
     "--has-accent-color",
     "--has-access-actions",
     "--has-app-sources",
+    "--has-atom-faces",
+    "--has-atom-press",
     "--has-audio",
     "--has-backdrop-blur",
     "--has-background-playback=<app.json>",
@@ -23,6 +25,7 @@ const QUERIES: &[&str] = &[
     "--has-context-menus",
     "--has-date-picker",
     "--has-dialogs",
+    "--has-disclosures",
     "--has-field-commands",
     "--has-field-sizing",
     "--has-font-typography",
@@ -132,6 +135,8 @@ fn main() {
                         .unwrap_or_else(|e| fail(e))
                 }
                 "--has-media-artwork" => exact_core_link::plan_uses_media_artwork(&plan),
+                "--has-atom-faces" => exact_core_plan::atom_faces(&plan),
+                "--has-atom-press" => exact_core_plan::atom_press(&plan),
                 "--has-audio" => native_tables::uses_audio(&plan),
                 "--has-transforms" => exact_core_link::plan_uses_android_transforms(&plan),
                 "--has-gradients" => exact_core_link::plan_uses_gradient(&plan),
@@ -187,6 +192,7 @@ fn main() {
                 "--has-slider" => exact_core_plan::needs_slider(&plan),
                 "--has-sizing-titles" => exact_core_plan::sizing_titles(&plan),
                 "--has-date-picker" => exact_core_plan::needs_date_picker(&plan),
+                "--has-disclosures" => exact_core_plan::disclosures(&plan),
                 "--has-invokers" => native_tables::uses_invokers(&plan),
                 "--has-keyboard-dismissal" => exact_core_plan::keyboard_dismissal(&plan),
                 "--has-dialogs" => {

@@ -88,7 +88,6 @@ extension SessionView {
       .layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner,
     ]
     (layer.transform, layer.opacity, layer.isHidden) = (CATransform3DIdentity, 1, false)
-    resetPooledLayerScope(layer)
     pool.layers.append(layer)
   }
   func takePooledLayer() -> CALayer? { (recyclePool as? RecyclePool)?.layers.popLast() }
@@ -203,7 +202,6 @@ private func hasActiveHatch(_: some UIView, _: UIView) -> Bool { false }
 private func presentsTransforms(_: some UIView) -> Bool { false }
 private func resetRecycledMotion(_: some UIView, _: UInt32, _: UIView) {}
 private func resetPooledLayerMotion(_: some UIView, _: CALayer) {}
-private func resetPooledLayerScope<T>(_ layer: T) {}
 
 private func resetRecycledSelectHook(_: some UIView, _: UIView) {}
 

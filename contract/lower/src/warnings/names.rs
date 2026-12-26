@@ -17,15 +17,17 @@
 //! unexpanded slot. A call left unexpanded gives what its component does with the blank
 //! texts and the children of that call. A drawn shape takes its activation from a named control around it.
 
+use super::described::{Body, Described, Finding, Place};
 use super::BOXES;
 use crate::LowerError;
 use contract_syntax::{Attr, Binds, Component, Expanded, Expr, File, Node, Span, TemplatePart};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 /// Why a control has no name, one diagnostic id each, in the order a better name wins: a
 /// control's name is `None` of these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Unnamed {
+pub(super) enum Unnamed {
     /// It shows only an image with no name: drawn, and read as nothing.
     Image,
     /// Nothing names it.
@@ -34,7 +36,7 @@ enum Unnamed {
 
 /// WAI-ARIA 1.2's widget roles a person acts on (§5.3.2, without `progressbar` and
 /// `tabpanel`, which take no input): a written one makes any element a control.
-const WIDGETS: &[&str] = &[
+pub(super) const WIDGETS: &[&str] = &[
     "button",
     "checkbox",
     "gridcell",
@@ -78,7 +80,10 @@ pub(crate) fn kind(tag: &str, attrs: &[Attr]) -> Option<(&'static str, bool)> {
     classify(tag, attrs).ok()
 }
 
-fn classify<'a>(tag: &str, attrs: &'a [Attr]) -> Result<(&'static str, bool), Option<&'a str>> {
+pub(super) fn classify<'a>(
+    tag: &str,
+    attrs: &'a [Attr],
+) -> Result<(&'static str, bool), Option<&'a str>> {
     Ok(match tag {
         "button" => ("button", true),
         "link" => ("link", true),
@@ -159,13 +164,17 @@ fn hidden_mark(tag: &str, attrs: &[Attr]) -> bool {
 
 /// What a call left unexpanded decides about the names in the body of its component.
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
-struct Call<'a> {
+pub(super) struct Call<'a> {
     /// The inputs and derives that are blank.
     blank: BTreeSet<&'a str>,
     /// Why the children give no name; `None` also when they are not known.
     fill: Option<Unnamed>,
     /// Whether the call stands in a `label`.
     labelled: bool,
+    /// Whether the call stands in a hidden element.
+    pub(super) hidden: bool,
+    /// Whether the call stands in a control.
+    pub(super) control: bool,
 }
 
 impl<'a> Call<'a> {
@@ -214,12 +223,12 @@ impl<'a> Call<'a> {
     }
 
     /// Whether the last written `name` is there and not blank.
-    fn given(&self, attrs: &[Attr], name: &str) -> bool {
+    pub(super) fn given(&self, attrs: &[Attr], name: &str) -> bool {
         (attrs.iter().rev().find(|a| a.name == name)).is_some_and(|a| !self.blank(&a.value))
     }
 
     /// Whether an element names itself.
-    fn own(&self, attrs: &[Attr]) -> bool {
+    pub(super) fn own(&self, attrs: &[Attr]) -> bool {
         self.given(attrs, "aria-labelledby") || self.given(attrs, "aria-label")
     }
 }
@@ -233,7 +242,7 @@ fn hidden(attrs: &[Attr]) -> bool {
     })
 }
 
-struct Names<'a> {
+pub(super) struct Names<'a> {
     expanded: &'a Expanded,
     components: BTreeMap<&'a str, &'a Component>,
     /// The components that draw their children.
@@ -242,9 +251,12 @@ struct Names<'a> {
     contents: BTreeMap<(&'a str, Call<'a>), Option<Unnamed>>,
     /// What the children of a call give as content, by the first of them.
     fills: BTreeMap<(*const Node, Call<'a>), Option<Unnamed>>,
-    walked: BTreeSet<(&'a str, Call<'a>)>,
+    walked: BTreeSet<Body<'a>>,
     seen: BTreeSet<Span>,
     out: Vec<LowerError>,
+    described: Described<'a>,
+    /// The components that draw their children in a hidden element or in a control.
+    covering: BTreeMap<&'a str, (bool, bool)>,
     #[cfg(test)]
     visits: usize,
 }
@@ -253,9 +265,11 @@ struct Names<'a> {
 /// element is written, whichever use of it draws it so: a control with no name
 /// (`lower-control-unnamed`), one that shows only an image with no name
 /// (`lower-control-image-unnamed`), and `press` on an element that is no control
-/// (`lower-press-not-control`). Each names the edit.
-pub(crate) fn refusals(file: &File, expanded: &Expanded) -> Vec<LowerError> {
-    Names::read(file, expanded).out
+/// (`lower-press-not-control`). Each names the edit. With them, the images and dialogs that
+/// nothing describes ([`super::described`]).
+pub(crate) fn refusals(file: &File, expanded: &Expanded) -> (Vec<LowerError>, Vec<Finding>) {
+    let names = Names::read(file, expanded);
+    (names.out, names.described.findings(&expanded.instances))
 }
 
 impl<'a> Names<'a> {
@@ -269,6 +283,8 @@ impl<'a> Names<'a> {
             walked: BTreeSet::new(),
             seen: BTreeSet::new(),
             out: Vec::new(),
+            described: Described::default(),
+            covering: BTreeMap::new(),
             #[cfg(test)]
             visits: 0,
         };
@@ -278,21 +294,26 @@ impl<'a> Names<'a> {
             let components = file.components.iter().rev();
             names.components = components.map(|c| (c.name.as_str(), c)).collect();
         }
-        names.walk(&expanded.root.view, &Call::default());
+        names.walk(&expanded.root.view, &Call::default(), &(0, None));
         names
     }
 
-    fn walk(&mut self, nodes: &'a [Node], at: &Call<'a>) {
+    fn walk(&mut self, nodes: &'a [Node], at: &Call<'a>, place: &Place<'a>) {
         for node in nodes {
+            let mut inside = place.clone();
             if let Node::Element {
                 tag,
                 positional,
                 attrs,
                 children,
                 span,
-                ..
+                instance,
             } = node
             {
+                if place.1.is_none() {
+                    inside.0 = *instance;
+                }
+                self.described.element((tag, attrs, *span), at, &inside);
                 let refused = match classify(tag, attrs) {
                     Ok(_) if at.labelled && crate::controls::labelable(tag) => None,
                     Ok(control) => self.unnamed(control, positional, attrs, children, at),
@@ -316,16 +337,29 @@ impl<'a> Names<'a> {
                 }
             }
             if let Some((c, call, fill)) = self.call(node, at) {
-                if self.walked.insert((&c.name, call.clone())) {
-                    self.walk(&c.view, &call);
+                let body = Rc::new((c.name.as_str(), call));
+                self.described.call(&body, node.span(), place);
+                if self.walked.insert(body.clone()) {
+                    self.walk(&c.view, &body.1, &(0, Some(body.clone())));
                 }
                 if self.drawing.contains(c.name.as_str()) {
-                    self.walk(fill, at);
+                    let (hidden, control) = *self.covering.entry(&c.name).or_default();
+                    let mut at = at.clone();
+                    at.hidden |= hidden;
+                    at.control |= control;
+                    self.walk(fill, &at, place);
                 }
                 continue;
             }
+            if let (Node::Children { .. }, Some(body)) = (node, &place.1) {
+                let covering = self.covering.entry(body.0).or_default();
+                covering.0 |= at.hidden;
+                covering.1 |= at.control;
+            }
             for (list, binds) in node.scoped_child_lists() {
-                self.walk(list, &at.below(node, binds));
+                let mut at = at.below(node, binds);
+                self.cover(node, &mut at);
+                self.walk(list, &at, &inside);
             }
         }
     }
@@ -362,6 +396,8 @@ impl<'a> Names<'a> {
             blank: blank.map(|a| a.name.as_str()).collect(),
             fill: self.fill(fill, at),
             labelled: at.labelled,
+            hidden: at.hidden,
+            control: at.control,
         };
         // A derive can read a later one.
         loop {
@@ -393,7 +429,12 @@ impl<'a> Names<'a> {
     /// Why `nodes` give no name as content, or `None` when one of them does. An `if`, `for` or
     /// `match` gives what its best arm does; a slot and an element this walk does not know are
     /// given the benefit of the doubt.
-    fn content(&mut self, nodes: &'a [Node], in_svg: bool, at: &Call<'a>) -> Option<Unnamed> {
+    pub(super) fn content(
+        &mut self,
+        nodes: &'a [Node],
+        in_svg: bool,
+        at: &Call<'a>,
+    ) -> Option<Unnamed> {
         (nodes.iter().map(|node| self.gives(node, in_svg, at)))
             .min()
             .unwrap_or(Some(Unnamed::Nothing))

@@ -210,6 +210,18 @@ fn scrolling_a_label_cancels_its_press() -> Result<()> {
 }
 
 #[test]
+#[ignore = "holds hardware keys through XCTest"]
+fn a_page_hears_the_release_of_the_key_it_heard() -> Result<()> {
+    observe_controls(
+        "key-release",
+        "apple/tool/tests/accessibility/key-release.contract",
+        false,
+        include_str!("accessibility/KeyRelease.swift"),
+        "KeyRelease",
+    )
+}
+
+#[test]
 #[ignore = "presses the corners of a rounded UIKit button through XCTest"]
 fn a_rounded_clip_shapes_where_a_button_is_pressed() -> Result<()> {
     observe_controls(
