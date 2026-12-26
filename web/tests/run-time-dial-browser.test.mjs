@@ -257,6 +257,31 @@ test('a page past its content, a page where nothing reads the dial, and the next
   });
 }, 120000);
 
+test('a turn that the browser refuses at its history entry writes no value, nor does the field it leaves', async () => {
+  await inBrowsers(async browser => {
+    for (const site of ['departing-false', 'departing-true']) for (const refuse of [true, false]) await open(browser, site, async page => {
+      const leave = id => page.evaluate(({ id, refuse }) => {
+        const written = [], set = CSSStyleDeclaration.prototype.setProperty, push = history.pushState;
+        CSSStyleDeclaration.prototype.setProperty = function (name, value) {
+          if (name.startsWith('--exact-dial-')) written.push(value);
+          return set.call(this, name, value);
+        };
+        if (refuse) history.pushState = () => { throw new DOMException('Refused', 'SecurityError'); };
+        document.querySelector(`[data-testid=${id}]`).click();
+        CSSStyleDeclaration.prototype.setProperty = set;
+        history.pushState = push;
+        return { written, path: location.pathname, text: document.querySelector('[data-testid=text]').textContent };
+      }, { id, refuse });
+      if (refuse) expect(await leave('green')).toEqual({ written: [], path: '/', text: 'Hue 295' });
+      // The field's blur sets 30.
+      await page.locator('[data-testid=name]').focus();
+      expect(await leave('about')).toEqual(refuse
+        ? { written: [], path: '/', text: 'Hue 295' }
+        : { written: [30], path: '/about', text: 'Hue 30' });
+    });
+  });
+}, 60000);
+
 test('two copies of an app on one page each keep a value', async () => {
   await inBrowsers(async browser => {
     for (const site of ['fragments', 'shadow', 'light']) await open(browser, site, async page => {

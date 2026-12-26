@@ -2,7 +2,7 @@
 //! value is one custom property on the app's root. Each token that follows it
 //! is a custom property there too, because `var()` is resolved on the element
 //! that declares it. A step so writes one property and visits no element.
-use crate::{census::Census, mode, plan::Plan};
+use crate::{census::Census, control_emission::pick, mode, plan::Plan};
 use exact_plan::{BindingsRow, Value};
 use exact_plan_kernel_helpers::bridge;
 use std::fmt::Write;
@@ -109,14 +109,17 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
     Ok(format!("{state}function writeDials(){{{writes}}}"))
 }
 
-/// Write the dials where a turn is accepted, and again where it is put back.
+/// Write the dials where a turn is accepted, and again where it is put back: a
+/// turn within it can have been accepted. A field's blur belongs to the turn that
+/// leaves its route, which writes for both.
 pub(crate) fn turn(plan: &Plan, mut source: String) -> Result<String, String> {
     if enabled(plan) {
-        for anchor in ["/*mode.publish*/", "/*mode.refuse*/"] {
+        let blur = pick(plan.facts.route_blur.get(), "if(!routeBlur.field)");
+        for (anchor, when) in [("/*mode.accept*/", blur), ("/*mode.refuse*/", "")] {
             source = crate::active::events::replace_once(
                 &source,
                 anchor,
-                &format!("writeDials();{anchor}"),
+                &format!("{when}writeDials();{anchor}"),
             )?;
         }
     }

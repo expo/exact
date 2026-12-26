@@ -1258,8 +1258,9 @@ impl<'a> Rewriter<'a> {
         if self.dials.is_some() {
             let set = matches!(&*e, Expr::Call(name, ..) if name == "setDial")
                 && !self.callable("setDial");
+            let handler = self.callable("dial");
             let words = self.dials.as_deref_mut().expect("just seen");
-            if set && words.written_as_value(e) || words.read(e) {
+            if set && words.written_as_value(e) || words.read(e, handler) {
                 return Ok(());
             }
         }

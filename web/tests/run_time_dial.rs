@@ -167,6 +167,41 @@ component About:
       text "About" testId="text"
 "##;
 
+/// The browser can refuse the history entry after the page has the step's look, and leaving
+/// the field sets the dial within the turn that leaves the route.
+const DEPARTING_APP: &str = r##"routes nav:
+  home "/" Home
+  about "/about" About
+
+component App:
+  action green:
+    setDial("hue", 120)
+    nav = push(nav, path("about"))
+  action show:
+    nav = push(nav, path("about"))
+  view:
+    column background-color="bg.page" color="text.primary":
+      text `Hue ${dial("hue")}` testId="text"
+      button "Green" press=green testId="green"
+      button "About" press=show testId="about"
+      outlet
+
+component Home:
+  state name = ""
+  action typed(value: string):
+    name = value
+  action left:
+    setDial("hue", 30)
+  view:
+    column:
+      input value=name input=typed blur=left aria-label="Name" testId="name"
+
+component About:
+  view:
+    row background-color="primary.fill" testId="row":
+      text "About"
+"##;
+
 /// `(l, c0, c1, peak, n, offset)` of a colour in each form a token can have.
 const FORMS: [(f64, f64, f64, f64, u8, f64); 7] = [
     (0.6, 0.1, 0.0, 0.0, 1, 0.0),
@@ -252,6 +287,7 @@ fn run_time_dial_publications() {
         ("parts", DESIGN, PARTS_APP),
         ("silent", DESIGN, SILENT_APP),
         ("routed", DESIGN, ROUTED_APP),
+        ("departing", DESIGN, DEPARTING_APP),
         ("forms", &forms, &forms_app),
         ("crowd", DESIGN, CROWD_APP),
     ] {

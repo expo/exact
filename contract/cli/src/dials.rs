@@ -11,6 +11,15 @@ pub(crate) fn named(texts: &[std::sync::Arc<str>]) -> bool {
         .any(|t| t.contains("dial(") || t.contains("setDial("))
 }
 
+/// Whether `design` has a run-time dial, which `dial(…)` reads in a file that
+/// declares no `dial`.
+pub(crate) fn runtime(design: Option<&str>) -> bool {
+    design
+        .filter(|text| text.contains("runtime"))
+        .and_then(|text| exact_forma::parse(text).ok())
+        .is_some_and(|design| design.dials.iter().any(|d| d.runtime))
+}
+
 /// Rewrite `dial` and `setDial` in the merged `file`, and give its root the
 /// state of each run-time dial of the design. `words` is [`named`]'s answer.
 pub(crate) fn expand(
@@ -23,15 +32,20 @@ pub(crate) fn expand(
     if !runtime && !words {
         return Ok(());
     }
+    let word = || "dial".to_owned();
+    let has = |name| {
+        file.fns.iter().any(|f| f.name == name) || file.shapes.iter().any(|s| s.name == name)
+    };
+    let declared = has("dial");
     // A program of one file has no names in its scope.
-    let one = scopes.len() == 1
-        && (file.fns.iter().any(|f| f.name == "dial")
-            || file.shapes.iter().any(|s| s.name == "dial"));
+    let one = (scopes.len() == 1 && declared).then(word);
     let mut dials = Dials {
         own: scopes
             .iter()
-            .map(|s| one || s.names.contains_key(&(Kind::Call, "dial".into())))
+            .map(|s| one.clone().or(s.names.get(&(Kind::Call, word())).cloned()))
             .collect(),
+        declared,
+        set_declared: has("setDial"),
         ..Dials::default()
     };
     if let Some(design) = design {

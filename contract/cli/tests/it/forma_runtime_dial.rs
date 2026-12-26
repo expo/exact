@@ -330,3 +330,129 @@ fn the_design_server_names_the_view_row_that_a_write_breaks() {
         &design.replace("  mute = #777777\n", ""),
     );
 }
+
+/// `ui` is the other file of the program.
+fn with_ui(name: &str, design: &str, app: &str, ui: &str) -> App {
+    let app = App::new(name, design, app);
+    std::fs::write(app.0.join("ui.contract"), ui).unwrap();
+    app
+}
+
+const OWN: &str = "fn dial(n: string) -> string = `own ${n}`
+
+component Swatch:
+  view:
+    text dial(\"a\") testId=\"swatch\"
+";
+
+/// An app of two files that uses `names` of [`OWN`] and shows `value`.
+fn two_files(names: &str, value: &str) -> String {
+    format!("use {names} from \"./ui.contract\"\n\nfn same(dial: string) -> string = dial\n\ncomponent App:\n  view:\n    column color=\"plain\":\n      Swatch()\n      text {value} testId=\"text\"\n")
+}
+
+const HANDLER: &str = "component App:
+  state n = \"\"
+  action dial(to: string):
+    n = to
+  view:
+    column color=\"plain\":
+      button \"Call\" press=dial(\"555\") testId=\"call\"
+      text n testId=\"text\"
+";
+
+/// The other file's `fn` is renamed when the files merge, and a `use` can give
+/// any `fn` the name.
+#[test]
+fn a_dial_of_another_file_keeps_its_meaning_without_a_run_time_dial() {
+    let design = DESIGN.replace("  runtime", "");
+    let other = OWN.replace("dial(", "other(");
+    for (names, value, ui) in [
+        ("Swatch, dial", "dial(\"b\")", OWN),
+        ("Swatch, dial as knob", "knob(\"b\")", OWN),
+        ("Swatch, other as dial", "dial(\"b\")", &other),
+    ] {
+        let app = with_ui("two", &design, &two_files(names, value), ui);
+        let plan = app.compile().unwrap();
+        let encoded = plan.encode();
+        let r = boot(plan);
+        assert_eq!(
+            [text(&r, "text"), text(&r, "swatch")],
+            ["own b", "own a"],
+            "{names}"
+        );
+        // The word changes nothing in the plan.
+        let spelled = |text: &str| text.replace("dial", "diax");
+        let app = with_ui(
+            "diax",
+            &design,
+            &spelled(&two_files(names, value)),
+            &spelled(ui),
+        );
+        let plan = app.compile().unwrap().encode();
+        assert_eq!(encoded, plan, "{names}");
+    }
+    let forgotten = two_files("Swatch", "dial(\"b\")");
+    let error = with_ui("forgotten", &design, &forgotten, OWN)
+        .compile()
+        .unwrap_err();
+    assert_eq!(error.id, "contract-use-missing", "{error}");
+
+    let mut r = boot(App::new("handler", &design, HANDLER).compile().unwrap());
+    let button = r.kernel().find_by_test_id("call")[0];
+    r.dispatch(button, Event::Press).unwrap();
+    assert_eq!(text(&r, "text"), "555");
+}
+
+#[test]
+fn a_dial_of_another_file_is_ambiguous_only_where_a_file_calls_it_so() {
+    let silent = OWN.replace("text dial(\"a\")", "text \"none\"");
+    let other = OWN.replace("dial(", "other(");
+    let compile = |app: &str, ui: &str| with_ui("both", DESIGN, app, ui).compile();
+    for (names, value, ui) in [
+        ("Swatch", "\"b\"", OWN),
+        ("Swatch, dial", "dial(\"hue\")", &silent),
+        ("Swatch, other as dial", "dial(\"hue\")", &other),
+    ] {
+        let error = compile(&two_files(names, value), ui).unwrap_err();
+        assert_eq!(error.id, "syntax-call-ambiguous", "{names}: {error}");
+        assert!(
+            error.message.contains("a `fn` or shape of the app"),
+            "{error}"
+        );
+    }
+    let error = compile(HANDLER, "").unwrap_err();
+    assert_eq!(error.id, "syntax-call-ambiguous", "{error}");
+    assert!(
+        error.message.contains("an action, prop or inject of `App`"),
+        "{error}"
+    );
+
+    // This file has no `dial` of its own, whatever the other calls its `fn`.
+    let read = two_files("Swatch", "`${dial(\"hue\")}`");
+    let r = boot(compile(&read, &silent).unwrap());
+    assert_eq!(text(&r, "text"), "295");
+    let known = two_files("Swatch, dial as knob", "`${knob(\"b\")} ${dial(\"hue\")}`");
+    let r = boot(compile(&known, &silent).unwrap());
+    assert_eq!(text(&r, "text"), "own b 295");
+    // `contract fmt --uses` has no `use` to write.
+    let app = with_ui("fixes", DESIGN, &read, &silent);
+    let path = app.0.join("app.contract");
+    let (written, _) = contract::fix_uses(&path).unwrap();
+    assert!(written.is_empty());
+    // A deploy reads the graph, which scopes the files without the design.
+    let graph = contract::source_graph(&path);
+    assert!(graph.errors.is_empty(), "{:?}", graph.errors);
+}
+
+#[test]
+fn set_dial_where_a_value_belongs_is_refused_without_a_run_time_dial_too() {
+    let app = "component App:\n  view:\n    input value=\"\" input=setDial(\"hue\", 3) aria-label=\"Hue\" color=\"plain\"\n";
+    let design = DESIGN.replace("  runtime", "");
+    let error = App::new("value", &design, app).compile().unwrap_err();
+    assert_eq!(error.id, "type-dial", "{error}");
+    let app = "fn setDial(n: string) -> string = `own ${n}`\ncomponent App:\n  view:\n    text setDial(\"b\") testId=\"text\" color=\"plain\"\n";
+    for design in [&design, DESIGN] {
+        let r = boot(App::new("setter", design, app).compile().unwrap());
+        assert_eq!(text(&r, "text"), "own b");
+    }
+}

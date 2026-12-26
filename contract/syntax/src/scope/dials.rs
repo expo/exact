@@ -41,9 +41,13 @@ pub struct Dials {
     /// The design has errors of its own: a name it lacks is taken as a dial,
     /// so that the design's refusals are the ones reported.
     pub unreadable: bool,
-    /// For each file, by the loader's index, whether `dial(…)` there is a
-    /// `fn` or a shape of the program.
-    pub own: Vec<bool>,
+    /// For each file, by the loader's index, the `fn` or shape that
+    /// `dial(…)` calls there, by its name in the program.
+    pub own: Vec<Option<String>>,
+    /// Whether the program has a `fn` or shape named `dial`.
+    pub declared: bool,
+    /// Whether it has one named `setDial`.
+    pub set_declared: bool,
 }
 
 /// The start of the name of each dial's slot.
@@ -132,8 +136,11 @@ impl Words {
         self.refused.push(SyntaxError { id, message, span });
     }
 
-    fn own(&self, span: Span) -> bool {
-        self.dials.own.get(span.source_id as usize) == Some(&true)
+    /// Whether a call of `name` at `span` is one the author wrote as `dial(…)`
+    /// for a `fn` or shape of the program.
+    fn own(&self, name: &str, span: Span) -> bool {
+        let own = self.dials.own.get(span.source_id as usize);
+        own.is_some_and(|own| own.as_deref() == Some(name))
     }
 
     /// The dial `name`, or its refusal.
@@ -194,18 +201,26 @@ impl Words {
         Expr::Ident(name, span)
     }
 
-    /// Replace a call of the word `dial`; whether `e` was one.
-    pub(super) fn read(&mut self, e: &mut Expr) -> bool {
+    /// Replace a call of the word `dial`; whether `e` was one. `handler` says
+    /// that the component has an action, prop or inject of the name.
+    pub(super) fn read(&mut self, e: &mut Expr, handler: bool) -> bool {
         let Expr::Call(name, args, span) = e else {
             return false;
         };
         let span = *span;
-        let own = name == "dial" && self.own(span);
-        if name != "dial" || own && self.dials.runtime.is_empty() {
+        let handler = handler && name == "dial";
+        let own = handler || self.own(name, span);
+        if name != "dial" && !own || self.dials.runtime.is_empty() && (own || self.dials.declared) {
             return false;
         }
         if own {
-            let message = "`dial()` names both the value of a run-time dial and a `fn` or shape of the app. Rename the one in the app".into();
+            let (what, place) = if handler {
+                let owner = format!("`{}`", self.component);
+                (format!("an action, prop or inject of {owner}"), owner)
+            } else {
+                ("a `fn` or shape of the app".into(), "the app".into())
+            };
+            let message = format!("`dial()` names both the value of a run-time dial and {what}. Rename the one in {place}");
             self.refuse("syntax-call-ambiguous", message, span);
             return true;
         }
@@ -229,7 +244,7 @@ impl Words {
     /// Refuse `setDial(…)`, which no action of the component is, where a value
     /// belongs; whether it was refused.
     pub(super) fn written_as_value(&mut self, e: &Expr) -> bool {
-        if self.dials.runtime.is_empty() {
+        if self.dials.set_declared {
             return false;
         }
         let message = "`setDial` is a statement. Write it in an action of this component, and name that action here";
@@ -491,7 +506,7 @@ fn functions(file: &mut File, words: &mut Words) {
             };
             called.insert(name.clone());
             if let ("dial", [Expr::Str(dial, _)], false) =
-                (name.as_str(), args.as_slice(), words.own(*span))
+                (name.as_str(), args.as_slice(), words.own(name, *span))
             {
                 let known = words.dials.runtime.iter().position(|d| d.name == *dial);
                 reads.extend(known.or_else(|| {
