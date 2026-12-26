@@ -18,7 +18,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         tables: &mut exact_scene::Tables,
     ) {
         let reader = session.reader();
-        let mut unseen = Vec::<(u32, bool)>::new();
+        let mut unseen = Vec::<(u32, bool, bool)>::new();
         // A child follows its parent, so each node is settled after all of its children.
         for item in tables.items.iter().rev() {
             let node = item.node.node;
@@ -29,12 +29,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 || item.children.iter().any(|child| {
                     unseen
                         .binary_search_by_key(child, |row| row.0)
-                        .is_ok_and(|at| unseen[at].1)
+                        .is_ok_and(|at| unseen[at].2)
                 });
             let at = unseen.partition_point(|row| row.0 < node);
-            unseen.insert(at, (node, shows));
+            unseen.insert(at, (node, hidden, shows));
         }
-        for (node, _) in unseen.into_iter().filter(|(_, shows)| !shows) {
+        for (node, hidden, shows) in unseen {
+            if shows {
+                if hidden {
+                    // Its own words are hidden. A visible node inside it still gives a name.
+                    tables.sides.labels.remove(&node.into());
+                    tables.sides.texts.remove(&node.into());
+                }
+                continue;
+            }
             let row = tables.sides.roles.entry(node.into()).or_insert_with(|| {
                 let row = Authored {
                     node,

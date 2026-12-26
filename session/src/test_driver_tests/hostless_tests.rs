@@ -19,6 +19,13 @@ fn passes(source: &str, tests: &str) {
     assert_eq!(outcome.text, all, "{source}\n{:#}", outcome.result["tests"]);
 }
 
+fn unknown(source: &str, tests: &str) -> String {
+    let outcome = run_fixture(source, tests);
+    let said = outcome.result["tests"][0]["unknown"].as_str();
+    said.unwrap_or_else(|| panic!("{:#}", outcome.result))
+        .to_owned()
+}
+
 fn pressed(body: &str) -> [String; 2] {
     let declarations = format!("  action act:\n    {body}\n    hot = true\n");
     let view = "button \"Act\" press=act testId=\"act\"\ninput id=\"file\" type=\"file\" aria-label=\"File\"\ntextarea id=\"field\" value=\"abc\" aria-label=\"Field\"";
@@ -67,6 +74,41 @@ fn an_app_starts_with_each_construct_that_only_a_host_answers() {
         let [declarations, view] = pressed(body);
         let tests = "test \"runs the action\":\n  tap \"act\"\n  expect text \"out\" == \"hot\"\n";
         passes(&app(["", &declarations, &view]), tests);
+    }
+}
+
+/// An app without state takes a shorter way to its first screen.
+#[test]
+fn an_app_without_state_starts_beside_a_style_that_only_a_host_applies() {
+    let source =
+        "component App:\n  view:\n    column break-inside=\"avoid\":\n      text \"Ready\"\n";
+    passes(source, "test \"starts\":\n  expect no failures\n");
+}
+
+/// The core reads the style but not this value of it.
+#[test]
+fn a_value_that_only_a_host_reads_leaves_the_style_at_its_initial_value() {
+    for style in [
+        "align-self=\"self-start\"",
+        "row-gap=\"10vw\"",
+        "grid-column=\"side\"",
+    ] {
+        let column = format!("column {style} testId=\"box\":");
+        for view in [
+            format!("{column}\n  text \"x\""),
+            format!("if !hot:\n  {column}\n    text \"x\""),
+            format!("for id in ids key=id:\n  {column}\n    text id"),
+        ] {
+            let source = app(["", "  derive ids = [\"a\"]\n", &view]);
+            passes(&source, COLD);
+            let name = style.split('=').next().unwrap();
+            let tests = "test \"measures\":\n  expect layout \"box\" height == 1\n";
+            let said = unknown(&source, tests);
+            assert!(
+                said.contains(&format!("`{name}` (app.contract:")),
+                "{view}: {said}"
+            );
+        }
     }
 }
 
@@ -178,6 +220,74 @@ test "a stopped event does not":
     passes(source, tests);
 }
 
+#[test]
+fn a_handler_that_stops_focusout_keeps_it_from_the_elements_around_it() {
+    let source = r#"component App:
+  state log = ""
+  action outer(e: FocusEvent):
+    log = `${log}outer:${e.target};`
+  action inner(e: FocusEvent):
+    stopPropagation()
+    log = `${log}inner:${e.target};`
+  view:
+    column focusout=outer:
+      input id="free" value="" aria-label="Free" testId="free"
+      column focusout=inner:
+        input id="held" value="" aria-label="Held" testId="held"
+      text log testId="log"
+"#;
+    let tests = r#"test "leaves both fields":
+  tap "free"
+  tap "held"
+  expect text "log" == "outer:free;"
+  tap "free"
+  expect text "log" == "outer:free;inner:held;"
+"#;
+    passes(source, tests);
+}
+
+/// A handler that takes only the key's name ends the route, as on iOS and macOS.
+#[test]
+fn a_key_goes_in_through_keycapture_and_out_through_keydown() {
+    let source = r#"component App:
+  state log = ""
+  action first(key: string):
+    log = `${log}first;`
+  action second(key: string):
+    log = `${log}second;`
+    if key == "Escape":
+      stopPropagation()
+  action outer(key: string):
+    log = `${log}outer;`
+  action passes(key: string, e: KeyboardEvent):
+    log = `${log}passes;`
+  action owns(key: string):
+    log = `${log}owns;`
+  view:
+    column keycapture=first keydown=outer:
+      column keycapture=second:
+        input value="" aria-label="A" keydown=passes testId="passes"
+        input value="" aria-label="B" keydown=owns testId="owns"
+      text log testId="log"
+"#;
+    let tests = r#"test "a detailed handler lets the key go on":
+  tap "passes"
+  type "passes" key "a"
+  expect text "log" == "first;second;passes;outer;"
+
+test "a handler of the name alone owns the key":
+  tap "owns"
+  type "owns" key "a"
+  expect text "log" == "first;second;owns;"
+
+test "capture can stop the key":
+  tap "passes"
+  type "passes" key "Escape"
+  expect text "log" == "first;second;"
+"#;
+    passes(source, tests);
+}
+
 /// The event names both states. Opening an open popover sends none.
 #[test]
 fn a_popover_sends_toggle_when_the_test_opens_and_closes_it() {
@@ -228,6 +338,21 @@ test "a command opens and closes a panel once":
     passes(source, tests);
 }
 
+/// The words of a hidden element are hidden, also when an element inside it shows.
+#[test]
+fn a_hidden_wrapper_gives_a_name_only_from_its_visible_child() {
+    for wrapper in [
+        "column role=\"group\" aria-label=\"Secret\"",
+        "text \"Secret\"",
+    ] {
+        let source = format!("component App:\n  state hot = false\n  action flip:\n    hot = !hot\n  view:\n    button testId=\"b\" press=flip:\n      {wrapper} visibility=\"hidden\":\n        text \"Shown\" visibility=\"visible\"\n");
+        passes(
+            &source,
+            "test \"named\":\n  expect name \"b\" == \"Shown\"\n",
+        );
+    }
+}
+
 /// The step says which style it cannot measure around. A box that the style cannot move
 /// is measured as before.
 #[test]
@@ -244,17 +369,35 @@ fn a_box_that_an_ignored_style_can_move_has_no_known_layout() {
         format!("test \"measures\":\n  expect layout \"{target}\" {value}\n")
     };
     passes(source, &tests("after", "y == 100"));
-    for target in ["note", "under"] {
-        let outcome = run_fixture(source, &tests(target, "height == 1"));
-        let said = outcome.result["tests"][0]["unknown"]
-            .as_str()
-            .unwrap_or_default();
-        assert!(
-            said.contains("`field-sizing` (app.contract:5)") && said.contains("line 2"),
-            "{target}: {:#}",
-            outcome.result
-        );
+    for (target, value, named) in [
+        ("note", "height == 1", "note"),
+        ("under", "height == 1", "under"),
+        ("after", "top == layout \"under\" bottom", "under"),
+    ] {
+        let said = unknown(source, &tests(target, value));
+        let wanted = format!("line 2: `field-sizing` (app.contract:5) can change this layout, and only a host applies it. Measure {named:?} in a browser");
+        assert!(said.starts_with(&wanted), "{target}: {said}");
     }
+}
+
+/// A drag starts from a point of the box, so it needs the box's place.
+#[test]
+fn a_drag_on_a_box_that_an_ignored_style_can_move_is_unknown() {
+    let source = r#"component App:
+  state moved = false
+  action move(e: PointerEvent):
+    moved = true
+  view:
+    column width=300:
+      view width=50 height=20 pointermove=move testId="above"
+      textarea value="long" aria-label="Note" field-sizing="content"
+      view width=50 height=20 pointermove=move testId="under"
+"#;
+    let said = unknown(source, "test \"drags\":\n  tap \"under\" drag 0 10\n");
+    assert!(
+        said.contains("`field-sizing` (app.contract:8)") && said.contains("Measure \"under\""),
+        "{said}"
+    );
 }
 
 #[test]

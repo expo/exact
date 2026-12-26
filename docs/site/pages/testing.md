@@ -698,7 +698,7 @@ The app can use anything that only a host shows or performs, such as an SVG filt
 - `visibility="hidden"` works. The control takes no tap or focus and has no name, and a visible element inside it still works.
 - A command such as `showPicker`, `saveFile` or `setMode` asks a host for something, so it does nothing. The rest of the action runs.
 - `toggle` runs when a step or a command opens or closes a popover. `beforeinput`, `playing`, `waiting` and `drop` never run.
-- `stopPropagation()` keeps a key or a focus change from the elements around the control.
+- `stopPropagation()` keeps a key or a focus change from the elements around the control. A `keydown` handler that takes only the key’s name does so too, as on iOS and macOS. Add a `KeyboardEvent` parameter to let the key go on.
 
 A few apps still cannot start, such as one with a virtualized list inside a row of another. The error says what stops the test in the web's model and in iOS's, with each line. Run that file with `exact test web`.
 

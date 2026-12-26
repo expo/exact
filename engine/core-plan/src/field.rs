@@ -11,6 +11,7 @@ use exact_plan::{BindingsId, Plan, Value};
 /// and nothing else: the property is unset, as the current engine unsets it, and the
 /// journal given has its line. A carried column is written by the columns' link, which
 /// only a product whose plan sets one gives, and its line is read from the turn's writes.
+/// An authored test leaves a style that it cannot read at its initial value.
 #[inline(never)]
 pub(super) fn publish<const SELECT: u32>(
     plan: &Plan,
@@ -30,6 +31,7 @@ pub(super) fn publish<const SELECT: u32>(
         let link = columns.ok_or(CoreFault::InvalidPlan)?;
         return (link.publish)(link.store, turn, id, column, kind, value).map(drop);
     }
+    let authored = columns.is_some_and(crate::ColumnLink::authored);
     let formatted;
     let string = matches!(field, Field::String(_) | Field::Role);
     let scalar = |v: &Value| matches!(v, Value::Number(_)) || v.as_str().is_some();
@@ -68,10 +70,16 @@ pub(super) fn publish<const SELECT: u32>(
         _ => None,
     };
     let value = symbol.as_deref().map(Operand::Text).or(value);
-    if SELECT & crate::STYLE_MASK != 0 {
-        field.publish(turn, names, id, value, ROLES)
-    } else {
-        field.publish_selected::<false>(turn, names, id, value, ROLES)
+    let mut write = |value| {
+        if SELECT & crate::STYLE_MASK != 0 {
+            field.publish(turn, names, id, value, ROLES)
+        } else {
+            field.publish_selected::<false>(turn, names, id, value, ROLES)
+        }
+    };
+    match write(value) {
+        Err(CoreFault::MalformedStyle) if authored => write(None),
+        result => result,
     }?;
     #[cfg(exact_native)]
     if field == Field::String(StringProperty::SemanticTag) {

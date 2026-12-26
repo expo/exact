@@ -453,7 +453,10 @@ pub(super) fn scene<'a, const SELECT: u32>(
             match lookup(&key)
                 .and_then(|rule| binding::<SELECT>(p, &b, rule, v, links))
                 .or_else(|| {
-                    (links.property_mask & crate::CONTROLS != 0).then_some(Binding::NoLayout)
+                    // An authored test leaves a style that it cannot read at its initial value.
+                    (links.property_mask & crate::CONTROLS != 0
+                        || links.columns.is_some_and(crate::ColumnLink::authored))
+                    .then_some(Binding::NoLayout)
                 })
                 .ok_or(key)?
             {

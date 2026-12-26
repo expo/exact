@@ -37,13 +37,6 @@ pub(crate) mod unarranged;
 
 use calls::*;
 
-fn unmeasured(span: Span, reason: &str, target: &str) -> String {
-    format!(
-        "line {}: {reason}. Measure {target:?} in a browser with `exact test web`.",
-        span.line
-    )
-}
-
 /// The source records kept by the hostless test session.
 #[derive(Clone, Copy)]
 pub enum CompileMode {
@@ -833,7 +826,8 @@ fn run_lines(
                     Answer::TestPointerMount(Some(mount)) => {
                         match drag::run(client, step, node, mount)? {
                             Some(Unmeasured::Unknown(reason)) => {
-                                result.unknown = Some((*span, unmeasured(*span, &reason, target)));
+                                result.unknown =
+                                    Some((*span, format!("line {}: {reason}", span.line)));
                                 break;
                             }
                             Some(Unmeasured::Absent(why)) => Some(why),
@@ -932,13 +926,13 @@ fn run_lines(
                     fail(format!("{label}: {why}"));
                 }
             }
-            Step::ExpectLayout { target, span, .. } => {
+            Step::ExpectLayout { span, .. } => {
                 let Answer::Layout(read) = call(client, Op::Layout(expect::measures(step)))? else {
                     return Err("the session did not return layout measurements".into());
                 };
                 let read = match read {
                     Err(Unmeasured::Unknown(reason)) => {
-                        result.unknown = Some((*span, unmeasured(*span, &reason, target)));
+                        result.unknown = Some((*span, format!("line {}: {reason}", span.line)));
                         break;
                     }
                     Err(Unmeasured::Absent(reason)) => Err(reason),

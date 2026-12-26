@@ -43,9 +43,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             .collect::<Result<Vec<_>, _>>()
             .map_err(Unmeasured::Absent)?;
         let engine = self.engine.read_engine();
-        for &node in &nodes {
+        for (&node, (target, _)) in nodes.iter().zip(measures) {
             if let Some(why) = engine.unmeasured(node) {
-                return Err(Unmeasured::Unknown(why));
+                let remedy = format!("Measure {target:?} in a browser with `exact test web`.");
+                return Err(Unmeasured::Unknown(format!("{why}. {remedy}")));
             }
         }
         self.measured(nodes, measures).map_err(Unmeasured::Absent)
