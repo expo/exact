@@ -329,6 +329,7 @@ fn paint_only_catalogues_refuse_each_bound_shape_property() {
         ("rect width=value height=10 rx=3", "width"),
         ("circle r=2 stroke=\"red\" stroke-width=value", "stroke-width"),
         ("circle r=2 stroke=\"red\" stroke-opacity=value", "stroke-opacity"),
+        ("path d=\"M0 0h9\" stroke=\"red\" stroke-dasharray=2 stroke-dashoffset=value", "stroke-dashoffset"),
     ] {
         let p = contract::compile(&format!(
             r#"component App:

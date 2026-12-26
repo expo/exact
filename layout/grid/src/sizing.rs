@@ -109,9 +109,16 @@ impl FindFr {
             let track = &mut tracks[track_index];
             let weight = track.weight();
             let base = i64::from(track.base.raw());
-            if !track.fr_frozen
-                && i128::from(base) * fraction.denominator > i128::from(fraction.numerator) * weight
-            {
+            let Fraction {
+                numerator,
+                denominator,
+            } = fraction;
+            let exceeds = if definite {
+                exceeds_fr_share(base, weight, numerator, denominator)
+            } else {
+                i128::from(base) * denominator > i128::from(numerator) * weight
+            };
+            if !track.fr_frozen && exceeds {
                 track.fr_frozen = true;
                 self.remaining -= base;
                 self.add_weight(-weight, definite);

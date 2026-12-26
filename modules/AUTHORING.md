@@ -906,7 +906,7 @@ bytes. To discard the pick, also declare `requires fs.write`, grant
 
 On macOS, a Swift provider can read files dropped from Finder on a view with
 `dropAccept="x-exact/file"`. Use the same `withFile` and `readFile` calls. Pass
-a path from the drop action's `e.files`, declare `requires fs.read` and grant
+the `path` of a file in the drop action's `e.files`, declare `requires fs.read` and grant
 `"fs.read app:/tmp"`.
 
 Leave out the `removeFile` step on macOS. `exact check macos` refuses a provider
@@ -1493,10 +1493,10 @@ ends without a value, if its function returns an `Err`, or if it sends an
 infinite number or NaN.
 
 Android 15 and later
-[close the sockets](https://developer.android.com/about/versions/15/behavior-changes-all#background-network-access)
-of an app some seconds after it leaves the screen, and the stream above then
-stays silent. Open it only while the page shows, so that it connects again when
-the user returns:
+[restrict the network](https://developer.android.com/about/versions/15/behavior-changes-all#background-network-access)
+of an app that has left the screen. Its sockets close some seconds later, and
+the stream above stays silent from then on. Open it only while the page shows,
+so that it connects again when the user returns:
 
 ```contract
 use messages, Message from "local/room"
@@ -1507,8 +1507,9 @@ component App:
   resource page = exactPage() as shape Page
   resource message = messages(room="birds") when page.visibilityState == "visible" as shape Message else empty()
   view:
-    if current(message):
-      text `${message.number}: ${message.text}`
+    column:
+      if current(message):
+        text `${message.number}: ${message.text}`
 ```
 
 ### Approve Android library declarations
@@ -1741,6 +1742,23 @@ suspend fun start(context: ExactModuleContext): String {
 The service has to call `startForeground` with a notification within a few
 seconds. Each [type](https://developer.android.com/develop/background-work/services/fgs/service-types)
 has its own permission. Google Play asks for the reason that an app uses it.
+
+A service of the type `specialUse` states its use in a
+[`<property>`](https://developer.android.com/develop/background-work/services/fgs/service-types#special-use).
+Write it in the module’s element and in the app’s copy, with the same text:
+
+```xml
+<service android:name="exact.local.recorder.RecorderService"
+         android:exported="false"
+         android:foregroundServiceType="specialUse">
+  <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+            android:value="Records the ride until the user stops it"/>
+</service>
+```
+
+The text cannot be a resource such as `@string/reason` or contain a backslash.
+Exact also accepts this property on a service that a library declares, and no
+other `<property>`.
 
 ### Lock a Gradle library
 

@@ -1037,13 +1037,15 @@ internal class ExactDialogHost(
             if (Build.VERSION.SDK_INT >= 35) win.navigationBarColor = Color.TRANSPARENT
             win.setDimAmount(DEFAULT_SHEET_DIM)
         }
-        record.sheetBackdrop?.setOnClickListener {
-            if (presented[record.spec.node] === record &&
+        // A press beside the sheet closes it. TalkBack passes the texts inside a clickable layout by.
+        record.sheetBackdrop?.setOnTouchListener { _, event ->
+            val closes = presented[record.spec.node] === record &&
                 record.spec.closedby == 2 &&
                 record.predictiveBack?.phase != SheetPredictiveBackState.Phase.COMMITTING
-            ) {
+            if (closes && event.actionMasked == MotionEvent.ACTION_UP) {
                 dispatchDismissDialog(record.spec.node, record.spec.generation)
             }
+            closes
         }
         attachBackAndShowListeners(dialog, record)
         dialog.setOnCancelListener {
@@ -1114,7 +1116,6 @@ internal class ExactDialogHost(
         publication: Boolean = true,
     ) {
         val backdrop = record.sheetBackdrop
-        backdrop?.isClickable = spec.closedby == 2
         val node = scene.nodes[spec.node]
         val card = record.sheetCard
         if (card != null && node != null) {

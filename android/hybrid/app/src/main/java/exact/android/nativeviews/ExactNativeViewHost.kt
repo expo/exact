@@ -1158,7 +1158,7 @@ internal class ExactNativeViewHost private constructor(
                 getLabel = { binding.contentDesc.ifEmpty { binding.mountedView?.contentDescription?.toString().orEmpty() } },
                 isDisabled = { true },
                 getAnchor = { traversalAnchorFor(binding.nodeId) },
-                getAfterNativeView = ::exposedViewForAfterNative,
+                getView = ::exposedView,
                 clipBounds = binding::clipAccessibility,
             ).also { binding.installedProxyDelegate = it }
             if (binding.container.accessibilityDelegate !== proxy) {
@@ -1190,13 +1190,11 @@ internal class ExactNativeViewHost private constructor(
         binding.container.importantForAccessibility = mode.containerImportantForAx
     }
 
-    private fun exposedViewForAfterNative(afterId: Int): View? {
-        val prevBinding = bindings[afterId]
-        return if (prevBinding != null && !prevBinding.isHidden && !prevBinding.isInert && !prevBinding.isAxHidden) {
-            if (prevBinding.disabledProxyActive) prevBinding.container else prevBinding.mountedView
-        } else {
-            null
-        }
+    /** The view, of this host or beside it, that a screen reader reads for a node. */
+    private fun exposedView(id: Int): View? {
+        val binding = bindings[id] ?: return if (NODE_VIEWS) canvasView.nodeViews[id] else null
+        if (binding.isHidden || binding.isInert || binding.isAxHidden) return null
+        return if (binding.disabledProxyActive) binding.container else binding.mountedView
     }
 
     private fun reconcileAccessibilityDelegates() {
@@ -1226,7 +1224,7 @@ internal class ExactNativeViewHost private constructor(
             getLabel = { binding.contentDesc },
             isDisabled = { binding.isDisabled },
             getAnchor = { traversalAnchorFor(binding.nodeId) },
-            getAfterNativeView = ::exposedViewForAfterNative,
+            getView = ::exposedView,
             clipBounds = binding::clipAccessibility,
         )
         binding.prevChildDelegate = prevDelegate
@@ -1299,7 +1297,7 @@ internal class ExactNativeViewHost private constructor(
             nodeId = nodeId,
             scene = scene,
             exposedNativeOrder = exposedNativeOrder,
-            canvasExposed = canvasView.exposedAccessibilityIds(),
+            canvasExposed = canvasView.exposedAccessibilityIds().let { if (NODE_VIEWS) canvasView.nodeViews.with(it) else it },
             rootOverride = canvasView.renderRootOverride,
             reorderId = canvasView.hiddenReorderRowId(),
             hasGesture = canvasView.hasActiveGestureTransforms(),

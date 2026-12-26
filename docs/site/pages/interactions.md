@@ -40,6 +40,7 @@ component Signup:
 
 - A text field or a `select` passes a `string`, a range a `number`, and a checkbox or switch a `bool`. An optional last parameter of type `InputEvent` adds the selection and the kind of edit. [Events](contract-grammar.md#events) lists every event and the fields of its record.
 - `textarea` takes the same `value`, `input` and `change` as a text field.
+- A field passes a number as text. For a price, see how to [read an amount of money](controls.md#read-an-amount-of-money).
 - iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. Android refuses inputs for a time. See [Controls on each host](controls.md).
 - Every host refuses `input type="radio"`. Use a `select` for one choice among several.
 - On macOS and iOS, a `readonly` date or time input shows a disabled picker.
@@ -70,7 +71,7 @@ component Search:
       text (typing ? "Typing" : "Not typing")
 ```
 
-- The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. On iOS only a text field sends them. Every host carries out `focus("id")` and `blur()`. On iOS, `focus("id")` reaches a text field, and a `canvas` or box with `tabindex` and `keydown`. On Android it reaches only a text field.
+- The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. On iOS and Android only a text field sends them. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches a text field, and a `canvas` or box with `tabindex` and `keydown`.
 - On the web, iOS, macOS and Android, a field with `opacity=0` still takes focus and typing, so it can receive the keyboard for something you draw yourself. On iOS and Android a tap passes through it, so call `focus("id")` from the element behind it.
 - `maxlength` limits what a person can type or paste into an `input` or `textarea`, in UTF-16 code units. A server may count bytes instead: [set a third of its limit, or count them](contract.md#send-a-mutation). The web, iOS, Android, macOS, Linux and [terminal apps](platforms/terminal.md) cut a paste to fit and never keep half an emoji. Text that an input method composes is cut when it is committed. An action can still assign a longer value. Windows takes a limit from 1 to 4,096 and refuses a whole edit that does not fit. A field with `type="email" multiple` has no limit on iOS, Android or macOS.
 - The web, iOS, macOS and Linux accept [commands to select or replace text](contract-grammar.md#focus-and-selection). A field can report `selectionchange` on the web, iOS and macOS. The `select` event is web only. For text that arrives later, such as a transcript, [replace the range it was asked for](contract-grammar.md#replace-a-range-later).
@@ -120,7 +121,7 @@ component Keys:
 - The web, macOS and iOS send `keydown` and `keyup`.
 - iOS sends hardware keyboard presses to the focused editor, `canvas` or box, or to a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing.
 - On iOS and macOS, `keyup` runs at the element that heard the press, then at the elements around it. It comes once for each held key, also when a sheet covers that element, the focus moves or the app leaves the foreground. An action can therefore hide on `keyup` what it showed on `keydown`. If the element is gone by then, no action runs. On the web, `keyup` goes to the element that has the focus when the key comes up, and no `keyup` follows when the window loses the focus.
-- Android sends `keydown` only to a [spinbutton](accessibility.md#build-a-stepper) that TalkBack adjusts, and does not send `keyup` or `keycapture` yet. It accepts all three. `exact check android` warns once for each event that it does not send and lists every place that uses it.
+- Android sends `keydown` to a focused `canvas` or `view` with `tabindex`, and to the elements around it, after their `keycapture`. TalkBack also sends the arrow keys to a [spinbutton](accessibility.md#build-a-stepper) that it adjusts. Android sends no key from a text field and no `keyup`. `exact check android` warns about each handler that never runs and lists every place that uses it.
 - `exact check linux` accepts all three too, but an ordinary window sends none of them. An app with a `canvas` drawer sends `keydown` from the focused field, for a key pressed without Control, Alt or Meta, and `preventDefault()` does not keep the key from the field. Use `submit` for Enter in a field and `aria-keyshortcuts` for a shortcut.
 - Windows does not send them, and `exact check windows` refuses all three. Use `submit` for Enter in a field.
 
@@ -172,8 +173,9 @@ Each software key calls `keydown` once, with the character, `Enter` or `Backspac
 A canvas does not show text while a person composes it, as in Japanese or Chinese, and has no selection or paste menu. The page hears only the finished characters. Use an `input` or a `textarea` for messages, names and any other text that people write in their own language.
 
 - On the web, a phone opens its keyboard only for a field. `exact check web` warns about a canvas that asks for it. A hardware keyboard works.
-- Android does not send `keydown` yet, so a canvas there gets no keys.
-- On iOS, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. It never opens the software keyboard, so it takes no `inputmode`.
+- On iOS and Android, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. It never opens the software keyboard, so it takes no `inputmode`.
+- On Android, Tab and Shift+Tab call `keydown` and then move the focus to the next text field or Material button, unless the action calls `preventDefault()`. A terminal that uses Tab needs that call. To reach another `canvas` or box with Tab, call `focus("id")` in the action. The arrow keys never move the focus away.
+- On Android, Back closes the software keyboard first and does not call `keydown`. The volume keys and other system keys do not call it either, and Android keeps every chord with Meta for itself. In a canvas that a game draws, the game gets each key first and `keydown` hears the ones that the game does not take.
 
 ## Dialogs, menus and sheets
 
@@ -201,9 +203,29 @@ component Notes:
 
 Other platforms show their own alert. Styles on the `dialog` and its buttons change nothing there, so you can keep them for the web. A person can always close it: when an `if` hides every button, the alert gets the system's OK, or a tap beside it closes it.
 
-Leave `press` off the Cancel button. A Cancel with a `press` counts as another action, and a dialog without a cancel is no longer an alert. On iOS it becomes a menu, and a tap beside the menu closes it.
+Leave `press` off the Cancel button. A Cancel with a `press` counts as another action, and a dialog without a cancel is no longer an alert but a list of choices, described below.
 
 To do something when the person cancels, use the dialog's `close` event. It runs after every way to close the dialog, including the other buttons. Set a state in their actions so that the `close` action can tell them apart, as in [Confirm before removing a row](#confirm-before-removing-a-row).
+
+A `dialog role="alertdialog"` with no question (a `text`, a labelled `input` or a checkbox), without exactly one Cancel, or with more than three buttons is a list of choices instead of an alert. iOS shows it as an action sheet and macOS as a sheet of buttons:
+
+```contract
+component Share:
+  state sent = "Not sent"
+  action send(way: string):
+    sent = way
+  view:
+    column gap=8:
+      button "Share" command="show-modal" commandfor="ways"
+      dialog id="ways" role="alertdialog" aria-label="Share the note":
+        button "Mail" press=send("Mail") commandfor="ways" command="close"
+        button "Message" press=send("Message") commandfor="ways" command="close"
+      text sent
+```
+
+If no button is titled Cancel, as here, iOS and macOS add the system's own. It runs the dialog's `cancel` action and then `close`. On iOS, a tap outside the sheet does the same. On macOS, Escape presses the added button. If a button is titled Cancel and has a `press`, a tap outside or Escape runs that `press`. The `cancel` action cannot keep the sheet open with `preventDefault()`, because the system has already closed it.
+
+If you add an action while this sheet is open, iOS shows the sheet again with the new action before its Cancel.
 
 On iOS, the actions of an open alert follow your state. A change of `disabled` and a new action at the end appear in place. If you rename, move or remove an action, iOS shows the alert again with the new actions. In an alert with an input that would close the keyboard, so there the old actions stay and the error log says why. Close such an alert before you change its actions.
 
@@ -534,7 +556,7 @@ component Chapters:
 - On the web, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - There is no `scrollTo`.
 
-#### How a reveal ended
+### How a reveal ended
 
 Name an action with `then=` to learn how a `scrollIntoView` ended:
 
@@ -793,6 +815,7 @@ component Queue:
             text "5 min"
 ```
 
+- iOS, macOS and Android draw the swipe. The web, Linux and Windows refuse `delete` on a card, so give it a visible Delete button there instead.
 - Swipe a card a little to show Delete. On iOS and macOS, a full swipe deletes, showing Delete on one card closes the other, and VoiceOver offers Delete as an action of the card.
 - Put the card in a `column`, a `scroll` or another box whose children go down the page. In a `row` or a grid, `exact check` warns that `delete` does nothing.
 - A `width` or `height` of the card includes its padding, as with `box-sizing="border-box"`.
@@ -862,6 +885,27 @@ section:
     text "Amount"
 ```
 
+A section's `footer` can come and go while its rows stay. Put the `if`
+inside the `footer`, around its `text`:
+
+```text
+section:
+  row:
+    input value=name input=edit aria-label="Deck name"
+  footer:
+    if name == "":
+      text "Enter a deck name"
+```
+
+While the condition is false, the section has no footer and no space for
+one. The field in the row stays mounted. A `header` needs a `text` for every
+case, as in `text (busy ? "Saving" : "Details")`.
+
+With `virtualized=true`, an `"inset-grouped"` or `"grouped"` list refuses such
+a footer (`lower-grouped-list`), unless the section sets a fixed
+`margin-bottom` of its own, such as `margin-bottom=16`. Otherwise, give the
+footer a `text` for every case, or remove `virtualized`.
+
 ### Confirm before removing a row
 
 On the web, bind one `dialog` to an optional item. Put it beside the container of repeated rows so removing a row keeps the dialog mounted. Setting `pending = some(id)` opens the dialog. Its title and its close action read the same ID even if the selection changes.
@@ -894,7 +938,9 @@ component Orders:
 
 Remove records the choice. When the dialog closes, including on Cancel or Escape, Exact clears `pending` and runs `finish` in one turn. `finish` still reads the opening item and checks that the order exists. Calling `preventDefault()` in a `cancel` action keeps the dialog open and preserves `pending`.
 
-Assigning a different item closes the first dialog and opens a fresh one. Reset the choice in `ask` so it belongs to that opening. `finish` can also assign a different item to ask a second question. An action can assign `pending` once, and `pending` cannot use `persist`. To control presentation explicitly, omit `bind`, call `showModal("remove")` in `ask` and clear `pending` in `finish`.
+Assigning a different item closes the first dialog and opens a fresh one. Reset the choice in `ask` so it belongs to that opening. `finish` can also assign a different item to ask a second question. An action can assign `pending` once, and `pending` cannot use `persist`.
+
+iOS, macOS, Android, Linux and Windows refuse `bind` on a `dialog`. For those hosts, omit `bind`, call `showModal("remove")` in `ask` and clear `pending` in `finish`. The same form works on the web. Linux and Windows also refuse `aria-labelledby`, so name the dialog with `aria-label` there.
 
 ### Card insets
 
@@ -921,7 +967,7 @@ Write a nonnegative number literal. With `cardInset=8`, the card starts 24 point
 
 ## Drag and drop
 
-A `link` with `draggable=true` and a `dataTransfer` is a drag source. An element with `dropAccept` and a `drop` action is a drop target. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources and `dropAccept`. Android accepts both but does not start a drag yet. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
+A `link` with `draggable=true` and a `dataTransfer` is a drag source. An element with `dropAccept` and a `drop` action is a drop target. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android accepts both but does not start a drag yet. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
 
 On Linux the drop target needs a source in the same app. Give both the same literal type, such as `dataTransfer=DataTransfer(text="Peak", type="x-exact/card", data="item-41")` on the link and `dropAccept="x-exact/card"` on the target.
 
@@ -943,27 +989,35 @@ component App:
       text (over ? "Release to import" : status)
 ```
 
-[Drag, drop and reorder](contract-grammar.md#drag-drop-and-reorder) describes the paths in `e.files` and the selections that macOS refuses. iOS and Linux do not receive files dropped from other apps. To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on iOS, macOS or Linux. `exact check macos` refuses a file input in an app with an `origin` collection.
+[Drag, drop and reorder](contract-grammar.md#drag-drop-and-reorder) describes the records in `e.files` and the selections that macOS refuses. iOS and Linux do not receive files dropped from other apps. To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on iOS, macOS or Linux. `exact check macos` refuses a file input in an app with an `origin` collection.
 
-On the web, bind `drop` without `dropAccept` or `dragover`. If the `drop` action reads its event, supply a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). To show where the files can be dropped, bind `dragenter` and `dragleave`:
+On the web, an element with a `drop` action takes files of any type. To take only some, list them in `dropAccept` as in the `accept` of a [file input](controls.md#which-control-each-host-draws). To show where the files can be dropped, bind `dragenter` and `dragleave`:
 
 ```contract
 component App:
   state over = false
-  state got = 0
+  state got: Picked[] = []
   action enter:
     over = true
   action leave:
     over = false
-  action receive:
+  action receive(e: DragEvent):
     over = false
-    got = got + 1
+    got = e.files
   view:
-    column padding=24 dragenter=enter dragleave=leave drop=receive:
-      text (over ? "Drop it here" : `Received ${got}`)
+    column padding=24 dropAccept="image/*, .csv" dragenter=enter dragleave=leave drop=receive:
+      text (over ? "Drop it here" : "Drag pictures or tables here")
+      for file in got key=file.path:
+        text `${file.name}: ${file.size} B`
 ```
 
-Only a drag that holds files sends them. Moving over the element’s own children does not. When one of two nested targets takes the drop, it receives `drop` and the other receives `dragleave`.
+An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. The other hosts refuse lists and take one type of your app.
+
+An element hears only a drag that it takes, and the pointer shows whether it does. The list must match every file. Moving over the element’s own children sends nothing. If two targets are nested, the inner one decides, and the outer one does not take what the inner one refuses. When the inner target takes the drop, it receives `drop` and the outer one receives `dragleave`.
+
+A browser tells the types of the files during a drag, but their names only at the drop. A file with another ending can therefore look accepted by `.csv` until then. The element receives `dragleave` instead of `drop`.
+
+In an app with a target for files, a file that is dropped anywhere else does nothing. Without a target, the browser opens the file and leaves the app. A file input still takes files, and text and links keep the browser’s behavior.
 
 To reorder rows in a virtualized list, use a stable string key for each row. Give each row a grip with `reorderFor` naming the list, `touch-action="none"` and an accessible name. In the list’s `reorderdrop` action, move the first key before the second key, or to the end if the second key is `none`.
 
@@ -1049,6 +1103,29 @@ component App:
 A button, a box, a text, an image and an SVG can take `dblclick` there. `exact check` refuses it on every other element, such as a field, a list, a scroll view or a video. Menu, toolbar and status items do not send it.
 
 See [Motion and gestures](motion.md#gestures) for the gesture clauses, their defaults and examples of drag handles.
+
+### Start a pan at one side
+
+On the web, `-exact-pan-start` limits where the `pan` of an element can start. Give a side and a distance in pixels, such as `"inline-start 24px"`. The sides are `left`, `right`, `top`, `bottom`, `inline-start` and `inline-end`. This page opens a drawer from its leading edge, and closes it from anywhere:
+
+```contract
+component App:
+  state shift = 0
+  action pull(dx: number, dy: number):
+    shift = max(0, min(280, shift + dx))
+  action settle(vx: number, vy: number):
+    shift = shift + vx * 0.2 > 140 ? 280 : 0
+  view:
+    column width="100%" height="100%" touch-action="pan-y" translate=`${shift}px 0px`
+      pan=pull
+      panrelease=settle
+      -exact-pan-start=(shift > 0 ? "auto" : "inline-start 24px")
+      text "Inbox"
+```
+
+The distance is measured from the element's own box, where it is on the screen when the finger lands. `inline-start` is the left side in left-to-right text and the right side in right-to-left text. A pan that has started continues outside the strip. A drag that starts elsewhere runs no pan handler of this element, and a `pan` on an element around it can take the drag. `auto`, the default, starts the pan anywhere. Write each value as a literal, on the element with `pan` and without a `gesture`.
+
+`exact check` refuses `-exact-pan-start` on the other hosts. On iOS, macOS and Android, put `pan` on a narrow box along that side.
 
 ### Place a card beside the hovered element
 

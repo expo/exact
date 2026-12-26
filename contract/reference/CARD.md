@@ -11,6 +11,7 @@ atan2(y, x) -> number
 back(router) -> Router
 calendarAdd(day, n, "days"|"months"|"years") -> string?  (YYYY-MM-DD)
 calendarDiff(from, to, "years"|"months"|"days") -> number?
+canonicalLocale(tag) -> string
 cbrt(x) -> number
 ceil(n) -> number
 xs.concat(ys) -> T[]
@@ -43,6 +44,7 @@ s.includes(x) -> bool  (text|list)
 s.indexOf(x) -> number
 s.isEmpty() -> bool
 xs.join(sep) -> string
+langOf(id) -> string
 s.length -> number  (text|list)
 log(x) -> number
 xs.map(x => U) -> U[]
@@ -217,9 +219,9 @@ a test, and verify: Tests start empty. `clock data`/`settle` land replies/transi
     reload
     expect text "n" == "1"
 composing a screen: One primary action: `buttonStyle="filled"`. Put `input(type="search")` in `header`, forms in `grouped-form`. Indent an empty list's `button` under `EmptyState:`.
-  use SummaryCard from "exact:content"
+  use DoneMark from "exact:content"
   column(gap=16, padding=16):
-    SummaryCard(label="Streak", value="12", detail="days", progress=none, symbol=none)
+    DoneMark(caption="Mon", done=true)
     button("Log", buttonStyle="filled")
 
 rules

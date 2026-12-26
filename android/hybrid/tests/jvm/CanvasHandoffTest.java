@@ -1409,6 +1409,7 @@ final class CanvasHandoffTest {
         sliders();
         selections();
         FrameDocumentTest.mount(new CanvasHandoffTest(false).canvas);
+        new FrameFitTest(new CanvasHandoffTest(false)).run();
         FrameTabsTest.mount(new CanvasHandoffTest(false).canvas);
         new CanvasHandoffTest().sheetPress();
         var focused = new CanvasHandoffTest(false);

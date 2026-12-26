@@ -75,9 +75,8 @@ handlers! {
     // DOM's `wheel`: a wheel's or a trackpad's scroll, and a pinch as a Control-held wheel;
     // it may hand its action a `WheelEvent`.
     "wheel",
-    // DOM's `drop` of files from outside: each a `doc:` handle in the `DragEvent` its action
-    // may take. `dragenter` and `dragleave` bracket a file drag over the node, with the same
-    // record.
+    // DOM's `drop` of files from outside: each a `Picked` in the `DragEvent` its action may
+    // take. `dragenter` and `dragleave` bracket a file drag over the node, with the same record.
     "drop",
     "dragenter",
     "dragover",

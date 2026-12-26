@@ -451,16 +451,17 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("data".into(), Ty::String),
         ],
     );
-    // DOM's `DragEvent` at a `drop` of files, its `dataTransfer.files` as the `doc:` handles
-    // the host minted for them (LLP 1069.010 D1, as a picker's), in
-    // `exact_runner::DropEvent`'s order. A `dragenter` or `dragleave` has none: the DOM
-    // protects a drag's files until it drops.
+    // DOM's `DragEvent`. A `drop` of files has the record a file input hands for each file.
+    // A `dragenter` or `dragleave` has none: the DOM protects a drag's files until it drops.
     shapes.map.insert(
         "DragEvent".into(),
         [
             ("offsetX".into(), Ty::Number),
             ("offsetY".into(), Ty::Number),
-            ("files".into(), Ty::List(Box::new(Ty::String))),
+            (
+                "files".into(),
+                Ty::List(Box::new(Ty::Record("Picked".into()))),
+            ),
         ]
         .into_iter()
         .chain(modifiers)

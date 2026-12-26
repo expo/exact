@@ -306,6 +306,72 @@ component Zone:
 }
 
 #[test]
+fn event_payloads_of_a_drop_follow_the_types_its_target_names() {
+    let entry = root().join("apps/web-fixture/events/app.contract");
+    let source = |zone: &str, reads: &str| {
+        format!(
+            r#"component App:
+  state seen = 0
+  action receive(e: DragEvent):
+    seen = {reads}.length
+  view:
+    column{zone}:
+      text seen.toString()
+"#
+        )
+    };
+    let refused = |zone: &str| {
+        let findings = exact_static_web::check_source(&entry, &source(zone, "e.items"));
+        findings
+            .iter()
+            .map(|d| d.message.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    // Text needs no module that picks files.
+    assert_eq!(refused(r#" dropAccept="text/plain" drop=receive"#), "");
+    for (zone, reason) in [
+        (
+            r#" dropAccept="text/plain, .csv" drop=receive"#,
+            "pickFiles",
+        ),
+        (
+            r#" dropAccept="text/plain, x-exact/card" drop=receive"#,
+            "can carry `x-exact/card`",
+        ),
+        (
+            r#" dropAccept="X-Exact/card" drop=receive"#,
+            "can carry `X-Exact/card`",
+        ),
+        (r#" dropAccept="csv" drop=receive"#, "cannot name `csv`"),
+        (r#" dropAccept="image/*," drop=receive"#, "cannot name ``"),
+    ] {
+        let message = refused(zone);
+        assert!(message.contains(reason), "{zone}: {message}");
+    }
+    // A page without a drop target has none of this, and only a target for files guards the page.
+    let guard = "e.composedPath()[0].closest";
+    let page = |zone: &str| {
+        published_html(
+            &source(zone, "e.items")
+                .replace("(e: DragEvent)", "")
+                .replace("e.items", "\"a\""),
+        )
+    };
+    for (zone, guards, lists) in [
+        (" pointerdown=receive", false, false),
+        (" drop=receive", true, false),
+        (r#" dropAccept=".csv" drop=receive"#, true, true),
+        (r#" dropAccept="text/plain" drop=receive"#, false, true),
+    ] {
+        let html = page(zone);
+        assert_eq!(html.contains(guard), guards, "{zone}");
+        assert_eq!(html.contains("dropAccepts"), lists, "{zone}");
+        assert_eq!(html.contains("dragover"), zone.contains("drop="), "{zone}");
+    }
+}
+
+#[test]
 fn event_payloads_of_a_paste_need_a_picker_only_for_files() {
     let entry = root().join("apps/web-fixture/events/app.contract");
     let source = |field: &str, event: &str| {

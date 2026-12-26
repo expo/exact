@@ -64,11 +64,6 @@ pub(super) fn place_simple_abs_children(
             },
             ..Default::default()
         };
-        // A run that records leaves the parent to the general solver, whose records of its
-        // children let later edits stop at more of them.
-        if cs.margin.contains(&LengthValue::Auto) && cold.recording_obs() {
-            return None;
-        }
         let mut abs = containing.resolve(cs, static_entry, tree.calc_table());
         let abs = abs.as_mut()?;
         let slot = abs_start + abs_idx;
@@ -103,9 +98,7 @@ pub(super) fn place_simple_abs_children(
             if abs.shrinks && sized_by_tracks(cs)[0]
                 || tree.text_style(ch).properties.is_some()
                 || cinfo.has_leaf
-                    && (!allow_leaf
-                        || cs.leaf_sizing.is_replaced() && !cs.has_given_sizes()
-                        || matches!(cs.leaf_sizing, LeafSizing::Block { .. }))
+                    && (!allow_leaf || matches!(cs.leaf_sizing, LeafSizing::Block { .. }))
             {
                 return None;
             }

@@ -645,6 +645,7 @@ extension SessionView {
     if macosHasSceneAdmission {
       applyAppColourScopes(
         self, snapshot, revision, whole: whole, changed: touched, removed: removed)
+      if !whole { retintMacButtons(self, snapshot, revision) }
       syncAppCaretRevision(self, revision, focusTopologyChanged || reordered)
       if !whole { syncAppSmoothing(self, snapshot, revision, mounted: newlyMountedIds) }
     }
@@ -951,7 +952,7 @@ extension SessionView {
     return caption
   }
 
-  private func captionText(_ text: String) -> String {
+  func captionText(_ text: String) -> String {
     let scalars = text.unicodeScalars
     guard
       scalars.first?.properties.isWhitespace == true
@@ -1154,10 +1155,13 @@ extension SessionView {
           let bezel = faceSpec?.bezel
           let drawBezel = paint == nil && !hasBackdrop && bezel != .borderless
           if drawBezel && bezel == .accent { dimBox = false }
+          let stack = MacButtonStack(self, snapshot, id, faceSpec)
           let face = control.applyNativeButton(
-            title: caption.title, font: font, ink: snapshot.row(owner, .textcolour),
+            title: stack?.title ?? caption.title, font: font, ink: snapshot.row(owner, .textcolour),
             drawBezel: drawBezel, bezels: buttonBezels, spec: faceSpec,
             isRtl: (node.flags & SceneFlag.layoutRtl) != 0, disabled: dim)
+          stack?.show(face, snapshot, &fonts)
+          tintMacButton(face, snapshot, id)
           configureMacButtonSymbol(face, caption.symbol, leading: caption.leading, snapshot, self)
         } else {
           control.clearNativeButton()

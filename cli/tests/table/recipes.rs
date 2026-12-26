@@ -449,3 +449,30 @@ fn the_long_live_list_guide_keeps_each_row_once_as_rows_move() {
         assert_eq!(out.exit_code, 0, "{args:?}: {:?}", out.findings);
     }
 }
+
+#[test]
+fn the_guide_reads_an_amount_of_money_as_one_sum_or_refuses_it() {
+    let guide = include_str!("../../../docs/site/pages/controls.md");
+    let (_, section) = guide
+        .split_once("### Read an amount of money\n")
+        .expect("money section");
+    let app = Scratch::new(&[
+        (
+            "app.json",
+            br#"{"name":"Amount","app":{"name":"Amount","id":"org.example.amount"}}"#,
+        ),
+        ("app.contract", block(section, "contract")),
+        ("app.test.contract", block(section, "contract-test")),
+    ]);
+    for args in [
+        &["check", "--strict"][..],
+        &["check", "web", "--strict"],
+        &["check", "ios", "--strict"],
+        &["check", "android", "--strict"],
+        &["test"],
+    ] {
+        let args: Vec<_> = args.iter().map(|a| (*a).into()).collect();
+        let out = exact_cli::run(&args, &app.0);
+        assert_eq!(out.exit_code, 0, "{args:?}: {:?}", out.findings);
+    }
+}

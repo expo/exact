@@ -220,6 +220,8 @@ pub(super) fn try_patch_prev_flex(
         sole_flex: None,
         abs_count: 0,
         reads_height: info.hints.intrinsic_depends_on_block != 0,
+        // A patch lays out no leaf again.
+        has_image: false,
     };
     let (stands, old_h, old_bl, laid_out) = ctx.arena.with_space(pf, |f, kept| {
         let ok = f.node == node
@@ -705,6 +707,15 @@ impl<'a> FlexPatch<'a, '_> {
         } else {
             return None;
         }
+        // An item wider than its line has only its minimum to keep it from shrinking.
+        let margins = resolve_lengths(cs.margin, [m.item_basis[0]; 4], calc).ok()?;
+        let [ch_mt, ch_mr, ch_mb, ch_ml] = margins.map(|margin| margin.unwrap_or(ZERO));
+        if cs.flex_shrink > 0.
+            && cs.automatic_content_minimum(0)
+            && ch_ml + old_w + ch_mr > m.c_inner[0]?
+        {
+            return None;
+        }
 
         // The top of the line of an item, which such an alignment shows.
         let top = |j: usize| {
@@ -752,9 +763,6 @@ impl<'a> FlexPatch<'a, '_> {
                 old_line_cross.max(jm[0].unwrap_or(ZERO) + height + jm[2].unwrap_or(ZERO));
         }
 
-        let cm = resolve_lengths(cs.margin, [m.item_basis[0]; 4], calc).ok()?;
-        let ch_mt = cm[0].unwrap_or(ZERO);
-        let ch_mb = cm[2].unwrap_or(ZERO);
         let old_sp = ctx.arena.space(old_space_id);
         let mut unstretched = ConstraintSpace {
             writing: Writing::default(),

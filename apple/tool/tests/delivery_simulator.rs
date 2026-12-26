@@ -742,7 +742,7 @@ fn simulator_hello_stages_refuses_and_rolls_back_signed_releases() {
     let carried = delivery_carried(&hello.bundle, &plain);
     assert!(carried.is_empty(), "plain Hello carries {carried:?}");
     let carried = delivery_carried(&app.bundle, &delivered);
-    assert_eq!(carried.len(), 5, "the delivered app carries {carried:?}");
+    assert_eq!(carried.len(), 6, "the delivered app carries {carried:?}");
     // The same check refuses plain Hello's bundle beside the delivered app's link map.
     let seeded = delivery_carried(&hello.bundle, &delivered);
     assert_eq!(

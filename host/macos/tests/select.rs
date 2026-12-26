@@ -580,7 +580,7 @@ fn seeded_bound_vector_shapes_select_bound_path_only_when_used() {
         .next()
         .unwrap();
     assert!(outline.contains("bindings[node, default: BoundShape()].path = path"));
-    assert!(outline.contains("(shapeLayers[node] as? CAShapeLayer)?.path = path"));
+    assert!(outline.contains("layer.path = path"));
     let path = vectors.split_once("func setPath(").unwrap().1;
     assert!(path
         .split("func setRadius(")
