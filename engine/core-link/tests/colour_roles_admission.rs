@@ -430,6 +430,14 @@ fn a_role_waits_for_its_accent_only_in_a_plan_that_sets_one() {
             let reads = links.contains(".with_accent_roles(");
             assert_eq!(links.contains(ACCENT_ROLES), reads, "{source}");
         }
+        // One origin archive serves both.
+        assert_eq!(
+            exact_core_link::archive_code(&plan).links(ACCENT_ROLES),
+            [&ios, &mac]
+                .iter()
+                .any(|links| links.contains(ACCENT_ROLES)),
+            "{source}"
+        );
         assert_eq!(
             ios.contains("accent_role("),
             exact_core_link::plan_paints_accent(&plan)
@@ -467,6 +475,45 @@ fn a_role_waits_for_its_accent_only_in_a_plan_that_sets_one() {
     assert!(ios.contains("AccentUse::Ink"), "{ios}");
     let (ios, _) = emit(scope, r#"background-color="AccentColor""#, true);
     assert!(ios.contains("PaintOp::accent_role("), "{ios}");
+}
+
+/// The colour that a design gives `AccentColor` is also a colour that the app can write or read
+/// from its state, and the one colour of a placeholder.
+#[test]
+fn a_design_with_an_accent_keeps_its_colour_apart_from_the_role() {
+    let source = r##"theme:
+  AccentColor="#aa5500"
+component App:
+  state ink = "#112233"
+  action change(next: string):
+    ink = next
+  view:
+    column accent-color="#8844cc":
+      text "Accent" color="AccentColor"
+      view background-color="AccentColor"
+      view background-color=(ink)
+      input aria-label="Name" change=change:
+        ::placeholder:
+          color="AccentColor"
+"##;
+    let plan = contract::compile(source).unwrap();
+    for links in [
+        exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap(),
+        exact_core_link::emit_appkit(&plan, false, false, true, true).unwrap(),
+    ] {
+        assert!(links.contains("ColorRole("), "{links}");
+        let own = links
+            .lines()
+            .flat_map(|line| line.split("Some(\"#aa5500ff\")").skip(1));
+        for arm in own {
+            let arm = arm.split("),").next().unwrap();
+            assert!(!arm.contains("Role("), "{arm}");
+        }
+        assert!(
+            links.contains("PlaceholderColour([2857697535, 2857697535])"),
+            "{links}"
+        );
+    }
 }
 
 #[test]

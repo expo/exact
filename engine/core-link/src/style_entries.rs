@@ -385,6 +385,7 @@ pub(super) fn style_entries<const EMIT: bool>(
         let paint = field.is_some() || id == StyleId::PlaceholderColor;
         let mut emit = |v: &Value, d: Declaration, column: Option<StyleColumn>| -> Option<()> {
             let math = native::math_source(&d);
+            let role = colour_role(&d).is_some();
             #[cfg(exact_theme_modes)]
             let modes = match &d {
                 Declaration::Moded(_) => style::modes::guard(p, &b, v),
@@ -406,7 +407,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                 (&mut arms, &mut theme_inputs, pattern)
             };
             *inputs |= !modes.is_empty();
-            for (alias, guard) in style::guards(p, &b, v, inputs)? {
+            for (alias, guard) in style::guards(p, &b, v, role, inputs)? {
                 let guard = guard + &modes;
                 let entry = format!("{pattern} && {guard} => Some({expr}),");
                 let key = match (&math, column) {

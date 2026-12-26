@@ -161,6 +161,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         None
     }
 
+    /// The accent of an element that can set one; [`ScopeColor::Inherit`] while it does not.
     fn own_accent(
         &self,
         accents: &Accents,
@@ -170,8 +171,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         let (_, site) = self.site(core, row.id)?;
         accents.scopes.binary_search(&site.declaration).ok()?;
         let [.., width, height] = core.host_frame(row);
-        core.paint(site.declaration, row, [width, height])?
-            .accent_color
+        let paint = core.paint(site.declaration, row, [width, height]);
+        let own = paint.and_then(|paint| paint.accent_color);
+        Some(own.unwrap_or(ScopeColor::Inherit))
     }
 
     /// Add the rows whose colours change with an `accent-color` around them, which the delta does
@@ -233,7 +235,9 @@ fn published(last: &Projection, node: u64) -> Option<ScopeColor> {
     #[cfg(all(exact_native, exact_scene_admission))]
     {
         use exact_scene::ScopeAccent;
-        let (row, _) = last.tables.sides.scopes.get(&node)?;
+        let Some((row, _)) = last.tables.sides.scopes.get(&node) else {
+            return Some(ScopeColor::Inherit);
+        };
         [
             (ScopeAccent::Inherit, ScopeColor::Inherit),
             (ScopeAccent::Auto, ScopeColor::Auto),

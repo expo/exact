@@ -234,7 +234,7 @@ fn a_mode_changes_the_accent_around_a_role() {
 fn the_accent_of_a_design_yields_to_a_scope() {
     let app = format!("theme:\n  AccentColor=\"#aa5500\"\n\n{APP}").replace(
         "\"Red\" testId=\"fixed\" color=\"#ff0000\"",
-        "\"Own\" testId=\"fixed\" color=\"#aa5500\"",
+        "\"Own\" testId=\"fixed\" color=\"#aa5500ff\"",
     );
     let (mut engine, mut scene) = open(&app);
     let design = [0xaa5500ff; 2];
@@ -258,6 +258,52 @@ fn the_accent_of_a_design_yields_to_a_scope() {
     assert_eq!(text(&mut engine, &scene, "text"), [0x117733ff, 0x55dd88ff]);
     // A colour that the app writes itself stays, though the design has the same one.
     assert_eq!(text(&mut engine, &scene, "fixed"), design);
+}
+
+/// Without an `accent-color` of its own, an element is in the accent around it again.
+#[test]
+fn a_cleared_accent_gives_the_outer_one_back() {
+    let app = r##"component App:
+  state on = true
+  action turn:
+    on = !on
+  view:
+    main accent-color="#117733":
+      button "Turn" testId="turn" press=turn
+      column accent-color=(on ? "#8844cc" : none):
+        text "Inside" testId="text" color="AccentColor"
+        view testId="fill" height=20 background-color="AccentColor"
+"##;
+    let (mut engine, mut scene) = open(app);
+    for accent in [0x8844ccff, 0x117733ff, 0x8844ccff] {
+        assert_eq!(text(&mut engine, &scene, "text"), [accent; 2]);
+        assert_eq!(fill(&mut engine, &scene, "fill"), [accent; 2]);
+        press(&mut engine, &mut scene, "turn");
+    }
+}
+
+/// The app writes the colour that its design gives `AccentColor`, in each row of a list.
+#[test]
+fn a_row_keeps_a_colour_that_the_accent_of_a_design_has_too() {
+    let app = r##"theme:
+  AccentColor="light-dark(#aa5500, #ffaa33)"
+
+component App:
+  state rows = [1, 2]
+  view:
+    main accent-color="#8844cc":
+      for row in rows key=row:
+        column:
+          text "Own" testId=`fixed-${row}` color="light-dark(#aa5500, #ffaa33)"
+          text "Role" testId=`accent-${row}` color="AccentColor"
+"##;
+    let (mut engine, scene) = open(app);
+    for row in [1, 2] {
+        let fixed = text(&mut engine, &scene, &format!("fixed-{row}"));
+        assert_eq!(fixed, [0xaa5500ff, 0xffaa33ff], "{row}");
+        let accent = text(&mut engine, &scene, &format!("accent-{row}"));
+        assert_eq!(accent, [0x8844ccff; 2], "{row}");
+    }
 }
 
 #[cfg(exact_canvas_images)]

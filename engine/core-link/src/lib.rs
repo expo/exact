@@ -133,7 +133,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         shared_derives: exact_core_eval::shares(plan),
         run_room: exact_core_plan::pads_runs(plan),
         text_language: exact_core_plan::text_language(plan),
-        accent_roles: plan_uses_accent_color(plan),
+        accent_roles: predicates::follows_accent(plan),
         theme_modes: !plan.axes.is_empty(),
     }
 }

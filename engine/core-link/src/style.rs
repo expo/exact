@@ -655,10 +655,13 @@ fn set(
     if id == K::OverflowX && !matches!(value.as_str(), Some("auto" | "scroll")) {
         return None;
     }
+    // A placeholder keeps one pair, whatever accent is around it.
     let ink = value
         .as_str()
-        .filter(|_| matches!(id, K::TextColor | K::PlaceholderColor))
-        .filter(|name| !allow_roles.keeps_name(plan, name))
+        .filter(|name| match id {
+            K::TextColor => !allow_roles.keeps_name(plan, name),
+            _ => id == K::PlaceholderColor,
+        })
         .and_then(|name| (super::THEME.colour)(plan, name))
         .map(Value::str);
     let value = ink.as_ref().unwrap_or(value);
@@ -875,7 +878,7 @@ pub(super) fn appkit_metric(
         ) => Column::Mac,
         _ => column,
     };
-    metric_literal_colours(plan, b, value, column)
+    metric_with_roles(plan, b, value, column, Roles::pairs(true))
 }
 
 pub(super) fn metric_literal_colours(
@@ -1230,11 +1233,13 @@ fn height_inputs(p: &Plan, b: &BindingsRow, v: &Value) -> Option<String> {
 }
 
 // A token can resolve to another binding's literal. Sort aliases after all
-// authored values so the literal keeps its own declaration.
+// authored values so the literal keeps its own declaration. A token that keeps a
+// `role` never takes the colour that the design has for it, so it has no alias.
 pub(super) fn guards(
     p: &Plan,
     b: &BindingsRow,
     v: &Value,
+    role: bool,
     reads_plan: &mut bool,
 ) -> Option<impl Iterator<Item = (bool, String)>> {
     let id = StyleId::from_bit(u32::from(b.id))?;
@@ -1270,7 +1275,8 @@ pub(super) fn guards(
                     if exact_kernel_style::style::scale::is_base(text) {
                         word = text;
                     }
-                    (text != word).then(|| (true, format!("v.as_str() == Some({text:?})")))
+                    (text != word && !(role && own_colour(text)))
+                        .then(|| (true, format!("v.as_str() == Some({text:?})")))
                 }
                 None => None,
             };

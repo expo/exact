@@ -324,6 +324,28 @@ pub fn plan_uses_accent_color(p: &Plan) -> bool {
     binds_style(p, &[StyleId::AccentColor])
 }
 
+/// Whether an `accent-color` in `p` can reach a colour role. A product reads a role only by a name
+/// or a metric in its plan.
+pub(crate) fn follows_accent(p: &Plan) -> bool {
+    use exact_kernel_style::style::{metrics, roles};
+    let follows = |name: &str| {
+        roles::role(name).is_some_and(|id| {
+            [false, true]
+                .iter()
+                .any(|&mac| roles::takes_accent(id, mac))
+        })
+    };
+    let named = |text: &str| {
+        follows(text)
+            || metrics::sheet(text).is_some_and(|sheet| {
+                crate::METRIC_COLUMNS.iter().any(|&column| {
+                    matches!(sheet.value(column), metrics::MetricValue::Text(name) if follows(name))
+                })
+            })
+    };
+    plan_uses_accent_color(p) && p.strings.iter().any(named)
+}
+
 pub fn plan_uses_head(p: &Plan) -> bool {
     p.nodes.iter().any(|n| n.node_type == NodeType::Head as u8)
 }
