@@ -2213,6 +2213,7 @@ grow = [
   [206, "A tab with a picture from the web, such as a person's avatar, shows it in the native iOS tab bar."],
   [38, "Open a dialog from a menu item on every host. An item of an iOS menu can carry `commandfor` and `command=\"show-modal\"`."],
   [129, "An iOS or macOS app with signed updates draws each svg in the shape of the plan that runs, and it refuses an update whose drawings or font table it cannot take, by name."],
+  [2, "A package view on iOS and macOS receives a prop that is one of several names."],
 ]
 
 [[piece]]
@@ -4798,6 +4799,7 @@ grow = [
   [218, "The installable desktop-window module adds its Swift provider, its declaration and the accessor that gives a provider the window of the calling page."],
   [268, "An app can let a person choose contacts in the system's picker on iOS, Android and the web, and receives only the names, numbers and addresses that the person chose."],
   [316, "The installable desktop-window module adds its Windows provider, which places the window on displays of any scale."],
+  [195, "Map markers can be pictures of the app, stand beside their place and give way to more important ones, on MapKit and on the web map."],
 ]
 
 [[piece]]
