@@ -1132,14 +1132,19 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .command("javap")
             .args(["-p", "-c"])
             .arg(prod_classes.join("exact/android/NativeViewBackdropKt.class"))
+            .arg(prod_classes.join("exact/android/ExactNativeContainer.class"))
             .output()
-            .expect("inspect the native backdrop without gradients");
+            .expect("inspect native views without gradients or border patterns");
         assert!(plan.status.success(), "{}", tools::diagnostic(&plan.stderr));
         let code = tools::diagnostic(&plan.stdout);
         assert!(
             !code.contains("BackdropLayer.getGradient:")
                 && !code.contains("BackdropLayer.gradient:"),
             "the solid backdrop must not read a gradient"
+        );
+        assert!(
+            !code.contains("BorderPatternStubKt."),
+            "the plain container must not call the border stub removed before DEX"
         );
         let cp = std::env::join_paths([
             &test_classes,
