@@ -15,6 +15,12 @@ import UIKit
   _ session: some UIView, _ scene: Snapshot, _ update: ((UInt32) -> String?) -> Void
 ) {}
 
+// Painted apps with routes link ListPlace.swift.
+private func placeAtList(
+  _: some UIViewController, _ bar: UInt32, _ outlet: UInt32, in target: UIView,
+  on session: some UIView
+) -> Bool { false }
+
 // Apps with `inert` link InertTabs.swift.
 @inline(__always) private func hideInertTabs(_: some NSObject) {}
 
@@ -346,10 +352,14 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         syncIcons(tbc, session, rebuild: false)
       }
     #endif
-    var targetBounds = mountParent?.bounds ?? tbc.view.superview?.bounds ?? session.bounds
+    let target = mountParent ?? tbc.view.superview ?? session
+    var targetBounds = target.bounds
     // Tabs inside another view keep the size that the scene gives that view.
-    underKeyboard = tbc.view.superview === session ? keyboardCover(session) : 0
+    underKeyboard = target === session ? keyboardCover(session) : 0
     targetBounds.size.height += underKeyboard
+    if let holder = tbc.view.superview, holder !== target {
+      targetBounds = holder.convert(targetBounds, from: target)
+    }
     if tbc.view.frame != targetBounds {
       tbc.view.frame = targetBounds
     }
@@ -762,6 +772,9 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     #endif
 
     mountParent = mountTarget
+    if routeSibling == nil, placeAtList(tbc, barNode, outlet, in: mountTarget, on: session) {
+      return
+    }
     // The scene assigns a paint rank to the outlet. Its native replacement must share it.
     tbc.view.layer.zPosition = routeSibling?.layer.zPosition ?? 0
     let insertInTarget = {

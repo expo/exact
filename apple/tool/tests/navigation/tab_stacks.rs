@@ -494,7 +494,7 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
         ),
         (
             "moves-inner-tabs",
-            "tbc.view.superview === session ? keyboardCover(session) : 0",
+            "target === session ? keyboardCover(session) : 0",
             "keyboardCover(session)",
             "the inner tabs end at",
         ),
@@ -576,15 +576,54 @@ const SIDEBAR_PROBE_SWIFT: &str = concat!(
     include_str!("SidebarProbe.swift"),
 );
 
-#[test]
-fn sidebar_tabs_keep_their_stacks_when_other_tabs_change() {
+/// Runs a probe that prints `<word>_PASSED`, and sees it refuse each edit of `(name, old, new,
+/// failure)`.
+fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
     let tab_src = fs::read_to_string(repo_root().join("apple/tabs/TabBarHost.swift")).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let compile = |tabs: &str, probe: &str, name: &str| {
         let defines = ["NAVIGATION", "NATIVE_HINTS"];
         compile_tab_bar_host(tmp.path(), tabs, probe, name, &defines)
     };
-    let bin = compile(&tab_src, SIDEBAR_PROBE_SWIFT, "sidebar");
+    let bin = compile(&tab_src, probe, word);
+    let seeded: Vec<_> = seeds
+        .iter()
+        .map(|(name, old, new, failure)| {
+            let edit = |source: &str| source.replacen(old, new, 1);
+            let (tabs, edited) = (edit(&tab_src), edit(probe));
+            assert!(
+                tabs != tab_src || edited != probe,
+                "seed {name}: anchor missing"
+            );
+            let bin = compile(&tabs, &edited, &format!("{word}_{name}"));
+            (*name, bin, *failure)
+        })
+        .collect();
+    let Some(sim) = acquire_simulator() else {
+        return;
+    };
+    let res = run_on_sim(&sim, &bin);
+    let stdout = String::from_utf8_lossy(&res.stdout);
+    if stdout.contains(&format!("{word}_SKIPPED")) {
+        return;
+    }
+    assert!(
+        res.status.success() && stdout.contains(&format!("{word}_PASSED")),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    for (name, bin, failure) in seeded {
+        let res = run_on_sim(&sim, &bin);
+        let stderr = String::from_utf8_lossy(&res.stderr);
+        assert!(
+            !res.status.success() && stderr.contains(failure),
+            "seed {name}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn sidebar_tabs_keep_their_stacks_when_other_tabs_change() {
     let seeds = [
         (
             "one-bar",
@@ -647,38 +686,89 @@ fn sidebar_tabs_keep_their_stacks_when_other_tabs_change() {
             "a button with the name of an inert tab is hidden",
         ),
     ];
-    let seeded: Vec<_> = seeds
-        .iter()
-        .map(|(name, old, new, failure)| {
-            let edit = |source: &str| source.replacen(old, new, 1);
-            let (tabs, probe) = (edit(&tab_src), edit(SIDEBAR_PROBE_SWIFT));
-            assert!(
-                tabs != tab_src || probe != SIDEBAR_PROBE_SWIFT,
-                "seed {name}: anchor missing"
-            );
-            let bin = compile(&tabs, &probe, &format!("sidebar_{name}"));
-            (*name, bin, *failure)
-        })
-        .collect();
-    let Some(sim) = acquire_simulator() else {
-        return;
-    };
-    let res = run_on_sim(&sim, &bin);
-    let stdout = String::from_utf8_lossy(&res.stdout);
-    if stdout.contains("SIDEBAR_SKIPPED") {
-        return;
-    }
-    assert!(
-        res.status.success() && stdout.contains("SIDEBAR_PASSED"),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&res.stderr)
-    );
-    for (name, bin, failure) in seeded {
-        let res = run_on_sim(&sim, &bin);
-        let stderr = String::from_utf8_lossy(&res.stderr);
-        assert!(
-            !res.status.success() && stderr.contains(failure),
-            "seed {name}: {stderr}"
-        );
-    }
+    check_seeded(SIDEBAR_PROBE_SWIFT, "SIDEBAR", &seeds);
+}
+
+const LIST_PLACE_PROBE_SWIFT: &str = concat!(
+    include_str!("../../../tabs/ListPlace.swift"),
+    include_str!("ListPlaceProbe.swift"),
+);
+
+#[test]
+fn later_and_higher_siblings_cover_the_pages_of_tabs() {
+    let seeds = [
+        (
+            "on-top",
+            "last.flatMap { layers.firstIndex(of: $0) } ?? -1",
+            "layers.lastIndex { $0 !== view.layer } ?? -1",
+            "the drawer is covered",
+        ),
+        (
+            "views-only",
+            "view?.layer ?? session.layers[id]",
+            "view?.layer",
+            "start: [",
+        ),
+        (
+            "stays-below",
+            "layers.dropFirst(index + 1).first === view.layer {",
+            "layers.count > index {",
+            "an opened drawer is covered",
+        ),
+        (
+            "always-moves",
+            "if view.superview === parent, layers",
+            "if index < 0, view.superview === parent, layers",
+            "an unchanged scene moved the tabs",
+        ),
+        (
+            "no-rank",
+            "session.mountedRank(list, scene)",
+            "0",
+            "the tabs do not have the rank of their list",
+        ),
+        (
+            "cut",
+            "view.clipsToBounds, !view.bounds.contains(whole)",
+            "false",
+            "clipped: the tabs are in another view",
+        ),
+        (
+            "moves-first",
+            "if view.superview === parent, layers",
+            "if index >= 0, view.superview === parent, layers",
+            "an unchanged scene moved the first tabs",
+        ),
+        (
+            "ignores-ranks",
+            "layer.superlayer === parent.layer,\n      layer.zPosition <= tabs.zPosition",
+            "layer.superlayer === parent.layer",
+            "raised: [",
+        ),
+        (
+            "in-the-box",
+            "    list = id\n",
+            "    holder = id\n    break\n",
+            "boxed: the tabs are in another view",
+        ),
+        (
+            "masked",
+            "!shape.contains(",
+            "shape.isNull && shape.contains(",
+            "masked: the tabs are in another view",
+        ),
+        (
+            "scrolls",
+            "!(at is UIScrollView), ",
+            "",
+            "scrolled: the tabs are in another view",
+        ),
+        (
+            "reduced",
+            "targetBounds = holder.convert(targetBounds, from: target)",
+            "targetBounds = holder.bounds",
+            "short: the tabs fill",
+        ),
+    ];
+    check_seeded(LIST_PLACE_PROBE_SWIFT, "LIST_PLACE", &seeds);
 }
