@@ -362,7 +362,8 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
             || scalar_session(plan)
             || crate::static_pages::is_scalar_session(plan)
             || local_move(plan)
-            || keyed_stack(plan))
+            || keyed_stack(plan)
+            || one_document(plan))
 }
 type DocumentResult =
     Result<(Vec<(String, String)>, Vec<u8>, BTreeSet<String>), Box<exact_diag::Diagnostic>>;
@@ -593,10 +594,15 @@ pub(crate) fn encoder(plan: &Plan, encodes: bool) -> &'static str {
     let missing = plan.facts.route_encode.get() && !encodes;
     pick(missing, ROUTE_ENCODER.trim_end())
 }
+/// Whether the document of an embedded app has to show more than one route.
+fn one_document(plan: &Plan) -> bool {
+    plan.facts.route_options.embedded && plan.routes.len() > 1
+}
 /// Whether a document's URL can differ from the one the build settled: a pattern with a parameter,
 /// the not-found page, a declared query or a location read. Any other stateless document ships no script.
 pub(crate) fn varies(plan: &Plan, sample: &str) -> bool {
     stateful(plan)
+        || one_document(plan)
         || sample.contains("__exact_")
         || !plan.query_params.is_empty()
         || crate::url_inputs::needed(plan)
@@ -622,6 +628,7 @@ pub(crate) fn stateful(plan: &Plan) -> bool {
     session_state(plan)
         || !plan.route_guards.is_empty()
         || crate::page_scroll::offset(plan)
+        || one_document(plan) && !only_router(plan)
         || enabled(plan) && {
             let reads = reached(plan);
             reads.alias_top || only_router(plan) && (reads.stack || reads.tab || reads.record)

@@ -91,7 +91,7 @@ pub(crate) fn own_address(history: HistoryMode) -> [String; 4] {
         HistoryMode::Document => (
             "location.pathname+location.search",
             "location.hash",
-            "history[push?'pushState':'replaceState'](null,'',d.url+(d.fragment&&'#'+d.fragment))",
+            "history[push?'pushState':'replaceState'](push?null:history.state,'',d.url+(d.fragment&&'#'+d.fragment))",
         ),
         _ => (
             "routeEmbedAddress()",
