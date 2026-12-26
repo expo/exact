@@ -683,6 +683,7 @@ grow = [
   [30, "A web page has to know when an answer is current whatever way it draws, and to compare arguments that come from another answer"],
   [35, "Open a page whatever parameters other sites add to its address. An address such as `/a?_gl=abc` did not open its page."],
   [31, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
+  [127, "Let the controls of a modal dialog in an inert part take input on the web. The browser lets an open modal dialog escape the `inert` of its ancestors, but the web runtime asked only for an inert ancestor."],
 ]
 
 [[piece]]
