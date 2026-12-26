@@ -7,6 +7,7 @@ mod entry;
 mod inline;
 mod paragraphs;
 mod refresh;
+mod timeline;
 pub(crate) mod values;
 pub use refresh::{bake_app, bake_app_with_warnings, check_refreshes, entries, source_plan};
 
@@ -37,6 +38,7 @@ pub use entry::{
     compile, compile_entries, compile_entries_for_build, entry_build_warnings, write_entries,
     Declaration, Entry,
 };
+pub use timeline::{timelines, Timeline};
 
 use crate::CompileError;
 use contract_lower::tags::{attr_valued, AttrTarget};

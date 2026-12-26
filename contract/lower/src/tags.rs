@@ -608,6 +608,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "startTime" => Prop(StartTime),
         "endTime" => Prop(EndTime),
         "paused" => Prop(Paused),
+        "alpha" => Prop(Alpha),
         "audiovisualBackgroundPlaybackPolicy" => Prop(AudiovisualBackgroundPlaybackPolicy),
         "playbackVisibilityThreshold" => Prop(PlaybackVisibilityThreshold),
         "preservesPitch" => Prop(PreservesPitch),
