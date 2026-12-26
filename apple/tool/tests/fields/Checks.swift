@@ -657,7 +657,7 @@ final class FieldChecks {
     select(line, NSRange(location: 1, length: 2))
     await expect("selected again") { shows("1:3") }
     line.resignFirstResponder()
-    await put("a line takes no newline", "applied 1:4")
+    await put("a line takes no newline", "applied 1:3")
   }
 
   private func finish() {

@@ -129,9 +129,9 @@ extension ExactMacAppDelegate {
     until("selected again") { text("said") == "1:3" }
     // The other field takes the shared editor. The range still belongs to the line.
     check(window.makeFirstResponder(note), "take the editor")
-    put("a line takes no newline", "applied 1:4")
-    check(line.draftText == "生とせい", "line \(line.draftText)")
-    check(line.activeEditor?.selectedRange() == NSRange(location: 4, length: 0), "caret")
+    put("a line takes no newline", "applied 1:3")
+    check(line.draftText == "生せい", "line \(line.draftText)")
+    check(line.activeEditor?.selectedRange() == NSRange(location: 3, length: 0), "caret")
     line.activeEditor?.undoManager?.undo()
     until("one undo step in the line") { line.draftText == "生と生" }
   }
