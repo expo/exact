@@ -539,11 +539,11 @@ fn pan_start_band(value: &str) -> bool {
     })
 }
 
-/// A literal start of a layout pan, or a choice between literals.
-fn pan_start(value: &Expr) -> bool {
+/// Whether a value is a literal, or a choice between literals, that `accepts` admits.
+fn literals(value: &Expr, accepts: fn(&str) -> bool) -> bool {
     match value {
-        Expr::Str(text, _) => part_value(PAN_START, text),
-        Expr::Ternary(_, yes, no, _) => pan_start(yes) && pan_start(no),
+        Expr::Str(text, _) => accepts(text),
+        Expr::Ternary(_, yes, no, _) => literals(yes, accepts) && literals(no, accepts),
         _ => false,
     }
 }
@@ -671,13 +671,13 @@ impl Lowerer<'_> {
                 continue;
             }
             if a.name == PAN_START {
-                if !pan_start(&a.value) {
+                if !literals(&a.value, |start| part_value(PAN_START, start)) {
                     self.errors.push(LowerError {
                         id: "lower-attr-value",
                         message: r#"Set `-exact-pan-start` to `auto` or to a side and a positive length in px, as in "inline-start 20px". The sides are left, right, top, bottom, inline-start and inline-end. Write a literal or a choice between literals."#.into(),
                         span: a.span,
                     });
-                } else if !matches!(&a.value, Expr::Str(value, _) if value == "auto") {
+                } else if !literals(&a.value, |start| start == "auto") {
                     if let Some(sites) = &mut self.sites {
                         sites.pan_start.get_or_insert(a.span);
                     }

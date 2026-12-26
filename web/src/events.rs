@@ -1144,7 +1144,7 @@ fn runtime_for(
     if hooks.layout_pan {
         let pan = disabled_guard(include_str!("layout-pan.js"), hooks.fieldset);
         if hooks.pan_start {
-            removal.push_str(include_str!("pan-start.js"));
+            removal.push_str(&compact_script(include_str!("pan-start.js")));
             let every = "layoutPans.has(el)";
             removal.push_str(&pan.replace(every, "layoutPans.has(el) && startsPan(el, start)"));
         } else {

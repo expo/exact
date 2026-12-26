@@ -1240,7 +1240,9 @@ fn a_pan_that_starts_at_one_side_needs_the_web() {
         assert!(findings.is_empty(), "{start} {findings:?}");
     }
     for host in ["ios", "macos", "android"] {
-        assert!(check(host, r#""auto""#).is_empty(), "{host}");
+        for start in [r#""auto""#, r#"(open ? "auto" : "auto")"#] {
+            assert!(check(host, start).is_empty(), "{host} {start}");
+        }
         for start in [side, choice] {
             let findings = check(host, start);
             assert_eq!(findings.len(), 1, "{host} {findings:?}");

@@ -362,12 +362,16 @@ published('a pan starts only near the side it names', 'pan-start', `component Ap
         text "Drawer"
       column testId="sheet" height=100 pan=lift -exact-pan-start="bottom 30px":
         text "Sheet"
-      text \`\${drawer}|\${released}|\${sheet}|\${page}\` testId="receipt"
+      column testId="hung" position="relative" margin-left=60.4 height=60 pan=pull panrelease=settle -exact-pan-start="left 20px":
+        view testId="beside" position="absolute" top=0 left=-40 width=30 height=30
+        view testId="below" position="absolute" top=70 left=0 width=30 height=30
+      text \`\${drawer}|\${released}|\${sheet}|\${page}\` testId="receipt" margin-top=60
       button "Flip" press=flip
 `, '/',
   async page => {
     const drag = async (id, x, y, dx, dy) => {
       const box = await page.getByTestId(id).boundingBox();
+      box.x = Math.round(box.x);
       await page.mouse.move(box.x + x, box.y + y);
       await page.mouse.down();
       await page.mouse.move(box.x + x + dx / 2, box.y + y + dy / 2);
@@ -390,13 +394,20 @@ published('a pan starts only near the side it names', 'pan-start', `component Ap
     expect(await drag('ltr', 201, 50, -84, 0)).toBe('0|4|-40|262');
     await press(page, 'Flip');
     expect(await drag('ltr', 201, 50, -84, 0)).toBe('0|4|-40|178');
+    // A child outside the box is outside the band, and the first pixel of a box between two pixels is inside.
+    expect(await drag('beside', 10, 10, 10, 0)).toBe('0|4|-40|188');
+    expect(await drag('below', 10, 10, -10, 0)).toBe('0|4|-40|178');
+    expect(await drag('hung', 0, 50, 84, 0)).toBe('84|5|-40|178');
+    expect(await drag('hung', 10, 50, -84, 0)).toBe('0|6|-40|178');
+    const ltr = await page.getByTestId('ltr').boundingBox();
+    const y = ltr.y + 50;
     const touch = await page.context().newCDPSession(page);
     const send = (type, ...touchPoints) => touch.send('Input.dispatchTouchEvent', {type, touchPoints});
-    for (const start of [6, 201]) {
-      await send('touchStart', {x: start, y: 50});
-      await send('touchMove', {x: start + 40, y: 50});
-      await send('touchMove', {x: start + 84, y: 50});
+    for (const start of [ltr.x + 6, ltr.x + 201]) {
+      await send('touchStart', {x: start, y});
+      await send('touchMove', {x: start + 40, y});
+      await send('touchMove', {x: start + 84, y});
       await send('touchEnd');
     }
-    await shows(page, 'receipt', '84|5|-40|262');
+    await shows(page, 'receipt', '84|7|-40|262');
   });
