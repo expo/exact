@@ -29,8 +29,9 @@ import UserNotifications
   private static func write(_ count: Int) async throws {
     let center = UNUserNotificationCenter.current()
     if count > 0 {
-      // The system asks the person once, and answers a later request itself.
-      _ = try await center.requestAuthorization(options: [.badge])
+      // The system asks the person once, and answers a later request itself. A reminder and a push
+      // ask for the same three.
+      _ = try await center.requestAuthorization(options: [.alert, .sound, .badge])
     }
     guard await center.notificationSettings().badgeSetting == .enabled else {
       // Without the permission the icon has no number to clear.

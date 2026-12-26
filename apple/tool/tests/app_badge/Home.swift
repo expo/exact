@@ -54,7 +54,7 @@ final class Observe: XCTestCase {
     icon("")
   }
 
-  /// A reminder asked without badges, so the system answers for the number without a request.
+  /// A reminder asked first, so the system answers for the number without a second question.
   @MainActor func afterReminder() {
     app.launch()
     app.buttons["Remind"].tap()
@@ -65,7 +65,7 @@ final class Observe: XCTestCase {
     XCTAssertFalse(home.alerts.firstMatch.exists)
   }
 
-  /// The number asked alone, and a reminder still shows its banner.
+  /// The number asked first, and a reminder shows its banner over the app.
   @MainActor func beforeReminder() {
     app.launch()
     app.buttons["Three"].tap()

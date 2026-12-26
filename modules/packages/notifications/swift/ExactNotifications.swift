@@ -531,7 +531,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
       guard let target = lock.withLock({ center }) else {
         throw ModuleCallError.cancelled(requestId: context.requestId)
       }
-      guard try await target.requestAuthorization(options: [.alert, .sound]) else {
+      guard try await target.requestAuthorization(options: [.alert, .sound, .badge]) else {
         throw ModuleCallError.custom(code: "PermissionDenied", message: "Notifications are off.")
       }
       try Task.checkCancellation()
