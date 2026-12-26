@@ -74,7 +74,7 @@ Check each package's entry for browser requirements.
 |---|---|---|
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync | Refused |
-| [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner` |
+| [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml` |
 | [`@exact/contacts`](#exactcontacts) | Let a person choose contacts | `selectContacts` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
@@ -94,10 +94,10 @@ Check each package's entry for browser requirements.
 | [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
-Contract imports operations, result shapes, the `Map` view from
-`@exact/maps`, the iOS and web `barcode-scanner` view from
-`@exact/barcode-scanner`, the web `shader` surface from `@exact/shader`, the macOS
-`Browser` view from `@exact/webview`, the
+Contract imports operations, result shapes, sets of names such as
+`BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS and web
+`barcode-scanner` view from `@exact/barcode-scanner`, the web `shader` surface
+from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` stream from `@exact/media`, the `networkChanges` stream from
 `@exact/device` and, on the web, the `pushEvents` stream from
 `@exact/notifications`.
@@ -130,7 +130,8 @@ export async function whereAmI(): Promise<{ text: string }> {
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
-`contract-ts-press`. Streams and views also stay in Contract. On iOS,
+`contract-ts-press`. Streams, views and `getSupportedFormats` also stay in
+Contract. On iOS,
 Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
 dismiss reminders there too. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
@@ -277,8 +278,8 @@ scope a standard package grant to an origin.
 
 ### `@exact/barcode-scanner`
 
-On iOS and the web, `barcode-scanner` shows the picture of the back camera and
-reports the codes in it. Other targets refuse the package by name.
+On iOS and the web, `barcode-scanner` shows the picture of a camera and reports
+the codes in it. Other targets refuse the package by name.
 
 In `app.json`, add the package and the grant, and say why the app uses the
 camera. iOS shows this text when it asks for permission. For the web, also run
@@ -303,11 +304,14 @@ use barcode-scanner, DetectedBarcode, ScannerRefusal from "@exact/barcode-scanne
 component App:
   state open = false
   state lit = false
+  state front = false
   state status = "Scan a ticket"
   action start:
     open = true
   action light:
     lit = !lit
+  action turn:
+    front = !front
   action found(code: DetectedBarcode):
     status = code.rawValue
     open = false
@@ -316,10 +320,11 @@ component App:
     open = false
   view:
     column gap=12:
-      barcode-scanner active=open torch=lit formats=["qr_code", "ean_13"] detect=found unavailable=refuse width="100%" height=320 border-radius=24
+      barcode-scanner active=open facing=(front ? "user" : "environment") torch=lit formats=["qr_code", "ean_13"] detect=found unavailable=refuse width="100%" height=320 border-radius=24
       text status
       button "Scan" press=start
       button "Light" press=light
+      button "Turn the camera" press=turn
 ```
 
 Give the view a width and height. The picture fills it and is cropped to fit.
@@ -327,34 +332,61 @@ Give the view a width and height. The picture fills it and is cropped to fit.
 | Property | Value |
 |---|---|
 | `active` | `false` stops the camera. The default is `true`. The camera also stops while the view is not on screen. It keeps running under a dialog and with `visibility="hidden"`, so set `active` to `false` there. |
-| `formats` | The kinds of code to report. The default is all of them: `aztec`, `codabar`, `code_39`, `code_93`, `code_128`, `data_matrix`, `ean_8`, `ean_13`, `itf`, `pdf417`, `qr_code`, `upc_a` and `upc_e`. |
+| `facing` | `"environment"` for the back camera, which is the default, or `"user"` for the front camera. A new value switches the camera while the view stays. A device without that camera uses another one, such as the webcam of a laptop. |
+| `formats` | The kinds of code to report. The default is all of them: `aztec`, `codabar`, `code_39`, `code_93`, `code_128`, `data_matrix`, `ean_8`, `ean_13`, `itf`, `pdf417`, `qr_code`, `upc_a` and `upc_e`. The scan leaves out a kind that the camera cannot read. |
 | `torch` | `true` lights the torch while the camera runs. A device without one ignores it. |
 
 `detect` receives a `DetectedBarcode` for each new code. A code that stays in
 the picture is reported once. It is reported again after it was out of the
-picture for one second, or after the camera stopped and started. The fields
-have the names of the [Barcode Detection API](https://wicg.github.io/shape-detection-api/#detectedbarcode-section):
+picture for one second, or after the camera stopped and started or changed. The
+fields have the names of the [Barcode Detection API](https://wicg.github.io/shape-detection-api/#detectedbarcode-section):
 
 | Field | Value |
 |---|---|
 | `rawValue` | The text of the code |
 | `format` | One of the names above |
 | `boundingBox` | `{ x, y, width, height }` |
-| `cornerPoints` | Points `{ x, y }`, clockwise from the top left corner of the code |
+| `cornerPoints` | Points `{ x, y }`, normally four, clockwise. The first is the corner at the top left when the code is held upright |
 
-Coordinates are CSS pixels from the top left corner of the view. An `ean_13`
-code that starts with `0` is also a UPC-A code. It arrives as `upc_a` with 12
-digits when `formats` includes `upc_a`, and otherwise as `ean_13`.
+As in the Barcode Detection API, the corners belong to the code, not to the
+picture: the first corner of a code that is upside down is at the bottom right.
+Coordinates are CSS pixels from the top left corner of the view. The picture of
+the front camera is mirrored, because people expect a mirror. The box and the
+corners follow the mirrored picture, so a frame that you draw with them lies
+over the code. On the web, only `facing="user"` mirrors the picture. A webcam
+that stands in for the back camera shows it as it is.
+
+An `ean_13` code that starts with `0` is also a UPC-A code. It arrives as
+`upc_a` with 12 digits when `formats` includes `upc_a`, and otherwise as
+`ean_13`.
 
 The view asks for the camera when it is first active on screen. `unavailable`
 receives a `ScannerRefusal` when the camera cannot run. Its `message` can be
 shown to a person, and its `reason` is `denied` (no permission), `missing` (no
-back camera, as in the iOS simulator) or `failed` (the camera did not start or
-stopped). After `denied`, iOS does not ask again. The person can allow the
-camera in Settings. Offer a text field for the code in these cases.
+camera, as in the iOS simulator) or `failed` (the camera did not start, it
+stopped, or it can read none of the `formats`). The camera is then off. Change
+`active` or `facing` to try again. After `denied`, iOS does not ask again. The
+person can allow the camera in Settings. Offer a text field for the code in
+these cases.
 
-On the web, serve the page over HTTPS. A computer without a back camera uses
-another one. The page reads codes with the browser's
+`getSupportedFormats` lists the formats that the device can read, with the
+names above. Read it with a resource. It needs no grant, does not start the
+camera and works without the view. iOS and the web read all 13 today.
+An iOS app with collections, Canvas drawers or `worlds` cannot call it, and
+`exact check` says so.
+
+```contract
+use getSupportedFormats, BarcodeFormat from "@exact/barcode-scanner"
+
+component App:
+  resource formats = getSupportedFormats() as shape BarcodeFormat[]
+  view:
+    scroll width="100%" height="100%":
+      for name in formats key=name:
+        text name
+```
+
+On the web, serve the page over HTTPS. The page reads codes with the browser's
 [`BarcodeDetector`](https://developer.mozilla.org/en-US/docs/Web/API/BarcodeDetector)
 if that knows the `formats`. Otherwise it loads the decoder, about 340 KB
 compressed, when the camera starts, and decodes in a worker. To use the

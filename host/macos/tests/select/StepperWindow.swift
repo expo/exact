@@ -25,7 +25,55 @@ extension ExactMacAppDelegate {
     precondition(view.setValueFromScript("28"))
     check(30, "15 10 30 ")
     _ = cell.accessibilityPerformIncrement()
-    precondition(stepper.doubleValue == 30)
+    check(30, "15 10 30 ")
+    // AppKit tracks the mouse only in a window that is on screen.
+    window.orderBack(nil)
+    /// Presses a half of the stepper, and lets go some repeats after the scene shows `value`.
+    func hold(up: Bool, until value: Int, before log: String) {
+      let point = stepper.convert(
+        NSPoint(
+          x: stepper.bounds.midX, y: stepper.bounds.height * (up == stepper.isFlipped ? 0.25 : 0.75)
+        ),
+        to: nil)
+      @MainActor func post(_ type: NSEvent.EventType) {
+        let event = NSEvent.mouseEvent(
+          with: type, location: point, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        NSApp.postEvent(event, atStart: false)
+      }
+      let limit = Date(timeIntervalSinceNow: 20)
+      var shown = 0
+      let timer = Timer(timeInterval: 0.1, repeats: true) { _ in
+        MainActor.assumeIsolated {
+          guard Date() < limit else { fatalError("the stepper did not reach \(value)") }
+          guard scene.order.contains(where: { scene.text($0).hasPrefix("\(value): ") }) else {
+            return
+          }
+          shown += 1
+          if shown == 1 { check(Double(value), log) }
+          if shown == 6 { post(.leftMouseUp) }
+        }
+      }
+      RunLoop.main.add(timer, forMode: .eventTracking)
+      post(.leftMouseDown)
+      let down = NSApp.nextEvent(
+        matching: .leftMouseDown, until: limit, inMode: .default, dequeue: true)
+      window.sendEvent(down!)
+      timer.invalidate()
+      guard shown == 6 else { fatalError("the hold ended after \(shown) looks at \(value)") }
+    }
+    func previews(_ count: Int) {
+      let texts = scene.order.map { scene.text($0) }
+      guard texts.contains("Previews \(count)") else { fatalError("\(count) in \(texts)") }
+    }
+    previews(3)
+    hold(up: false, until: 5, before: "15 10 30 ")
+    check(5, "15 10 30 5 ")
+    previews(8)
+    hold(up: true, until: 30, before: "15 10 30 5 ")
+    check(30, "15 10 30 5 30 ")
+    previews(13)
     precondition(host.performAccessiblePress(lock) && !stepper.isEnabled)
     precondition(host.performAccessiblePress(lock) && stepper.isEnabled)
     view.resetForRecycle(newId: 42)

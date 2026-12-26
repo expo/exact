@@ -479,6 +479,11 @@ fn angles<const SELECT: u32>(plan: &Plan, b: &BindingsRow, planar: bool) -> Opti
     Some(if moves { Angles::Moving } else { Angles::Still })
 }
 
+/// Whether every angle a binding can give turns the box about the axis that points at the reader.
+pub fn turns_flat(plan: &Plan, b: &BindingsRow) -> bool {
+    angles::<ROTATION_GUARDS>(plan, b, true).is_some()
+}
+
 pub fn carries(plan: &Plan, binding: &BindingsRow) -> bool {
     binding.kind == BindingKind::Style
         && (binding.id == StyleId::Scale as u16

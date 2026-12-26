@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreImage
 import ExactAppModules
 import ExactModules
@@ -48,12 +49,15 @@ struct Scanning {
     window.addSubview(scanner.view)
     try await until("the camera did not start in a window") { camera.running }
 
+    check(camera.id == "environment", "the first camera is not the back camera")
+
     camera.show(picture)
     check(events.count == 1, "a code outside the view was reported")
     let code = events[0].value
     let box = code["boundingBox"] as! [String: Double]
-    let corners = (code["cornerPoints"] as! [[String: Double]]).map {
-      [$0["x"]! < 80, $0["y"]! < 120]
+    let clockwise = [[true, true], [false, true], [false, false], [true, false]]
+    func corners(_ code: [String: Any]) -> [[Bool]] {
+      (code["cornerPoints"] as! [[String: Double]]).map { [$0["x"]! < 80, $0["y"]! < 120] }
     }
     check(
       events[0].name == "detect" && code["format"] as? String == "qr_code"
@@ -61,7 +65,7 @@ struct Scanning {
         && abs(box["y"]! + box["height"]! / 2 - 120) < 3,
       "the code has the wrong name or place: \(code)")
     check(
-      corners == [[true, true], [false, true], [false, false], [true, false]],
+      corners(code) == clockwise,
       "the corners do not run clockwise from the top left")
     check(values() == ["ticket 42"], "the code has the wrong value")
 
@@ -78,25 +82,100 @@ struct Scanning {
     check(
       values() == ["ticket 42", "ticket 43"], "a code that came back was not reported")
 
+    // The right code of the picture is on the left of its mirror.
+    camera.calls = []
+    ScannerCamera.asking = true
+    try scanner.setProps(["facing": "user", "formats": #"["qr_code"]"#])
+    check(camera.calls == [], "the switch asked something of the camera that goes")
+    try await Task.sleep(for: .milliseconds(1100))
+    camera.show(picture)
+    check(values() == [], "the camera that goes reported a code")
+    ScannerCamera.asking = false
+    try await until("the camera did not switch") { camera.id == "user" }
+    check(camera.calls == ["start user"], "the switch stopped the camera")
+    camera.report?("environment", .started)
+    camera.report?("environment", .failed("Late"))
+    camera.report?("user", .started)
+    check(
+      camera.calls == ["start user", "follow user"] && events.isEmpty,
+      "a late report of the earlier camera counted")
+    scanner.view.frame.size.width = 160
+    camera.show(picture, mirrored: true)
+    check(
+      events.count == 1 && corners(events[0].value) == clockwise,
+      "the corners of a mirrored code do not run clockwise from the top left")
+    check(values() == ["ticket 43"], "the mirrored picture reported the wrong code")
+    scanner.view.frame.size.width = 320
+    try scanner.setProps([:])
+    try await until("the camera did not switch back") { camera.id == "environment" }
+    camera.show(picture)
+    check(values() == ["ticket 42", "ticket 43"], "a new camera did not report its codes")
+
+    for only in FacingMode.allCases {
+      ScannerCamera.cameras = [only]
+      for wanted in FacingMode.allCases {
+        camera.calls = []
+        try scanner.setProps(["active": "false"])
+        try scanner.setProps(["facing": wanted.rawValue])
+        try await until("a device with one camera did not use it") {
+          camera.calls.last == "start \(only.rawValue)"
+        }
+      }
+    }
+    ScannerCamera.cameras = FacingMode.allCases
+
+    let known = Array(ScannerFormats.names.keys)
+    let context = CallContext(
+      sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: .app, userActivation: false,
+      foreground: true)
+    let supported = try await module.getSupportedFormats(
+      context: context, args: ExactBarcodeScanner_GetSupportedFormatsArgs())
+    check(supported == BarcodeFormat.allCases, "the list of formats is wrong: \(supported)")
+    for format in supported {
+      check(
+        !ScannerFormats.types(of: [format], among: known).isEmpty, "\(format) finds no code")
+    }
+    check(
+      ScannerFormats.types(of: [.qrCode, .aztec], among: [.qr, .ean13]) == [.qr]
+        && ScannerFormats.types(of: [.aztec], among: [.qr]).isEmpty,
+      "a format that the camera cannot read was searched")
+
     try scanner.setProps(["torch": "true", "active": "false"])
     check(!camera.running, "the camera ran while the view was not active")
     camera.show(picture)
-    check(values() == [], "a code was reported while the view was not active")
+    camera.calls = []
+    camera.report?(camera.id, .started)
+    check(
+      values() == [] && camera.calls == [], "a report counted while the view was not active")
     try scanner.setProps(["torch": "true", "formats": #"["upc_a"]"#])
     try await until("the camera did not start again") { camera.running }
     check(camera.torch, "the torch did not reach the camera")
     let milk = [Sighting(format: .ean13, value: "0012345678905", box: .zero, corners: [])]
+    let bent = Sighting(
+      format: .ean13, value: "4006381333931", box: .zero,
+      corners: [CGPoint(x: 3, y: 1), CGPoint(x: 1, y: 2), CGPoint(x: 2, y: 5)])
     camera.show(picture)
-    camera.found?(milk)
+    camera.report?(camera.id, .found(milk))
     check(values() == ["012345678905"], "UPC-A did not arrive alone with its 12 digits")
     try scanner.setProps(["formats": #"["ean_13"]"#])
-    camera.found?(milk)
+    camera.report?(camera.id, .found(milk))
     check(values() == ["0012345678905"], "EAN-13 lost a digit")
     check(!camera.torch, "the torch stayed lit")
+    camera.report?(camera.id, .found([bent]))
+    let points = events[0].value["cornerPoints"] as! [[String: Double]]
+    check(points.map { $0["x"] } == [3, 1, 2], "an outline without four corners was turned")
+    events = []
 
-    camera.failed?("Stopped")
+    camera.report?(camera.id, .failed("Stopped"))
+    check(!camera.running, "the camera ran on after it failed")
     check(events.last?.value["message"] as? String == "Stopped", "a failure was silent")
     check(values() == ["failed"], "a failure had the wrong reason")
+    camera.calls = []
+    try scanner.setProps(["formats": #"["ean_13"]"#])
+    await Task {}.value
+    check(camera.calls == [], "a failed camera started without a change")
+    try scanner.setProps([:])
+    try await until("other formats did not start a camera that failed") { camera.running }
 
     scanner.view.removeFromSuperview()
     check(!camera.running, "the camera ran after the view left its window")
@@ -105,12 +184,12 @@ struct Scanning {
     try await until("a refused permission was silent") { !events.isEmpty }
     check(!camera.running && values() == ["denied"], "a refused permission ran the camera")
     scanner.view.removeFromSuperview()
-    (ScannerCamera.allows, ScannerCamera.fitted) = (true, false)
+    (ScannerCamera.allows, ScannerCamera.cameras) = (true, [])
     window.addSubview(scanner.view)
     try await until("a missing camera was silent") { !events.isEmpty }
     check(values() == ["missing"], "a missing camera had the wrong reason")
 
-    ScannerCamera.fitted = true
+    ScannerCamera.cameras = FacingMode.allCases
     scanner.view.removeFromSuperview()
     window.addSubview(scanner.view)
     try await until("the camera did not start before destroy") { camera.running }

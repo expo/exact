@@ -1319,8 +1319,10 @@ pub(crate) fn scalar_value(p: &Plan, expr: exact_plan::Code) -> Option<Value> {
     })
 }
 
+/// The controls, and the boxes whose direction they inherit. A host with `directed_buttons`
+/// reads the direction of a native button at each change.
 #[inline(never)]
-pub(crate) fn control_ancestors(p: &Plan) -> Vec<bool> {
+pub(crate) fn control_ancestors(p: &Plan, directed_buttons: bool) -> Vec<bool> {
     use crate::vocab::{NodeType, PropId};
     let mut ancestors = Vec::new();
     let parent = p.layout_parents();
@@ -1332,6 +1334,10 @@ pub(crate) fn control_ancestors(p: &Plan) -> Vec<bool> {
         if control {
             if ancestors.is_empty() {
                 ancestors.resize(p.nodes.len(), false);
+            }
+            if directed_buttons && crate::sites::button(p, &node) {
+                ancestors[i] = true;
+                continue;
             }
             let mut at = Some(exact_plan::NodesId(i as u32));
             while let Some(id) = at {

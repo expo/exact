@@ -103,10 +103,8 @@ impl Modules {
     /// a press that its schema does not state.
     pub(crate) fn needs_press(&self, plan: &Plan, name: &str) -> bool {
         if let Some(row) = plan.module_named(name) {
-            let of = |id| plan.str(id).to_owned();
-            return !self
-                .press_free
-                .contains(&(of(row.extension), of(row.declared)));
+            let operation = (row_name(plan, row).into(), plan.str(row.declared).into());
+            return !self.press_free.contains(&operation);
         }
         // Without `app-sources`, `app.ts` can use no browser interface except through a `local/*`
         // operation that it imports.
@@ -621,7 +619,7 @@ impl Modules {
             .unwrap_or_default();
         Ok(Some(format!(
             "{},{},[{values}]{command}",
-            quote(plan.str(row.extension)),
+            quote(row_name(plan, row)),
             quote(plan.str(row.declared)),
         )))
     }
@@ -984,6 +982,11 @@ fn page_name<'a>(extension: &'a str, package: &'a str) -> &'a str {
     } else {
         extension
     }
+}
+
+/// The page's name for the module of an operation.
+pub(crate) fn row_name<'a>(plan: &'a Plan, row: &exact_plan::ModulesRow) -> &'a str {
+    page_name(plan.str(row.extension), plan.str(row.package))
 }
 
 /// Whether a module file names what `script-src 'self'` refuses, or a worker where the policy

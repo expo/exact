@@ -42,6 +42,9 @@ pub enum FrameCommand {
     Traverse(i32),
     #[cfg(exact_android_frames)]
     Stop,
+    /// The answer to a message, by the number that the page host gave it.
+    #[cfg(exact_android_frames)]
+    Reply(i32, Box<str>),
     /// A text for a document of the app (LLP 1253.002 D4).
     #[cfg(exact_mac_frames)]
     Post(Box<str>),
@@ -181,6 +184,13 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         }
         #[cfg(all(exact_native, exact_android_frames))]
         ("stopLoading", []) => Some(Frame(id, FrameCommand::Stop)),
+        #[cfg(all(exact_native, exact_android_frames))]
+        ("replyMessage", [text]) => {
+            // The page host makes the id of a message from its `iframe` and a number.
+            let (node, message) = id.split_once('.')?;
+            let reply = FrameCommand::Reply(message.parse().ok()?, text.as_str()?.into());
+            Some(Frame(node.to_owned(), reply))
+        }
         ("focus", _) => Some(Focus(id)),
         #[cfg(exact_field_commands)]
         ("blur", []) => Some(BlurField(id)),
@@ -718,7 +728,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let command = match cmd {
                 Focus(id) => node(&id).map(Focus),
                 #[cfg(all(exact_native, any(exact_android_frames, exact_mac_frames)))]
-                Frame(id, command) => node(&id).map(|n| Frame(n, command)),
+                Frame(id, command) => match &command {
+                    #[cfg(exact_android_frames)]
+                    FrameCommand::Reply(..) => id.parse().ok().filter(|&n| {
+                        let scene = self.view.scene.snapshot();
+                        scene.row::<exact_scene::WebViewSource>(n).is_some()
+                    }),
+                    _ => node(&id),
+                }
+                .map(|n| Frame(n, command)),
                 #[cfg(exact_field_commands)]
                 BlurField(id) => node(&id).map(BlurField),
                 SelectText(id) => node(&id).map(SelectText),
