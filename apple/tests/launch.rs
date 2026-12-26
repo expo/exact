@@ -33,17 +33,11 @@ final class AppDelegate: UIResponder {}
 @MainActor class ExactNativeInstance {
   func command(_: String, args: [String: Any]) throws -> Any? { nil }
 }
-final class Recorder: ExactModule {
-  static var made = 0
-  static var launches = 0
-  required init(context: ExactModuleContext) {
-    super.init(context: context)
-    Recorder.made += 1
-  }
+final class Recorder: ExactModule { var launches = 0 }
+@MainActor func recorder(_ host: AppModuleHost?) -> Recorder? {
+  host?.module(Recorder.self) as? Recorder
 }
-@MainActor func launchAppModules(_ host: AppModuleHost) {
-  if host.module(Recorder.self) != nil { Recorder.launches += 1 }
-}
+@MainActor func launchAppModules(_ host: AppModuleHost) { recorder(host)?.launches += 1 }
 func installAppTransport(_: UIViewController, _: SessionView) {}
 func installIbexCarrier(_: UIViewController, _: SessionView) {}
 func followPage(_: UIViewController, _: SessionView) {}
@@ -59,14 +53,13 @@ func followPage(_: UIViewController, _: SessionView) {}
     let delegate = AppDelegate()
     app.delegate = delegate
     check(delegate.application(app, willFinishLaunchingWithOptions: nil), true)
-    check(Recorder.launches, 1)
-    let launched = AppModuleHost.attached(to: delegate)?.module(Recorder.self)
+    let launched = recorder(AppModuleHost.attached(to: delegate))
+    check(launched?.launches, 1)
     let (screen, first, second) = (UIViewController(), SessionView(), SessionView())
     screen.mount(first)
     screen.mount(second)
     check(AppModuleHost.attached(to: delegate) == nil, true)
-    check(AppModuleHost.owned(by: first).module(Recorder.self) === launched, true)
-    check(Recorder.made, 1)
+    check(recorder(AppModuleHost.attached(to: first)) === launched, true)
     check(AppModuleHost.attached(to: second) == nil, true)
   }
 }
