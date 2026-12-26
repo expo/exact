@@ -1,5 +1,6 @@
 //! A containing block that loses a positioned box as it gains another box, and so lays out
-//! as many as before. What it asked the box that left counts no more.
+//! as many as before. What it asked the box that left counts no more. Nor does it where the run
+//! that laid out the box in its new container was given up.
 use super::*;
 
 /// 0 root > { 1 list > { 2 row, 3 wrapper > 4 popup > 5 text, 6 hidden box }, 7 hidden row }
@@ -63,4 +64,27 @@ fn a_popup_moved_into_a_hidden_box_enters_the_flow() {
         Edit::Move(4, 6, 0),
         vec![Edit::Style(4, shown()), Edit::Style(6, shown())],
     );
+}
+
+/// The box in the row is laid out twice, first to find the row's height. The root then declines the
+/// other text for its automatic margin, and the records of the run go. The first layout of the box
+/// must go with them: it holds the text in the popup, which the next edit changes.
+#[test]
+fn a_fixed_text_enters_the_flow_in_a_run_that_is_given_up() {
+    let mut grows = positioned(Position::Relative);
+    grows.flex_grow = 2.;
+    grows.margin[0] = px(-3.);
+    let mut popup = flex(FlexDirection::Row);
+    popup.position = Position::Absolute;
+    let popup = node(popup, vec![text(positioned(Position::Fixed), 5)]);
+    let mut centered = positioned(Position::Absolute);
+    centered.margin[1] = LengthValue::Auto;
+    let root = BoxStyle {
+        position: Position::Relative,
+        ..sized(px(300.), LengthValue::Auto)
+    };
+    let row = row(vec![node(grows, vec![popup])]);
+    let tree = node(root, vec![text(centered, 4), block(vec![row])]);
+    let edits = [Edit::Style(6, shown()), Edit::Text(6, 3)];
+    assert_fresh_in(ConstraintSpace::default(), tree, &edits);
 }

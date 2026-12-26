@@ -25,13 +25,19 @@ pub(super) enum Field {
     Horizontal,
     Vertical,
     Segments,
+    Hover,
+    AnyHover,
+    AnyPointer,
+    Visual,
 }
 
 /// The order of a segment's numbers in a sample.
 pub(super) const FRAME: [&str; 4] = ["x", "y", "width", "height"];
+/// The order of the visual viewport's numbers in a sample.
+pub(super) const VISUAL: [&str; 5] = ["width", "height", "offsetLeft", "offsetTop", "scale"];
 
 impl Field {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 19] = [
         Self::PixelRatio,
         Self::ColorScheme,
         Self::Contrast,
@@ -47,6 +53,10 @@ impl Field {
         Self::Horizontal,
         Self::Vertical,
         Self::Segments,
+        Self::Hover,
+        Self::AnyHover,
+        Self::AnyPointer,
+        Self::Visual,
     ];
 
     pub(super) fn named(name: &str) -> Option<Self> {
@@ -75,6 +85,10 @@ impl Field {
             ),
             Self::Segments => ("segments", "platformSegmentFrames"),
             Self::SafeArea(name, _) => (name, "platformSafeArea"),
+            Self::Hover => ("hover", "platformHover"),
+            Self::AnyHover => ("anyHover", "platformAnyHover"),
+            Self::AnyPointer => ("anyPointer", "platformAnyPointer"),
+            Self::Visual => ("visualViewport", "platformVisualViewport"),
         }
     }
 
@@ -87,6 +101,10 @@ impl Field {
                 "({watcher}.find(([,q])=>q.matches)?.[0]??'{}')",
                 Contrast::default().keyword()
             ),
+            Self::Hover | Self::AnyHover => format!("({watcher}.matches?'hover':'none')"),
+            Self::AnyPointer => {
+                format!("{watcher}.filter(([,q])=>q.matches).map(([kind])=>kind)")
+            }
             Self::Segments => format!("{watcher}()"),
             Self::SafeArea(_, edge) => format!("{watcher}.{edge}()"),
             _ => format!("{watcher}.read()"),
@@ -102,6 +120,22 @@ impl Field {
             Self::ReducedMotion => Some("(prefers-reduced-motion: reduce)"),
             Self::ReducedTransparency => Some("(prefers-reduced-transparency: reduce)"),
             Self::ColorScheme => Some("(prefers-color-scheme: dark)"),
+            Self::Hover => Some("(hover: hover)"),
+            Self::AnyHover => Some("(any-hover: hover)"),
+            _ => None,
+        }
+    }
+
+    /// Whether the watcher is a list of keywords, each with its media query.
+    fn keywords(self) -> bool {
+        matches!(self, Self::Contrast | Self::AnyPointer)
+    }
+
+    /// The baked answer as the text that the browser makes of a sample.
+    fn baked_text(self, baked: &Viewport) -> Option<String> {
+        match self {
+            Self::AnyPointer => Some(quote(Pointer::Fine.keyword())),
+            Self::Visual => Some(quote(&format!("{},{},0,0,1", baked.width, baked.height))),
             _ => None,
         }
     }
@@ -128,6 +162,14 @@ impl Field {
             Self::ReducedTransparency | Self::ReducedMotion => {
                 format!("typeof {input}==='boolean'")
             }
+            Self::Hover | Self::AnyHover => format!("({input}==='hover'||{input}==='none')"),
+            Self::AnyPointer => {
+                format!("(Array.isArray({input})&&{input}.every(k=>k==='coarse'||k==='fine'))")
+            }
+            Self::Visual => format!(
+                "(Array.isArray({input})&&{input}.length==={}&&{input}.every(Number.isFinite))",
+                order.len()
+            ),
             Self::SafeArea(..) => format!("(Number.isFinite({input})&&{input}>=0)"),
             Self::KeyboardHeight => {
                 format!("(Number.isInteger({input})&&{input}>=0)")
@@ -207,6 +249,10 @@ impl<'a> Watches<'a> {
             self.reads.reads("segments"),
             include_str!("viewport-segment-frames.js"),
         );
+        script.push_if(
+            self.reads.reads("visualViewport"),
+            include_str!("viewport-visual.js"),
+        );
         for field in self.subscriptions() {
             let watcher = field.names().1;
             if let Some(axis) = field.axis() {
@@ -234,6 +280,10 @@ impl<'a> Watches<'a> {
                         }),
                 );
                 write!(script, "const {watcher}=[{queries}];for(const [,q]of {watcher})q.addEventListener('change',{changed});").unwrap();
+            } else if matches!(field, Field::AnyPointer) {
+                write!(script, "const {watcher}=['coarse','fine'].map(kind=>[kind,matchMedia('(any-pointer: '+kind+')')]);for(const [,q]of {watcher})q.addEventListener('change',{changed});").unwrap();
+            } else if matches!(field, Field::Visual) {
+                write!(script, "const {watcher}=watchVisualViewport({changed});").unwrap();
             } else if matches!(field, Field::SafeArea(..)) {
                 script.push_str(include_str!("viewport-safe-area.js"));
                 write!(script, "const {watcher}=watchSafeArea({changed},{{").unwrap();
@@ -268,7 +318,7 @@ impl<'a> Watches<'a> {
             let watcher = field.names().1;
             if field.media_query().is_some() {
                 write!(script, "{watcher}.removeEventListener('change',{changed});").unwrap();
-            } else if matches!(field, Field::Contrast) {
+            } else if field.keywords() {
                 write!(
                     script,
                     "for(const [,q]of {watcher})q.removeEventListener('change',{changed});"
@@ -284,7 +334,8 @@ impl<'a> Watches<'a> {
         use std::fmt::Write;
         for field in self.subscriptions() {
             if field.media_query().is_none()
-                && !matches!(field, Field::Contrast | Field::SafeArea(..))
+                && !field.keywords()
+                && !matches!(field, Field::SafeArea(..) | Field::Visual)
             {
                 write!(script, "{}.refresh();", field.names().1).unwrap();
             }
@@ -365,11 +416,17 @@ pub(crate) fn paint_guard(document: bool, reads: &Reads, autofocus: bool) -> Che
         use std::fmt::Write;
         let input = format!("v[{}]", inputs.len());
         inputs.push(field.read());
-        write!(valid, "&&{}", field.valid(&input, 0..FRAME.len())).unwrap();
+        let numbers = match field {
+            Field::Visual => VISUAL.len(),
+            _ => FRAME.len(),
+        };
+        write!(valid, "&&{}", field.valid(&input, 0..numbers)).unwrap();
         if matches!(field, Field::SafeArea(..)) {
             differences.push(format!("{input}!==0"));
         } else if matches!(field, Field::Segments) {
             differences.push(format!("{input}.length>0"));
+        } else if let Some(text) = field.baked_text(&baked) {
+            differences.push(format!("String({input})!=={text}"));
         } else if let Some(comparisons) = reads.comparisons_for(field.names().0) {
             for comparison in comparisons {
                 differences.push(format!(

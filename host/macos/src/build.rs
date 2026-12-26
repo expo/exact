@@ -757,6 +757,10 @@ fn build_compiled(
         origin.is_some(),
         options.release,
     )?;
+    // Only a release that takes signed updates pays for them.
+    config.any_expression = manifest.updates_use_any_expression("macos")?
+        && options.release
+        && app_dir.join("delivery.json").is_file();
     let mut selected = compiled.select(&mut config, options.release);
     selected.archive_plan.app_http = exact_apple_tool::build::app_http(ibc.as_deref());
     selected.archive_plan.app_upload = exact_apple_tool::build::app_upload(ibc.as_deref());
@@ -1126,20 +1130,12 @@ fn build_compiled(
     Ok((product, image))
 }
 
-/// Check whether `app_dir/app.json` declares any Metal `worlds`.
+/// Check whether `app_dir/app.json` declares any Metal `worlds` or `surfaces`.
 pub fn app_has_worlds(app_dir: &Path) -> Result<bool, String> {
-    let manifest_path = app_dir.join("app.json");
-    if !manifest_path.is_file() {
+    if !app_dir.join("app.json").is_file() {
         return Ok(false);
     }
-    let text = fs::read_to_string(&manifest_path)
-        .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
-    let val: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|e| format!("parse {}: {e}", manifest_path.display()))?;
-    Ok(val
-        .get("worlds")
-        .and_then(|w| w.as_object())
-        .is_some_and(|obj| obj.values().any(|v| v.is_string())))
+    contract::Manifest::read(app_dir).map(|manifest| manifest.draws_in_rust())
 }
 
 /// Compute the cache invalidation key for `ExactDevHost.app` (`LLP 1258.002` D2).

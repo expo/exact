@@ -622,7 +622,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     opt_outs.preview = preview;
     let leaf = |id: NodesId| is_leaf(id.0 as usize);
     let hidden_content = opt_outs.mounts.hidden_content(&leaf);
-    let filters = filters.filter(|_| (styled || controls()) && host == UIKit);
+    let filters =
+        filters.filter(|_| (styled || controls()) && matches!(host, UIKit | AndroidCanvas));
     let has_semantic_tag = words && has_prop(PropId::SemanticTag);
     let has_refreshing = has_prop(PropId::Refreshing);
     let has_submit = lookup("handlers.event.submit").is_some();
@@ -1105,7 +1106,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 && opt_out(&b) == Some(false)
                 && !(uikit
                     && links.native.is_some_and(|n| n.selection_groups)
-                    && selectable_group(p, node_id, &b, leaf))
+                    && selectable_group(p, node_id, &b, leaf)
+                    && (p.node(node_id).node_type != NodeType::Text as u8
+                        || runs::native_paragraph(
+                            &opt_outs.mounts,
+                            node_id,
+                            uikit,
+                            &mut glyph_sites,
+                        )))
                 && !((apple || host == AdmissionHost::AndroidCanvas)
                     && links.native.is_some_and(|n| n.selectable_paragraphs)
                     && selection_binding(p, &b)
@@ -1113,9 +1121,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     && (is_leaf(i)
                         || host == AppKit
                             && !split
-                                .get_or_insert_with(|| sites::split_paragraphs(&opt_outs.mounts))
+                                .get_or_insert_with(|| runs::split_paragraphs(&opt_outs.mounts))
                                 .contains(&node_id))
-                    && sites::native_paragraph(&opt_outs.mounts, node_id, uikit, &mut glyph_sites))
+                    && runs::native_paragraph(&opt_outs.mounts, node_id, uikit, &mut glyph_sites))
             {
                 mark(location, &format!("value.{bname}"), true);
             }

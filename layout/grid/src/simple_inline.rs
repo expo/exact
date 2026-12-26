@@ -282,7 +282,7 @@ fn try_answer_cold_grid_intrinsic(
             return None;
         }
         let (_, col_start, col_end) = placer.next(&cs.grid_item)?;
-        if placer.names_rows() && cold.edits() {
+        if placer.names_rows() && cold.declines_for_edit() {
             return None;
         }
         if any_auto_col {
@@ -360,6 +360,7 @@ pub(crate) fn try_answer_cold_grid(
         // The general solver's records of the items let later edits stop at more of them.
         || s.grid.columns.is_empty() && cold.recording_obs()
     {
+        cold.note_misfit(node);
         return None;
     }
     let kids = info.children;
@@ -397,7 +398,12 @@ pub(crate) fn try_answer_cold_grid(
     // 1. Initialize and verify explicit column tracks.
     let mut col_tracks = SmallBuf::<Track, 8>::from_elem(Track::collapsed(), ncols);
     let cols: &mut [Track] = &mut col_tracks;
-    let (any_auto_min_col, any_auto_col) = init_simple_cols(columns, Some(basis_x), calc, cols)?;
+    let Some((any_auto_min_col, any_auto_col)) =
+        init_simple_cols(columns, Some(basis_x), calc, cols)
+    else {
+        cold.note_misfit(node);
+        return None;
+    };
     let [col_gap, row_gap] = geom.simple_gaps(s, calc)?;
     let solvers = ItemSolvers::new(cold, s, any_auto_min_col || any_auto_col);
 
@@ -412,9 +418,13 @@ pub(crate) fn try_answer_cold_grid(
         if cs.display == Display::None {
             continue;
         }
-        let ((has_kids, is_leaf), align) =
-            solvers.eligible((tree, ctx.arena), s, calc, ch, &cinfo)?;
-        let (row, col_start, col_end) = placer.next(&cs.grid_item)?;
+        let placed = solvers
+            .eligible((tree, ctx.arena), s, calc, ch, &cinfo)
+            .and_then(|kind| Some((kind, placer.next(&cs.grid_item)?)));
+        let Some((((has_kids, is_leaf), align), (row, col_start, col_end))) = placed else {
+            cold.note_misfit(node);
+            return None;
+        };
         // As without columns, an edit stops at more of the items that the general solver records.
         if placer.names_rows() && cold.edits() {
             return None;
@@ -476,7 +486,11 @@ pub(crate) fn try_answer_cold_grid(
         for it in items {
             let cols = &mut cols[usize::from(it.col_start)..usize::from(it.col_end)];
             let cs = tree.style(it.node);
-            accumulate_simple_col(ctx, it.node, cs, sp.env, enough, cold, budget, cols)?;
+            if accumulate_simple_col(ctx, it.node, cs, sp.env, enough, cold, budget, cols).is_none()
+            {
+                cold.note_misfit(node);
+                return None;
+            }
         }
         Some(())
     };
@@ -522,7 +536,11 @@ pub(crate) fn try_answer_cold_grid(
         rows.fill(geom.simple_row(s, 0, calc)?);
     } else {
         for (r, slot) in rows.iter_mut().enumerate() {
-            *slot = geom.simple_row(s, r, calc)?;
+            let Some(row) = geom.simple_row(s, r, calc) else {
+                cold.note_misfit(node);
+                return None;
+            };
+            *slot = row;
         }
     }
 

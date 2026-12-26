@@ -143,6 +143,7 @@ mod timers;
 pub use timers::timer_interval;
 mod tips;
 mod tools;
+pub use tools::SKIPPED as TOOL_SKIPS;
 mod type_tokens;
 mod values;
 pub mod var_tokens;
@@ -310,6 +311,8 @@ pub(crate) struct Lowerer<'a> {
     pub atom_scopes: BTreeMap<u32, Vec<(String, String)>>,
     /// The `keyframes` declarations, by name, with what each animates (LLP 1055 D5).
     pub keyframes: BTreeMap<String, Vec<exact_motion::Property>>,
+    /// The `keyframes` that set `transform`, which is no [`exact_motion::Property`].
+    pub transform_keyframes: std::collections::BTreeSet<String>,
     /// The file's `fn` declarations, by name, expanded inline at each call
     /// (LLP 1017 P5), each with its body's repeated calls bound once.
     pub fns: BTreeMap<&'a str, (&'a FnDecl, &'a Expr)>,
@@ -374,6 +377,8 @@ pub(crate) struct Lowerer<'a> {
     /// are: 1 says it is one (LLP 1121 D8, `ElementStep::rows`).
     pub(crate) row_depth: u8,
     list_actions: list_actions::ListActions,
+    /// The state that each bound list selects into, and the slot of its range anchor.
+    list_anchors: Vec<(usize, exact_plan::SlotsId)>,
     /// Whether the enclosing element contains its exclusions (LLP 1043.000).
     parent_positioned: bool,
     /// The element whose children are being lowered, through any region arms between (an arm's root has no plan
@@ -530,6 +535,7 @@ fn lower_with_sites(
         atoms: BTreeMap::new(),
         atom_scopes: file.atom_scopes.clone(),
         keyframes: BTreeMap::new(),
+        transform_keyframes: Default::default(),
         fns: file
             .fns
             .iter()
@@ -542,6 +548,7 @@ fn lower_with_sites(
         element_children: false,
         row_depth: 0,
         list_actions: Default::default(),
+        list_anchors: Vec::new(),
         parent_positioned: true,
         site_parent: None,
         site_slot_hosts: Vec::new(),
@@ -903,7 +910,7 @@ fn lower_body<'a>(
         );
     }
     l.tools(file)?;
-    l.timers(file, &scope)?;
+    l.timers(&scope)?;
     l.sequences(&root.sequences, &scope)?;
     // The view, inlined (by `expand`, above).
     let view = &root.view;
@@ -1022,6 +1029,9 @@ fn lower_body<'a>(
                 l.sharing.arm = None;
                 l.b.set_slot_init(l.slots[i], init);
                 l.b.set_slot_owner(l.slots[i], id);
+                for &(_, anchor) in l.list_anchors.iter().filter(|(state, _)| *state == i) {
+                    l.b.set_slot_owner(anchor, id);
+                }
             }
         }
     }

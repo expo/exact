@@ -202,3 +202,27 @@ fn a_header_default_needs_no_button_face() {
         assert!(!links.contains("ButtonFaceOverride.borderedProminent"));
     }
 }
+
+#[test]
+fn a_paragraph_that_owns_its_selection_takes_touches() {
+    for (source, owns) in [
+        ("text user-select=\"text\":\n      text \"Run\"", true),
+        ("text \"Run\" user-select=\"text\"", false),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {source}\n")).unwrap();
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        let sources = &mut Vec::new();
+        swift_hooks::window_hooks::attach_effect_hosts(&mut hooks, &plan, false, false, sources);
+        let mut out = String::new();
+        hooks.emit(&mut out);
+        let label = if owns {
+            " && !showsSelection(view)"
+        } else {
+            ""
+        };
+        let expected = format!(
+            "func isNonInteractiveTextView(_ view: UIView) -> Bool {{ view is UILabel{label} }}"
+        );
+        assert!(out.contains(&expected), "{source}");
+    }
+}

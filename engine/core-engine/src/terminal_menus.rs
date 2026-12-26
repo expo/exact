@@ -270,6 +270,22 @@ impl TerminalCompanion {
         })
     }
 
+    /// The menu that the opener of `was` names now.
+    pub fn rebind(
+        &self,
+        scene: &Snapshot,
+        was: &Binding,
+        open: &[Binding],
+        covered: impl Fn(u32) -> bool,
+    ) -> Option<Binding> {
+        let opener = was.opener.node;
+        match was.anchor {
+            #[cfg(feature = "shortcut-menu")]
+            Some(at) => self.context_binding(scene, opener, at, covered),
+            _ => self.menu_binding(scene, opener, open, covered),
+        }
+    }
+
     /// Where a secondary click on `hit` goes: the closest element with a
     /// `contextmenu` action and the closest one that names a menu. A disabled
     /// element passes the click outward.
@@ -319,12 +335,7 @@ impl Menus {
         covered: impl Fn(u32) -> bool,
     ) {
         for depth in 0..self.stack.len() {
-            let opener = self.stack[depth].opener.node;
-            let next = match self.stack[depth].anchor {
-                #[cfg(feature = "shortcut-menu")]
-                Some(at) => companion.context_binding(scene, opener, at, &covered),
-                _ => companion.menu_binding(scene, opener, &self.stack, &covered),
-            };
+            let next = companion.rebind(scene, &self.stack[depth], &self.stack, &covered);
             if let Some(next) = &next {
                 self.stack[depth].rtl = next.rtl;
             }

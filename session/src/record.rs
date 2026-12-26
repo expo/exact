@@ -27,10 +27,10 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
         }
     }
 
-    pub(super) fn effects(&self, from: u64, delivered_reply: Option<u64>) -> Answer {
+    pub(super) fn effects(&mut self, from: u64, delivered_reply: Option<u64>) -> Answer {
         let mut tickets = BTreeSet::new();
         let mut cancelled = vec![];
-        let mut url = String::new();
+        let mut url = self.engine.url();
         for turn in self.engine.turns(from) {
             let delivered = matches!(turn.cause, Cause::Deliver(t) if Some(t) == delivered_reply)
                 && turn.verdict.delivered();
@@ -43,9 +43,10 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             cancelled.extend(turn.cancelled);
             url = turn.url;
         }
-        let released = self
+        let mut released = self
             .books
             .requests(tickets.intersection(&self.books.outstanding));
+        released.extend(self.new_asking());
         Answer::Effects(Ok(Effects {
             progress: self.progress(),
             url,

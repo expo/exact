@@ -23,7 +23,7 @@ for await(const line of createInterface({input:process.stdin})){
     keep('launches',launch);
     emit(refused?{error:'Error: the browser refused locale "xx"',setting:'Locale'}:{configured:true});
   }
-  else if(record==='close'){server.stop(true);emit({at,result:{Ok:'closed'}});break;}
+  else if(record==='close'){server.stop(true);emit({at,result:{Ok:'closed'}});process.stdin.destroy();break;}
   else if(record.press)process.exit(1);
   else if(record.next_request)emit({request:requests.shift()??null});
   else if(record.answer_request){keep('replies',record.answer_request);emit({answered:true});}
@@ -57,6 +57,12 @@ fn run(app: &str, manifest: Value, suite: &str) -> Ran {
 }
 
 fn run_files(app: &str, manifest: Value, suites: &[(&str, &str)]) -> Ran {
+    let targets: Vec<_> = suites.iter().map(|(name, _)| *name).collect();
+    run_targets(app, manifest, suites, &targets)
+}
+
+/// Runs `targets` in an app that also has `files`.
+fn run_targets(app: &str, manifest: Value, files: &[(&str, &str)], targets: &[&str]) -> Ran {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("app");
     std::fs::create_dir(&root).unwrap();
@@ -68,10 +74,10 @@ fn run_files(app: &str, manifest: Value, suites: &[(&str, &str)]) -> Ran {
     ] {
         std::fs::write(path, text).unwrap();
     }
-    for (name, suite) in suites {
-        std::fs::write(root.join(name), suite).unwrap();
+    for (name, text) in files {
+        std::fs::write(root.join(name), text).unwrap();
     }
-    let mut targets = suites.iter().map(|(name, _)| name.to_string());
+    let mut targets = targets.iter().map(|name| name.to_string());
     let publications = std::cell::Cell::new(0);
     let publish = |app: &Path, _: &Path| {
         let work = scratch.path().join("work");
@@ -193,6 +199,39 @@ test "last":
         "{refusal}"
     );
     assert_eq!(last["failures"].as_array().unwrap().len(), 1, "{last}");
+}
+
+/// The build of a component file checks each web file against the file it replaces, whose own
+/// imports it does not load (LLP 1091).
+#[test]
+fn a_component_file_runs_on_the_files_the_web_selects() {
+    let body = "  view:\n    column:\n";
+    let card = format!(
+        "use Panel from \"./panel.contract\" by platform\nuse Plain from \"./plain.contract\" by platform\ncomponent Card:\n{body}      text \"new\" testId=\"draft\"\n      Panel()\n      Plain()\ntest \"card\":\n  expect text \"draft\" == \"new\"\n"
+    );
+    let shared =
+        format!("use Gone from \"./gone.contract\"\ncomponent Panel:\n{body}      Gone()\n");
+    let web = format!(
+        "use Inner from \"./inner.contract\" by platform\ncomponent Panel:\n{body}      Inner()\n"
+    );
+    let plain = format!("component Plain:\n{body}      text \"plain\"\n");
+    let inner = format!("component Inner:\n{body}      text \"inner\"\n");
+    let files = [
+        ("card.contract", card.as_str()),
+        ("plain.contract", &plain),
+        ("panel.contract", &shared),
+        ("panel.web.contract", &web),
+        ("inner.contract", &inner),
+        ("inner.web.contract", &inner),
+    ];
+    let ran = run_targets(APP, manifest(), &files, &["card.contract"]);
+    let [row] = &ran.rows[..] else {
+        panic!("{:?}", ran.rows)
+    };
+    assert!(
+        row["unknown"].is_null() && row["failures"] == json!([]),
+        "{row}"
+    );
 }
 
 #[test]

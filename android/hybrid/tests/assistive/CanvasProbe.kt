@@ -182,6 +182,8 @@ class CanvasProbe : Instrumentation() {
                 checkFieldScrolling(targetContext)
                 checkFieldScrolling(targetContext, sheet = true)
             }
+            checkThinLines()
+        checkImageBlur()
             checkWheel()
             checkFieldWheel()
             if (Build.VERSION.SDK_INT >= 30) checkStatusBars()
