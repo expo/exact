@@ -685,6 +685,47 @@ pub fn stretches_a_ratio(
     arena.known(tree, node, 8, find)
 }
 
+/// Whether a box of these styles is of a kind whose layout is known to stay at a height that is
+/// given once it is laid out, but for what [`stretches_a_ratio`] and [`breaks_at_content_height`]
+/// look for and for lengths that read that height. Every other
+/// kind counts as one that can change.
+fn stays_at_its_height(s: &BoxStyle) -> bool {
+    use Display::*;
+    let kind = match s.display {
+        None | Block | InlineBlock | Flex | InlineFlex => true,
+        Grid | InlineGrid | GridLanes | InlineGridLanes => {
+            s.grid_container.auto_repeat[1].is_none()
+        }
+        _ => false,
+    };
+    kind && s.writing.mode == WritingMode::HorizontalTb
+        && s.block.is_none()
+        && s.float == FloatSide::None
+        && s.position != Position::Fixed
+        && !s.uses_intrinsic_keyword(1)
+        && !s.uses_stretch(1)
+        && s.flex_item_keywords == FlexItemKeywords::default()
+        && !matches!(s.leaf_sizing, LeafSizing::Block { .. })
+}
+
+/// Whether the general solver may lay out `node`, or a box in it, in another way once its content
+/// height is definite, for a reason that [`stands_at_content_height`] does not look for: `node` is
+/// or holds a box that can change ([`stays_at_its_height`]), or a text with properties of its own.
+/// `style_natural_ok` allows none of these.
+pub(crate) fn may_change_at_content_height(
+    tree: &dyn LayoutTree,
+    arena: &FragmentArena,
+    node: NodeKey,
+) -> bool {
+    let find = || {
+        !stays_at_its_height(tree.style(node))
+            || tree.text_style(node).properties.is_some()
+            || (tree.children(node).iter())
+                .any(|&child| may_change_at_content_height(tree, arena, child))
+    };
+    tree.hints(node).unproven_natural_height != 0 && arena.known(tree, node, 9, find)
+}
+
 /// Whether the content of `node`, laid out at its content height, is the same once that height
 /// is definite. A box that keeps an item's layout at a height it then gives the item goes by
 /// this, or by a rule such as [`natural_height_item`], which can keep more: this one also counts

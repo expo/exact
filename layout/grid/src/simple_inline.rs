@@ -323,7 +323,10 @@ pub(crate) fn try_answer_cold_grid(
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
 ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
-    if ctx.provisional.is_some() || !cold.has_builtin(Solver::Grid) || cold.is_declined(ctx.node) {
+    if ctx.provisional.is_some()
+        || !cold.has_builtin(Solver::Grid)
+        || cold.is_declined(ctx.node, || gives_height(kind))
+    {
         return None;
     }
     let sp = match kind {

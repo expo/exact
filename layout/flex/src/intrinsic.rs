@@ -458,7 +458,14 @@ pub(crate) fn content_width_over(
                 max_content_only: widest,
                 ..Default::default()
             };
-            cold.try_widths(s.display, input, enough, &ctx.cold_child(node), 0, budget)?
+            let child = ctx.cold_child(node);
+            let sizes = cold.try_widths(s.display, input, enough, &child, 0, budget)?;
+            // Without a percentage in it, its widths follow no width around it, and the next
+            // resize asks for them again.
+            if widest && cold.resizes() && !info.deps.reads_basis(0, false) {
+                cold.intrinsic_memos.insert(node, true, sizes);
+            }
+            sizes
         }
         _ => return None,
     };

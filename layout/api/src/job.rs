@@ -15,7 +15,7 @@ use alloc::{
 };
 pub(crate) use ask::Asking;
 pub(crate) use cold::Shared;
-pub use cold::{ColdContext, ColdObs};
+pub use cold::{gives_height, ColdContext, ColdObs};
 use core::cell::RefCell;
 pub(crate) use shaping::ShapeStore;
 
@@ -533,10 +533,22 @@ pub(crate) struct JobState {
     pub(crate) refused: Option<(NodeKey, LayoutRefusal)>,
     /// Whether a record may hold what a measuring frame asked.
     pub(crate) any_standing: bool,
+    /// Whether the general solver has answered a question.
+    pub(crate) any_general: bool,
+    /// Whether it did for a fast run that records.
+    pub(crate) any_handed_over: bool,
     pub(crate) declined: crate::pages::Pages<cold::Declined>,
+    /// The generation of the styles that a box was last noted under in `declined`.
+    pub(crate) declined_under: Option<u64>,
+    /// The root, and the tree's generation (`LayoutTree::natural_gen`), of the last resize that
+    /// found no box that may change at its content height.
+    pub(crate) unchanging: core::cell::Cell<Option<(NodeKey, u64)>>,
     pub(crate) txn: crate::incremental::TxnState,
     pub(crate) bookmarks: crate::incremental::Bookmarks,
     pub(crate) pass_serial: u64,
+    /// The last run that a box handed over was given.
+    #[cfg(debug_assertions)]
+    pub(crate) handed_over_until: u64,
     pub(crate) last_root_run_serial: u64,
     pub(crate) current: Option<Box<Work>>,
     pub(crate) spare_work: Option<Box<Work>>,
