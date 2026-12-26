@@ -539,7 +539,10 @@ fn build_at(
         hooks.run_checks = simulator && app == "inline-runs" && enabled(exact_core_plan::pads_runs);
         sources.swift(hooks.run_checks, "tool/tests/fields/RunChecks");
         hooks.selected_run_checks = simulator && app == "selected-runs";
-        sources.swift(hooks.selected_run_checks, "tool/tests/fields/SelectedRunChecks");
+        sources.swift(
+            hooks.selected_run_checks,
+            "tool/tests/fields/SelectedRunChecks",
+        );
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
