@@ -49,7 +49,7 @@ pub struct Finding {
     pub byte_end: usize,
     pub in_function: bool,
     /// When `true`, the finding is an object-literal shorthand property (`{ window }`)
-    /// so trap rewriting emits `window: (()=>{throw ...})()` to preserve valid JS syntax.
+    /// so trap rewriting emits `window: new function(){throw ...}()` to preserve valid JS syntax.
     pub shorthand_key: bool,
     pub disposition: Disposition,
     pub reason: &'static str,
@@ -180,6 +180,12 @@ pub fn admit_source(
 
 fn restricted_property(name: &str) -> bool {
     matches!(name, "constructor" | "eval" | "Function" | "require")
+}
+
+fn is_host_global(name: &str) -> bool {
+    matches!(name, "crypto" | "Date" | "Math" | "setTimeout")
+        || is_foreign_global(name)
+        || is_nondeterministic_global(name)
 }
 
 fn inspect(
@@ -822,11 +828,7 @@ fn inspect(
             };
             let crypto_call =
                 possible_call && bundle.locals().crypto_calls.contains(&(base + tok.start));
-            let is_special = crypto_call
-                || matches!(name_str, "crypto" | "Date" | "Math" | "setTimeout")
-                || is_foreign_global(name_str)
-                || is_nondeterministic_global(name_str);
-            if !is_special {
+            if !crypto_call && !is_host_global(name_str) {
                 i += 1;
                 continue;
             }
@@ -841,6 +843,12 @@ fn inspect(
                     Some(TokKind::RBrace | TokKind::Other(','))
                 );
 
+            // The scan above takes the body of a method for a block.
+            let in_function = || {
+                in_fn
+                    || origin == ModuleOrigin::NodeModules
+                        && bundle.locals().function_reads.contains(&(base + tok.start))
+            };
             let mut bridge = |symbol, byte_end, reason| {
                 report.bridged_e14.push(Finding {
                     symbol,
@@ -896,7 +904,7 @@ fn inspect(
                         tok.start,
                         end,
                         origin,
-                        in_fn && !assign_lhs,
+                        !assign_lhs && in_function(),
                         is_shorthand,
                         "crypto grant missing or unresolved crypto alias/access",
                     );
@@ -930,7 +938,7 @@ fn inspect(
                         tok.start,
                         end,
                         origin,
-                        in_fn && !assign_lhs,
+                        !assign_lhs && in_function(),
                         is_shorthand,
                         "ungranted Date clock access or alias",
                     );
@@ -992,7 +1000,7 @@ fn inspect(
                             tok.start,
                             e,
                             origin,
-                            in_fn && !assign_lhs,
+                            !assign_lhs && in_function(),
                             false,
                             "non-allowlisted Math member (random or alias-exposing inherited method)",
                         );
@@ -1008,7 +1016,7 @@ fn inspect(
                             tok.start,
                             tok.end,
                             origin,
-                            in_fn && !bare_assign_lhs,
+                            !bare_assign_lhs && in_function(),
                             is_shorthand,
                             "unresolved Math alias or dynamic computed access",
                         );
@@ -1034,7 +1042,7 @@ fn inspect(
                         tok.start,
                         tok.end,
                         origin,
-                        (in_fn || absent_member) && !bare_assign_lhs,
+                        !bare_assign_lhs && (absent_member || in_function()),
                         is_shorthand,
                         "ungranted setTimeout",
                     );
@@ -1058,9 +1066,9 @@ fn inspect(
                     tok.start,
                     tok.end,
                     origin,
-                    (in_fn || absent_member)
-                        && !bare_assign_lhs
-                        && !(i > 0 && tokens[i - 1].kind == TokKind::Spread),
+                    !bare_assign_lhs
+                        && !(i > 0 && tokens[i - 1].kind == TokKind::Spread)
+                        && (absent_member || in_function()),
                     is_shorthand,
                     "foreign host or nondeterministic global",
                 );
@@ -1101,7 +1109,8 @@ fn rewrite<'a>(src: &'a str, report: &AdmissionReport) -> Cow<'a, str> {
             rewritten.push_str(&src[trap.byte_start..trap.byte_end]);
             rewritten.push_str(": ");
         }
-        rewritten.push_str("(()=>{throw new ReferenceError(\"Native code may not read `");
+        // This expression can follow `new`, and a line that ends without a semicolon.
+        rewritten.push_str("new function(){throw new ReferenceError(\"Native code may not read `");
         for ch in trap.symbol.chars() {
             match ch {
                 '\\' => rewritten.push_str("\\\\"),
@@ -1109,7 +1118,7 @@ fn rewrite<'a>(src: &'a str, report: &AdmissionReport) -> Cow<'a, str> {
                 _ => rewritten.push(ch),
             }
         }
-        rewritten.push_str("`\");})()");
+        rewritten.push_str("`\")}()");
         cursor = trap.byte_end;
     }
     rewritten.push_str(&src[cursor..]);
