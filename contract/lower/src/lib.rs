@@ -311,6 +311,8 @@ pub(crate) struct Lowerer<'a> {
     pub atom_scopes: BTreeMap<u32, Vec<(String, String)>>,
     /// The `keyframes` declarations, by name, with what each animates (LLP 1055 D5).
     pub keyframes: BTreeMap<String, Vec<exact_motion::Property>>,
+    /// The `keyframes` that set `transform`, which is no [`exact_motion::Property`].
+    pub transform_keyframes: std::collections::BTreeSet<String>,
     /// The file's `fn` declarations, by name, expanded inline at each call
     /// (LLP 1017 P5), each with its body's repeated calls bound once.
     pub fns: BTreeMap<&'a str, (&'a FnDecl, &'a Expr)>,
@@ -533,6 +535,7 @@ fn lower_with_sites(
         atoms: BTreeMap::new(),
         atom_scopes: file.atom_scopes.clone(),
         keyframes: BTreeMap::new(),
+        transform_keyframes: Default::default(),
         fns: file
             .fns
             .iter()

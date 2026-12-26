@@ -280,7 +280,7 @@ fn field_command(name: &str, n: u64) -> bool {
 
 /// UIKit can install field commands independently of app appearance.
 pub fn plan_uses_field_commands(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, field_command)
+    p.uses_text_ranges() || exact_core_plan::any_command(p, field_command)
 }
 
 fn window_command(name: &str, argc: u64) -> bool {
@@ -294,11 +294,12 @@ pub fn plan_uses_window_commands(p: &Plan) -> bool {
 
 /// Host commands share one ordered drain (LLP 1258.001 D3).
 pub fn plan_uses_host_commands(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, |name, argc| {
+    let drained = exact_core_plan::any_command(p, |name, argc| {
         matches!(name, "setScheme" | "setSelectionRange" | "removeAllRanges")
             || field_command(name, argc)
             || window_command(name, argc)
-    })
+    });
+    drained || p.uses_text_ranges()
 }
 
 /// Whether `p` invokes `setScheme(...)`.

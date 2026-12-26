@@ -78,8 +78,21 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
         }
         let (action, mut args, context) = self.invocation(target, EventKind::Press, None)?;
-        if args.len() < self.plan.action(action).params.len as usize {
-            args.push(mouse().unwrap_or_else(|| mouse_record(0, 0., 0., 0., [0.; 2])));
+        let params = self.plan.action(action).params;
+        if args.len() < params.len as usize {
+            let last = params.iter().last();
+            let ranges = crate::TEXT_RANGES
+                && last.is_some_and(|p| self.plan.is_text_range(self.plan.param(p).ty));
+            args.push(if ranges {
+                // Only the host of an editor has a range to give.
+                (mouse().filter(|v| matches!(v, Value::Record(fields) if fields.len() == 3)))
+                    .unwrap_or_else(|| {
+                        let zero = || Value::Number(0.);
+                        Value::record(vec![zero(), zero(), Value::str("")])
+                    })
+            } else {
+                mouse().unwrap_or_else(|| mouse_record(0, 0., 0., 0., [0.; 2]))
+            });
         }
         Ok((action, args, context))
     }

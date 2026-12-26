@@ -506,30 +506,41 @@ Whether it decodes the path first depends on the redirect source.
 
 ### Overlapping routes
 
-You can use `web_routes.reserved_literals` in a route table with or without
-tabs if it has no typed parameters or redirects. An earlier literal path
-reserves that URL. Keep the same route for links you have already published.
+Two routes can match one URL. The first in the table opens it, on every host
+and in `exact test`. Declare the route with the literal first:
+
+```contract
+routes nav:
+  home "/"
+    newNote "/notes/new"
+    note "/notes/:id"
+```
+
+`/notes/new` opens `newNote` and `/notes/7` opens `note`. In the other order
+`newNote` could never open, so `exact check` refuses it. Keep the same route
+for links you have already published.
 
 You can include static pages if no two patterns with captures overlap. For
 example, `/shop/bookmarks` before `/shop/:category` can coexist with
 `/guide/:slug` and its list of pages.
 
 For two patterns with captures to share URLs, omit static pages and use only
-ASCII letters, digits and `-._~` in every literal segment in the table. Find
+ASCII letters, digits and `-._~` in every literal segment in the table. No path
+parameter in the table can have a type other than `string`. Find
 the first position where one pattern has a literal and the other has a capture.
 Declare the pattern with the literal first. It owns the shared URLs. For
 example, put `/studio/:id` before `/:ws/search` and `/:ws/studio/reports`
 before `/:ws/studio/:id`. Patterns that differ only in parameter names still fail.
 
-Both `exact check web` and the web build reject `path("search", "studio")`
-because `/studio/search` opens the studio route. `path("search", "acme")`
-needs no check.
+`exact check` rejects `path("search", "studio")` because `/studio/search`
+opens the studio route. A value that is not a constant is checked when the app
+builds the path: with `code` equal to `"new"`, `path("note", code)` fails
+instead of opening another route.
 
-If only fully literal paths are reserved, both commands reject dynamic
-arguments that could name one. With `/items/new` before `/items/:id`, they
-reject `path("item", code)` because `code` could be `"new"`. If any two
-patterns with captures overlap, the app checks dynamic values when it builds
-the path, even for fully literal reservations.
+The order needs no setting. In a table without typed parameters and redirects,
+`web_routes.reserved_literals` in `app.json` lets a web app use literals with
+characters other than lowercase ASCII letters, digits and `-`, as in `/a.txt`.
+Other hosts refuse such a table.
 
 ### Request rendering
 

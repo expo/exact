@@ -170,10 +170,10 @@ than the beta still needs that reason answered.
 
 - **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit and on the web with MapLibre GL JS. Markers can show pictures of the app and give way to each other. MapKit offers its map types. The owner also released bottom camera padding for MapKit and both web maps.
 
-- **Web workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
+- **Workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
   granted a narrow beta waiver on 2026-12-19 pending owner ratification.
-  With `web_routes.reserved_literals`, two capture patterns may overlap in a
-  table of plain literals and untyped captures. The earlier row must hold
+  On every host, two capture patterns may overlap in a table of plain
+  literals and untyped captures. The earlier row must hold
   the literal at the first literal versus capture position. It owns the
   shared URLs. Redirects and static pages remain excluded.
 

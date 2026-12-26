@@ -108,6 +108,8 @@ const VIDEO_PICTURE: bool = cfg!(any(
 ));
 /// Whether a reveal can run an action with its result (LLP 1070.000 §1).
 const REVEAL_RESULTS: bool = cfg!(any(not(exact_core_product), exact_reveal_results));
+/// Whether a field gives an action its range and takes it back (LLP 1258.001 D3.2).
+const TEXT_RANGES: bool = cfg!(any(not(exact_core_product), exact_text_ranges));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
 
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
@@ -827,6 +829,7 @@ impl Links {
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => apple && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView.then" => apple && REVEAL_RESULTS,
+                    "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,

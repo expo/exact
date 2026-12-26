@@ -1544,49 +1544,102 @@ system's commands and Markdown's Format, in document order. The button also stay
 the keyboard and assistive technology reach it.
 
 The menu offers the action while the field has one unbroken selection and no input method is
-composing. Choosing it runs `press` if the field still has the same text and selection.
-`selectionchange` gives the selected range in UTF-16 offsets.
+composing. Choosing it runs `press` if the field still has the same text and selection. The handler
+can take the selection as a `TextRange`. A press in the page gives the field's current selection,
+which can be empty.
 
-A prompt can stay open while the text or the app's own annotations change. Count both kinds of
-change, keep the counts with the prompt, and compare them before saving. Here a newer reading or an
-edit elsewhere wins over the prompt:
+A prompt can stay open while the text changes. `commitTextRange` with `replacement=none` answers
+`current` while the range still belongs to the same text, and `text-range` lists what ends one. The
+app's own annotations can change too, so count those. Here a newer reading or an edit wins over the
+prompt:
 
 ```contract
-type Prompt = { start: number, end: number, edits: number, readings: number }
 component App
   state word = "生と生"
-  state edits = 0
   state reading = ""
   state readings = 0
-  state start = 0
-  state end = 0
-  state prompt = Prompt(start=0, end=0, edits=0, readings=0)
-  state asking = false
-  action edit(value: string)
-    word = value
-    edits = edits + 1
-  action select(e: InputEvent)
-    start = e.selectionStart
-    end = e.selectionEnd
-  action ask
-    prompt = Prompt(start=start, end=end, edits=edits, readings=readings)
-    asking = true
-  action save(value: string)
-    if prompt.edits == edits && prompt.readings == readings
-      reading = `${prompt.start}–${prompt.end}: ${value}`
-      readings = readings + 1
-    asking = false
+  state asked: TextRange? = none
+  state seen = 0
+  state draft = ""
+  mutation check as shape RangeResult then save
+  action ask(range: TextRange)
+    asked = some(range)
+    seen = readings
+  action submit(value: string)
+    draft = value
+    match asked
+      some(range)
+        send check = commitTextRange(range=range, replacement=none)
+      none
+        draft = ""
+  action save
+    match check
+      some(answer)
+        if answer.status == "current" && seen == readings
+          reading = draft
+          readings = readings + 1
+      none
+        draft = ""
+    asked = none
   view
     column
-      input id="word" value=word input=edit selectionchange=select aria-label="Word"
+      input id="word" bind=word aria-label="Word"
       button "Edit Reading" aria-controls="word" -exact-menu="selection" press=ask
-      if asking
-        input submit=save aria-label="Reading"
-      text reading
+      match asked
+        some(range)
+          input submit=submit aria-label=`Reading of ${range.start}–${range.end}`
+        none
+          text reading
 ```
 
 Other hosts refuse the value with `lower-menu-placement`. A search field, a password field, a
 field with `multiple` and a field whose `type` is not a literal take no action. Put an ordinary button beside the field there.
+
+## text-range: replace the text that a late answer belongs to
+names: TextRange, commitTextRange, RangeResult, dictation, transcript, stale selection
+
+On iOS and macOS a `TextRange` is a selection that belongs to one text in one field. It has `start`
+and `end`, in UTF-16 offsets. Only the host makes one: `selectionchange=act` on a plain field, or
+the `press` of a `selection-menu` action, calls `action act(range: TextRange)`.
+
+`commitTextRange(range=saved, replacement=some(text))` replaces the range if it still belongs to the
+field's text, as one step of the system's Undo. The answer is a `RangeResult` with a `status` and
+the `range` of the inserted text. `replacement=none` changes nothing and only checks the range.
+
+```contract
+component App
+  state note = ""
+  state saved: TextRange? = none
+  state kept = ""
+  mutation result as shape RangeResult then finish
+  action remember(range: TextRange)
+    saved = some(range)
+  action insert(transcript: string)
+    kept = transcript
+    match saved
+      some(range)
+        send result = commitTextRange(range=range, replacement=some(transcript))
+      none
+        note = note + transcript
+  action finish
+    if result?.status == some("applied")
+      kept = ""
+  view
+    column
+      textarea id="note" bind=note selectionchange=remember aria-label="Note"
+      button "Insert" press=insert("Buy milk")
+      text kept
+```
+
+- `applied`: the text is in the field. `current`: a check found the range unchanged.
+- `stale`: the range has ended, and nothing changed. `composing`: an input method has marked text in
+  the field. `readonly`: the field refuses the edit. `invalid`: the offsets split a character.
+- A range ends with any edit, also one that puts the same text back, with a composition, Undo, a
+  write by the app that changes the text, and when the field is removed. Losing the focus, moving
+  the selection and changing other state leave it valid.
+- Two records with the same text look alike to the field. Give each record a field of its own, so
+  that the other record ends the range: `for card in [current] key=card.id`, with the field in it.
+- A password field gives no range. Other hosts refuse the type with `lower-text-range`.
 
 ## ::placeholder: a text field's placeholder colour
 names: placeholder, placeholder-color, -exact-placeholder-color, placeholderTextColor, ::before, ::after

@@ -576,6 +576,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.data_mut().map_or_else(Vec::new, |d| d.take_calls())
     }
 
+    /// The calls to a source that the engine itself carries to the host.
+    pub fn take_calls_to(&mut self, source: &str) -> Vec<Issued> {
+        self.data_mut()
+            .map_or_else(Vec::new, |d| d.take_calls_to(source))
+    }
+
     pub fn take_http(&mut self) -> Vec<IssuedHttp> {
         self.data_mut().map_or_else(Vec::new, |d| d.take_http())
     }

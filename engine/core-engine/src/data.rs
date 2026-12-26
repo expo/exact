@@ -933,7 +933,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    fn land_reply(
+    pub(super) fn land_reply(
         &mut self,
         cap: &Capability,
         reply: Option<Reply>,

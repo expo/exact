@@ -98,7 +98,7 @@ plan	web-fixture/package-call	app	3	3	completion.modules=1 modules.send=1 send.m
 plan	web-fixture/pages	app	0	0
 plan	web-fixture/products	app	0	0
 plan	web-fixture/reach	app	0	0
-plan	web-fixture/refusals	app	1	1	stdlib.elementsFromPoint=1
+plan	web-fixture/refusals	app	1	1	command.relaunch=1
 plan	web-fixture/requests	app	0	0
 plan	web-fixture/requests	branches.contract	0	0
 plan	web-fixture/requests	joined-handler-index.contract	0	0
@@ -163,6 +163,7 @@ used	command.haptic	1
 used	command.openWindow	1
 used	command.postMessage	10
 used	command.preventDefault	43
+used	command.relaunch	1
 used	command.reload	1
 default	used	command.saveFile	10
 appkit	used	command.saveFile.text	10
@@ -271,9 +272,9 @@ used	nodes.surface	11
 used	opcode.Add	523
 used	opcode.BindLocal	3754
 used	opcode.Bool	1284
-used	opcode.Call	3792
+used	opcode.Call	3790
 used	opcode.CappedResource	1
-used	opcode.Command	390
+used	opcode.Command	391
 used	opcode.Concat	2546
 used	opcode.Div	468
 used	opcode.DropLocal	4918
@@ -300,7 +301,7 @@ used	opcode.LoadItem	1626
 used	opcode.LoadLocal	6885
 used	opcode.LoadParam	734
 used	opcode.LoadResource	887
-used	opcode.LoadSlot	3017
+used	opcode.LoadSlot	3016
 used	opcode.Lt	121
 used	opcode.Map	113
 used	opcode.MoreResource	2
@@ -310,7 +311,7 @@ used	opcode.Ne	390
 used	opcode.Neg	160
 used	opcode.None	743
 used	opcode.Not	865
-used	opcode.Number	13367
+used	opcode.Number	13365
 used	opcode.PendingMoreResource	2
 used	opcode.PendingMutation	25
 used	opcode.PendingResource	100
@@ -319,15 +320,15 @@ used	opcode.Record	332
 used	opcode.Refresh	29
 used	opcode.Rem	16
 used	opcode.RetryResource	2
-used	opcode.Return	37945
+used	opcode.Return	37944
 used	opcode.Send	80
 used	opcode.Some	128
-used	opcode.StoreSlot	2205
+used	opcode.StoreSlot	2204
 used	opcode.Str	27572
 used	opcode.Sub	434
 used	opcode.Unit	921
 used	opcode.Unwrap	937
-used	pool.code	278139
+used	pool.code	278113
 used	pool.data	834
 used	pool.strings	14097
 used	prop.accessibilityBusy	3
@@ -489,14 +490,13 @@ used	send.scheduled	31
 used	send.sources	44
 used	send.startActivity	2
 used	send.updateActivity	1
-used	slots.init	599
+used	slots.init	598
 used	slots.late	1
 used	slots.owner	71
 used	stdlib.at	190
 used	stdlib.back	12
 used	stdlib.ceil	6
 used	stdlib.concat	63
-used	stdlib.elementsFromPoint	1
 used	stdlib.encodeRouteSegment	30
 used	stdlib.encodeURIComponent	5
 used	stdlib.endsWith	17
@@ -513,7 +513,7 @@ used	stdlib.includes	88
 used	stdlib.indexOf	28
 used	stdlib.isEmpty	5
 used	stdlib.join	52
-used	stdlib.length	352
+used	stdlib.length	351
 used	stdlib.max	172
 used	stdlib.min	66
 used	stdlib.open	6
@@ -691,7 +691,7 @@ used	table.route_sheet_options	2
 used	table.route_sheet_sizes	3
 used	table.route_splits	1
 used	table.routes	232
-used	table.slots	599
+used	table.slots	598
 used	table.source_params	168
 used	table.sources	180
 used	table.stack_members	976
@@ -703,7 +703,7 @@ used	table.theme	8
 used	table.timers	20
 used	table.types	1179
 used	table.views	14
-used	table.writes	1850
+used	table.writes	1849
 used	timers.change	7
 used	timers.frame	2
 used	timers.gate	15
@@ -735,11 +735,11 @@ missing	handlers.event.durationchange	1	2
 missing	handlers.event.ended	1	2
 missing	handlers.event.ratechange	1	2
 missing	handlers.event.timeupdate	1	2
+missing	command.relaunch	1	1
 missing	completion.modules	1	1
 missing	modules.send	1	1
 missing	node.Audio	1	1
 missing	send.modules	1	1
-missing	stdlib.elementsFromPoint	1	1
 portable	appkit	missing	prop.navigationDetent	1	1
 native	missing	prop.navigationDetent	1	1
 default	missing	style.scroll_margin_left	1	1

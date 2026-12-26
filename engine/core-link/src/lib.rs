@@ -502,8 +502,10 @@ fn link_product<const EMIT: bool>(
             .package_extensions()
             .values()
             .any(|pkg| pkg.starts_with("local/"));
-        let activity =
-            has("send.startActivity") || has("send.updateActivity") || has("send.endActivity");
+        let activity = has("send.startActivity")
+            || has("send.updateActivity")
+            || has("send.endActivity")
+            || has("send.commitTextRange");
         let link = if local || public_account {
             "SOURCES"
         } else if !has("opcode.Send") {
@@ -668,6 +670,7 @@ fn link_product<const EMIT: bool>(
                     "command.fastSeek",
                     "command.requestPictureInPicture",
                     "command.exitPictureInPicture",
+                    "send.commitTextRange",
                 ]
                 .into_iter()
                 .any(has)

@@ -35,7 +35,7 @@ function workspaceTests(test, afterAll) {
     fixtures.push(dir);
     const out = join(dir, 'site');
     writeFileSync(join(dir, 'app.json'), JSON.stringify({app:{id:'dev.exact.workspace',name:'Workspace'},
-      web_routes:{reserved_literals:true,client_shell}}));
+      web_routes:{client_shell}}));
     writeFileSync(join(dir, 'app.contract'), source);
     for (const args of [['check','web','app.contract'],['--static-web','build','.','--out',out]]) {
       const run = Bun.spawnSync([compiler,...args,'--json'], {cwd:dir});
