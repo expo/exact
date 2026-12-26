@@ -110,6 +110,7 @@ pub(super) fn engine<C: crate::Sources>(
             let publish = move |paused| transport::publish(handle, slot.as_deref(), paused);
             let playback = playback::Playback::start(
                 scope,
+                handle,
                 files,
                 C::MEDIA_TIME,
                 C::MEDIA_SEEK,
@@ -351,7 +352,18 @@ pub(super) fn engine<C: crate::Sources>(
                     let meta = companion.nodes.get(node);
                     C::VIDEO && meta.is_some_and(|m| m.semantic_tag.as_deref() != Some("audio"))
                 });
-                let video = video.map(|node| display.box_size(node));
+                let video = video.map(|node| {
+                    let room = display.box_size(node);
+                    let shown = display.host.presented().and_then(|p| p.video);
+                    let target = if room.0 == 0 || room.1 == 0 {
+                        playback::Target::Hidden
+                    } else {
+                        let grid =
+                            display::frame::Grid::new(display.host.size(), display.view.shown);
+                        playback::Target::for_video(shown.filter(|v| v.node == node), grid)
+                    };
+                    (room, target)
+                });
                 let timed = C::MEDIA_TIME || C::MEDIA_RATE;
                 let admission = targets.buttons.media().filter(|_| timed);
                 let pressed = display.host.pointer_pressed();
@@ -365,12 +377,19 @@ pub(super) fn engine<C: crate::Sources>(
                 let rate = track
                     .filter(|_| C::MEDIA_RATE)
                     .map(|t| companion.audio_rate.get(&t.node).copied().unwrap_or(1.));
-                if let (Some(track), Some(event)) = (
-                    track,
-                    player.update(track, volume, rate, video, minimized, admission, idle),
-                ) {
-                    display.host.audio_event(&track.clone(), event)?;
-                    pending.get_or_insert_with(|| targets.capture(Input::Tick));
+                let (event, clear) =
+                    player.update(track, volume, rate, video, minimized, admission, idle);
+                if let Some(track) = track.filter(|_| clear || event.is_some()).cloned() {
+                    if clear {
+                        display.host.forget_picture(&track.source);
+                    }
+                    let redraw = event.is_some() || display.host.stale();
+                    if let Some(event) = event {
+                        display.host.audio_event(&track, event)?;
+                    }
+                    if redraw {
+                        pending.get_or_insert_with(|| targets.capture(Input::Tick));
+                    }
                 }
             }
             let clock = start.elapsed();

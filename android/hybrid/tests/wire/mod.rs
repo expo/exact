@@ -65,6 +65,8 @@ pub struct Node {
     /// The buttons whose presses the element offers.
     pub actions: Vec<u32>,
     pub shared_element: String,
+    /// The keys that press the button, each with its modifier bits.
+    pub chords: Vec<(u8, String)>,
     pub press: Option<(u8, [f32; 2], u32)>,
     /// The control whose press the row shows, or zero for the node itself.
     pub press_control: u32,
@@ -471,6 +473,11 @@ impl Mirror {
                     node.shared_element = r.string();
                     has_hints = r.u8();
                 }
+                node.chords = Vec::new();
+                if has_hints == 0x27 {
+                    node.chords = (0..r.u8()).map(|_| (r.u8(), r.string())).collect();
+                    has_hints = r.u8();
+                }
                 let has_limit = matches!(has_hints, 9 | 11 | 13 | 14);
                 node.max_length = has_limit.then(|| r.u32());
                 if has_limit {
@@ -549,6 +556,9 @@ impl Mirror {
                 }
                 if timing & (64 | 256) != 0 {
                     r.take(4);
+                }
+                if timing & 128 != 0 {
+                    let _ = r.string();
                 }
             }
         }

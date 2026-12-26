@@ -524,7 +524,7 @@ internal inline fun SceneState.walkScrollChain(
     var aboveModal = false
     while (true) {
         if (node.isCovered || ++depth > nodes.size || (node === start && node.inert)) return false
-        if (!captured && (node.opacity <= 0f || (node.inert && !aboveModal))) return false
+        if (!captured && (node.unseen || (node.inert && !aboveModal))) return false
         if (node.isDialogRoot && node.id != root) return false
         visit(node)
         if (root != 0 && node.id == root) return true

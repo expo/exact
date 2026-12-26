@@ -42,6 +42,8 @@ pub(crate) enum Undo {
     Insets([i32; 4]),
     LayoutEnv(Box<LayoutEnv>),
     FontViewport([f32; 2]),
+    #[cfg(exact_theme_modes)]
+    Modes(Box<crate::layout_seam::Modes>),
     InsetReader(SlotId, u8, u8),
     /// The place among the layout seam's kept styles a new style took, and the style it
     /// replaced there.
@@ -261,6 +263,13 @@ impl TxnJournal {
     pub(crate) fn before_font_viewport(&mut self, old: [f32; 2]) -> Result<(), CoreFault> {
         self.push(Undo::FontViewport(old))
     }
+    #[cfg(exact_theme_modes)]
+    pub(crate) fn before_modes(
+        &mut self,
+        old: Box<crate::layout_seam::Modes>,
+    ) -> Result<(), CoreFault> {
+        self.push(Undo::Modes(old))
+    }
     pub(crate) fn before_inset_reader(
         &mut self,
         id: SlotId,
@@ -405,6 +414,8 @@ impl TxnJournal {
                 Undo::Body(old) => session.layout.body = old,
                 Undo::Insets(old) => session.layout.restore_insets(old),
                 Undo::FontViewport(old) => session.layout.restore_font_viewport(old),
+                #[cfg(exact_theme_modes)]
+                Undo::Modes(old) => session.layout.modes = old,
                 Undo::LayoutEnv(old) => session.layout.restore_layout_env(*old),
                 Undo::InsetReader(id, before, after) => {
                     session.layout.restore_inset_reader(id, before, after)

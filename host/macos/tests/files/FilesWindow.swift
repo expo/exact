@@ -87,6 +87,7 @@ extension ExactMacAppDelegate {
     check(first.sheetParent === window && first.allowsMultipleSelection)
     check(first.canChooseFiles && !first.canChooseDirectories)
     check(first.allowedContentTypes == [.plainText, .png])
+    check(first.identifier?.rawValue == "attachments")
     attach.performClick(nil)
     input("unheard").performClick(nil)
     check(window.attachedSheet === first && window.sheets == [first], "a second panel")
@@ -112,6 +113,7 @@ extension ExactMacAppDelegate {
     // Without `accept` and `multiple` the panel offers every file and takes one.
     let unheard = open("unheard")
     check(!unheard.allowsMultipleSelection && unheard.allowedContentTypes == [.data])
+    check(unheard.identifier == nil)
     answer(unheard, [sources[0]])
     settle("no second copy") { input("unheard").panel == nil && copies() == 2 }
 

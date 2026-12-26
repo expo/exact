@@ -2,24 +2,44 @@
 use super::*;
 
 #[test]
-fn standalone_reminders_link_only_the_local_notification_slice() {
-    check_reminder_providers(|_, _| {});
+fn standalone_reminders_link_only_the_calls_they_make() {
+    check_reminder_providers(|_, pkg| {
+        let calls = |name| pkg.operations.iter().any(|op| op.name == name);
+        // Without `scheduleLocal`, nothing shows in front.
+        assert_eq!(!pkg.start.is_empty(), calls("scheduleLocal"));
+        let sources = &pkg.providers[0].sources;
+        let links = |name| sources.iter().any(|path| path.ends_with(name));
+        assert_eq!(links("ExactNotifications.swift"), calls("scheduleLocal"));
+        assert_eq!(links("CancelProvider.swift"), calls("cancelLocal"));
+    });
 }
 
+/// Runs `check` for each host on an app that schedules, one that also cancels and one that only
+/// cancels what an earlier version scheduled.
 fn check_reminder_providers(check: impl Fn(&str, &Packages)) {
+    let schedule = r#"scheduleLocal(id="review", title="Read", body="Chapter 3", at=due, requestPermission=true)"#;
+    let cancel = r#"cancelLocal(id="review")"#;
+    check_calls("scheduleLocal", &[schedule], &check);
+    check_calls("scheduleLocal, cancelLocal", &[schedule, cancel], &check);
+    check_calls("cancelLocal", &[cancel], &check);
+}
+
+fn check_calls(names: &str, calls: &[&str], check: &impl Fn(&str, &Packages)) {
     use exact_pkg_notifications::PACKAGE_ID;
     let app = tempfile::tempdir().unwrap();
     let entry = app.path().join("app.contract");
     fs::write(
         &entry,
         format!(
-            r#"use scheduleLocal from "{PACKAGE_ID}"
+            r#"use {names} from "{PACKAGE_ID}"
 component App:
+  state due = 1800000000000
   action remind:
-    scheduleLocal(id="review", title="Read", body="Chapter 3", requestPermission=true)
+    {}
   view:
     button "Notify" press=remind
-"#
+"#,
+            calls.join("\n    ")
         ),
     )
     .unwrap();
@@ -46,8 +66,8 @@ component App:
         };
         let pkg = load().unwrap();
         assert!(pkg.calls && !pkg.temporary_files);
-        assert_eq!(pkg.operations.len(), 1);
-        assert_eq!(pkg.operations[0].name, "scheduleLocal");
+        let linked = pkg.operations.iter().map(|op| op.name.as_str());
+        assert_eq!(linked.collect::<BTreeSet<_>>(), names.split(", ").collect());
         assert!(!pkg.push_notifications());
         check(host, &pkg);
         fs::write(&manifest, granted.replace("\"notifications.deliver\"", "")).unwrap();

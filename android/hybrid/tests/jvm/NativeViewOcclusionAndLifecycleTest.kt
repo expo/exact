@@ -52,6 +52,7 @@ internal object NativeViewOcclusionAndLifecycleTest {
         CanvasMotion(0, 0, touch, 0f, 0f, 1f, timing = null)
 
     fun runAll() {
+        testSizesReportedDuringAnUpdate()
         testTraversalAnchorsExposedFilteringAndChaining()
         testScrollableAncestorTouchActionRestrictions()
         testCancelTicketsDuringDecodeFailureReset()
@@ -73,6 +74,65 @@ internal object NativeViewOcclusionAndLifecycleTest {
         testHiddenBindingAccessibilityModeStaysHidden()
         testWheelReachesCanvasOnlyWhenViewLeavesIt()
         testCoveredViewReportsAndTakesNoInput()
+    }
+
+    private fun testSizesReportedDuringAnUpdate() {
+        val ctx = Context().apply { resources.displayMetrics.density = 1f }
+        val root = FrameLayout(ctx)
+        val canvas = ExactCanvasView(ctx).apply { setSizeForTest(200, 200) }
+        root.addView(canvas)
+        val scene = SceneState().apply { roots = intArrayOf(1); nativeViewIds = hashSetOf(2, 3); revision = 1L }
+        addNode(scene, 1, w = 200f, h = 200f, children = intArrayOf(2, 3))
+        for (id in 2..3) addNode(scene, id, parentId = 1, kind = KIND_NATIVE_VIEW)
+        val events = ArrayList<ExactNativeEvents>()
+        val host = ExactNativeViewHost(
+            context = ctx, packageName = "dev.exact.test", rootLayout = root, scene = scene, canvasView = canvas,
+            onNativeEvent = { _, _, _, _, _ -> },
+            moduleFactory = {
+                object : ExactModule(it) {
+                    override val views = mapOf("tile" to ExactNativeFactory { _, _, sender ->
+                        events.add(sender)
+                        object : ExactNativeInstance(sender) {
+                            override val view = View(ctx)
+                            override fun setProps(props: Map<String, String>) {}
+                        }
+                    })
+                }
+            },
+            moduleContext = ExactModuleContext(ctx, postDelayedHook = { _, _ -> }, removeCallbacksHook = {}, postMainHook = { it() }),
+        )
+        val tiles = listOf(Triple(2, "tile", "{}"), Triple(3, "tile", "{}"))
+        host.applyTail(NativeViewHardeningTest.encodeExnvTail(true, tiles), deltaWhole = true)
+        host.sync(failClosed = true)
+        // Like the engine, which takes no size while an update is on its way to the screen, and starts one with each size.
+        var updating = false
+        val taken = ArrayList<Triple<Long, Int, Float>>()
+        host.shared.sizes = NativeSizes { _, revision, size ->
+            val takes = !updating && revision == scene.revision
+            if (takes) taken.add(Triple(revision, size.node, size.width))
+            updating = updating || takes
+            takes
+        }
+        host.observeNativeUpdates(retry = {}, measure = { report -> report(7L) })
+        fun shown(): List<Triple<Long, Int, Float>> {
+            taken.clear()
+            updating = false
+            scene.revision++
+            host.sendWaitingSizes(7L, scene.revision)
+            return taken.toList()
+        }
+        val (first, second) = events
+        first.intrinsicSize(50f, 20f)
+        second.intrinsicSize(60f, 20f)
+        requireEquals(listOf(Triple(1L, 2, 50f)), taken, "the size of the first of two views starts an update")
+        second.intrinsicSize(61f, 20f)
+        requireEquals(listOf(Triple(2L, 3, 61f)), shown(), "the last size of the second goes with the scene after it")
+        requireEquals(emptyList<Any>(), shown(), "and goes once")
+        updating = true
+        first.intrinsicSize(70f, 20f)
+        updating = false
+        first.intrinsicSize(80f, 20f)
+        requireEquals(emptyList<Any>(), shown(), "a size that the engine took replaces one that waits")
     }
 
     private fun testCoveredViewReportsAndTakesNoInput() {

@@ -108,12 +108,14 @@ fn main() {
         }
         write(name, "links", plan, native);
     }
-    let tokens = Path::new("fixtures/number-tokens");
-    println!("cargo:rerun-if-changed={}", tokens.display());
-    let tokens = contract::compile_path(&tokens.join("app.contract")).unwrap();
-    let android = exact_core_link::emit_android(&tokens).unwrap();
-    fs::write(output.join("number-tokens.android.rs"), android).unwrap();
-    write("number-tokens", "links", tokens, true);
+    for name in ["number-tokens", "modes"] {
+        let app = Path::new("fixtures").join(name);
+        println!("cargo:rerun-if-changed={}", app.display());
+        let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+        let android = exact_core_link::emit_android(&plan).unwrap();
+        fs::write(output.join(format!("{name}.android.rs")), android).unwrap();
+        write(name, "links", plan, true);
+    }
     for (name, plan) in border_cases::products() {
         let links = exact_core_link::emit_android(&plan).unwrap_or_else(|e| panic!("{name}: {e}"));
         fs::write(output.join(format!("{name}.links.rs")), links).unwrap();

@@ -297,9 +297,16 @@ func snapshotDialogSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacDialogSpec? {
     kind: row.kind, closedBy: row.closedby, title: title,
     detents: detents,
     message: msgParts.joined(separator: "\n"),
-    size: node.frame.size, actions: actions)
-}
-"#
+    size: node.frame.size, actions: actions"#,
+        &if selected.critical_alerts {
+            format!(
+                ",\n    critical: (snapshot.row(id, .authored) as ExactSceneAuthored?).map {{ $0.state & {} != 0 }} == true",
+                exact_scene::state::CRITICAL
+            )
+        } else {
+            String::new()
+        },
+        ")\n}\n"
     ] else r#"@inline(__always) func trimMacDialogCaches(_ host: SessionView) {}
 @inline(__always) func applyAppDialogCommands<T>(_ host: SessionView, _ commands: [T]) {}
 "#);
