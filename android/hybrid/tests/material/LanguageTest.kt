@@ -4,10 +4,15 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.style.LocaleSpan
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
+import kotlin.math.ceil
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -78,21 +83,57 @@ class LanguageTest {
         assertTrue(drawn.sameAs(expected))
     }
 
-    /** The lines of Thai and Japanese text break where Android breaks them in the measured language. */
+    private fun run(end: Int, language: String): ByteArray =
+        ByteBuffer.allocate(29).order(ByteOrder.LITTLE_ENDIAN).putInt(end).putFloat(40f)
+            .putShort(400).putShort(0).put(0).put(0).putFloat(0f).put(bytes(language)).array()
+
+    private fun bytes(language: String) = language.toByteArray().copyOf(11)
+
+    private fun width(text: String, offer: Float, runs: ByteArray?): Float = FloatArray(3).also {
+        measurer.measureRuns(text, 40f, 400, 0, false, 0f, 0f, false, offer, 0, it, runs)
+    }[0]
+
     @Test
     fun aTextIsMeasuredInItsLanguage() {
-        fun bytes(language: String) = language.toByteArray().copyOf(11)
-        fun size(runs: ByteArray?): Pair<Float, Float> = FloatArray(3).also {
-            measurer.measureRuns("骨と骨", 40f, 400, 0, false, 0f, 0f, false, Float.POSITIVE_INFINITY, 0, it, runs)
-        }.let { it[0] to it[1] }
         for (language in listOf("ja", "zh-Hans", "ja")) {
-            val run = ByteBuffer.allocate(29).order(ByteOrder.LITTLE_ENDIAN).putInt(3).putFloat(40f)
-                .putShort(400).putShort(0).put(0).put(0).putFloat(0f).put(bytes(language))
-            val width = kotlin.math.ceil(native(language).measureText("骨と骨")) / 2f
-            assertEquals(language, width, size(bytes(language)).first, 0f)
-            assertEquals(language, width, size(run.array()).first, 0f)
-            assertEquals(language, measurer.paintFor(40f, 400, 0, false, false, 0f, language).textLocale.toLanguageTag())
+            val width = ceil(native(language).measureText("骨と骨")) / 2f
+            for (runs in listOf(bytes(language), run(3, language))) {
+                assertEquals(language, width, width("骨と骨", Float.POSITIVE_INFINITY, runs), 0f)
+            }
+            assertEquals(language, measurer.inLanguage(language).paintFor(40f, 400, 0, false, false, 0f).textLocale.toLanguageTag())
         }
         assertEquals(Locale.getDefault(), measurer.paintFor(40f, 400, 0, false, false, 0f).textLocale)
+    }
+
+    /** Japanese lines can begin with a small kana. Lines without a language cannot. */
+    @Test
+    fun theLongestWordFollowsTheLanguageOfEachRun() {
+        val word = "キャッチ"
+        fun lines(widthPx: Int, vararg languages: String): List<String> {
+            val text = SpannableStringBuilder()
+            for (language in languages) {
+                val locale = if (language.isEmpty()) Locale.getDefault() else Locale.forLanguageTag(language)
+                text.append(word, LocaleSpan(locale), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            val layout = StaticLayout.Builder.obtain(text, 0, text.length, native(""), widthPx).build()
+            return List(layout.lineCount) { text.substring(layout.getLineStart(it), layout.getLineEnd(it)) }
+        }
+        val split = listOf("キ", "ャ", "ッ", "チ")
+        val whole = listOf("キャッ", "チ")
+        for ((languages, breaks) in listOf(
+            listOf("ja") to split,
+            listOf("") to whole,
+            listOf("ja", "") to split + whole,
+            listOf("", "ja") to whole + split,
+        )) {
+            val name = languages.toString()
+            val text = word.repeat(languages.size)
+            val runs = languages.mapIndexed { at, language -> run((at + 1) * word.length, language) }
+            val longest = breaks.maxOf { ceil(native("ja").measureText(it)) }
+            assertEquals(name, longest / 2f, width(text, -0f, runs.reduce(ByteArray::plus)), 0f)
+            if (languages.size == 1) assertEquals(name, longest / 2f, width(text, -0f, bytes(languages[0])), 0f)
+            // Android puts no other word on a line of that width.
+            if (languages.size == 1) assertEquals(name, breaks, lines(longest.toInt(), languages[0]))
+        }
     }
 }

@@ -7,7 +7,6 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
-import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -228,13 +227,13 @@ internal inline fun SceneNode.syncFieldTypeface(previous: Long, apply: (Int, Int
  * Caches Typeface and TextPaint instances per session so repeated measurements avoid allocation.
  */
 open class TextMeasurer(
-    protected val density: Float,
-    private val fonts: ExactFontRegistry? = null,
+    @JvmField internal val density: Float,
+    @JvmField internal val fonts: ExactFontRegistry? = null,
     @JvmField val tier2Shaper: Any? = null,
-) {
+) : LanguageMeasurer() {
     // Separate caches per thread: owner thread calls measure()/paintFor(); UI thread calls drawPaintFor().
     private val typefaces = HashMap<Long, Typeface>(16)
-    private class MeasuredPaint(val key: Long, val spacing: Float, val language: String, val paint: LabelPaint) {
+    private class MeasuredPaint(val key: Long, val spacing: Float, val paint: LabelPaint) {
         val metrics = paint.fontMetrics
     }
 
@@ -244,7 +243,6 @@ open class TextMeasurer(
     private val shortLine = CharArray(64)
     private val drawTypefaces = HashMap<Long, Typeface>(16)
     private val drawPaints = HashMap<Long, LabelPaint>(64)
-    private val drawLanguages by lazy { HashMap<String, HashMap<Long, LabelPaint>>() }
 
     private fun typefaceFor(cache: HashMap<Long, Typeface>, fontFamily: Int, weight: Int, italic: Boolean): Typeface {
         val clamped = weight.coerceIn(100, 900)
@@ -267,13 +265,13 @@ open class TextMeasurer(
             spacing.toRawBits().toLong()
     }
 
-    private fun newPaint(size: Float, face: Typeface, tabularNums: Boolean, spacing: Float, language: String) =
+    private fun newPaint(size: Float, face: Typeface, tabularNums: Boolean, spacing: Float) =
         LabelPaint(TextPaint.ANTI_ALIAS_FLAG).also {
             it.textSize = size * density
             it.typeface = face
             if (tabularNums) it.fontFeatureSettings = "tnum"
             if (spacing != 0f) it.letterSpacing = spacing
-            if (TEXT_LANGUAGE && language.isNotEmpty()) it.textLocale = Locale.forLanguageTag(language)
+            if (TEXT_LANGUAGE) speak(it)
         }
 
     fun paintFor(
@@ -283,8 +281,7 @@ open class TextMeasurer(
         italic: Boolean,
         tabularNums: Boolean,
         spacingDp: Float,
-        language: String = "",
-    ): LabelPaint = measuredPaint(fontSizeDp, fontWeight, fontFamily, italic, tabularNums, spacingDp, language).paint
+    ): LabelPaint = measuredPaint(fontSizeDp, fontWeight, fontFamily, italic, tabularNums, spacingDp).paint
 
     private fun measuredPaint(
         fontSizeDp: Float,
@@ -293,42 +290,42 @@ open class TextMeasurer(
         italic: Boolean,
         tabularNums: Boolean,
         spacingDp: Float,
-        language: String,
     ): MeasuredPaint {
         val size = if (fontSizeDp > 0f) fontSizeDp else 14f
         val weight = if (fontWeight > 0) fontWeight else 400
         val spacing = spacingDp / size
-        val key = paintKey(size, weight, fontFamily, italic, tabularNums, spacing) xor
-            (if (TEXT_LANGUAGE) language.hashCode() * 0x9E3779B1L else 0L)
-        lastPaint?.let { if (it.key == key && it.spacing == spacing && it.language == language) return it }
-        val entry = paints[key]?.takeIf { it.spacing == spacing && it.language == language } ?: run {
+        val key = paintKey(size, weight, fontFamily, italic, tabularNums, spacing)
+        lastPaint?.let { if (it.key == key && it.spacing == spacing) return it }
+        val entry = paints[key]?.takeIf { it.spacing == spacing } ?: run {
             val face = typefaceFor(typefaces, fontFamily, weight, italic)
-            val paint = newPaint(size, face, tabularNums, spacing, language)
-            MeasuredPaint(key, spacing, language, paint).also { paints[key] = it }
+            val paint = newPaint(size, face, tabularNums, spacing)
+            MeasuredPaint(key, spacing, paint).also { paints[key] = it }
         }
         lastPaint = entry
         return entry
     }
 
     fun drawPaintFor(node: SceneNode, argb: Int): LabelPaint {
+        if (TEXT_LANGUAGE) {
+            val measurer = inLanguage(node.language)
+            if (measurer !== this) return measurer.drawPaintFor(node, argb)
+        }
         val size = if (node.fontSize > 0f) node.fontSize else 14f
         val weight = if (node.fontWeight > 0) node.fontWeight else 400
         val spacing = node.letterSpacing / size
-        val language = if (TEXT_LANGUAGE) node.language else ""
-        val paints = if (language.isEmpty()) drawPaints else drawLanguages.getOrPut(language) { HashMap() }
         var baseKey = paintKey(size, weight, node.fontFamily, node.italic, node.tabularNums, spacing)
         // Bits 14 and 15 are free above the ten-bit weight and the two font flags.
         if (TEXT_DECORATION) baseKey = baseKey xor ((node.textFlags and 12).toLong() shl 12)
         val fullKey = baseKey xor (argb.toLong() * 0x9E3779B97F4A7C15UL.toLong())
-        paints[fullKey]?.let { if (it.color == argb && it.letterSpacing == spacing) return it }
+        drawPaints[fullKey]?.let { if (it.color == argb && it.letterSpacing == spacing) return it }
         val face = typefaceFor(drawTypefaces, node.fontFamily, weight, node.italic)
-        val created = newPaint(size, face, node.tabularNums, spacing, language)
+        val created = newPaint(size, face, node.tabularNums, spacing)
         if (TEXT_DECORATION) {
             created.isUnderlineText = node.textFlags and 4 != 0
             created.isStrikeThruText = node.textFlags and 8 != 0
         }
         created.color = argb
-        paints[fullKey] = created
+        drawPaints[fullKey] = created
         return created
     }
 
@@ -345,15 +342,8 @@ open class TextMeasurer(
         maxWidth: Float,
         maxLines: Int,
         out: FloatArray,
-    ) = measureText(
-        text, fontSize, fontWeight, fontFamily, italic, lineHeight, spacingDp, tabularNums, maxWidth, maxLines, out, "",
-    )
-
-    protected fun measureText(
-        text: String, fontSize: Float, fontWeight: Int, fontFamily: Int, italic: Boolean, lineHeight: Float,
-        spacingDp: Float, tabularNums: Boolean, maxWidth: Float, maxLines: Int, out: FloatArray, language: String,
     ) {
-        val entry = measuredPaint(fontSize, fontWeight, fontFamily, italic, tabularNums, spacingDp, language)
+        val entry = measuredPaint(fontSize, fontWeight, fontFamily, italic, tabularNums, spacingDp)
         val paint = entry.paint
         val pitch = if (FONT_LINES && lineHeight == 0f) paint.normalLine(density) else lineHeight
         val width = offerPx(maxWidth, text, paint)
@@ -382,11 +372,10 @@ open class TextMeasurer(
 
     /** The narrowest line in which StaticLayout breaks no word. In a narrower one it breaks between any two letters. */
     private fun longestWordPx(text: CharSequence, paint: TextPaint): Int {
-        val lineBreaks = if (TEXT_LANGUAGE) BreakIterator.getLineInstance(paint.textLocale) else lineBreaks
-        lineBreaks.setText(text)
+        if (!TEXT_LANGUAGE) lineBreaks.setText(text)
         var widest = 0f
         var start = 0
-        var end = lineBreaks.next()
+        var end = if (TEXT_LANGUAGE) breakAfter(text, paint, 0) else lineBreaks.next()
         while (end != BreakIterator.DONE) {
             // After other text StaticLayout moves a whole URL to the next line, and keeps its scheme with its host.
             if (end == text.length || text[end - 1] !in HYPHENS && !text.startsWith("//", end - 2)) {
@@ -394,7 +383,7 @@ open class TextMeasurer(
                 widest = maxOf(widest, Layout.getDesiredWidth(text, start, ink, paint))
                 start = end
             }
-            end = lineBreaks.next()
+            end = if (TEXT_LANGUAGE) breakAfter(text, paint, end) else lineBreaks.next()
         }
         return ceil(widest).toInt()
     }

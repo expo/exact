@@ -36,9 +36,8 @@ internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shape
             return
         }
         if (TEXT_LANGUAGE && runs.size == LANGUAGE_BYTES) {
-            val language = ByteBuffer.wrap(runs).language()
-            measureText(
-                text, fontSize, fontWeight, fontFamily, italic, lineHeight, spacingDp, tabularNums, maxWidth, maxLines, out, language,
+            inLanguage(ByteBuffer.wrap(runs).language()).measure(
+                text, fontSize, fontWeight, fontFamily, italic, lineHeight, spacingDp, tabularNums, maxWidth, maxLines, out,
             )
             return
         }
@@ -70,8 +69,8 @@ internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shape
             val italic = buf.get().toInt() != 0
             val tabular = buf.get().toInt() != 0
             val spacing = buf.float
-            val language = if (TEXT_LANGUAGE) buf.language() else ""
-            val paint = paintFor(size, weight, family, italic, tabular, spacing, language)
+            val measurer = if (TEXT_LANGUAGE) inLanguage(buf.language()) else this
+            val paint = measurer.paintFor(size, weight, family, italic, tabular, spacing)
             if (end > start) result.setSpan(InlineStyle(paint), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             start = end
         }

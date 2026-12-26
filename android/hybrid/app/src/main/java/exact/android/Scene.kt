@@ -718,7 +718,10 @@ class SceneState : ContextOwner() {
                 node.radiusBL = buf.float
             }
 
-            if (mask and MASK_TEXT_STYLE != 0) node.readTextStyle(buf, this)
+            if (mask and MASK_TEXT_STYLE != 0) {
+                node.readTextStyle(buf)
+                if (TEXT_LANGUAGE) node.readLanguage(buf, this)
+            }
 
             if ((mask and MASK_CLIP) != 0) {
                 node.clipEnabled = buf.get().toInt() != 0
