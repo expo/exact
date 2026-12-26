@@ -5,6 +5,8 @@ import UIKit
 private func outerShadowLayers<T: UIView>(_: T, _: UInt32) -> [CALayer] { [] }
 @inline(__always)
 private func resizeOuterShadows<T: UIView>(_: T, _: UInt32, with _: CALayer) {}
+@inline(__always)
+private func resizeGradient<T: UIView>(_: T, _: UInt32, with _: CALayer) -> [CALayer] { [] }
 
 /// Session-owned model transforms.
 @MainActor
@@ -240,10 +242,13 @@ private final class PresentationPolicy {
   private var previous: [ObjectIdentifier: [String: CGFloat]] = [:]
   private var layers: [CALayer] = []
   private var shadows: [CALayer] = []
+  /// The layers inside the face that a transition of its size resizes.
+  private var fills: [CALayer] = []
   private let keys = [
     "transform.scale.x", "transform.scale.y", "opacity", "transform.translation.x",
     "transform.translation.y", "bounds.size.height", "position.y", "bounds.size.width",
     "position.x", "transform.rotation.z", "shadowPath",
+    "startPoint", "endPoint",
   ]
   init(_ row: ExactSceneTransform) { self.row = row }
 
@@ -261,10 +266,11 @@ private final class PresentationPolicy {
     background?.cancel()
     background = nil
     for layer in layers where row.continuous != 0 { layer.cornerCurve = .circular }
-    for layer in layers + shadows + shadows.compactMap(\.mask) {
+    for layer in layers + fills + shadows + shadows.compactMap(\.mask) {
       for key in keys { layer.removeAnimation(forKey: "exact." + key) }
     }
     shadows.removeAll()
+    fills.removeAll()
     layers.removeAll()
     previous.removeAll()
   }
@@ -410,8 +416,10 @@ private final class PresentationPolicy {
       }
       previous[id] = values
     }
-    if !transformsOnly, row.transitions & 24 != 0, !shadows.isEmpty, let face {
-      resizeOuterShadows(host, row.node, with: face)
+    if !transformsOnly, row.transitions & 24 != 0, let face {
+      fills =
+        resizeNestedPaint(layers, with: face) + resizeGradient(host, row.node, with: face)
+      if !shadows.isEmpty { resizeOuterShadows(host, row.node, with: face) }
     }
   }
 }
@@ -426,6 +434,9 @@ private func cancelFoldAnimations<T: UIView>(_: T, _: CALayer, verticalOnly: Boo
 @inline(__always) private func inheritsPose(_: some UIView, _: CALayer, _: [CALayer]) -> Bool {
   false
 }
+@inline(__always) private func resizeNestedPaint(
+  _: some BidirectionalCollection<CALayer>, with _: CALayer
+) -> [CALayer] { [] }
 @_transparent private func faceLayer(_ layers: some BidirectionalCollection<CALayer>)
   -> CALayer?
 { layers.last }
