@@ -4739,6 +4739,7 @@ grow = [
   [196, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
   [5, "An app that sets an Info.plist key without a native module gets a release record, so an update cannot change the key unnoticed"],
   [6, "A Mac app that writes reminders signs the calendars entitlement, which also covers reminders"],
+  [1, "Protocol handlers and background audio of an app without a native module enter its release record"],
 ]
 
 [[piece]]
