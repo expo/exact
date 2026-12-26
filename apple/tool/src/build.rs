@@ -1082,6 +1082,8 @@ fn build_at(
             sources.push(root().join("apple/accessibility/Accessibility.swift"));
             let default_focus = enabled(exact_core_plan::default_focus);
             sources.swift(default_focus, "accessibility/DefaultFocus");
+            let access_actions = enabled(exact_core_plan::access_actions);
+            sources.swift(access_actions, "accessibility/AccessActions");
             if hooks.accessibility_acceptance {
                 sources.group("tool/tests/accessibility", &["Checks", "Reference", "Tree"]);
             }
@@ -1157,6 +1159,7 @@ fn build_at(
         own.config.header_default = hooks.header_default;
         hooks.select_menus(&mut registry, &mut sources, chrome, menus, contexts);
         hooks.select_list_paint(&plan, dynamic_core || ordinary_resident, &mut sources);
+        sources.element_actions();
         if own.packages.push_notifications() {
             let environment = swift(simulator || development, "sandbox", "production");
             registry += &format!("let exactPushEnvironment = {environment:?}\n");
@@ -1235,6 +1238,7 @@ fn build_at(
                 || media
                 || own.config.sounds
                 || !hooks.app_fonts.is_empty()
+                || manifest.json.get("assets").is_some()
                 || selection::drag_assets(&plan),
         )?;
         haptics.stage(&bundle)?;

@@ -456,7 +456,7 @@ component Recipients:
 
 #### Press a pill
 
-On iOS and macOS, `atompress` on the `text` or the `textarea` runs an action when a person presses one of its pills. It needs `atoms` on the same element. The press does not reach a `press` around the text.
+On the web, iOS and macOS, `atompress` on the `text` or the `textarea` runs an action when a person presses one of its pills. It needs `atoms` on the same element. The press does not reach a `press` around the text.
 
 ```contract
 atom who link="who:"
@@ -1494,8 +1494,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `press` | A button with `-exact-menu="selection"` | | `MouseEvent` or [`TextRange`](#replace-a-range-later) | iOS, macOS |
 | `selectionchange` | A `text` | | `Selection` | Web, macOS |
 | `selectionchange` | A [preview column with `data-markdown-source`](../../@main/web/DATA.md#quote-across-a-markdown-preview) | | `Selection` | Web |
-| `atompress` | Text with `atoms` | | `AtomEvent` | [Web](../../@main/web/DATA.md#open-something-from-a-label-in-a-message), [iOS and macOS](#press-a-pill) |
-| `atompress` | A field with `atoms` | | `AtomEvent` | [iOS and macOS](#press-a-pill) |
+| `atompress` | [Text or a field with `atoms`](#press-a-pill) | | `AtomEvent` | [Web](../../@main/web/DATA.md#open-something-from-a-label-in-a-message), iOS, macOS |
 
 `select` on a text field always passes its record, so its action must take it.
 
