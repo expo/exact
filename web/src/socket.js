@@ -17,7 +17,10 @@ function readSocket(entry,spec,signal,current,publish,arm){
         if(current())arm();
       }catch(error){/*reconnect{*/entry.dropped=false;/*}else{*//*}reconnect*/reject(error);}
     }
-    socket.onopen=()=>receive(()=>{if(spec.open)publish(spec.open);});
+    socket.onopen=()=>{/*reconnect{*/
+      entry.opened=performance.now();/*}else{*//*}reconnect*/
+      receive(()=>{if(spec.open)publish(spec.open);});
+    };
     socket.onmessage=({data})=>receive(()=>{
       if(typeof data!=='string')throw Error('Binary WebSocket message');
       if(data.length>65536||new TextEncoder().encode(data).length>65536)throw Error('Event exceeds 64 KiB');

@@ -324,8 +324,28 @@ test "A refresh does not wait":
   clock +5
   tap "reconnect"
   expect fetch "https://chat.example/messages" times == 2
-  clock +4
+  clock +1004
   expect fetch "https://chat.example/messages" times == 2
+  clock +1
+  expect fetch "https://chat.example/messages" times == 3
+test "The delay doubles up to half a minute":
+  answer events "message" with [] error at 1
+  clock +7003
+  expect fetch "https://chat.example/messages" times == 4
+  clock +8000
+  expect fetch "https://chat.example/messages" times == 4
+  clock +1
+  expect fetch "https://chat.example/messages" times == 5
+  clock +16000
+  expect fetch "https://chat.example/messages" times == 5
+  clock +1
+  expect fetch "https://chat.example/messages" times == 6
+  clock +30000
+  expect fetch "https://chat.example/messages" times == 6
+  clock +1
+  expect fetch "https://chat.example/messages" times == 7
+  clock +30001
+  expect fetch "https://chat.example/messages" times == 8
 test "A bad value ends the stream":
   answer events "message" with [at 1 {"text":1}]
   clock +60000
@@ -333,7 +353,7 @@ test "A bad value ends the stream":
   expect state atEnd == "placeholder"
   expect fetch "https://chat.example/messages" times == 1
 "#,
-        "4 tests, 0 failed",
+        "5 tests, 0 failed",
     );
     let refuses_wait = "10 / (pending(message) && current(message) ? 0 : ratio)";
     std::fs::write(

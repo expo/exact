@@ -94,8 +94,8 @@ text (!pending(last) ? "Live" : match last { case some(book) => "Reconnecting", 
 ```
 
 `closed` runs only if the stream ends for good, after a message that the app
-cannot read. A send while no connection is open still fails with
-`InvalidStateError`.
+cannot read or an update that it refuses. A send while no connection is open
+still fails with `InvalidStateError`.
 
 ## Follow one market at a time
 

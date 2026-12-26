@@ -510,6 +510,16 @@ test('a connection that lasted 30 seconds starts the delay again',()=>rooms(room
   expect(await page.evaluate(()=>window.waits)).toEqual([1000,1000,2000]);
 },again),30000);
 
+for(const socket of [false,true])
+test('a server that answers late and refuses is asked less and less often, socket='+socket,()=>rooms(roomApp(
+  socket?{source:'  url "ORIGIN/rooms/{id}/socket?token={token}"'}:{}),async({page,call,refused})=>{
+  await call(0);
+  expect(refused).toEqual([503,503,503]);
+  expect(await page.evaluate(()=>window.waits)).toEqual([1000,2000,4000]);
+},{...again,socket,status:n=>n<3?503:200,
+  // Every reading of the clock is 30 seconds after the one before.
+  init:`(${quickWaits})();let now=performance.now();performance.now=()=>now+=30000;`}),30000);
+
 for(const dev of [false,true])
 test('a page that refuses to wait ends the stream, dev='+dev,()=>rooms(roomApp({
   extra:'---  derive share = 10 / (pending(event) && current(event) ? 0 : 1)',views:'      text share testId="share"\n',

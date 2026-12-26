@@ -24,7 +24,7 @@ async function startEvents(entry,spec){
   const {resource,request}=entry, controller=entry.controller??=new AbortController();
   const current=()=>!hidden&&entry.status==='Pending'&&resources[resource].active===entry;
   let timeout,expired=false,reader,failure=null;
-/*reconnect{*/  const began=performance.now();
+/*reconnect{*/  entry.opened=Infinity;
   // Set while only the connection can fail. Another one cannot repair what the server sent.
   entry.dropped=false;
 /*}else{*//*}reconnect*/  function arm(){
@@ -53,17 +53,18 @@ async function startEvents(entry,spec){
         response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='text/event-stream'){
       throw Error('Expected HTTP 200 text/event-stream');
     }
-    reader=response.body.getReader();
+    reader=response.body.getReader();/*reconnect{*/
+    entry.opened=performance.now();/*}else{*//*}reconnect*/
     if(spec.open)publish(spec.open);
     const line=new Uint8Array(65536),decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
     let data=[],size=0,total=0,skipLF=false,first=true,events=0,bytes=0;
     arm();
     while(current()){
       /*reconnect{*/entry.dropped=true;
-      /*}else{*//*}reconnect*/const chunk=await reader.read();/*reconnect{*/
-      entry.dropped=chunk.done;/*}else{*//*}reconnect*/
+      /*}else{*//*}reconnect*/const chunk=await reader.read();
       if(!current())return;
-      controller.signal.throwIfAborted();
+      controller.signal.throwIfAborted();/*reconnect{*/
+      entry.dropped=chunk.done;/*}else{*//*}reconnect*/
       if(chunk.done)break;
       if(!chunk.value.length)continue;
       clearTimeout(timeout);
@@ -112,7 +113,7 @@ async function startEvents(entry,spec){
     controller.abort();
     reader?.releaseLock();/*reconnect{*/
     if(spec.reconnect&&entry.dropped&&current()){
-      if(reopen(entry,spec,performance.now()-began))return;
+      if(reopen(entry,spec,performance.now()-entry.opened))return;
       failure=['error','Stream turn refused',''];
     }/*}else{*//*}reconnect*/
     book.delete(entry.capability);

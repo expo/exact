@@ -113,7 +113,8 @@ impl Subscription {
     }
 
     /// Open the next connection, which plays the schedule that the test has now.
-    fn reopen(&mut self, fixture: &Fixture) {
+    fn reopen(&mut self, fixture: &Fixture, now: f64) {
+        self.start = now;
         self.fixture = fixture.clone();
         self.lost = false;
         self.next = 0;
@@ -257,7 +258,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         let stream = self.streams.get_mut(&ticket).unwrap();
         if stream.lost {
             let mut work = self.books.held[&ticket].1.clone();
-            stream.reopen(&table.streams[&work.target]);
+            stream.reopen(&table.streams[&work.target], now);
             let accept = ("Accept".into(), "text/event-stream".into());
             work.headers.push(accept);
             table.observe_fetch(&work);
