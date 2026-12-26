@@ -126,7 +126,7 @@ fn transactional_fact(plan: &Plan) -> bool {
         || sources::keyed(plan)
         || sources::tracks_inputs(plan)
         // Two reads with fixed arguments trade an answer when a gate opens.
-        || plan.shares_answers() && plan.resources.iter().any(|r| !r.gate.is_empty())
+        || sources::shares_answers(plan) && plan.resources.iter().any(|r| !r.gate.is_empty())
         || !sources::failures(plan).current.is_empty()
         || plan
             .resources
