@@ -1,12 +1,13 @@
 import { afterEach, expect, test } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { tool } from '../../tools/browser/paths.mjs';
 import { Client } from './client.js';
 import { activate, deactivate } from './extension.js';
 
-const EXACT = resolve(process.env.EXACT_BIN ?? join(import.meta.dir, '../../target/debug/exact'));
+const EXACT = tool(join(import.meta.dir, '../..'), 'exact', ['--locked', '-p', 'exact-cli', '--bin', 'exact']);
 const GOOD = 'component App:\n  view:\n    text "Hello"\n';
 const BAD = GOOD.replace('"Hello"', '`${missing}`');
 const cleanups = [];
@@ -113,7 +114,8 @@ test('the hosts setting adds the checks of a platform', async () => {
 
 test('an untrusted workspace starts no program', async () => {
   const dir = folder();
-  mkdirSync(join(dir, 'target/debug'), { recursive: true });
+  const debug = join('target', 'debug');
+  mkdirSync(join(dir, debug), { recursive: true });
   const app = editor(dir, GOOD, { command: dying(dir), trusted: false });
   app.type(BAD);
   await app.handlers.settings({ affectsConfiguration: () => true });
@@ -121,7 +123,7 @@ test('an untrusted workspace starts no program', async () => {
   expect(runs(dir)).toBe(0);
   // Trust starts the workspace's own program, so the count above can see one.
   app.settings.command = '';
-  dying(dir, 'target/debug/exact');
+  dying(dir, join(debug, 'exact'));
   app.vscode.workspace.isTrusted = true;
   app.handlers.trust();
   expect(await app.errors.next()).toContain('stopped too often');

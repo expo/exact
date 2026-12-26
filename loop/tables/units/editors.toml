@@ -10,7 +10,7 @@ platform = "linux"
 
 package = "exact-zed"
 
-paths = ["editors", "cli/src/ops/lsp", "cli/src/ops/lsp.rs", "contract/lower/src/editor_grammar.rs", "contract/lower/tests/editor_grammars.rs"]
+paths = ["editors", "cli/src/ops/lsp", "cli/src/ops/lsp.rs", "contract/lower/src/editor_grammar.rs", "contract/lower/tests/editor_grammars.rs", "tools/browser/paths.mjs"]
 
 requires = ["command -v bun"]
 
