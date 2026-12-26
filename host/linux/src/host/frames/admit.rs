@@ -138,6 +138,7 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
         Opcode::Call => match Stdlib::from_wire(ins.args[0] as u8)? {
             Stdlib::Frame => Some("frame"),
             Stdlib::Measure => Some("measure"),
+            Stdlib::LangOf => Some("langOf"),
             _ => None,
         },
         _ => None,

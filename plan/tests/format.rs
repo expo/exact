@@ -869,12 +869,13 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 
 /// The roster appends `formatShortcut` with its hidden platform argument, then `firstGraphemes`,
 /// `formatDateRange`, `scrollMetrics`, `timestampAt`, `formatDuration`, `relativeTime`,
-/// `normalize`, `foldAccents`, `graphemes` and `isIdeographic`.
+/// `canonicalLocale`, `langOf` with its hidden page language, `normalize`, `foldAccents`,
+/// `graphemes` and `isIdeographic`.
 /// All Format 7 readers and writers share this core digest (LLP 1248 D4).
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0xc238b9dd37b93d21,
+        FORMAT_DIGEST, 0x30dd418cf5b2a9f0,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

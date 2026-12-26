@@ -19,6 +19,8 @@ pub(crate) fn stdlib_reserves_name(name: &str) -> bool {
                 | Log
                 | Pow
                 | FirstGraphemes
+                | CanonicalLocale
+                | LangOf
                 | Normalize
                 | FoldAccents
                 | Graphemes

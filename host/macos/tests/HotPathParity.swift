@@ -250,6 +250,7 @@ func isAppBackdropSubview(_ v: NSView) -> Bool { v is TestBackdrop }
 func isFormControlSceneKind(_ kind: UInt32) -> Bool { false }
 func macHeaderCovered(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func macTabRanksChanged(_ r: Revision, _ before: Snapshot) -> Bool { false }
+func macListStopsChanged(_ r: Revision, _ before: Snapshot) -> Bool { false }
 func restoreMacCovers(_ h: SessionView, _ s: Snapshot, _ r: Revision, _ i: inout [UInt32]) {}
 func refreshShownAuthority(_ s: UnsafeMutableRawPointer, _ snap: Snapshot) {}
 func syncAppDialogs(_ h: SessionView, _ s: Snapshot, _ r: Revision) {}

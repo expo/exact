@@ -428,6 +428,7 @@ fn callable(f: Stdlib) -> bool {
                 | IndexOf
                 | Slice
                 | FirstGraphemes
+                | CanonicalLocale
                 | Normalize
                 | FoldAccents
                 | IsIdeographic

@@ -9,6 +9,7 @@ impl Helper {
             Helper::Graphemes => ("$segments", "graphemes(slug).length"),
             Helper::FoldAccents => ("$foldAccents", "foldAccents(slug)"),
             Helper::FirstGraphemes => ("$graphemes", "firstGraphemes(slug, 1)"),
+            Helper::Locale => ("$locale", "canonicalLocale(slug)"),
             Helper::Number => ("$num", "parseNumber(slug)"),
             Helper::Parsed => ("$parsed", "parseNumber(Row(text=slug).text)"),
             Helper::MsunNotice | Helper::Trig | Helper::High | Helper::ExpKernel => return None,

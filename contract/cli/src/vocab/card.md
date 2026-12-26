@@ -31,6 +31,7 @@ formatDate: formatDate(msOrDay, offset|zone, "medium"|"month-year"|"month-day"|"
 formatDateRange: formatDateRange(from, to, "medium"|"month-year"|"month-day") -> string
 formatDay: formatDay(then, now, offset|zone, "day"|"day-time"|"list"|"section") -> string
 formatDecimal: (cents to "12.34")
+formatDuration: formatDuration(ms, "short"|"long", units) -> string
 formatDuration: formatDuration(ms, "short"|"long", units?) -> string
 formatNumber: formatNumber(n, "compact"|"file"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
 formatTime: formatTime(ms, offset|zone, "short"|"2-digit") -> string  (min east | IANA)
@@ -206,8 +207,8 @@ test "it stays":
 ### composing a screen
 One primary action: `buttonStyle="filled"`. Put `input(type="search")` in `header`, forms in `grouped-form`. Indent an empty list's `button` under `EmptyState:`.
 ```contract
-use SummaryCard from "exact:content"
+use DoneMark from "exact:content"
 column(gap=16, padding=16):
-  SummaryCard(label="Streak", value="12", detail="days", progress=none, symbol=none)
+  DoneMark(caption="Mon", done=true)
   button("Log", buttonStyle="filled")
 ```

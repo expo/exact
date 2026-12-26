@@ -165,6 +165,8 @@ pub(crate) struct LowerCx {
     pub icon_paths: Option<Vec<PathBuf>>,
     /// The files lowering read ([`LowerCapture::reads`]), when recorded.
     pub reads: Option<LowerReads>,
+    /// The manifest's `lang`.
+    pub page_language: Option<String>,
     /// Shipped targets for the app being lowered.
     pub targets: Vec<IconTarget>,
     /// Icons named by literal sources, and whether any `symbol:` source was computed.

@@ -841,7 +841,9 @@ impl Pass<'_> {
                 _ => self.unknown_call(Form::Number, args, input),
             },
             Sin | Cos => Value::measured(ONE, Form::Number, input),
-            Trim | FirstGraphemes => Value::measured(first.size, Form::Text, input),
+            Trim | FirstGraphemes | CanonicalLocale => {
+                Value::measured(first.size, Form::Text, input)
+            }
             // One UTF-16 unit becomes at most three, as `ΐ` does in uppercase.
             // The accent fold keeps at most three for each of U+1D160's two.
             ToLowerCase | ToUpperCase | FoldAccents => {
@@ -908,6 +910,7 @@ impl Pass<'_> {
             }
             Frame | Measure | RangeFrame | QuerySelectorAll | ElementsFromPoint
             | ElementFromPoint | ScrollMetrics => self.opaque(Input::Geometry),
+            LangOf => self.unknown(Form::Text, Input::Geometry),
             SharedFiles => self.opaque(Input::SharedFiles),
             Map | Filter | CalendarDiff | CalendarAdd | UtcOffsetAt | TimestampAt | ParseNumber => {
                 self.unknown_call(Form::Unknown, args, input)

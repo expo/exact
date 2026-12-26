@@ -33,8 +33,8 @@ fn app(value: &str) -> String {
     )
 }
 
-/// A call an app can write, or `None` for one that needs a route or that the
-/// compiler writes itself.
+/// A call an app can write, or `None` for one that needs a route or a mounted element, or
+/// that the compiler writes itself.
 fn example(f: Stdlib) -> Option<&'static str> {
     Some(match f.name() {
         "formatTime" => r#"formatTime(n, 0, "short")"#,
@@ -58,7 +58,8 @@ fn example(f: Stdlib) -> Option<&'static str> {
         "firstGraphemes" => "firstGraphemes(body, 1)",
         "normalize" => r#"body.normalize("NFKC")"#,
         "foldAccents" => "foldAccents(body)",
-        "searchParam" | "fragment" | "t" | "encodeRouteSegment" => return None,
+        "canonicalLocale" => "canonicalLocale(body)",
+        "searchParam" | "fragment" | "t" | "encodeRouteSegment" | "langOf" => return None,
         name => panic!("give `{name}`, which returns a string, an example here"),
     })
 }
