@@ -3388,6 +3388,7 @@ grow = [
   [11, "The compiler and the terminal host decide by one rule whether two keyboard shortcuts are the same, whatever the order of the modifiers and the letter case."],
   [3, "Give navigation its own file in the engine's native rows. `native.rs` held 1,477 of the 1,500 lines that a file may have, and most changes to dialogs, menus or bars add to it."],
   [4, "Give media and the workspace table their own files in the native tables. `native_tables.rs` held 1,480 of the 1,500 lines that a file may have."],
+  [7, "Send dblclick to every element of a macOS window. macOS accepted `dblclick` outside a workspace list and never sent it, so one click could select a card but a double-click could not edit it."],
 ]
 
 [[piece]]
@@ -6549,6 +6550,7 @@ grow = [
   [45, "A right click or a Control-click on a toolbar button opens the button's menu."],
   [210, "A macOS app that sets maxlength cuts typing, pastes, drops and committed compositions in its fields and text areas, and an iOS account app links the same limit as other iOS apps."],
   [47, "A shadow of a card that rounds only some of its corners follows each corner, instead of the largest radius for all four."],
+  [69, "Send dblclick to every element of a macOS window. macOS accepted `dblclick` outside a workspace list and never sent it, so one click could select a card but a double-click could not edit it."],
 ]
 
 [[piece]]
