@@ -69,6 +69,55 @@ fn selected_entities_outlive_their_rows() {
 }
 
 #[test]
+#[ignore = "launches a tabbed app and presses a tab in an AppKit window"]
+fn tabs_with_symbols_stay_in_the_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"test.exact.tabs","name":"Tabs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"routes nav:
+  tab chats "/"
+  tab settings "/settings"
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%" display="flex" flex-direction="column":
+      column flex=1 min-height=0 position="relative":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              column navigationKey=`${e.id}` position="absolute" inset=0:
+                header:
+                  text role="heading" aria-level=1 "Messages"
+                text `Now ${nav.tab}`
+      row role="tablist":
+        button role="tab" aria-controls="panel-chats" aria-selected=(nav.tab == "chats") press=pick("chats") flex=1:
+          image "symbol:home"
+          text "Chats"
+        button role="tab" aria-controls="panel-settings" aria-selected=(nav.tab == "settings") press=pick("settings") flex=1 testId="settings":
+          image "symbol:gear"
+          text "Settings"
+"#,
+    )
+    .unwrap();
+    let cache = workspace_root().join("target/macos-symbol-tabs");
+    let host = exact_macos::build::build_or_stamp_dev_host(app, &cache).unwrap();
+    let probe = run_with_probe_and_script(
+        &host.executable,
+        &app.join("probe.json"),
+        Some("press:settings"),
+    );
+    assert_eq!(probe["script"]["missed"], serde_json::json!([]), "{probe}");
+    assert!(probe_texts(&probe).contains(&"Now settings"), "{probe}");
+}
+
+#[test]
 #[ignore = "builds and launches a collection app with a native view"]
 fn a_collection_app_reads_its_version_and_the_events_of_a_native_view() {
     let dir = tempfile::tempdir().unwrap();
