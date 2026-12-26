@@ -115,6 +115,38 @@ Methods take positional arguments and may return promises. Contract checks the r
 
 A committed reply can feed a new read, even when the two reads change roles after navigation. Exact checks each key again before dispatch. Include the team or grant in the request key and check `current(read)` and the grant in the reply before using private data. Keep each chain of requests finite. A cycle through pending flags, page gates or derives still fails the order check. See [the stream and file tests](tests/app-data-browser.test.mjs).
 
+### Read how a share ended
+
+Send `share` to a mutation of a string when the app has something to do afterwards. It takes the same arguments as the command, by name.
+
+```contract
+type Page = { canShare: bool }
+component App:
+  state link = "https://example.com/word"
+  resource page = exactPage() as shape Page
+  mutation outcome as shape string
+  action send:
+    send outcome = share(title="Word of the day", url=link)
+  view:
+    column:
+      if page.canShare:
+        button "Share" press=send disabled=pending(outcome)
+      if failed(outcome):
+        text "The link was not shared."
+      elif (outcome ?? "") == "cancelled":
+        text "You closed the share sheet."
+```
+
+| Answer | Meaning |
+| --- | --- |
+| `"handoff"` | The browser gave the data to an app that the person picked. It does not say whether that app sent it. |
+| `"cancelled"` | The browser said that the person closed the sheet. |
+| `failed(outcome)` | The browser has no share sheet, refused the address or the data, or did not say why the share ended. A share sent outside a press fails too. |
+
+A browser reports a closed sheet and some of its own failures as the same [`AbortError`](https://www.w3.org/TR/web-share/#share-method). Exact answers `"cancelled"` only when the error's message says that the share was cancelled, so a browser that words it otherwise gives a failure. Firefox can translate that message, and a closed sheet then counts as a failure. The web never answers `"completed"`, which is for a host that knows the share was finished.
+
+Keep `disabled=pending(outcome)` on the button: a second share fails while a sheet is open, and the mutation then follows the second. In a test, `answer call "share" with "cancelled"` stands for the person, and `fail call "share" as unavailable` for a browser that refuses. iOS, macOS, Android, Linux and Windows refuse the app when it sends `share` to a mutation.
+
 ### Share a file
 
 Export `shareFiles(paths)` from `app.ts` to answer `share(files=[path])`. Return a `File` for each path, in order. The receiver sees the `name` of the `File`. The other fields of `share` go with the files.
@@ -438,6 +470,8 @@ On iOS and macOS every `format` command edits the native text area, and VoiceOve
 With `-exact-block-handles=true` on iOS and macOS, VoiceOver offers both moves as actions, and the menu of the text has a Move Block submenu. macOS also shows the handle at the left of the text, with the same menu and drag as on the web. It keeps 28 points free for it. If the field has `field-sizing="content"`, set that padding yourself. iOS shows no handle.
 
 Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. The field formats up to 64 KiB of UTF-8. The lines after the last one that fits show their source and stay editable. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
+
+A press on the box of a task, or beside it before the words of its first line, ticks or clears it. The field sends one `input` and keeps the focus, the caret and any word being composed. The press is one step of Undo. If the field does not have the focus and the action keeps the edit, a `change` follows at once. A `readonly` or `disabled` field ignores the press. While the field has the focus, a swipe that starts on the box does not scroll. From the keyboard or a screen reader, edit the character between the brackets.
 
 List items hang and nest in this field. It dims each paragraph of a quotation beside a bar for each level, strikes through a done task, shades fenced code and draws a divider as a line. Each paragraph is an element with these attributes, which a style sheet on the page can select:
 

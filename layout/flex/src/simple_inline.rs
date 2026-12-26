@@ -1179,7 +1179,7 @@ fn solve_simple_flex_items(
             s,
             space.env,
             size,
-            [physical_sides(c_pad), c_border],
+            physical_sides(c_pad),
             kids,
             ctx,
             cold,

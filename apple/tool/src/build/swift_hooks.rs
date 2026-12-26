@@ -303,6 +303,7 @@ pub(super) struct SwiftHooks {
     /// A canvas opens the software keyboard.
     pub canvas_keyboard: bool,
     pub shortcuts: bool,
+    pub undo_button: bool,
     pub press_detail: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,

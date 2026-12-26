@@ -35,8 +35,8 @@ component Card:
 | `background-color` | Yes | Yes | Yes | Not yet | Yes |
 | `translate` | Yes | Yes | Yes | Yes | Yes |
 | `transform` | Yes | Refused | Refused | Refused | Refused |
-| `height` | Yes | Yes | Refused | Not yet | On a [sheet](#resize-a-sheet) |
-| A bound `rotate` | Yes | Yes | Without `scale` or `translate` | Yes | Yes |
+| `height` | Yes | Yes | Yes | Not yet | On a [sheet](#resize-a-sheet) |
+| A bound `rotate` | Yes | Yes | Yes | Yes | Yes |
 | `color`, `box-shadow` | Yes | Refused | Refused | Not yet | Refused |
 | SVG `fill`, `stroke`, `stroke-dashoffset`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry` and the `height` of a `rect` | Yes | Yes | Refused | Refused | Refused |
 | SVG `d` | Refused | Yes | Refused | Refused | Refused |
@@ -44,8 +44,9 @@ component Card:
 
 - `scale` takes one factor for both axes, or one for each: `scale="1 0.5"` halves the height. A template computes them, as in ``scale=`${progress} 1` ``. Use one number on a box with a `gesture` and in an `:active` block. A factor of zero hides the box, and it takes no press.
 - `transform` takes CSS's list of 2D functions, for a shear or for functions in another order: `transform="skewX(-3deg) scaleY(1.06)"`. A box takes up to 8 of `translate()`, `translateX()`, `translateY()`, `scale()`, `scaleX()`, `scaleY()`, `rotate()`, `skew()`, `skewX()`, `skewY()` and `matrix()`, as a literal or a choice between literals. They apply after the box's own `translate`, `rotate` and `scale`, around `transform-origin`. A press lands where the box is drawn. Give both ends of a transition the same functions in the same order, or `none`. For a percentage, use the `translate` property. Every host draws a list that is only `translate()`, `rotate()` and `scale()`, each at most once and in that order, when it stands alone on a box that does not animate `transform`. The web alone draws the others, and `exact check` refuses them for other hosts. There, use the three properties by name.
-- macOS animates `scale` only when the box keeps its size, and hides the box at once when a factor becomes 0. `exact check macos` refuses a literal pair with opposite signs, such as `scale="-1 1"`, because AppKit cannot mirror a view.
-- macOS turns a box about its center. `exact check macos` refuses a list that names `rotate` with `scale` or `translate`, or gives `rotate` a spring (`value.style.transition`). Put the other motion on a box around the one that turns. A box that changes size through `-exact-layout-transition` during its turn can leave its center until both end.
+- macOS animates `scale` when the box keeps its size, or when the same list names `rotate` or `height`. It hides the box at once when a factor becomes 0. `exact check macos` refuses a literal pair with opposite signs, such as `scale="-1 1"`, because AppKit cannot mirror a view.
+- macOS turns a box about its center, also while the box moves, scales or changes size. Each property keeps its own timing, and any of them can be a spring.
+- During a `height` transition on macOS, the boxes and texts around the box move with it, and a box around it grows with it. On iOS only the box itself changes over time, and what stands below takes its new place at once.
 - Android plays `opacity`, `rotate`, `scale` and `translate` transitions. A property such as `color` or an easing such as `steps()` prevents the whole list from playing. A box with a `gesture`, or a photo moved by `transformDragFor`, moves on the gesture's spring instead.
 - Android moves native text fields with a sliding or scaling panel. You can keep typing during the transition.
 - On Android, a box fading to zero stops accepting new touches at once. Video and native views take their final opacity immediately, even inside a fading box. They appear or disappear as soon as the value changes, including during a delay. A separate panel fading in over a video hides it only when the panel becomes opaque.
@@ -72,7 +73,7 @@ component Ring:
           transition="stroke-dashoffset 400ms ease-out"
 ```
 
-- iOS and macOS draw a computed `stroke-dashoffset`, and iOS alone moves it with a transition. They also draw a computed `stroke-dasharray`, which changes at once. The web takes a choice between literals for both, such as `stroke-dashoffset=(done ? 0 : 251.3)`.
+- iOS, macOS, Linux and Windows draw a computed `stroke-dashoffset`, and iOS alone moves it with a transition. They also draw a computed `stroke-dasharray`, which changes at once. The web takes a choice between literals for both, such as `stroke-dashoffset=(done ? 0 : 251.3)`.
 - On other hosts `exact check` names the property and the element, as in `a transition of r on <circle>`. Android accepts these names in the list of the `svg` itself and shows the change at once. Linux refuses every `transition` on an `svg`.
 - A `fill` or `stroke` that several shapes inherit moves as the nearest element says that has a transition for it, up to the element that binds it.
 - On iOS a list on an SVG element is one literal that names its properties. `all` and `color` are refused, and a change of `currentColor` or of the theme shows at once. Reduce Motion shows every change at once.
@@ -80,7 +81,7 @@ component Ring:
 - On iOS `d` moves between two paths with the same kinds of segments in the same order. Any other change shows at once. The handles of a curve turn on their way instead of moving in a line.
 - On iOS a shape with both dashes and `pathLength` changes its geometry at once. `exact check ios` refuses a transition of it, because the length of a dash would change in every frame.
 
-`pathLength` states how long the outline is in the unit of its dashes. With a length of 1, one dash of 1 covers any outline, also one that comes from data, and the offset says how much of it is still missing. This line is drawn up to `progress` on iOS and macOS:
+`pathLength` states how long the outline is in the unit of its dashes. With a length of 1, one dash of 1 covers any outline, also one that comes from data, and the offset says how much of it is still missing. This line is drawn up to `progress` on iOS, macOS, Linux and Windows:
 
 ```contract
 component Line:
@@ -96,7 +97,7 @@ component Line:
           pathLength=1 stroke-dasharray="1" stroke-dashoffset=(1 - progress)
 ```
 
-With a length of 100, the first number of the dash list is a percentage. iOS and macOS draw this ring of a timer:
+With a length of 100, the first number of the dash list is a percentage. The same hosts draw this ring of a timer:
 
 ```contract
 component Timer:
@@ -160,7 +161,7 @@ component App:
 
 - In a keyframe, `scale="0.4 0.55"` scales width to 40% and height to 55% on the web, iOS, macOS and Linux. One number scales both axes. A `rotate` in the same animation turns the scaled box, as in CSS. Use one number for every other target.
 - A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on every host.
-- Android accepts keyframes and exit animations in checks and builds. It shows the resting styles without playing those effects. `exact check android` warns at each `animation` and `-exact-exit-animation`, except with `--strict`. To animate a change of `opacity`, `rotate`, `scale` or `translate` there, use `transition`. macOS shows the resting style for press feedback (`:active` or `-exact-press-opacity`).
+- Android accepts keyframes and exit animations in checks and builds. It shows the resting styles without playing those effects. `exact check android` warns at each `animation` and `-exact-exit-animation`, except with `--strict`. To animate a change of `opacity`, `rotate`, `scale` or `translate` there, use `transition`.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate`, `scale` and planar `rotate` tracks. Scale keyframes on macOS use the layer center. A view with a static scale of zero stays hidden. On macOS, do not run a `scale` transition or a layout transition on a view while its `scale` keyframes play: both move the layer, and the view can leave its center. A `rotate` transition there hides the `translate`, `scale` and `rotate` keyframes that already play on the same view until the turn ends. Linux plays `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks, and refuses an `animation` or `-exact-exit-animation` whose `keyframes` have any other.
 
 Android check and build point to `animation` or `-exact-exit-animation` if the product cannot read every possible value. For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`. To vary the delay, choose between complete strings as in the Save example.
@@ -629,7 +630,7 @@ component Sheet:
 
 - **Web:** the drag starts after more than 4 px of mostly vertical movement, and a cancelled drag sends no release. The height settles with the target's own `transition`, timed or spring.
 - **iOS:** a downward drag that starts in a list resizes the sheet once the list is at its top. `detents(..., scroll=handoff)` passes one touch between a list and a sheet.
-- **Android** blocks scrolling during the drag. **macOS** refuses the `height` transition (`value.style.transition`) and does not deliver the drag yet. On **Linux**, the handle needs `touch-action="none"`, and the sheet takes at most one literal `height` transition, which plays on release.
+- **Android** blocks scrolling during the drag. **macOS** plays the `height` transition but does not deliver the drag yet. On **Linux**, the handle needs `touch-action="none"`, and the sheet takes at most one literal `height` transition, which plays on release.
 
 ### Move and zoom a photo
 

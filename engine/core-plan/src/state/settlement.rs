@@ -401,6 +401,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     next_size = font.stage(turn, &mut commands, &mut journal)?;
                 }
             }
+            #[cfg(exact_theme_modes)]
+            crate::modes::stage(&self.plan, turn, &mut commands, &mut journal)?;
             if let Some((routes, link)) = state.routing() {
                 (link.operations.windows)(routes, &mut commands)
                     .map_err(|e| refuse(e, CoreFault::InvalidPlan))?;

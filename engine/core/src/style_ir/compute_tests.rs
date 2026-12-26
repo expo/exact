@@ -123,9 +123,10 @@ fn linked_styles_keep_separate_wire_slots() {
             P::ORDER.0,
             P::OVERSCROLL_BEHAVIOR_Y.0,
             P::TEXT_FIT.0,
-            P::LANGUAGE.0
+            P::LANGUAGE.0,
+            P::MODE.0
         ),
-        (101, 102, 103, 104)
+        (101, 102, 103, 104, 105)
     );
     for (prop, value, enabled) in [
         (P::ORDER, StyleValue::Integer(1), cfg!(exact_item_order)),

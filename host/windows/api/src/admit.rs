@@ -64,6 +64,7 @@ impl From<String> for Refusal {
 const ANY: &[StyleId] = {
     use StyleId::*;
     &[
+        Mode,
         Width,
         Height,
         MinWidth,
@@ -390,6 +391,8 @@ const COMMANDS: &[(&str, u64)] = &[
     ("openURL", 1),
     ("saveFile", 4),
     ("setScheme", 1),
+    // The engine runs it, so no host sees the command.
+    ("setMode", 2),
     ("setLocale", 1),
     // The third argument says that it goes to an `iframe`.
     ("postMessage", 3),
@@ -415,6 +418,7 @@ const STANDARD: &[&str] = &[
     "text-fit",
     "hints",
     "textarea",
+    "shapes that follow state",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -619,6 +623,13 @@ impl Report<'_> {
                         self.refuse(CHORD.into(), Some(site));
                     }
                 }
+                Some(PropId::Decorations) => self.refuse(
+                    "Windows does not support `decorations`. Omit it to keep the plain editable field. The web and Android paint it in a `textarea` and an `input`, and a standalone iOS app in a `textarea`."
+                        .into(),
+                    Some(site),
+                ),
+                // The compiler adds this table to a field with `decorations`.
+                Some(PropId::DecorationStyles) => (),
                 Some(prop) if PROPS.contains(&prop) => (),
                 Some(prop) if on == NodeType::TextInput && FIELD.contains(&prop) => (),
                 Some(prop) if on == NodeType::Image && IMAGE.contains(&prop) => (),
@@ -901,6 +912,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         }
         false
     });
+    if let Some(refusal) = exact_core_plan::modes::refusal(plan) {
+        report.refuse(refusal, None);
+    }
     for resource in &plan.resources {
         let name = plan.str(resource.source);
         if exact_plan::host_owned_source(name)

@@ -67,6 +67,8 @@ pub use exact_core_eval::{untyped, ReadSite, Trap};
 pub use paint::{named_animations, parse_keyframe_animation};
 mod field;
 pub mod icons;
+#[cfg(exact_theme_modes)]
+pub mod modes;
 pub use field::style_refusal;
 pub mod live_time;
 mod panels;
@@ -158,6 +160,7 @@ pub use queries::{
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
+mod kinds;
 mod mounts;
 mod regions;
 mod runs;
@@ -166,8 +169,9 @@ mod state;
 pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
+pub use kinds::kinds;
 pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
-pub use runs::{any_run, pads_runs, run_binds, symbol_runs};
+pub use runs::{any_run, inline_pills, pads_runs, run_binds, symbol_runs};
 pub use sites::literal_text;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, canvas_keyboard, clock_minutes,
@@ -323,6 +327,8 @@ pub struct Decoder {
     validate: exact_plan::input::Validator,
     tables: exact_plan::input::Tables,
     paged: bool,
+    #[cfg(exact_update_kinds)]
+    kinds: Option<&'static str>,
 }
 
 impl Decoder {
@@ -362,7 +368,16 @@ impl Decoder {
             validate: tables.validator(),
             tables,
             paged,
+            #[cfg(exact_update_kinds)]
+            kinds: None,
         }
+    }
+
+    /// Refuse a plan with a kind that is not in `own`, the [`kinds()`] of the release's plan.
+    #[cfg(exact_update_kinds)]
+    pub const fn with_kinds(mut self, own: &'static str) -> Self {
+        self.kinds = Some(own);
+        self
     }
 
     #[inline]
@@ -499,6 +514,12 @@ pub fn needs_property_words_for(p: &Plan, native: bool) -> bool {
 /// Whether a header button takes its words from the system.
 pub fn button_role(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ButtonRole)
+}
+
+/// Whether a native button shows the system's spinner.
+pub fn button_spinner(plan: &Plan) -> bool {
+    let spinner = |s: &str| s.starts_with(exact_schema::BUTTON_SPINNER);
+    plan.strings.iter().any(spinner)
 }
 
 /// Whether an element asks to be a window's first accessibility target.
@@ -892,6 +913,8 @@ impl Links {
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView.then" | "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
+                    // A test answers it. No native host can yet.
+                    "send.@share" | "completion.@share" => authored && !cfg!(exact_native),
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,

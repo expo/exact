@@ -36,11 +36,14 @@ pub(crate) const PUSH_WORKER: &str = "exact-pkg/notifications/push-worker.js";
 const PICTURES: [&str; 8] = ["avif", "gif", "ico", "jpeg", "jpg", "png", "svg", "webp"];
 const BROWSER: &str = "in-app-browser";
 /// The standard packages whose calls wait for a person.
-const WAITS: [&str; 5] = [
+const WAITS: [&str; 8] = [
     "auth-session",
     "contacts",
     "location",
+    "media",
+    "notifications",
     "passkeys",
+    "photos",
     "sign-in",
 ];
 const BETA: &[(&str, &[Adapter])] = &[
@@ -478,6 +481,10 @@ impl Modules {
             );
         }
         runtime = select_template(&runtime, "files", files);
+        let reads = waits(&loaders, "clipboard")
+            && plan.modules.iter().any(|row| {
+                row_name(plan, row) == "clipboard" && plan.str(row.declared) == "readText"
+            });
         let waits: Vec<_> = WAITS
             .into_iter()
             .filter(|name| waits(&loaders, name))
@@ -485,6 +492,7 @@ impl Modules {
             .collect();
         runtime = select_template(&runtime, "waits", !waits.is_empty())
             .replace("extension === \"location\"", &waits.join(" || "));
+        runtime = select_template(&runtime, "reads", reads);
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account_sources);
         let runtime = runtime.into_bytes();

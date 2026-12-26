@@ -90,9 +90,9 @@ impl LinearFill {
 pub fn paints_layers(p: &Plan, b: &BindingsRow, parse: StyleLink) -> bool {
     let mut layered = false;
     let _ = crate::code::binding_values::<{ crate::GUARD_CALLS }>(p, b, None, true, false, |v| {
-        if let Some(Declaration::Gradient(Some(fill))) = parse(p, b, &v) {
-            layered |= fill.layered();
-        }
+        let declared = parse(p, b, &v);
+        layered |= (declared.iter().flat_map(Declaration::in_modes))
+            .any(|d| matches!(d, Declaration::Gradient(Some(fill)) if fill.layered()));
         Some(())
     });
     layered

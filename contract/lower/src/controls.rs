@@ -4,8 +4,8 @@
 //! carries.
 
 mod native_rows;
-use native_rows::{always_empty, button_line_clamp_ok, may_be_empty, native_motion, NATIVE_ROWS};
-pub(crate) use native_rows::{literals, native_row};
+pub(crate) use native_rows::{always_empty, literals, native_row};
+use native_rows::{button_line_clamp_ok, may_be_empty, native_motion, NATIVE_ROWS};
 
 use crate::tags::Tag;
 use crate::{err, LowerError, Lowerer};

@@ -1,5 +1,6 @@
 //! Plan predicates for AppKit products, independent of host and archive configuration.
 use super::{has_prop, node_props};
+pub use exact_core_plan::inline_pills;
 pub use exact_core_plan::native_tables::{
     node_has, plan_uses_menu_placement, plan_uses_window_links,
 };
@@ -58,22 +59,6 @@ pub fn plan_uses_form_controls(plan: &Plan) -> bool {
         })
 }
 
-/// Whether a run inside a paragraph has a background or a border.
-pub fn inline_pills(plan: &Plan) -> bool {
-    use StyleId::*;
-    exact_core_plan::run_binds(plan, |b| {
-        [
-            BackgroundColor,
-            BorderWidthTop,
-            BorderWidthRight,
-            BorderWidthBottom,
-            BorderWidthLeft,
-        ]
-        .iter()
-        .any(|&style| b.is_style(style))
-    })
-}
-
 pub fn motion(plan: &Plan) -> (bool, bool, bool) {
     let uses_timing = |id: StyleId| {
         plan.bindings.iter().any(|b| {
@@ -82,7 +67,8 @@ pub fn motion(plan: &Plan) -> (bool, bool, bool) {
                     .is_some_and(|v| v.as_str().is_some_and(|s| s.trim() == "none"))
         })
     };
-    let layout = uses_timing(StyleId::LayoutTransition);
+    let layout =
+        uses_timing(StyleId::LayoutTransition) || presentation::uses_height_transition(plan);
     let transitions = layout || uses_timing(StyleId::Transition);
     let transform = transitions
         || exact_core_link::plan_uses_translate(plan)

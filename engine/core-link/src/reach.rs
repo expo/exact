@@ -46,61 +46,11 @@ impl Reach {
     }
 }
 
-/// The tables that an expression can add to a plan. Every other table holds declarations.
-const EXPRESSION_TABLES: &[&str] = &[
-    "actions",
-    "args",
-    "bindings",
-    "date_styles",
-    "derives",
-    "fields",
-    "functions",
-    "handlers",
-    "list_maxima",
-    "nodes",
-    "params",
-    "scalar_counts",
-    "send_keys",
-    "slots",
-    "time_zones",
-    "timer_delays",
-    "types",
-    "writes",
-];
-
-/// What a product links for its own plan even with [`Reach::Expressions`]: the kinds of
-/// element, attribute, event, command and declaration in `plan`, sorted. Core admission
-/// passes an element that the app has no native view for, so a record names them.
-/// Styles are left out, because the record holds each of their values. A first `testId` is
-/// left out, because without its reader only UI tests miss it.
+/// The [`exact_core_plan::kinds()`] of `plan`: what a UIKit product links for its own plan even
+/// with [`Reach::Expressions`].
 pub fn kinds(plan: &Plan) -> Result<Vec<String>, String> {
-    let used = DYNAMIC
-        .admit_on(AdmissionHost::UIKit, plan, |_, _| {})?
-        .used;
-    let kept = |key: &String| match key.split_once('.') {
-        Some(("table", name)) => !EXPRESSION_TABLES.contains(&name),
-        Some(("prop", name)) => name != "testId",
-        Some((group, _)) => !matches!(
-            group,
-            "header"
-                | "nodes"
-                | "opcode"
-                | "pool"
-                | "slots"
-                | "stdlib"
-                | "style"
-                | "style-binding"
-                | "types"
-                | "value"
-        ),
-        None => true,
-    };
-    Ok(used
-        .into_iter()
-        .filter(|(_, count)| *count != 0)
-        .map(|(key, _)| key.to_string())
-        .filter(kept)
-        .collect())
+    let admission = DYNAMIC.admit_on(AdmissionHost::UIKit, plan, |_, _| {})?;
+    Ok(exact_core_plan::kinds(plan, &admission.used))
 }
 
 /// The name that admission and a build's record give to one instruction.

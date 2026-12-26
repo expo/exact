@@ -111,6 +111,12 @@ actions. These changes still need a new binary:
 - a kind of element, attribute, event, command or declaration that the app
   uses nowhere yet, such as its first `input`, `if`, `for`, `disabled`,
   timer or `fetch`
+- an `input` with a `type` that the app uses nowhere yet, or its first
+  switch, stepper, `textarea`, `label` or `dialog`
+- the first `input` whose `type` depends on a function call, such as
+  `type=(name.includes("@") ? "email" : "text")`
+- the first `text` inside another `text`, and the first `text` that holds an
+  image or an element with padding, a border or a background
 - native parts, permissions and modules that the binary lacks
 - [values that the build writes into the app](#values-that-an-update-cannot-change)
 - a function that a later version of Exact adds
@@ -118,9 +124,13 @@ actions. These changes still need a new binary:
   this one.
 
 Run the [check for each installed build](#check-expressions-and-style-values-for-an-ios-build)
-before you publish an iOS update. It names what the binary lacks. The app
-itself refuses most of these changes and keeps its release, but it can open
-an update whose first `input` it cannot draw.
+before you publish an iOS update. It names what the binary lacks. An iOS
+app also refuses an update with a missing kind when it next starts, keeps
+the release that it ran before, and names the kind in its log, for example
+`node.TextInput` for a first `input`. A Mac app writes the same reason to
+standard error, and returns to its last good release after two failed
+launches.
+Neither notices a changed value that the build writes into the app.
 
 The binary grows by the part of the evaluator that the app does not use
 itself. Hello grows most, because its own release cannot even change its
@@ -128,9 +138,9 @@ text. For arm64 devices we measured these executables:
 
 | App | Without the setting | With the setting |
 | --- | --- | --- |
-| Hello, one line of text | 1.60 MB | 3.13 MB |
-| One `state` and one condition | 3.06 MB | 3.45 MB |
-| [Shop](../../apps/shop/README.md) | 8.68 MB | 8.71 MB |
+| Hello, one line of text | 1.62 MB | 3.19 MB |
+| One `state` and one condition | 3.15 MB | 3.57 MB |
+| [Shop](../../apps/shop/README.md) | 8.78 MB | 8.83 MB |
 
 Android, Linux and web apps evaluate any expression that an update brings
 and need no setting. The same holds for an iOS app with a `canvas`.
@@ -448,6 +458,7 @@ If the check reports `evaluator.body-unlinked` or `style.value-unlinked`,
 ship a new binary or revert the edit. To avoid the first report in later
 updates, [build the new binary for any expression](#let-updates-use-new-expressions).
 Such a build can report `plan.kind-unlinked` for a first `input` or `if`.
+The installed app refuses the same kinds.
 
 Coverage excludes animation playback, runtime results of open style
 expressions, layout admission, native providers, imported modules,

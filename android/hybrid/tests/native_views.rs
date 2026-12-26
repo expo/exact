@@ -1043,6 +1043,8 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/ExactTransformsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactGradientsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/AtomsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/TextLanguageStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/FieldDecorationsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactBackdropBlurStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasEffects.kt"))
             .arg(root.join("app/src/main/java/exact/android/LayoutMotionStub.kt"))
@@ -1158,6 +1160,8 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
         std::fs::remove_file(prod_classes.join("exact/android/ExactGradientsStubKt.class"))
             .unwrap();
         std::fs::remove_file(prod_classes.join("exact/android/AtomsStubKt.class")).unwrap();
+        std::fs::remove_file(prod_classes.join("exact/android/FieldDecorationsStubKt.class"))
+            .unwrap();
         // D8 keeps field reads even when every backdrop has a null gradient.
         let plan = jdk
             .command("javap")
@@ -1428,6 +1432,15 @@ fn build_script_uses_positional_args_for_all_optional_kotlin_sources_and_stub_om
         let entry = format!("\"$has_{flag}:{source}\"");
         assert!(build_sh.contains(&entry), "build.sh misses {source}");
     }
+    let activity =
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactActivity.kt"))
+            .unwrap();
+    let (_, acknowledged) = activity.split_once("Native.acknowledgeDelta(").unwrap();
+    let (before_the_next_update, _) = acknowledged.split_once("drainOwner(").unwrap();
+    assert!(
+        before_the_next_update.contains("nativeViewHost?.sendWaitingSizes(cur, rev)"),
+        "a size that waited goes to the engine before the next update starts"
+    );
     let stub = std::fs::read_to_string(
         root.join("app/src/main/java/exact/android/ExactNativeViewHostStub.kt"),
     )

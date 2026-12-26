@@ -204,7 +204,7 @@ impl DevStyleSnapshot {
 
     /// Window-level `(axis_name, value_name)` mode assignments.
     pub fn modes(&self) -> Vec<(String, String)> {
-        decode_tuple_modes(&self.plan, 0)
+        decode_tuple_modes(&self.plan, self.eval.mode)
     }
 
     /// Effective `(axis_name, value_name)` mode assignments at `node`.
