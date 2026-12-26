@@ -51,7 +51,7 @@ fn seeded_module_abi_notices_services_and_consumer_rules_must_match_the_provider
             plan.encode(),
             fs::read(out.join("ExactModules.json")).unwrap(),
             dex,
-            fs::read(out.join("ExactKeep.json")).unwrap(),
+            fs::read(out.join("ExactKeep.json")).unwrap_or_default(),
         )
     };
 
@@ -85,25 +85,24 @@ fn seeded_module_abi_notices_services_and_consumer_rules_must_match_the_provider
     let (old_plan, old, before, rules) = stage("string");
     let (new_plan, new, after, same) = stage("number");
     assert_eq!(rules, same);
-    let rules = ("assets/ExactKeep.json", &rules[..], 0);
-    let notices = &[
-        ("assets/ExactNotices.txt", &b"meter.aar\nTerms\n"[..], 8),
-        rules,
-    ];
+    // This library has no classes. The default rules stand there only where KOTLIN_STDLIB is set.
+    let rules = (!rules.is_empty()).then_some(("assets/ExactKeep.json", &rules[..], 0));
+    let with_notices = |text: &'static [u8]| {
+        let notices = ("assets/ExactNotices.txt", text, 8);
+        std::iter::once(notices).chain(rules).collect::<Vec<_>>()
+    };
+    let notices = &with_notices(b"meter.aar\nTerms\n");
     verify(&old_plan, &old, &before, notices).unwrap();
     verify(&new_plan, &new, &after, notices).unwrap();
     for result in [
         verify(&new_plan, &new, &before, notices),
         verify(&old_plan, &old, &after, notices),
-        verify(&new_plan, &new, &after, &[rules]),
-        verify(
-            &new_plan,
-            &new,
-            &after,
-            &[("assets/ExactNotices.txt", b"Other terms", 8), rules],
-        ),
-        verify(&new_plan, &new, &after, &notices[..1]),
-    ] {
+        verify(&new_plan, &new, &after, &notices[1..]),
+        verify(&new_plan, &new, &after, &with_notices(b"Other terms")),
+    ]
+    .into_iter()
+    .chain(rules.map(|_| verify(&new_plan, &new, &after, &notices[..1])))
+    {
         let err = result.unwrap_err();
         assert!(err.contains("provider DEX disagrees"), "{err}");
     }
