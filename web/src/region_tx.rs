@@ -10,7 +10,7 @@ use crate::{
     native_route::SplitOutcome,
     plan::Plan,
     regions, resource,
-    route_loading::{holding, PANES, READER, ROUTE_TESTS, SURFACE, WEIGHT, WINDOW_MODE},
+    route_loading::{holding, PANES, READER, ROUTE_TESTS, SURFACE, TOOLS, WEIGHT, WINDOW_MODE},
     routes, tab_keys,
 };
 use exact_core_engine::DevStyleSnapshot;
@@ -189,6 +189,7 @@ pub(crate) fn blockers(plan: &Plan) -> Vec<&'static str> {
         (routes::split::selected(plan), PANES),
         (plan.facts.drawings.enabled(), SURFACE),
         (crate::window_mode::enabled(plan), WINDOW_MODE),
+        (crate::webmcp::enabled(plan), TOOLS),
         (!plan.route_guards.is_empty(), "The routes table has guards"),
         (!plan.redirects.is_empty(), "The routes table has redirects"),
         (
@@ -225,7 +226,7 @@ fn moves_without_a_link(plan: &Plan, router: exact_plan::SlotsId) -> bool {
         }
     }
     actions.extend(plan.timers.iter().map(|t| t.action));
-    actions.extend(plan.mutation_actions());
+    actions.extend(plan.eventless_actions());
     actions.extend(plan.external_actions());
     plan.action_targets(actions).into_iter().any(|id| {
         let action = plan.action(id);

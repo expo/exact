@@ -450,8 +450,8 @@ Direct comparisons such as `if top(nav).name == "item":` let the build
 identify a route's view without rendering it. A derived condition can
 leave that view in the shared script. An app with fewer than eight routes
 splits only if it sends data or a request reads the route. Shells with extra
-documents, route guards, declared tabs, a drawing, a world, a height drag or
-no qualifying views keep one script. So does an app whose own module or
+documents, route guards, declared tabs, a drawing, a world, a height drag, a
+tool for the browser's assistant or no qualifying views keep one script. So does an app whose own module or
 installed provider has code that can start a worker, run Wasm or `eval`, or
 load a script. An app with a live Markdown reader splits in that case too,
 because its page has the same policy without the split.
