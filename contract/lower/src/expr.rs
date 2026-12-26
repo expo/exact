@@ -931,6 +931,7 @@ fn compile_call(
         }
         l.format_fields.ranges |= f == Stdlib::FormatDateRange;
         l.format_fields.durations |= f == Stdlib::FormatDuration;
+        l.format_fields.relative_times |= f == Stdlib::RelativeTime;
         l.format_fields.file_sizes |= f == Stdlib::FormatNumber
             && matches!(args.get(1), Some(Expr::Str(style, _)) if style == "file");
         l.push_format_locale(asm)?;

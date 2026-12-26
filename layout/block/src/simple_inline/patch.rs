@@ -29,7 +29,9 @@ pub(super) fn try_patch_prev_block(
     let separate = tree.parent(node).is_none() || sp.new_formatting_context || crate::separate(s);
     // A patch can skip the entire prefix, but baseline collection reads
     // it. A leading legend belongs to the border, outside that scan.
-    if !crate::resume::container(&metrics, s, sp, separate)
+    // A float in it can stand beside a changed child further down.
+    if info.deps.clearance != 0
+        || !crate::resume::container(&metrics, s, sp, separate)
         || !crate::resume::child_style_ok(tree.style(*kids.first()?))
     {
         return None;

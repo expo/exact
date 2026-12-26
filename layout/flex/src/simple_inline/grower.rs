@@ -37,9 +37,11 @@ fn adds_up(tree: &dyn LayoutTree, node: NodeKey, levels: u8) -> bool {
             if cs.display == Display::None || !in_flow(cs) {
                 return true;
             }
-            if ![cs.flex_basis, cs.size[1], cs.min_size[1], cs.max_size[1]]
-                .into_iter()
-                .all(px_or_auto)
+            // The heights of a vertical box are its inline sizes.
+            if cs.writing.mode != WritingMode::HorizontalTb
+                || ![cs.flex_basis, cs.size[1], cs.min_size[1], cs.max_size[1]]
+                    .into_iter()
+                    .all(px_or_auto)
             {
                 return false;
             }
@@ -176,7 +178,7 @@ pub(super) fn lay_out_grower(
     }
     let hyp = it.base.max(it.min_content_main);
     line.hyp_sum = siblings + i64::from(hyp.raw());
-    line.grow_clamped |= hyp != it.base;
+    line.grow_clamped += u32::from(hyp != it.base);
     it.hypothetical = hyp;
     it.target = hyp;
     Some(settled)
