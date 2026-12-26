@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) const APP: &str = "android/AndroidManifest.xml";
 pub(super) const STARTUP: &str = "androidx.startup.InitializationProvider";
 pub(super) const TOOLS: &str = "http://schemas.android.com/tools";
+const SPECIAL_USE: &str = "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE";
 
 // A declaration is identified by its archive digest and position, even across providers.
 type Matches = BTreeSet<(String, usize)>;
@@ -237,10 +238,13 @@ impl Approvals {
             let open = tag.name() != "activity"
                 && node.attribute((ANDROID, "exported")) == Some("true")
                 && !node.has_attribute((ANDROID, "permission"));
+            let child = refused_child(node).filter(|_| parent == "application/");
             let reason = if open {
-                " It is exported without a permission."
+                " It is exported without a permission.".into()
+            } else if let Some(child) = child {
+                format!(" {child}")
             } else {
-                ""
+                String::new()
             };
             format!("unsupported Android contribution {key}.{reason} {remedy} or use a library without it (LLP 1172.008.003 D2–D3).")
         };
@@ -372,6 +376,9 @@ impl Approvals {
                     .retain(|key, _| c.metadata.contains_key(key));
                 if c.element == "service" {
                     expected
+                        .properties
+                        .retain(|key, _| c.properties.contains_key(key));
+                    expected
                         .attributes
                         .retain(|key, _| c.attributes.contains_key(key));
                     expected.filters.retain(|f| c.filters.contains(f));
@@ -402,6 +409,7 @@ fn in_parts(c: &Component) -> bool {
 fn join(whole: &mut Component, part: Component) {
     whole.attributes.extend(part.attributes);
     whole.metadata.extend(part.metadata);
+    whole.properties.extend(part.properties);
     for filter in part.filters {
         if !whole.filters.contains(&filter) {
             whole.filters.push(filter);
@@ -428,6 +436,7 @@ fn own_permission(node: Node) -> Option<BundleContribution> {
             name: name.into(),
             attributes: [("protectionLevel".into(), "signature".into())].into(),
             metadata: BTreeMap::new(),
+            properties: BTreeMap::new(),
             filters: Vec::new(),
         })
     })
@@ -491,6 +500,7 @@ fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
                 name,
                 attributes: [("required".into(), required)].into(),
                 metadata: BTreeMap::new(),
+                properties: BTreeMap::new(),
                 filters: Vec::new(),
             })
         }
@@ -600,37 +610,100 @@ fn component(node: Node, tag: &str) -> Option<BundleContribution> {
     if tag == "activity-alias" {
         attributes.get("targetActivity")?;
     }
-    let mut metadata = BTreeMap::new();
-    let mut filters = Vec::new();
-    for child in node.children().filter(Node::is_element) {
-        if child.tag_name() == "intent-filter".into() {
-            filters.push(filter(child)?);
-        } else if child.tag_name() == "meta-data".into() {
-            let AndroidMetadata { name, value } = parse(child, ("application/", "meta-data"))?
-            else {
-                return None;
-            };
-            // Component registries put their own word before the class: `backend:sdk.Factory`.
-            if !name.split(':').all(class_name) || metadata.insert(name, value).is_some() {
-                return None;
-            }
-        } else {
-            return None;
-        }
-    }
-    // Only another app needs a filter, and an activity that others can open needs one.
-    if tag == "activity" && (exported == filters.is_empty() || !exported && !metadata.is_empty()) {
-        return None;
-    }
-    // Two manifests can list the same filters in a different order.
-    filters.sort();
-    Some(AndroidComponent(Component {
+    let mut component = Component {
         element: tag.into(),
         name: name.into(),
         attributes,
-        metadata,
-        filters,
-    }))
+        metadata: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        filters: Vec::new(),
+    };
+    for child in node.children().filter(Node::is_element) {
+        add_child(&mut component, child)?;
+    }
+    // Only another app needs a filter, and an activity that others can open needs one.
+    if tag == "activity"
+        && (exported == component.filters.is_empty() || !exported && !component.metadata.is_empty())
+    {
+        return None;
+    }
+    // Two manifests can list the same filters in a different order.
+    component.filters.sort();
+    Some(AndroidComponent(component))
+}
+
+/// Add a child element to its component, or return `None` if it is not admitted there.
+fn add_child(component: &mut Component, child: Node) -> Option<()> {
+    if child.tag_name() == "intent-filter".into() {
+        component.filters.push(filter(child)?);
+        return Some(());
+    }
+    let (entries, name, value) = if child.tag_name() == "meta-data".into() {
+        let AndroidMetadata { name, value } = parse(child, ("application/", "meta-data"))? else {
+            return None;
+        };
+        // Component registries put their own word before the class: `backend:sdk.Factory`.
+        if !name.split(':').all(class_name) {
+            return None;
+        }
+        (&mut component.metadata, name, value)
+    } else if child.tag_name() == "property".into() {
+        let types = component.attributes.get("foregroundServiceType")?;
+        let name = child.attribute((ANDROID, "name"))?;
+        let value = child.attribute((ANDROID, "value"))?;
+        if name != SPECIAL_USE
+            || !types.split('|').any(|word| word == "specialUse")
+            || child.attributes().len() != 2
+            || child.first_element_child().is_some()
+            || !literal(value)
+        {
+            return None;
+        }
+        (&mut component.properties, name.into(), value.into())
+    } else {
+        return None;
+    };
+    entries.insert(name, value).is_none().then_some(())
+}
+
+/// Say which child keeps a component from being admitted, if one does.
+fn refused_child(node: Node) -> Option<String> {
+    let mut component = Component {
+        element: String::new(),
+        name: String::new(),
+        attributes: node
+            .attributes()
+            .filter(|a| a.namespace() == Some(ANDROID))
+            .map(|a| (a.name().into(), a.value().into()))
+            .collect(),
+        metadata: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        filters: Vec::new(),
+    };
+    let child = node
+        .children()
+        .filter(Node::is_element)
+        .find(|child| add_child(&mut component, *child).is_none())?;
+    let tag = child.tag_name().name();
+    let name = child.attribute((ANDROID, "name")).unwrap_or("");
+    Some(if tag == "property" && name == SPECIAL_USE {
+        format!("Its property {name} needs one literal value and the service type specialUse.")
+    } else {
+        let label = format!("{tag} {name}");
+        let label = label.trim_end().escape_debug();
+        format!("Its child {label} is not supported.")
+    })
+}
+
+/// Whether the packaged manifest holds this text as it is written. `aapt2` reads a leading `@`
+/// or `?` as a reference and a backslash as an escape, and the build fills in placeholders.
+fn literal(value: &str) -> bool {
+    !value.trim().is_empty()
+        && !value.trim_start().starts_with(['@', '?'])
+        && !value.contains(|c: char| c == '\\' || c.is_control())
+        && !["${", "EXACT_PACKAGE", "EXACT_APP_NAME"]
+            .iter()
+            .any(|placeholder| value.contains(placeholder))
 }
 
 fn filter(node: Node) -> Option<String> {

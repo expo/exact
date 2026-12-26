@@ -5,8 +5,8 @@ use contract_syntax::Span;
 use exact_core_plan::AdmissionSite;
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{
-    bytecode::Instruction, ActionsId, BindingKind, BindingsId, EventKind, NodesId, Opcode, Plan,
-    StrId,
+    bytecode::Instruction, ActionsId, BindingKind, BindingsId, EventKind, HandlersId, NodesId,
+    Opcode, Plan, StrId,
 };
 use exact_plan_analysis::page;
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,18 +33,20 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
     if target != "android" {
         return uses;
     }
+    let heard = heard_keys(plan);
     for (index, node) in plan.nodes.iter().enumerate() {
         for id in node.handlers.iter() {
-            let event = match plan.handler(id).event {
+            let sends = match plan.handler(id).event {
+                EventKind::Key | EventKind::Keycapture if heard.contains(&id) => continue,
                 // TalkBack sends it the arrow keys.
                 EventKind::Key if exact_core_plan::is_own_spinbutton(plan, &node) => continue,
-                EventKind::Key => "keydown",
-                EventKind::Keycapture => "keycapture",
-                EventKind::Keyup => "keyup",
+                EventKind::Key => "sends `keydown` only to a `canvas` or `view` with `tabindex`, and to what is around it",
+                EventKind::Keycapture => "sends `keycapture` only around a `canvas` or `view` with `tabindex` and `keydown`",
+                EventKind::Keyup => "does not send `keyup`",
                 _ => continue,
             };
             let site = AdmissionSite::Handler(NodesId(index as u32), id);
-            uses.push((site, format!("Android does not send `{event}`, so its action never runs, even with a hardware keyboard. Offer the same action as a button, or as `submit` on a field.")));
+            uses.push((site, format!("Android {sends}, so this action never runs, even with a hardware keyboard. Offer the same action as a button, or as `submit` on a field.")));
         }
         for id in node.bindings.iter() {
             let binding = plan.binding(id);
@@ -69,6 +71,33 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
         }
     }
     uses
+}
+
+/// The `keydown` and `keycapture` handlers on the way of a key to a canvas or box that takes it.
+fn heard_keys(plan: &Plan) -> BTreeSet<HandlersId> {
+    let mut index = exact_core_plan::ComponentCache::default();
+    let mounts = exact_core_plan::Mounts::new(plan, &mut index);
+    let bubbling = exact_core_plan::bubbling_keys(plan);
+    let mut heard = BTreeSet::new();
+    for surface in exact_core_plan::key_surfaces(plan) {
+        let around = mounts.ancestors(&surface);
+        let mut bubbles = true;
+        for node in [surface]
+            .into_iter()
+            .chain(around.iter().map(|&id| plan.node(id)))
+        {
+            for id in node.handlers.iter() {
+                let handler = plan.handler(id);
+                if handler.event == EventKind::Keycapture {
+                    heard.insert(id);
+                } else if handler.event == EventKind::Key && bubbles {
+                    heard.insert(id);
+                    bubbles = bubbling.contains(&handler.action);
+                }
+            }
+        }
+    }
+    heard
 }
 
 /// Expand shared declarations in plan order. A node-specific refusal stays

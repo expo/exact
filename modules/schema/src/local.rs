@@ -478,9 +478,16 @@ fn add_sources(
         let mut keyed = schema.streams.iter().filter(|st| !st.args.is_empty());
         let keyed = keyed.find(|_| matches!(target, Target::Linux | Target::Tvos));
         let files = if let Some(st) = keyed {
+            let remedy = match target {
+                Target::Linux => {
+                    "Linux has no streams, so declare a keyed `read` and refresh its resource"
+                }
+                _ => "Replace it with a parameterless revision stream and a keyed `read`",
+            };
             refusal = Some(format!(
-                "`{}` cannot take stream arguments on {}. Replace it with a parameterless revision stream and a keyed `read`.",
-                st.name, target.as_str()
+                "`{}` cannot take stream arguments on {}. {remedy}.",
+                st.name,
+                target.as_str()
             ));
             vec![]
         } else if targets.contains(&target) {

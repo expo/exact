@@ -56,7 +56,7 @@ internal class ExactFieldHost(
     private val packageName: String,
     private val rootLayout: FrameLayout,
     @JvmField internal val scene: SceneState,
-    private val canvasView: ExactCanvasView?,
+    internal val canvasView: ExactCanvasView?,
     @JvmField internal val isSurfaceActive: () -> Boolean = { canvasView?.isAnnouncementSurfaceActive?.invoke() != false },
     private val fonts: ExactFontRegistry? = null,
     @JvmField internal val onDispatchText: FieldDispatch<String>,
@@ -629,6 +629,7 @@ internal class ExactFieldHost(
                 ) {
                     super.onInitializeAccessibilityNodeInfo(host, info)
                     val current = bindings[id]
+                    if (NODE_VIEWS) canvasView?.nodeViews?.join(id, host, info)
                     if (isAxSuppressed(host)) {
                         info.isImportantForAccessibility = false
                         info.isVisibleToUser = false
@@ -720,6 +721,7 @@ internal class ExactFieldHost(
         bindings[id] = binding
         setEditTextSafely(binding, node.text, preserveCursor = false)
         rootLayout.addView(edit)
+        if (NODE_VIEWS) canvasView?.nodeViews?.set(id, edit)
         if (NATIVE_CONTROLS) edit.standFor(id)
         return binding
     }
@@ -1303,6 +1305,7 @@ internal class ExactFieldHost(
                 setEditTextSafely(binding, "", preserveCursor = false)
             }
             rootLayout.removeView(edit)
+            if (NODE_VIEWS) canvasView?.nodeViews?.remove(id, edit)
             true
         }
     }

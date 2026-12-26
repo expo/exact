@@ -62,10 +62,11 @@ pub fn needs_gestures(plan: &Plan) -> bool {
         })
 }
 
-/// Whether the app has a field that can raise the software keyboard.
+/// Whether the app has a field or a canvas that can raise the software keyboard.
 pub fn uses_ime(plan: &Plan) -> bool {
     use exact_core_plan::vocab::NodeType::TextInput;
     plan.nodes.iter().any(|n| n.node_type == TextInput as u8)
+        || exact_core_plan::canvas_keyboard(plan)
 }
 
 pub fn reads_viewport_scheme(plan: &Plan) -> bool {

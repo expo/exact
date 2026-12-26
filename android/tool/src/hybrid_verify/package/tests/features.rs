@@ -575,6 +575,8 @@ fn only_a_field_selects_keyboard_motion() {
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("KeyboardMotionStub.kt"), !moves);
         assert_eq!(has("keyboard/KeyboardMotion.kt"), moves);
+        assert_eq!(has("order/NodeViews.kt"), moves);
+        assert_eq!(has("NodeViewsStub.kt"), !moves);
         assert_eq!(has("KeyboardDismissalStub.kt"), body != chat);
         assert_eq!(has("keyboard/KeyboardDismissal.kt"), body == chat);
         assert_eq!(has("FieldSchemeStub.kt"), !scheme);

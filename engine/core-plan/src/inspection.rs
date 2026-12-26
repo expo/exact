@@ -813,9 +813,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.hover-event")
                 }
-                E::Drop if !node_bindings(p, &n).any(|b| b.is_prop(PropId::DropAccept)) => {
-                    Some("handlers.drop-target")
-                }
+                E::Drop => match node_bindings(p, &n).find(|b| b.is_prop(PropId::DropAccept)) {
+                    None => Some("handlers.drop-target"),
+                    // Only the web takes a list, or a type that the app did not name.
+                    Some(b) => (!b
+                        .direct_text(p)
+                        .is_some_and(|t| t.starts_with("x-exact/") && !t.contains([',', ' '])))
+                    .then_some("value.prop.dropAccept"),
+                },
                 #[cfg(not(exact_core_no_std))]
                 E::Pan if host == AndroidCanvas && presentation::owns_drag(p, &n) => {
                     Some("handlers.pan-target")

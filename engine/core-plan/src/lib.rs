@@ -136,7 +136,7 @@ pub use queries::{
     dialog_commands_required, direct_dialog_commands_required, document_command,
     document_commands_required, frame_command, haptic_commands_required, has_app_sources,
     hears_paste, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
-    open_url_required, paste_html_required, root_font_command_required, route_sheets,
+    open_url_required, paste_html_required, root_font_command_required, route_sheets, routes_keys,
     share_html_required, share_required, shares_stream, shares_streams, sounds_required,
     surface_resource_reads, uses_range_frame, FRAME_EVENTS,
 };
@@ -154,10 +154,10 @@ pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
 pub use runs::{any_run, pads_runs, run_binds, symbol_runs};
 pub use sites::literal_text;
 pub use sites::{
-    alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, cuts_middle,
-    disclosures, enclosing_row, file_inputs, follows_box_around, gaps_lines, handles,
-    hosts_spinbutton, is_own_spinbutton, keyboard_dismissal, mount_parents, needs_clips,
-    needs_date_picker, needs_slider_text, needs_switch, needs_toggle, node_bindings,
+    alert_checkboxes, bound_overflow, bound_overflows, button_box, canvas_keyboard, clock_minutes,
+    cuts_middle, disclosures, enclosing_row, file_inputs, follows_box_around, gaps_lines, handles,
+    hosts_spinbutton, is_own_spinbutton, key_surfaces, keyboard_dismissal, mount_parents,
+    needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_toggle, node_bindings,
     own_spinbutton, permanent_title, plain_line, pressed_look, pressed_row, pressed_rows,
     range_input, range_inputs, shrinks_one_line, sizing_titles, BindingKey, Site,
 };
@@ -697,7 +697,9 @@ impl Links {
         let clipboard_writer = self.property_mask & CLIPBOARD_WRITER != 0
             && (host.supports_clipboard()
                 || host == AdmissionHost::Portable && self.clipboard.is_some());
-        let routes = appkit || (uikit && cfg!(any(not(exact_native), exact_key_routes)));
+        let routes = appkit
+            || (uikit || host == AdmissionHost::AndroidCanvas)
+                && cfg!(any(not(exact_native), exact_key_routes));
         let players = AUDIO_REPORTS && (apple || host == AdmissionHost::AndroidCanvas);
         let image_errors = apple
             || players
