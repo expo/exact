@@ -773,15 +773,16 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     ];
     let mut js = crate::expr::SCRIPT_START.to_owned();
     js.push_script(&select(include_str!("route-page.js"), &choices));
+    // The prelude holds text that the author wrote, so it comes in last.
     let mut js = js
-        .replace(
-            "/*prelude*/",
-            &prelude(plan, page.covered, split::active(plan, census)),
-        )
         .replace("/*route.ancestor*/", ROUTE_ANCESTOR)
         .replace("/*embed.open*/", &open)
         .replace("/*embed.fragment*/", &fragment)
-        .replace("/*embed.stamp*/", &stamp);
+        .replace("/*embed.stamp*/", &stamp)
+        .replace(
+            "/*prelude*/",
+            &prelude(plan, page.covered, split::active(plan, census)),
+        );
     let mut regions = plan.regions.iter();
     let repeats = regions.any(|r| r.kind == exact_plan::RegionKind::Each);
     let helper = choose(repeats, "function each(", "function patch(");
