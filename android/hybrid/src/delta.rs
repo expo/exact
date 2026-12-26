@@ -1144,6 +1144,11 @@ impl Session {
                     let buttons = buttons.split(' ').flat_map(str::parse).collect::<Vec<_>>();
                     push_ids(&mut buf, &buttons);
                 }
+                #[cfg(all(exact_native, any(exact_shared_elements, not(target_os = "android"))))]
+                if let Some(name) = self.engine.shared_element(id).filter(|n| !n.is_empty()) {
+                    buf.push(0x26);
+                    push_str(&mut buf, &name);
+                }
                 crate::fields::encode_field_hints(
                     &mut buf,
                     &self.snapshot,

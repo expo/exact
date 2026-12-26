@@ -588,15 +588,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Pair a revision with the mounted nodes whose test identifiers the host needs
     /// to replace. An identifier can change without changing any scene table.
     /// Pass the host's previous names for dynamic bindings. Literal names
-    /// need only the metadata sent when a node mounts.
+    /// need only the metadata sent when a node mounts. An edited node with a
+    /// `sharedElement` name is always among them.
     pub fn take_revision_with_test_ids<'a>(
         &mut self,
         previous: Option<impl Fn(u32) -> Option<&'a str>>,
     ) -> Result<Option<(Revision, Vec<u32>)>, String> {
         let mut ids = Vec::new();
         let next = self.take_revision_observing_edits(|engine| {
-            let Some(previous) = previous else { return };
-            if !engine.view.scene.based() {
+            let names = cfg!(any(exact_shared_elements, not(target_os = "android")));
+            if (previous.is_none() && !names) || !engine.view.scene.based() {
                 return;
             }
             let session = engine.session.as_ref().expect("a booted session");
@@ -604,7 +605,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let Some(node) = engine.view.numbers.held(slot) else {
                     continue;
                 };
-                if previous(node) != session.display_site(slot).1 {
+                let renamed = previous
+                    .as_ref()
+                    .is_some_and(|previous| previous(node) != session.display_site(slot).1);
+                if renamed || (names && engine.shared_element(node).is_some()) {
                     ids.push(node);
                 }
             }

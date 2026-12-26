@@ -534,6 +534,9 @@ class ExactCanvasView(
                     scene.backdrops.prepare(scene, 0, this, density, drawPbFrame == null, themeState.surfaceArgb(isDarkMode)) { drawPage(it) }
                 }
                 drawPage(canvas)
+                if (SHARED_ELEMENTS) scene.shared.draw(scene, canvas, density) { node, w, h ->
+                    drawNodeBody(canvas, node, w, h, childrenCanCache = false, childCacheDepth = 1)
+                }
                 if (pb != null && pb.phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) {
                     pbRender?.drawCommitExitOverlay(canvas, density, pb)
                 }
@@ -613,7 +616,8 @@ class ExactCanvasView(
         // A mounted overlay needs its hole even during a fade-in delay.
         if (opacity <= 0f && (node.opacity <= 0f || !nodeHasRenderOverlay(node.id)) || gt != null && gt.collapsed) return
         if ((node.isCovered && !allowCovered) || (node.isDialogRoot && !allowDialogRoot) ||
-            (NATIVE_CONTROLS && node.nativeControl) || node.id == gestures.hiddenReorderRowId || primitives.isInvisibleLeaf(node, scene)) return
+            (NATIVE_CONTROLS && node.nativeControl) || node.id == gestures.hiddenReorderRowId || primitives.isInvisibleLeaf(node, scene) ||
+            (SHARED_ELEMENTS && scene.shared.hides(node))) return
         val colEntry = scene.columnOf(node.id)
         val colOffsetXPx = (colEntry?.colX ?: 0f) * density
         val xPx = (node.shownX + scene.transforms.dx(node)) * density + colOffsetXPx
@@ -819,7 +823,8 @@ class ExactCanvasView(
                 val requestH = scene.keyboardMotion.imageHeight(node)?.times(density) ?: if (node.animatingLayout) node.height * density else hPx
                 val fit = if (IMAGE_BLUR) scene.imageFit(node, density) else node.objectFit
                 val ready = images.getOrFetch(node.imageUrl, ceil(requestW).toInt(), ceil(requestH).toInt(), fit)
-                val bmp = if (IMAGE_BLUR) scene.shownImage(node, ready) else ready
+                val sharp = if (SHARED_ELEMENTS) scene.shared.picture(node, ready) else ready
+                val bmp = if (IMAGE_BLUR) scene.shownImage(node, sharp) else sharp
                 if (bmp != null) {
                     primitives.drawFittedBitmap(canvas, bmp, node, wPx, hPx, hasRadius)
                 }

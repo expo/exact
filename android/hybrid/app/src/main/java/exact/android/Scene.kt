@@ -119,7 +119,7 @@ const val MASK_CHILDREN = 1 shl 5
 const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
 
-class SceneState : ElementActionOwner() {
+class SceneState : SharedOwner() {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
     internal val gradients = ExactGradients()
@@ -365,7 +365,10 @@ class SceneState : ElementActionOwner() {
         transforms.clear()
         if (hardReset) clearEffects()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewClearHook?.invoke(hardReset)
-        if (hardReset) layoutMotion.clear()
+        if (hardReset) {
+            layoutMotion.clear()
+            if (SHARED_ELEMENTS) shared.clear()
+        }
     }
 
     internal fun beginPositionsDelta(
@@ -475,6 +478,10 @@ class SceneState : ElementActionOwner() {
         } else null
         if (!whole && generation != previousGeneration) {
             for (node in nodes.values) node.inputToken = null
+        }
+        if (SHARED_ELEMENTS && !whole) {
+            shared.leave(this, removedIds)
+            shared.leave(this, renewedIds)
         }
         var savedScrolls: HashMap<Int, SavedScroll>? = null
         val priorFields = beginFieldMounts(whole)
@@ -769,6 +776,7 @@ class SceneState : ElementActionOwner() {
                 if (CONTEXT_MENUS) node.readContext(buf)
                 if (PRESS_FEEDBACK) readPress(node, buf)
                 if (ELEMENT_ACTIONS) readElementActions(node, buf)
+                if (SHARED_ELEMENTS) shared.read(this, node, buf)
                 if (DATE_PICKERS) removePicker(id)
                 if (SELECT_MENUS) removeSelect(id)
                 node.fieldHints = if (FIELD_LENGTH && buf.hasLimit()) buf.readLimitedField() else when (val tag = buf.get().toInt() and 0xFF) {
@@ -1045,6 +1053,7 @@ class SceneState : ElementActionOwner() {
         if (TRACK_OVERFLOW) {
             sceneOverflowFinishDelta(this, ovChildTouched, ovParentTouched, oldEntries)
         }
+        if (SHARED_ELEMENTS) shared.commit(this, whole)
         if (layoutMotion.commit(whole)) rebuildGestureAncestors()
         check(buf.remaining() == 0) { "trailing ${buf.remaining()} unconsumed delta bytes" }
         if (DATE_PICKERS) reconcilePicker()

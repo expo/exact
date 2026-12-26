@@ -70,6 +70,7 @@ const QUERIES: &[&str] = &[
     "--has-select",
     "--has-set-scheme",
     "--has-share",
+    "--has-shared-elements",
     "--has-sizing-titles",
     "--has-slider",
     "--has-sounds=<app.json>",
@@ -152,7 +153,11 @@ fn main() {
                 "--has-scroll-snap" => native_tables::uses_scroll_snap(&plan),
                 "--has-press-detail" => plan.reads_mouse_record(),
                 "--has-list-placement" => exact_core_plan::lists::places(&plan),
-                "--has-layout-motion" => exact_core_plan::presentation::uses_layout_motion(&plan),
+                "--has-layout-motion" => {
+                    exact_core_plan::presentation::uses_layout_motion(&plan)
+                        || exact_core_plan::shared_elements(&plan)
+                }
+                "--has-shared-elements" => exact_core_plan::shared_elements(&plan),
                 "--has-list-reveals" => exact_core_link::plan_uses_element_scroll(&plan),
                 "--has-field-commands" => exact_core_link::plan_uses_field_commands(&plan),
                 flag if flag.starts_with("--has-clipboard-writer=") => {

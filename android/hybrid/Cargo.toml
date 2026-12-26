@@ -109,6 +109,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_access_actions)',
   'cfg(exact_popover_anchor)',
   'cfg(exact_context_events)',
+  'cfg(exact_shared_elements)',
   'cfg(exact_route_sheets)',
   'cfg(exact_date_input)',
   'cfg(exact_select_control)',

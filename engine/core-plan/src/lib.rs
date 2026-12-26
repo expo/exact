@@ -486,6 +486,11 @@ pub fn access_actions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActions)
 }
 
+/// Whether an element can fly in from another place (LLP 1013.000).
+pub fn shared_elements(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::SharedElement)
+}
+
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
     plan.bindings
         .iter()

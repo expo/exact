@@ -335,6 +335,7 @@ open class ExactActivity : AudioActivity() {
                 invalidate()
             }
         }
+        if (SHARED_ELEMENTS) scene.shared.view = canvasView
         scene.layoutMotion.onFrame {
             canvasView.layoutFrame()
             if (::dialogHost.isInitialized) {

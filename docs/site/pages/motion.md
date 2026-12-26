@@ -230,7 +230,56 @@ component Banner:
 
 - On the web, a box also plays a size that its content gives it, such as a `textarea` with `field-sizing="content"` that gains a line. Put the style on each box that should move, including the ones below or beside the box that grows. A box moves at once when the window changes size, when an image inside it loads, with reduced motion on, and when it is a row of a virtualized list. For a `dialog` or a popover, put the style on a box inside it. On the element itself, `exact check web` warns with `web.motion-ignored`.
 - macOS supports the same tracks on entry and exit. iOS skips an exit animation under Reduce Motion, when the view is not in a window, and when the element is in a screen that is closing or under an alert.
-- Android plays a layout transition on a `view`, `box`, `row` or `column`, and on a `text`, `image` or `button` with no children. It refuses it elsewhere, such as on a `scroll`, a box with `overflow="auto"` or `"scroll"`, an `input` or a `dialog`, with `value.style.layout_transition`. For an element that scrolls or an `input`, put it on a `view` around the element. `sharedElement` passes `exact check` on iOS, macOS and Android, but no host animates it yet.
+- Android plays a layout transition on a `view`, `box`, `row` or `column`, and on a `text`, `image` or `button` with no children. It refuses it elsewhere, such as on a `scroll`, a box with `overflow="auto"` or `"scroll"`, an `input` or a `dialog`, with `value.style.layout_transition`. For an element that scrolls or an `input`, put it on a `view` around the element.
+
+### Move an element to the next screen
+
+Give a small picture and its large version the same `sharedElement` name. When you open the detail screen on Android, the picture grows from its place in the list to its place at the top. On Back it returns. The page around it changes at once.
+
+```contract
+routes nav:
+  home "/":
+    photo "/photo/:id"
+
+type Photo = {
+  id: string,
+  title: string,
+  shade: string,
+}
+
+fn photos() -> Photo[] = [
+  Photo(id="1", title="Dunes", shade="#e0a060"),
+  Photo(id="2", title="Lake", shade="#4a90c0"),
+]
+
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0 padding=16 gap=12 background-color="Canvas":
+            for p in photos() key=p.id:
+              link href=path("photo", p.id) aria-label=p.title:
+                box sharedElement=`photo-${p.id}` width=96 height=96 border-radius=16 background-color=p.shade
+        if e.name == "photo":
+          column navigationKey=`${e.id}` position="absolute" inset=0 background-color="Canvas":
+            for p in photos().filter(x => x.id == e.params.id) key=p.id:
+              box sharedElement=`photo-${p.id}` width="100%" height=280 background-color=p.shade
+              text p.title padding=16
+```
+
+| Attribute | Web | iOS | macOS | Android | Linux |
+| --- | --- | --- | --- | --- | --- |
+| `sharedElement` | Refused | Not yet | Not yet | Yes | Refused |
+
+- On iOS and macOS `exact check` warns, and the element shows in its new place at once.
+- In an app that is also for a host that refuses the attribute, write the element twice, with the attribute in the arm of `if page.platform == "android":`, where `page` comes from `exactPage()`.
+- A name must belong to one element on each screen. While two elements of a screen have it, neither moves. In a list, put the row's id in the name.
+- The names can also be in the two arms of an `if` on one screen.
+- The element, its corners and its background change over 250 ms, and what is inside grows with it. A new tap or Back turns it around from where it is. After a Back gesture it starts from where the finger left the page. An image shows the last picture of its name until its own is decoded.
+- The element appears in its new place at once when its old place is scrolled out of view, when the new one is, and when animations are off in the settings of the device. This is also so for an element in a dialog, and for one that is or holds a field, a video, a frame or another platform view.
 
 ### Shrink a departing box
 

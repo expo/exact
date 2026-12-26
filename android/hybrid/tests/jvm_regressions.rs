@@ -556,6 +556,8 @@ object PlainStubParityTest {
     fs::remove_file(android.join("HitSlopStubKt.class")).unwrap();
     fs::remove_file(android.join("ElementActionsStubKt.class")).unwrap();
     fs::remove_file(android.join("PressFeedbackStubKt.class")).unwrap();
+    fs::remove_file(android.join("SharedElementsStubKt.class")).unwrap();
+    fs::remove_file(android.join("SharedElementsStub.class")).unwrap();
     fs::remove_file(android.join("CaretStubKt.class")).unwrap();
     fs::remove_file(android.join("CompositionStubKt.class")).unwrap();
     assert!(!android.join("CompositionNative.class").exists());
@@ -624,6 +626,7 @@ object PlainStubParityTest {
                 "ImageBlurStubKt",
                 "HitSlopStubKt",
                 "ElementActionsStubKt",
+                "SharedElementsStub",
                 "PressFeedbackStubKt",
                 "FieldCommandsStubKt",
                 "CompositionStubKt",
