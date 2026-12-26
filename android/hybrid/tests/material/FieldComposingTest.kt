@@ -5,13 +5,17 @@ import android.text.Editable
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
+import exact.android.images.ImageStore
+import java.nio.ByteBuffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 /** A bound field while a keyboard marks the word it writes: what the app hears, and when its answer applies. */
 @RunWith(RobolectricTestRunner::class)
@@ -160,8 +164,75 @@ class FieldComposingTest {
         heard()
     }
 
+    /** The keyboard need not finish the composition when the field is left. */
+    private fun leave(how: () -> Unit) {
+        answer = { it.uppercase() }
+        val keyboard = keyboard()
+        keyboard.setComposingText("yes", 1)
+        assertEquals("yes", edit.text.toString())
+        val view = edit
+        how()
+        assertEquals("YES", view.text.toString())
+        assertTrue(BaseInputConnection.getComposingSpanStart(view.text) < 0)
+        keyboard.finishComposingText()
+        assertEquals("YES", view.text.toString())
+        heard("yes")
+    }
+
+    @Test fun anotherValueAppliesWhenTheFieldLosesTheFocus() = leave { edit.clearFocus() }
+
+    @Test fun anotherValueAppliesWhenAnotherWindowOrAppComesToTheFront() = leave { controller.windowFocusChanged(false) }
+
+    @Test fun anotherValueAppliesWhenTheFieldLeavesThePage() = leave { fields.destroy() }
+
+    @Test fun aPressEndsTheCompositionBeforeTheAppHearsIt() = press { dispatchPressOnOwner(1, 7, 1) }
+
+    @Test fun soDoesAPressWithItsDetail() = press { dispatchGestureCommitOnOwner(canvasView, 1, 7, 1, ACTIVATE, "") }
+
+    private fun press(how: ExactActivity.() -> Unit) {
+        val owned = Robolectric.buildActivity(ExactActivity::class.java).get()
+        val images = ImageStore(owned, owned.assets, HttpTransport({ error("No HTTP") }, false), { it }) {}
+        owned.canvasView = ExactCanvasView(
+            owned, owned.scene, TextMeasurer(1f), images, ExactVectorRenderer(owned.assets), ExactThemeState(),
+            { _, _, _ -> }, { _, _ -> }, { _, _, _, _, _ -> }, {},
+        )
+        ReflectionHelpers.setField(owned, "fieldHost", fields)
+        leave { owned.how() }
+        images.shutdown()
+    }
+
+    @Test fun anEditThatLeavingSendsIsNoLongerMarked() {
+        fields.onCompletion = FieldDispatch { _, _, gen, completion, _, settled ->
+            sent += "marked ${completion.end.value}"
+            settled(gen, true, false)
+        }
+        val keyboard = keyboard()
+        // The app hears nothing while it locks the field.
+        field.flags = field.flags or FLAG_FIELD_READONLY
+        keyboard.setComposingText("e", 1)
+        heard()
+        field.flags = field.flags and FLAG_FIELD_READONLY.inv()
+        edit.clearFocus()
+        heard("e")
+    }
+
+    @Test fun anInnerEditDoesNotEndTheOneAroundIt() {
+        answer = { it.uppercase() }
+        keyboard()
+        edit.onBeginBatchEdit()
+        edit.onBeginBatchEdit()
+        edit.append("e")
+        edit.onEndBatchEdit()
+        assertEquals("e", edit.text.toString())
+        edit.onEndBatchEdit()
+        assertEquals("E", edit.text.toString())
+        heard("e")
+    }
+
     @Test fun theLimitCutsTheMarkedWordAtItsEnd() {
-        field.fieldHints = FieldHints(0, 0).apply { maxLength = 4 }
+        assumeTrue(FIELD_LENGTH)
+        val limited = ByteBuffer.wrap(ByteArray(13)).put(0, 9).putInt(1, 4)
+        field.fieldHints = limited.readLimitedField()
         val keyboard = keyboard("ab")
         keyboard.setComposingText("cde", 1)
         assertEquals("abcde", edit.text.toString())

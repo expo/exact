@@ -189,18 +189,18 @@ internal class ExactFieldHost(
         internal val inImeBatchEdit: Boolean get() = (connection?.depth ?: 0) > 0
 
         /** Android is changing the text. It removes and restores the composing span on the way. */
-        internal var editing = false
-            private set
+        internal val editing: Boolean get() = edits > 0
+        private var edits = 0
 
         override fun onBeginBatchEdit() {
             super.onBeginBatchEdit()
-            editing = true
+            edits++
         }
 
         override fun onEndBatchEdit() {
             super.onEndBatchEdit()
-            editing = false
-            changed()
+            // Android also calls this when the field loses the focus, without a beginning.
+            if (edits > 0 && --edits == 0) changed()
         }
 
         override fun bringPointIntoView(offset: Int): Boolean {
@@ -240,7 +240,10 @@ internal class ExactFieldHost(
 
         override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
             super.onWindowFocusChanged(hasWindowFocus)
-            if (hasWindowFocus) {
+            // Another window or app is in front. The field keeps its focus, so no blur ends the composition.
+            if (!hasWindowFocus) {
+                if (isFocused) binding?.endComposition()
+            } else {
                 val task = pendingWindowFocus ?: return
                 pendingWindowFocus = null
                 postWithWindowFocus(task)
@@ -796,18 +799,14 @@ internal class ExactFieldHost(
             val target = scene.nodes[id]
             if (!hasFocus) {
                 focus = null
-                if (FIELD_LENGTH) edit.commitComposition()
+                // The input method can finish the old connection after this handler runs, or never.
+                binding.keepMarkedText()
                 if (binding.changeOnlyMode && binding.changeDraftDirty) {
                     flushChangeDraft(id, binding)
                 } else {
                     dispatchLiveTextEdit(binding)
                 }
-                // The input method can finish the old connection after the blur handler runs.
-                if (FIELD_COMPOSITION && binding.hasMark) {
-                    edit.clearComposingText()
-                    binding.sampleComposition()
-                    finishComposition(binding)
-                }
+                if (FIELD_COMPOSITION) finishComposition(binding)
                 if (binding.reportsBoth) finishChange(id, binding)
                 maybeReleaseHeldEngineText(binding)
             } else {

@@ -63,27 +63,31 @@ internal fun ExactFieldHost.flushChangeDraft(id: Int, binding: ExactFieldHost.Fi
  * The press then finds the whole text, and what it writes into the field applies.
  */
 internal fun ExactFieldHost.endComposition() {
-    val binding = bindings.values.firstOrNull { it.view.isFocused } ?: return
-    val edit = binding.view
-    if (edit.inImeBatchEdit || BaseInputConnection.getComposingSpanStart(edit.text ?: return) < 0) return
-    if (FIELD_LENGTH) edit.commitComposition() else edit.clearComposingText()
-    if (FIELD_COMPOSITION) binding.sampleComposition()
-    edit.onCompositionChanged?.invoke()
+    bindings.values.firstOrNull { it.view.isFocused }?.endComposition()
+}
+
+internal fun ExactFieldHost.FieldBinding.endComposition() {
+    if (view.inImeBatchEdit || BaseInputConnection.getComposingSpanStart(view.text ?: return) < 0) return
+    keepMarkedText()
+    view.onCompositionChanged?.invoke()
     // The keyboard would write the word it remembers after the one that stays.
-    edit.context.getSystemService(InputMethodManager::class.java)?.restartInput(edit)
+    view.context.getSystemService(InputMethodManager::class.java)?.restartInput(view)
+}
+
+/** Remove the mark, and leave its text within the field's limit. */
+internal fun ExactFieldHost.FieldBinding.keepMarkedText() {
+    if (FIELD_LENGTH) view.commitComposition() else view.clearComposingText()
+    if (FIELD_COMPOSITION) sampleComposition()
 }
 
 internal fun ExactFieldHost.commitAndEnd(id: Int, binding: ExactFieldHost.FieldBinding, target: SceneNode, submit: Boolean) {
     val edit = binding.view
     // The keyboard has not finished the text. The change follows when the focus leaves.
     if (!submit && edit.inImeBatchEdit) return
-    if (FIELD_LENGTH) edit.commitComposition() else edit.clearComposingText()
-    if (FIELD_COMPOSITION && binding.hasMark) {
-        binding.sampleComposition()
-        if (edit.inImeBatchEdit) {
-            binding.submitAfterBatch = submit
-            return
-        }
+    binding.keepMarkedText()
+    if (FIELD_COMPOSITION && binding.hasMark && edit.inImeBatchEdit) {
+        binding.submitAfterBatch = submit
+        return
     }
     val live = edit.text?.toString() ?: ""
     val needsFlush = if (binding.changeOnlyMode) {

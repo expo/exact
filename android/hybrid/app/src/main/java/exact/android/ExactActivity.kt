@@ -1369,8 +1369,8 @@ open class ExactActivity : ShortcutActivity() {
     }
 
     internal fun endComposition() {
-        dialogHost.topFields()?.endComposition()
-        fieldHost.endComposition()
+        if (::dialogHost.isInitialized) dialogHost.topFields()?.endComposition()
+        if (::fieldHost.isInitialized) fieldHost.endComposition()
     }
 
     /** Synchronize only live editable nodes, in `O(#editable * depth)` (`LLP 1246.000` D4). */
