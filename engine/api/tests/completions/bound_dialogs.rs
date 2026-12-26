@@ -89,13 +89,13 @@ impl Host {
 
     fn present(&mut self, commands: &[DialogAction]) {
         let shows = commands.contains(&DialogAction::ShowModal);
-        let mut late = false;
+        let mut late = 0;
         for command in commands {
             match command {
                 DialogAction::Close if self.open => {
                     self.open = false;
                     if shows && self.order == Order::Batched {
-                        late = true;
+                        late += 1;
                         continue;
                     }
                     self.report();
@@ -111,7 +111,7 @@ impl Host {
                 _ => {}
             }
         }
-        if late {
+        for _ in 0..late {
             self.native(NativeEvent::Close, 0);
         }
         if !commands.is_empty() {
@@ -260,6 +260,32 @@ fn seeded_an_item_assigned_while_the_last_dialog_leaves_keeps_its_question() {
         host.is(true, "B34", "B34;", "2");
         host.close();
         host.is(false, "", "B34;B34;", "2");
+    }
+}
+
+#[test]
+fn items_assigned_before_a_revision_leave_one_opening() {
+    for order in ORDERS {
+        // The first item never reaches the screen.
+        let mut host = Host::new(order);
+        host.press("ask-a");
+        host.press("ask-b");
+        host.settle();
+        host.is(true, "B34", "", "2");
+        host.close();
+        host.is(false, "", "B34;", "2");
+        assert_eq!(host.openings, 1);
+
+        // The same over an open question.
+        host.act("ask-a");
+        host.press("ask-b");
+        host.press("ask-a");
+        host.press("ask-b");
+        host.settle();
+        host.is(true, "B34", "B34;", "2");
+        host.close();
+        host.is(false, "", "B34;B34;", "2");
+        assert_eq!(host.openings, 3);
     }
 }
 

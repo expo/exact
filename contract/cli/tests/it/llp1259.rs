@@ -842,15 +842,17 @@ fn dialog_binding_host_support() {
                 panic!("{target}, mapped = {}: {errors:?}", map.is_some());
             }
         }
-        let Err(errors) = contract::check_plan_target(plan, "tvos", map, path) else {
-            panic!("mapped = {}", map.is_some())
-        };
-        let error = errors
-            .iter()
-            .find(|e| e.message.contains("dialog `bind`"))
-            .unwrap_or_else(|| panic!("{errors:?}"));
-        if map.is_some() {
-            assert_eq!(error.span.line, 8);
+        for target in ["tvos", "terminal"] {
+            let Err(errors) = contract::check_plan_target(plan, target, map, path) else {
+                panic!("{target}, mapped = {}", map.is_some())
+            };
+            let error = errors
+                .iter()
+                .find(|e| e.message.contains("dialog `bind`"))
+                .unwrap_or_else(|| panic!("{target}: {errors:?}"));
+            if map.is_some() {
+                assert_eq!(error.span.line, 8);
+            }
         }
     }
 }

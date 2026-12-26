@@ -25,12 +25,16 @@ enum Turnover {
 #[derive(Default)]
 pub(super) struct DialogState {
     pub(super) selected: bool,
+    /// Whether the plan has a dialog with `bind`.
+    binds: bool,
     pending: Vec<DialogCommand>,
     #[cfg(exact_invokers)]
     pub(super) openers: Vec<Opener>,
     pub(super) in_flight: Option<(Acknowledgement, Vec<DialogCommand>)>,
     pub(super) presented: Vec<Node>,
     turnovers: Vec<(Node, Turnover)>,
+    #[cfg(test)]
+    pub(super) bind_checks: core::cell::Cell<usize>,
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
     pub(super) pan_interrupted: bool,
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
@@ -81,6 +85,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let required = self.view.sites.modal_back
             || exact_core_plan::direct_dialog_commands_required(&self.plan);
         self.view.dialogs.selected = required;
+        self.view.dialogs.binds = required && exact_core_plan::binds_dialog(&self.plan);
         // An attached window has already selected its guards in attach_app.
         if self.window.app.is_none() {
             self.select_declared_back_guards();
@@ -255,10 +260,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             cfg!(exact_host_appkit)
                 && matches!(scene.row::<exact_scene::Dialog>(id), Some((r, _)) if r.kind == 1)
         };
-        let dialogs = &self.view.dialogs;
-        let targets = dialogs.pending.iter().map(|c| c.target);
-        let targets = targets.chain(dialogs.turnovers.iter().map(|&(node, _)| node));
-        let bound: Vec<_> = targets.filter(|&node| self.binds_dialog(node)).collect();
+        let mut bound = Vec::new();
+        // An opening that a later one replaces in the same batch is never sent. Its `close`
+        // event could not be told from that of the last opening.
+        let mut shows = Vec::new();
+        if self.view.dialogs.binds {
+            let dialogs = &self.view.dialogs;
+            let targets = dialogs.pending.iter().map(|c| c.target);
+            let targets = targets.chain(dialogs.turnovers.iter().map(|&(node, _)| node));
+            bound.extend(targets.filter(|&node| self.is_bound(node)));
+            let modal = |c: &&DialogCommand| c.action == DialogAction::ShowModal;
+            let openings = dialogs.pending.iter().filter(modal).map(|c| c.target);
+            shows.extend(openings.filter(|node| bound.contains(node)));
+        }
         let dialogs = &mut self.view.dialogs;
         let turnovers = &mut dialogs.turnovers;
         turnovers.retain(|(node, _)| bound.contains(node));
@@ -273,6 +287,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let dead = |p: PopoverTarget| !live((id, p.generation)) || !p.source.is_none_or(live);
             if command.popover.is_some_and(dead) {
                 return false;
+            }
+            if command.action == DialogAction::ShowModal {
+                if let Some(at) = shows.iter().position(|&node| node == id) {
+                    shows.swap_remove(at);
+                    if shows.contains(&id) {
+                        return false;
+                    }
+                }
             }
             let source = command.popover.and_then(|p| p.source);
             let pos = open.iter().position(|&(node, _)| node == id);
@@ -477,13 +499,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .any(|&(id, modal)| self.dialog_can_open(id, false, modal))
     }
 
+    fn is_bound(&self, node: Node) -> bool {
+        #[cfg(test)]
+        self.view.dialogs.bind_checks.update(|count| count + 1);
+        self.binds_dialog(node)
+    }
+
     /// Whether a `close` event ends an opening whose item the state no longer holds.
     pub(super) fn retires_close(&mut self, node: Node) -> bool {
+        if !self.view.dialogs.binds {
+            return false;
+        }
         self.collect_dialog_commands();
         let dialogs = &mut self.view.dialogs;
         let last = dialogs.pending.iter().rfind(|c| c.target == node);
         if last.is_some_and(|c| c.action == DialogAction::ShowModal) {
-            return self.binds_dialog(node);
+            return self.is_bound(node);
         }
         let turnovers = &mut dialogs.turnovers;
         let Some(at) = turnovers.iter().position(|&(id, _)| id == node) else {

@@ -35,6 +35,12 @@ impl App {
     /// Press a control of the page. An action can also run while a dialog covers it, so
     /// `ask-b` stands for an item that arrives on its own.
     fn press(&mut self, id: &str) {
+        self.queue(id);
+        pump_all(&mut self.session, &mut self.mirror);
+    }
+
+    /// Press before the session takes another revision.
+    fn queue(&mut self, id: &str) {
         self.now += 10;
         let node = self.mirror.by_test_id(id).unwrap();
         let generation = self.mirror.nodes[&node].generation;
@@ -43,7 +49,6 @@ impl App {
                 .press(self.mirror.revision, node, generation, self.now),
             "{id}"
         );
-        pump_all(&mut self.session, &mut self.mirror);
     }
 
     fn dialog(&self) -> &DialogTailRow {
@@ -113,6 +118,23 @@ fn seeded_an_item_assigned_over_an_open_question_replaces_its_window() {
     let mut app = App::new();
     app.press("ask-a");
     app.press("ask-b");
+    app.is(Some("B34"), "", "2");
+    assert!(app.dialog().reopened);
+    app.act("Cancel");
+    app.is(None, "B34;", "2");
+}
+
+#[test]
+fn items_assigned_before_a_revision_leave_the_last_question() {
+    let mut app = App::new();
+    app.queue("ask-a");
+    app.queue("ask-b");
+    pump_all(&mut app.session, &mut app.mirror);
+    app.is(Some("B34"), "", "2");
+    assert!(!app.dialog().reopened);
+    app.queue("ask-a");
+    app.queue("ask-b");
+    pump_all(&mut app.session, &mut app.mirror);
     app.is(Some("B34"), "", "2");
     assert!(app.dialog().reopened);
     app.act("Cancel");

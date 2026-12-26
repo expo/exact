@@ -211,15 +211,13 @@ pub(crate) fn pane_choice_refusal(target: &str, name: &str, span: Span) -> Optio
     })
 }
 
-/// Whether the plan holds a dialog bound to an item.
-pub fn binds_dialog(plan: &Plan) -> bool {
-    plan.handlers.iter().any(|h| closes_bound_dialog(plan, h))
-}
-
-pub use exact_core_plan::closes_bound_dialog;
+pub use exact_core_plan::{binds_dialog, closes_bound_dialog};
 
 pub(crate) fn can_bind_dialog(target: &str) -> bool {
-    target != "tvos"
+    matches!(
+        target,
+        "web" | "ios" | "macos" | "android" | "linux" | "windows"
+    )
 }
 
 pub(crate) fn dialog_bind_refusal(target: &str, span: Span) -> CompileError {

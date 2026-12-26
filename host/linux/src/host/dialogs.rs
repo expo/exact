@@ -91,6 +91,9 @@ impl<
     /// anew. With `bind`, its item is the next one, so the last opening's `close` is void
     /// (LLP 1259.003).
     pub(super) fn note_opened(&mut self, id: &str) {
+        if self.dialogs.closed.is_empty() {
+            return;
+        }
         let Some(node) = self
             .find(id)
             .filter(|node| self.dialogs.closed.contains(node))
