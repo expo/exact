@@ -225,11 +225,13 @@ fn a_selected_row_joins_the_lift_when_it_comes_into_view() {
 
 #[test]
 fn a_row_that_is_deleted_or_deselected_leaves_the_lift() {
-    for rows in [
-        "a:10 b:20* c:16 e:12 f:12",
-        "a:10 b:20* c:16 d:30 e:12 f:12",
+    for (before, rows) in [
+        (ROWS, "a:10 b:20* c:16 e:12 f:12"),
+        (ROWS, "a:10 b:20* c:16 d:30 e:12 f:12"),
+        // The last row of the list.
+        ("a:10 b:20* c:16 d:30*", "a:10 b:20* c:16"),
     ] {
-        let mut lift = Lift::new(ROWS);
+        let mut lift = Lift::new(before);
         lift.hold("b", 20., 6.);
         assert!(lift.sync(rows, 0., 0..9).is_empty());
         assert_eq!(lift.places(), (at(&[("a", 20.)]), at(&[])), "{rows}");
@@ -252,6 +254,74 @@ fn a_cancelled_lift_returns_each_row_to_its_place() {
     lift.reorder.cancel(lift.now, &mut lift.engine);
     assert_eq!(lift.places(), (at(&[]), at(&[("d", 36.)])));
     assert!(lift.pointer(PointerPhase::Up, 6., &[]).is_empty());
+}
+
+#[test]
+fn a_cancelled_lift_stays_until_its_last_row_is_back() {
+    let mut lift = Lift::new(ROWS);
+    // The held row moves by half a point, and `d` has 16 points to go.
+    lift.hold("b", 20., 28.5);
+    lift.rest();
+    lift.pointer(PointerPhase::Move, 20.5, &[]);
+    lift.rest();
+    lift.reorder.cancel(lift.now, &mut lift.engine);
+    lift.now += 0.05;
+    lift.reorder.advance(lift.now, &mut lift.engine);
+    assert_eq!(lift.reorder.phase(), ReorderPhase::Settling);
+    lift.rest();
+    lift.reorder.advance(lift.now, &mut lift.engine);
+    assert_eq!(lift.reorder.phase(), ReorderPhase::Idle);
+}
+
+#[test]
+fn a_drop_in_place_waits_for_the_rows_that_come_to_it() {
+    let mut lift = Lift::new(ROWS);
+    lift.hold("b", 20., 28.5);
+    assert_eq!(
+        lift.pointer(PointerPhase::Up, 28.5, &[]),
+        [r#"["b","c","rows","rows"]"#]
+    );
+    // An update from before the drop has the rows where they were.
+    lift.sync(ROWS, 0., 0..9);
+    assert_eq!(lift.reorder.phase(), ReorderPhase::Holding);
+    assert_eq!(lift.places(), (at(&[("c", 30.)]), at(&[("d", 20.)])));
+    lift.sync("a:10 b:20* d:30* c:16 e:12 f:12", 0., 0..9);
+    assert_eq!(lift.reorder.phase(), ReorderPhase::Settling);
+}
+
+#[test]
+fn a_selected_row_out_of_view_can_follow_the_gap() {
+    let rows = "a:20 b:20* c:20 d:20 e:20 f:20* g:20";
+    let mut lift = Lift::new(rows);
+    lift.hold("b", 30., 89.);
+    // `f` is mounted below the window, so it neither joins nor closes up.
+    let gap = (at(&[("c", -20.), ("d", -20.), ("e", -20.)]), at(&[]));
+    assert_eq!(lift.places(), gap);
+    assert_eq!(
+        lift.pointer(PointerPhase::Up, 89., &[]),
+        [r#"["b","f","rows","rows"]"#]
+    );
+    lift.rest();
+    let settled = lift.reorder.lifted_visual(&lift.engine).unwrap();
+    assert_eq!((settled.origin_rect[1] + settled.dy).round(), 80.);
+    lift.sync("a:20 c:20 d:20 e:20 b:20* f:20* g:20", 0., 0..9);
+    assert_eq!(lift.reorder.phase(), ReorderPhase::Settling);
+}
+
+#[test]
+fn a_row_that_joins_keeps_the_place_chosen_with_the_keys() {
+    let rows = "a:20 b:20* c:20 d:20 e:20 f:20* g:20 h:20";
+    let mut lift = Lift::new(rows);
+    let Lift {
+        reorder, engine, ..
+    } = &mut lift;
+    reorder.key_begin(node("b") + 1000, 0., engine);
+    for _ in 0..3 {
+        reorder.key_step(ReorderKeyDir::Down, 0., engine);
+    }
+    lift.sync(rows, 40., 0..9);
+    let drop = drops(&lift.reorder.key_drop(lift.now, &mut lift.engine));
+    assert_eq!(drop, [r#"["b","g","rows","rows"]"#]);
 }
 
 #[test]

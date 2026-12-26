@@ -42,7 +42,8 @@ impl ReorderSession {
         drag.companions.retain_mut(|c| {
             let slot = list.slots.iter().find(|s| s.key == c.key);
             // A row that is only out of the window is still there.
-            let gone = slot.is_none() && index_in_mounted_span(c.index, &list.slots);
+            let gone = slot.is_none()
+                && (c.index >= list.total_count || index_in_mounted_span(c.index, &list.slots));
             if !whole || gone || slot.is_some_and(|s| !s.selected) {
                 engine.remove(REORDER_OVERLAY_NODE | c.id);
                 changed = true;
@@ -312,7 +313,20 @@ impl ReorderSession {
         //    or moved to different neighbors than pre-drop (handles app normalization).
         if target.slots.iter().any(|s| s.key == drag.origin_key) {
             let current = target.neighbors(&drag.origin_key, Some(drag));
+            // A selection that came together can leave the held row before the same row.
+            let regrouped = || {
+                let held = target.slots.iter().find(|s| s.key == drag.origin_key);
+                let gap = |from: usize, to: usize| from.wrapping_sub(to);
+                drag.companions().iter().any(|c| {
+                    let slot = target.slots.iter().find(|s| s.key == c.key);
+                    slot.zip(held).is_some_and(|(slot, held)| {
+                        gap(slot.logical_index, held.logical_index)
+                            != gap(c.index, drag.origin_index)
+                    })
+                })
+            };
             let at_target = match &current[1] {
+                next if drag.whole && *next == drag.before_drop[1] && !regrouped() => false,
                 Neighbor::Unmounted => false,
                 Neighbor::Edge => drag.target_before_key.is_none(),
                 Neighbor::Key(k) => drag.target_before_key.as_ref() == Some(k),
@@ -467,7 +481,7 @@ pub(super) fn resolve_gap<'a>(
     let others = target
         .slots
         .iter()
-        .filter(|s| source.is_none_or(|drag| !drag.lifts(s)));
+        .filter(|s| source.is_none_or(|drag| !drag.joined(&s.key)));
     for slot in others.clone() {
         if current_before == Some(slot.key.as_str()) && cur_pos.is_none() {
             cur_pos = Some(others_len);

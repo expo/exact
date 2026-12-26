@@ -1057,6 +1057,16 @@ fn a_drop_moves_the_selected_rows_in_the_order_of_the_list() {
     assert_eq!(drop("4", None).as_deref(), Some("2 4 | end"));
     assert_eq!(drop("4", Some("3")), None);
     assert_eq!(drop_of(&s, [shelf; 2], "x", None), None);
+    // A list whose own action takes one key gives one row away.
+    let one = SHELF
+        .replacen("reorderdrop=move", "reorderdrop=one", 1)
+        .replace(
+            "  view:",
+            "  action one(key: string, before: string?):\n    selected = [key]\n  view:",
+        );
+    let s = selection_session(&one);
+    let lists = ["shelf", "done"].map(|list| s.target(list).unwrap());
+    assert_eq!(drop_of(&s, lists, "4", Some("y")).as_deref(), Some("4 | y"));
 }
 
 #[test]

@@ -177,6 +177,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let list = self.list(source)?;
         let index = list.index.borrow();
         let at = index.position(item)?;
+        // A list whose own action takes one key lifts one row.
+        let several = several && self.drops_several(source);
         let with = several.then(|| self.selected_with(list, at)).flatten();
         let rows = with.unwrap_or_else(|| vec![at]);
         let moved = || rows.iter().filter_map(|&i| Some(index.key(i)?.to_owned()));

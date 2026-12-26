@@ -659,7 +659,11 @@ impl ReorderSession {
                     // Apply preview displacements (newly mounted rows enter settled without pop-in).
                     self.apply_preview_displacements(engine, now_s, Some(newly_mounted));
                     if self.gather(engine) {
-                        self.update_target_and_siblings(engine, now_s, &mut out);
+                        if phase == ReorderPhase::Dragging {
+                            self.update_target_and_siblings(engine, now_s, &mut out);
+                        } else {
+                            self.apply_preview_displacements(engine, now_s, None);
+                        }
                     }
                 }
             }
@@ -949,19 +953,24 @@ impl ReorderSession {
 
         if self.phase() == ReorderPhase::Settling {
             // How close to its target each property rests, in its own unit.
+            let moves = |node, p, rest: f64| {
+                engine
+                    .value(node, p)
+                    .zip(engine.target(node, p))
+                    .is_some_and(|(v, t)| (v.x - t.x).abs() > rest || (v.y - t.y).abs() > rest)
+            };
+            let companions = self.active.as_ref().map_or(&[][..], ActiveDrag::companions);
             let overlay_busy = engine.settle_time().is_some()
-                && [
+                && ([
                     (Property::Translate, 0.25),
                     (Property::Scale, 0.001),
                     (Property::Opacity, 0.01),
                 ]
                 .iter()
-                .any(|&(p, rest)| {
-                    engine
-                        .value(REORDER_OVERLAY_NODE, p)
-                        .zip(engine.target(REORDER_OVERLAY_NODE, p))
-                        .is_some_and(|(v, t)| (v.x - t.x).abs() > rest || (v.y - t.y).abs() > rest)
-                });
+                .any(|&(p, rest)| moves(REORDER_OVERLAY_NODE, p, rest))
+                    || companions
+                        .iter()
+                        .any(|c| moves(REORDER_OVERLAY_NODE | c.id, Property::Translate, 0.25)));
             if !overlay_busy {
                 self.finish_to_idle(engine);
             }

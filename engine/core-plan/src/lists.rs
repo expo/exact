@@ -213,7 +213,8 @@ pub fn drops_several(p: &Plan, node: &exact_plan::NodesRow) -> bool {
     };
     let keys = |action| {
         let (len, kind) = kinds(action);
-        let after = 2 + usize::from(kind(len - 1) == Some(Record));
+        let last = len.checked_sub(1).and_then(&kind);
+        let after = 2 + usize::from(last == Some(Record));
         len.checked_sub(after).and_then(kind) == Some(List)
     };
     let mut drops = (node.handlers.iter().map(|id| p.handler(id)))

@@ -560,7 +560,7 @@ pub(super) fn collect_reorder(
         }
     }
 
-    let mut active_lists: alloc::collections::BTreeMap<exact_core::SlotId, (u32, u32)> =
+    let mut active_lists: alloc::collections::BTreeMap<exact_core::SlotId, (u32, bool)> =
         alloc::collections::BTreeMap::new();
     for row in rows() {
         let Some(site) = list_site(row.id) else {
@@ -614,9 +614,12 @@ pub(super) fn collect_reorder(
             continue;
         }
         #[cfg(exact_list_selection)]
-        let several = u32::from(core.lifts_selection(site.declaration)) << 1;
+        let (several, lifts) = (
+            core.drops_several(site.declaration),
+            core.lifts_selection(site.declaration),
+        );
         #[cfg(not(exact_list_selection))]
-        let several = 0;
+        let (several, lifts) = (false, false);
         let (count, first_y) = extent(core, row.id);
         let list = List {
             node: list_node,
@@ -625,8 +628,8 @@ pub(super) fn collect_reorder(
             id,
             group,
         };
-        publish(list, several);
-        active_lists.insert(row.id, (list_node, several));
+        publish(list, u32::from(several) << 1);
+        active_lists.insert(row.id, (list_node, lifts));
     }
 
     for row in rows() {
@@ -638,7 +641,7 @@ pub(super) fn collect_reorder(
         let Some(parent_slot) = row.layout.and_then(|l| l.parent) else {
             continue;
         };
-        let Some(&(list_node, several)) = active_lists.get(&parent_slot) else {
+        let Some(&(list_node, lifts)) = active_lists.get(&parent_slot) else {
             continue;
         };
         let Some(row_node) = numbers.held(row.id) else {
@@ -653,7 +656,7 @@ pub(super) fn collect_reorder(
             index: logical_index,
             key: raw_key,
         };
-        let selected = several != 0
+        let selected = lifts
             && children(reader, row.id)
                 .next()
                 .and_then(|root| reader.get(root))

@@ -353,3 +353,33 @@ fn grouped_reorder_admission_requires_section_measurement() {
         );
     }
 }
+
+#[cfg(exact_list_selection)]
+#[test]
+fn a_list_without_a_selection_takes_the_rows_that_another_list_lifts() {
+    let source = r#"component App:
+  state selected = ["A", "C"]
+  action move(keys: string[], before: string?, e: ReorderEvent):
+    selected = keys
+  view:
+    row:
+      list id="open" virtualized=true bind=selected reorderGroup="board" reorderdrop=move estimated-item-height=40 height=400 width=100:
+        for row in ["A", "B", "C"] key=row:
+          text row height=40
+      list id="done" virtualized=true reorderGroup="board" reorderdrop=move estimated-item-height=40 height=400 width=100:
+        for row in ["X"] key=row:
+          text row height=40
+"#;
+    let plan = alloc::rc::Rc::new(contract::compile(source).expect("compile"));
+    let mut inputs = host();
+    inputs.column = exact_core_plan::StyleColumn::Ios;
+    let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
+    engine.open("/").unwrap();
+    let first = engine.take_revision().unwrap().unwrap();
+    let several = |role| -> Vec<bool> {
+        let rows = first.reorders.iter().filter(|r| r.role == role);
+        rows.map(|r| r.flags & 2 != 0).collect()
+    };
+    assert_eq!(several(0), [true, true]);
+    assert_eq!(several(1), [true, false, true, false]);
+}
