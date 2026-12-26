@@ -105,8 +105,15 @@ impl Surface for Lines {
                 tell(format!("pressed {} {}\\n", p.at[0], p.at[1]));
             }
             Input::Key(key) if key.down && key.code == "KeyR" => self.runs = !self.runs,
-            Input::Key(key) if key.down => cx.send(key.code).unwrap(),
-            Input::Key(key) if !key.down => tell("released\\n".into()),
+            Input::Key(key) => {
+                if !key.down {
+                    tell("released\\n".into());
+                }
+                // The surface draws after each input. KeyM moves the canvas after the last one.
+                if key.down != (key.code == "KeyM") {
+                    cx.send(key.code).unwrap();
+                }
+            }
             _ => {}
         }
     }
@@ -285,18 +292,27 @@ class Shown:
             assert time.monotonic() < end, f"{seen}: {place}"
         return place
 
+    def wakes(self):
+        """How often each thread of the app has gone to sleep so far."""
+        sleeps = re.compile(r"\nvoluntary_ctxt_switches:\s*(\d+)")
+        return {task.parent.name: int(sleeps.search(task.read_text())[1])
+                for task in Path(f"/proc/{self.app.pid}/task").glob("*/status")}
+
     def rests(self, seconds, what):
-        """Nothing draws, and no message goes to the compositor or comes from it."""
+        """Nothing draws, no message goes to the compositor or comes from it, and no thread wakes."""
         def quiet():
             since = self.now()
             time.sleep(2)
             return not self.told(since)
 
         until(f"quiet window before {what}", quiet)
-        since = self.now()
+        since, before = self.now(), self.wakes()
         # The rest is what this measures, so nothing can end the wait sooner.
         time.sleep(seconds)
         assert not (told := self.told(since)), f"{what}: {told[:5]}"
+        after = self.wakes()
+        woke = {thread: count - before[thread] for thread, count in after.items() if thread in before}
+        print(what, woke, flush=True)
 
 
 def scales(shown):
@@ -327,17 +343,17 @@ def scales(shown):
             pressed = until(f"press at {at}", lambda: shown.told(before, "pressed"))[0]
             off = [float(point) * scale - wanted for point, wanted in zip(pressed.split()[1:], at)]
             assert max(map(abs, off)) < 0.05, (scale, at, pressed)
-        # A point further down the canvas starts at another part of a pixel.
+        # Without the pointer on it nothing but the new place makes the canvas draw. A point further
+        # down it starts at another part of a pixel.
+        shell.move(0, 0)
         shell.key(KEY_M)
         until("moved canvas", lambda: shown.lines(size, f"moved at scale {scale}")[1] != top)
         new = f"drew {size[0]} {size[1]} {scale:g}"
-        # A draw at the old scale can still come first, for the pointer that left the canvas.
+        # A draw at the old scale can still come first, for the input before it.
         drew = [line for line, _ in groupby(shown.told(since, "drew"))]
         assert drew in ([new], [old, new]), (scale, drew)
         old = new
         print(f"scale {scale}: {size[0]} by {size[1]} pixels", flush=True)
-        # The next scale would move the page under the pointer, and the surface draws for each move.
-        shell.move(0, 0)
     return size, (left + 41.5) / scale, (top + 25.5) / scale
 
 
