@@ -7,7 +7,7 @@ use exact_linux::frame::Grid;
 use exact_windows::Display;
 use exact_windows_api::{describe, encode, Art, Runner};
 use exact_windows_app::{check, Standard};
-use large::{framed, jpeg, near, striped, turned, TURNED};
+use large::{framed, jpeg, near, padded, striped, turned, TURNED};
 use std::path::Path;
 use support::*;
 
@@ -373,32 +373,6 @@ fn seeded_a_picture_over_the_limit_reports_the_reason_once() {
     }
 }
 
-/// Wait until the page shows each column of `striped` at half its size.
-fn sharpens(page: &mut Page, of: &str) {
-    let start = std::time::Instant::now();
-    loop {
-        show(&mut page.display);
-        let [x, y, w, _] = bounds(&page.display, "photo");
-        let light = |i: i32| pixel(&page.display, x + 100 + i, y + 30) & 255;
-        let sharp = |i: i32| {
-            if i % 4 < 2 {
-                light(i) < 60
-            } else {
-                light(i) > 195
-            }
-        };
-        if w == 2000 && (0..200).all(sharp) {
-            return;
-        }
-        // The first picture stays until then.
-        assert_ne!(pixel(&page.display, x + 40, y + 30), 0xffffff, "{of}");
-        let limit = std::time::Duration::from_secs(20);
-        assert!(start.elapsed() < limit, "{of} is still reduced");
-        let _ = page.woken.recv_timeout(limit / 10);
-        send(&mut page.display, exact_windows::Input::Tick);
-    }
-}
-
 #[test]
 fn seeded_a_photo_gets_more_pixels_when_its_box_grows() {
     let photo = striped(4000, 3000);
@@ -443,4 +417,35 @@ fn seeded_a_photo_stays_when_its_larger_picture_cannot_load() {
     let [_, r, g, b] = pixel(&page.display, x, y).to_be_bytes();
     assert!(near([r, g, b], TURNED[0][0]), "{r},{g},{b}");
     assert_eq!(page.display.host.text("told").unwrap(), "told loaded.");
+}
+
+#[test]
+fn seeded_a_photo_of_any_shape_or_length_settles_when_its_box_grows() {
+    const MIB: usize = 1 << 20;
+    for (photo, of) in [
+        (jpeg(9000, 400), "a panorama below 4 megapixels"),
+        (padded(&jpeg(2400, 1600), 9 * MIB), "a file above 8 MiB"),
+        (padded(&jpeg(4000, 3000), 20 * MIB), "a photo above both"),
+    ] {
+        let (asked, requests) = std::sync::mpsc::channel();
+        let web = serve_each(move |turn| {
+            asked.send(turn).unwrap();
+            photo.clone()
+        });
+        let mut page = photo_page(&jpeg(8, 8), &web);
+        page.says("told loaded.");
+        show(&mut page.display);
+        click(&mut page.display, "grow");
+        let quiet = std::time::Duration::from_secs(1);
+        while page.woken.recv_timeout(quiet).is_ok() {
+            send(&mut page.display, exact_windows::Input::Tick);
+            show(&mut page.display);
+            // One before the page has drawn the box, and one for each of its two sizes.
+            assert!(
+                requests.try_iter().all(|turn| turn < 3),
+                "{of} never settles"
+            );
+        }
+        assert_eq!(page.display.host.text("told").unwrap(), "told loaded.");
+    }
 }

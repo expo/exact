@@ -115,9 +115,6 @@ pub(crate) fn remote(plan: &Plan) -> bool {
 /// The package's own pictures, each decoded when an image first shows it.
 type Sizes = Arc<Mutex<HashMap<String, Result<(f32, f32), Arc<str>>>>>;
 
-/// Large JPEGs of the package, `None` while a thread decodes them.
-type Large = Arc<Mutex<HashMap<String, Option<Result<crate::picture::Shown, String>>>>>;
-
 /// Give each image its picture from the package, the app's folder or the network.
 pub(crate) fn pictures(
     artwork: Arc<Artwork>,
@@ -148,7 +145,7 @@ pub(crate) fn pictures(
         drawings: HashMap::new(),
         kept: 0,
     };
-    let large = Large::default();
+    let large = crate::picture::Decodes::default();
     let provide = move |source: &str| {
         if source.starts_with("symbol:") {
             return None;
@@ -157,28 +154,26 @@ pub(crate) fn pictures(
             if matches!(sizes.lock().unwrap().get(source), Some(Err(_))) {
                 return None;
             }
-            let decoded = large.lock().unwrap().remove(source);
-            let shown = match decoded {
+            let shown = match large.take(source) {
                 Some(Some(shown)) => shown,
+                Some(None) => return None,
                 None if !exact_linux_api::large_jpeg(bytes) => {
                     crate::picture::still(bytes, false, &artwork.codec, detail.cover(source))
                 }
-                started => {
-                    large.lock().unwrap().insert(source.to_owned(), None);
-                    if started.is_none() {
-                        let (artwork, large) = (artwork.clone(), large.clone());
-                        let (detail, wake) = (detail.clone(), wake.clone());
-                        let source = source.to_owned();
-                        std::thread::spawn(move || {
-                            let bytes = &artwork.pictures[&source];
-                            let cover = detail.cover(&source);
-                            let shown = crate::picture::still(bytes, false, &artwork.codec, cover);
-                            large.lock().unwrap().insert(source, Some(shown));
-                            if let Some(wake) = wake.upgrade() {
-                                wake();
-                            }
-                        });
-                    }
+                None => {
+                    large.set(source.to_owned(), None);
+                    let (artwork, large) = (artwork.clone(), large.clone());
+                    let (detail, wake) = (detail.clone(), wake.clone());
+                    let source = source.to_owned();
+                    std::thread::spawn(move || {
+                        let bytes = &artwork.pictures[&source];
+                        let cover = detail.cover(&source);
+                        let shown = crate::picture::still(bytes, false, &artwork.codec, cover);
+                        large.set(source, Some(shown));
+                        if let Some(wake) = wake.upgrade() {
+                            wake();
+                        }
+                    });
                     return None;
                 }
             };

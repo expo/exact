@@ -831,6 +831,33 @@ fn seeded_photo_that_the_person_picked_reaches_the_computers_decoder() {
     assert_eq!(image.dimensions(), (64., 128.));
 }
 
+#[cfg(all(feature = "commands", feature = "reads", feature = "wayland-desktop"))]
+#[test]
+fn seeded_picked_photos_keep_to_the_limit_of_their_format() {
+    let mut heic = include_bytes!("../photos/quarters.heic").to_vec();
+    heic.resize((8 << 20) + 1, 0);
+    let jpeg = photos::padded(&photos::jpeg(4000, 3000), 9 << 20);
+    for (bytes, fails) in [(jpeg, None), (heic, Some("8 MiB"))] {
+        let (send, events) = std::sync::mpsc::channel();
+        let codec = heif::Codec::decoding(|_, _| Err("the decoder was asked".into()));
+        let mut cache = Cache::with_codec(api::Images::default(), send, codec);
+        let url = "app:/tmp/picked/test/0".to_string();
+        let preview = forms::files::tests::picked("IMG_1", &bytes);
+        cache.imports.previews.insert(url.clone(), preview);
+        cache.start(&(), &url, (80, 60), &mut None);
+        let Ok(Action::Image(source, serial, image)) = events.recv() else {
+            panic!("expected a picture")
+        };
+        cache.finish(source, serial, image);
+        match (&cache.current[&url], fails) {
+            (State::Ready(image), None) => assert_eq!(image.dimensions(), (4000., 3000.)),
+            (State::Failed(error), Some(limit)) => assert!(error.contains(limit), "{error}"),
+            (State::Failed(error) | State::Undecoded(error), _) => panic!("{error}"),
+            _ => panic!("the photo is shown"),
+        }
+    }
+}
+
 #[cfg(all(feature = "account", feature = "commands"))]
 impl Photo {
     pub(in crate::desktop) fn ready(&self) -> bool {
@@ -913,7 +940,7 @@ mod photos;
 #[cfg(all(feature = "reads", feature = "wayland-desktop"))]
 mod large {
     use super::*;
-    use photos::{framed, jpeg, near, turned, TURNED};
+    use photos::{framed, jpeg, near, padded, turned, TURNED};
 
     const PAGE: &str = r#"type Row = { id: number }
 source rows() -> Row[]:
@@ -1074,6 +1101,32 @@ component App:
         assert!(window.events.try_recv().is_err(), "there is no more to get");
         assert_eq!(window.web.0.borrow().len(), 1);
         assert_eq!(window.told(), "loaded.");
+    }
+
+    #[test]
+    fn seeded_a_growing_photo_is_not_counted_beside_the_one_it_replaces() {
+        const MIB: usize = 1 << 20;
+        let mut sources = Sources::default();
+        // Two copies of this file are above `KEPT`.
+        let files = vec![padded(&jpeg(4000, 3000), 17 * MIB), vec![]];
+        let mut window = Window::open(URL, files, None);
+        // The largest of the three pictures fits beside this one only alone.
+        let pixels = (4096, 3264, vec![0; 51 * MIB]);
+        let other = State::Ready(Asset::Pixels(Decoded::sized(pixels, (8, 8), None)));
+        window.cache.current.insert("other".into(), other);
+        window.cache.displayed.insert((u32::MAX, 0), "other".into());
+        let url = URL.to_owned();
+        window.cache.start(&window.web, &url, (80, 60), &mut None);
+        window.arrive();
+        for (larger, wide) in [((800, 600), 1000), ((1600, 1200), 2000)] {
+            let (shown, _) = window.resolve();
+            painted(&shown, &mut sources, larger);
+            window.arrive();
+            window.resolve();
+            window.arrive();
+            assert_eq!(width(&window.resolve().0), wide);
+        }
+        assert_eq!(window.web.0.borrow().len(), 1, "the file is fetched again");
     }
 
     #[test]

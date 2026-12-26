@@ -177,6 +177,32 @@ impl Page {
     }
 }
 
+/// Wait until the page shows each column of `striped` at half its size.
+pub fn sharpens(page: &mut Page, of: &str) {
+    let start = Instant::now();
+    loop {
+        show(&mut page.display);
+        let [x, y, w, _] = bounds(&page.display, "photo");
+        let light = |i: i32| pixel(&page.display, x + 100 + i, y + 30) & 255;
+        let sharp = |i: i32| {
+            if i % 4 < 2 {
+                light(i) < 60
+            } else {
+                light(i) > 195
+            }
+        };
+        if w == 2000 && (0..200).all(sharp) {
+            return;
+        }
+        // The first picture stays until then.
+        assert_ne!(pixel(&page.display, x + 40, y + 30), 0xffffff, "{of}");
+        let limit = Duration::from_secs(20);
+        assert!(start.elapsed() < limit, "{of} is still reduced");
+        let _ = page.woken.recv_timeout(limit / 10);
+        send(&mut page.display, Input::Tick);
+    }
+}
+
 /// Answer every request with `body`.
 pub fn serve(body: Vec<u8>) -> String {
     serve_each(move |_| body.clone())

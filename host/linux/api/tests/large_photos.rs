@@ -111,6 +111,8 @@ fn seeded_a_refusal_names_the_limit() {
     let mut trailed = large.clone();
     trailed.extend(b"a phone's own records");
     assert!(still(&trailed, (1, 1)).is_ok());
+    let own = own_still(&trailed, (4000, 3000)).unwrap();
+    assert_eq!(size(&own), (4000, 3000));
 }
 
 #[test]

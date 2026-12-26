@@ -579,6 +579,8 @@ pub struct Still {
     pub natural: (u32, u32),
     /// Whether a larger box would get more pixels.
     pub more: bool,
+    /// Whether the file is above the limits of `raster`, so its box decides the size.
+    pub large: bool,
 }
 
 impl Still {
@@ -587,6 +589,7 @@ impl Still {
             natural: (raster.width, raster.height),
             raster,
             more: false,
+            large: false,
         }
     }
 }
@@ -595,10 +598,11 @@ impl Still {
 pub fn large_jpeg(bytes: &[u8]) -> bool {
     let input = std::io::Cursor::new(bytes);
     bytes.starts_with(&[0xff, 0xd8])
-        && image::codecs::jpeg::JpegDecoder::new(input).is_ok_and(|jpeg| {
-            let (w, h) = jpeg.dimensions();
-            !valid_dimensions(w, h)
-        })
+        && (bytes.len() > 8 * MIB
+            || image::codecs::jpeg::JpegDecoder::new(input).is_ok_and(|jpeg| {
+                let (w, h) = jpeg.dimensions();
+                !valid_dimensions(w, h)
+            }))
 }
 
 /// The most bytes of a file that `still` or `own_still` takes.
@@ -641,8 +645,6 @@ fn reduced<const OWN: bool>(
     use image::{metadata::Orientation, DynamicImage, GrayImage, RgbImage};
     use jpeg_decoder::{CodingProcess, Decoder, PixelFormat};
 
-    // A phone can append a video or its own records to the picture.
-    let ends = |b: &[u8]| b.windows(2).rev().any(|b| b == [0xff, 0xd9]);
     if !bytes.starts_with(&[0xff, 0xd8]) {
         return Ok(None);
     }
@@ -675,9 +677,9 @@ fn reduced<const OWN: bool>(
             "it has {w} by {h} pixels. The limit for a JPEG is 64 megapixels"
         ));
     }
-    if !ends(bytes) {
-        return Err("the JPEG is incomplete".into());
-    }
+    // A phone can append a video or its own records to the picture.
+    let end = bytes.windows(2).rposition(|b| b == [0xff, 0xd9]);
+    let end = end.ok_or("the JPEG is incomplete")? + 2;
     let turn = decoder.exif_data().and_then(Orientation::from_exif_chunk);
     let turned = turn.is_some_and(|turn| turn.to_exif() >= 5);
     let upright = |(w, h)| if turned { (h, w) } else { (w, h) };
@@ -695,7 +697,7 @@ fn reduced<const OWN: bool>(
         .or_else(|| steps().last())
         .ok_or("the JPEG is too narrow to reduce")?;
     if step == 8 && whole {
-        return Ok(None);
+        return raster_of::<OWN>(&bytes[..end]).map(|raster| Some(Still::whole(raster)));
     }
     let (rw, rh) = size(step);
     let damaged = |e: jpeg_decoder::Error| e.to_string();
@@ -720,6 +722,7 @@ fn reduced<const OWN: bool>(
         },
         natural: upright((w, h)),
         more: steps().any(|larger| larger > step),
+        large: true,
     }))
 }
 

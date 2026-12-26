@@ -415,3 +415,36 @@ fn seeded_a_large_jpeg_of_a_module_follows_its_box() {
         assert!(large::near([r, g, b], corner), "{x},{y}: {r},{g},{b}");
     }
 }
+
+#[test]
+fn seeded_a_large_jpeg_of_a_module_sharpens_when_its_box_grows() {
+    let data = tempfile::tempdir().unwrap();
+    write(data.path(), "photo.jpg", &large::striped(4000, 3000));
+    let source = page("app:/data/photo.jpg")
+        .replace("there", "small")
+        .replace("if small:", "column:")
+        .replace(
+            "alt=",
+            "width=(small ? 80 : 2000) height=(small ? 60 : 1500) alt=",
+        )
+        .replace("testId=\"shot\"", "testId=\"photo\"");
+    let mut page = open(&source, data.path(), SIZE);
+    page.says("1 loaded, 0 failed");
+    click(&mut page.display, "turn");
+    sharpens(&mut page, "app:/data/photo.jpg");
+    page.says("1 loaded, 0 failed");
+}
+
+#[test]
+fn seeded_only_the_apps_own_heic_can_have_more_than_8_mib() {
+    let mut photo = include_bytes!("../../tests/files/red.heic").to_vec();
+    photo.resize((8 << 20) + 1, 0);
+    let data = tempfile::tempdir().unwrap();
+    write(data.path(), "red.heic", &photo);
+    for (address, told) in [
+        ("app:/data/red.heic".into(), "1 loaded, 0 failed"),
+        (serve(photo), "0 loaded, 1 failed"),
+    ] {
+        open_with(&page(&address), data.path(), SIZE, Some(red)).says(told);
+    }
+}

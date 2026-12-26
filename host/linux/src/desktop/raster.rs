@@ -343,13 +343,17 @@ impl Cache {
         self.pending -= 1;
         if self.growing.get(&url) == Some(&serial) {
             self.growing.remove(&url);
-            let shown = matches!(self.current.get(&url), Some(State::Ready(_)));
-            if let (true, Loaded::Ready(raster, natural, file)) = (shown, image) {
+            // The limits of the window do not count the picture that this one replaces.
+            let Some(mut state) = self.current.remove(&url) else {
+                return;
+            };
+            if let (State::Ready(_), Loaded::Ready(raster, natural, file)) = (&state, image) {
                 let grown = self.remote(&url, serial, raster, natural, file);
                 if matches!(grown, State::Ready(_)) {
-                    self.current.insert(url, grown);
+                    state = grown;
                 }
             }
+            self.current.insert(url, state);
             return;
         }
         if matches!(self.current.get(&url),Some(State::Pending(s)) if *s==serial) {

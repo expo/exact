@@ -3,6 +3,8 @@ use display::Picture;
 use exact_linux_api::heif;
 use exact_linux_api::scaled;
 use exact_plan::Value;
+#[cfg(all(feature = "web-pictures", any(feature = "artwork", test)))]
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 #[cfg(all(windows, feature = "system-codecs"))]
@@ -69,6 +71,28 @@ pub(crate) struct Shown {
     pub held: Option<(u32, u32)>,
 }
 
+/// Large JPEGs of the package that threads decode, `None` until one is done.
+#[cfg(all(feature = "web-pictures", any(feature = "artwork", test)))]
+#[derive(Clone, Default)]
+pub(crate) struct Decodes(Arc<Mutex<HashMap<String, Option<Result<Shown, String>>>>>);
+
+#[cfg(all(feature = "web-pictures", any(feature = "artwork", test)))]
+impl Decodes {
+    /// What became of `source`, if a thread has it. A result is given once.
+    pub(crate) fn take(&self, source: &str) -> Option<Option<Result<Shown, String>>> {
+        // The thread can finish between two locks.
+        let mut all = self.0.lock().unwrap();
+        if all.get(source)?.is_none() {
+            return Some(None);
+        }
+        all.remove(source)
+    }
+
+    pub(crate) fn set(&self, source: String, shown: Option<Result<Shown, String>>) {
+        self.0.lock().unwrap().insert(source, shown);
+    }
+}
+
 /// Decode a still for a box of `cover` device pixels, or bound its longer side to `limit`.
 /// Only a large JPEG follows the box. An app's `own` picture can be a whole display.
 #[cfg(feature = "web-pictures")]
@@ -80,6 +104,9 @@ pub(crate) fn still(
 ) -> Result<Shown, String> {
     let limit = if own { u16::MAX } else { EDGE };
     if heif(bytes) {
+        if !own {
+            exact_linux_api::heif_fits(bytes)?;
+        }
         let (raster, width, height) = codec.0.lock().unwrap()(bytes, limit)?;
         return Ok(Shown {
             picture: fit(raster, limit)?,
@@ -92,18 +119,16 @@ pub(crate) fn still(
     } else {
         exact_linux_api::still
     };
-    let edge = u32::from(limit);
-    let still = decode(bytes, cover.unwrap_or((edge, edge)))?;
+    let still = decode(bytes, cover.unwrap_or((EDGE.into(), EDGE.into())))?;
     let (width, height) = still.natural;
-    let reduced = still.natural != (still.raster.width, still.raster.height);
-    let large = u64::from(width) * u64::from(height) > 4 << 20;
-    let limit = if large && cover.is_some() {
+    let decoded = (still.raster.width, still.raster.height);
+    let limit = if still.large && cover.is_some() {
         u16::MAX
     } else {
         limit
     };
     let picture = fit(still.raster, limit)?;
-    let less = still.more || (reduced && !own && cover.is_none());
+    let less = still.more || (still.large && decoded != (picture.width, picture.height));
     Ok(Shown {
         held: less.then_some((picture.width, picture.height)),
         natural: (width as f32, height as f32),

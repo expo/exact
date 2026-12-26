@@ -55,6 +55,15 @@ pub fn turned(jpeg: &[u8], orientation: u8) -> Vec<u8> {
     bytes
 }
 
+/// Put comments before the picture until the file has more than `length` bytes.
+pub fn padded(jpeg: &[u8], length: usize) -> Vec<u8> {
+    let comment = [&[0xff, 0xfe, 0xff, 0xff][..], &[0; 0xfffd]].concat();
+    let mut bytes = jpeg[..2].to_vec();
+    bytes.extend(comment.repeat(length / comment.len() + 1));
+    bytes.extend(&jpeg[2..]);
+    bytes
+}
+
 /// Give a JPEG another size or kind of frame. Its header is what a reader checks first.
 pub fn framed(jpeg: &[u8], marker: u8, w: u16, h: u16) -> Vec<u8> {
     let mut bytes = jpeg.to_vec();

@@ -68,13 +68,16 @@ impl Load {
     fn decode(self, bytes: Option<Vec<u8>>, edge: u16) {
         let read = bytes.is_some();
         let image = match bytes {
-            Some(bytes) if api::heif(&bytes) => {
-                let decode = self.codec.0.lock().unwrap_or_else(PoisonError::into_inner);
-                match decode(&bytes, edge) {
-                    Ok((raster, natural)) => Loaded::Ready(raster, natural, None),
-                    Err(error) => Loaded::Undecoded(error),
+            Some(bytes) if api::heif(&bytes) => match api::heif_fits(&bytes) {
+                Ok(()) => {
+                    let decode = self.codec.0.lock().unwrap_or_else(PoisonError::into_inner);
+                    match decode(&bytes, edge) {
+                        Ok((raster, natural)) => Loaded::Ready(raster, natural, None),
+                        Err(error) => Loaded::Undecoded(error),
+                    }
                 }
-            }
+                Err(error) => Loaded::Failed(error),
+            },
             Some(bytes) => match api::still(&bytes, self.cover) {
                 Ok(still) => {
                     let again = still.more.then(|| Arc::new(bytes));
