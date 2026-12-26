@@ -139,11 +139,20 @@ final class Observe: XCTestCase {
     XCTAssertFalse(voice.exists)
   }
 
+  /// The menu opens under the finger, so lifting there would choose its first row.
+  private func chooseHome() {
+    back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+      forDuration: 1.2,
+      thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)))
+    XCTAssertTrue(app.buttons["Home"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.navigationBars["Settings"].exists, "the list stays under the menu")
+    app.buttons["Home"].tap()
+  }
+
   private func staysOutOfTheHistory() {
     start("Settings")
     open()
-    back.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).press(forDuration: 0.9)
-    app.buttons["Home"].tap()
+    chooseHome()
     XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5))
     XCTAssertFalse(back.exists)
 
@@ -151,10 +160,9 @@ final class Observe: XCTestCase {
     start("Settings")
     app.buttons["Guard"].tap()
     open()
-    back.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).press(forDuration: 0.9)
-    app.buttons["Home"].tap()
+    chooseHome()
     XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
-    XCTAssertTrue(voice.isHittable)
+    shows("Voice 2, changes 0, asked 0")
     open()
     back.tap()
     closes()
