@@ -378,6 +378,10 @@ stopped, or it can read none of the `formats`). The camera is then off. Change
 person can allow the camera in Settings. Offer a text field for the code in
 these cases.
 
+| Operation | Options | Result | Grants |
+|---|---|---|---|
+| `getSupportedFormats` | none | `BarcodeFormat[]` | none |
+
 `getSupportedFormats` lists the formats that the device can read, with the
 names above. Read it with a resource. It needs no grant, does not start the
 camera and works without the view. iOS and the web read all 13 today.

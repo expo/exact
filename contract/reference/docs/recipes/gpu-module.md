@@ -4,7 +4,9 @@ An app can draw a `canvas` in Rust with its own WGSL shaders: a meter, a wavefor
 terminal. You write a type that implements `Surface` and name it in `app.json`. The build
 compiles the shaders and links the type into the app.
 
-iOS and macOS have this today. `exact check` refuses `surfaces` for Android, the web,
+macOS and
+[standalone iOS builds](../../../../docs/site/pages/platforms/ios.md#build-a-standalone-simulator-app)
+have this today. `exact check` refuses `surfaces` for Android, the web,
 Linux and Windows. The trait may still change until an example terminal is built on it.
 
 For a game with a simulation, use `worlds` and the [game guide](../../../../game/GUIDE.md).
