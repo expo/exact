@@ -59,10 +59,12 @@ extension ActivityJSON {
   private typealias Live = Activity<ExactActivityAttributes>
   static let key = unsafeBitCast(LiveActivities.self, to: UnsafeRawPointer.self)
   private weak var view: SessionView?
-  private let entries = try! JSONDecoder().decode(
-    [ExactActivityAttributes].self, from: Data(activityEntries.utf8))
+  private let entries = declared(activityEntries)
+  /// The entries that a push may start and update.
+  private let pushed = declared(pushStartEntries)
   private let permission = ActivityAuthorizationInfo()
   private var token: Data?
+  private var tokens: [String: Data] = [:]
   private var following: [Task<Void, Never>] = []
   private var followed: Set<String> = []
   private var sending: Task<Void, Never>?
@@ -100,6 +102,10 @@ extension ActivityJSON {
     }
   }
 
+  private static func declared(_ list: String) -> [ExactActivityAttributes] {
+    try! JSONDecoder().decode([ExactActivityAttributes].self, from: Data(list.utf8))
+  }
+
   deinit {
     for task in following { task.cancel() }
   }
@@ -112,6 +118,12 @@ extension ActivityJSON {
       },
       Task { [weak self] in
         for await _ in activity.contentUpdates { self?.publish() }
+      },
+      Task { [weak self] in
+        for await token in activity.pushTokenUpdates {
+          self?.tokens[activity.id] = token
+          self?.publish()
+        }
       },
     ]
   }
@@ -131,10 +143,15 @@ extension ActivityJSON {
       default: "pending"
       }
     guard let content = try? JSONEncoder().encode(activity.content.state.state) else { return nil }
+    let token = (tokens[activity.id] ?? activity.pushToken).map(hex)
     return Row(
       id: activity.id, kind: activity.attributes.kind,
       state: String(decoding: content, as: UTF8.self),
-      activityState: state, token: .null)
+      activityState: state, token: token.map(ActivityJSON.string) ?? .null)
+  }
+
+  private func hex(_ token: Data) -> String {
+    token.map { String(format: "%02x", $0) }.joined()
   }
 
   private func publish() {
@@ -142,7 +159,7 @@ extension ActivityJSON {
     let rows = try? JSONEncoder().encode(Live.activities.compactMap(row))
     // A token from before the person turned Live Activities off starts nothing.
     let token = permission.areActivitiesEnabled ? token : nil
-    let hex = token?.map { String(format: "%02x", $0) }.joined()
+    let hex = token.map(hex)
     let text = """
       {"activities":\(String(decoding: rows ?? Data("[]".utf8), as: UTF8.self)),\
       "frequentPushesEnabled":\(permission.frequentPushesEnabled),\
@@ -204,7 +221,8 @@ extension ActivityJSON {
     _ entry: ExactActivityAttributes, _ content: ActivityContent<Live.ContentState>
   ) -> Result<String, ActivityRefusal> {
     do {
-      let live = try Live.request(attributes: entry, content: content, pushType: nil)
+      let pushType: PushType? = pushed.contains(entry) ? .token : nil
+      let live = try Live.request(attributes: entry, content: content, pushType: pushType)
       follow(live)
       publish()
       return .success(live.id)

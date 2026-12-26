@@ -1026,10 +1026,78 @@ of the state type, with `null` for an absent one:
 }
 ```
 
+### Update an activity by push on iOS
+
+An activity of an entry with `"push": true` has a push token of its own, also
+when a push started it. A server updates or ends that activity with it, while
+the app is closed. Read it as `token` of a running activity:
+
+```contract
+type PushStart = { kind: string, shape: string }
+
+type Running = {
+  id: string,
+  kind: string,
+  activityState: string,
+  token: string?,
+}
+
+type Activities = {
+  activities: Running[],
+  pushToStartActivities: PushStart[],
+}
+
+source saveActivity(id: string, token: string, shape: string) -> bool:
+  url "https://api.example.com/activities"
+  method "POST"
+  body json
+
+component App:
+  resource activities = exactActivities() as shape Activities
+  mutation saved as shape bool
+  derive fast = first(activities.activities.filter(a => a.kind == "fast" && a.activityState == "active"))
+  derive id = match fast { case some(a) => a.id, case none => "" }
+  derive token = match fast { case some(a) => a.token ?? "", case none => "" }
+  derive start = first(activities.pushToStartActivities.filter(a => a.kind == "fast"))
+  derive shape = match start { case some(a) => a.shape, case none => "" }
+  action save:
+    send saved = saveActivity(id, token, shape)
+  task register when token != "" key=token:
+    after(1, save)
+  view:
+    text (token == "" ? "No token yet" : "The server has the token")
+```
+
+- `token` is a hex string. It is absent for a moment after the start, and always
+  absent for an entry without `"push": true`. iOS can replace it while the
+  activity runs. The task of the example runs again for each new token.
+- `shape` is that of the installed app. Send it again after an update of the
+  app: an activity draws only a state of the shape that the app has now.
+
+The server sends the push to that token, with the same topic and push type as
+above. `event` is `update` or `end`:
+
+```json
+{
+  "aps": {
+    "timestamp": 1767081600,
+    "event": "update",
+    "content-state": {
+      "shape": "<shape>",
+      "state": { "endsAt": 1767110400000, "note": "Halfway" }
+    }
+  }
+}
+```
+
+A push of type `end` may add `dismissal-date`, the Unix time in seconds at which
+the activity goes from the Lock Screen. iOS ignores a push whose `timestamp` is
+older than the last one.
+
 On macOS, Android and Linux, and in an iOS app that declares an origin
-collection, the token is absent and the list is empty. Linux refuses an app
+collection, both tokens are absent and `pushToStartActivities` is empty. Linux refuses an app
 that also calls a URL source, and Windows refuses `exactActivities()`.
-`exact dev` does not read the token, and a prebuilt host pack refuses an app
+`exact dev` reads neither token, and a prebuilt host pack refuses an app
 with `live_activities`: run `exact build ios`. In `exact test`, give each field that
 the app declares except `linked`:
 
