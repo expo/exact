@@ -322,6 +322,7 @@ fn resolve_packages(
         result.picked_files |= provider.picked_files;
         result.safari_services |=
             target == Target::Ios && schema.package_id == local::browser::PACKAGE_ID;
+        result.purposes.extend(access.optional_purposes);
         result.purposes.extend(access.purposes);
         result.background_modes.extend(access.background_modes);
         result.flags.extend(access.flags);
