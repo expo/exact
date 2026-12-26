@@ -365,7 +365,7 @@ extension SessionView {
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: id, generation: node.generation)
     let activation = editorData.textExport.activation(self)
-    if shortcut && (activation == 0 || macOrderedKeys) {
+    if shortcut && (macOrderedKeys || activation == 0 && mouseValue.isEmpty) {
       guard shortcutInput.post(self, target, snapshot, activation, mouseValue) else {
         return false
       }

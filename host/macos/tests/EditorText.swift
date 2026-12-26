@@ -1,6 +1,8 @@
 MainActor.assumeIsolated {
   let editor = NSObject()
-  func name(_ text: String, node: UInt32 = 1) -> [UInt32] { EditorText.name(editor, node, 1, text) }
+  @MainActor func name(_ text: String, node: UInt32 = 1) -> [UInt32] {
+    EditorText.name(editor, node, 1, text)
+  }
   let first = name("生と生")
   precondition(name("生と生") == first)
   // No name between the two edits saw the changed text.
