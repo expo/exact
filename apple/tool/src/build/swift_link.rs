@@ -483,9 +483,9 @@ pub(super) fn select_opt_in_hosts(
     hooks.native_tab_bar = host(tabs, "native UITabBarController")? || (!canvas && dynamic_core);
     hooks.app_fonts = exact_apple_stamp::plist::collect_bundled_fonts(app_dir, plan);
     // The system faces have no line gap, also in italics and in the generic families.
-    hooks.font_lines =
-        reloadable || !hooks.app_fonts.is_empty() || link::plan_uses_custom_fonts(plan);
-    hooks.custom_fonts = hooks.font_lines || link::plan_uses_font_typography(plan);
+    hooks.font_lines = reloadable || link::plan_uses_custom_fonts(plan);
+    hooks.custom_fonts =
+        hooks.font_lines || !hooks.app_fonts.is_empty() || link::plan_uses_font_typography(plan);
     hooks.middle_ellipsis = reloadable || selection::middle_ellipsis(plan);
     hooks.line_room = reloadable || selection::line_room(plan);
     sources.swift(hooks.refresh, "refresh/RefreshHost");
@@ -494,6 +494,7 @@ pub(super) fn select_opt_in_hosts(
     let sidebar = hooks.native_tab_bar && (reloadable || link::plan_uses_sidebar_tabs(plan));
     sources.swift(sidebar, "tabs/SidebarTabs");
     sources.swift(hooks.custom_fonts, "fonts/FontsHost");
+    sources.swift(hooks.font_lines, "fonts/NormalBox");
     sources.swift(hooks.font_lines, "fonts/NormalLine");
     Ok(hooks)
 }

@@ -493,6 +493,10 @@ fn file_picker_links_cancellation_only_for_file_listeners_or_reload() {
 #[test]
 fn a_line_gap_links_only_for_an_app_with_its_own_fonts_or_reload() {
     let dir = tempfile::tempdir().unwrap();
+    // No text can use a bundled font that the plan does not name.
+    let fonts = dir.path().join("assets/fonts");
+    std::fs::create_dir_all(&fonts).unwrap();
+    std::fs::write(fonts.join("Unnamed.ttf"), "").unwrap();
     for (style, named) in [
         (r#"font-style="italic""#, false),
         (r#"font-family="ui-serif""#, false),
@@ -514,7 +518,9 @@ fn a_line_gap_links_only_for_an_app_with_its_own_fonts_or_reload() {
             .unwrap();
             let links = |name: &str| sources.iter().any(|s| s.ends_with(name));
             assert!(links("fonts/FontsHost.swift"));
-            assert_eq!(links("fonts/NormalLine.swift"), reload || named, "{style}");
+            for rule in ["fonts/NormalBox.swift", "fonts/NormalLine.swift"] {
+                assert_eq!(links(rule), reload || named, "{style}");
+            }
             (hooks.worker_engine, hooks.typography) = (true, true);
             let mut swift = String::new();
             hooks.emit(&mut swift);

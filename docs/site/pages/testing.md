@@ -651,8 +651,9 @@ test "Two callers share a refresh":
 ```
 
 - A request belongs to the actor. It stays out when the call that made it is cancelled, and `release fetch` delivers its reply.
-- `nav = reset(…)` starts a new module, discards the held reply and fails the calls that wait for it.
-- The actor answers other calls while its request is out. A function outside `dataActor` that waits in `fetch` keeps the actor waiting too.
+- To test replies in another order, defer each address and release them in the order you want.
+- `nav = reset(…)` starts a new module, discards the held replies and fails the calls that wait for it.
+- The actor answers other calls while its requests are out. A function outside `dataActor` that waits in `fetch` keeps the actor waiting too.
 - `expect no failures` allows every caller of a request to fail with it.
 
 ### Pass a reply to TypeScript

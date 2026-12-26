@@ -666,10 +666,8 @@ internal class CanvasPrimitives(
             node.singleLineWidthPx = Layout.getDesiredWidth(text, drawPaint)
             maxOf(widthInt, ceil(node.singleLineWidthPx).toInt())
         } else widthInt
-        val linePaint = if (FONT_LINES && node.lineHeight == 0f) measurer.linePaint(text, drawPaint) else null
-        val lineHeight = linePaint?.normalLine(density) ?: node.lineHeight
         val layout = measurer.layout(
-            text, drawPaint, lineWidth, lineHeight, node.maxLines, align, node.ellipsize, linePaint ?: drawPaint,
+            text, drawPaint, lineWidth, if (text is String) drawnLine(node, drawPaint) else node.lineHeight, node.maxLines, align, node.ellipsize,
             if (node.cutsMiddle) TextUtils.TruncateAt.MIDDLE else TextUtils.TruncateAt.END,
         )
         node.cachedLayout = layout

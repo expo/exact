@@ -27,7 +27,7 @@ pub(super) enum Input {
 pub(super) struct Turn {
     /// The answers, by the keys of their calls.
     pub replies: Vec<(u64, Reply)>,
-    pub fetch: Option<Fetch>,
+    pub fetches: Vec<Fetch>,
     pub operations: Vec<(ActorOperation, LocalRequest)>,
     /// Errors that belong to no call.
     pub faults: Vec<String>,
@@ -74,7 +74,7 @@ impl Actor {
             Input::Reset => self.vm.retire(),
         }
         turn.operations = self.vm.take_requests();
-        turn.fetch = self.vm.take_fetch();
+        turn.fetches = std::iter::from_fn(|| self.vm.take_fetch()).collect();
         turn.ended = self.vm.instance() != instance;
         let answered = self.vm.take_replies().into_iter();
         let answered = answered.filter_map(|(t, reply)| Some((self.calls.remove(&t.id)?, reply)));

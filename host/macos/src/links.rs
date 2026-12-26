@@ -96,7 +96,7 @@ func workerSingleLabel(
 func workerTextFrame(
   _: WorkerCoreTextMeasurer, _ text: CFAttributedString, _ width: CGFloat, _ clamp: Int
 ) -> CTFrame {
-  macTextFrame(text as NSAttributedString, width: width, clamp: clamp).0
+  macTextFrame(text as NSAttributedString, width: width, clamp: clamp, maximum: 1_000_000).0
 }
 "#, optional(selected.inline_paragraphs, include_str!("../swift/WorkerFirstLine.swift"))]);
     }
@@ -535,6 +535,7 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
         ));
     }
     swift.push_str("func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? {\n");
+    swift_sources!(swift; selected.archive_plan.switch_control => ["  _ = macSwitchSize\n  return"]);
     if worker_fonts {
         header.push_str("void *exact_worker_create_mac_fonts(const uint8_t *, size_t, uint64_t, float, float, float, void *, ExactWorkerCtxDrop, ExactWorkerStyledMeasure, void *);\n");
         swift.push_str("  exact_worker_create_mac_fonts(b, n, id, w, h, font, Unmanaged.passRetained(makeMacFontSeed()).toOpaque(), dropMacFontSeed, measureMacFontSeed, appLinks(openAtCreation))\n");
@@ -1401,5 +1402,7 @@ fn emit_font_links(selected: &SelectedPlan, swift: &mut String) {
 }"#];
     }
     swift_sources!(swift; !selected.custom_fonts => ["@inline(__always) func trimMacFontCaches(_ host: SessionView) {}\n\
-             @inline(__always) func resolveMacCustomFont(_ host: SessionView?, _ familyIndex: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32, _ numeric: UInt32) -> NSFont? { nil }\n"]);
+             @inline(__always) func resolveMacCustomFont(_ host: SessionView?, _ familyIndex: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32, _ numeric: UInt32) -> NSFont? { nil }\n"]
+        else concat!(include_str!("../../../apple/fonts/NormalBox.swift"), include_str!("../swift/NormalLine.swift")));
+    swift_sources!(swift; selected.custom_fonts && selected.worker_engine => [include_str!("../../../apple/worker/NormalLine.swift")]);
 }

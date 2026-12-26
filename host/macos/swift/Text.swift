@@ -99,8 +99,7 @@ func measureStyledTextMac(
       out.pointee = lines
       if offer == 0 && offer.sign == .minus { out.pointee.width = width }
     }
-    func runFont(_ run: ExactSceneMeasureRun) -> NSFont {
-      let s = run.style
+    func runFont(_ s: ExactSceneResolvedStyle) -> NSFont {
       return resolveMacCustomFont(nil, s.family, CGFloat(s.size), s.weight, s.slant, s.numeric)
         ?? resolveMacFont(
           size: CGFloat(s.size), weight: s.weight, slant: s.slant, numeric: s.numeric,
@@ -113,14 +112,16 @@ func measureStyledTextMac(
     }
     if !holdsAtom(runBuf, arena) && !holdsRoom(runBuf, arena) && runBuf.count == 1 {
       let run = runBuf[0]
-      let font = runFont(run)
+      let font = runFont(run.style)
       let text = normalizeMacWhitespace(runText(run), whitespace: p.whitespace)
       let attrs: CFDictionary =
         run.style.spacing == 0
         ? [kCTFontAttributeName: font] as CFDictionary
         : [kCTFontAttributeName: font, kCTKernAttributeName: CGFloat(run.style.spacing)]
           as CFDictionary
-      let label = CFAttributedStringCreate(nil, text as CFString, attrs)! as NSAttributedString
+      let label = strutted(
+        CFAttributedStringCreate(nil, text as CFString, attrs)! as NSAttributedString,
+        font as CTFont, field: p.field != 0)
       let width = fittingWidth(offer, label, p.wrap, &breaks)
       let measured = measureMacLabel(
         text, label, font: font, spacing: run.style.spacing,
@@ -132,7 +133,7 @@ func measureStyledTextMac(
     var leadFont = NSFont.systemFont(ofSize: CGFloat(max(1, p.strut.size)))
     let paragraphStyle = lineHeight.map(macParagraphStyle)
     for (idx, run) in runBuf.enumerated() {
-      let font = runFont(run)
+      let font = runFont(run.style)
       if idx == 0 { leadFont = font }
       var attrs: [NSAttributedString.Key: Any] = [.font: font]
       if run.style.spacing != 0 { attrs[.kern] = CGFloat(run.style.spacing) }
@@ -145,7 +146,8 @@ func measureStyledTextMac(
     let width = fittingWidth(offer, composed, p.wrap, &breaks)
     answer(
       measureAttributedMac(
-        composed, font: leadFont, width: width, lineHeight: lineHeight, clamp: clamp), width)
+        strutted(composed as NSAttributedString, runFont(p.strut) as CTFont), font: leadFont,
+        width: width, lineHeight: lineHeight, clamp: clamp), width)
   }
 }
 
@@ -325,6 +327,15 @@ private func macLineOverflows(_ line: CTLine, width: CGFloat, text: NSString) ->
 @inline(__always) func lineRoom<T>(_: T) -> CGFloat { 0 }
 @inline(__always) func fixedLine<T>(_ height: T) -> T { height }
 
+// An app with fonts of its own links the concrete overloads. The system fonts have no line gap.
+@inline(__always) func normalBox<T>(_: T) -> (above: CGFloat, below: CGFloat)? { nil }
+@inline(__always) func strutted<T>(
+  _ text: T, _: @autoclosure () -> CTFont, field: Bool = false
+) -> T { text }
+@inline(__always) func normalLine(_: some NSFont) -> (height: CGFloat, offset: CGFloat)? { nil }
+@inline(__always) func omitsLineGap(_: some NSTextView, _: Bool) {}
+@inline(__always) func readerLines<T>(_ text: T, _: some NSTextView) -> T { text }
+
 private func macParagraphStyle(_ height: CGFloat?) -> NSMutableParagraphStyle {
   let style = NSMutableParagraphStyle()
   let fixed = fixedLine(height) ?? 0
@@ -491,6 +502,9 @@ func macLineMetrics(_ line: CTLine, _ lineHeight: CGFloat?)
   let lineHeight = fixedLine(lineHeight)
   var (asc, desc, lead): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
   let width = CGFloat(CTLineGetTypographicBounds(line, &asc, &desc, &lead))
+  if lineHeight == nil, let box = normalBox(line) {
+    return (width, box.above + box.below, box.above)
+  }
   let height = lineHeight ?? ceil(asc + desc + lead)
   return (width, height, macLineBaseline(asc, desc, lineHeight))
 }
@@ -539,6 +553,10 @@ func measureMacLabel(
 
 private func emptyMacMetrics(_ font: CTFont, _ lineHeight: CGFloat?) -> ExactSceneMetrics {
   let lineHeight = fixedLine(lineHeight)
+  if lineHeight == nil, let box = normalBox(font) {
+    let h = Float(box.above + box.below)
+    return ExactSceneMetrics(width: 0, height: h, baseline: clampBaseline(box.above, height: h))
+  }
   let asc = CTFontGetAscent(font)
   let h = Float(lineHeight ?? ceil(asc + CTFontGetDescent(font) + CTFontGetLeading(font)))
   let baseline = macLineBaseline(asc, CTFontGetDescent(font), lineHeight)
@@ -729,7 +747,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     style.alignment = label.alignment
     if label.clips { style.lineBreakMode = .byClipping }
     if label.runs.joined != nil, let styled = label.runs.attributed(style, color, dark ?? isDark) {
-      return styled
+      return strutted(styled, label.font as CTFont)
     }
     var attrs: [NSAttributedString.Key: Any] = [
       .font: label.font, .foregroundColor: color, .paragraphStyle: style,
@@ -738,7 +756,8 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     if macosHasTypography && label.decoration != 0 {
       for (k, v) in macTextDecoration(label.decoration) { attrs[k] = v }
     }
-    return NSAttributedString(string: label.text, attributes: attrs)
+    return strutted(
+      NSAttributedString(string: label.text, attributes: attrs), label.font as CTFont)
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
@@ -814,9 +833,13 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     var content = CGSize(width: 0, height: gap * CGFloat(max(0, limit - 1)))
     for i in origins.indices {
       origins[i].y = pathHeight - origins[i].y
-      if fixed != nil || center {
+      let boxed = fixed != nil || normalBox(lines[i]) != nil
+      if boxed || center {
         let metrics = macLineMetrics(lines[i], fixed)
-        if let height = fixed { origins[i].y = CGFloat(i) * (height + gap) + metrics.baseline }
+        if boxed {
+          let top = content.height - gap * CGFloat(max(0, limit - 1) - i)
+          origins[i].y = top + metrics.baseline
+        }
         content.width = max(content.width, metrics.width)
         content.height += metrics.height
       }
@@ -855,8 +878,10 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
         kCTFontAttributeName: label.font, kCTForegroundColorAttributeName: ink,
         kCTKernAttributeName: CGFloat(label.spacing),
       ] as CFDictionary
-    let line = CTLineCreateWithAttributedString(
-      CFAttributedStringCreate(nil, label.text as CFString, attrs)!)
+    let content = strutted(
+      CFAttributedStringCreate(nil, label.text as CFString, attrs)! as NSAttributedString,
+      label.font as CTFont)
+    let line = CTLineCreateWithAttributedString(content)
     let (width, height, ascent) = macLineMetrics(line, nil)
     let rect = label.contentRect(bounds)
     let offer = max(1, rect.width)
