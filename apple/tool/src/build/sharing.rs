@@ -46,6 +46,10 @@ pub(super) fn select(
     let selection_results = range && (captured || !plan.selection_actions().is_empty());
     let open_url = captured || uses_open_url(plan);
     let field = reloadable || crate::selection::native(plan, "Field");
+    reject_if!(selection_results && !field => (
+        "command.setSelectionRange.then",
+        "setSelectionRange with then= needs an `input` or a `textarea` in the app",
+    ));
     let field_drain = field && (reloadable || exact_core_link::plan_uses_field_commands(plan));
     reject_if!(limited && crate::selection::scroll_drag_start(plan) => (
         "handlers.event.scrolldragstart",

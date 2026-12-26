@@ -1874,7 +1874,7 @@ The action runs once for each call. Pass values of your own first, as in `then=s
 | `outcome` | Meaning | `start`, `end` |
 | --- | --- | --- |
 | `"selected"` | The field has this range selected now. | UTF-16 offsets. They can differ from the ones you asked for, because an offset past the text moves to its end. |
-| `"composing"` | An input method has marked text in the field. Nothing changed. Ask again in the field's `compositionend`. | -1 and -1 |
+| `"composing"` | An input method has marked text in the field, and that text stays. Ask again in the field's `compositionend`. | -1 and -1 |
 | `"unavailable"` | The field is missing, hidden, disabled or behind a dialog, or its text or selection changed before the action could run. On iOS the field also needs the focus. | -1 and -1 |
 
 An edit after the answer arrives as `input`, so set `ready` to false there if the text matters. On the web, an action cannot name itself with `then=`. Linux refuses `then=`.

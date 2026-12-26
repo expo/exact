@@ -86,6 +86,7 @@ paths = [
     "apple/tool/tests/accessibility/sizing-titles.contract",
     "apple/tool/tests/accessibility/title-first.contract",
     "apple/tool/tests/carrier/server.rs",
+    "apple/tool/tests/fields/selection-answers.contract",
     "apple/tool/tests/fields/selection-menu.contract",
     "apple/tool/tests/fields/text-ranges.contract",
     "apple/tool/tests/gestures/card-delete/app.contract",

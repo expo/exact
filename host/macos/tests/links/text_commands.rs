@@ -109,6 +109,24 @@ fn macos_answers_a_selection_only_for_a_plan_that_names_an_action() {
         assert!(!refused(false));
         assert_eq!(refused(true), linked);
     }
+    // No field could answer.
+    let plan = contract::compile(
+        r#"component App:
+  state last = ""
+  action picked(outcome: string, start: number, end: number):
+    last = outcome
+  action apply:
+    setSelectionRange("item", 1, 2, then=picked)
+  view:
+    button press=apply:
+      text last
+"#,
+    )
+    .unwrap();
+    let refusals = exact_macos::admit_plan(&plan, dir.path(), false).unwrap_err();
+    assert!(refusals
+        .iter()
+        .any(|r| r.message.contains("needs an `input` or a `textarea`")));
 }
 
 #[test]

@@ -324,6 +324,14 @@ fn only_a_selection_that_names_an_action_links_its_answer() {
             .contains_key("command.setSelectionRange.then");
         assert_eq!(missing, !admits, "{:?}", report.missing);
     }
+    // No field could answer.
+    let plan = contract::compile(
+        "component App:\n  state last = \"\"\n  action moved(outcome: string, start: number, end: number):\n    last = outcome\n  action move:\n    setSelectionRange(\"none\", 1, 2, then=moved)\n  view:\n    button press=move:\n      text last\n",
+    )
+    .unwrap();
+    let (key, message) = select(&plan, false, false, false).err().unwrap();
+    assert_eq!(key, "command.setSelectionRange.then");
+    assert!(message.contains("needs an `input` or a `textarea`"));
 }
 
 #[test]

@@ -1670,7 +1670,7 @@ component App
 
 - `selected`: the field has the range from `start` to `end`, in UTF-16 offsets. An offset past the
   text moves to its end, so compare them with the ones you asked for.
-- `composing`: an input method has marked text, and nothing changed. Ask again in `compositionend`.
+- `composing`: an input method has marked text, and that text stays. Ask again in `compositionend`.
 - `unavailable`: the field is missing, hidden, disabled or behind a dialog, has no focus on iOS, or
   its text or selection changed first. The offsets of a refusal are -1.
 - On the web, an action cannot name itself with `then=`.

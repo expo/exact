@@ -69,6 +69,20 @@ fn a_text_range_ends_with_the_text_it_was_taken_from() {
 }
 
 #[test]
+#[ignore = "asks AppKit editors for a selection on both session owners"]
+fn a_selection_answers_the_action_that_asked_for_it() {
+    let app = include_str!("../../../../apple/tool/tests/fields/selection-answers.contract");
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "SelectionAnswers",
+            &with_list(app),
+            include_str!("SelectionAnswerWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "compares a native clip and authored padding on both delivery paths"]
 fn editor_insets_on_appkit() {
     for worker in [true, false] {

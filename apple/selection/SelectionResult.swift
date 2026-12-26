@@ -1,26 +1,28 @@
 import Foundation
 
-/// What a field holds and has selected.
-struct FieldReading: Equatable {
-  let generation: UInt32
-  let text: String
-  let range: NSRange
+/// What a field has selected, or the outcome of a request that cannot select in it.
+enum FieldReading: Equatable {
+  case holds(generation: UInt32, text: String, range: NSRange)
+  case composing
+  case unavailable
 }
 
 /// Answers a `setSelectionRange` that names an action with `then=`, once (LLP 1258.001 D3.3).
 @MainActor enum SelectionResult {
-  /// `read` returns nil while the field cannot hold a selection. `post` returns false while the
-  /// host cannot deliver the answer.
+  /// `post` returns false while the host cannot deliver the answer.
   static func answer(
-    _ outcome: String, _ read: @escaping @MainActor () -> FieldReading?,
+    _ outcome: String, _ read: @escaping @MainActor () -> FieldReading,
     _ post: @escaping @MainActor (String) -> Bool
   ) {
     guard outcome == "selected" else { return deliver({ outcome }, post) }
     let selected = read()
     deliver(
       {
-        guard let selected, selected == read() else { return "unavailable" }
-        return "selected \(selected.range.location) \(NSMaxRange(selected.range))"
+        let now = read()
+        if case .holds(_, _, let range) = now, now == selected {
+          return "selected \(range.location) \(NSMaxRange(range))"
+        }
+        return now == .composing ? "composing" : "unavailable"
       }, post)
   }
 
