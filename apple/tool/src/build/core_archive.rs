@@ -152,6 +152,13 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
                     && flags.contains(&"exact_native"),
                 "exact_positions",
             ),
+            (
+                plan.later_rows
+                    && !plan.appkit_host
+                    && !plan.development
+                    && flags.contains(&"exact_native"),
+                "exact_later_rows",
+            ),
             (plan.delivery_check, "exact_delivery_check"),
             // An update can bring Markdown to an app that has none.
             (
@@ -239,6 +246,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_field_length"),
         (true, "exact_popover_side"),
         (true, "exact_text_popover"),
+        (true, "exact_popover_anchor"),
         (true, "exact_background_layers"),
         (true, "exact_wall_clock"),
         (true, "exact_localized"),
@@ -356,6 +364,7 @@ pub struct CoreArchivePlan {
     pub field_length: bool,
     pub popover_side: bool,
     pub text_popover: bool,
+    pub popover_anchor: bool,
     pub background_layers: bool,
     pub mac_split_resize: bool,
     pub mac_replacements: bool,
@@ -370,6 +379,8 @@ pub struct CoreArchivePlan {
     pub host_requires_std: bool,
     pub paint_order: bool,
     pub positions: bool,
+    /// A page of the app can have rows far below its port, which follow its first frame.
+    pub later_rows: bool,
     /// Enable `ibex-carrier` when `app.ibc` ships beside `app.contract` (LLP 1208, P9).
     pub ibex_carrier: bool,
     pub app_http: bool,
@@ -562,6 +573,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.interest, "exact_interest"),
         (plan.popover_side, "exact_popover_side"),
         (plan.text_popover, "exact_text_popover"),
+        (plan.popover_anchor, "exact_popover_anchor"),
         (plan.background_layers, "exact_background_layers"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),

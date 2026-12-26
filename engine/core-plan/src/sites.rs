@@ -2,7 +2,9 @@
 use crate::vocab::{NodeType, PropId, StyleId};
 use alloc::vec::Vec;
 use exact_core::layout_seam::LayoutKind;
-use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId};
+use exact_plan::{
+    ArmsId, BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId,
+};
 
 pub fn node_bindings<'a>(p: &'a Plan, node: &NodesRow) -> impl Iterator<Item = BindingsRow> + 'a {
     node.bindings.iter().map(|id| p.binding(id))
@@ -65,7 +67,14 @@ pub(super) fn enclosing(p: &Plan, n: NodesId) -> Option<NodesId> {
 }
 
 pub fn enclosing_row(p: &Plan, node: &NodesRow) -> Option<NodesId> {
-    let (mut parent, mut arm) = (node.parent, node.arm);
+    enclosing_site(p, node.parent, node.arm)
+}
+
+pub(super) fn enclosing_site(
+    p: &Plan,
+    mut parent: Option<NodesId>,
+    mut arm: Option<ArmsId>,
+) -> Option<NodesId> {
     while parent.is_none() {
         let region = p.region(p.arm(arm?).region);
         (parent, arm) = (region.parent, region.arm);
@@ -859,21 +868,22 @@ pub(super) fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow)
 }
 
 /// Whether a native host can shrink this text to its box.
-pub fn shrinks_one_line(p: &Plan, id: NodesId, fit: &BindingsRow) -> bool {
+pub fn shrinks_one_line(
+    p: &Plan,
+    id: NodesId,
+    fit: &BindingsRow,
+    leaf: impl Fn(NodesId) -> bool,
+) -> bool {
     let none = |fit: &str| fit.trim().eq_ignore_ascii_case("none");
-    fit.direct_text(p).is_some_and(none) || plain_line(p, id)
+    fit.direct_text(p).is_some_and(none) || plain_line(p, id, leaf)
 }
 
 /// A line of its own that never wraps. A paragraph with nested elements has several sizes, and a
 /// native control lays out its own text.
-pub fn plain_line(p: &Plan, id: NodesId) -> bool {
+pub fn plain_line(p: &Plan, id: NodesId, leaf: impl Fn(NodesId) -> bool) -> bool {
     use NodeType::{Control, Text, TextInput};
     let node = p.node(id);
     let white_space = styles(p, &node).filter(|(id, _)| *id == StyleId::WhiteSpace);
-    let nested = || {
-        p.nodes.iter().any(|child| child.parent == Some(id))
-            || mount_parents(p).any(|parent| parent == id)
-    };
     // The compiler expands a component inside a paragraph, so its text has the paragraph around it.
     let owned = || {
         enclosing(p, id).is_some_and(|at| {
@@ -887,7 +897,7 @@ pub fn plain_line(p: &Plan, id: NodesId) -> bool {
                 .is_some_and(|v| v.as_str() == Some("nowrap"))
         })
         && !node_bindings(p, &node).any(|b| b.is_prop(PropId::Markup))
-        && !nested()
+        && leaf(id)
         && !owned()
 }
 

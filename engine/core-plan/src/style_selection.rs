@@ -278,13 +278,17 @@ impl Links {
     }
 }
 
-pub fn selectable_group(p: &Plan, id: NodesId, b: &BindingsRow) -> bool {
+pub fn selectable_group(
+    p: &Plan,
+    id: NodesId,
+    b: &BindingsRow,
+    leaf: impl Fn(NodesId) -> bool,
+) -> bool {
     let node = p.node(id);
     selection_binding(p, b)
         && node.node_type == NodeType::View as u8
         && passive(p, &node)
-        && (p.nodes.iter().any(|n| n.parent == Some(id))
-            || crate::sites::mount_parents(p).any(|parent| parent == id))
+        && !leaf(id)
 }
 
 /// Explicit exclusions and inner groups stop traversal. A selectable

@@ -424,9 +424,6 @@ pub(crate) fn classify_and_compile(
         if exact_core_link::plan_uses_video(full) && !linked("exact/video", "video") {
             standalone("video_unsupported", "video playback");
         }
-        if exact_core_link::plan_uses_native_tab_bar(full) && !linked("exact/tab-bar", "tab-bar") {
-            standalone("tab_bar_unsupported", "UITabBarController support");
-        }
         let mut unsupported = |kind: &str, feature: &str| {
             let detail = format!(
                 "The host pack's {part} lacks {feature} support. Update the pack or build from source."
@@ -443,6 +440,10 @@ pub(crate) fn classify_and_compile(
                 || uses_any_prop(full, &[PropId::RespectsSystemMinimumLayoutMargins]))
         {
             unsupported("view_margins_unlinked", "UIKit margins");
+        }
+        let older = needs_link || host.engine != "interim";
+        if older && !host.native_tabs && exact_core_link::plan_uses_native_tab_bar(full) {
+            unsupported("tab_bar_unsupported", "UITabBarController");
         }
         if !host.system_bars && system_bars(full) {
             unsupported("system_bars_unlinked", "UIKit system bar");
@@ -694,9 +695,9 @@ fn classify_ios_key(key: &str, value: &serde_json::Value, reasons: &mut Vec<Nati
     let (kind, detail) = match key {
         "backgroundModes" if value.as_array().is_some_and(Vec::is_empty) => return,
         "webBrowser" if value == false => return,
-        "infoPlist" | "entitlements" => (
-            "raw_plist_or_entitlements_refused",
-            format!("raw `host.ios.{key}` dictionaries are refused"),
+        "entitlements" => (
+            "raw_entitlements_refused",
+            "raw `host.ios.entitlements` dictionaries are refused".into(),
         ),
         _ => (
             "manifest_native_binary",
@@ -723,8 +724,8 @@ fn classify_native_key(
             "world_unlinked",
             "build a standalone app on macOS to link the Rust game crates in `worlds`".into(),
         ),
-        "link" | "modules" | "launch" | "widgets" | "live_activities" | "shortcuts"
-        | "file_handlers" | "protocol_handlers" | "data" | "background_tasks"
+        "link" | "modules" | "launch" | "widgets" | "live_activities" | "protocol_handlers"
+        | "data" | "background_tasks"
             if list.is_some_and(Vec::is_empty) =>
         {
             return
@@ -821,18 +822,26 @@ fn module_link(
     {
         return false;
     }
-    reasons.iter().all(|r| match r.kind.as_str() {
-        "native_module_dir" => local && r.path.as_deref() == Some("modules"),
-        "manifest_native_binary" => match r.key.as_deref() {
-            Some("/grants" | "/protocol_handlers") => true,
+    let background = Some("/host/ios/backgroundModes");
+    reasons.iter().all(|r| {
+        module_supplies(r, local, app_code)
+            && (r.key.as_deref() != background
+                || local::ios_background_audio(manifest, packages.values().copied(), false)
+                    == Ok(true))
+    })
+}
+
+/// Whether a link with the module SDK can add what the template lacks. An SDK that cannot run
+/// `app.ts` adds a reason of its own.
+pub fn module_supplies(reason: &NativeReason, local: bool, app_code: bool) -> bool {
+    match reason.kind.as_str() {
+        "native_module_dir" => local && reason.path.as_deref() == Some("modules"),
+        "manifest_native_binary" => match reason.key.as_deref() {
+            Some("/grants" | "/protocol_handlers" | "/host/ios/backgroundModes") => true,
             Some("/apple" | "/config" | "/packages") => local,
-            Some("/host/ios/backgroundModes") => {
-                local::ios_background_audio(manifest, packages.values().copied(), false) == Ok(true)
-            }
             _ => false,
         },
         "native_views_unsupported" => local,
-        // An SDK that cannot run the code adds a reason of its own.
         "ibex_runtime_unlinked" | "app_data_source" => app_code,
         "surface_not_linked"
         | "associated_domains_unlinked"
@@ -840,7 +849,7 @@ fn module_link(
         | "clipboard_writer_unlinked"
         | "core_engine_unsupported" => true,
         _ => false,
-    })
+    }
 }
 
 pub fn unlinked_delivery(plan: &Plan) -> Option<(&'static str, &'static str)> {
@@ -1322,11 +1331,6 @@ pub fn container_nodes(plan: &Plan) -> impl Iterator<Item = NodesId> + '_ {
         .chain(exact_core_plan::mount_parents(plan))
 }
 
-pub fn leaf_test(plan: &Plan) -> impl Fn(NodesId) -> bool + '_ {
-    let parents = std::cell::LazyCell::new(|| container_nodes(plan).collect::<BTreeSet<_>>());
-    move |id| !parents.contains(&id)
-}
-
 // UIKit takes each run’s paragraph settings from the enclosing label.
 // Selection supports automatic hyphenation but takes over the baselines used for trimming.
 fn owns_paragraph(mounts: &Mounts, node: &NodesRow, style: StyleId) -> bool {
@@ -1369,6 +1373,7 @@ pub fn uikit_node_style<'p, 'plan>(
     site: NodesId,
     opt_outs: &'p StyleOptOuts<'plan, { u32::MAX }>,
     leaf: &'p dyn Fn(NodesId) -> bool,
+    hidden: &'p dyn Fn(NodesId) -> bool,
     anchored: &'p dyn Fn(NodesId) -> bool,
 ) -> impl FnMut(&BindingsRow, bool) -> (&'static str, bool) + use<'p, 'plan> {
     use exact_core_plan::presentation;
@@ -1402,11 +1407,10 @@ pub fn uikit_node_style<'p, 'plan>(
                 && leaf(site)
                 && owns_paragraph(mounts, &node, StyleId::TextBoxTrim))
             || opt_out(binding) == Some(true)
-            || exact_core_plan::selectable_group(plan, site, binding)
+            || exact_core_plan::selectable_group(plan, site, binding, leaf)
             || (exact_core_plan::selection_binding(plan, binding)
                 && exact_core_plan::selectable_text::<{ u32::MAX }>(plan, site, AdmissionHost::UIKit))
-            || (exact_core_plan::visibility::declaration(binding)
-                && opt_outs.mounts.hidden_content(site, leaf))
+            || (exact_core_plan::visibility::declaration(binding) && hidden(site))
             || (heading_only && has_heading(plan, &node));
         (name, carried)
     }
@@ -1415,11 +1419,13 @@ pub fn uikit_node_style<'p, 'plan>(
 pub fn uikit_style_refusals(plan: &Plan) -> Vec<(u32, &'static str)> {
     let mut index = ComponentCache::default();
     let opt_outs = StyleOptOuts::new(Mounts::new(plan, &mut index), AdmissionHost::UIKit);
-    let leaf = leaf_test(plan);
+    let leaf = exact_core_plan::leaf_test(plan);
+    let hidden = opt_outs.mounts.hidden_content(&leaf);
     let anchored = crate::popovers::anchored(&opt_outs.mounts, |_, _| false);
     uikit_style_nodes(plan, authored_vector_sites(plan))
         .flat_map(|(i, _, styles)| {
-            let mut style = uikit_node_style(NodesId(i as u32), &opt_outs, &leaf, &anchored);
+            let mut style =
+                uikit_node_style(NodesId(i as u32), &opt_outs, &leaf, &hidden, &anchored);
             styles.filter_map(move |b| {
                 let (name, carried) = style(&b, false);
                 (!carried).then_some((i as u32, name))
