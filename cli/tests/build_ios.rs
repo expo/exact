@@ -185,6 +185,43 @@ component App:
     let message = finding["message"].as_str().unwrap();
     assert!(message.contains("`moduleConfig` requires"), "{message}");
     assert!(!message.contains("this provider"), "{message}");
+
+    // The check says the same before the launch, and does not refuse the app. It names a style
+    // that only a standalone app presents in a warning of its own.
+    let mut linked = base.clone();
+    linked["data"] = serde_json::json!(["trip"]);
+    linked["link"] = serde_json::json!(["sqlite"]);
+    let balanced = source.replace("\"Read\"", "\"Read\" text-wrap-style=\"balance\"");
+    for (manifest, source, keys) in [
+        (&linked, source, &["`data`", "`sqlite`"][..]),
+        (&base, source, &[]),
+        (&base, &balanced, &[]),
+    ] {
+        fs::write(&file, manifest.to_string()).unwrap();
+        fs::write(app.join("app.contract"), source).unwrap();
+        let findings = |command: &mut Command| {
+            let output = command.output().unwrap();
+            let mut result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            result["findings"].take()
+        };
+        let mut check = Command::new(exact_bin());
+        let check = findings(check.current_dir(app).args(["check", "ios", "--json"]));
+        let check = check.as_array().unwrap();
+        assert!(
+            check.iter().all(|f| f["severity"] == "warning"),
+            "{check:?}"
+        );
+        let said = check
+            .iter()
+            .find(|f| f["fixes"].to_string().contains("exact-apple-tool"));
+        assert_eq!(said.is_some(), !keys.is_empty(), "{check:?}");
+        let Some(said) = said else { continue };
+        let dev = findings(dev_ios(app, "missing").arg("--once"));
+        assert_eq!(said["message"], dev[0]["message"]);
+        for key in keys {
+            assert!(said["message"].as_str().unwrap().contains(key), "{said}");
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
