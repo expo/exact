@@ -133,6 +133,9 @@ pub mod app_modules;
 pub struct SessionState<E: Engine> {
     #[cfg(feature = "app-modules")]
     modules: Option<app_modules::Pending<E::Capability>>,
+    /// The sends that ActivityKit has not answered.
+    #[cfg(any(exact_activities, all(test, not(exact_core_product))))]
+    activity_sends: Vec<E::Capability>,
     engine: Option<SessionLoader<E>>,
     error: String,
     // What a driver step holds of an exchange until a later step answers it.
@@ -204,6 +207,8 @@ impl<E: Engine> SessionState<E> {
             carried: BTreeMap::new(),
             #[cfg(feature = "app-modules")]
             modules: None,
+            #[cfg(any(exact_activities, all(test, not(exact_core_product))))]
+            activity_sends: Vec::new(),
             #[cfg(not(exact_core_no_std))]
             window_io: window::WindowIo::default(),
             #[cfg(not(exact_core_no_std))]
@@ -1089,13 +1094,13 @@ pub type CoreEngine = core_product::Interim;
 pub const ROUTES_LINKED: bool = cfg!(exact_apple_canvas) || core_product::ROUTES_LINKED;
 #[cfg(any(exact_activities, all(test, not(exact_core_product))))]
 mod activities;
+#[cfg(any(exact_page, all(test, not(exact_core_product))))]
+mod page;
 #[cfg(all(
     target_vendor = "apple",
     any(exact_widget_values, all(test, not(exact_core_product)))
 ))]
 mod widget_values;
-#[cfg(any(exact_page, all(test, not(exact_core_product))))]
-mod page;
 #[cfg(exact_host_appkit)]
 pub use core_product::PAGE_LINKED;
 

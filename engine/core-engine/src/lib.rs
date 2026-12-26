@@ -134,6 +134,10 @@ mod range_commits;
     any(not(exact_core_product), exact_text_ranges)
 ))]
 pub use range_commits::RangeCommit;
+#[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_activities)))]
+mod activity_sends;
+#[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_activities)))]
+pub use activity_sends::ActivitySend;
 #[cfg(not(exact_native))]
 mod publisher;
 mod refusal;

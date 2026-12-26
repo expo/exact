@@ -90,6 +90,9 @@ pub(super) struct WindowState {
         any(not(exact_core_product), exact_text_ranges)
     ))]
     pub(super) range_commits: Vec<Capability>,
+    /// The sends of Live Activities that a carrier would have taken.
+    #[cfg(exact_activities)]
+    pub(super) activity_sends: Vec<ActivitySend>,
     pub(super) points: Option<[f32; 2]>,
     pub(super) insets: [i32; 4],
     /// The host's body font, which the session's roots are styled at.
