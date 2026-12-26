@@ -27,7 +27,7 @@ impl CoreLayoutDriver {
             let Some(option) = self.nodes.find(&crate::slot_key(*child)) else {
                 continue;
             };
-            if option.kind == LayoutKind::View {
+            if option.kind == LayoutKind::Container {
                 self.collect_options(option, labels);
                 continue;
             }
