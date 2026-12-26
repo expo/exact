@@ -18,20 +18,21 @@ component App:
   view:
     main width="100%" height="100%" position="relative" navigationBack="back":
       for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}` navigationBar="auto" position="absolute" inset=0:
-          if e.name == "deck":
+        if e.name == "deck":
+          column navigationKey=`${e.id}` navigationBar="auto" position="absolute" inset=0:
             header:
               h2 "Kanji"
               row role="tablist":
                 button "Deck" role="tab" aria-selected=!cards press=showDeck
                 button "Cards" role="tab" aria-selected=cards press=showCards
               button "More" aria-haspopup="menu" popovertarget="more"
-              column id="more" popover="auto" role="menu":
-                button "Edit" role="menuitem" press=edit popovertarget="more" popovertargetaction="hide"
+            column id="more" popover="auto" role="menu":
+              button "Edit" press=edit popovertarget="more" popovertargetaction="hide"
             text `${cards ? "Cards" : "Deck"} panel, ${edits} edits`
             button "Open card" press=openCard min-height=72
             button "Freeze" press=freeze min-height=72
-          elif e.name == "card":
+        elif e.name == "card":
+          column navigationKey=`${e.id}` navigationBar="auto" position="absolute" inset=0:
             header:
               h2 "Card"
             text "Card page"
