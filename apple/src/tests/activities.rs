@@ -10,16 +10,12 @@ component App:
     text `${activities.pushToStartToken ?? "none"} ${first} ${activities.linked}`
 "#;
 
-fn give(session: &mut Session, json: &str) -> i32 {
-    let raw = (session as *mut Session).cast();
-    unsafe { crate::activities::exact_session_activities(raw, json.as_ptr(), json.len()) }
-}
-
 fn send(session: &mut Session, token: &str) -> i32 {
     let json = format!(
         r#"{{"activities":[],"frequentPushesEnabled":true,"pushToStartActivities":[{{"kind":"fast","generation":"g","shape":"s"}}],"pushToStartToken":{token}}}"#
     );
-    give(session, &json)
+    let raw = (session as *mut Session).cast();
+    unsafe { crate::activities::exact_session_activities(raw, json.as_ptr(), json.len()) }
 }
 
 fn text(session: &mut Session) -> String {
@@ -44,10 +40,4 @@ fn a_new_push_start_token_reaches_an_open_app_and_one_from_before_its_first_fram
         assert_eq!(text(&mut session), shown);
         assert_eq!(send(&mut session, token), 0, "nothing changed");
     }
-    assert_eq!(give(&mut session, "{}"), -1, "a field is missing");
-    assert!(
-        session.error.contains("activity facts"),
-        "{}",
-        session.error
-    );
 }

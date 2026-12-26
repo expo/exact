@@ -927,9 +927,11 @@ of the state type, with `null` for an absent one:
 }
 ```
 
-On other hosts, and in an iOS app that declares an origin collection, the
-token is absent and the list is empty. `exact dev` and a host pack do not
-read the token: run `exact build ios`. In `exact test`, give each field that
+On macOS, Android and Linux, and in an iOS app that declares an origin
+collection, the token is absent and the list is empty. Linux refuses an app
+that also calls a URL source, and Windows refuses `exactActivities()`.
+`exact dev` does not read the token, and a prebuilt host pack refuses the
+app: run `exact build ios`. In `exact test`, give each field that
 the app declares except `linked`:
 
 ```contract-test
