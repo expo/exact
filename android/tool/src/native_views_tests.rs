@@ -208,7 +208,10 @@ component App:
     // A view reads the arguments of a command by name, as strings.
     let select = body.split_once("\"meter-box.select\" -> {").unwrap().1;
     assert!(select.contains("val a0: String = args.text()"));
-    assert!(select.contains(r#""select", mapOf("key" to a0)).let {}"#), "{select}");
+    assert!(
+        select.contains(r#""select", mapOf("key" to a0)).let {}"#),
+        "{select}"
+    );
     let undo = body.split_once("\"meter-box.undo\" -> {").unwrap().1;
     assert!(undo.contains(r#""undo", mapOf()) as `Undone`"#), "{undo}");
     assert!(body.contains("`live`(context) { sample: String ->"));

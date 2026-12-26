@@ -934,14 +934,17 @@ for (const dev of [false, true]) test('a view command answers the mutation that 
     await page.goto(server.url.href);
     await press('Undo');
     await shows('answer', 'true 1');
-    // New props reach the view while it works on its answer. The answer still arrives.
+    // The view gets new props and is hidden while it works on its answer. The answer still arrives.
     await page.evaluate(() => { window.hold = true; });
     await press('Undo');
     await page.waitForFunction(() => window.finish);
     await press('Redraw');
     await page.waitForFunction(() => window.redrawn === 7);
+    const hide = hidden => page.locator('local-s3-ink-ink-canvas').first().evaluate((view, hidden) => { view.hidden = hidden; }, hidden);
+    await hide(true);
     await page.evaluate(() => { window.finish(); window.finish = null; window.hold = false; });
     await shows('answer', 'true 0');
+    await hide(false);
     // An empty canvas answers. It does not fail.
     await press('Undo');
     await shows('answer', 'false 0');
