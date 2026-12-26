@@ -31,8 +31,8 @@ pub(super) struct Shell {
     guarded: bool,
 }
 
-/// Hides a guarded page at any address but the one that the server decided for, until the browser
-/// has asked the guard, as `GUARDED_HEAD` does for the published page.
+/// Hides a guarded page at any address but the requested one, for which the server decided, until
+/// the browser has asked the guard. For the published page `GUARDED_HEAD` always does.
 fn hides_elsewhere(url: &str) -> String {
     let (_, hide) = crate::routes::requests::GUARDED_HEAD.split_at("<script>".len());
     let at = projection::escape(url);
@@ -155,14 +155,14 @@ impl Shell {
         recipe: &Recipe,
         settled: &DevStyleSnapshot,
         documents: &[(String, String)],
-        url: &str,
+        (requested, url): (&str, &str),
         answers: Answers,
     ) -> Result<Answer, Answer> {
         let page = recipe
             .page(settled, documents, self)
             .map_err(Answer::refused)?;
         let [title, metadata, markup, scripts] = &self.parts;
-        let hides = self.guarded.then(|| hides_elsewhere(url));
+        let hides = self.guarded.then(|| hides_elsewhere(requested));
         let html: [&str; 9] = [
             title,
             &recipe.title(&page),
@@ -190,14 +190,28 @@ pub(super) struct Answers {
     failure_reads: BTreeSet<usize>,
 }
 
-/// What the document says of `reply` if it gives a value ([`Answers::keep`]).
-pub(super) fn sent(reply: &Reply) -> serde_json::Value {
+/// What the document says of `reply` if it gives a value ([`Answers::keep`]). For a `keep`
+/// resource it adds the headers that decide whether the browser may store the answer.
+pub(super) fn sent(plan: &exact_plan::Plan, request: &Request, reply: &Reply) -> serde_json::Value {
     match reply {
         Reply::Response {
             status: status @ 200..=299,
             body,
-            ..
-        } => json!({"status": status, "body": String::from_utf8_lossy(body)}),
+            headers,
+        } => {
+            let mut sent = json!({"status": status, "body": String::from_utf8_lossy(body)});
+            let mut rows = plan.resources.iter();
+            if rows.any(|row| row.keep && plan.str(row.name) == request.target) {
+                for (key, header) in [("cc", "cache-control"), ("vary", "vary")] {
+                    let named = headers
+                        .iter()
+                        .filter(|(name, _)| name.eq_ignore_ascii_case(header));
+                    let values: Vec<_> = named.map(|(_, value)| value.as_str()).collect();
+                    sent[key] = json!(values.join(","));
+                }
+            }
+            sent
+        }
         Reply::Response { status, .. } => json!({"status": status}),
         Reply::Failed { kind, .. } => json!({"kind": format!("{kind:?}")}),
         Reply::Called(_) | Reply::Durable(_) => unreachable!("a request reads over HTTP"),

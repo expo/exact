@@ -180,8 +180,11 @@ fn a_document_gives_the_reason_of_a_failure_that_the_app_reads() {
     let sent = failed_stock(FIXTURE, (503, body), "Ask in the shop");
     assert_eq!(sent, json!({"status": 503}), "no view reads the reason");
     let long = "internal detail".repeat(LONG / 15 + 1);
-    let sent = failed_stock(&told, (503, &long), "error:");
-    assert_eq!(sent, json!({"status": 503, "code": "error", "reason": ""}));
+    let stock = json!({"left": 3, "why": long}).to_string();
+    for body in [long, stock] {
+        let sent = failed_stock(&told, (503, &body), "error:");
+        assert_eq!(sent, json!({"status": 503, "code": "error", "reason": ""}));
+    }
 }
 
 /// A guard that waits for an answer.
@@ -214,12 +217,22 @@ fn a_guarded_document_hides_itself_at_another_address() {
         true => (200, json!({"open": true, "note": ""}).to_string()),
         false => found(url),
     };
-    let page = render(&server(&guarded()), "/products/7", LIMITS, open);
-    let (head, body) = page.html.split_once("</head>").unwrap();
-    let (_, hides) = head.split_once("<script data-exact-at=\"").expect(head);
-    assert!(hides.starts_with("/products/7\">"), "{hides}");
-    assert!(!body.contains("s.opacity=0"));
-    let open = render(&server(FIXTURE), "/products/7", LIMITS, found);
+    let server = server(&guarded());
+    // The page that a parameter of somebody else comes with is the same one.
+    for url in ["/products/7", "/products/7?utm_source=a&b=%22c%22"] {
+        let page = render(&server, url, LIMITS, open);
+        let (head, body) = page.html.split_once("</head>").unwrap();
+        let (_, hides) = head.split_once("<script data-exact-at=\"").expect(head);
+        assert!(
+            hides.starts_with(&format!("{}\">", url.replace('&', "&amp;"))),
+            "{hides}"
+        );
+        assert!(!body.contains("s.opacity=0"));
+        assert!(data(&page.html)
+            .0
+            .contains("data-exact-url=\"/products/7\""));
+    }
+    let open = render(&self::server(FIXTURE), "/products/7", LIMITS, found);
     assert!(!open.html.contains("data-exact-at"));
 }
 
@@ -256,6 +269,38 @@ fn an_answer_that_a_guard_waits_for_is_in_the_document_at_any_length() {
         answers["2"]["https://shop.example/api/access/now"]["body"],
         note.to_string()
     );
+}
+
+/// The browser stores the answer of a `keep` resource, unless a header forbids it.
+#[test]
+fn a_document_gives_the_headers_that_decide_whether_an_answer_is_stored() {
+    let kept = replaced(&[(
+        "as shape Stock else empty()",
+        "as shape Stock else empty() keep",
+    )]);
+    let page = render_interactive(&server(&kept), "/products/7", LIMITS, |get| {
+        let header = |(name, value): (&str, &str)| (name.to_owned(), value.to_owned());
+        let headers = [
+            ("Cache-Control", "private"),
+            ("cache-control", "no-store"),
+            ("Vary", "Cookie"),
+            ("X-Trace", "internal detail"),
+        ];
+        Ok(Upstream {
+            status: 200,
+            headers: headers.map(header).to_vec(),
+            body: Cursor::new(answer(get.url).into_bytes()),
+        })
+    });
+    let page = page.expect("a request route");
+    let (_, answers) = data(&page.html);
+    assert_eq!(
+        answers["1"]["https://shop.example/api/stock/7"],
+        json!({"status": 200, "body": "{\"left\":3}", "cc": "private,no-store", "vary": "Cookie"})
+    );
+    let item = &answers["0"]["https://shop.example/api/product/7"];
+    assert!(item.get("cc").is_none() && item.get("vary").is_none());
+    assert!(!page.html.contains("internal detail"));
 }
 
 /// The metadata of the settled view stands where the published page has its own.
