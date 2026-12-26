@@ -457,7 +457,7 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, interactive: bool) ->
         Err(d) => return Policy::Refuse(d.message),
     };
     let mut selected = plan.selection();
-    selected.facts.route_arms = Some(crate::regions::selection(plan, &runner));
+    selected.facts.route_arms = Some(crate::regions::selection(plan, &runner)).into();
     if !interactive && crate::tx_opt::has_cold_interactive_handlers(&selected) {
         return Policy::Refuse("Serve the published shell for a page with event handlers".into());
     }
