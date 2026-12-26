@@ -134,7 +134,7 @@ fn a_suspended_app_ends_its_socket_once_on_return() -> exact_apple_tool::Result<
         }
     });
     let next = |seconds| hears.recv_timeout(Duration::from_secs(seconds));
-    let told = |at, price, ends| Ok((at, format!(r#"{{"price":{price},"ends":{ends}}}"#)));
+    let told = |at, price, ends| Ok((at, format!(r#"{{"ends":{ends},"price":{price}}}"#)));
 
     let mut device = Simulator::fresh_named("d2a-socket-apple")?;
     device.install(&product)?;
