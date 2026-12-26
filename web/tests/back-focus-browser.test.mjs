@@ -272,8 +272,9 @@ component App:
           const {ariaLabel, textContent} = document.activeElement;
           return ariaLabel ?? textContent;
         });
+        // Safari gives a link no focus when it is clicked, so the opener is opened with a key.
         const visit = async (link, path) => {
-          await click('link', link);
+          await page.getByRole('link', {name: link, exact: true}).press('Enter');
           await page.waitForFunction(path => location.pathname === path, path);
         };
         const leave = async (button, {before = async () => {}, at} = {}) => {
