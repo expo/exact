@@ -1,5 +1,5 @@
 //! Run an authored hostless test against an isolated session.
-use crate::api::{Answer, Commit, Op, Range, Recorded, TestOrientation, Until};
+use crate::api::{Answer, Commit, Op, Range, Recorded, TestOrientation, Unmeasured, Until};
 use crate::client::Client;
 use crate::startup::AppPlan;
 use crate::test_faults::Faults;
@@ -823,7 +823,17 @@ fn run_lines(
                         settle(client)?;
                         continue;
                     }
-                    Answer::TestPointerMount(Some(mount)) => drag::run(client, step, node, mount)?,
+                    Answer::TestPointerMount(Some(mount)) => {
+                        match drag::run(client, step, node, mount)? {
+                            Some(Unmeasured::Unknown(reason)) => {
+                                result.unknown =
+                                    Some((*span, format!("line {}: {reason}", span.line)));
+                                break;
+                            }
+                            Some(Unmeasured::Absent(why)) => Some(why),
+                            None => None,
+                        }
+                    }
                     Answer::TestPointerMount(None) => {
                         let reason =
                             format!("drag on {target:?} needs a host, explicit pointer handlers or a local view drag in views.test.json");
@@ -916,9 +926,17 @@ fn run_lines(
                     fail(format!("{label}: {why}"));
                 }
             }
-            Step::ExpectLayout { .. } => {
+            Step::ExpectLayout { span, .. } => {
                 let Answer::Layout(read) = call(client, Op::Layout(expect::measures(step)))? else {
                     return Err("the session did not return layout measurements".into());
+                };
+                let read = match read {
+                    Err(Unmeasured::Unknown(reason)) => {
+                        result.unknown = Some((*span, format!("line {}: {reason}", span.line)));
+                        break;
+                    }
+                    Err(Unmeasured::Absent(reason)) => Err(reason),
+                    Ok(values) => Ok(values),
                 };
                 expect::layout(step, read)?.into_iter().for_each(fail);
             }
