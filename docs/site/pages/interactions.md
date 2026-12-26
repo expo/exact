@@ -71,7 +71,7 @@ component Search:
       text (typing ? "Typing" : "Not typing")
 ```
 
-- The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. On iOS and Android only a text field sends them. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches a text field, and a `canvas` or box with `tabindex` and `keydown`.
+- The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. On iOS and Android only a text field sends them. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches a text field and the [canvases and boxes that take keys](#type-into-a-canvas).
 - On the web, iOS, macOS and Android, a field with `opacity=0` still takes focus and typing, so it can receive the keyboard for something you draw yourself. On iOS and Android a tap passes through it, so call `focus("id")` from the element behind it.
 - `maxlength` limits what a person can type or paste into an `input` or `textarea`, in UTF-16 code units. A server may count bytes instead: [set a third of its limit, or count them](contract.md#send-a-mutation). The web, iOS, Android, macOS, Linux and [terminal apps](platforms/terminal.md) cut a paste to fit and never keep half an emoji. Text that an input method composes is cut when it is committed. An action can still assign a longer value. Windows takes a limit from 1 to 4,096 and refuses a whole edit that does not fit. A field with `type="email" multiple` has no limit on iOS, Android or macOS.
 - The web, iOS, macOS and Linux accept [commands to select or replace text](contract-grammar.md#focus-and-selection). A field can report `selectionchange` on the web, iOS and macOS. The `select` event is web only. For text that arrives later, such as a transcript, [replace the range it was asked for](contract-grammar.md#replace-a-range-later).
@@ -172,8 +172,11 @@ Each software key calls `keydown` once, with the character, `Enter` or `Backspac
 
 A canvas does not show text while a person composes it, as in Japanese or Chinese, and has no selection or paste menu. The page hears only the finished characters. Use an `input` or a `textarea` for messages, names and any other text that people write in their own language.
 
+- `exact check` for the web and iOS refuses a `canvas` that nothing draws, such as the one above. Give it a `surface` from a [drawing module or a game](contract-grammar.md#media-and-embedded-content), or on iOS from the app's Rust data crate.
+- Linux and Windows refuse `tabindex`, so a canvas cannot take keys there, even with a `surface`. Use an `input` for typing.
+- On iOS, the canvas takes the focus only when the app's Rust data crate (`data/Cargo.toml`) draws it. The canvas of a game, or of a type under `surfaces` in `app.json`, passes `exact check ios`, but a tap or `focus("id")` does not give it the focus.
 - On the web, a phone opens its keyboard only for a field. `exact check web` warns about a canvas that asks for it. A hardware keyboard works.
-- On iOS and Android, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. It never opens the software keyboard, so it takes no `inputmode`.
+- On iOS and Android, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. On iOS, it must not have a `press` or `role="separator"`. It never opens the software keyboard, so it takes no `inputmode`.
 - On Android, Tab and Shift+Tab call `keydown` and then move the focus to the next text field or Material button, unless the action calls `preventDefault()`. A terminal that uses Tab needs that call. To reach another `canvas` or box with Tab, call `focus("id")` in the action. The arrow keys never move the focus away.
 - On Android, Back closes the software keyboard first and does not call `keydown`. The volume keys and other system keys do not call it either, and Android keeps every chord with Meta for itself. In a canvas that a game draws, the game gets each key first and `keydown` hears the ones that the game does not take.
 
@@ -574,6 +577,8 @@ On iOS, `scroll-behavior="smooth"` on a `scroll` animates changes to
 Motion apply the offset immediately. To reveal a mounted date by its id,
 call `scrollIntoView("week-2", block="nearest", inline="start", behavior="smooth")`.
 
+In a right-to-left layout, a sideways `scroll` starts at its right edge and continues to the left. `scrollLeft` is 0 at the start and counts down, as in a browser: `scrollLeft=(-240)` opens 240 pixels further on. A `scroll` action receives the same values. Content that arrives later leaves the reader in place.
+
 A browser scrolls a page that is taller than its window. On iOS, Android and macOS the page stays still, so put one that can grow in `scroll width="100%" height="100%":`. `exact check ios`, `android` or `macos` warns when a `for` can make a page taller than its window and nothing around it scrolls. Ignore the warning if the rows always fit the smallest window. A list that ends in `.slice(0, 5)`, or fewer, has no warning.
 
 A `scroll` element scrolls its content. Its `scroll` event calls an action with the horizontal and vertical offsets, and `scrollend` fires when scrolling stops. `scrollIntoView("id")` scrolls an element into view.
@@ -696,7 +701,7 @@ component App:
 - If the content loads later, the scroll moves to its end once the content is wider than the box. After that, new content leaves the reader where they are. If the content shrinks to fit the box and then outgrows it again, the scroll returns to its end.
 - The scroll must move sideways only, so write both `overflow-x="scroll"` and `overflow-y="hidden"`. For a vertical transcript, use a [virtualized list](#long-and-grouped-lists).
 - Leave out `scrollLeft` and `scrollTop`, which also say where the scroll opens. The compiler refuses either one beside `scroll-start` (`lower-scroll-start`).
-- In a right-to-left layout, only the web opens at the end. iOS, macOS and Android ignore `scroll-start` there, and `exact check` does not warn.
+- In a right-to-left layout the trailing edge is the left one, and the scroll opens there.
 - Linux and Windows refuse `scroll-start` on a `scroll`. For those hosts, leave it out and put the newest item first.
 
 ### Know when an element comes into view
@@ -1254,7 +1259,9 @@ The second button does the opposite. It fills its row, so the empty space betwee
 
 On the web, Exact sends `pointerdown`, `pointermove` and `pointerup` only for the primary pointer. With two fingers down, lifting the first ends the hold. The second finger doesn't take over. `e.isPrimary` is therefore true in these three handlers.
 
-Bind all three handlers on the same control for pointer capture on the web. The control keeps receiving moves and the release even if the pointer leaves its bounds. Save `e.pointerId` on `pointerdown` and handle only the moves and release that match it.
+An element with `pointerdown` and `pointerup` hears a press of the primary button and, once, the end of that press. On the web it hears the end wherever the pointer is by then, also when the browser cancels the press. These two handlers don't take the pointer: text inside can be selected, the controls inside keep their `press`, and the elements inside and around it hear the pointer too. To keep a press from the elements around this one, call `stopPropagation()` in the `pointerdown` action. On macOS, only the innermost element with a pointer handler hears a press.
+
+To make an element that can be dragged, bind `pointermove` on it as well. On the web, a drag begins when the pointer has moved more than four CSS pixels. From then on the element captures the pointer: it keeps receiving moves and the release outside its bounds, the other elements hear no moves, and the drag ends without a `press`. An element around it that heard the press still hears its end. Save `e.pointerId` on `pointerdown` and handle only the moves and release that match it.
 
 Use `pointerup` to clear the hold and `press` to activate the button. A tap sends `pointerup` followed by `press`. If the browser interrupts a captured touch, the button gets `pointerup` without `press`. In both cases, `e.buttons` is zero on `pointerup`.
 

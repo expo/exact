@@ -320,6 +320,14 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
             // guards that name two pages would otherwise take turns. The refusal signals the other
             // windows. After a signal sent or heard (`routeRefused`) they know, so a page that is
             // still refused sends no other.
+            //
+            // A refused tab that is known to be clean moves nobody. `routeClean` names those tabs
+            // and the first visit since which each is clean. A launch and a reset make every visit
+            // new. A tab stays clean while every turn refuses it and it holds only its own address.
+            // The browser's history can hold more than the page at which a document starts, so
+            // `sessionStorage` keeps the names for the browser tab, with the launch that they belong
+            // to. Whatever it does not name resets the router. Without any names, a document is a
+            // first visit only if the browser tab has no entry of an app yet.
             ("signals", refusals && reset),
             ("fences", reset),
             // A reading of the browser has arrived once its row carries a sequence number.

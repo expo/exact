@@ -132,6 +132,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         send_keys: plan.has_send_keys(),
         shared_derives: exact_core_eval::shares(plan),
         run_room: exact_core_plan::pads_runs(plan),
+        text_language: exact_core_plan::text_language(plan),
     }
 }
 
@@ -329,6 +330,9 @@ fn link_product<const EMIT: bool>(
     }
     if any || has("style.fit") {
         out.push_str(exact_plan::code_links::TEXT_FIT);
+    }
+    if reach == Reach::Development || exact_core_plan::text_language(p) {
+        out.push_str(exact_plan::code_links::TEXT_LANGUAGE);
     }
     let labels = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
     if labels && (reach == Reach::Development || exact_core_plan::pads_runs(p)) {
@@ -678,10 +682,10 @@ fn link_product<const EMIT: bool>(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
-            || (android || apple) && (plan_uses_element_scroll(p) || leaves_app)
+            || (android || apple)
+                && (plan_uses_element_scroll(p) || leaves_app || has("command.fastSeek"))
             || apple
                 && [
-                    "command.fastSeek",
                     "command.requestPictureInPicture",
                     "command.exitPictureInPicture",
                     "send.commitTextRange",

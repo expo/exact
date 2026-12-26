@@ -9,6 +9,7 @@ paths = [
     "android/hybrid/app/src/main/java/exact/android/PlatformHttpEngineBackend.kt",
     "android/hybrid/app/src/main/java/exact/android/ibex/AppHttp.kt",
     "android/hybrid/app/src/main/java/exact/android/ibex/AppUploadStub.kt",
+    "android/hybrid/app/src/main/java/exact/android/ibex/AppDownloadStub.kt",
     "android/hybrid/tests/jvm/AppHttpTest.kt",
     "android/hybrid/tests/jvm/app_http.rs",
     "android/hybrid/tests/jvm/tools.rs",

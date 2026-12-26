@@ -679,6 +679,27 @@ component App:
     }
 
     #[test]
+    fn the_buttons_share_one_table_of_component_arguments() {
+        let mut source = String::from(
+            r#"component App:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    column:
+"#,
+        );
+        for i in 0..20 {
+            source += &format!("      button \"Add {i}\" press=add\n      Label(value=`${{n}}`)\n");
+        }
+        source += "component Label(value: string):\n  view:\n    text value\n";
+        let compiled = contract::compile_inline(&source).unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        assert_eq!(super::sort(&plan).kept.len(), 20);
+        assert_eq!(plan.facts.publication_work.argument_tables.get(), 1);
+    }
+
+    #[test]
     fn a_button_that_uses_the_route_waits_for_the_script() {
         let source = r#"routes nav:
   tab home "/"

@@ -852,7 +852,9 @@ extension SessionView {
       return reuse({ $0 === surface }) { surface }
     }
     if isVideoSceneKind(node.kind) { return reuse(isMacVideoView) { makeMacVideoView(id) } }
-    if isWorldSceneKind(node.kind) { return reuse(isMacWorldView) { makeMacWorldView() } }
+    if isWorldSceneKind(node.kind) {
+      return reuse(isMacWorldView) { makeMacWorldView(id, snapshot) }
+    }
     let kind = SceneKind(rawValue: node.kind) ?? .box
     let wantedType: NSView.Type
     switch kind {
@@ -1270,6 +1272,5 @@ struct MacUpdateFonts {
 // An app whose tabs can be a sidebar links the concrete overload.
 @inline(__always) private func syncMacSidebar<T>(_: T, _: Snapshot, _: Revision) {}
 
-// An app with a heading links the concrete overloads.
-@inline(__always) private func headingRole<T>(_ role: T) -> T { role }
+// An app with a heading links the concrete overload.
 @inline(__always) private func headMacText<T>(_: T, _: Snapshot, _: UInt32) {}

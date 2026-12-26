@@ -105,6 +105,7 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
         35 => V::SafePadding(edges(input)?),
         36 => V::SafeAdjustment(short(input)?, edges(input)?.map(|e| e as i16)),
         37 => V::ControllerAdjustment(short(input)?, edges(input)?.map(|e| e as i16)),
+        38 if TEXT_LANGUAGE => V::Language(Language::new(bytes(input)?)),
         9 if byte(input)? == 1 => V::Calc(CalcExpr {
             length: i32_le(input)?,
             basis_points: i32_le(input)?,
@@ -227,6 +228,10 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
         }
         V::Rem(bits) => word(out, 26, bits),
         V::GridPlacement([a, b]) => pair(out, 27, a, b),
+        V::Language(language) => {
+            out.push(38);
+            out.extend_from_slice(&language.bytes());
+        }
     }
 }
 // The sorted inverse index follows the declarations. Each entry contains an

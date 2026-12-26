@@ -51,6 +51,54 @@ component Label
 }
 
 #[test]
+fn a_shared_body_drops_the_content_that_a_call_never_draws() {
+    use crate::Node;
+    // `Pass` hands its own content to `Closed`, so it draws none either.
+    let file = crate::parse(
+        r#"component App
+  view
+    Page()
+component Page
+  view
+    column
+      Open()
+        button "open" press=noop()
+      Closed()
+        button "closed" press=noop()
+      Pass()
+        button "pass" press=noop()
+component Open
+  slot
+  view
+    column
+      children
+component Closed
+  slot
+  view
+    text "Closed"
+component Pass
+  slot
+  view
+    Closed()
+      children
+"#,
+    )
+    .unwrap();
+    let compiled = ["Page", "Open", "Closed", "Pass"].map(String::from).into();
+    let (_, bodies, errors) =
+        super::expand_selective_sites(&file, &compiled, None, false, &Default::default());
+    assert!(errors.is_empty(), "{errors:?}");
+    let filled: Vec<_> = (bodies.iter().skip(1))
+        .flat_map(|c| Node::walk(&c.view))
+        .filter_map(|node| match node {
+            Node::Use { name, children, .. } if !children.is_empty() => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(filled, ["Open"]);
+}
+
+#[test]
 fn a_repeated_computed_prop_is_evaluated_once_per_binding() {
     let evaluations = range_calls(
         r#"component App

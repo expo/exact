@@ -177,7 +177,8 @@ pub(super) fn fits(
             && len.min <= maximum
             && matches!(expr, Expr::Call(name, _, _)
             if !shapes.fns.contains_key(name) && matches!(name.as_str(),
-                "concat" | "slice" | "map" | "filter" | "flat" | "range" | "split" | "sortBy"))
+                "concat" | "slice" | "map" | "filter" | "flat" | "range" | "split" | "graphemes"
+                | "sortBy"))
 }
 
 impl Ty {

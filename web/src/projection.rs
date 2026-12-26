@@ -225,13 +225,14 @@ pub(crate) fn project(
 pub(crate) fn project_plan<'p>(
     mut plan: Plan<'p>,
     runner: &'p DevStyleSnapshot,
-    sources: Option<(&'p contract::SourceMap, &Path)>,
+    sources: Option<(&'p contract::SourceMap, &'p Path)>,
     routes: &[(String, String)],
     census: &mut crate::census::Census,
     (live, turn_candidate): (bool, bool),
 ) -> Result<Page, Box<Diagnostic>> {
     let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(runner.plan());
     plan.idref_sources = sources.map(|(map, _)| map);
+    plan.places = plan.places.or(sources);
     plan.event_fields = sources.map(|(map, _)| map.event_fields());
     plan.expansions = plan
         .expansions

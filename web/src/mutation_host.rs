@@ -678,9 +678,9 @@ pub(super) fn route_turn(
     let blur = plan.facts.route_blur.get();
     let paint = pick(blur, "function routePaint(){patch(r,prepared);}");
     let hold = crate::output::hold_pages(plan);
-    if blur && (!local || !plan.timers.is_empty() || crate::web_persist::has_persisted_slots(plan))
-    {
-        // Only the enclosing turn can release requests, timers and persisted writes.
+    let kept = crate::web_persist::has_persisted_slots(plan) || crate::routes::refusable_tabs(plan);
+    if blur && (!local || !plan.timers.is_empty() || kept) {
+        // Only the enclosing turn can release requests, timers and stored values.
         // A successful blur supplies the timer keys and delays for the final view.
         let (outer, nested) = if plan.timers.is_empty() {
             ("", "")
@@ -836,7 +836,8 @@ pub(super) fn guarded_turn(plan: &Plan, forgets: bool) -> Checked<[(&'static str
     let part = crate::routes::codec::keeps_part(plan);
     let fence = guards && crate::routes::operations(plan).reset;
     let calls = crate::routes::fence_calls(plan);
-    let refused = fence && crate::routes::refusable_tabs(plan);
+    let tabs = crate::routes::refusable_tabs(plan);
+    let refused = fence && tabs;
     // A field can cancel an outer reset. Compare each tentative router
     // with the last published one before guards read its generation.
     let retained = if crate::routes::expanded(plan) {
@@ -848,7 +849,7 @@ pub(super) fn guarded_turn(plan: &Plan, forgets: bool) -> Checked<[(&'static str
     // A field takes back the reset of the turn around it, which has dropped the answers.
     let asks = !crate::resource::sources::guard_sources(plan).is_empty();
     let again = pick(asks, "if(saved.fence)routeAsk='now';");
-    enforce.push_if(fence, &format!("if(routeFenceNext){{const {{next}}=published||saved.navigation;if(nav.next<=next||{retained}){{{again}routeFenceNext=null;}}}}"));
+    enforce.push_if(fence, &format!("if(routeFenceNext&&published){{const {{next}}=published;if(nav.next<=next||{retained}){{{again}routeFenceNext=null;}}}}"));
     // The guards read the browser's facts of this turn.
     enforce.push_if(
         crate::resource::sources::guards_read(plan),
@@ -860,13 +861,14 @@ pub(super) fn guarded_turn(plan: &Plan, forgets: bool) -> Checked<[(&'static str
     enforce.push_if(guards, "routeGuardEnforce();");
     // A guard can refuse a tab and start a reset itself.
     enforce.push_if(forgets && fence, "saved.forget||=routeFenceNext;");
-    let code = |codes: [(bool, &str); 3]| codes.map(|(on, code)| pick(on, code)).concat();
+    let code = |codes: [(bool, &str); 4]| codes.map(|(on, code)| pick(on, code)).concat();
     Ok([
         ("/*guard.enforce*/", enforce),
         (
             "/*guard.commit*/",
             pick(calls, "if(saved.ended)routeFenceEnd();").to_owned()
-                + pick(forgets, "if(saved.forget)keptDrop();"),
+                + pick(forgets, "if(saved.forget)keptDrop();")
+                + pick(tabs, "routeCleanStore();"),
         ),
         (
             "/*guard.save*/",
@@ -874,6 +876,7 @@ pub(super) fn guarded_turn(plan: &Plan, forgets: bool) -> Checked<[(&'static str
                 (fence, "fence:routeFenceNext,"),
                 (calls, "calls:routeCalls,"),
                 (refused, "refused:routeRefused,"),
+                (tabs, "clean:routeClean,"),
             ]),
         ),
         (
@@ -882,6 +885,7 @@ pub(super) fn guarded_turn(plan: &Plan, forgets: bool) -> Checked<[(&'static str
                 (fence, "routeFenceNext=saved.fence;"),
                 (calls, "routeCalls=saved.calls;"),
                 (refused, "routeRefused=saved.refused;"),
+                (tabs, "routeClean=saved.clean;"),
             ]),
         ),
         (

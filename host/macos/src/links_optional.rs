@@ -13,7 +13,7 @@ use std::fmt::Write;
 
 pub(crate) fn emit_wheel_links(selected: &SelectedPlan, swift: &mut String) {
     swift_sources!(swift;
-        selected.scroll || selected.wheel || selected.history_swipe => [include_str!("../swift/WheelDelta.swift")];
+        selected.scroll || selected.wheel || selected.history_swipe || selected.surfaces => [include_str!("../swift/WheelDelta.swift")];
         selected.scroll => [include_str!("../swift/LineWheel.swift")]
     );
     swift_sources!(swift; selected.wheel => [r#"class MacTextBase: SceneBitmapView {
@@ -546,7 +546,7 @@ struct MacSectionHeaders {
         else "struct MacReveal { @inline(__always) func apply(_ host: SessionView, _ id: UInt32, _ kind: UInt32) {} }
 @inline(__always) func carryMacReveal(_: NSView, by _: CGFloat, _ move: () -> Void) { move() }
 ");
-    let results = selected.scroll && selected.reveal && selected.archive_plan.reveal_results;
+    let results = selected.scroll && selected.reveal && selected.reveal_following;
     swift_sources!(swift; results => [
         include_str!("../../../apple/scene/RevealResults.swift"),
         include_str!("../swift/RevealFollowing.swift")

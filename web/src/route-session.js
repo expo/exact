@@ -139,7 +139,6 @@ function routeFenceCommit(){
   /*asks{*/routeFenceWait(payload.w);/*}else{*//*}asks*/
   routeFenceNext=null;
   routeAuthGen=payload.g;
-  /*refusable-tabs{*/routeRefused=true;/*}else{*//*}refusable-tabs*/
   routeAfStore(payload);
   try{routeAfBc?.postMessage(payload);}catch{}
 }

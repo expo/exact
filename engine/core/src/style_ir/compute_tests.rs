@@ -119,8 +119,13 @@ fn bitmask_cascade_and_mount_memo_match_fresh_styles_and_invalidate() {
 fn linked_styles_keep_separate_wire_slots() {
     use StylePropId as P;
     assert_eq!(
-        (P::ORDER.0, P::OVERSCROLL_BEHAVIOR_Y.0, P::TEXT_FIT.0),
-        (101, 102, 103)
+        (
+            P::ORDER.0,
+            P::OVERSCROLL_BEHAVIOR_Y.0,
+            P::TEXT_FIT.0,
+            P::LANGUAGE.0
+        ),
+        (101, 102, 103, 104)
     );
     for (prop, value, enabled) in [
         (P::ORDER, StyleValue::Integer(1), cfg!(exact_item_order)),
@@ -134,6 +139,11 @@ fn linked_styles_keep_separate_wire_slots() {
             StyleValue::Factor(90_f32.to_bits()),
             cfg!(exact_text_fit),
         ),
+        (
+            P::LANGUAGE,
+            StyleValue::Language(Language::new(*b"zh-Hans\0\0\0\0")),
+            TEXT_LANGUAGE,
+        ),
     ] {
         let ir = StyleIr::compile(&[rule(prop, value)]);
         assert_eq!(ir.is_ok(), enabled);
@@ -143,6 +153,49 @@ fn linked_styles_keep_separate_wire_slots() {
                 ir.rules
             );
         }
+    }
+}
+
+#[cfg(exact_text_language)]
+#[test]
+fn removing_a_language_restores_the_inherited_one() {
+    use crate::layout_seam::{Constraints, LayoutKind};
+    let language = |tag: &[u8; 11]| StyleValue::Language(Language::new(*tag));
+    let (ja, zh) = (
+        language(b"ja\0\0\0\0\0\0\0\0\0"),
+        language(b"zh-Hans\0\0\0\0"),
+    );
+    let none = StyleValue::Language(Language::default());
+    let site = StyleSite::default();
+    let mut s = CoreSession::new(1);
+    s.set_layout_driver(Some(alloc::boxed::Box::new(
+        crate::layout_seam::tests::MockDriver::default(),
+    )));
+    let node = |t: &mut crate::Turn<'_>, parent, kind| {
+        t.layout_node("a", parent, kind, Constraints::default(), site.clone())
+    };
+    let (outer, inner, text, beside) = s
+        .turn(|t| {
+            let root = node(t, None, LayoutKind::Container)?;
+            let outer = node(t, Some(root), LayoutKind::Container)?;
+            let inner = node(t, Some(outer), LayoutKind::Container)?;
+            let text = node(t, Some(inner), LayoutKind::Text)?;
+            Ok((outer, inner, text, node(t, Some(root), LayoutKind::Text)?))
+        })
+        .unwrap();
+    for (id, value, read) in [
+        (outer, Some(ja), ja),
+        (inner, Some(zh), zh),
+        (inner, None, ja),
+        (inner, Some(none), none),
+        (inner, None, ja),
+        (outer, None, none),
+    ] {
+        let value = value.map(StyleOperand::Value);
+        s.turn(|t| t.set_style_value(id, StylePropId::LANGUAGE, value))
+            .unwrap();
+        let shown = |id| StyleValue::Language(s.computed_style(id).unwrap().typography().language);
+        assert_eq!((shown(text), shown(beside)), (read, none));
     }
 }
 
