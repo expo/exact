@@ -204,5 +204,8 @@ pub const FIRST_DAY: &str = "// first day of the week\n";
 /// Fixed products only keep a size apart from the style when a text can shrink to its box.
 pub const TEXT_FIT: &str = "// shrinking text\n";
 
+/// Fixed products only keep room beside a run when an element inside a paragraph has padding.
+pub const RUN_ROOM: &str = "// room beside runs\n";
+
 /// A plan with `setLocale` changes its language and keeps the choice.
 pub const LOCALE_CHOICE: &str = "// language choice\n";

@@ -1,0 +1,38 @@
+component App:
+  state presses = 0
+  action tap:
+    presses = presses + 1
+  action inspect(e: PointerEvent):
+    presses = e.characterRange?.start ?? 0
+  view:
+    column gap=12 padding=20 padding-top=80 align-items="flex-start" background-color="#ffffff" color="#000000" font-size=14 line-height="22px":
+      text testId="bare":
+        text "Run "
+        text "npm run check" font-family="monospace" font-size=13
+        text " now"
+      text testId="room" contextmenu=inspect:
+        text "Run "
+        Command(press=tap)
+        text " now"
+      text testId="wrapped" width=140:
+        text "Run "
+        Command(press=tap)
+        text " now"
+      text testId="cut" width=150 line-clamp=1 text-overflow="ellipsis" overflow="hidden":
+        text "Run "
+        Command(press=tap)
+        text " now"
+      text testId="outer":
+        text "👩‍💻 "
+        text padding-left=8 padding-right=4 background-color="#ff0000":
+          text "npm run " font-family="monospace" font-size=13 padding-left=2
+          text "check" font-family="monospace" font-size=13
+      column testId="group" user-select="text":
+        text testId="grouped":
+          text "Run "
+          Command(press=tap)
+          text " now"
+      text presses testId="presses"
+component Command(press: action()):
+  view:
+    text "npm run check" font-family="monospace" font-size=13 background-color="#ff0000" border-radius=4 padding-left=6 padding-right=10 role="button" press=press

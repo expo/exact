@@ -222,6 +222,10 @@ impl LayoutRow {
                     } else {
                         bounds.padding = route.map(i32::from);
                     }
+                    #[cfg(exact_run_room)]
+                    if self.room != [0; 2] {
+                        bounds.padding = [0, self.room[1], 0, self.room[0]];
+                    }
                     #[cfg(all(exact_native, exact_android_canvas))]
                     if matches!(self.kind, LayoutKind::Field | LayoutKind::TextArea) {
                         [bounds.top, _, bounds.overflow_bottom, _] = style.scroll_margins();
@@ -298,7 +302,7 @@ impl LayoutSeam {
         let ready = Shared(self.pool.put(StoredStyle::new(style, retained)?)?);
         self.edit(id, journal)?.style = ready;
         self.needs_flush = true;
-        self.sync_paragraph_runs(id, None, driver)
+        self.sync_paragraph_runs(id, None, journal, driver)
     }
 
     /// Share identical non-empty inline declarations between a repeated row and its peer.
@@ -961,8 +965,12 @@ impl Turn<'_> {
             // mounted so a later invalid instant can reveal it again.
             if row.formatted_time != reservation.is_some() {
                 s.layout.edit(id, &mut s.scratch.journal)?.formatted_time = reservation.is_some();
-                s.layout
-                    .sync_paragraph_runs(id, None, &mut s.layout_links.driver)?;
+                s.layout.sync_paragraph_runs(
+                    id,
+                    None,
+                    &mut s.scratch.journal,
+                    &mut s.layout_links.driver,
+                )?;
             }
             if let Some(driver) = s.layout_links.driver.as_mut() {
                 driver.set_text_reservation(id, reservation)?;
@@ -1138,8 +1146,12 @@ impl Turn<'_> {
                 if off == LayoutKind::ButtonBox {
                     s.layout.restyle(id, j, &mut s.layout_links.driver)?;
                 }
-                s.layout
-                    .sync_paragraph_runs(id, None, &mut s.layout_links.driver)?;
+                s.layout.sync_paragraph_runs(
+                    id,
+                    None,
+                    &mut s.scratch.journal,
+                    &mut s.layout_links.driver,
+                )?;
                 s.layout.needs_flush = true;
             }
             Ok(())

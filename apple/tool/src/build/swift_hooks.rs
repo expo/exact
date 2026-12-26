@@ -286,6 +286,7 @@ pub(super) struct SwiftHooks {
     pub atom_checks: bool,
     pub field_atom_checks: bool,
     pub atom_press_checks: bool,
+    pub run_checks: bool,
     pub growing_textarea: bool,
     pub markdown: bool,
     pub native_hints: bool,
@@ -528,6 +529,7 @@ impl SwiftHooks {
             atom_checks, "atoms", "AtomChecks";
             field_atom_checks, "field-atoms", "FieldAtomChecks";
             atom_press_checks, "press-atoms", "AtomPressChecks";
+            run_checks, "runs", "RunChecks";
             fields_acceptance, "fields", "FieldChecks";
             image_acceptance, "image", "ImageProductChecks";
             list_acceptance, "list", "ListChecks";

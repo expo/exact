@@ -534,6 +534,8 @@ fn build_at(
         sources.swift(hooks.field_atom_checks, "tool/tests/fields/FieldAtomChecks");
         hooks.atom_press_checks = simulator && app == "press-atoms" && own.config.atom_press;
         sources.swift(hooks.atom_press_checks, "tool/tests/fields/AtomPressChecks");
+        hooks.run_checks = simulator && app == "inline-runs" && enabled(exact_core_plan::pads_runs);
+        sources.swift(hooks.run_checks, "tool/tests/fields/RunChecks");
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),

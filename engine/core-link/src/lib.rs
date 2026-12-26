@@ -320,6 +320,10 @@ fn link_product<const EMIT: bool>(
     if module_development || has("style.fit") {
         out.push_str(exact_plan::code_links::TEXT_FIT);
     }
+    let labels = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
+    if labels && (module_development || exact_core_plan::pads_runs(p)) {
+        out.push_str(exact_plan::code_links::RUN_ROOM);
+    }
     if module_development || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
     }
