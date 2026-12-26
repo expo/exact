@@ -106,6 +106,8 @@ const VIDEO_PICTURE: bool = cfg!(any(
     exact_video_picture,
     not(any(exact_core_product, target_os = "android"))
 ));
+/// Whether a reveal can run an action with its result (LLP 1070.000 §1).
+const REVEAL_RESULTS: bool = cfg!(any(not(exact_core_product), exact_reveal_results));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
 
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
@@ -132,7 +134,7 @@ mod state;
 pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
-pub use mounts::{ancestor_nodes, ComponentCache, Mounts};
+pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
 pub use sites::literal_text;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, cuts_middle,
@@ -279,18 +281,22 @@ pub struct Decoder {
 }
 
 impl Decoder {
+    #[inline]
     pub const fn new(properties: u32, paged: bool) -> Self {
         Self::select(properties, paged, false, false)
     }
 
+    #[inline]
     pub const fn with_failures(properties: u32, paged: bool) -> Self {
         Self::select(properties, paged, true, false)
     }
 
+    #[inline]
     pub const fn with_timer_delays(properties: u32, paged: bool, failures: bool) -> Self {
         Self::select(properties, paged, failures, true)
     }
 
+    #[inline]
     const fn select(properties: u32, paged: bool, failures: bool, timer_delays: bool) -> Self {
         let tables = exact_plan::input::Tables {
             components: properties & DECODE_COMPONENTS != 0,
@@ -314,6 +320,7 @@ impl Decoder {
         }
     }
 
+    #[inline]
     pub const fn with_field_defaults(self) -> Self {
         #[cfg(exact_field_defaults)]
         {
@@ -333,6 +340,7 @@ impl Decoder {
         }
     }
 
+    #[inline]
     pub const fn with_functions(self) -> Self {
         #[cfg(exact_functions)]
         {
@@ -346,6 +354,7 @@ impl Decoder {
     }
 
     #[cfg_attr(not(exact_live_reads), allow(unused_mut))]
+    #[inline]
     pub const fn with_live_reads(mut self) -> Self {
         #[cfg(exact_live_reads)]
         {
@@ -356,6 +365,7 @@ impl Decoder {
     }
 
     #[cfg_attr(not(exact_timeouts), allow(unused_mut))]
+    #[inline]
     pub const fn with_timeouts(mut self) -> Self {
         #[cfg(exact_timeouts)]
         {
@@ -365,6 +375,7 @@ impl Decoder {
         self
     }
 
+    #[inline]
     pub const fn with_refusals(mut self) -> Self {
         self.tables.refusals = true;
         self.validate = self.tables.validator();
@@ -470,6 +481,15 @@ pub fn field_decorations(plan: &Plan) -> bool {
 /// Whether a text or a field supplies faces for its atoms, which need a reader on the host.
 pub fn atom_faces(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AtomFaces)
+}
+
+/// Whether a press on a pill runs an action.
+pub fn atom_press(plan: &Plan) -> bool {
+    atom_faces(plan)
+        && plan
+            .handlers
+            .iter()
+            .any(|h| h.event == exact_plan::EventKind::Atompress)
 }
 
 /// Whether a field supplies them, which draws and edits its atoms as pills.
@@ -771,6 +791,7 @@ impl Links {
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.compositionend"))
+                .or_else(|| metadata(support::ATOM_PRESS && apple && key == "handlers.event.atompress"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
                     "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror")))
@@ -789,6 +810,7 @@ impl Links {
                     "command.fastSeek" => apple && AUDIO_REPORTS,
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => apple && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
+                    "command.scrollIntoView.then" => apple && REVEAL_RESULTS,
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,

@@ -130,8 +130,8 @@ than the beta still needs that reason answered.
   The owner waiver of 2026-12-23 covers the arms of an `if` and the alternatives of a
   value in a view or a derive: a named target leaves out what it never shows. Target
   admission still covers both arms of an `if` in an action, a comparison passed as a
-  prop, and the images and packages of an arm that is left out. Web admission passes
-  over a `share` that only another host reaches.
+  prop, and the images and packages of an arm that is left out. Web, Android,
+  iOS and macOS admission pass over a `share` that only another host reaches.
 - **Verification-only syntax in ordinary app source** (`Id<T, carrier>`, `parseId`, `formatId`;
   LLP 1196). It stays opt-in until real apps show it earns its place (D6).
 - **A second primary authoring surface.** Contract is the primary surface (LLP 1207 D6).
@@ -158,9 +158,11 @@ than the beta still needs that reason answered.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
 
+- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back camera in its page and receive the codes in the picture on iOS, with the web, Android and macOS to follow. Decoding a still image, and the text and face detectors of `@exact/vision`, stay out.
+
 - **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
 
-- **`@exact/passkeys`** (LLP 1133.011, requested 2026-12-25). An app can register a passkey, sign in with it and derive a secret on iOS, macOS and the web, with Android to follow. Conditional sign-in, security keys and `largeBlob` stay out.
+- **`@exact/passkeys`** (LLP 1133.011, requested 2026-12-25). An app can register a passkey, sign in with it and derive a secret on iOS, macOS, Android 14 and the web. Conditional sign-in, security keys on Apple's systems, `largeBlob` and earlier Android stay out.
 
 - **`@exact/dictionary`** (LLP 1172.008.000 §3.7, under the owner's direction of 2026-12-23 to build requested features). Study cards can check for a definition and show it in the system dictionary on iOS and macOS.
 
@@ -180,9 +182,9 @@ than the beta still needs that reason answered.
   interactive sessions only.
 
 - **Authored web tests** (LLP 1172.025.000 §1.1). The owner waiver of
-  2026-12-23 covers browser tests with launch settings, stored values and
-  replies to HTTP requests and calls on one development publication per
-  file.
+  2026-12-23 covers browser tests with launch settings, stored values, replies
+  to HTTP requests and calls, the clock, reloads and checks of the app's state
+  on one development publication per file.
 
 - **Declared HTTP refusal codes** (LLP 1172.000 E16). The panel granted
   this beta waiver and renewed it on 2026-12-20, pending owner ratification.
@@ -352,12 +354,9 @@ than the beta still needs that reason answered.
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.
 
-- **Web layout transitions** (LLP 1172.012 E4). The owner waiver of
+- **Web exits and layout transitions** (LLP 1172.012 E4). The owner waiver of
   2026-12-23 releases finite web exits, including keyed rows, routed pages
-  and embedded views. The panel waiver pending owner ratification still
-  covers `-exact-layout-transition` on ordinary web elements. Layout changes
-  take effect immediately. The element remains a containing block for
-  absolutely positioned descendants. The waiver closes when playback lands.
+  and embedded views, and `-exact-layout-transition` on ordinary web elements.
 
 - **Web dialog backdrop colors** (LLP 1207 D8, LLP 1172.011 E6). The panel
   granted this waiver on 2026-12-19, pending owner ratification. A dialog
@@ -415,7 +414,8 @@ than the beta still needs that reason answered.
 
 - **Declared web SSE and selected Markdown replies** (2026-12-13, LLP 1016.000 and
   LLP 1264.002 D4). The project owner pulled declared streaming HTTP into beta.
-  The owner waiver of 2026-12-23 also covers declared web WebSocket streams.
+  The owner waiver of 2026-12-23 also covers declared web WebSocket streams, and
+  arguments, `with` values and `pointer` on both kinds.
   Keep ordinary app output unchanged. General actor streaming, CRDTs and
   rich-text editing keep their prior milestones.
 

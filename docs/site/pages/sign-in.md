@@ -63,7 +63,7 @@ An optional `web` entry adds sign-in on the web (see [Sign in on the web](#sign-
 
 `exactAccount()` is a source that the host answers with the signed-in account. Declare a record type with any of the fields `state`, `subject` and `error`, all strings, and read it with a resource:
 
-```contract
+```text
 type Account = {
   state: string,
   subject: string,
@@ -84,7 +84,7 @@ component Books:
 
 `exactSignIn()` and `exactSignOut()` are sources that an action sends into a mutation. The reply has any of the fields `ok`, `code`, `message` and `retryable`:
 
-```contract
+```text
 type AuthOutcome = {
   ok: bool,
   code: string,
@@ -105,7 +105,7 @@ On iOS and macOS, `exactSignIn()` opens the provider's sign-in page in a system 
 
 Both answer with a reply, whether they succeed or not. A sign-in that succeeds has `ok` true and the code `signed_in`, and a sign-out `signed_out`. One that does not has `ok` false, a code such as `access_denied` when the person cancels or `invalid_token_response` when the token endpoint's answer is not what Exact expects, a `message` to show, and `retryable`. The mutation holds an option until the first reply, so read it with `match`:
 
-```contract
+```text
 derive signInWhy = match signInAttempt { case some(r) => r.ok ? "" : r.message, case none => "" }
 ```
 
@@ -161,7 +161,7 @@ If the screens should not exist until someone signs in, make the sign-in a route
 
 With a single client, a source adds the access token to a request with a `{secret:<name>}` placeholder in a header:
 
-```contract
+```text
 type Profile = {
   name: string,
 }
@@ -267,7 +267,7 @@ PKCE and the bearer for UserInfo. It does not serve your resource APIs.
 
 On iOS and macOS, sign-in works only in an app whose collection keeps separate records for each account, with `partition account keep-sealed`. [Keep data on the device](data.md#keep-records-in-a-collection) covers collections. This app signs in, shows the account's name from the API above, and keeps each account's books apart:
 
-```contract
+```text
 type Book = {
   id: string,
   title: string,
@@ -548,4 +548,5 @@ Built-in sign-in needs no [standard package](../../@main/modules/PACKAGES.md).
 
 - On the web, `@exact/auth-session` opens a sign-in page in a popup. Native hosts refuse the package.
 - On the web, [`@exact/sign-in`](../../@main/modules/PACKAGES.md#exactsign-in) passes each configured client ID to the corresponding provider. Load the provider's browser SDK before calling `signInWithApple` or `signInWithGoogle`. Native hosts refuse the package.
-- Every host refuses `@exact/oauth` (`manifest-grant-scope-owed`) and `@exact/local-auth` (a biometric or passcode check).
+- Every host refuses `@exact/oauth` (`manifest-grant-scope-owed`).
+- On iOS, Android and macOS, [`@exact/local-auth`](../../@main/modules/PACKAGES.md#exactlocal-auth) asks for biometry or the device passcode. It shows that someone can unlock the device. It does not sign them in.

@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 19 standard packages, named `@exact/<name>`. Their
+Exact includes 20 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -25,12 +25,18 @@ On **iOS, Android, macOS and Linux**, Contract can call
 - Standalone iOS, macOS and Android apps without collections can read the
   device's details and follow its network with [`@exact/device`](#exactdevice).
   On iOS, the app must also omit Canvas drawers and `worlds`.
+- Standalone iOS, macOS and Android apps without collections can ask for
+  Face ID, a fingerprint or the device passcode with
+  [`@exact/local-auth`](#exactlocal-auth). On iOS, the app must also omit
+  Canvas drawers and `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
   can also record video with sound through [`@exact/media`](#exactmedia)
   and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
-- Standalone iOS and macOS apps without collections, and web apps, can use
-  [`@exact/passkeys`](#exactpasskeys). On iOS, the app must also omit
+- Standalone iOS apps without collections, Canvas drawers or `worlds` can
+  scan codes with the camera through [`@exact/barcode-scanner`](#exactbarcode-scanner).
+- Standalone iOS, macOS and Android apps without collections, and web apps,
+  can use [`@exact/passkeys`](#exactpasskeys). On iOS, the app must also omit
   Canvas drawers and `worlds`.
 - Standalone iOS and macOS apps without collections can use
   [`@exact/dictionary`](#exactdictionary). On iOS, the app must also omit
@@ -66,6 +72,7 @@ Check each package's entry for browser requirements.
 |---|---|---|
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync | Refused |
+| [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | Refused |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
 | [`@exact/dictionary`](#exactdictionary) | Look a word up in the system dictionary | Refused |
@@ -85,7 +92,8 @@ Check each package's entry for browser requirements.
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
 Contract imports operations, result shapes, the `Map` view from
-`@exact/maps`, the macOS `Browser` view from `@exact/webview`, the
+`@exact/maps`, the iOS `barcode-scanner` view from
+`@exact/barcode-scanner`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` stream from `@exact/media`, the `networkChanges` stream from
 `@exact/device` and, on the web, the `pushEvents` stream from
 `@exact/notifications`.
@@ -112,12 +120,12 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus` and `hasDefinition` |
-| Android | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal` and `cancelLocal` |
-| macOS | `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `translate`, `translationStatus` and `hasDefinition` |
+| iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus` and `hasDefinition` |
+| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal` and `cancelLocal` |
+| macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `translate`, `translationStatus` and `hasDefinition` |
 
 An operation that needs a press runs only from a Contract action. Importing
-one, such as `openBrowser`, `readText` or `pickMedia`, reports
+one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Streams and views also stay in Contract. On iOS,
 Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
 dismiss reminders there too. On iOS and macOS, start an audio recording
@@ -256,6 +264,82 @@ Android and the web exclude `enqueueTransfer` with
 `contract-module-target-unsupported`. On iOS, macOS, Linux and Windows
 the check reports `manifest-grant-scope-owed` because the manifest cannot
 scope a standard package grant to an origin.
+
+### `@exact/barcode-scanner`
+
+iOS only. `barcode-scanner` shows the picture of the back camera and
+reports the codes in it. Other targets refuse the package by name.
+
+In `app.json`, add the package and the grant, and say why the app uses the
+camera. iOS shows this text when it asks for permission.
+
+```json
+{
+  "app": { "id": "com.example.tickets", "name": "Tickets" },
+  "packages": ["@exact/barcode-scanner"],
+  "grants": ["media.camera"],
+  "apple": {
+    "permissions": {
+      "NSCameraUsageDescription": "Scan the code on a ticket."
+    }
+  }
+}
+```
+
+```contract
+use barcode-scanner, DetectedBarcode, ScannerRefusal from "@exact/barcode-scanner"
+
+component App:
+  state open = false
+  state lit = false
+  state status = "Scan a ticket"
+  action start:
+    open = true
+  action light:
+    lit = !lit
+  action found(code: DetectedBarcode):
+    status = code.rawValue
+    open = false
+  action refuse(refusal: ScannerRefusal):
+    status = refusal.message
+  view:
+    column gap=12:
+      barcode-scanner active=open torch=lit formats=["qr_code", "ean_13"] detect=found unavailable=refuse width="100%" height=320 border-radius=24
+      text status
+      button "Scan" press=start
+      button "Light" press=light
+```
+
+Give the view a width and height. The picture fills it and is cropped to fit.
+
+| Property | Value |
+|---|---|
+| `active` | `false` stops the camera. The default is `true`. The camera also stops while the view is not on screen. |
+| `formats` | The kinds of code to report. The default is all of them: `aztec`, `codabar`, `code_39`, `code_93`, `code_128`, `data_matrix`, `ean_8`, `ean_13`, `itf`, `pdf417`, `qr_code`, `upc_a` and `upc_e`. |
+| `torch` | `true` lights the torch while the camera runs. A device without one ignores it. |
+
+`detect` receives a `DetectedBarcode` for each new code. A code that stays in
+the picture is reported once. It is reported again after it was out of the
+picture for one second, or after the camera stopped and started. The fields
+have the names of the [Barcode Detection API](https://wicg.github.io/shape-detection-api/#detectedbarcode-section):
+
+| Field | Value |
+|---|---|
+| `rawValue` | The text of the code |
+| `format` | One of the names above |
+| `boundingBox` | `{ x, y, width, height }` |
+| `cornerPoints` | Points `{ x, y }`, clockwise from the top left corner of the code |
+
+Coordinates are CSS pixels from the top left corner of the view. An `ean_13`
+code that starts with `0` is also a UPC-A code. It arrives as `upc_a` with 12
+digits when `formats` includes `upc_a`, and otherwise as `ean_13`.
+
+The view asks for the camera when it is first active on screen. `unavailable`
+receives a `ScannerRefusal` when the camera cannot run. Its `message` can be
+shown to a person, and its `reason` is `denied` (no permission), `missing` (no
+back camera, as in the iOS simulator) or `failed` (the camera did not start or
+stopped). After `denied`, iOS does not ask again. The person can allow the
+camera in Settings. Offer a text field for the code in these cases.
 
 ### `@exact/clipboard`
 
@@ -483,15 +567,81 @@ Web only. Removes focus from a text field in the app.
 
 ### `@exact/local-auth`
 
-All six targets refuse the biometric and device passcode operations.
+Ask the person at the device for Face ID, a fingerprint or the device
+passcode on iOS, Android and macOS. The web, Linux and Windows refuse the
+package.
+
+Add `"@exact/local-auth"` to `packages` and `"local-auth"` to `grants` in
+`app.json`. Explain the request for each phone platform you ship. macOS needs
+no explanation there.
+
+```json
+{
+  "app": { "id": "com.example.wallet", "name": "Wallet" },
+  "packages": ["@exact/local-auth"],
+  "grants": ["local-auth"],
+  "apple": { "permissions": { "NSFaceIDUsageDescription": "Shows your recovery phrase." } },
+  "permissions": { "android.permission.USE_BIOMETRIC": "Shows your recovery phrase." }
+}
+```
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `canAuthenticate` | none | `LocalAuthCapabilities` | `local-auth` |
-| `authenticate` | `reason: string` | `bool` | `local-auth` |
+| `authenticate` | `reason: string` | `LocalAuthResult` | `local-auth` |
 
-`LocalAuthCapabilities` is `{ biometry: string, canProtectSecrets: bool }`,
-where `biometry` is `"none"`, `"weak-class2"` or `"strong-class3"`.
+Call `authenticate` from a press. The system shows `reason`, which can take up
+to 256 bytes. If the person cannot use biometry, the system offers the device
+passcode.
+
+```contract
+use authenticate, LocalAuthResult from "@exact/local-auth"
+component App:
+  mutation result as shape LocalAuthResult
+  derive status = match result { case some(r) => r.status, case none => "locked" }
+  action unlock:
+    send result = authenticate(reason="Show your recovery phrase")
+  view:
+    column:
+      button "Show recovery phrase" press=unlock
+      if status == "authenticated":
+        text "correct horse battery staple"
+      elif status == "unavailable":
+        text "Set a passcode on this device first."
+```
+
+`LocalAuthResult` is `{ status: string, method?: string }`. Every way the
+prompt can end is an answer, not an error.
+
+| `status` | Meaning |
+|---|---|
+| `"authenticated"` | The person passed. |
+| `"cancelled"` | The person or the system closed the prompt. |
+| `"locked-out"` | Too many attempts failed. The person must wait or unlock the device with its passcode. |
+| `"unavailable"` | The device has no passcode, or cannot ask now. |
+| `"failed"` | The attempt ended for another reason. |
+
+`method` is `"biometry"` or `"passcode"` on Android 11 and later. Other
+systems do not say which one the person used, so it is absent there. A call
+fails if the reason is blank, no press started it or a prompt is already open.
+On iOS and Android, a prompt closes when the screen with the pressed button
+goes away. The call then has no answer, so nothing unlocks.
+
+`LocalAuthCapabilities` is `{ available: bool, biometry: string }`.
+`available` is false on a device without a passcode. `biometry` is `"none"`,
+`"weak-class2"` or `"strong-class3"` and describes what the person has set up
+and lets this app use. Apple devices report `"strong-class3"`. On Android,
+`"weak-class2"` includes face unlock that Android does not trust with keys,
+and Android 10 reports it for all biometry. From Android 11, the prompt asks a
+person with only weak biometry for the passcode. Reading the capabilities
+shows nothing and needs no press.
+
+A pass shows that someone could unlock this device just now. It does not tell
+a server who they are, so keep your [sign-in](../docs/site/pages/sign-in.md).
+It does not encrypt anything either: code that skips the check can still read
+what the app stored. To protect a key, keep it in the Keychain or the Android
+Keystore under a rule that asks for the person on every read, from an
+[app-owned module](AUTHORING.md).
 
 ### `@exact/local-server`
 
@@ -1035,12 +1185,12 @@ to an origin. For an app that signs in to its own backend, see the
 ### `@exact/passkeys`
 
 Create a passkey for an account on your server, and sign in with it.
-Standalone iOS and macOS apps and the web can use this package. `exact check`
-refuses it for other targets.
+Standalone iOS, macOS and Android apps and the web can use this package.
+`exact check` refuses it for other targets.
 
 For iOS and macOS, set `passkeys.rpId` to the domain that the passkeys belong
-to. WebAuthn calls it the relying party ID. On the web, passkeys belong to the
-domain of the page.
+to. WebAuthn calls it the relying party ID. Android and the web need no
+setting.
 
 ```json
 {
@@ -1071,15 +1221,16 @@ nothing.
 | `status` | Meaning |
 |---|---|
 | `"completed"` | `credential` holds the response for the server. |
-| `"cancelled"` | The person closed the sheet, or the device has no passkey for the account. Apple and browsers do not tell the two apart. |
-| `"missing"` | The device has no passkey for the account. Apple's systems and browsers answer `"cancelled"` instead. |
+| `"cancelled"` | The person closed the sheet. Apple's systems and browsers also answer this when the device has no passkey for the account. |
+| `"missing"` | Android has no passkey for the account. It can offer one from another device first, and closing that sheet is `"cancelled"`. |
 | `"exists"` | A passkey in `excludeCredentials` is already on this device. Before iOS 17.4 the system does not check this list. |
 | `"unsupported"` | This app or device cannot make a passkey that fits the options. |
 | `"refused"` | The system refused the app, most often because the domain does not name it, or the browser refused the page's domain. `message` says why. |
 
 These outcomes are replies, so the mutation succeeds. Options that the
 package cannot read fail the call. In Contract, the code is
-`invalidArgument` on iOS and macOS and `refused` on the web.
+`invalidArgument` on iOS and macOS, `error` on Android and `refused` on the
+web.
 
 `create` and `get` need a press and show the system's sheet. Load the
 options before the press, so that the button can pass them on. Load new ones
@@ -1123,28 +1274,28 @@ Here the server answers `{"options": "…"}` with the library's options as
 JSON text in the string. It receives `{"credential": "…"}` and parses that
 string before it calls the library.
 
-On iOS and macOS, options need `rp.id` for `create` and `rpId` for `get`,
-because an app has no page address to take them from. Apple's passkeys use
-ES256 (`-7`). The package does not use security keys there, so `create`
-answers `"unsupported"` for `authenticatorAttachment: "cross-platform"` or
-when `pubKeyCredParams` leaves out ES256. On the web, the browser decides
-which authenticators it offers.
+In an app, options need `rp.id` for `create` and `rpId` for `get`, because an
+app has no page address to take them from. Apple's passkeys use ES256 (`-7`).
+The package does not use security keys on iOS and macOS, so `create` answers
+`"unsupported"` for `authenticatorAttachment: "cross-platform"` or when
+`pubKeyCredParams` leaves out ES256. On Android and the web, the password
+manager or the browser decides which authenticators it offers.
 
 #### Derive a secret from a passkey
 
 Add the WebAuthn
 [`prf` extension](https://www.w3.org/TR/webauthn-3/#prf-extension) to the
 options to derive 32 bytes that only this passkey can produce, such as a key
-that encrypts the person's notes. This needs iOS 18, macOS 15 or a browser
-that [supports `prf`](https://developer.mozilla.org/en-US/docs/Web/API/Web_Authentication_API/WebAuthn_extensions#browser_compatibility).
+that encrypts the person's notes. This needs iOS 18, macOS 15, or a browser
+or Android password manager that [supports `prf`](https://developer.mozilla.org/en-US/docs/Web/API/Web_Authentication_API/WebAuthn_extensions#browser_compatibility).
 
 ```json
 { "extensions": { "prf": { "eval": { "first": "bm90ZXMta2V5LXYx" } } } }
 ```
 
-`result.prf` is `{ enabled, first?, second? }`. `enabled` is false on an older
-system or browser, or for a passkey that cannot derive values. `first` and `second` are
-base64url. They stand beside `credential` and not inside it, because
+`result.prf` is `{ enabled, first?, second? }`. `enabled` is false when the
+system, browser, password manager or passkey cannot derive values. `first` and
+`second` are base64url. They stand beside `credential` and not inside it, because
 `credential` goes to your server and the derived values must not
 ([WebAuthn 10.1.4](https://www.w3.org/TR/webauthn-3/#prf-extension)). Some
 devices derive values only in `get`, so call it if `create` answers `enabled`
@@ -1158,7 +1309,8 @@ The web needs no file. Serve the app over HTTPS from the domain in `rp.id`, or
 from a subdomain of it, so that a passkey made in the iOS app also works on
 the site. For development, open the page at `localhost` and use `localhost` as
 the ID, because an IP address cannot own passkeys. `isSupported` answers false
-before Chrome 129, Firefox 119 and Safari 18.4, and on a page without HTTPS.
+before Chrome 129, Firefox 119 and Safari 18.4, and on any other page without
+HTTPS.
 
 For iOS and macOS, serve this file at
 `https://example.com/.well-known/apple-app-site-association` with your team
@@ -1182,6 +1334,34 @@ A Mac app needs a provisioning profile for this entitlement. Run
 entitlements file that the build writes beside the app. Without the
 entitlement, as in `exact dev macos`, `isSupported` answers false and the
 other operations answer `"unsupported"`.
+
+For Android, serve this file at
+`https://example.com/.well-known/assetlinks.json` with your app ID and the
+[SHA-256 fingerprint](https://developer.android.com/training/app-links/configure-assetlinks#declare-website)
+of the certificate that signs the app. For an app from Google Play, that is
+the app signing key in the Play Console. Add the fingerprint of your debug
+key to try a development build. If Android cannot match the app with this
+file, the answer is `"refused"` and `message` says that the request cannot be
+validated.
+
+```json
+[{
+  "relation": ["delegate_permission/common.get_login_creds"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "com.example.notes",
+    "sha256_cert_fingerprints": ["14:6D:E9:…:44:E5"]
+  }
+}]
+```
+
+An answer from Android names the app and not your site as its origin. Let the
+server also accept `android:apk-key-hash:` followed by
+[the 32 bytes of the same fingerprint in base64url, without padding](https://developer.android.com/identity/passkeys/create-passkeys#verify).
+
+Android needs version 14 or later and a password manager that keeps passkeys.
+Before Android 14, `isSupported` answers false and the other operations answer
+`"unsupported"`. `create` also answers that without a password manager.
 
 ### `@exact/photos`
 
