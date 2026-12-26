@@ -821,10 +821,14 @@ component App:
     let refusal = |source: &str, target: &str| {
         app.write("app.contract", source);
         let mut session = contract::CompileSession::default();
-        match session.check_target(&path, Some(target), &mut Default::default()) {
-            Ok(_) => String::new(),
-            Err(errors) => errors[0].to_string(),
-        }
+        let checked = session.check_target(&path, Some(target), &mut Default::default());
+        let checked = checked.and_then(|app| {
+            let contract::PortCompiled::Ordinary(plan, map) = app else {
+                unreachable!("the app has no port");
+            };
+            contract::check_plan_target(&plan, target, Some(&map), &path)
+        });
+        checked.map_or_else(|errors| errors[0].to_string(), |()| String::new())
     };
     for target in ["ios", "macos", "web"] {
         assert_eq!(refusal(source, target), "", "{target}");

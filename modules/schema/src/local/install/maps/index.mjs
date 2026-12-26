@@ -280,6 +280,7 @@ class MapView {
       const visibility = covered ? 'hidden' : '';
       const { style } = pin.getElement();
       if (style.visibility !== visibility) style.visibility = visibility;
+      if (covered) pin.getElement().blur();
     });
   };
 
@@ -299,23 +300,23 @@ class MapView {
         this.markers.delete(id);
       }
     }
-    for (const [id, { point, label, title, image, src, anchor: end, offsetX = 0, offsetY = 0, collisionPriority }] of pins) {
-      const anchor = src && end === 'bottom' ? end : 'center';
+    for (const [id, { point, label, title, image, src, anchor, offsetX, offsetY, collisionPriority }] of pins) {
+      const offset = [offsetX ?? 0, offsetY ?? 0];
       let pin = this.markers.get(id);
-      if (!pin || pin.anchor !== anchor) {
-        const button = pin?.getElement() ?? this.host.ownerDocument.createElement('button');
+      if (!pin) {
+        const button = this.host.ownerDocument.createElement('button');
         button.type = 'button';
         button.onclick = () => this.events.emit('markerpress', id);
-        // A marker keeps its anchor for life. The button and its focus move to the next one.
-        const next = new maplibre.Marker({ element: button, anchor }).setLngLat(point).addTo(this.map);
-        next.anchor = anchor;
-        this.markers.set(id, pin = next);
+        pin = new maplibre.Marker({ element: button }).setLngLat(point).addTo(this.map);
+        this.markers.set(id, pin);
       } else if (!same(pin.getLngLat().toArray(), point)) pin.setLngLat(point);
-      if (!same(pin.offset, [offsetX, offsetY])) pin.setOffset(pin.offset = [offsetX, offsetY]);
+      if (!same(pin.offset, offset)) pin.setOffset(pin.offset = offset);
       pin.priority = collisionPriority ?? Infinity;
       const button = pin.getElement();
       const text = label.trim() || id;
       const picture = button.querySelector('img');
+      // MapLibre centers the button on the place and cannot change that later.
+      button.style.translate = src && anchor === 'bottom' ? '0 -50%' : '';
       if (src) {
         const shown = picture ?? this.host.ownerDocument.createElement('img');
         const scale = /@([23])x\.\w+$/.exec(image)?.[1] ?? 1;

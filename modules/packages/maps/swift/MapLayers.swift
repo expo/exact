@@ -232,7 +232,8 @@ final class MapSurface: MapCamera {
     // MapKit hides a view that one with a higher priority covers, and never a required one.
     view.displayPriority =
       item.collisionPriority.map { .init(Float($0)) } ?? .required
-    let name = item.title ?? item.caption
+    let title = item.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let name = title.isEmpty ? item.caption : title
     #if os(macOS)
       view.setAccessibilityLabel(name)
     #else

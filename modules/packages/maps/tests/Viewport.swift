@@ -57,6 +57,13 @@ import enum ExactModules.ModuleCallError
   wait(#line) {
     !shown.isHidden && camera.annotations.allSatisfy { camera.view(for: $0)?.isHidden == false }
   }
+
+  // The session hands every prop over as text.
+  try map.setProps([
+    "center": "{\"latitude\":\(center.latitude),\"longitude\":\(center.longitude)}",
+    "zoom": "\(zoom)", "mapType": "hybrid",
+  ])
+  precondition(camera.preferredConfiguration is MKHybridMapConfiguration)
 }
 
 @main struct Viewport {

@@ -392,7 +392,7 @@ export default {
     remove() { this.container.remove() }
   },
   Marker: class {
-    constructor({element, anchor}) { this.button = element; this.edge = anchor }
+    constructor({element}) { this.button = element }
     getElement() { return this.button }
     getLngLat() { return {toArray: () => this.point} }
     setLngLat(point) { this.point = point; return this }
@@ -1079,6 +1079,7 @@ test('an unused preview adds no layers to the published camera', () => {
   const camera = asset(resolve(temp, 'camera-site'));
   const full = asset(placesSite);
   expect(camera).toContain('MapRegion');
+  expect(camera + full).not.toContain('mapType');
   for (const token of ['MapPolyline', 'MapMarker', 'markerpress', 'Give each overlay', 'collisionPriority', 'assets/']) {
     expect(full).toContain(token);
     expect(camera.includes(token)).toBe(false);
@@ -1215,9 +1216,9 @@ test('standard map draws packaged pictures and changes one in place', async () =
     const {width, height} = shop.getBoundingClientRect();
     shop.focus();
     shop.click();
-    return {width, height, name: shop.ariaLabel, alt: image.alt};
+    return {width, height, lifted: getComputedStyle(shop).translate, name: shop.ariaLabel, alt: image.alt};
   })()`);
-  expect(drawn).toEqual({width: 32, height: 48, name: 'Café', alt: ''});
+  expect(drawn).toEqual({width: 32, height: 48, lifted: '0px -50%', name: 'Café', alt: ''});
   await fixtureReady({ evaluate }, 'chosen picture', "document.body.innerText.includes('cafe') && image.src !== before");
   expect(await evaluate('shop.isConnected && shop.firstChild === image && shop.getRootNode().activeElement === shop')).toBe(true);
 });
@@ -1232,15 +1233,19 @@ test('standard map hides a covered marker until there is room', async () => {
       {id: 'station', coordinate, label: 'Central Station', collisionPriority: 1, ...more},
       {id: 'flat', coordinate, label: '$249'}]});
     const emitted = [];
-    const view = new View({element: document.body, props: props(), implementation: {styleUrl: '/style.json'},
+    const view = new View({element: document.body, props: props(), implementation: {styleUrl: '/style.json', images: {'assets/shop.png': '/shop.png'}},
       events: {emit: (...args) => emitted.push(args)}});
+    const root = view.host.shadowRoot;
     const [station, price] = ['station', 'flat'].map(id => view.markers.get(id).getElement());
     const seen = () => [station, price].map(button => getComputedStyle(button).visibility);
     const states = [seen()];
     view.setProps(props({offsetX: 300}));
     states.push(seen());
+    station.focus();
+    const focused = [root.activeElement === station];
     view.setProps(props({collisionPriority: 2}));
     states.push(seen());
+    focused.push(root.activeElement === station);
     station.style.left = '300px';
     view.map.render();
     states.push(seen());
@@ -1248,13 +1253,24 @@ test('standard map hides a covered marker until there is room', async () => {
     view.map.render();
     view.setProps(props({collisionPriority: undefined}));
     states.push(seen());
+    const first = view.markers.get('station');
+    const look = () => [station.childElementCount, station.textContent, station.style.translate];
+    const looks = [];
+    for (const image of ['assets/shop.png', undefined]) {
+      view.setProps(props({collisionPriority: undefined, image, anchor: 'bottom'}));
+      looks.push(look());
+    }
+    const kept = view.markers.get('station') === first && station.isConnected;
     view.setProps(props({collisionPriority: 1000}));
     view.setProps(props({image: 'assets/none.png'}));
     view.destroy();
-    return {states, emitted: emitted.map(([name, why]) => name + ': ' + why.slice(0, 26))};
+    return {states, focused, looks, kept, emitted: emitted.map(([name, why]) => name + ': ' + why.slice(0, 26))};
   })()`);
   const [both, one] = [['visible', 'visible'], ['hidden', 'visible']];
   expect(result.states).toEqual([one, both, one, both, both]);
+  expect(result.focused).toEqual([true, false]);
+  expect(result.looks).toEqual([[1, '', '0px -50%'], [0, 'Central Station', '']]);
+  expect(result.kept).toBe(true);
   expect(result.emitted).toEqual(['unavailable: Use a collisionPriority fr', 'unavailable: Add assets/none.png to the']);
 });
 

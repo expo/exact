@@ -614,6 +614,16 @@ fn analyze_flow_range(
                     });
                     next_idx = Some(cb_end);
                 }
+                // Each pair is a name and its value.
+                Opcode::NativeProps => {
+                    let mut merged = AssetFlow::default();
+                    for _ in 0..a0 as usize {
+                        merged.extend_from(&stack.pop().unwrap_or_default());
+                        stack.pop();
+                    }
+                    merged.clear_url_flags();
+                    stack.push(merged);
+                }
                 Opcode::Call => {
                     let Some(f) = Stdlib::from_wire(a0 as u8) else {
                         stack.push(AssetFlow::default());
