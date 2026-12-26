@@ -17,6 +17,7 @@ plan_answers \
     --has-color-scheme \
     --has-colour-roles \
     --has-composition-end \
+    --has-context-menus \
     --has-date-picker \
     --has-dialogs \
     --has-field-commands \
@@ -97,6 +98,7 @@ read -r \
     has_color_scheme \
     has_colour_roles \
     has_composition \
+    has_context \
     has_date_picker \
     has_dialogs \
     has_field_commands \

@@ -24,6 +24,7 @@ mod build_warnings;
 mod button_migration;
 mod button_role;
 mod calls;
+mod child_looks;
 mod child_state_lifetime;
 mod class_choice;
 mod clock_timeline;

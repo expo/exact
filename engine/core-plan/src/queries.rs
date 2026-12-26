@@ -150,18 +150,34 @@ pub fn direct_dialog_commands_required(plan: &Plan) -> bool {
         })
 }
 
+/// Whether the text of a binding can pass `test`. A computed text can.
+fn may_be(plan: &Plan, b: &exact_plan::BindingsRow, test: &dyn Fn(&str) -> bool) -> bool {
+    if let Some(word) = b.direct_text(plan) {
+        return test(word);
+    }
+    let mut found = false;
+    !crate::closed_string_words(plan, b, |s| found |= test(s)) || found
+}
+
+/// Whether `id` can name an `input type="search"`.
+pub(crate) fn names_search(plan: &Plan, id: &str) -> bool {
+    plan.nodes.iter().any(|node| {
+        let has = |prop, test: &dyn Fn(&str) -> bool| {
+            crate::sites::node_bindings(plan, &node)
+                .any(|b| b.is_prop(prop) && may_be(plan, &b, test))
+        };
+        node.node_type == crate::vocab::NodeType::TextInput as u8
+            && has(PropId::Type, &|s| s.eq_ignore_ascii_case("search"))
+            && has(PropId::Id, &|s| s == id)
+    })
+}
+
 /// Back can invoke a dialog without a host button press.
 pub fn modal_back_required(plan: &Plan) -> bool {
     if !cfg!(exact_invokers) || !back_guards_required(plan) {
         return false;
     }
-    let possible = |b: &exact_plan::BindingsRow, test: &dyn Fn(&str) -> bool| {
-        if let Some(word) = b.direct_text(plan) {
-            return test(word);
-        }
-        let mut found = false;
-        !crate::closed_string_words(plan, b, |s| found |= test(s)) || found
-    };
+    let possible = |b: &_, test: &dyn Fn(&str) -> bool| may_be(plan, b, test);
     let matches_back = |id: &str| {
         !id.is_empty()
             && plan

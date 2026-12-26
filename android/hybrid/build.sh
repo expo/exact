@@ -456,7 +456,8 @@ for option in \
     "$has_slider:--cfg exact_android_slider --cfg exact_slider_text" \
     "$has_text_selection:--cfg exact_android_selection" \
     "$has_sizing_titles:--cfg exact_sizing_titles" \
-    "$has_popover_anchor:--cfg exact_popover_anchor"
+    "$has_popover_anchor:--cfg exact_popover_anchor" \
+    "$has_context:--cfg exact_context_events"
 do
     if [ "${option%:*}" = 1 ]; then
         rustflags="${option#*:} $rustflags"
@@ -841,6 +842,7 @@ for f in "$host_dir"/*.kt; do
         BorderPatternStub.kt) [ "$has_border_patterns" = 0 ] || f="$host_dir/paint/BorderPattern.kt" ;;
         ImageBlurStub.kt) [ "$has_image_blur" = 0 ] || f="$host_dir/paint/ImageBlur.kt" ;;
         BoxShadowStub.kt) [ "$has_shadows" = 0 ] || f="$host_dir/paint/BoxShadow.kt" ;;
+        ContextPressStub.kt) [ "$has_context" = 0 ] || f="$host_dir/press/ContextPress.kt" ;;
         PressDetailStub.kt) [ "$has_press_detail" = 0 ] || f="$host_dir/press/PressDetail.kt" ;;
         PressFeedbackStub.kt) [ "$has_press" = 0 ] || f="$host_dir/press/PressFeedback.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
@@ -1142,7 +1144,7 @@ compile_host() {
             FieldSchemeStubKt.class ExactDynamicPaletteStubKt.class \
             InputEditTextStubKt.class GrowingFieldStubKt.class DeliveryStubKt.class FieldLengthStubKt.class \
             WheelScrollStubKt.class ExactDocumentActivityStubKt.class \
-            PressDetailStubKt.class ExactExternalLinkStubKt.class \
+            PressDetailStubKt.class ContextPressStubKt.class ExactExternalLinkStubKt.class \
             HitSlopStubKt.class PressFeedbackStubKt.class
     )
     if [ "$has_frames" = 0 ]; then

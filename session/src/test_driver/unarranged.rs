@@ -2,7 +2,7 @@
 use super::call;
 use crate::api::{Answer, Commit, Op, Range, TestFailure};
 use crate::client::Client;
-use crate::test_faults::{import_fetch, Faults, Hit};
+use crate::test_faults::{import_fetch, refused, Faults, Hit};
 use exact_engine_api::Reply;
 
 #[derive(Debug, Default)]
@@ -53,7 +53,8 @@ impl Unarranged {
             // The case arranged this refusal: its store holds no secret to sign with.
             let table = faults.lock();
             let unsigned = table.unsigned.contains(&failure.ticket);
-            if !unsigned && !arranged(&table.hits[self.first_hit..], &failure) {
+            let settled = table.settled.get(&failure.ticket).copied();
+            if !unsigned && !arranged(&table.hits[self.first_hit..], &failure, settled) {
                 let kind = if failure.send { "send" } else { "resource" };
                 let (target, message) = (&failure.target, &failure.message);
                 let remedy = import_fetch(message);
@@ -90,20 +91,14 @@ impl Unarranged {
 
 /// A successful response that the app could not decode still counts as an app failure.
 /// A TypeScript call can make several requests under its one ticket. Its last reply explains
-/// the failure, or an earlier one whose error the function threw again.
-fn arranged(hits: &[Hit], failure: &TestFailure) -> bool {
+/// the failure, or an earlier one whose error the function threw again. For a call of the session
+/// actor, `settled` says whether its last reply was a failure.
+fn arranged(hits: &[Hit], failure: &TestFailure, settled: Option<bool>) -> bool {
     let mut replies = hits
         .iter()
         .filter(|hit| hit.work.capability.ticket == failure.ticket)
         .map(|hit| &hit.reply);
-    let last = replies
-        .clone()
-        .next_back()
-        .is_some_and(|reply| match reply {
-            Reply::Failed { .. } | Reply::Called(Err(_)) => true,
-            Reply::Response { status, .. } => !(200..300).contains(status),
-            _ => false,
-        });
+    let last = settled.unwrap_or_else(|| replies.clone().next_back().is_some_and(refused));
     last || replies.any(
         |reply| matches!(reply, Reply::Failed { message, .. } if failure.message.contains(message)),
     )

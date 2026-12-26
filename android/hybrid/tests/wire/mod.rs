@@ -60,6 +60,8 @@ pub struct Node {
     pub border_patterns: u32,
     pub image_blur: Option<f32>,
     pub hit_slop: Option<[f32; 4]>,
+    /// Whether a long press runs an action, and the menu it opens or zero.
+    pub context: Option<(bool, u32)>,
     pub press: Option<(u8, [f32; 2], u32)>,
     pub backdrop: f32,
     pub solid: u32,
@@ -408,6 +410,11 @@ impl Mirror {
                     let edges = std::array::from_fn(|_| r.f32());
                     has_hints = r.u8();
                     edges
+                });
+                node.context = (has_hints & 0xfe == 0x24).then(|| {
+                    let context = (has_hints & 1 != 0, r.u32());
+                    has_hints = r.u8();
+                    context
                 });
                 node.press = (has_hints & 0xf0 == 0x10).then(|| {
                     let flags = has_hints & 0x0f;
