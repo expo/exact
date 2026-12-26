@@ -140,6 +140,8 @@ On Android, the shortcuts work with a hardware keyboard:
 
 - A text field that has the focus keeps the keys that edit it, such as the arrows, Ctrl+A and Ctrl+Z. A `canvas` or `view` with `keydown` that has the focus hears every key first.
 - A button does not hear its shortcut while it is disabled, `inert`, in a closed dialog, or on a page that another page or a modal dialog covers.
+- If an open popover and the page behind it use the same shortcut, the button in the popover hears it.
+- Escape closes an open popover before it presses a button behind it. A popover with `popover="manual"` leaves Escape to the page.
 - Holding the keys presses the button once.
 - The buttons of an `alertdialog` belong to Android and do not hear shortcuts.
 - `Meta` in a chord is Ctrl. Android keeps the keyboard's own Meta key, and Meta+/ shows a list of the app's shortcuts with the buttons' labels.

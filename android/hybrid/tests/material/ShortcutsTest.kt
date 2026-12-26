@@ -10,9 +10,12 @@ import android.view.Window
 import android.widget.EditText
 import android.widget.FrameLayout
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.exact.shell.ExactWorldSurface
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,11 +26,30 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.util.ReflectionHelpers
 
 private const val CTRL = META_CTRL_ON or META_CTRL_LEFT_ON
 private const val SHIFTED = META_SHIFT_ON or META_SHIFT_LEFT_ON
 private const val ALTED = META_ALT_ON or META_ALT_LEFT_ON
 private const val TAKES_KEYS = FLAG_FOCUSABLE or (1 shl 14)
+
+/** A game that takes every key. */
+@Implements(ExactWorldSurface::class)
+class ShadowGame {
+    val heard = mutableListOf<String>()
+
+    @Implementation fun dispatchKeyEvent(event: KeyEvent) = heard.add("${event.keyCode} ${event.action}")
+}
+
+/** A key of a layout where Alt types [alted]. */
+private class LayoutKey(key: Int, meta: Int, private val alted: Char) :
+    KeyEvent(1, 1, ACTION_DOWN, key, 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0) {
+    override fun getUnicodeChar(meta: Int) =
+        if (meta and META_ALT_ON != 0) alted.code else super.getUnicodeChar(meta)
+}
 
 /** Buttons with `aria-keyshortcuts` on a page with a field and a canvas that takes keys, and in a dialog. */
 @RunWith(RobolectricTestRunner::class)
@@ -40,6 +62,7 @@ class ShortcutsTest {
     private val vectors = ExactVectorRenderer(activity.assets)
     private val theme = ExactThemeState()
     private val owner = OwnerGate("ShortcutsTest")
+    private val closes = AtomicInteger()
     private val pressed = mutableListOf<Int>()
     private val heard = mutableListOf<String>()
     private val press: (Long, Int, Int) -> Unit = { _, id, _ -> pressed += id }
@@ -50,7 +73,7 @@ class ShortcutsTest {
     private val edit = EditText(activity)
     private val dialogs = ExactDialogHost(
         activity, scene, measurer, images, vectors, theme, owner,
-        handleProvider = { 0L }, nowMsProvider = { 0L }, onDrainOwner = {}, onPress = press,
+        handleProvider = { closes.incrementAndGet(); 0L }, nowMsProvider = { 0L }, onDrainOwner = {}, onPress = press,
         onScrollReport = { _, _, _ -> }, onGestureCommit = { _, _, _, _, _, _ -> },
         onCreateSheetFieldHost = { root, canvas, active ->
             ExactFieldHost(
@@ -114,10 +137,10 @@ class ShortcutsTest {
         pressed.clear()
     }
 
-    private fun show(open: Int) {
+    private fun show(open: Int, closedby: Int = 2) {
         val tail = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
         tail.putInt(ExactDialogHost.DIALOG_TAIL_MAGIC).putInt(1).putInt(10).putInt(0)
-        tail.put(1).put(1).put(2).put(open.toByte()).put(GRABBER_AUTO.toByte()).putInt(0)
+        tail.put(1).put(1).put(closedby.toByte()).put(open.toByte()).put(GRABBER_AUTO.toByte()).putInt(0)
         repeat(4) { tail.putInt(0) }
         if (open != 0) tail.putInt(1).putInt(10) else tail.putInt(0)
         tail.flip()
@@ -147,6 +170,51 @@ class ShortcutsTest {
             KEYCODE_BACK to 0, KEYCODE_S to (META_META_ON or META_META_LEFT_ON), KEYCODE_VOLUME_UP to 0,
         )) assertFalse("$other $meta", key(other, meta) && other != KEYCODE_BACK)
         expect("other keys stay with Android")
+    }
+
+    @Test fun aModifierIsExcusedOnlyIfItTypesTheCharacter() {
+        scene.shortcuts[save] = listOf(Chord(0, "1"), Chord(2, "1"), Chord(0, "/"), Chord(0, "?"))
+        scene.shortcuts[next] = listOf(Chord(4, "1"))
+        fun press(key: Int, meta: Int, alted: Char) =
+            scene.pressShortcut(activity.window, LayoutKey(key, meta, alted), dialogs, press)
+        assertTrue(press(KEYCODE_1, ALTED, '1'))
+        expect("the button that names Alt", 4)
+        assertFalse(press(KEYCODE_1, CTRL or ALTED, '1'))
+        assertFalse(press(KEYCODE_SLASH, ALTED, '/'))
+        assertFalse("Shift types it without Alt", press(KEYCODE_SLASH, SHIFTED or ALTED, '?'))
+        for (key in listOf(KEYCODE_1 to (CTRL or ALTED), KEYCODE_SLASH to ALTED)) assertFalse(key(key.first, key.second))
+        expect("Alt that types nothing else is a part of the chord")
+        assertTrue(press(KEYCODE_Q, ALTED, '/') && press(KEYCODE_Q, CTRL or ALTED, '1'))
+        expect("a layout where Alt types the character", 2, 2)
+    }
+
+    @Test
+    @Config(shadows = [ShadowGame::class], instrumentedPackages = ["dev.exact.shell"])
+    fun aGameHearsNoPartOfAKeyThatPressedAButton() {
+        val surface = Shadow.newInstanceOf(ExactWorldSurface::class.java)
+        ReflectionHelpers.setField(ReflectionHelpers.getField<Any>(activity, "worldHost"), "surface", surface)
+        activity.canvasView = page
+        val game = Shadow.extract<ShadowGame>(surface)
+        fun send(key: Int, action: Int, repeat: Int = 0, flags: Int = 0) =
+            assertTrue(activity.dispatchKeyEvent(KeyEvent(1, 1, action, key, repeat, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags)))
+        send(KEYCODE_G, ACTION_DOWN)
+        // The press can remove the button, and a window that closes hears a canceled release first.
+        val chords = scene.shortcuts.remove(good)!!
+        send(KEYCODE_G, ACTION_DOWN, repeat = 1)
+        send(KEYCODE_G, ACTION_UP, flags = FLAG_CANCELED)
+        send(KEYCODE_G, ACTION_UP)
+        assertEquals(emptyList<String>(), game.heard)
+        send(KEYCODE_G, ACTION_DOWN)
+        send(KEYCODE_G, ACTION_UP)
+        assertEquals("a key that presses nothing", listOf("$KEYCODE_G $ACTION_DOWN", "$KEYCODE_G $ACTION_UP"), game.heard)
+        // The release went to another app.
+        game.heard.clear()
+        scene.shortcuts[good] = chords
+        send(KEYCODE_G, ACTION_DOWN)
+        scene.shortcuts.remove(good)
+        send(KEYCODE_G, ACTION_DOWN)
+        send(KEYCODE_G, ACTION_UP)
+        assertEquals(listOf("$KEYCODE_G $ACTION_DOWN", "$KEYCODE_G $ACTION_UP"), game.heard)
     }
 
     @Test fun aHeldKeyPressesOnce() {
@@ -216,8 +284,39 @@ class ShortcutsTest {
         expect("the page behind it")
         show(open = 2)
         dialog(KEYCODE_DPAD_RIGHT)
-        dialog(KEYCODE_ESCAPE)
-        expect("the page behind a popover, but Escape closes the popover first", 4)
+        dialog(KEYCODE_S, CTRL)
+        expect("the page behind a popover has the keys that the popover leaves", 4, 11)
+    }
+
+    @Test fun escapeClosesWhatIsInFront() {
+        fun escape(vararg actions: Int, meta: Int = 0): Int {
+            val before = closes.get()
+            for (action in actions) dialogs.topWindow()!!.callback.dispatchKeyEvent(
+                KeyEvent(1, 1, action, KEYCODE_ESCAPE, 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0),
+            )
+            CountDownLatch(1).run { owner.post(::countDown); await() }
+            return closes.get() - before
+        }
+        for (open in 1..2) {
+            show(open)
+            assertEquals("a press that another window heard", 0, escape(ACTION_UP))
+            assertEquals("Shift+Escape", 0, escape(ACTION_DOWN, ACTION_UP, meta = SHIFTED))
+            assertEquals(1, escape(ACTION_DOWN, ACTION_UP))
+            expect("the button behind it")
+            show(open, closedby = 0)
+            assertEquals("one that only the app closes", 0, escape(ACTION_DOWN, ACTION_UP))
+            if (open == 1) expect("a modal dialog covers the button") else expect("a popover does not", 5)
+            show(open = 0)
+        }
+        node(12, 10, TAKES_KEYS)
+        scene.nodes.getValue(10).children = intArrayOf(11, 12)
+        show(open = 1)
+        assertTrue(dialogs.topCanvas()!!.focusKeys(12))
+        assertEquals("a focused canvas has the key", 0, escape(ACTION_DOWN, ACTION_UP))
+        dialogs.topCanvas()!!.commandKeys(12, blur = true)
+        scene.shortcuts[done] = listOf(Chord(0, "escape"))
+        assertEquals("a button in the dialog has the key", 0, escape(ACTION_DOWN, ACTION_UP))
+        expect("once", 11)
     }
 
     @Test fun androidListsTheShortcutsWithTheirButtons() {

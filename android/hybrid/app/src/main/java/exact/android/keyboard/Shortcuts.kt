@@ -22,6 +22,8 @@ internal class Chord(val held: Int, val key: String)
 /** The buttons with `aria-keyshortcuts` and their chords. */
 open class ShortcutOwner : SharedOwner() {
     internal val shortcuts = HashMap<SceneNode, List<Chord>>()
+    /** The held keys that pressed a button. No view hears the rest of such a key, in any window. */
+    internal val usedKeys = HashSet<Int>()
 }
 
 /** Adds the buttons to the list that Android shows for Meta+/. */
@@ -50,15 +52,23 @@ internal fun SceneState.forgetShortcuts(node: SceneNode) {
 internal fun SceneState.pressShortcut(
     window: Window, event: KeyEvent, dialogs: ExactDialogHost, press: (Long, Int, Int) -> Unit,
 ): Boolean {
+    val code = event.keyCode
+    if (event.action == KeyEvent.ACTION_UP) {
+        // A window that closes hears a canceled release. The next window hears the real one.
+        return if (event.isCanceled) code in usedKeys else usedKeys.remove(code)
+    }
+    if (event.repeatCount == 0) usedKeys.remove(code) else if (code in usedKeys) return true
     if (shortcuts.isEmpty() || event.action != KeyEvent.ACTION_DOWN || event.isMetaPressed) return false
     val field = window.currentFocus is EditText
     if (field && event.edits()) return false
     val button = shortcutButtons(dialogs) { chords -> chords.any(event::isChord) }.firstOrNull {
-        // Escape closes an open popover before it presses a button behind it.
-        event.keyCode != KeyEvent.KEYCODE_ESCAPE || dialogs.isTopmostDialog(windowRoot(it))
+        code != KeyEvent.KEYCODE_ESCAPE || dialogs.leavesEscape(windowRoot(it))
     } ?: return false
     if (!field && window.superDispatchKeyEvent(event)) return true
-    if (event.repeatCount == 0) press(revision, button.id, button.generation)
+    if (event.repeatCount == 0) {
+        usedKeys += code
+        press(revision, button.id, button.generation)
+    }
     return true
 }
 
@@ -66,7 +76,7 @@ internal fun SceneState.pressShortcut(
 private fun SceneState.windowRoot(node: SceneNode): Int =
     generateSequence(node) { nodes[it.parentId] }.take(MAX_SCENE_DEPTH).find { it.isDialogRoot }?.id ?: 0
 
-/** The buttons that a person can press now and whose chords match, in reading order. */
+/** The buttons that a person can press now and whose chords match: the front window first, each in reading order. */
 private fun SceneState.shortcutButtons(dialogs: ExactDialogHost, matches: (List<Chord>) -> Boolean): List<SceneNode> {
     val found = HashSet<SceneNode>()
     for ((node, chords) in shortcuts) {
@@ -82,7 +92,7 @@ private fun SceneState.shortcutButtons(dialogs: ExactDialogHost, matches: (List<
         for (child in if (PAINT_ORDER) node.readingChildren else node.children) visit(child)
     }
     roots.forEach(::visit)
-    return ordered
+    return ordered.sortedByDescending { dialogs.depth(windowRoot(it)) }
 }
 
 private fun KeyEvent.isChord(chord: Chord): Boolean {
@@ -90,10 +100,13 @@ private fun KeyEvent.isChord(chord: Chord): Boolean {
     val name = keyName(keyCode)
     if (name != null) return chord.held == held && chord.key == name
     if (chord.held == held && (chord.key == character(0) || held > SHIFT && chord.key == latinLetter())) return true
-    // `?` and `+` need Shift or Alt on many keyboards. The chord does not have to name it.
-    val typed = character(metaState and (KeyEvent.META_SHIFT_MASK or KeyEvent.META_ALT_MASK))
-    return chord.held and held.inv() == 0 && (chord.held xor held) and CONTROL == 0 &&
-        chord.key == typed && !typed[0].isLetter()
+    // `?` and `+` need Shift or Alt on many keyboards. The chord does not have to name the one that types it.
+    val extra = chord.held xor held
+    val typing = metaState and (KeyEvent.META_SHIFT_MASK or KeyEvent.META_ALT_MASK)
+    return chord.held and extra == 0 && extra and CONTROL == 0 &&
+        chord.key == character(typing) && !chord.key[0].isLetter() &&
+        (extra and SHIFT == 0 || chord.key != character(typing and KeyEvent.META_SHIFT_MASK.inv())) &&
+        (extra and ALT == 0 || chord.key != character(typing and KeyEvent.META_ALT_MASK.inv()))
 }
 
 /** The character of the key with the given modifiers, or an empty string. */
