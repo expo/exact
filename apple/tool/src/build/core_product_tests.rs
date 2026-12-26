@@ -1215,6 +1215,34 @@ fn standalone_uikit_links_root_settings_only_for_kept_values() {
 }
 
 #[test]
+fn uikit_shares_saves_only_between_scenes_that_keep_values() {
+    for (marker, step, expected) in [
+        (" persist", "openWindow(\"/editor\")", true),
+        (" persist", "nav = go(nav, \"/editor\")", false),
+        ("", "openWindow(\"/editor\")", false),
+    ] {
+        let plan = contract::compile(&format!(
+            "routes nav:\n  home \"/\":\n    editor \"/editor\"\ncomponent App:\n  state draft = \"\"{marker}\n  action edit:\n    {step}\n  view:\n    main navigationKey=`${{top(nav).id}}`:\n      text draft\n      button \"Edit\" press=edit\n"
+        ))
+        .unwrap();
+        let args = native_archive_args(&plan, false);
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_shared_settings")),
+            expected,
+            "{marker:?} {step}"
+        );
+    }
+    // The development host opens any plan.
+    let dev = ios_dynamic_recipe(
+        "out",
+        "aarch64-apple-ios",
+        ("rust-native", "inputs"),
+        &Selected::of(&BuildAction::LinkOwn(Own::DynamicCore)),
+    );
+    assert!(dev.iter().any(|a| a.contains("exact_shared_settings")));
+}
+
+#[test]
 fn text_controls_select_only_the_presenter_that_draws_the_words() {
     let button = r#"text "go" press=go role="button""#;
     let link = r#"text "go" href="https://example.com/""#;
