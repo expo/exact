@@ -1060,6 +1060,8 @@ mod card_inset;
 mod footers;
 #[path = "grouped/labels.rs"]
 mod labels;
+#[path = "grouped/looks.rs"]
+mod looks;
 #[path = "grouped/route_scroll.rs"]
 mod route_scroll;
 #[path = "grouped/system.rs"]

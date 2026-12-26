@@ -115,7 +115,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Install what actions can measure in one publication.
     pub fn set_action_geometry(&mut self, geometry: Geometry) {
         if let Some(state) = self.state.as_mut() {
-            state.action_geometry = geometry;
+            state.action_geometry = Some(Box::new(geometry));
         }
     }
 
@@ -769,6 +769,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .and_then(|s| s.region.as_ref()?.descriptions),
             &refused,
         );
+        #[cfg(exact_theme_modes)]
+        let modes = {
+            let window = self.core.modes().window;
+            let parse = links.styles.map(|unit| unit.parse);
+            crate::theme::in_batch(&links, p, || crate::modes::open(p, parse, window))
+        };
         let mounted = &mut self.mounted;
         let mut journal = Vec::new();
         #[cfg(exact_positions)]
@@ -776,6 +782,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.core
             .turn(|turn| {
                 turn.with_baked_styles(baked, |turn| {
+                    #[cfg(exact_theme_modes)]
+                    turn.set_modes(modes)?;
                     for (slot, id) in mounted_slots {
                         turn.set_body_paint(
                             slot,

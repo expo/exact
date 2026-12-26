@@ -724,7 +724,13 @@ pub fn fact(kind: &str, id: &str, state: &str) -> serde_json::Value {
 }
 
 pub fn facts(items: Vec<serde_json::Value>) -> String {
-    json!({"activities": items, "frequentPushesEnabled": false}).to_string()
+    json!({
+        "activities": items,
+        "frequentPushesEnabled": false,
+        "pushToStartActivities": [],
+        "pushToStartToken": null
+    })
+    .to_string()
 }
 
 fn fields(plan: &Plan, ty: TypesId) -> Result<Vec<(&str, TypeKind)>, String> {
@@ -767,7 +773,7 @@ impl Placement {
             || plan.snapshot_entry != kind
             || plan.app_id != owner.app_id
             || !owner.snapshot_entry.is_empty()
-            || !super::viewport_only(&plan)
+            || !super::viewport_only(&plan, false)
             || plan.resources.iter().any(|r| !viewport(&plan, r))
             || !plan.mutations.is_empty()
             || !plan.modules.is_empty()

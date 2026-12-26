@@ -292,6 +292,7 @@ let macKeyFlags = SceneFlag.fieldKey
     crate::links_desktop::emit_spoken_details(selected, swift);
     crate::links_desktop::emit_disclosures(selected, swift);
     crate::links_desktop::emit_spinbuttons(selected, swift);
+    crate::links_desktop::emit_button_spinner(selected, swift);
     if selected.choice_states || selected.collects_menu_rows() {
         use exact_scene::state::{CHECKED, PRESSED, SELECTED};
         let mask = CHECKED | PRESSED | SELECTED;
@@ -408,7 +409,7 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
     swift_sources!(swift; selected.tab_sidebar => [include_str!("../swift/TabSidebar.swift")]);
     swift_sources!(swift; selected.tab_sidebar || selected.archive_plan.pane_choice =>
         [include_str!("../swift/SidebarCommand.swift")]
-        else "@inline(__always) func macSidebarMenu(_ main: NSMenu) -> NSMenu? { nil }\n");
+        else "@inline(__always) func macSidebarItem(_ main: NSMenu) -> NSMenuItem? { nil }\n");
     emit_scroll_and_recycle_links(selected, header, swift);
     if selected.archive_plan.interest {
         for (name, delay) in ["Hover", "Focus"].into_iter().zip(selected.tooltip_delays) {
@@ -504,6 +505,7 @@ extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggin
     );
     swift_sources! { swift;
         selected.has_menu_host() => ["  let mh = MacMenuHost(); mh.host = host; host.menuHostStorage = mh\n"];
+        selected.has_menu_host() && selected.pad_buttons => ["  hearPads(mh)\n"];
         selected.dialogs => ["  let dh = MacDialogHost(); dh.host = host; host.dialogHostStorage = dh\n"];
         selected.field => ["  let dd = MacDragDropHost(); dd.host = host; dd.register(on: host); host.dragDropHostStorage = dd\n"];
         selected.local_drops => ["  host.registerForDraggedTypes([.string, .html, .fileURL])\n"];

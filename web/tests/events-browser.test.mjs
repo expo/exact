@@ -717,7 +717,7 @@ component App:
     tagged = value
   action before(e: InputEvent):
     seen = e.inputType + "|" + (match e.data { case some(d) => d, case none => "none" }) + "|" + e.value + "|" + e.selectionStart.toString()
-    if e.inputType == "historyUndo" || e.inputType == "historyRedo" || e.data == some("#") || e.data == some("no") || e.inputType == "deleteByCut" && e.value == "keep":
+    if e.inputType == "historyUndo" || e.inputType == "historyRedo" || e.data == some("#") || e.data == some("no") || e.inputType == "deleteByCut" && e.value == "keep" || e.data == some("x") && e.value == "- [ ] keep":
       preventDefault()
   view:
     column:
@@ -733,6 +733,22 @@ component App:
       document.querySelector(`[aria-label=${label}]`).value === value
       && document.querySelector('[data-testid=seen]').textContent === seen, [label, value, seen]);
     await page.getByRole('button', {name: 'Open'}).click();
+    // A press on the box of a task is an edit that the editor makes by itself.
+    const notes = page.getByRole('textbox', {name: 'Notes'});
+    await notes.focus();
+    for (const [text, left] of [['- [ ] keep', '- [ ] keep'], ['- [ ] go', '- [x] go']]) {
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.insertText(text);
+      await notes.locator('[data-exact-marker]').click();
+      await shows('Notes', left, `insertReplacementText|x|${text}|${text.length}`);
+    }
+    // The limit counts as it is after the action.
+    await notes.evaluate(node => node.addEventListener('beforeinput', () => node.setAttribute('maxlength', 3), {once: true}));
+    await notes.locator('[data-exact-marker]').click();
+    await shows('Notes', '- [x] go', 'insertReplacementText| |- [x] go|8');
+    await notes.evaluate(node => node.removeAttribute('maxlength'));
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('Backspace');
     for (const label of ['Plain', 'Notes']) {
       const field = page.getByRole('textbox', {name: label});
       // The editor of Notes answers its own Undo, Redo and paste.
@@ -778,6 +794,8 @@ component App:
     ['stopPropagation(){}}),true);', 'stopPropagation(){}}));'],
     ["if(type==='insertFromPaste'&&!propose(type,data))return;", ''],
     ["propose('deleteByCut')&&", ''],
+    ['if(!propose(type,data)||!runs.includes(run))return;', ''],
+    ['if(closed()||overLimit(text))return false;', 'if(closed()||!box&&overLimit(text))return false;'],
     ["propose(k==='z'&&!e.shiftKey?'historyUndo':'historyRedo')", "history(k==='z'&&!e.shiftKey)"],
   ]);
 }, 60000);

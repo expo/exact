@@ -359,7 +359,7 @@ final class ChromeBarCache {
       if scene.node(id) != nil, let owner = (item as? ProjectedBarButton)?.owner,
         let row: ExactSceneChromeItem = scene.row(id, .chromeitem),
         entries[ObjectIdentifier(owner)]?.signature.route == row.route,
-        item.customView == nil
+        item.customView == nil || isBarSpinner(item)
           || (ui.views[id] === item.customView && chromeReadoutRoute(ui, id, scene) == row.route)
       {
         return true
@@ -694,7 +694,8 @@ extension SessionView {
         let image = symbolImage(symbol, points: 22)
         let role = barRole(item.flags)
         // UIKit draws a role that shows nothing of the app's, and ignores a title set on it.
-        let system = image == nil && title.isEmpty ? role?.item : nil
+        let spinner = barSpinner(symbol)
+        let system = image == nil && title.isEmpty && spinner == nil ? role?.item : nil
         barButton =
           system.map { ProjectedBarButton(barButtonSystemItem: $0, target: nil, action: nil) }
           ?? ProjectedBarButton()
@@ -721,6 +722,7 @@ extension SessionView {
           barButton.accessibilityLabel = a11yLabel
         }
         barButton.applyFace(id, in: s, host: self)
+        if let spinner { showBarSpinner(spinner, in: barButton) }
         projectChromeBadge(self, id, barButton)
       }
       // Identifiers can arrive after projection. Only Back changes its button when one arrives.
@@ -1052,3 +1054,10 @@ func arrangementOwnsBar(_: some UIView, _: UIViewController) -> Bool { false }
 @MainActor private func chromeReadoutCacheEnabled(_: some AnyObject) -> Bool { false }
 @MainActor private func remountReleasedReadoutsHook(_: some UIView, _: Snapshot) {}
 @MainActor private func nativeRootScrollView(_: some UIView, _: UIView?) -> UIScrollView? { nil }
+
+/// An app whose buttons can show a spinner links the concrete overloads.
+@MainActor @inline(__always) private func barSpinner<T>(_: T) -> UIButton? { nil }
+@MainActor @inline(__always) private func isBarSpinner<T: UIBarButtonItem>(_: T) -> Bool { false }
+@MainActor @inline(__always) private func showBarSpinner<T: UIView>(
+  _: T, in _: UIBarButtonItem
+) {}

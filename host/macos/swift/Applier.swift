@@ -981,7 +981,9 @@ extension SessionView {
     if closedDialog {
       hiddenByScene.remove(id)
       if !view.isHidden { view.isHidden = true }
-    } else if snapshot.displayNone(id) || routeRoots.hides(id) || macScaleCollapsed(snapshot, id) {
+    } else if snapshot.displayNone(id) || routeRoots.hides(id) || macScaleCollapsed(snapshot, id)
+      || macInStatusBar(snapshot, id)
+    {
       if !view.isHidden {
         view.isHidden = true
         hiddenByScene.insert(id)
@@ -1181,6 +1183,7 @@ extension SessionView {
 
   func refreshAllAppearances() {
     refreshAppearances(in: views.keys)
+    press.refresh(self)
     syncAppCaret(self)
   }
 

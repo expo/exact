@@ -992,6 +992,55 @@ test('fixed card inset preserves separators and adds to default label padding', 
   }
 });
 
+test('compact spacing keeps the first card and closes the gaps, whole and windowed', async () => {
+  const boxes = (selector) => page.evaluate(`(()=>{
+    const top=document.querySelector('[data-testid=list]').getBoundingClientRect().top;
+    return [...document.querySelectorAll(${literal(selector)})].map(e=>{
+      const b=e.closest('section>div').getBoundingClientRect(); return [b.top-top,b.height];
+    });})()`);
+  const gaps = cards => cards.slice(1).map(([top], i) => top - cards[i][0] - cards[i][1]);
+  for (const mode of modes) {
+    const read = async (name, selector) => {
+      await navigate(page, `${name}-${mode}`);
+      return boxes(selector);
+    };
+    const [ordinary, compact] = [
+      await read('look-days', '[data-testid^=card-]'),
+      await read('look-dayscompact', '[data-testid^=card-]'),
+    ];
+    expect(compact[0]).toEqual(ordinary[0]);
+    expect(compact.map(([, height]) => height)).toEqual(ordinary.map(([, height]) => height));
+    // A footer above, no label, a heading below.
+    const saved = gaps(ordinary).map((gap, i) => gap - gaps(compact)[i]);
+    [12, 12, 10].forEach((less, i) => expect(saved[i]).toBeCloseTo(less, 1));
+    for (const kind of ['whole', 'window']) {
+      const cards = (await read(`look-${kind}`, '[data-testid^=loop-]')).slice(0, 4);
+      const closer = (await read(`look-${kind}compact`, '[data-testid^=loop-]')).slice(0, 4);
+      expect(cards.length).toBe(4);
+      expect(closer[0]).toEqual(cards[0]);
+      for (const gap of gaps(cards)) expect(gap).toBeCloseTo(24, 1);
+      for (const gap of gaps(closer)) expect(gap).toBeCloseTo(12, 1);
+    }
+  }
+});
+
+test('a strong heading is larger than the ordinary one, wraps and names its rows', async () => {
+  for (const mode of modes) {
+    await navigate(page, `look-days-${mode}`);
+    const [strong, ordinary] = await page.evaluate(`['heading','ordinary'].map(id=>{
+      const header=document.querySelector('[data-testid='+id+']'), label=header.firstElementChild;
+      const s=getComputedStyle(label), b=label.getBoundingClientRect();
+      const card=header.parentElement.querySelector('[role=list]');
+      return {tag:label.localName, size:parseFloat(s.fontSize), weight:s.fontWeight, height:b.height,
+        left:b.left, named:card.getAttribute('aria-labelledby')===header.id};
+    })`);
+    expect([strong.tag, strong.weight, strong.named, ordinary.named]).toEqual(['strong', '700', true, true]);
+    expect(strong.size).toBeGreaterThan(ordinary.size);
+    expect(strong.left).toBe(ordinary.left);
+    expect(strong.height).toBeGreaterThan(strong.size * 2);
+  }
+});
+
 test('windowed sections keep the card edges, gap and row roles across a list role change', async () => {
   const read = `(()=>{
     const list=document.querySelector('${list}');
@@ -1055,6 +1104,46 @@ test('a routed window updates the card role when the view emits ordinary rows', 
     await fixtureReady(page, name, `${role}==='group'`);
     expect(await page.evaluate("document.querySelector('[data-exact-grouped-row]').role")).toBe('none');
   });
+});
+
+test('a count keeps its digits beside a cut title and is read once with it', async () => {
+  // The name of each link. For each row, whether its title is cut, on how many lines it stands,
+  // and the count with whether all of it shows.
+  const read = async tab => {
+    const { nodes } = await tab.send('Accessibility.getFullAXTree');
+    const names = nodes.filter(n => !n.ignored && n.role?.value === 'link').map(n => n.name.value);
+    const rows = await tab.evaluate(`['notes','tasks'].map(id=>{
+      const [title,...rest]=document.querySelector('[data-testid="'+id+'"]').children;
+      const count=rest.find(e=>e.localName!=='svg');
+      return [title.scrollWidth>title.clientWidth,title.getClientRects().length,
+        count?[count.textContent,count.scrollWidth<=count.clientWidth]:null];
+    })`);
+    return { names, rows };
+  };
+  const long = 'Notes about the garden and all that grows in it';
+  const published = {
+    names: [`${long} 128`, 'Tasks', 'Drafts 0'],
+    rows: [[true, 1, ['128', true]], [false, 1, null]],
+  };
+  const size = (tab, width) => tab.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+  try {
+    await Promise.all([size(page, 240), size(cold, 240)]);
+    for (const development of modes) {
+      await navigate(cold, `counts-${development}`, true);
+      expect(await read(cold)).toEqual(published);
+    }
+    await routed('counts', async (_, name) => {
+      expect(await read(page)).toEqual(published);
+      await page.evaluate("document.querySelector('button').click()");
+      await fixtureReady(page, name, `document.querySelector('[data-testid="tasks"]').textContent==='Tasks1'`);
+      expect(await read(page)).toEqual({
+        names: [long, 'Tasks 1', 'Drafts 0'],
+        rows: [[true, 1, null], [false, 1, ['1', true]]],
+      });
+    });
+  } finally {
+    await Promise.all([size(page, 1000), size(cold, 1000)]);
+  }
 });
 
 test('a window resolves the theme and fixed calculations before collapsing section margins', async () => {

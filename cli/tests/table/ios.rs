@@ -787,6 +787,51 @@ test "absent":
 }
 
 #[test]
+fn a_refused_permission_fails_the_number_on_the_icon_but_not_its_removal() {
+    let manifest = br#"{"app":{"id":"dev.exact.read","name":"Read"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#;
+    let entry = br#"use setAppBadge, clearAppBadge from "@exact/notifications"
+component App:
+  action show:
+    setAppBadge(count=3)
+  action clear:
+    clearAppBadge()
+  view:
+    row:
+      button "Show" press=show testId="show"
+      button "Clear" press=clear testId="clear"
+"#;
+    let tests = br#"test "approved":
+  prefer permission.notifications granted
+  tap "show"
+  tap "clear"
+  expect no failures
+test "cleared":
+  prefer permission.notifications denied
+  tap "clear"
+  expect no failures
+test "blocked":
+  prefer permission.notifications denied
+  tap "show"
+  expect no failures
+"#;
+    let (out, _) = run(
+        "exact test",
+        &[
+            ("app.json", manifest),
+            ("app.contract", entry),
+            ("app.test.contract", tests),
+        ],
+    );
+    let rows = out.result["tests"].as_array().unwrap();
+    assert_eq!(rows.len(), 3, "{:?}", out.findings);
+    for row in &rows[..2] {
+        assert_eq!(row["failures"], serde_json::json!([]), "{rows:?}");
+    }
+    let refused = rows[2]["failures"].to_string();
+    assert!(refused.contains("PermissionDenied"), "{rows:?}");
+}
+
+#[test]
 fn scroll_behavior_refusals_name_the_declaration_and_repair() {
     let source = r#"component App:
   view:

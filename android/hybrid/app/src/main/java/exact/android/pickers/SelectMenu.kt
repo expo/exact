@@ -9,7 +9,8 @@ import java.nio.ByteBuffer
 
 internal const val SELECT_MENUS = true
 
-internal data class Choice(val title: String, val value: String, val enabled: Boolean)
+/** An option of a select. [row] names its place in the scene to the session. */
+internal data class Choice(val row: Long, val title: String, val value: String, val enabled: Boolean)
 
 /** A select's options in order, and the index of the one its button names, or -1. */
 internal data class Choices(val options: List<Choice>, val selected: Int)
@@ -48,20 +49,24 @@ internal fun SceneState.isSelect(id: Int) = id in selects
 /** Read the options, which replace the tail that a field would have. */
 internal fun SceneState.readSelect(node: SceneNode, buf: ByteBuffer): FieldHints? {
     val selected = buf.int
-    selects[node.id] = Choices(List(buf.int) { Choice(readUtf8(buf), readUtf8(buf), buf.get() != 0.toByte()) }, selected)
+    val options = List(buf.int) { Choice(buf.long, readUtf8(buf), readUtf8(buf), buf.get() != 0.toByte()) }
+    selects[node.id] = Choices(options, selected)
     if (node.label.isNotEmpty() && node.text.isNotEmpty()) node.label = "${node.label}, ${node.text}"
     return null
 }
 
-/** Take over from any open menu, unless the select cannot open one. */
+/**
+ * Take over from any open menu, unless the select cannot open one. New options leave the menu as it
+ * is, so that no other option comes under a finger. The session finds the chosen one again. The menu
+ * closes when nothing is left to choose.
+ */
 internal fun SceneState.beginMenu(id: Int, generation: Int, root: Int): OpenMenu? {
-    val choices = selects[id] ?: return null
     val menu = OpenMenu {
         val node = nodes[id]
         node != null && isCanvasTargetLive(this, id, generation, root) && node.isPressable && !node.isDisabled &&
-            !node.isPointerNone && selects[id] == choices
+            !node.isPointerNone && selects[id]?.options.orEmpty().any { it.enabled }
     }
-    if (choices.options.none { it.enabled } || !menu.live()) return null
+    if (!menu.live()) return null
     dismissMenu()
     openMenu = menu
     return menu
@@ -97,8 +102,7 @@ internal fun SceneState.showMenu(
         if (openMenu === menu && menu.live()) {
             openMenu = null
             val choice = choices.options[item.itemId]
-            // The session refuses a choice whose title or value has changed since.
-            commit("${choice.title}\u0000${choice.value}")
+            commit("${choice.row}\u0000${choice.title}\u0000${choice.value}")
         }
         true
     }

@@ -1306,9 +1306,12 @@ component Article:
           row height=50:
             text `${n}`
 component Empty:
+  action offer:
+    showPane("library")
   view:
     column position="absolute" inset=0 testId="empty":
-      text "Nothing is open"
+      text (paneHidden(nav, "library") ? "hidden" : "shown") testId="library-is"
+      button "Show the library" press=offer testId="offer"
 "#;
 
 /// Whoever hides the library, the article gets its place, and nothing else changes.
@@ -1381,6 +1384,25 @@ fn a_hidden_pane_leaves_the_route_and_both_scroll_positions() {
     check(&mut engine, &mut scene, "false true", 600., 600.);
     engine.resize_with_sample(wide);
     check(&mut engine, &mut scene, "false false", 320., 880.);
+}
+
+/// With nothing open, the placeholder tells that the library is hidden, and shows it again.
+#[test]
+fn a_placeholder_reads_the_choice() {
+    let plan = compile(HIDING);
+    let mut engine = split_reader(&plan, sample_at(1200., 800.));
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let check = |engine: &mut CoreEngine, scene: &mut Snapshot, library: &str, width: f32| {
+        sync_snapshot(engine, scene);
+        assert_eq!(node_text(engine, scene, "library-is"), library);
+        assert_eq!(node_frame(engine, scene, "empty").2, width);
+    };
+    check(&mut engine, &mut scene, "shown", 880.);
+    assert_eq!(engine.set_split_width(1, 0), Verdict::Accepted);
+    check(&mut engine, &mut scene, "hidden", 1200.);
+    press(&mut engine, &mut scene, "offer");
+    check(&mut engine, &mut scene, "shown", 880.);
 }
 
 /// The page of a list and the person each hide it, and neither answers for the other. An app that

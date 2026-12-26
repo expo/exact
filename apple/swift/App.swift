@@ -109,6 +109,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     controller.isPrimaryScene = !rooted && UIApplication.shared.connectedScenes.count <= 1
     prepareAppTransport(controller)
     observeWallClock(controller)
+    hearPads(controller)
     #if FIELD_KEYS
       let window = KeyWindow(windowScene: scene)
     #else
@@ -234,6 +235,7 @@ func sheetKeyboardDepth(_ view: SessionView, _ page: CGRect, in content: UIView?
 }
 
 @MainActor private func observeWallClock(_: some UIViewController) {}
+@MainActor private func hearPads(_: some UIViewController) {}
 @MainActor private func observeFrameHealth(_: some UIView) {}
 @MainActor private func refreshWallClock(_: some UIViewController) {}
 @MainActor private func receiveSharedText(_: some UIViewController, foreground: Bool) {}
@@ -315,6 +317,7 @@ class ScreenController: WindowScreen {
       installAppTransport(self, session)
       installIbexCarrier(self, session)
       followPage(self, session)
+      followActivities(session)
       adoptLaunchedModules(self, session)
       #if !RESIDENT
         session.open(location, launching: true)
@@ -703,6 +706,7 @@ private func keepsViewportHeight(_: some UIView) -> Bool { false }
 private func scheduleModalBoundsSyncHook(_: some UIView) {}
 private func installIbexCarrier<S: UIViewController, V: UIView>(_: S, _: V) {}
 @MainActor private func followPage(_: some UIViewController, _: some UIView) {}
+@MainActor private func followActivities(_: some UIView) {}
 @MainActor private func adoptLaunchedModules(_: some UIViewController, _: some UIView) {}
 private func usesOwnerViewport(_: some UIView) -> Bool { false }
 private func prepareKeyboardHost<S: UIViewController>(_: S) {}

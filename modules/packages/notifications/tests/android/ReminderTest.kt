@@ -39,6 +39,7 @@ private class Session(val android: Activity = Activity()) {
     fun send(
         id: String, title: String = "Police", body: String? = null, tapUrl: String? = null, ask: Boolean? = null,
         channel: String? = null, group: String? = null, summary: Boolean? = null,
+        at: Double? = null,
     ): Result<ByteArray> {
         val context = ExactModuleContext(androidContext = android).also(leases::add)
         context.permission = { name ->
@@ -49,9 +50,11 @@ private class Session(val android: Activity = Activity()) {
         }
         val arguments = Answer().apply {
             list(listOf(Unit), 1) {
-                record(8) {
+                record(10) {
+                    option(at, ::number)
                     option(body, ::text)
                     option(channel, ::text)
+                    option(null, ::text)
                     option(group, ::text)
                     option(summary, ::boolean)
                     text(id)
@@ -112,6 +115,7 @@ fun main() {
     check(open.manager.shown.size == 2 && open.post("b").title == "Fire") { "one id shows twice" }
     open.post("b").opens(null)
     check(open.send(" ").isFailure && open.send("c", tapUrl = "https://example.org").isFailure)
+    check(open.send("timed", at = 1e12).isFailure) { "a set time showed at once" }
 
     val trip = Session()
     trip.send("fern", group = "trip").getOrThrow()
@@ -149,7 +153,7 @@ fun main() {
 
     val own = Session()
     val provider = ReminderProvider(listOf(ReminderChannel("default", "Notes", 2)))
-    suspend { provider.scheduleLocal(ExactModuleContext(androidContext = own.android), "a", "Read", null, null, null, null, null, null) }
+    suspend { provider.scheduleLocal(ExactModuleContext(androidContext = own.android), "a", "Read", null, null, null, null, null, null, null, null) }
         .startCoroutine(Continuation(EmptyCoroutineContext) { it.getOrThrow() })
     val notes = own.manager.channels.getValue("default")
     check(notes.name == "Notes" && notes.importance == 2 && notes.sound == null) { "the app's own default channel lost" }

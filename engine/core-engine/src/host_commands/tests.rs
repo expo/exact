@@ -83,7 +83,7 @@ fn seeded_text_export_checks_the_overload_name_and_utf8_byte_limit() {
     let full = "🍵".repeat(16 * 1024);
     for name in ["Tea.tsv", "Read.md", "Tea.TXT", "茶.json"] {
         let result = export(name, &full).unwrap();
-        assert_eq!(result.0, name);
+        assert_eq!(result.0, format!("{name}\0copy"));
         assert_eq!(result.1.as_bytes(), full.as_bytes());
     }
     for bad in [

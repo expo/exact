@@ -173,19 +173,27 @@ fn mac_mounts_select_their_own_transition_gate() {
     let selection = select_for_plan(&turn, &config, true);
     assert!(!selection.layout_transitions);
     assert!(emit_links(&selection).1.contains("rotate_timing"));
-    for bad in [
-        "rotate -exact-spring(438.6, 41.9, 1)",
-        "rotate 240ms linear, scale 240ms linear",
-        "rotate 240ms linear, translate 240ms linear",
-        "height 200ms ease",
-        "scale 1s, height 250ms",
-        "scale 1s steps(3)",
+    for (list, admitted) in [
+        ("rotate -exact-spring(438.6, 41.9, 1)", true),
+        ("rotate 240ms linear, scale 240ms linear", true),
+        ("rotate 240ms linear, translate 240ms linear", true),
+        ("height 200ms ease", true),
+        ("scale 1s, height 250ms", true),
+        ("scale 1s steps(3)", false),
+        ("scale 1s, color 250ms", false),
     ] {
-        let plan = contract::compile(&source.replace("scale 350ms ease", bad)).unwrap();
-        assert!(
-            exact_core_link::emit_appkit(&plan, false, false, true, true).is_err(),
-            "{bad}"
-        );
+        let plan = contract::compile(&source.replace("scale 350ms ease", list)).unwrap();
+        let link = exact_core_link::emit_appkit(&plan, false, false, true, true);
+        assert_eq!(link.is_ok(), admitted, "{list}");
+        if admitted {
+            // Only a list that names the height brings the code that moves what stands below.
+            let links = emit_links(&select_for_plan(&plan, &config, true)).1;
+            assert_eq!(
+                links.contains("Moves what stands around a box"),
+                list.contains("height"),
+                "{list}"
+            );
+        }
     }
 }
 
