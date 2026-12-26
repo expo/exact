@@ -1094,7 +1094,7 @@ fn provider_mask(host: AdmissionHost, plan: &Plan) -> u32 {
     if core::wakelock_required(plan) {
         mask |= core::WAKELOCK;
     }
-    if host == UIKit && core::orientationlock_required(plan) {
+    if host != AppKit && core::orientationlock_required(plan) {
         mask |= core::ORIENTATIONLOCK;
     }
     mask

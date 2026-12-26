@@ -44,7 +44,10 @@ fn screen_lock_help_reports_the_engine_admission_in_both_formats() {
         ),
         (
             "orientationlock",
-            &["manifest's `orientation`", "UIKit and Android refuse"][..],
+            &[
+                "manifest's `orientation`",
+                "Standalone UIKit apps and Android turn the window",
+            ][..],
         ),
     ] {
         let text = stdout(&vocab(&[name]));
