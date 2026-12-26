@@ -11,7 +11,9 @@ final class SizeModule: ExactModule {
   var retired: ExactNativeEvents?
   /// The distance from the top of the text to its own baseline.
   var textBaseline: CGFloat = 0
-  private var checked = 0
+  /// The two views that report in one turn.
+  fileprivate var busy: [BusyPanel] = []
+  private var passed: Set<ObjectIdentifier> = []
 
   override class var views: [String: ExactNativeFactory] {
     [
@@ -21,12 +23,16 @@ final class SizeModule: ExactModule {
       "split-word": ExactNativeFactory(for: SizeModule.self) { module, props, events in
         SplitWord(module, props["phase"]!, events)
       },
+      "busy-panel": ExactNativeFactory(for: SizeModule.self) { module, _, events in
+        BusyPanel(module, events)
+      },
     ]
   }
 
-  func pass(_ events: ExactNativeEvents) {
-    checked += 1
-    guard checked == 2 else { return }
+  /// A refused revision mounts its views again, and each kind of check counts once.
+  func pass(_ view: CheckedView, _ events: ExactNativeEvents) {
+    passed.insert(ObjectIdentifier(type(of: view)))
+    guard passed.count == 3 else { return }
     events.message("visible")
     #if canImport(UIKit)
       let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -52,7 +58,7 @@ class CheckedView: ExactNativeInstance {
   func poll() {
     ticket = module.context.after(10) { [weak self] in
       guard let self else { return }
-      if self.check() { self.module.pass(self.events) } else { self.poll() }
+      if self.check() { self.module.pass(self, self.events) } else { self.poll() }
     }
   }
 
@@ -95,6 +101,62 @@ final class MeasuredPanel: CheckedView {
     step += 1
     if step < sizes.count { events.intrinsicSize(sizes[step]) }
     return step == sizes.count
+  }
+}
+
+/// Two of these report new sizes in one turn while the revision moves. The first one drives.
+final class BusyPanel: CheckedView {
+  private var size = CGSize(width: 20, height: 10)
+  private var round = 0
+
+  override init(_ module: SizeModule, _ events: ExactNativeEvents) {
+    super.init(module, events)
+    module.busy.append(self)
+    report(size)
+    poll()
+  }
+
+  override func destroy() {
+    super.destroy()
+    module.busy.removeAll { $0 === self }
+  }
+
+  private func report(_ size: CGSize) {
+    self.size = size
+    events.intrinsicSize(size)
+  }
+
+  override func check() -> Bool {
+    guard module.busy.count == 2, module.busy[0] === self, let session,
+      module.busy.allSatisfy({ panel in
+        session.views.values.contains {
+          ($0 as? SceneNativeViewContainer)?.instance === panel && $0.bounds.size == panel.size
+        }
+      })
+    else { return false }
+    round += 1
+    let other = module.busy[1]
+    let next = CGSize(width: 20 + 10 * round, height: 10)
+    switch round {
+    case 1:
+      // The message changes the screen between the turn's start and its sizes.
+      events.message("busy 1")
+      report(next)
+      other.report(next)
+    case 2:
+      // The first message starts a revision while the size still waits behind the second.
+      report(next)
+      other.report(next)
+      events.message("busy 2")
+      events.message("busy 3")
+    case 3:
+      // An engine on its own thread finishes a revision between the two reports.
+      report(next)
+      DispatchQueue.main.async { Thread.sleep(forTimeInterval: 0.1) }
+      other.report(next)
+    default: return true
+    }
+    return false
   }
 }
 
@@ -168,6 +230,7 @@ final class SplitWord: CheckedView {
       for baseline in [10, 12, baselines[step], 48.5, -1, .nan] {
         events.intrinsicSize(Self.size, firstBaseline: baseline)
       }
+      events.intrinsicSize(.zero, firstBaseline: 10)
     case ("first", 4): events.intrinsicSize(Self.size)
     case ("first", _): events.message("second")
     case ("second", 1): module.retired!.intrinsicSize(Self.size, firstBaseline: 5)

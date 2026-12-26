@@ -349,7 +349,7 @@ fn a_native_view_reports_its_size_and_first_baseline() {
     fs::create_dir_all(&modules).unwrap();
     fs::write(
         app.path().join("app.json"),
-        r#"{"app":{"id":"dev.exact.size","name":"Size"},"modules":["measured-panel","split-word"]}"#,
+        r#"{"app":{"id":"dev.exact.size","name":"Size"},"modules":["measured-panel","split-word","busy-panel"]}"#,
     )
     .unwrap();
     let fixture = ws.join("apple/tool/tests/appearance");
