@@ -129,7 +129,8 @@ class SceneSelectView: MacFormView {
     func hasValue(_ key: String) -> Bool { value.utf8.elementsEqual(key.utf8) }
 
     static func == (lhs: Choice, rhs: Choice) -> Bool {
-      lhs.enabled == rhs.enabled && lhs.title == rhs.title && lhs.hasValue(rhs.value)
+      lhs.enabled == rhs.enabled && lhs.title.utf8.elementsEqual(rhs.title.utf8)
+        && lhs.hasValue(rhs.value)
     }
   }
 

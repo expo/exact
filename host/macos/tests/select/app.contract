@@ -35,5 +35,5 @@ component Pickup:
       select value=fruit change=pick aria-label=(closed ? "Fruit" : "Fresh fruit"):
         option (fruit == "pear" ? "Granny Smith" : "Apple") value="apple" aria-label=(closed ? "Green apple" : "Ripe apple")
         option "Pear" value="pear"
-        option "Other" value="other"
+        option (swapped ? "Other 塚" : "Other 塚") value="other"
       text `value: ${fruit}, picks: ${picks}`

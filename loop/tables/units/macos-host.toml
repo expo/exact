@@ -28,6 +28,9 @@ package = "exact-macos"
 paths = [
     "host/macos",
     "apple/scene/GeometryObservers.swift",
+    "apple/scene/PasteHTML.swift",
+    "apple/scene/PasteOrder.swift",
+    "apple/scene/PastePlain.swift",
     "contract/tests/fixtures/tap-positions.contract",
     "apple/wakelock/WakeCombiner.swift",
     "apple/sound",

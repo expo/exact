@@ -107,11 +107,9 @@ pub(in crate::desktop) struct Preview {
 }
 
 impl Preview {
+    /// The bytes, with one more than the decoder takes when the file is too large.
     pub(in crate::desktop) fn read(&self) -> Option<Vec<u8>> {
-        if self.size > 8 * MIB {
-            return None;
-        }
-        let mut bytes = vec![0; self.size];
+        let mut bytes = vec![0; self.size.min(api::STILL_BYTES + 1)];
         self.copies
             .file
             .read_exact_at(&mut bytes, self.offset)
